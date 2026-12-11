@@ -7,7 +7,7 @@ import asyncio
 import os
 import uuid
 import shutil
-import pickle
+import tempfile
 from typing import Optional, Dict, Any, List, Tuple, Union, Callable
 
 try:
@@ -267,26 +267,97 @@ class ScannerManager:
         # Run in a separate thread to avoid blocking if called from UI main thread
         threading.Thread(target=self._build_art_index, args=(force,), daemon=True).start()
 
+    def _load_art_index_cache(self, index_path: str) -> Dict[str, Any]:
+        """Loads cached art embeddings from a safe NumPy .npz archive (no pickle)."""
+        if np is None:
+            return {}
+        try:
+            with np.load(index_path, allow_pickle=False) as archive:
+                if "filenames" not in archive.files:
+                    logger.warning(f"Invalid art index archive {index_path}: missing filenames")
+                    return {}
+                filenames = [str(name) for name in archive["filenames"].tolist()]
+                if not filenames:
+                    return {}
+                if "vectors" in archive.files:
+                    vectors = archive["vectors"]
+                    if len(vectors) != len(filenames):
+                        logger.warning(f"Invalid art index archive {index_path}: length mismatch")
+                        return {}
+                    return {fname: np.array(vectors[i]) for i, fname in enumerate(filenames)}
+
+                reconstructed = {}
+                for i, fname in enumerate(filenames):
+                    key = f"vec_{i}"
+                    if key not in archive.files:
+                        logger.warning(f"Invalid art index archive {index_path}: missing {key}")
+                        return {}
+                    reconstructed[fname] = np.array(archive[key])
+                return reconstructed
+        except Exception as e:
+            logger.error(f"Failed to load art index cache {index_path}: {e}")
+            return {}
+
+    def _save_art_index_cache(self, index_path: str, art_index: Dict[str, Any]) -> None:
+        """Atomically saves art embeddings to a safe NumPy .npz archive (no pickle)."""
+        if np is None or not art_index:
+            return
+
+        filenames = list(art_index.keys())
+        arrays = [np.asarray(art_index[fname]) for fname in filenames]
+        if any(arr.dtype == object for arr in arrays):
+            raise ValueError("Refusing to serialize object-dtype art index vectors")
+
+        filenames_arr = np.array(filenames, dtype="U")
+        if all(arr.shape == arrays[0].shape for arr in arrays):
+            payload: Dict[str, Any] = {
+                "filenames": filenames_arr,
+                "vectors": np.stack(arrays),
+            }
+        else:
+            payload = {"filenames": filenames_arr}
+            for i, arr in enumerate(arrays):
+                payload[f"vec_{i}"] = arr
+
+        abs_path = os.path.abspath(index_path)
+        directory = os.path.dirname(abs_path)
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix=".openyugi-art-index-", suffix=".npz", dir=directory)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                np.savez(f, **payload)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, abs_path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError as cleanup_err:
+                    logger.warning(f"Failed to remove temporary art index file {tmp_path}: {cleanup_err}")
+            raise
+
     def _build_art_index(self, force=False):
         """Builds or loads the Art Match index from data/images."""
         if not self.scanner: return
 
-        index_path = os.path.join(self.debug_dir, "art_index_yolo.pkl")
+        index_path = os.path.join(self.debug_dir, "art_index_yolo.npz")
+        legacy_pickle_path = os.path.join(self.debug_dir, "art_index_yolo.pkl")
         img_dir = "data/images"
 
         # Load Cache (if not forced)
         if not force and os.path.exists(index_path) and not self.art_index:
-            try:
-                with open(index_path, "rb") as f:
-                    loaded_index = pickle.load(f)
-                    if loaded_index and len(loaded_index) > 0:
-                        self.art_index = loaded_index
-                        logger.info(f"Loaded Art Index: {len(self.art_index)} items")
-                        return
-                    else:
-                        logger.info("Cached Art Index is empty. Rebuilding...")
-            except Exception as e:
-                logger.error(f"Failed to load cache: {e}")
+            loaded_index = self._load_art_index_cache(index_path)
+            if loaded_index:
+                self.art_index = loaded_index
+                logger.info(f"Loaded Art Index: {len(self.art_index)} items")
+                return
+            logger.info("Cached Art Index is empty or invalid. Rebuilding...")
+        elif not force and not os.path.exists(index_path) and os.path.exists(legacy_pickle_path):
+            logger.warning(
+                f"Ignoring legacy pickle art index cache ({legacy_pickle_path}) for security; "
+                "rebuilding safe .npz cache."
+            )
 
         # If cache failed or didn't exist, check images
         if not os.path.exists(img_dir):
@@ -336,10 +407,9 @@ class ScannerManager:
         self.art_index = new_index
         logger.info(f"Art Index complete: {len(self.art_index)} items")
 
-        # Save Cache
+        # Save Cache safely without pickle
         try:
-            with open(index_path, "wb") as f:
-                pickle.dump(self.art_index, f)
+            self._save_art_index_cache(index_path, self.art_index)
         except Exception as e:
             logger.error(f"Failed to save cache: {e}")
 
