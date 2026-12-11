@@ -1,12 +1,12 @@
 import json
 import yaml
 import os
+import tempfile
 import time
 import logging
 import unicodedata
-import uuid
 from urllib.parse import unquote
-from typing import List, Optional
+from typing import Any, Callable, List, Optional
 from src.core.models import Collection, Deck
 
 DATA_DIR = "data"
@@ -81,23 +81,15 @@ class PersistenceManager:
             logger.error(f"Error loading collection {filename}: {e}")
             raise
 
-    def save_collection(self, collection: Collection, filename: str):
-        """Saves a collection to a file."""
-        filename = sanitize_collection_filename(filename)
-        logger.info(f"Saving collection: {filename}")
-        filepath = os.path.join(self.data_dir, filename)
-        data = collection.model_dump(mode='json')
-        # Use UUID to prevent collisions if multiple saves run concurrently
-        temp_filepath = filepath + f".{uuid.uuid4()}.tmp"
-
+    def _atomic_write_text(self, filepath: str, writer: Callable[[Any], None]) -> None:
+        """Atomically writes UTF-8 text via a temp file and cleans up on failure."""
+        abs_path = os.path.abspath(filepath)
+        directory = os.path.dirname(abs_path)
+        os.makedirs(directory, exist_ok=True)
+        fd, temp_filepath = tempfile.mkstemp(prefix=".openyugi-", suffix=".tmp", dir=directory)
         try:
-            with open(temp_filepath, 'w', encoding='utf-8') as f:
-                if filename.endswith('.json'):
-                    json.dump(data, f, indent=2)
-                elif filename.endswith(('.yaml', '.yml')):
-                    yaml.safe_dump(data, f)
-                else:
-                    raise ValueError("Unsupported file format")
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                writer(f)
                 f.flush()
                 os.fsync(f.fileno())
 
@@ -105,20 +97,41 @@ class PersistenceManager:
             max_retries = 3
             for attempt in range(max_retries):
                 try:
-                    os.replace(temp_filepath, filepath)
+                    os.replace(temp_filepath, abs_path)
                     break
-                except PermissionError as e:
+                except PermissionError:
                     if attempt < max_retries - 1:
-                        time.sleep(0.1)  # Wait a bit before retrying
+                        time.sleep(0.1)
                     else:
-                        raise e
-        except Exception as e:
-            logger.error(f"Error saving collection {filename}: {e}")
+                        raise
+        except Exception:
             if os.path.exists(temp_filepath):
                 try:
                     os.remove(temp_filepath)
-                except OSError:
-                    pass
+                except OSError as cleanup_err:
+                    logger.warning(f"Failed to remove temporary file {temp_filepath}: {cleanup_err}")
+            raise
+
+    def save_collection(self, collection: Collection, filename: str):
+        """Saves a collection to a file."""
+        filename = sanitize_collection_filename(filename)
+        if not filename.endswith(('.json', '.yaml', '.yml')):
+            raise ValueError("Unsupported file format")
+
+        logger.info(f"Saving collection: {filename}")
+        filepath = os.path.join(self.data_dir, filename)
+        data = collection.model_dump(mode='json')
+
+        def _write(f):
+            if filename.endswith('.json'):
+                json.dump(data, f, indent=2)
+            else:
+                yaml.safe_dump(data, f)
+
+        try:
+            self._atomic_write_text(filepath, _write)
+        except Exception as e:
+            logger.error(f"Error saving collection {filename}: {e}")
             raise
 
     # --- Deck Management ---
@@ -233,21 +246,22 @@ class PersistenceManager:
         logger.info(f"Saving deck: {filename} to group {group}")
         filepath = os.path.join(group_dir, filename)
 
+        def _write(f):
+            f.write("#created by OpenYugi\n")
+            f.write("#main\n")
+            for card_id in deck.main:
+                f.write(f"{card_id}\n")
+
+            f.write("#extra\n")
+            for card_id in deck.extra:
+                f.write(f"{card_id}\n")
+
+            f.write("!side\n")
+            for card_id in deck.side:
+                f.write(f"{card_id}\n")
+
         try:
-            with open(filepath, 'w', encoding='utf-8') as f:
-                f.write("#created by OpenYugi\n")
-                f.write("#main\n")
-                for card_id in deck.main:
-                    f.write(f"{card_id}\n")
-
-                f.write("#extra\n")
-                for card_id in deck.extra:
-                    f.write(f"{card_id}\n")
-
-                f.write("!side\n")
-                for card_id in deck.side:
-                    f.write(f"{card_id}\n")
-
+            self._atomic_write_text(filepath, _write)
         except Exception as e:
             logger.error(f"Error saving deck {filename}: {e}")
             raise
@@ -260,8 +274,7 @@ class PersistenceManager:
         filepath = os.path.join(group_dir, filename)
 
         try:
-            with open(filepath, 'w', encoding='utf-8') as f:
-                f.write(content)
+            self._atomic_write_text(filepath, lambda f: f.write(content))
         except Exception as e:
             logger.error(f"Error saving deck content {filename}: {e}")
             raise
@@ -327,8 +340,7 @@ class PersistenceManager:
         try:
             current = self.load_ui_state()
             current.update(state)
-            with open(filepath, 'w', encoding='utf-8') as f:
-                json.dump(current, f, indent=2)
+            self._atomic_write_text(filepath, lambda f: json.dump(current, f, indent=2))
         except Exception as e:
             logger.error(f"Error saving UI state: {e}")
 
