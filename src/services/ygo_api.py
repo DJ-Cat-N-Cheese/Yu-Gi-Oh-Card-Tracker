@@ -7,8 +7,15 @@ except ImportError:
     HAS_ORJSON = False
 import os
 import asyncio
+import tempfile
 import uuid
 import logging
+try:
+    import aiofiles
+    HAS_AIOFILES = True
+except ImportError:
+    aiofiles = None
+    HAS_AIOFILES = False
 from typing import List, Optional, Callable, Dict, Any, Tuple
 from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
@@ -28,6 +35,20 @@ logger = logging.getLogger(__name__)
 
 def parse_cards_data(data: List[dict]) -> List[ApiCard]:
     return [ApiCard(**c) for c in data]
+
+
+def _parse_json_bytes(raw: bytes) -> Any:
+    if HAS_ORJSON:
+        return orjson.loads(raw)
+    return json.loads(raw.decode('utf-8'))
+
+
+def _serialize_cards(cards: List[ApiCard]) -> List[dict]:
+    if not cards:
+        return []
+    if hasattr(cards[0], 'model_dump'):
+        return [c.model_dump(mode='json', by_alias=True) for c in cards]
+    return [c.dict(by_alias=True) for c in cards]
 
 class YugiohService:
     def __init__(self):
@@ -111,6 +132,15 @@ class YugiohService:
         filename = "card_db.json" if language == "en" else f"card_db_{language}.json"
         return os.path.join(DB_DIR, filename)
 
+    async def _run_off_loop(self, func: Callable, *args, **kwargs):
+        """Runs a blocking/CPU callable via NiceGUI io_bound with asyncio.to_thread fallback."""
+        try:
+            if hasattr(run, 'io_bound'):
+                return await run.io_bound(func, *args, **kwargs)
+        except RuntimeError:
+            pass
+        return await asyncio.to_thread(func, *args, **kwargs)
+
     async def fetch_card_database(self, language: str = "en") -> int:
         """Downloads the full database from the API and merges it with local data."""
         logger.info(f"Fetching card database for language: {language}")
@@ -118,11 +148,7 @@ class YugiohService:
         if language != "en":
             params["language"] = language
 
-        try:
-            response = await run.io_bound(requests.get, API_URL, params=params)
-        except RuntimeError:
-            # Fallback for testing environments without event loop integration
-            response = await asyncio.to_thread(requests.get, API_URL, params=params)
+        response = await self._run_off_loop(requests.get, API_URL, params=params)
 
         if response.status_code == 200:
             data = response.json()
@@ -130,10 +156,7 @@ class YugiohService:
             logger.info(f"Fetched {len(cards_data)} cards from API.")
 
             # Parse new API data
-            try:
-                api_cards = await run.io_bound(parse_cards_data, cards_data)
-            except RuntimeError:
-                api_cards = parse_cards_data(cards_data)
+            api_cards = await self._run_off_loop(parse_cards_data, cards_data)
 
             # Filter out cards without sets (unreleased/leaked cards)
             api_cards = [c for c in api_cards if c.card_sets]
@@ -142,24 +165,14 @@ class YugiohService:
             local_cards = []
             try:
                 # Attempt to read file directly to avoid recursive fetch
-                if hasattr(run, 'io_bound'):
-                     local_raw = await run.io_bound(self._read_db_file, language)
-                else:
-                     local_raw = self._read_db_file(language)
-
+                local_raw = await self._read_db_file_async(language)
                 if local_raw:
-                    try:
-                        local_cards = await run.io_bound(parse_cards_data, local_raw) if hasattr(run, 'io_bound') else parse_cards_data(local_raw)
-                    except RuntimeError:
-                        local_cards = parse_cards_data(local_raw)
+                    local_cards = await self._run_off_loop(parse_cards_data, local_raw)
             except (FileNotFoundError, json.JSONDecodeError):
                 logger.info("No valid local database found, starting fresh.")
 
             # Merge
-            try:
-                 merged_cards = await run.io_bound(self._merge_database_data, local_cards, api_cards)
-            except RuntimeError:
-                 merged_cards = self._merge_database_data(local_cards, api_cards)
+            merged_cards = await self._run_off_loop(self._merge_database_data, local_cards, api_cards)
 
             # Save merged data
             await self.save_card_database(merged_cards, language)
@@ -171,27 +184,8 @@ class YugiohService:
 
     def _merge_database_data(self, local_cards: List[ApiCard], api_cards: List[ApiCard]) -> List[ApiCard]:
         """Merges API data into local data, preserving custom variants and IDs."""
-
-        # PRE-CLEANUP: Ensure all local sets have valid IDs before merging.
-        # This prevents duplicate/missing/empty IDs from causing drops during deduplication.
-        for l_card in local_cards:
-            # Fallback default image id
-            l_default_img = l_card.card_images[0].id if l_card.card_images else None
-
-            for s in l_card.card_sets:
-                # 1. Ensure image_id is present
-                if s.image_id is None:
-                    s.image_id = l_default_img
-
-                # 2. Ensure variant_id is present and valid (not None or empty string)
-                if not s.variant_id:
-                    s.variant_id = generate_variant_id(
-                        l_card.id, s.set_code, s.set_rarity, s.image_id
-                    )
-
         local_map = {c.id: c for c in local_cards}
         merged_list = []
-
         processed_card_ids = set()
 
         for api_card in api_cards:
@@ -199,50 +193,46 @@ class YugiohService:
             local_card = local_map.get(api_card.id)
 
             # Determine default image ID for this card (fallback if specific mapping missing)
-            default_image_id = None
-            if api_card.card_images:
-                default_image_id = api_card.card_images[0].id
+            default_image_id = api_card.card_images[0].id if api_card.card_images else None
 
             if local_card:
                 # Use API card as base for stats/text, but merge sets
                 merged_card = api_card.model_copy() if hasattr(api_card, 'model_copy') else api_card.copy()
 
-                # Map local sets by (code, rarity) for matching
-                # Note: We group by key because there might be multiple (e.g. alt arts)
-                local_sets_map = {}
+                # Normalize local sets in a single pass while grouping by (code, rarity).
+                # Grouping uses lists because multiple alt-art variants can share code+rarity.
+                local_default_img = (
+                    local_card.card_images[0].id if local_card.card_images else default_image_id
+                )
+                local_sets_map: Dict[Tuple[str, str], List[ApiCardSet]] = {}
                 for s in local_card.card_sets:
+                    if s.image_id is None:
+                        s.image_id = local_default_img
+                    if not s.variant_id:
+                        s.variant_id = generate_variant_id(
+                            local_card.id, s.set_code, s.set_rarity, s.image_id
+                        )
                     key = (s.set_code, s.set_rarity)
-                    if key not in local_sets_map:
-                        local_sets_map[key] = []
-                    local_sets_map[key].append(s)
+                    local_sets_map.setdefault(key, []).append(s)
 
                 merged_sets = []
-                processed_local_sets = set() # Track by variant_id
+                processed_local_sets = set()  # Track by variant_id
 
                 for api_set in api_card.card_sets:
                     key = (api_set.set_code, api_set.set_rarity)
-                    if key in local_sets_map:
+                    matching_local = local_sets_map.get(key)
+                    if matching_local:
                         # Match found. Update all matching local sets with fresh price/info
-                        # but keep their IDs and image_ids
-                        for local_s in local_sets_map[key]:
-                            # This check is now safe because we pre-cleaned variant_id
+                        # while keeping their IDs and image_ids.
+                        for local_s in matching_local:
                             if local_s.variant_id in processed_local_sets:
                                 continue
 
                             # Update mutable fields from API
                             local_s.set_price = api_set.set_price
 
-                            # (Redundant safety check, already handled in pre-cleanup but harmless to keep if logic changes)
-                            if local_s.image_id is None:
-                                local_s.image_id = default_image_id
-                            if not local_s.variant_id:
-                                local_s.variant_id = generate_variant_id(
-                                    api_card.id, local_s.set_code, local_s.set_rarity, local_s.image_id
-                                )
-
                             # Keep local_s in merged list
                             merged_sets.append(local_s)
-                            # Mark as processed
                             processed_local_sets.add(local_s.variant_id)
                     else:
                         # New set from API
@@ -258,14 +248,8 @@ class YugiohService:
                 for sets in local_sets_map.values():
                     for s in sets:
                         if s.variant_id not in processed_local_sets:
-                            # Ensure IDs for local orphans too
-                            if s.image_id is None:
-                                s.image_id = default_image_id
-                            if s.variant_id is None:
-                                s.variant_id = generate_variant_id(
-                                    api_card.id, s.set_code, s.set_rarity, s.image_id
-                                )
                             merged_sets.append(s)
+                            processed_local_sets.add(s.variant_id)
 
                 merged_card.card_sets = merged_sets
                 merged_list.append(merged_card)
@@ -280,10 +264,17 @@ class YugiohService:
                     )
                 merged_list.append(api_card)
 
-        # Add any local cards that were NOT in the API (e.g. custom cards)
-        # We previously dropped them, but now we keep them to prevent data loss.
+        # Preserve any local cards that were NOT in the API (e.g. custom cards)
         for l_card in local_cards:
             if l_card.id not in processed_card_ids:
+                l_default_img = l_card.card_images[0].id if l_card.card_images else None
+                for s in l_card.card_sets:
+                    if s.image_id is None:
+                        s.image_id = l_default_img
+                    if not s.variant_id:
+                        s.variant_id = generate_variant_id(
+                            l_card.id, s.set_code, s.set_rarity, s.image_id
+                        )
                 merged_list.append(l_card)
 
         return merged_list
@@ -297,16 +288,9 @@ class YugiohService:
         if not cards:
             return
 
-        # Serialize
-        if hasattr(cards[0], 'model_dump'):
-             raw_data = [c.model_dump(mode='json', by_alias=True) for c in cards]
-        else:
-             raw_data = [c.dict(by_alias=True) for c in cards]
-
-        try:
-            await run.io_bound(self._save_db_file, raw_data, language)
-        except RuntimeError:
-            await asyncio.to_thread(self._save_db_file, raw_data, language)
+        # Serialize off the event loop before writing atomically
+        raw_data = await self._run_off_loop(_serialize_cards, cards)
+        await self._run_off_loop(self._save_db_file, raw_data, language)
 
     def _save_db_file(self, data, language: str = "en"):
         if not os.path.exists(DB_DIR):
@@ -567,10 +551,7 @@ class YugiohService:
             await self.fetch_card_database(language)
 
         if os.path.exists(db_file):
-            try:
-                data = await run.io_bound(self._read_db_file, language)
-            except RuntimeError:
-                data = await asyncio.to_thread(self._read_db_file, language)
+            data = await self._read_db_file_async(language)
             if isinstance(data, list):
                 unique = len(data)
                 variants = sum(len(c.get('card_sets', [])) for c in data if isinstance(c, dict))
@@ -590,13 +571,9 @@ class YugiohService:
 
         if language not in self._cards_cache and os.path.exists(db_file):
              logger.info(f"Loading database from disk: {db_file}")
-             # Read file
-             try:
-                 data = await run.io_bound(self._read_db_file, language)
-                 parsed_cards = await run.io_bound(parse_cards_data, data)
-             except RuntimeError:
-                 data = await asyncio.to_thread(self._read_db_file, language)
-                 parsed_cards = parse_cards_data(data)
+             # Read asynchronously and parse off the event loop
+             data = await self._read_db_file_async(language)
+             parsed_cards = await self._run_off_loop(parse_cards_data, data)
 
              self._cards_cache[language] = parsed_cards
              self._rebuild_card_lookups(language, parsed_cards)
@@ -604,6 +581,18 @@ class YugiohService:
              logger.info(f"Loaded {len(parsed_cards)} cards.")
 
         return self._cards_cache.get(language, [])
+
+    async def _read_db_file_async(self, language: str = "en") -> Any:
+        db_file = self._get_db_file(language)
+        return await self._read_json_file_async(db_file)
+
+    async def _read_json_file_async(self, filepath: str) -> Any:
+        """Reads a JSON file asynchronously via aiofiles and parses off the event loop."""
+        if HAS_AIOFILES:
+            async with aiofiles.open(filepath, 'rb') as f:
+                raw = await f.read()
+            return await self._run_off_loop(_parse_json_bytes, raw)
+        return await self._run_off_loop(self._read_json_file, filepath)
 
     def _read_db_file(self, language: str = "en"):
         db_file = self._get_db_file(language)
@@ -619,14 +608,31 @@ class YugiohService:
                 return json.load(f)
 
     def _save_json_file(self, filepath: str, data: Any):
-        """Saves a JSON file using orjson if available, otherwise json. Blocks."""
-        if HAS_ORJSON:
-            with open(filepath, 'wb') as f:
-                f.write(orjson.dumps(data))
-        else:
-            with open(filepath, 'w', encoding='utf-8') as f:
-                # Use standard separators to match orjson compactness
-                json.dump(data, f, separators=(',', ':'))
+        """Atomically saves a JSON file using orjson if available, otherwise json. Blocks."""
+        abs_path = os.path.abspath(filepath)
+        directory = os.path.dirname(abs_path)
+        os.makedirs(directory, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(prefix='.openyugi-json-', suffix='.tmp', dir=directory)
+        try:
+            if HAS_ORJSON:
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(orjson.dumps(data))
+                    f.flush()
+                    os.fsync(f.fileno())
+            else:
+                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    # Use standard separators to match orjson compactness
+                    json.dump(data, f, separators=(',', ':'))
+                    f.flush()
+                    os.fsync(f.fileno())
+            os.replace(tmp_path, abs_path)
+        except Exception:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError as cleanup_err:
+                    logger.warning(f"Failed to remove temporary file {tmp_path}: {cleanup_err}")
+            raise
 
     def get_card(self, card_id: int, language: str = "en") -> Optional[ApiCard]:
         if language not in self._cards_by_id and language in self._cards_cache:
@@ -711,10 +717,7 @@ class YugiohService:
         # Try load from disk if not forcing refresh
         if not force_refresh and os.path.exists(SETS_FILE):
              try:
-                 try:
-                     data = await run.io_bound(self._read_json_file, SETS_FILE)
-                 except RuntimeError:
-                     data = await asyncio.to_thread(self._read_json_file, SETS_FILE)
+                 data = await self._read_json_file_async(SETS_FILE)
 
                  if data:
                      # Validate structure - check if values are strings (old format) or dicts (new format)
@@ -729,10 +732,7 @@ class YugiohService:
                  logger.error(f"Error reading sets file: {e}")
 
         logger.info("Fetching global card sets from API...")
-        try:
-            response = await run.io_bound(requests.get, SETS_API_URL)
-        except RuntimeError:
-            response = await asyncio.to_thread(requests.get, SETS_API_URL)
+        response = await self._run_off_loop(requests.get, SETS_API_URL)
 
         if response.status_code == 200:
             sets_data = response.json()
@@ -774,10 +774,7 @@ class YugiohService:
             # Save to disk
             try:
                 if not os.path.exists(DB_DIR): os.makedirs(DB_DIR)
-                try:
-                    await run.io_bound(self._save_json_file, SETS_FILE, self._sets_cache)
-                except RuntimeError:
-                    await asyncio.to_thread(self._save_json_file, SETS_FILE, self._sets_cache)
+                await self._run_off_loop(self._save_json_file, SETS_FILE, self._sets_cache)
             except Exception as e:
                 logger.error(f"Error saving sets file: {e}")
         else:
@@ -1312,10 +1309,7 @@ class YugiohService:
 
                 if cache_updated:
                     try:
-                        if hasattr(run, 'io_bound'):
-                            await run.io_bound(self._save_json_file, SETS_FILE, self._sets_cache)
-                        else:
-                            await asyncio.to_thread(self._save_json_file, SETS_FILE, self._sets_cache)
+                        await self._run_off_loop(self._save_json_file, SETS_FILE, self._sets_cache)
                     except Exception as e:
                         logger.error(f"Error saving sets file: {e}")
 
