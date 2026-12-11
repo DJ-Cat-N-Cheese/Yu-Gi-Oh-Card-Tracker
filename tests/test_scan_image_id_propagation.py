@@ -68,21 +68,10 @@ async def _test_image_id_propagation():
         print("Processing pending lookups...")
         await manager.process_pending_lookups()
 
-        try:
-            result = manager.get_latest_result()
-            print(f"Result keys: {result.keys() if result else 'None'}")
-
-            if result and 'image_id' in result:
-                print(f"SUCCESS: image_id found in result: {result['image_id']}")
-                if result['image_id'] == 99999:
-                    print("Verified value matches.")
-                else:
-                    print(f"Value mismatch. Expected 99999, got {result['image_id']}")
-            else:
-                print("FAILURE: image_id NOT found in result.")
-
-        except queue.Empty:
-            print("FAILURE: No result in queue.")
+        result = manager.get_latest_result()
+        assert result is not None, "Expected scan result in result queue"
+        assert 'image_id' in result, "Expected image_id key in scan result"
+        assert result['image_id'] == 99999, f"Expected 99999, got {result['image_id']}"
 
 if __name__ == "__main__":
     test_image_id_propagation()

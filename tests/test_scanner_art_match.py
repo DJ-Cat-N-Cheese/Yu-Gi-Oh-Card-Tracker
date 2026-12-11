@@ -3,37 +3,44 @@ from unittest.mock import MagicMock, patch, mock_open
 import numpy as np
 import os
 import sys
+from tests.mock_imports import import_with_module_mocks
 
 # Ensure src in path
 sys.path.append(os.getcwd())
 
-# Mock modules if missing
-from unittest.mock import MagicMock
-sys.modules['langdetect'] = MagicMock()
-sys.modules['easyocr'] = MagicMock()
-sys.modules['keras_ocr'] = MagicMock()
-sys.modules['doctr'] = MagicMock()
-sys.modules['doctr.io'] = MagicMock()
-sys.modules['doctr.models'] = MagicMock()
-sys.modules['mmocr'] = MagicMock()
-sys.modules['mmocr.apis'] = MagicMock()
+_SCANNER_MOCKS = {
+    'cv2': MagicMock(),
+    'torch': MagicMock(),
+    'ultralytics': MagicMock(),
+    'langdetect': MagicMock(),
+    'easyocr': MagicMock(),
+    'keras_ocr': MagicMock(),
+    'doctr': MagicMock(),
+    'doctr.io': MagicMock(),
+    'doctr.models': MagicMock(),
+    'mmocr': MagicMock(),
+    'mmocr.apis': MagicMock(),
+}
 
-# Ensure we have a YOLO class in pipeline even if import failed
-# We can inject it into the module manually if we want, or just ensure import succeeds by mocking dependencies.
-# If ultralytics is present, it imports.
-# If langdetect is missing, the whole block fails.
-# By mocking langdetect, the block should succeed (assuming ultralytics is installed).
-# I installed ultralytics, numpy, cv2 earlier.
+scanner_pipeline = import_with_module_mocks(
+    'src.services.scanner.pipeline',
+    _SCANNER_MOCKS,
+    purge=('src.services.scanner',),
+)
+scanner_manager_module = import_with_module_mocks(
+    'src.services.scanner.manager',
+    {**_SCANNER_MOCKS, 'src.services.scanner.pipeline': scanner_pipeline},
+    purge=('src.services.scanner',),
+)
 
-from src.services.scanner.pipeline import CardScanner
-import src.services.scanner.pipeline as scanner_pipeline
-from src.services.scanner.manager import ScannerManager
+CardScanner = scanner_pipeline.CardScanner
+ScannerManager = scanner_manager_module.ScannerManager
 from src.services.scanner.models import ScanDebugReport
 
 class TestScannerArtMatch(unittest.TestCase):
     def setUp(self):
         scanner_pipeline.np = np
-        self.yolo_patcher = patch('src.services.scanner.pipeline.YOLO', create=True)
+        self.yolo_patcher = patch.object(scanner_pipeline, 'YOLO', create=True)
         self.MockYOLO = self.yolo_patcher.start()
 
     def tearDown(self):
@@ -63,8 +70,7 @@ class TestScannerArtMatch(unittest.TestCase):
         # Check if called
         self.MockYOLO.return_value.assert_called()
 
-    @patch('src.services.scanner.manager.ScannerManager.get_debug_snapshot', return_value={})
-    def test_manager_build_index(self, mock_snap):
+    def test_manager_build_index(self):
         manager = ScannerManager()
         manager.scanner = MagicMock()
 
@@ -72,9 +78,10 @@ class TestScannerArtMatch(unittest.TestCase):
         manager.scanner.extract_yolo_features.return_value = np.array([0.1, 0.2])
 
         # Mock filesystem
-        with patch('os.listdir', return_value=['img1.jpg', 'img2.png', 'other.txt']), \
+        with patch.object(scanner_manager_module.ScannerManager, 'get_debug_snapshot', return_value={}), \
+             patch('os.listdir', return_value=['img1.jpg', 'img2.png', 'other.txt']), \
              patch('os.path.exists', return_value=True), \
-             patch('src.services.scanner.manager.cv2') as mock_cv2, \
+             patch.object(scanner_manager_module, 'cv2') as mock_cv2, \
              patch('builtins.open', mock_open()) as mocked_file, \
              patch('pickle.load', side_effect=Exception("No cache")), \
              patch('pickle.dump') as mock_dump:

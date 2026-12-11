@@ -22,18 +22,13 @@ try:
 except ImportError:
     cv2 = None
 
+from src.services.scanner.models import (
+    ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent
+)
 if SCANNER_AVAILABLE:
     from src.services.scanner.pipeline import CardScanner
-    from src.services.scanner.models import (
-        ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent
-    )
 else:
     CardScanner = None
-    # Dummy models if needed, but we check availability first
-    # Need to define dummies for type hinting if module not avail
-    class ScanEvent: pass
-    class ScanRequest: pass
-    class ScanDebugReport: pass
 
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager

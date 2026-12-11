@@ -3,20 +3,21 @@ from unittest.mock import AsyncMock, patch
 import os
 import json
 import asyncio
+import tempfile
 from src.services.ygo_api import YugiohService, SETS_FILE
 
 class TestYugiohServiceIO(unittest.TestCase):
     def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
         self.service = YugiohService()
-        self.test_file = "test_io.json"
+        self.test_file = os.path.join(self.temp_dir.name, "test_io.json")
         # Data matching the expected structure of sets.json (new format)
         self.data = {
             "SET1": {"name": "Test Set", "code": "SET1", "image": "img", "date": "2023", "count": 10}
         }
 
     def tearDown(self):
-        if os.path.exists(self.test_file):
-            os.remove(self.test_file)
+        self.temp_dir.cleanup()
 
     def test_read_write_json_file(self):
         # Test Save
@@ -37,29 +38,14 @@ class TestYugiohServiceIO(unittest.TestCase):
         with patch('src.services.ygo_api.run.io_bound', new_callable=AsyncMock) as mock_io_bound:
             mock_io_bound.return_value = self.data
 
-            # Setup a fake sets file so it tries to read from disk
-            # Ensure the directory exists because _save_json_file might rely on it or the main code does
-            # but _save_json_file just opens. The main code ensures dir exists.
-            # We'll rely on setUp creating a valid state or just writing to SETS_FILE (mocked or real)
-            # Actually writing to SETS_FILE is dangerous if it overwrites real data.
-            # But SETS_FILE is imported. We should probably patch SETS_FILE path,
-            # but simpler to just write it if we know we are in a sandbox.
-            # Just to be safe, we'll write it, then restore it or delete it.
-
-            # Use a safe path
-            safe_sets_file = "test_sets.json"
+            safe_sets_file = os.path.join(self.temp_dir.name, "test_sets.json")
             with patch('src.services.ygo_api.SETS_FILE', safe_sets_file):
                 self.service._save_json_file(safe_sets_file, self.data)
 
                 # Since fetch_all_sets is async, we need to run it
                 asyncio.run(self.service.fetch_all_sets(force_refresh=False))
 
-                # Clean up
-                if os.path.exists(safe_sets_file):
-                    os.remove(safe_sets_file)
-
             # Verify io_bound was called
-            # It should have been called to read the file
             mock_io_bound.assert_called()
 
     def test_orjson_usage(self):
