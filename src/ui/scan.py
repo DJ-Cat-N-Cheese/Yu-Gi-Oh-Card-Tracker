@@ -196,6 +196,12 @@ JS_CAMERA_CODE = """
 @media (max-width: 767px) {
     .scan-hide-mobile { display: none !important; }
     .scan-show-mobile { display: inline-flex !important; }
+    .scan-hud-btn,
+    .scan-hud-top button,
+    .scan-hud-top select {
+        min-height: 44px !important;
+        min-width: 44px !important;
+    }
 }
 @media (prefers-reduced-motion: reduce) {
     .scan-reticle,
@@ -228,8 +234,7 @@ window._hfPrevGray = null;
 window._hfLocked = null;
 window._hfState = 'idle';
 window._hfSettleCount = 0;
-window._hfAbsentCount = 0;
-window._hfMotionBurstCount = 0;
+window._hfDisruptionCount = 0;
 window._hfSwapCandidateCount = 0;
 window._hfAudioCtx = null;
 
@@ -414,8 +419,7 @@ function resetHandsFreeState() {
     window._hfState = 'idle';
     window._hfLocked = null;
     window._hfSettleCount = 0;
-    window._hfAbsentCount = 0;
-    window._hfMotionBurstCount = 0;
+    window._hfDisruptionCount = 0;
     window._hfSwapCandidateCount = 0;
     window._hfPrevGray = null;
 }
@@ -466,51 +470,44 @@ function startHandsFreeLoop() {
                 }
             }
         } else {
-            // Locked stationary state
-            if (!m.cardPresent) {
-                window._hfAbsentCount++;
+            // Locked stationary state: unified disruption counter (absent OR motion >= 14.0)
+            // so interleaved hand-occlusion + 1-frame absence unlocks reliably across 2 frames.
+            const isAbsent = !m.cardPresent;
+            const isMotionBurst = m.motionMad >= 14.0;
+            if (isAbsent || isMotionBurst) {
+                window._hfDisruptionCount++;
                 window._hfSwapCandidateCount = 0;
-                window._hfMotionBurstCount = 0;
-                if (window._hfAbsentCount >= 2) {
-                    window._hfState = 'idle';
+                if (window._hfDisruptionCount >= 2) {
+                    window._hfState = isAbsent ? 'idle' : 'settling';
                     window._hfLocked = null;
-                    window._hfAbsentCount = 0;
+                    window._hfDisruptionCount = 0;
                     window._hfSettleCount = 0;
-                    updateHudDom('Waiting', 'state-waiting', 'Card removed · Place next card', false);
-                }
-            } else {
-                window._hfAbsentCount = 0;
-                if (m.motionMad >= 14.0) {
-                    window._hfMotionBurstCount++;
-                    window._hfSwapCandidateCount = 0;
-                    if (window._hfMotionBurstCount >= 2) {
-                        window._hfState = 'settling';
-                        window._hfLocked = null;
-                        window._hfMotionBurstCount = 0;
-                        window._hfSettleCount = 0;
+                    if (isAbsent) {
+                        updateHudDom('Waiting', 'state-waiting', 'Card removed · Place next card', false);
+                    } else {
                         updateHudDom('Settling', 'state-settling', 'Motion detected · Settling next card…', false);
                     }
-                } else {
-                    window._hfMotionBurstCount = 0;
-                    if (m.motionMad <= 5.0 && window._hfLocked) {
-                        const base = window._hfLocked;
-                        const disp = Math.hypot(m.cx - base.cx, m.cy - base.cy);
-                        const dhashDist = _hammingHex64(m.dhashHex, base.dhashHex);
-                        let bSum = 0;
-                        for (let i = 0; i < 64; i++) bSum += Math.abs(m.borderSample[i] - base.borderSample[i]);
-                        borderMad = bSum / 64.0;
-                        for (let i = 0; i < 16; i++) histDelta += Math.abs(m.hist[i] - base.hist[i]);
+                }
+            } else {
+                window._hfDisruptionCount = 0;
+                if (m.motionMad <= 5.0 && window._hfLocked) {
+                    const base = window._hfLocked;
+                    const disp = Math.hypot(m.cx - base.cx, m.cy - base.cy);
+                    const dhashDist = _hammingHex64(m.dhashHex, base.dhashHex);
+                    let bSum = 0;
+                    for (let i = 0; i < 64; i++) bSum += Math.abs(m.borderSample[i] - base.borderSample[i]);
+                    borderMad = bSum / 64.0;
+                    for (let i = 0; i < 16; i++) histDelta += Math.abs(m.hist[i] - base.hist[i]);
 
-                        const swapped = (dhashDist >= 10) || (disp >= 0.025) || (borderMad >= 8.0) || (histDelta >= 0.12);
-                        if (swapped) {
-                            window._hfSwapCandidateCount++;
-                            if (window._hfSwapCandidateCount >= 2) {
-                                shouldCapture = true;
-                                trigger = dhashDist >= 10 ? 'different_card_dhash' : (disp >= 0.025 ? 'pose_shift' : 'subtle_visual_shift');
-                            }
-                        } else {
-                            window._hfSwapCandidateCount = 0;
+                    const swapped = (dhashDist >= 10) || (disp >= 0.025) || (borderMad >= 8.0) || (histDelta >= 0.12);
+                    if (swapped) {
+                        window._hfSwapCandidateCount++;
+                        if (window._hfSwapCandidateCount >= 2) {
+                            shouldCapture = true;
+                            trigger = dhashDist >= 10 ? 'different_card_dhash' : (disp >= 0.025 ? 'pose_shift' : 'subtle_visual_shift');
                         }
+                    } else {
+                        window._hfSwapCandidateCount = 0;
                     }
                 }
             }
@@ -520,8 +517,7 @@ function startHandsFreeLoop() {
             window._hfLocked = m;
             window._hfState = 'locked';
             window._hfSettleCount = 0;
-            window._hfAbsentCount = 0;
-            window._hfMotionBurstCount = 0;
+            window._hfDisruptionCount = 0;
             window._hfSwapCandidateCount = 0;
 
             // <150ms immediate visual pulse + optional Web Audio chime
@@ -1043,9 +1039,23 @@ class ScanPage:
                     total += int(entry.quantity)
         return total
 
-    def on_auto_slot_toggle(self, e):
+    async def _persist_slot_state_async(self):
+        """Persists SessionSlotTracker page/slot/enabled off the event loop for crash recovery."""
+        try:
+            await run.io_bound(
+                persistence.save_ui_state,
+                {
+                    'scan_auto_slot': self.slot_tracker.enabled,
+                    'scan_slot_page': self.slot_tracker.page,
+                    'scan_slot_num': self.slot_tracker.slot,
+                },
+            )
+        except Exception as e:
+            logger.error(f"Failed to persist slot state: {e}")
+
+    async def on_auto_slot_toggle(self, e):
         self.slot_tracker.enabled = bool(e.value)
-        persistence.save_ui_state({'scan_auto_slot': self.slot_tracker.enabled})
+        await self._persist_slot_state_async()
         self.render_session_stats.refresh()
 
     @ui.refreshable
@@ -1162,7 +1172,10 @@ class ScanPage:
         self.recent_collection = Collection(name="Recent Scans")
         self.state_machine.reset()
         self.pending_review_count = 0
-        self.save_recent_scans()
+        self.slot_tracker.page = 1
+        self.slot_tracker.slot = 1
+        await self.save_recent_scans_async()
+        await self._persist_slot_state_async()
         await self.load_data()
         self.render_session_stats.refresh()
         ui.notify("Scan session cleared.", type='info')
@@ -1361,7 +1374,7 @@ class ScanPage:
                  }
                  changelog_manager.log_change('scan_temp', mode, card_data, quantity)
 
-                 self.save_recent_scans()
+                 await self.save_recent_scans_async()
                  await self.load_data()
                  ui.notify('Entry updated.', type='positive')
 
@@ -1414,7 +1427,7 @@ class ScanPage:
                 'storage_location': entry.storage_location
              }
              changelog_manager.log_change('scan_temp', 'REMOVE', card_data, 1)
-             self.save_recent_scans()
+             await self.save_recent_scans_async()
              await self.load_data()
              ui.notify(f"Removed 1x {entry.api_card.name}", type='info')
 
@@ -1624,7 +1637,7 @@ class ScanPage:
             updated_count += qty
 
         if processed_changes:
-            self.save_recent_scans()
+            await self.save_recent_scans_async()
             changelog_manager.log_batch_change('scan_temp', f"Batch Update {len(processed_changes)} stacks", processed_changes)
             ui.notify(f"Updated {len(processed_changes)} entries", type='positive')
             await self.load_data()
@@ -1672,7 +1685,7 @@ class ScanPage:
             })
 
         if processed_changes:
-            self.save_recent_scans()
+            await self.save_recent_scans_async()
             changelog_manager.log_batch_change('scan_temp', f"Batch Remove {len(processed_changes)} entries", processed_changes)
             ui.notify(f"Removed {len(processed_changes)} entries", type='positive')
             await self.load_data()
@@ -1774,7 +1787,7 @@ class ScanPage:
                  self._update_entry_timestamp(card_data.get('card_id'), card_data, timestamp)
                  count += qty
 
-            self.save_recent_scans()
+            await self.save_recent_scans_async()
             await self.load_data()
             ui.notify(f"Restored {count} cards to Recent Scans.", type='positive')
 
@@ -1851,13 +1864,22 @@ class ScanPage:
             self.recent_collection = Collection(name="Recent Scans")
 
     def save_recent_scans(self):
-        """Atomically saves current scanned collection to staging file (crash-safe)."""
+        """Synchronous atomic save for non-async callers (migration/sync remove)."""
         temp_path = self.temp_scans_path
         try:
             data = self.recent_collection.model_dump(mode='json')
             atomic_save_json(temp_path, data)
         except Exception as e:
             logger.error(f"Failed to save recent scans: {e}")
+
+    async def save_recent_scans_async(self):
+        """Non-blocking crash-safe atomic save via run.io_bound (keeps NiceGUI event loop responsive)."""
+        temp_path = self.temp_scans_path
+        try:
+            data = self.recent_collection.model_dump(mode='json')
+            await run.io_bound(atomic_save_json, temp_path, data)
+        except Exception as e:
+            logger.error(f"Failed to save recent scans asynchronously: {e}")
 
     async def init_cameras(self):
         try:
@@ -1960,6 +1982,8 @@ class ScanPage:
             # But CollectionEditor.apply_change returns True/False.
             # I might need to find the entry and update it.
 
+            first_ed = bool(result_dict.get('first_edition', False) or self.default_first_ed)
+
             added = CollectionEditor.apply_change(
                 collection=self.recent_collection,
                 api_card=api_card,
@@ -1968,7 +1992,7 @@ class ScanPage:
                 language=result_dict.get('language', 'EN'),
                 quantity=1,
                 condition=self.default_condition,
-                first_edition=result_dict.get('first_edition', False),
+                first_edition=first_ed,
                 image_id=result_dict.get('image_id'),
                 variant_id=result_dict.get('variant_id'),
                 mode='ADD',
@@ -1992,7 +2016,7 @@ class ScanPage:
                 'rarity': result_dict.get('rarity'),
                 'language': result_dict.get('language', 'EN'),
                 'condition': self.default_condition,
-                'first_edition': result_dict.get('first_edition', False),
+                'first_edition': first_ed,
                 'variant_id': result_dict.get('variant_id'),
                 'image_id': result_dict.get('image_id'),
                 'storage_location': self.default_storage
@@ -2008,13 +2032,14 @@ class ScanPage:
                     'rarity': result_dict.get('rarity'),
                     'condition': self.default_condition,
                     'language': result_dict.get('language', 'EN'),
-                    'first_edition': result_dict.get('first_edition', False)
+                    'first_edition': first_ed
                 },
                 datetime.now().isoformat()
             )
 
             self.slot_tracker.advance()
-            self.save_recent_scans()
+            await self.save_recent_scans_async()
+            await self._persist_slot_state_async()
             await self.load_data()
             self.render_session_stats.refresh()
             ui.notify(f"Added: {result_dict.get('name')}", type='positive')
@@ -2119,7 +2144,8 @@ class ScanPage:
             elif last_change.get('action') == 'ADD':
                 self.slot_tracker.rewind()
 
-            self.save_recent_scans()
+            await self.save_recent_scans_async()
+            await self._persist_slot_state_async()
             await self.load_data()
             self.render_session_stats.refresh()
 
@@ -2201,9 +2227,10 @@ class ScanPage:
 
     async def start_camera(self):
         device_id = self.camera_select.value if self.camera_select else None
+        js_device_arg = json.dumps(device_id)
         try:
             self._sync_js_hands_free_config()
-            if await ui.run_javascript(f'startCamera("{device_id}")', timeout=20.0):
+            if await ui.run_javascript(f'startCamera({js_device_arg})', timeout=20.0):
                 scanner_service.scanner_manager.start()
                 if scanner_service.scanner_manager.is_paused():
                     scanner_service.scanner_manager.resume()
@@ -2356,7 +2383,7 @@ class ScanPage:
             # Clear Recent Scans
             self.recent_collection = Collection(name="Recent Scans")
             self.state_machine.reset()
-            self.save_recent_scans()
+            await self.save_recent_scans_async()
 
             await self.load_data()
             self.render_session_stats.refresh()
@@ -2366,14 +2393,15 @@ class ScanPage:
             logger.error(f"Error saving collection: {e}")
             ui.notify(f"Error saving collection: {e}", type='negative')
 
-    def _build_scan_options(self) -> Dict[str, Any]:
+    def _build_scan_options(self, hands_free: bool = False) -> Dict[str, Any]:
         return {
             "tracks": [self.selected_track],
             "preprocessing": self.preprocessing_mode,
             "art_match_yolo": self.art_match_yolo,
             "ambiguity_threshold": self.ambiguity_threshold,
             "save_warped_scan": self.save_warped_scan,
-            "save_raw_scan": self.save_raw_scan,
+            # Zero per-frame raw_hf_*.jpg disk churn during continuous hands-free bursts
+            "save_raw_scan": False if hands_free else self.save_raw_scan,
             "art_match_threshold": self.art_match_threshold,
             "rotation": self.rotation,
         }
@@ -2412,17 +2440,21 @@ class ScanPage:
                 border_mad=float(metrics['border_mad']) if 'border_mad' in metrics else None,
                 hist_delta=float(metrics['hist_delta']) if 'hist_delta' in metrics else None,
             )
-            # Keep Python state machine telemetry synchronized with browser trigger
-            self.state_machine.process_frame(obs)
+            trigger = payload.get('trigger', SwapTrigger.INITIAL_PRESENT.value)
+            # Keep Python state machine baseline & telemetry synced with browser capture
+            self.state_machine.record_external_capture(obs, trigger=trigger)
             self.hud_state = "Locked — Swap Card"
 
             fname = f"hf_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
-            scanner_service.scanner_manager.submit_frame_bytes(
+            req_id = scanner_service.scanner_manager.submit_frame_bytes(
                 content,
-                self._build_scan_options(),
-                label=f"Hands-Free ({payload.get('trigger', 'auto')})",
+                self._build_scan_options(hands_free=True),
+                label=f"Hands-Free ({trigger})",
                 filename=fname,
             )
+            if req_id is None:
+                ui.notify("Scanner queue full — frame skipped.", type='warning', timeout=2000)
+                return
             self._ensure_consumer_timer()
         except Exception as e:
             logger.error(f"Hands-free frame ingestion failed: {e}")
