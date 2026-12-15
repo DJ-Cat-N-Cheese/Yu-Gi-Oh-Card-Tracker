@@ -74,6 +74,7 @@ class ScannerManager:
         # Queues
         self.scan_queue: List[ScanRequest] = []
         self.queue_lock = threading.Lock()
+        self.max_queue_size: int = 128
 
         self.lookup_queue = queue.Queue() # Best result -> DB Lookup
         self.result_queue = queue.Queue() # Finished results (ScanResult) -> UI
@@ -204,8 +205,19 @@ class ScannerManager:
             image_bytes=bytes(image_bytes),
         )
 
+        dropped_queue_len: Optional[int] = None
+        max_q = getattr(self, "max_queue_size", 128)
         with self.queue_lock:
-            self.scan_queue.append(request)
+            if max_q and max_q > 0 and len(self.scan_queue) >= max_q:
+                dropped_queue_len = len(self.scan_queue)
+            else:
+                self.scan_queue.append(request)
+
+        if dropped_queue_len is not None:
+            logger.warning(f"Scanner queue full ({dropped_queue_len}/{max_q}); dropping in-memory frame {filename}")
+            self.notification_queue.put(("warning", "Scanner queue full — slow down slightly to let recognition catch up."))
+            self._emit("queue_full", {"queue_len": dropped_queue_len, "max_queue_size": max_q})
+            return None
 
         self._log_debug(f"Scan Queued (In-Memory): {label}")
         self._emit("scan_queued", {"filename": filename, "in_memory": True})
@@ -871,10 +883,11 @@ class ScannerManager:
                 except Exception as e:
                     logger.error(f"Task Execution Error: {e}", exc_info=True)
                     self._log_debug(f"Error: {str(e)}")
-                    # On error, remove to prevent infinite loop
+                    # On error, remove to prevent infinite loop and release memory
                     with self.queue_lock:
                         if self.scan_queue and self.scan_queue[0].id == task.id:
                             self.scan_queue.pop(0)
+                    task.image_bytes = None
                     self._emit("scan_finished", {"success": False, "error": str(e)})
 
             except Exception as e:

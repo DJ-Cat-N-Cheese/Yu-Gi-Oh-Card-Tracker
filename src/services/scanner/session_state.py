@@ -188,8 +188,9 @@ class CardReplacementStateMachine:
         self._pending_unlock_trigger: SwapTrigger = SwapTrigger.INITIAL_PRESENT
 
         self._settle_count: int = 0
-        self._absent_count: int = 0
-        self._motion_burst_count: int = 0
+        self._disruption_count: int = 0
+        self._disruption_saw_absent: bool = False
+        self._disruption_saw_motion: bool = False
         self._swap_candidate_count: int = 0
         self._swap_candidate_trigger: SwapTrigger = SwapTrigger.NONE
 
@@ -204,8 +205,9 @@ class CardReplacementStateMachine:
         self._locked_baseline = None
         self._pending_unlock_trigger = SwapTrigger.INITIAL_PRESENT
         self._settle_count = 0
-        self._absent_count = 0
-        self._motion_burst_count = 0
+        self._disruption_count = 0
+        self._disruption_saw_absent = False
+        self._disruption_saw_motion = False
         self._swap_candidate_count = 0
         self._swap_candidate_trigger = SwapTrigger.NONE
 
@@ -213,6 +215,41 @@ class CardReplacementStateMachine:
         self.total_captures += 1
         key = trigger.value
         self.trigger_counts[key] = self.trigger_counts.get(key, 0) + 1
+
+    def record_external_capture(
+        self,
+        obs: FrameObservation,
+        trigger: SwapTrigger | str = SwapTrigger.INITIAL_PRESENT,
+    ) -> FrameDecision:
+        """
+        Synchronizes Python state-machine lock baseline & telemetry when a capture
+        is triggered externally by the mirrored browser hands-free loop.
+        """
+        if isinstance(trigger, str):
+            try:
+                resolved_trigger = SwapTrigger(trigger)
+            except ValueError:
+                resolved_trigger = SwapTrigger.INITIAL_PRESENT
+        else:
+            resolved_trigger = trigger
+
+        self._locked_baseline = obs
+        self._settle_count = 0
+        self._disruption_count = 0
+        self._disruption_saw_absent = False
+        self._disruption_saw_motion = False
+        self._swap_candidate_count = 0
+        self._swap_candidate_trigger = SwapTrigger.NONE
+        self._pending_unlock_trigger = SwapTrigger.INITIAL_PRESENT
+        self.state = ScanSessionState.LOCKED_STATIONARY
+        self._record_capture(resolved_trigger)
+        return FrameDecision(
+            should_capture=True,
+            state=ScanSessionState.CAPTURE_READY,
+            trigger=resolved_trigger,
+            hud_badge=_hud_badge_for_state(ScanSessionState.CAPTURE_READY),
+            metrics={"motion_mad": obs.motion_mad},
+        )
 
     def force_copy(self, current_obs: Optional[FrameObservation] = None) -> FrameDecision:
         """
@@ -225,8 +262,9 @@ class CardReplacementStateMachine:
             self._locked_baseline = current_obs
             self.state = ScanSessionState.LOCKED_STATIONARY
         self._swap_candidate_count = 0
-        self._absent_count = 0
-        self._motion_burst_count = 0
+        self._disruption_count = 0
+        self._disruption_saw_absent = False
+        self._disruption_saw_motion = False
         return FrameDecision(
             should_capture=True,
             state=ScanSessionState.CAPTURE_READY,
@@ -361,8 +399,9 @@ class CardReplacementStateMachine:
                 trigger = self._pending_unlock_trigger
                 self._locked_baseline = obs
                 self._settle_count = 0
-                self._absent_count = 0
-                self._motion_burst_count = 0
+                self._disruption_count = 0
+                self._disruption_saw_absent = False
+                self._disruption_saw_motion = False
                 self._swap_candidate_count = 0
                 self._swap_candidate_trigger = SwapTrigger.NONE
                 self._pending_unlock_trigger = SwapTrigger.INITIAL_PRESENT
@@ -385,66 +424,64 @@ class CardReplacementStateMachine:
             )
 
         # --- Branch B: Locked states (LOCKED_STATIONARY / ABSENT_DEBOUNCE) ---
-        # Signal 1A: Card removed / empty mat (2-frame debounce)
-        if not obs.card_present:
-            self._absent_count += 1
-            self._swap_candidate_count = 0
-            self._motion_burst_count = 0
-            if self._absent_count >= cfg.absent_debounce_frames:
-                # Confirmed empty mat -> unlock for next card
-                self._locked_baseline = None
-                self._absent_count = 0
-                self._settle_count = 0
-                self._pending_unlock_trigger = SwapTrigger.PRESENT_AFTER_ABSENT
-                self.state = ScanSessionState.IDLE
-                return FrameDecision(
-                    should_capture=False,
-                    state=ScanSessionState.IDLE,
-                    trigger=SwapTrigger.NONE,
-                    hud_badge=_hud_badge_for_state(ScanSessionState.IDLE),
-                )
+        # Unified Signal 1 (1A absence + 1B motion burst):
+        # Absence and high-motion hand occlusion advance the same 2-frame disruption
+        # counter so interleaved sequences like [motion, absent, settled] unlock
+        # reliably while single-frame flicker stays suppressed.
+        is_absent = not obs.card_present
+        is_motion_burst = obs.motion_mad >= cfg.motion_burst_threshold
 
-            self.state = ScanSessionState.ABSENT_DEBOUNCE
-            return FrameDecision(
-                should_capture=False,
-                state=ScanSessionState.ABSENT_DEBOUNCE,
-                trigger=SwapTrigger.NONE,
-                hud_badge=_hud_badge_for_state(ScanSessionState.ABSENT_DEBOUNCE),
-                metrics={"absent_count": float(self._absent_count)},
+        if is_absent or is_motion_burst:
+            self._disruption_count += 1
+            if is_absent:
+                self._disruption_saw_absent = True
+            if is_motion_burst:
+                self._disruption_saw_motion = True
+            self._swap_candidate_count = 0
+
+            unlock_threshold = (
+                cfg.absent_debounce_frames
+                if (self._disruption_saw_absent and not self._disruption_saw_motion)
+                else cfg.motion_burst_debounce_frames
+                if (self._disruption_saw_motion and not self._disruption_saw_absent)
+                else min(cfg.absent_debounce_frames, cfg.motion_burst_debounce_frames)
             )
 
-        # Card is present again -> reset absent debounce
-        self._absent_count = 0
-        self.state = ScanSessionState.LOCKED_STATIONARY
-
-        # Signal 1B: High inter-frame motion burst / hand occlusion (2-frame debounce)
-        if obs.motion_mad >= cfg.motion_burst_threshold:
-            self._motion_burst_count += 1
-            self._swap_candidate_count = 0
-            if self._motion_burst_count >= cfg.motion_burst_debounce_frames:
-                # Confirmed hand/swipe motion burst -> unlock & wait to settle
+            if self._disruption_count >= unlock_threshold:
+                unlock_trigger = (
+                    SwapTrigger.PRESENT_AFTER_ABSENT
+                    if (self._disruption_saw_absent and not self._disruption_saw_motion)
+                    else SwapTrigger.MOTION_BURST
+                )
                 self._locked_baseline = None
-                self._motion_burst_count = 0
+                self._disruption_count = 0
+                self._disruption_saw_absent = False
+                self._disruption_saw_motion = False
                 self._settle_count = 0
-                self._pending_unlock_trigger = SwapTrigger.MOTION_BURST
-                self.state = ScanSessionState.SETTLING
+                self._pending_unlock_trigger = unlock_trigger
+                self.state = ScanSessionState.IDLE if is_absent else ScanSessionState.SETTLING
                 return FrameDecision(
                     should_capture=False,
-                    state=ScanSessionState.SETTLING,
+                    state=self.state,
                     trigger=SwapTrigger.NONE,
-                    hud_badge=_hud_badge_for_state(ScanSessionState.SETTLING),
+                    hud_badge=_hud_badge_for_state(self.state),
                     metrics={"motion_mad": obs.motion_mad},
                 )
+
+            self.state = ScanSessionState.ABSENT_DEBOUNCE if is_absent else ScanSessionState.LOCKED_STATIONARY
             return FrameDecision(
                 should_capture=False,
-                state=ScanSessionState.LOCKED_STATIONARY,
+                state=self.state,
                 trigger=SwapTrigger.NONE,
-                hud_badge=_hud_badge_for_state(ScanSessionState.LOCKED_STATIONARY),
-                metrics={"motion_mad": obs.motion_mad, "motion_burst_count": float(self._motion_burst_count)},
+                hud_badge=_hud_badge_for_state(self.state),
+                metrics={"motion_mad": obs.motion_mad, "disruption_count": float(self._disruption_count)},
             )
 
-        # Calm or low-motion frame: reset motion burst counter
-        self._motion_burst_count = 0
+        # Card is present and below motion burst threshold -> clear disruption debounce
+        self._disruption_count = 0
+        self._disruption_saw_absent = False
+        self._disruption_saw_motion = False
+        self.state = ScanSessionState.LOCKED_STATIONARY
 
         # Only evaluate Signal 2 & 3 on settled frames
         if obs.motion_mad > cfg.settle_motion_max:
