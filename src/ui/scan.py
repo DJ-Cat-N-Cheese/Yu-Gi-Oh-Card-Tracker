@@ -17,6 +17,15 @@ import io
 # Import the module, not the instance, to avoid stale references on reload
 from src.services.scanner import manager as scanner_service
 from src.services.scanner import SCANNER_AVAILABLE
+from src.services.scanner.session_state import (
+    CardReplacementStateMachine,
+    FrameObservation,
+    ScanSessionState,
+    SessionSlotTracker,
+    SwapTrigger,
+    atomic_save_json,
+    parse_dhash_hex,
+)
 from src.core.persistence import persistence
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
 from src.services.collection_editor import CollectionEditor
@@ -107,6 +116,96 @@ def _build_collection_entries(col: Collection, api_card_map: Dict[int, ApiCard])
     return entries
 
 JS_CAMERA_CODE = """
+<style>
+/* Hands-Free Scan HUD — WCAG 2.2 AA dark-surface tokens, :focus-visible & reduced motion */
+.scan-hud-top,
+.scan-hud-viewport {
+    background: #12101a;
+    color: #f5f2fb;
+}
+.scan-hud-btn:focus-visible,
+.scan-hud-top button:focus-visible,
+.scan-hud-top select:focus-visible {
+    outline: 2px solid #b491ff !important;
+    outline-offset: 2px !important;
+}
+.scan-state-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    color: #f5f2fb;
+    background: rgba(255, 255, 255, 0.12);
+}
+.scan-state-badge.state-waiting { background: rgba(137, 180, 250, 0.22); color: #dceaff; border-color: rgba(137, 180, 250, 0.5); }
+.scan-state-badge.state-settling { background: rgba(249, 226, 175, 0.22); color: #fff3d1; border-color: rgba(249, 226, 175, 0.55); }
+.scan-state-badge.state-captured { background: rgba(166, 227, 161, 0.24); color: #e2fbe0; border-color: rgba(166, 227, 161, 0.6); }
+.scan-state-badge.state-locked { background: rgba(203, 166, 247, 0.24); color: #f2e6ff; border-color: rgba(203, 166, 247, 0.6); }
+.scan-state-badge.state-paused { background: rgba(249, 226, 175, 0.18); color: #ffefc7; border-color: rgba(249, 226, 175, 0.45); }
+.scan-state-badge.state-error { background: rgba(243, 139, 168, 0.26); color: #ffe2ea; border-color: rgba(243, 139, 168, 0.65); }
+
+.scan-reticle {
+    position: absolute;
+    inset: 8% 22%;
+    border: 2px dashed rgba(203, 166, 247, 0.72);
+    border-radius: 12px;
+    pointer-events: none;
+    transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+.scan-reticle.pulse {
+    border-style: solid;
+    border-color: #a6e3a1;
+    box-shadow: 0 0 0 4px rgba(166, 227, 161, 0.38), inset 0 0 24px rgba(166, 227, 161, 0.25);
+}
+.scan-reticle.locked {
+    border-style: solid;
+    border-color: #cba6f7;
+}
+.scan-reticle.error {
+    border-style: solid;
+    border-color: #f38ba8;
+}
+.scan-ack-toast {
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: 10px;
+    padding: 8px 12px;
+    border-radius: 10px;
+    background: rgba(18, 16, 26, 0.9);
+    color: #f5f2fb;
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    font-size: 12.5px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.scan-ack-toast.err {
+    border-color: rgba(243, 139, 168, 0.75);
+    background: rgba(45, 16, 28, 0.94);
+    color: #ffe2ea;
+}
+.scan-hide-mobile { display: inline-flex; }
+.scan-show-mobile { display: none; }
+@media (max-width: 767px) {
+    .scan-hide-mobile { display: none !important; }
+    .scan-show-mobile { display: inline-flex !important; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .scan-reticle,
+    .scan-reticle.pulse,
+    #scan-overlay {
+        transition: none !important;
+        animation: none !important;
+    }
+}
+</style>
 <script>
 window.scannerVideo = null;
 window.debugVideo = null;
@@ -116,12 +215,352 @@ window.overlayCtx = null;
 window.scanOverlayTimer = null;
 window.scanner_js_loaded = true;
 
+// Hands-Free continuous scanning state
+window.handsFreeActive = false;
+window.handsFreeEnabled = true;
+window.handsFreePaused = false;
+window.handsFreeChimeEnabled = true;
+window.handsFreeTimer = null;
+window.handsFreeRotation = 0;
+window._hfCanvas = null;
+window._hfCtx = null;
+window._hfPrevGray = null;
+window._hfLocked = null;
+window._hfState = 'idle';
+window._hfSettleCount = 0;
+window._hfAbsentCount = 0;
+window._hfMotionBurstCount = 0;
+window._hfSwapCandidateCount = 0;
+window._hfAudioCtx = null;
+
 function initScanner() {
     window.scannerVideo = document.getElementById('scanner-video');
     window.overlayCanvas = document.getElementById('overlay-canvas');
     if (window.overlayCanvas) {
         window.overlayCtx = window.overlayCanvas.getContext('2d');
     }
+}
+
+function playScanChime(kind) {
+    if (!window.handsFreeChimeEnabled) return;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        if (!window._hfAudioCtx) window._hfAudioCtx = new AudioCtx();
+        const ctx = window._hfAudioCtx;
+        if (ctx.state === 'suspended') ctx.resume();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = kind === 'error' ? 330 : 880;
+        gain.gain.setValueAtTime(0.08, ctx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.09);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + 0.095);
+    } catch (e) {
+        // Ignore audio autoplay restrictions
+    }
+}
+
+function triggerCapturePulse() {
+    const reticle = document.getElementById('scan-reticle');
+    if (!reticle) return;
+    reticle.classList.add('pulse');
+    setTimeout(() => {
+        reticle.classList.remove('pulse');
+    }, 140);
+}
+
+function updateHudDom(badgeText, badgeClass, toastText, isError) {
+    const badge = document.getElementById('hud-state-badge');
+    if (badge) {
+        badge.textContent = badgeText;
+        badge.className = 'scan-state-badge ' + badgeClass;
+    }
+    const toast = document.getElementById('hud-ack-toast');
+    if (toast && toastText) {
+        toast.textContent = toastText;
+        toast.className = 'scan-ack-toast' + (isError ? ' err' : '');
+        toast.setAttribute('role', isError ? 'alert' : 'status');
+        toast.setAttribute('aria-live', isError ? 'assertive' : 'polite');
+    }
+    const reticle = document.getElementById('scan-reticle');
+    if (reticle) {
+        reticle.classList.toggle('locked', badgeClass === 'state-locked');
+        reticle.classList.toggle('error', !!isError);
+    }
+}
+
+function _computeFrameMetrics(video) {
+    const W = 96, H = 64;
+    if (!window._hfCanvas) {
+        window._hfCanvas = document.createElement('canvas');
+        window._hfCanvas.width = W;
+        window._hfCanvas.height = H;
+        window._hfCtx = window._hfCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    const ctx = window._hfCtx;
+    ctx.drawImage(video, 0, 0, W, H);
+    const imgData = ctx.getImageData(0, 0, W, H).data;
+    const gray = new Uint8Array(W * H);
+    for (let i = 0, j = 0; i < imgData.length; i += 4, j++) {
+        gray[j] = (imgData[i] * 77 + imgData[i + 1] * 150 + imgData[i + 2] * 29) >> 8;
+    }
+
+    // Motion MAD vs previous frame
+    let motionSum = 0;
+    if (window._hfPrevGray && window._hfPrevGray.length === gray.length) {
+        for (let i = 0; i < gray.length; i++) {
+            motionSum += Math.abs(gray[i] - window._hfPrevGray[i]);
+        }
+    }
+    const motionMad = window._hfPrevGray ? (motionSum / gray.length) : 0;
+    window._hfPrevGray = gray;
+
+    // Reticle ROI (center 56% x 84%)
+    const rx0 = Math.floor(W * 0.22), rx1 = Math.floor(W * 0.78);
+    const ry0 = Math.floor(H * 0.08), ry1 = Math.floor(H * 0.92);
+    let edgeSum = 0, edgeCount = 0;
+    let cxSum = 0, cySum = 0, wSum = 0;
+    let minX = rx1, maxX = rx0, minY = ry1, maxY = ry0;
+    const hist = new Float32Array(16);
+    let roiPixels = 0;
+
+    for (let y = ry0 + 1; y < ry1 - 1; y++) {
+        for (let x = rx0 + 1; x < rx1 - 1; x++) {
+            const idx = y * W + x;
+            const g = gray[idx];
+            hist[g >> 4] += 1;
+            roiPixels += 1;
+            const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
+            const gy = Math.abs(gray[idx + W] - gray[idx - W]);
+            const grad = gx + gy;
+            edgeSum += grad;
+            edgeCount += 1;
+            if (grad > 28) {
+                cxSum += x * grad;
+                cySum += y * grad;
+                wSum += grad;
+                if (x < minX) minX = x;
+                if (x > maxX) maxX = x;
+                if (y < minY) minY = y;
+                if (y > maxY) maxY = y;
+            }
+        }
+    }
+    const meanEdge = edgeCount > 0 ? (edgeSum / edgeCount) : 0;
+    const cardPresent = meanEdge >= 14.0 && wSum > 0;
+    const cx = wSum > 0 ? (cxSum / wSum) / W : 0.5;
+    const cy = wSum > 0 ? (cySum / wSum) / H : 0.5;
+    const bbox = cardPresent
+        ? [minX / W, minY / H, Math.max(1, maxX - minX) / W, Math.max(1, maxY - minY) / H]
+        : null;
+
+    if (roiPixels > 0) {
+        for (let b = 0; b < 16; b++) hist[b] /= roiPixels;
+    }
+
+    // 64-bit dHash (9x8 grid over reticle)
+    let hashHi = 0, hashLo = 0;
+    const stepX = (rx1 - rx0) / 9;
+    const stepY = (ry1 - ry0) / 8;
+    let bitIdx = 0;
+    for (let row = 0; row < 8; row++) {
+        const py = Math.min(H - 1, Math.floor(ry0 + (row + 0.5) * stepY));
+        for (let col = 0; col < 8; col++) {
+            const px1 = Math.min(W - 1, Math.floor(rx0 + (col + 0.5) * stepX));
+            const px2 = Math.min(W - 1, Math.floor(rx0 + (col + 1.5) * stepX));
+            const bit = gray[py * W + px1] > gray[py * W + px2] ? 1 : 0;
+            if (bitIdx < 32) {
+                hashHi = (hashHi * 2) + bit;
+            } else {
+                hashLo = (hashLo * 2) + bit;
+            }
+            bitIdx++;
+        }
+    }
+    const dhashHex = (hashHi >>> 0).toString(16).padStart(8, '0') + (hashLo >>> 0).toString(16).padStart(8, '0');
+
+    // Border/edge ring sample for subtle drop-on-top detection
+    const borderSample = new Uint8Array(64);
+    let bi = 0;
+    for (let k = 0; k < 16; k++) {
+        const tx = Math.floor(rx0 + ((rx1 - rx0) * k) / 16);
+        const ty = Math.floor(ry0 + ((ry1 - ry0) * k) / 16);
+        borderSample[bi++] = gray[ry0 * W + tx];
+        borderSample[bi++] = gray[(ry1 - 1) * W + tx];
+        borderSample[bi++] = gray[ty * W + rx0];
+        borderSample[bi++] = gray[ty * W + (rx1 - 1)];
+    }
+
+    return { cardPresent, motionMad, cx, cy, bbox, dhashHex, hist, borderSample };
+}
+
+function _hammingHex64(a, b) {
+    if (!a || !b || a.length !== 16 || b.length !== 16) return 0;
+    const hi = (parseInt(a.slice(0, 8), 16) ^ parseInt(b.slice(0, 8), 16)) >>> 0;
+    const lo = (parseInt(a.slice(8, 16), 16) ^ parseInt(b.slice(8, 16), 16)) >>> 0;
+    const pop = (v) => {
+        v = v - ((v >>> 1) & 0x55555555);
+        v = (v & 0x33333333) + ((v >>> 2) & 0x33333333);
+        return (((v + (v >>> 4)) & 0x0F0F0F0F) * 0x01010101) >>> 24;
+    };
+    return pop(hi) + pop(lo);
+}
+
+function resetHandsFreeState() {
+    window._hfState = 'idle';
+    window._hfLocked = null;
+    window._hfSettleCount = 0;
+    window._hfAbsentCount = 0;
+    window._hfMotionBurstCount = 0;
+    window._hfSwapCandidateCount = 0;
+    window._hfPrevGray = null;
+}
+
+function setHandsFreeConfig(enabled, paused, chimeEnabled, rotation) {
+    window.handsFreeEnabled = !!enabled;
+    window.handsFreePaused = !!paused;
+    window.handsFreeChimeEnabled = !!chimeEnabled;
+    if (typeof rotation === 'number') window.handsFreeRotation = rotation;
+    if (window.handsFreePaused) {
+        updateHudDom('Paused', 'state-paused', 'Hands-free paused · Press Space to resume', false);
+    } else if (window.handsFreeActive && window.handsFreeEnabled) {
+        updateHudDom('Waiting', 'state-waiting', 'Ready for hands-free capture · Place card in reticle', false);
+    }
+}
+
+function startHandsFreeLoop() {
+    stopHandsFreeLoop();
+    window.handsFreeActive = true;
+    resetHandsFreeState();
+    window.handsFreeTimer = setInterval(async () => {
+        if (!window.handsFreeActive || !window.handsFreeEnabled || window.handsFreePaused) return;
+        const video = window.scannerVideo;
+        if (!video || video.readyState < 2 || video.paused || video.ended) return;
+
+        const m = _computeFrameMetrics(video);
+        let shouldCapture = false;
+        let trigger = 'none';
+        let borderMad = 0;
+        let histDelta = 0;
+
+        if (window._hfState === 'idle' || window._hfState === 'settling') {
+            if (!m.cardPresent) {
+                window._hfState = 'idle';
+                window._hfSettleCount = 0;
+                updateHudDom('Waiting', 'state-waiting', 'Place card inside reticle · Auto-capture ready', false);
+            } else {
+                window._hfState = 'settling';
+                if (m.motionMad <= 5.0) {
+                    window._hfSettleCount++;
+                } else {
+                    window._hfSettleCount = 0;
+                }
+                updateHudDom('Settling', 'state-settling', 'Hold steady… capturing once settled', false);
+                if (window._hfSettleCount >= 2) {
+                    shouldCapture = true;
+                    trigger = 'initial_present';
+                }
+            }
+        } else {
+            // Locked stationary state
+            if (!m.cardPresent) {
+                window._hfAbsentCount++;
+                window._hfSwapCandidateCount = 0;
+                window._hfMotionBurstCount = 0;
+                if (window._hfAbsentCount >= 2) {
+                    window._hfState = 'idle';
+                    window._hfLocked = null;
+                    window._hfAbsentCount = 0;
+                    window._hfSettleCount = 0;
+                    updateHudDom('Waiting', 'state-waiting', 'Card removed · Place next card', false);
+                }
+            } else {
+                window._hfAbsentCount = 0;
+                if (m.motionMad >= 14.0) {
+                    window._hfMotionBurstCount++;
+                    window._hfSwapCandidateCount = 0;
+                    if (window._hfMotionBurstCount >= 2) {
+                        window._hfState = 'settling';
+                        window._hfLocked = null;
+                        window._hfMotionBurstCount = 0;
+                        window._hfSettleCount = 0;
+                        updateHudDom('Settling', 'state-settling', 'Motion detected · Settling next card…', false);
+                    }
+                } else {
+                    window._hfMotionBurstCount = 0;
+                    if (m.motionMad <= 5.0 && window._hfLocked) {
+                        const base = window._hfLocked;
+                        const disp = Math.hypot(m.cx - base.cx, m.cy - base.cy);
+                        const dhashDist = _hammingHex64(m.dhashHex, base.dhashHex);
+                        let bSum = 0;
+                        for (let i = 0; i < 64; i++) bSum += Math.abs(m.borderSample[i] - base.borderSample[i]);
+                        borderMad = bSum / 64.0;
+                        for (let i = 0; i < 16; i++) histDelta += Math.abs(m.hist[i] - base.hist[i]);
+
+                        const swapped = (dhashDist >= 10) || (disp >= 0.025) || (borderMad >= 8.0) || (histDelta >= 0.12);
+                        if (swapped) {
+                            window._hfSwapCandidateCount++;
+                            if (window._hfSwapCandidateCount >= 2) {
+                                shouldCapture = true;
+                                trigger = dhashDist >= 10 ? 'different_card_dhash' : (disp >= 0.025 ? 'pose_shift' : 'subtle_visual_shift');
+                            }
+                        } else {
+                            window._hfSwapCandidateCount = 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        if (shouldCapture) {
+            window._hfLocked = m;
+            window._hfState = 'locked';
+            window._hfSettleCount = 0;
+            window._hfAbsentCount = 0;
+            window._hfMotionBurstCount = 0;
+            window._hfSwapCandidateCount = 0;
+
+            // <150ms immediate visual pulse + optional Web Audio chime
+            triggerCapturePulse();
+            playScanChime('ok');
+            updateHudDom('Captured', 'state-captured', '✓ Captured (<150ms) · Recognizing in background — Swap card now', false);
+            setTimeout(() => {
+                if (window._hfState === 'locked' && !window.handsFreePaused) {
+                    updateHudDom('Locked — Swap Card', 'state-locked', 'Same card locked — Swap card or press [F] for +1 Force Copy', false);
+                }
+            }, 350);
+
+            const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
+            if (dataUrl && typeof emitEvent === 'function') {
+                emitEvent('hands_free_frame', {
+                    image_b64: dataUrl,
+                    trigger: trigger,
+                    metrics: {
+                        card_present: m.cardPresent,
+                        motion_mad: m.motionMad,
+                        centroid: [m.cx, m.cy],
+                        bbox: m.bbox,
+                        dhash_hex: m.dhashHex,
+                        border_mad: borderMad,
+                        hist_delta: histDelta
+                    }
+                });
+            }
+        }
+    }, 100);
+}
+
+function stopHandsFreeLoop() {
+    window.handsFreeActive = false;
+    if (window.handsFreeTimer) {
+        clearInterval(window.handsFreeTimer);
+        window.handsFreeTimer = null;
+    }
+    resetHandsFreeState();
 }
 
 async function startCamera(deviceId) {
@@ -134,13 +573,25 @@ async function startCamera(deviceId) {
         const constraints = {
             video: {
                 deviceId: deviceId ? { exact: deviceId } : undefined,
-                width: { ideal: 1920 },
-                height: { ideal: 1080 }
+                width: { ideal: 1280 },
+                height: { ideal: 720 }
             }
         };
         window.scannerStream = await navigator.mediaDevices.getUserMedia(constraints);
         window.scannerVideo.srcObject = window.scannerStream;
         await window.scannerVideo.play();
+
+        // Monitor unexpected camera disconnects
+        window.scannerStream.getVideoTracks().forEach(track => {
+            track.onended = () => {
+                stopHandsFreeLoop();
+                playScanChime('error');
+                updateHudDom('Camera Error', 'state-error', 'Camera disconnected · Session data safely persisted', true);
+                if (typeof emitEvent === 'function') {
+                    emitEvent('hands_free_camera_error', { reason: 'track_ended' });
+                }
+            };
+        });
 
         attachDebugStream();
 
@@ -149,9 +600,16 @@ async function startCamera(deviceId) {
             window.overlayCanvas.height = window.scannerVideo.videoHeight;
         }
 
+        if (window.handsFreeEnabled) {
+            startHandsFreeLoop();
+        }
         return true;
     } catch (err) {
         console.error("Error accessing camera:", err);
+        updateHudDom('Camera Error', 'state-error', 'Camera access denied or unavailable · Check permissions', true);
+        if (typeof emitEvent === 'function') {
+            emitEvent('hands_free_camera_error', { reason: String(err) });
+        }
         return false;
     }
 }
@@ -179,6 +637,7 @@ function initDebugStream() {
 }
 
 function stopCamera() {
+    stopHandsFreeLoop();
     window.isStreaming = false;
     if (window.streamInterval) {
         clearInterval(window.streamInterval);
@@ -192,7 +651,9 @@ function stopCamera() {
     if (window.debugVideo) {
         window.debugVideo.srcObject = null;
     }
+    window.scannerStream = null;
     clearOverlay();
+    updateHudDom('Waiting', 'state-waiting', 'Camera stopped · Start camera to resume scanning', false);
 }
 
 function drawOverlay(points) {
@@ -231,14 +692,12 @@ async function getVideoDevices() {
     }
 }
 
-async function captureSingleFrame(showOverlay = false, duration = 1000, rotation = 0) {
+async function captureSingleFrame(showOverlay = false, duration = 1000, rotation = 0, maxWidth = 1280, maxHeight = 720, quality = 0.82) {
     let videoSource = window.scannerVideo;
-    let usingDebug = false;
 
     if (!videoSource || videoSource.readyState < 2) {
         if (window.debugVideo && window.debugVideo.readyState >= 2) {
              videoSource = window.debugVideo;
-             usingDebug = true;
         } else {
              return null;
         }
@@ -246,7 +705,6 @@ async function captureSingleFrame(showOverlay = false, duration = 1000, rotation
         if (videoSource.paused || videoSource.ended) {
              if (window.debugVideo && window.debugVideo.readyState >= 2) {
                  videoSource = window.debugVideo;
-                 usingDebug = true;
              }
         }
     }
@@ -259,11 +717,17 @@ async function captureSingleFrame(showOverlay = false, duration = 1000, rotation
         }
     }
 
+    const srcW = videoSource.videoWidth || 1280;
+    const srcH = videoSource.videoHeight || 720;
+    const scale = Math.min(1.0, maxWidth / srcW, maxHeight / srcH);
+    const dstW = Math.max(1, Math.round(srcW * scale));
+    const dstH = Math.max(1, Math.round(srcH * scale));
+
     const canvas = document.createElement('canvas');
-    canvas.width = videoSource.videoWidth;
-    canvas.height = videoSource.videoHeight;
-    canvas.getContext('2d').drawImage(videoSource, 0, 0);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    canvas.width = dstW;
+    canvas.height = dstH;
+    canvas.getContext('2d').drawImage(videoSource, 0, 0, dstW, dstH);
+    const dataUrl = canvas.toDataURL('image/jpeg', quality);
 
     if (showOverlay) {
         showScanOverlay(dataUrl, duration, rotation);
@@ -326,6 +790,7 @@ function reattachScannerVideo() {
 }
 
 function setRotation(deg) {
+    window.handsFreeRotation = deg;
     const v1 = document.getElementById('scanner-video');
     const v2 = document.getElementById('debug-video');
     const overlay = document.getElementById('scan-overlay');
@@ -335,20 +800,38 @@ function setRotation(deg) {
     if (overlay) overlay.style.transform = transform;
 }
 
-// Global Hotkey for Spacebar to trigger Live Scan
+// Global Hotkeys: Space (Pause/Resume or Live Scan), F (+1 Force Copy), Z (Undo Last)
 document.addEventListener('keydown', (e) => {
-    if (e.code === 'Space') {
-        const target = e.target;
-        // Avoid triggering if user is typing in an input or focused on a button/link
-        if (target.matches('input, textarea, select, button, a, [contenteditable]')) {
-             return;
-        }
+    const target = e.target;
+    if (target && target.matches && target.matches('input, textarea, select, button, a, [contenteditable]')) {
+        return;
+    }
 
+    if (e.code === 'Space') {
+        const pauseBtn = document.getElementById('btn-handsfree-pause');
+        if (window.handsFreeActive && pauseBtn && pauseBtn.offsetParent !== null) {
+            e.preventDefault();
+            pauseBtn.click();
+            return;
+        }
         const btn = document.getElementById('btn-live-scan');
-        // Check if button exists and is visible (offsetParent is null if hidden/display:none)
         if (btn && btn.offsetParent !== null) {
-            e.preventDefault(); // Prevent scrolling
+            e.preventDefault();
             btn.click();
+        }
+    } else if (e.key === 'f' || e.key === 'F') {
+        const forceBtn = document.getElementById('btn-force-copy');
+        if (forceBtn && forceBtn.offsetParent !== null) {
+            e.preventDefault();
+            forceBtn.click();
+        }
+    } else if (e.key === 'z' || e.key === 'Z') {
+        if (!e.ctrlKey && !e.metaKey) {
+            const undoBtn = document.getElementById('btn-undo-scan');
+            if (undoBtn && undoBtn.offsetParent !== null) {
+                e.preventDefault();
+                undoBtn.click();
+            }
         }
     }
 });
@@ -359,6 +842,11 @@ JS_IDLE_REDIRECT_CODE = """
 <script>
 let idleTime = 0;
 const idleInterval = setInterval(() => {
+    // Suspend idle redirect while hands-free scanning is active (supports 500-1000+ card sessions)
+    if (window.handsFreeActive) {
+        idleTime = 0;
+        return;
+    }
     idleTime++;
     if (idleTime >= 60) {
         window.location.href = '/';
@@ -393,6 +881,26 @@ class ScanPage:
         self.stop_btn = None
         self.is_active = False
         self.default_condition = "Near Mint"
+        self.temp_scans_path = "data/scans/scans_temp.json"
+
+        # Hands-Free Continuous Scanning State & #543 Review Queue Hook
+        self.state_machine = CardReplacementStateMachine()
+        self.slot_tracker = SessionSlotTracker(
+            enabled=bool(ui_state.get('scan_auto_slot', False)),
+            page=int(ui_state.get('scan_slot_page', 1)),
+            slot=int(ui_state.get('scan_slot_num', 1)),
+            slots_per_page=int(ui_state.get('scan_slots_per_page', 9)),
+        )
+        self.hands_free_enabled = bool(ui_state.get('scan_hands_free', True))
+        self.hands_free_paused = False
+        self.chime_enabled = bool(ui_state.get('scan_chime_enabled', True))
+        self.camera_running = False
+        self.camera_error: Optional[str] = None
+        self.hud_state: str = "Waiting"
+        self.last_ack_message: str = "Place a card inside the reticle to auto-capture."
+        self.pending_review_count: int = 0
+        self._hud_badge_el = None
+        self._hud_toast_el = None
 
         # Load Configuration
         self.config = config_manager.load_config()
@@ -515,11 +1023,162 @@ class ScanPage:
                  ui.select(self.target_storage_options, label='Storage',
                            value=self.default_storage,
                            on_change=lambda e: [setattr(self, 'default_storage', e.value), persistence.save_ui_state({'scan_default_storage': e.value})]).props('dense options-dense borderless').classes('w-32')
+                 ui.checkbox('1st Ed', value=self.default_first_ed,
+                             on_change=lambda e: [setattr(self, 'default_first_ed', e.value), persistence.save_ui_state({'scan_default_first': e.value})]).props('dense').classes('text-xs')
+                 ui.checkbox('Auto-slot', value=self.slot_tracker.enabled,
+                             on_change=self.on_auto_slot_toggle).props('dense').classes('text-xs')
 
-             # Right: Export & Commit
+             # Right: Export, Clear Session & Commit
              with ui.row().classes('items-center gap-2'):
-                 ui.button('EXPORT', on_click=self.export_scans).props('color=info icon=download').classes('font-bold px-4')
-                 ui.button('COMMIT', on_click=self.commit_cards).props('color=positive icon=save').classes('font-bold px-6')
+                 ui.button('EXPORT', on_click=self.export_scans).props('color=info icon=download dense').classes('font-bold px-3 scan-hud-btn')
+                 ui.button('CLEAR', on_click=self.on_clear_session_click).props('color=negative outline icon=delete_sweep dense').classes('font-bold px-3 scan-hud-btn')
+                 ui.button('COMMIT', on_click=self.commit_cards).props('color=positive icon=save dense').classes('font-bold px-5 scan-hud-btn')
+
+    def get_session_card_count(self) -> int:
+        """Total physical cards currently staged in recent_collection."""
+        total = 0
+        for card in self.recent_collection.cards:
+            for variant in card.variants:
+                for entry in variant.entries:
+                    total += int(entry.quantity)
+        return total
+
+    def on_auto_slot_toggle(self, e):
+        self.slot_tracker.enabled = bool(e.value)
+        persistence.save_ui_state({'scan_auto_slot': self.slot_tracker.enabled})
+        self.render_session_stats.refresh()
+
+    @ui.refreshable
+    def render_session_stats(self):
+        total_cards = self.get_session_card_count()
+        with ui.grid(columns=3).classes('w-full gap-2'):
+            with ui.card().classes('p-2 bg-gray-900 border border-gray-700 text-center'):
+                ui.label(str(total_cards)).classes('text-xl font-bold text-green-400 leading-tight')
+                ui.label('SESSION CARDS').classes('text-[10px] tracking-wider text-gray-400 uppercase')
+            with ui.card().classes('p-2 bg-gray-900 border border-gray-700 text-center'):
+                ui.label(str(self.pending_review_count)).classes('text-xl font-bold text-amber-300 leading-tight')
+                ui.label('PENDING REVIEW').classes('text-[10px] tracking-wider text-gray-400 uppercase')
+            with ui.card().classes('p-2 bg-gray-900 border border-gray-700 text-center'):
+                slot_text = self.slot_tracker.label() if self.slot_tracker.enabled else 'Off'
+                ui.label(slot_text).classes('text-xl font-bold text-purple-300 leading-tight font-mono')
+                ui.label('NEXT SLOT').classes('text-[10px] tracking-wider text-gray-400 uppercase')
+
+    @ui.refreshable
+    def render_hands_free_hud_bar(self):
+        badge_class_map = {
+            "Waiting": "state-waiting",
+            "Settling": "state-settling",
+            "Captured": "state-captured",
+            "Locked — Swap Card": "state-locked",
+            "Paused": "state-paused",
+            "Camera Error": "state-error",
+        }
+        b_cls = badge_class_map.get(self.hud_state, "state-waiting")
+        with ui.row().classes('w-full items-center justify-between gap-2 px-3 py-2 rounded border border-gray-700 scan-hud-top flex-wrap'):
+            with ui.row().classes('items-center gap-2 flex-wrap'):
+                ui.html(
+                    f'<span id="hud-state-badge" class="scan-state-badge {b_cls}" role="status" aria-live="polite">{self.hud_state}</span>',
+                    sanitize=False,
+                )
+                ui.switch('Hands-Free', value=self.hands_free_enabled, on_change=self.on_hands_free_toggle).props('dense color=purple').classes('text-xs text-white')
+
+            with ui.row().classes('items-center gap-1 flex-wrap'):
+                chime_icon = 'volume_up' if self.chime_enabled else 'volume_off'
+                ui.button(
+                    'Chime' if self.chime_enabled else 'Muted',
+                    icon=chime_icon,
+                    on_click=self.toggle_chime,
+                ).props('flat dense size=sm color=white').classes('scan-hud-btn')
+
+                pause_label = 'Resume [Space]' if self.hands_free_paused else 'Pause [Space]'
+                pause_icon = 'play_arrow' if self.hands_free_paused else 'pause'
+                ui.button(
+                    pause_label,
+                    icon=pause_icon,
+                    on_click=self.toggle_hands_free_pause,
+                ).props('flat dense size=sm color=warning id=btn-handsfree-pause').classes('scan-hud-btn')
+
+                ui.button(
+                    '+1 Force Copy [F]',
+                    icon='add_circle',
+                    on_click=self.force_copy_scan,
+                ).props('dense size=sm color=purple id=btn-force-copy').classes('font-bold px-2 scan-hud-btn')
+
+                ui.button(
+                    'Undo [Z]',
+                    icon='undo',
+                    on_click=self.undo_last_action,
+                ).props('flat dense size=sm color=white id=btn-undo-scan').classes('scan-hud-btn')
+
+    def _sync_js_hands_free_config(self):
+        try:
+            en = 'true' if self.hands_free_enabled else 'false'
+            pa = 'true' if self.hands_free_paused else 'false'
+            ch = 'true' if self.chime_enabled else 'false'
+            ui.run_javascript(f'setHandsFreeConfig({en}, {pa}, {ch}, {int(self.rotation)})')
+        except Exception:
+            pass
+
+    def on_hands_free_toggle(self, e):
+        self.hands_free_enabled = bool(e.value)
+        persistence.save_ui_state({'scan_hands_free': self.hands_free_enabled})
+        self._sync_js_hands_free_config()
+        if self.camera_running:
+            if self.hands_free_enabled:
+                ui.run_javascript('startHandsFreeLoop()')
+            else:
+                ui.run_javascript('stopHandsFreeLoop()')
+        self.render_hands_free_hud_bar.refresh()
+
+    def toggle_chime(self):
+        self.chime_enabled = not self.chime_enabled
+        persistence.save_ui_state({'scan_chime_enabled': self.chime_enabled})
+        self._sync_js_hands_free_config()
+        self.render_hands_free_hud_bar.refresh()
+
+    def toggle_hands_free_pause(self):
+        self.hands_free_paused = not self.hands_free_paused
+        self.hud_state = "Paused" if self.hands_free_paused else "Waiting"
+        self._sync_js_hands_free_config()
+        self.render_hands_free_hud_bar.refresh()
+
+    async def on_clear_session_click(self):
+        count = self.get_session_card_count()
+        if count == 0:
+            ui.notify("Session is already empty.", type='info')
+            return
+        with ui.dialog() as d, ui.card():
+            ui.label(f"Clear all {count} staged cards from this session?").classes('text-lg font-bold')
+            ui.label("Committed collections will not be affected.").classes('text-xs text-gray-400')
+            with ui.row().classes('justify-end gap-2 mt-2'):
+                ui.button("Cancel", on_click=d.close).props('flat')
+                async def confirm():
+                    d.close()
+                    await self.clear_session()
+                ui.button("Clear Session", on_click=confirm).props('color=negative')
+        d.open()
+
+    async def clear_session(self):
+        self.recent_collection = Collection(name="Recent Scans")
+        self.state_machine.reset()
+        self.pending_review_count = 0
+        self.save_recent_scans()
+        await self.load_data()
+        self.render_session_stats.refresh()
+        ui.notify("Scan session cleared.", type='info')
+
+    def on_camera_error(self, payload: Dict[str, Any]):
+        reason = (payload or {}).get('reason', 'Camera stream interrupted')
+        self.camera_running = False
+        self.camera_error = str(reason)
+        self.hud_state = "Camera Error"
+        self.last_ack_message = f"Camera Error: {self.camera_error} · Session data safely saved."
+        if self.start_btn:
+            self.start_btn.visible = True
+        if self.stop_btn:
+            self.stop_btn.visible = False
+        self.render_hands_free_hud_bar.refresh()
+        ui.notify("Camera disconnected — session progress is safely saved.", type='negative')
 
     async def load_target_collection_storage(self):
         if not self.target_collection_file:
@@ -1144,7 +1803,7 @@ class ScanPage:
 
     def load_recent_scans(self):
         """Loads scans from temp file, handling migration from list to Collection."""
-        temp_path = "data/scans/scans_temp.json"
+        temp_path = self.temp_scans_path
 
         if not os.path.exists(temp_path):
             self.recent_collection = Collection(name="Recent Scans")
@@ -1192,14 +1851,11 @@ class ScanPage:
             self.recent_collection = Collection(name="Recent Scans")
 
     def save_recent_scans(self):
-        """Saves current scanned collection to temp file."""
-        temp_path = "data/scans/scans_temp.json"
+        """Atomically saves current scanned collection to staging file (crash-safe)."""
+        temp_path = self.temp_scans_path
         try:
-            os.makedirs(os.path.dirname(temp_path), exist_ok=True)
-            # Manually save since persistence.save_collection forces data/collections dir
             data = self.recent_collection.model_dump(mode='json')
-            with open(temp_path, 'w') as f:
-                json.dump(data, f, indent=2)
+            atomic_save_json(temp_path, data)
         except Exception as e:
             logger.error(f"Failed to save recent scans: {e}")
 
@@ -1357,8 +2013,10 @@ class ScanPage:
                 datetime.now().isoformat()
             )
 
+            self.slot_tracker.advance()
             self.save_recent_scans()
             await self.load_data()
+            self.render_session_stats.refresh()
             ui.notify(f"Added: {result_dict.get('name')}", type='positive')
 
     async def event_consumer(self):
@@ -1411,13 +2069,23 @@ class ScanPage:
             if res:
                 logger.info(f"UI Received Result: {res.get('set_code')}, Ambiguous: {res.get('ambiguity_flag')}")
 
+                if res.get('no_card_detected'):
+                    self.hud_state = "Waiting"
+                    self.render_hands_free_hud_bar.refresh()
                 # Check for empty candidates (No Match)
-                if not res.get('candidates'):
+                elif not res.get('candidates'):
                     ui.notify("No match found", type='negative')
 
                 elif res.get('ambiguity_flag'):
+                    self.pending_review_count += 1
+                    self.render_session_stats.refresh()
                     ui.notify("Scan Ambiguous: Please resolve.", type='warning', timeout=5000)
-                    dialog = AmbiguityDialog(res, self.on_card_confirmed)
+
+                    async def _on_ambiguity_resolved(confirmed_dict: Dict[str, Any]):
+                        self.pending_review_count = max(0, self.pending_review_count - 1)
+                        await self.on_card_confirmed(confirmed_dict)
+
+                    dialog = AmbiguityDialog(res, _on_ambiguity_resolved)
                     dialog.open()
                 else:
                     ui.notify("Scan Successful!", type='positive', timeout=3000)
@@ -1448,9 +2116,12 @@ class ScanPage:
             if last_change.get('action') == 'REMOVE':
                 card_data = last_change.get('card_data', {})
                 self._update_entry_timestamp(card_data.get('card_id'), card_data, datetime.now().isoformat())
+            elif last_change.get('action') == 'ADD':
+                self.slot_tracker.rewind()
 
             self.save_recent_scans()
             await self.load_data()
+            self.render_session_stats.refresh()
 
             # Construct Undo Message
             msg = "Undid last action."
@@ -1531,24 +2202,37 @@ class ScanPage:
     async def start_camera(self):
         device_id = self.camera_select.value if self.camera_select else None
         try:
+            self._sync_js_hands_free_config()
             if await ui.run_javascript(f'startCamera("{device_id}")', timeout=20.0):
-                # We don't need to start/stop the manager here anymore, it runs daemon
-                # Use dynamic import access
                 scanner_service.scanner_manager.start()
-                self.start_btn.visible = False
-                self.stop_btn.visible = True
+                if scanner_service.scanner_manager.is_paused():
+                    scanner_service.scanner_manager.resume()
+                self.camera_running = True
+                self.camera_error = None
+                self.hands_free_paused = False
+                self.hud_state = "Waiting"
+                self.state_machine.reset()
+                if self.start_btn:
+                    self.start_btn.visible = False
+                if self.stop_btn:
+                    self.stop_btn.visible = True
+                self.render_hands_free_hud_bar.refresh()
             else:
-                 ui.notify("Failed to start camera (JS returned false)", type='negative')
+                self.on_camera_error({'reason': 'Camera permission denied or unavailable'})
         except Exception as e:
             logger.error(f"Error starting camera: {e}")
-            ui.notify(f"Error starting camera: {e}", type='negative')
+            self.on_camera_error({'reason': str(e)})
 
     async def stop_camera(self):
         await ui.run_javascript('stopCamera()')
-        # We no longer stop the manager when camera stops. It runs in background.
-        # scanner_service.scanner_manager.stop()
-        self.start_btn.visible = True
-        self.stop_btn.visible = False
+        self.camera_running = False
+        self.hud_state = "Waiting"
+        self.state_machine.reset()
+        if self.start_btn:
+            self.start_btn.visible = True
+        if self.stop_btn:
+            self.stop_btn.visible = False
+        self.render_hands_free_hud_bar.refresh()
 
     def remove_card(self, card: CollectionCard, variant: CollectionVariant, entry: CollectionEntry):
         """Removes a single quantity of the specified card/variant/entry."""
@@ -1589,7 +2273,7 @@ class ScanPage:
         self.render_live_list.refresh()
 
     def export_scans(self):
-        temp_path = "data/scans/scans_temp.json"
+        temp_path = self.temp_scans_path
         if os.path.exists(temp_path):
             ui.download(temp_path, "scans_temp.json")
             ui.notify("Exported scans successfully.", type='positive')
@@ -1671,46 +2355,133 @@ class ScanPage:
 
             # Clear Recent Scans
             self.recent_collection = Collection(name="Recent Scans")
+            self.state_machine.reset()
             self.save_recent_scans()
 
             await self.load_data()
+            self.render_session_stats.refresh()
             self.check_undo_add_all_availability()
 
         except Exception as e:
             logger.error(f"Error saving collection: {e}")
             ui.notify(f"Error saving collection: {e}", type='negative')
 
+    def _build_scan_options(self) -> Dict[str, Any]:
+        return {
+            "tracks": [self.selected_track],
+            "preprocessing": self.preprocessing_mode,
+            "art_match_yolo": self.art_match_yolo,
+            "ambiguity_threshold": self.ambiguity_threshold,
+            "save_warped_scan": self.save_warped_scan,
+            "save_raw_scan": self.save_raw_scan,
+            "art_match_threshold": self.art_match_threshold,
+            "rotation": self.rotation,
+        }
+
+    def _ensure_consumer_timer(self):
+        if not self.consumer_timer:
+            self.consumer_timer = ui.timer(0.1, self.event_consumer)
+            self._timers.append(self.consumer_timer)
+
+    async def handle_hands_free_frame(self, payload: Dict[str, Any]):
+        """Receives a downscaled 720p/0.82q frame from the browser hands-free loop and submits in memory."""
+        if not payload or self.hands_free_paused:
+            return
+        data_url = payload.get('image_b64')
+        if not data_url:
+            return
+        try:
+            if scanner_service.scanner_manager.is_paused():
+                scanner_service.scanner_manager.resume()
+
+            _, encoded = data_url.split(",", 1) if "," in data_url else ("", data_url)
+            content = base64.b64decode(encoded)
+            if not content:
+                return
+
+            metrics = payload.get('metrics') or {}
+            centroid_raw = metrics.get('centroid')
+            bbox_raw = metrics.get('bbox')
+            obs = FrameObservation(
+                card_present=bool(metrics.get('card_present', True)),
+                timestamp=time.time(),
+                motion_mad=float(metrics.get('motion_mad', 0.0)),
+                centroid=(float(centroid_raw[0]), float(centroid_raw[1])) if centroid_raw and len(centroid_raw) == 2 else None,
+                bbox=(float(bbox_raw[0]), float(bbox_raw[1]), float(bbox_raw[2]), float(bbox_raw[3])) if bbox_raw and len(bbox_raw) == 4 else None,
+                dhash=parse_dhash_hex(metrics.get('dhash_hex')),
+                border_mad=float(metrics['border_mad']) if 'border_mad' in metrics else None,
+                hist_delta=float(metrics['hist_delta']) if 'hist_delta' in metrics else None,
+            )
+            # Keep Python state machine telemetry synchronized with browser trigger
+            self.state_machine.process_frame(obs)
+            self.hud_state = "Locked — Swap Card"
+
+            fname = f"hf_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
+            scanner_service.scanner_manager.submit_frame_bytes(
+                content,
+                self._build_scan_options(),
+                label=f"Hands-Free ({payload.get('trigger', 'auto')})",
+                filename=fname,
+            )
+            self._ensure_consumer_timer()
+        except Exception as e:
+            logger.error(f"Hands-free frame ingestion failed: {e}")
+
+    async def force_copy_scan(self):
+        """Manual `+1 Force Copy [F]` override for stacked identical copies."""
+        try:
+            if scanner_service.scanner_manager.is_paused():
+                scanner_service.scanner_manager.resume()
+
+            data_url = await ui.run_javascript(
+                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1280, 720, 0.82)'
+            )
+            if not data_url:
+                ui.notify("Camera not active or ready", type='warning')
+                return
+
+            _, encoded = data_url.split(",", 1)
+            content = base64.b64decode(encoded)
+            self.state_machine.force_copy()
+            ui.run_javascript('triggerCapturePulse(); playScanChime("ok");')
+
+            fname = f"force_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
+            scanner_service.scanner_manager.submit_frame_bytes(
+                content,
+                self._build_scan_options(),
+                label="Force Copy",
+                filename=fname,
+            )
+            self._ensure_consumer_timer()
+            ui.notify("+1 Force Copy queued", type='positive', timeout=2000)
+        except Exception as e:
+            ui.notify(f"Force Copy failed: {e}", type='negative')
+
     async def trigger_live_scan(self):
-        """Triggers a scan from the Live Tab using current settings."""
+        """Triggers a scan from the Live Tab using current settings (in-memory transport)."""
         try:
             # Ensure scanner is running (unpause if needed)
             if scanner_service.scanner_manager.is_paused():
                 scanner_service.scanner_manager.resume()
 
-            data_url = await ui.run_javascript(f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation})')
+            data_url = await ui.run_javascript(
+                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1280, 720, 0.82)'
+            )
             if not data_url:
                 ui.notify("Camera not active or ready", type='warning')
                 return
 
-            header, encoded = data_url.split(",", 1)
+            _, encoded = data_url.split(",", 1)
             content = base64.b64decode(encoded)
 
-            options = {
-                "tracks": [self.selected_track], # Use the single selected track
-                "preprocessing": self.preprocessing_mode,
-                "art_match_yolo": self.art_match_yolo,
-                "ambiguity_threshold": self.ambiguity_threshold,
-                "save_warped_scan": self.save_warped_scan,
-                "save_raw_scan": self.save_raw_scan,
-                "art_match_threshold": self.art_match_threshold,
-                "rotation": self.rotation
-            }
             fname = f"scan_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
-            # Use dynamic import access
-            scanner_service.scanner_manager.submit_scan(content, options, label="Live Scan", filename=fname)
-            if not self.consumer_timer:
-                self.consumer_timer = ui.timer(0.1, self.event_consumer)
-                self._timers.append(self.consumer_timer)
+            scanner_service.scanner_manager.submit_frame_bytes(
+                content,
+                self._build_scan_options(),
+                label="Live Scan",
+                filename=fname,
+            )
+            self._ensure_consumer_timer()
             ui.notify("Captured to Queue", type='positive')
         except Exception as e:
             ui.notify(f"Capture failed: {e}", type='negative')
@@ -2190,6 +2961,10 @@ def scan_page():
     ui.add_head_html(JS_CAMERA_CODE)
     ui.add_head_html(JS_IDLE_REDIRECT_CODE)
 
+    # Bind browser hands-free capture & camera-error events
+    ui.on('hands_free_frame', lambda e: page.handle_hands_free_frame(e.args))
+    ui.on('hands_free_camera_error', lambda e: page.on_camera_error(e.args))
+
     def handle_tab_change(e):
         if e.value == 'Live Scan':
             ui.run_javascript('reattachScannerVideo()')
@@ -2199,8 +2974,19 @@ def scan_page():
         # Re-apply rotation on tab change to ensure video element has correct style
         ui.run_javascript(f'setRotation({page.rotation})')
 
-    with ui.row().classes('w-full items-end justify-between q-mb-sm'):
-        page_header('Scan Cards', 'Local AI webcam scanner · zero cloud uploads.')
+    with ui.row().classes('w-full items-end justify-between q-mb-sm gap-2'):
+        page_header('Scan Cards', 'Hands-free local webcam scanner · <150ms capture pulse · zero cloud uploads.')
+        # Single responsive Review Queue CTA hook (desktop vs mobile — never duplicated at 390px)
+        ui.button(
+            'Review Queue',
+            icon='fact_check',
+            on_click=lambda: ui.notify(f'{page.pending_review_count} items pending review.', type='info'),
+        ).props('outline dense color=warning').classes('scan-hide-mobile scan-hud-btn')
+        ui.button(
+            'Review',
+            icon='fact_check',
+            on_click=lambda: ui.notify(f'{page.pending_review_count} items pending review.', type='info'),
+        ).props('outline dense size=sm color=warning').classes('scan-show-mobile scan-hud-btn')
 
     with ui.tabs(on_change=handle_tab_change).classes('w-full') as tabs:
         live_tab = ui.tab('Live Scan')
@@ -2213,36 +2999,44 @@ def scan_page():
             # Top Header Bar
             page.render_header()
 
-            # Main Content Area (50/50 Split)
-            with ui.row().classes('w-full h-[calc(100vh-140px)] gap-0 flex-nowrap'):
+            # Main Content Area (Responsive Split)
+            with ui.row().classes('w-full min-h-[calc(100vh-140px)] gap-0 flex-wrap lg:flex-nowrap'):
 
-                # LEFT PANEL: Camera & Status
-                with ui.column().classes('w-1/2 h-full p-2 gap-2 bg-black'):
+                # LEFT PANEL: Camera & Hands-Free HUD
+                with ui.column().classes('w-full lg:w-1/2 h-full p-2 gap-2 bg-black'):
 
-                    # Camera Controls & Status
+                    # Camera Controls
                     with ui.card().classes('w-full p-2 bg-gray-900 border border-gray-700'):
                         with ui.row().classes('w-full items-center gap-2'):
                              page.camera_select = ui.select(options={}, label='Camera').classes('flex-grow').props('dense options-dense')
-                             page.start_btn = ui.button('Start', on_click=page.start_camera).props('icon=videocam dense').classes('w-auto px-4')
-                             page.stop_btn = ui.button('Stop', on_click=page.stop_camera).props('icon=videocam_off color=negative dense').classes('w-auto px-4')
+                             page.start_btn = ui.button('Start', on_click=page.start_camera).props('icon=videocam dense').classes('w-auto px-4 scan-hud-btn')
+                             page.stop_btn = ui.button('Stop', on_click=page.stop_camera).props('icon=videocam_off color=negative dense').classes('w-auto px-4 scan-hud-btn')
                              page.stop_btn.visible = False
 
-                    # Status Bar
-                    page.render_status_controls()
+                    # Hands-Free HUD Bar (State badge, Chime, Pause [Space], +1 Force Copy [F], Undo [Z])
+                    page.render_hands_free_hud_bar()
 
-                    # Camera Feed
-                    # Changed from flex-grow to aspect-video to match standard webcam 16:9 ratio and prevent vertical stretching
-                    with ui.card().classes('w-full aspect-video p-0 overflow-hidden relative bg-black border border-gray-700'):
+                    # Camera Feed + Reticle + Live Ack Toast
+                    with ui.card().classes('w-full aspect-video p-0 overflow-hidden relative bg-black border border-gray-700 scan-hud-viewport'):
                         ui.html('<video id="scanner-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: contain;"></video>', sanitize=False)
                         ui.html('<canvas id="overlay-canvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>', sanitize=False)
+                        ui.html('<div id="scan-reticle" class="scan-reticle" aria-hidden="true"></div>', sanitize=False)
                         # Overlay Image for "Freeze Frame" effect
                         ui.html('<img id="scan-overlay" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; object-fit: contain; display: none; pointer-events: none; transition: opacity 0.2s ease-out;">', sanitize=False)
+                        ui.html(
+                            f'<div id="hud-ack-toast" class="scan-ack-toast" role="status" aria-live="polite">{page.last_ack_message}</div>',
+                            sanitize=False,
+                        )
 
-                    # Capture Button
-                    ui.button('Capture & Scan', on_click=page.trigger_live_scan).props('icon=camera color=secondary size=lg id=btn-live-scan').classes('w-full font-bold')
+                    # Manual Capture Fallback & Worker Status
+                    with ui.row().classes('w-full items-center gap-2'):
+                        ui.button('Capture & Scan', on_click=page.trigger_live_scan).props('icon=camera color=secondary size=md id=btn-live-scan').classes('flex-grow font-bold scan-hud-btn')
+                    page.render_status_controls()
 
-                # RIGHT PANEL: Recent Scans Gallery
-                with ui.column().classes('w-1/2 h-full bg-dark border-l border-gray-800 flex flex-col overflow-hidden'):
+                # RIGHT PANEL: Live Session Stats & Recent Scans Gallery
+                with ui.column().classes('w-full lg:w-1/2 h-full bg-dark border-l border-gray-800 flex flex-col overflow-hidden'):
+                    with ui.column().classes('w-full p-2 border-b border-gray-800'):
+                        page.render_session_stats()
                     page.render_recent_scans_header()
 
                     with ui.column().classes('w-full flex-grow relative bg-black/20 overflow-hidden'):
