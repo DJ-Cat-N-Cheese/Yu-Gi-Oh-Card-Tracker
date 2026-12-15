@@ -16,12 +16,16 @@ try:
 except ImportError:
     aiofiles = None
     HAS_AIOFILES = False
-from typing import List, Optional, Callable, Dict, Any, Tuple
+from typing import List, Optional, Callable, Dict, Any, Tuple, Union
 from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
 from src.core.persistence import persistence
-from src.core.utils import generate_variant_id
+from src.core.utils import (
+    generate_variant_id,
+    normalize_set_code_format_safe,
+    normalize_card_name,
+)
 from src.core.constants import RARITY_RANKING, RARITY_ABBREVIATIONS
 from nicegui import run
 
@@ -55,23 +59,91 @@ class YugiohService:
         self._cards_cache: Dict[str, List[ApiCard]] = {}
         self._cards_by_id: Dict[str, Dict[int, ApiCard]] = {}
         self._cards_by_name: Dict[str, Dict[str, ApiCard]] = {}
+        self._cards_by_normalized_name: Dict[str, Dict[str, ApiCard]] = {}
+        self._cards_by_passcode: Dict[str, Dict[str, ApiCard]] = {}
+        self._variants_by_exact_set_code: Dict[str, Dict[str, List[Tuple[ApiCard, ApiCardSet]]]] = {}
+        self._variants_by_format_safe_set_code: Dict[str, Dict[str, List[Tuple[ApiCard, ApiCardSet]]]] = {}
         self._set_card_counts: Dict[str, Dict[str, int]] = {}
         self._filter_metadata: Dict[str, Dict[str, List[str]]] = {}
         self._sets_cache: Dict[str, Dict[str, Any]] = {} # set_code_prefix -> {name, code, image, date, count}
         self._migrate_old_db_files()
 
     def _rebuild_card_lookups(self, language: str, cards: List[ApiCard]) -> None:
-        """Build lightweight indexes which reference the cached card objects."""
+        """Build O(1) lookup indexes referencing the cached card objects."""
         # Match the former linear-search behavior: when duplicate IDs or names
         # are present, the first card in the cached order is the lookup result.
         cards_by_id: Dict[int, ApiCard] = {}
         cards_by_name: Dict[str, ApiCard] = {}
+        cards_by_normalized_name: Dict[str, ApiCard] = {}
+        cards_by_passcode: Dict[str, ApiCard] = {}
+        variants_by_exact_set_code: Dict[str, List[Tuple[ApiCard, ApiCardSet]]] = {}
+        variants_by_format_safe_set_code: Dict[str, List[Tuple[ApiCard, ApiCardSet]]] = {}
+
+        # Pass 1: Register base card IDs, names, passcodes, and set-code variant indexes
         for card in cards:
             cards_by_id.setdefault(card.id, card)
             cards_by_name.setdefault(card.name.lower(), card)
 
+            norm_name = normalize_card_name(card.name)
+            if norm_name:
+                cards_by_normalized_name.setdefault(norm_name, card)
+
+            if card.id is not None and card.id >= 0:
+                passcode_str = f"{card.id:08d}"
+                cards_by_passcode.setdefault(passcode_str, card)
+
+            if card.card_sets:
+                for card_set in card.card_sets:
+                    if not card_set.set_code:
+                        continue
+                    exact_code = card_set.set_code.strip().upper()
+                    if not exact_code:
+                        continue
+                    variants_by_exact_set_code.setdefault(exact_code, []).append((card, card_set))
+                    fmt_key = normalize_set_code_format_safe(exact_code)
+                    if fmt_key:
+                        variants_by_format_safe_set_code.setdefault(fmt_key, []).append((card, card_set))
+
+        # Pass 2: Register alternate-art image IDs -> base ApiCard (base IDs take precedence)
+        for card in cards:
+            if card.card_images:
+                for img in card.card_images:
+                    if img.id is not None:
+                        cards_by_id.setdefault(img.id, card)
+                        if img.id >= 0:
+                            cards_by_passcode.setdefault(f"{img.id:08d}", card)
+            if card.card_sets:
+                for card_set in card.card_sets:
+                    if card_set.image_id is not None:
+                        cards_by_id.setdefault(card_set.image_id, card)
+
         self._cards_by_id[language] = cards_by_id
         self._cards_by_name[language] = cards_by_name
+        self._cards_by_normalized_name[language] = cards_by_normalized_name
+        self._cards_by_passcode[language] = cards_by_passcode
+        self._variants_by_exact_set_code[language] = variants_by_exact_set_code
+        self._variants_by_format_safe_set_code[language] = variants_by_format_safe_set_code
+
+    def _ensure_lookups(self, language: str) -> None:
+        if language in self._cards_cache and (
+            language not in self._cards_by_id
+            or language not in self._variants_by_exact_set_code
+            or language not in self._variants_by_format_safe_set_code
+            or language not in self._cards_by_passcode
+            or language not in self._cards_by_normalized_name
+        ):
+            self._rebuild_card_lookups(language, self._cards_cache[language])
+
+    def _iter_lookup_languages(self, language: str, fallback_languages: bool) -> List[str]:
+        langs = [language]
+        if fallback_languages:
+            for cached_lang in self._cards_cache.keys():
+                if cached_lang != language:
+                    langs.append(cached_lang)
+            for indexed_lang in self._cards_by_id.keys():
+                if indexed_lang not in langs:
+                    langs.append(indexed_lang)
+        return langs
 
     def _rebuild_card_metadata(self, language: str, cards: List[ApiCard]) -> None:
         """Compile lightweight set counts and filter options in one database pass."""
@@ -635,20 +707,104 @@ class YugiohService:
             raise
 
     def get_card(self, card_id: int, language: str = "en") -> Optional[ApiCard]:
-        if language not in self._cards_by_id and language in self._cards_cache:
-            self._rebuild_card_lookups(language, self._cards_cache[language])
+        self._ensure_lookups(language)
         return self._cards_by_id.get(language, {}).get(card_id)
 
     def get_card_index(self, language: str = "en") -> Dict[int, ApiCard]:
         """Return the shared read-only-by-convention ID index for a loaded language."""
-        if language not in self._cards_by_id and language in self._cards_cache:
-            self._rebuild_card_lookups(language, self._cards_cache[language])
+        self._ensure_lookups(language)
         return self._cards_by_id.get(language, {})
 
     def search_by_name(self, name: str, language: str = "en") -> Optional[ApiCard]:
-        if language not in self._cards_by_name and language in self._cards_cache:
-            self._rebuild_card_lookups(language, self._cards_cache[language])
+        self._ensure_lookups(language)
         return self._cards_by_name.get(language, {}).get(name.lower())
+
+    def lookup_card_by_id_or_image(
+        self,
+        card_or_image_id: int,
+        language: str = "en",
+        fallback_languages: bool = True,
+    ) -> Optional[ApiCard]:
+        """O(1) lookup by base card ID or alt-art image ID with optional cross-language fallback."""
+        for lang in self._iter_lookup_languages(language, fallback_languages):
+            self._ensure_lookups(lang)
+            card = self._cards_by_id.get(lang, {}).get(card_or_image_id)
+            if card is not None:
+                return card
+        return None
+
+    def lookup_by_exact_set_code(
+        self,
+        set_code: str,
+        language: str = "en",
+        fallback_languages: bool = True,
+    ) -> List[Tuple[ApiCard, ApiCardSet]]:
+        """O(1) lookup of (ApiCard, ApiCardSet) variants by exact uppercase set code."""
+        if not set_code:
+            return []
+        key = set_code.strip().upper()
+        for lang in self._iter_lookup_languages(language, fallback_languages):
+            self._ensure_lookups(lang)
+            hits = self._variants_by_exact_set_code.get(lang, {}).get(key)
+            if hits:
+                return list(hits)
+        return []
+
+    def lookup_by_format_safe_set_code(
+        self,
+        set_code: str,
+        language: str = "en",
+        fallback_languages: bool = True,
+    ) -> List[Tuple[ApiCard, ApiCardSet]]:
+        """O(1) format-safe set code lookup (separates 2-letter, 1-letter legacy, and 0-letter codes)."""
+        if not set_code:
+            return []
+        key = normalize_set_code_format_safe(set_code)
+        if not key:
+            return []
+        for lang in self._iter_lookup_languages(language, fallback_languages):
+            self._ensure_lookups(lang)
+            hits = self._variants_by_format_safe_set_code.get(lang, {}).get(key)
+            if hits:
+                return list(hits)
+        return []
+
+    def lookup_by_passcode(
+        self,
+        passcode: Union[str, int],
+        language: str = "en",
+        fallback_languages: bool = True,
+    ) -> Optional[ApiCard]:
+        """O(1) lookup by 8-digit card passcode (zero-padded string or int)."""
+        if passcode is None:
+            return None
+        raw = str(passcode).strip()
+        if not raw.isdigit():
+            return None
+        key = raw.zfill(8)
+        for lang in self._iter_lookup_languages(language, fallback_languages):
+            self._ensure_lookups(lang)
+            card = self._cards_by_passcode.get(lang, {}).get(key)
+            if card is not None:
+                return card
+        return None
+
+    def lookup_by_normalized_name(
+        self,
+        name: str,
+        language: str = "en",
+        fallback_languages: bool = True,
+    ) -> Optional[ApiCard]:
+        """O(1) lookup by normalized lowercase alphanumeric card name across loaded languages."""
+        norm = normalize_card_name(name)
+        if not norm:
+            return None
+        for lang in self._iter_lookup_languages(language, fallback_languages):
+            self._ensure_lookups(lang)
+            card = self._cards_by_normalized_name.get(lang, {}).get(norm)
+            if card is not None:
+                return card
+        return None
 
     async def get_filter_metadata(self, language: str = "en") -> Dict[str, List[str]]:
         """Return pre-compiled dropdown options for the loaded card database."""
@@ -670,30 +826,31 @@ class YugiohService:
         return await image_manager.ensure_image(card_id, url, high_res=high_res)
 
     async def download_all_images(self, progress_callback: Optional[Callable[[float], None]] = None, language: str = "en"):
-        """Downloads images for all cards in the database."""
+        """Downloads images for all cards and alternate artworks in the database."""
         cards = await self.load_card_database(language)
 
         url_map = {}
         for card in cards:
-             if card.card_images:
-                 # Use small image for list views mainly, or large?
-                 # Usually cached locally we might want large if space permits, but small is 90% of use.
-                 # Actually, UI logic uses small for lists and usually small for card view unless specified.
-                 # Let's stick to small as per original code usage
-                 url_map[card.id] = card.card_images[0].image_url_small
+            if card.card_images:
+                for img in card.card_images:
+                    img_id = img.id if img.id is not None else card.id
+                    if img.image_url_small:
+                        url_map[img_id] = img.image_url_small
 
         logger.info(f"Queueing download for {len(url_map)} images.")
         await image_manager.download_batch(url_map, progress_callback=progress_callback)
 
     async def download_all_images_high_res(self, progress_callback: Optional[Callable[[float], None]] = None, language: str = "en"):
-        """Downloads high-resolution images for all cards in the database."""
+        """Downloads high-resolution images for all cards and alternate artworks in the database."""
         cards = await self.load_card_database(language)
 
         url_map = {}
         for card in cards:
-             if card.card_images:
-                 # Use high res image
-                 url_map[card.id] = card.card_images[0].image_url
+            if card.card_images:
+                for img in card.card_images:
+                    img_id = img.id if img.id is not None else card.id
+                    if img.image_url:
+                        url_map[img_id] = img.image_url
 
         logger.info(f"Queueing download for {len(url_map)} high-res images.")
         await image_manager.download_batch(url_map, progress_callback=progress_callback, high_res=True)

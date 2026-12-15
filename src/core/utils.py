@@ -173,6 +173,52 @@ def normalize_set_code(set_code: str) -> str:
         return set_code # No region, so Prefix-Suffix is just set_code
     return set_code
 
+
+def normalize_set_code_format_safe(set_code: str) -> str:
+    """
+    Normalizes a set code while preserving the region-code format class:
+      - 2-letter region (e.g. LOB-EN001, LOB-DE001) -> 'LOB:2:001'
+      - 1-letter legacy region (e.g. LOB-E001, LOB-G001) -> 'LOB:1:001'
+      - 0-letter neutral (e.g. LOB-001, SDY-006) -> 'LOB:0:001'
+
+    Prevents cross-format collisions such as LOB-EN001 silently matching LOB-E001
+    or LOB-001 while still allowing cross-language matching within the same era.
+    """
+    if not set_code:
+        return ""
+    code = set_code.strip().upper()
+    parsed = _parse_set_code(code)
+    if parsed:
+        prefix, region, suffix = parsed
+        region_len = len(region) if region else 0
+        return f"{prefix}:{region_len}:{suffix}"
+    return code
+
+
+_CARD_NAME_TRANS_TABLE = str.maketrans({
+    'ä': 'a', 'ö': 'o', 'ü': 'u',
+    'Ä': 'A', 'Ö': 'O', 'Ü': 'U',
+    'â': 'a', 'ê': 'e', 'î': 'i', 'ô': 'o', 'û': 'u',
+    'Â': 'A', 'Ê': 'E', 'Î': 'I', 'Ô': 'O', 'Û': 'U',
+    'à': 'a', 'è': 'e', 'ì': 'i', 'ò': 'o', 'ù': 'u',
+    'À': 'A', 'È': 'E', 'Ì': 'I', 'Ò': 'O', 'Ù': 'U',
+    'á': 'a', 'é': 'e', 'í': 'i', 'ó': 'o', 'ú': 'u',
+    'Á': 'A', 'É': 'E', 'Í': 'I', 'Ó': 'O', 'Ú': 'U',
+    'ñ': 'n', 'Ñ': 'N', 'ß': 's'
+})
+
+
+def normalize_card_name(text: str) -> str:
+    """
+    Normalizes a card name for O(1) cross-language/OCR matching:
+    1. Translates accented characters to ASCII base.
+    2. Converts to lowercase.
+    3. Strips non-alphanumeric characters.
+    """
+    if not text:
+        return ""
+    return re.sub(r'[^a-z0-9]', '', text.translate(_CARD_NAME_TRANS_TABLE).lower())
+
 def extract_language_code(set_code: str) -> str:
     """
     Extracts the language code from a set code.
