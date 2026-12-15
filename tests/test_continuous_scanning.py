@@ -1,7 +1,11 @@
+import asyncio
+import base64
 import json
 import math
 import os
-from unittest.mock import MagicMock, patch
+import queue as pyqueue
+import threading
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -461,3 +465,268 @@ def test_scan_hud_and_idle_redirect_contracts():
     assert ":focus-visible" in JS_CAMERA_CODE
     assert "scan-hide-mobile" in JS_CAMERA_CODE and "scan-show-mobile" in JS_CAMERA_CODE
     assert "role" in JS_CAMERA_CODE and "aria-live" in JS_CAMERA_CODE
+    # R1-04: Mobile touch targets >= 44px
+    assert "min-height: 44px" in JS_CAMERA_CODE
+    assert "min-width: 44px" in JS_CAMERA_CODE
+    # R1-01: Browser loop mirrors unified disruption counter
+    assert "_hfDisruptionCount" in JS_CAMERA_CODE
+
+
+@pytest.mark.parametrize(
+    "sequence",
+    [
+        # [motion, absent, settled_identical, settled_identical]
+        [
+            _make_card_obs(card_present=True, motion_mad=20.0),
+            _make_card_obs(card_present=False, motion_mad=4.0),
+            _make_card_obs(),
+            _make_card_obs(),
+        ],
+        # [present+motion, absent+motion, present+motion, settled_identical, settled_identical]
+        [
+            _make_card_obs(card_present=True, motion_mad=20.0),
+            _make_card_obs(card_present=False, motion_mad=18.0),
+            _make_card_obs(card_present=True, motion_mad=16.0),
+            _make_card_obs(),
+            _make_card_obs(),
+        ],
+        # [absent+motion, present+motion, settled_identical, settled_identical]
+        [
+            _make_card_obs(card_present=False, motion_mad=22.0),
+            _make_card_obs(card_present=True, motion_mad=19.0),
+            _make_card_obs(),
+            _make_card_obs(),
+        ],
+    ],
+)
+def test_r1_01_interleaved_motion_and_absent_hand_swap_unlocks_reliably(sequence):
+    sm = CardReplacementStateMachine()
+    base = _make_card_obs()
+    _settle_initial_card(sm, base)
+
+    captures = 0
+    for obs in sequence:
+        dec = sm.process_frame(obs)
+        if dec.should_capture:
+            captures += 1
+
+    assert captures == 1
+    assert sm.total_captures == 2
+    assert sm.state == ScanSessionState.LOCKED_STATIONARY
+
+
+def test_r1_02_async_atomic_save_and_slot_persistence(tmp_path):
+    from src.ui.scan import ScanPage
+
+    saved_ui_state = {}
+
+    async def _fake_io_bound(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    page = ScanPage.__new__(ScanPage)
+    page.recent_collection = Collection(name="Recent Scans")
+    page.temp_scans_path = str(tmp_path / "scans_temp.json")
+    page.slot_tracker = SessionSlotTracker(enabled=True, page=1, slot=1, slots_per_page=9)
+    page.state_machine = CardReplacementStateMachine()
+    page.pending_review_count = 0
+    page.default_condition = "Near Mint"
+    page.default_first_ed = False
+    page.default_storage = "Trade Binder"
+    page.save_warped_scan = False
+    page.save_raw_scan = False
+    page.load_data = AsyncMock()
+    page._ensure_global_variant_exists = AsyncMock()
+    page.render_session_stats = MagicMock()
+
+    io_bound_spy = AsyncMock(side_effect=_fake_io_bound)
+
+    def _capture_ui_state(patch_dict):
+        saved_ui_state.update(patch_dict)
+
+    api_card = ApiCard(id=14558127, name="Ash Blossom", type="Effect Monster", frameType="effect", desc="")
+    with patch("src.ui.scan.run.io_bound", io_bound_spy), \
+         patch("src.ui.scan.persistence.save_ui_state", side_effect=_capture_ui_state), \
+         patch("src.ui.scan.ygo_service.get_card", return_value=api_card), \
+         patch("src.ui.scan.changelog_manager.log_change"), \
+         patch("src.ui.scan.ui.notify"):
+        asyncio.run(page.on_card_confirmed({
+            "card_id": 14558127,
+            "name": "Ash Blossom",
+            "set_code": "RA01-EN008",
+            "rarity": "Secret Rare",
+            "language": "EN",
+            "first_edition": False,
+        }))
+
+    # atomic_save_json was dispatched through run.io_bound (non-blocking)
+    called_fns = [call.args[0] for call in io_bound_spy.call_args_list]
+    assert atomic_save_json in called_fns
+    assert (tmp_path / "scans_temp.json").exists()
+
+    # Slot advanced to P1·S2 and was persisted to ui_state for crash/reload recovery
+    assert saved_ui_state["scan_slot_page"] == 1
+    assert saved_ui_state["scan_slot_num"] == 2
+
+    reloaded_slots = SessionSlotTracker(
+        enabled=bool(saved_ui_state.get("scan_auto_slot", False)),
+        page=int(saved_ui_state.get("scan_slot_page", 1)),
+        slot=int(saved_ui_state.get("scan_slot_num", 1)),
+    )
+    assert reloaded_slots.label() == "P1·S2"
+
+
+def test_r1_03_hands_free_zero_raw_disk_churn_and_state_machine_sync(tmp_path):
+    from src.ui.scan import ScanPage
+
+    queue_dir = tmp_path / "queue"
+    temp_dir = tmp_path / "temp"
+    queue_dir.mkdir()
+    temp_dir.mkdir()
+
+    mgr = ScannerManager.__new__(ScannerManager)
+    mgr.running = False
+    mgr.paused = False
+    mgr.scanner = None
+    mgr.scan_queue = []
+    mgr.max_queue_size = 128
+    mgr.queue_lock = threading.Lock()
+    mgr.lookup_queue = pyqueue.Queue()
+    mgr.result_queue = pyqueue.Queue()
+    mgr.notification_queue = pyqueue.Queue()
+    mgr.listeners = []
+    mgr.listeners_lock = threading.Lock()
+    mgr.debug_state = None
+    mgr.queue_dir = str(queue_dir)
+    mgr.temp_dir = str(temp_dir)
+
+    page = ScanPage.__new__(ScanPage)
+    page.hands_free_paused = False
+    page.state_machine = CardReplacementStateMachine()
+    page.hud_state = "Waiting"
+    page.selected_track = "doctr"
+    page.preprocessing_mode = "classic"
+    page.art_match_yolo = True
+    page.ambiguity_threshold = 10.0
+    page.save_warped_scan = False
+    page.save_raw_scan = True  # Even when global debug raw-save is True, hands-free defaults to False!
+    page.art_match_threshold = 0.42
+    page.rotation = 0
+    page.consumer_timer = MagicMock()
+    page._timers = []
+
+    fake_jpeg_b64 = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0TEST\xff\xd9").decode("ascii")
+    payload = {
+        "image_b64": fake_jpeg_b64,
+        "trigger": "present_after_absent",
+        "metrics": {
+            "card_present": True,
+            "motion_mad": 1.2,
+            "centroid": [0.5, 0.5],
+            "bbox": [0.2, 0.1, 0.5, 0.8],
+            "dhash_hex": "0f0f0f0f0f0f0f0f",
+            "border_mad": 1.0,
+            "hist_delta": 0.02,
+        },
+    }
+
+    with patch("src.ui.scan.scanner_service.scanner_manager", mgr):
+        for _ in range(3):
+            asyncio.run(page.handle_hands_free_frame(payload))
+
+    # Python state machine stays 100% synced across all 3 browser captures
+    assert page.state_machine.total_captures == 3
+    assert page.state_machine.state == ScanSessionState.LOCKED_STATIONARY
+    assert len(mgr.scan_queue) == 3
+    # Every hands-free task has save_raw_scan=False and zero files written to queue_dir/temp_dir
+    assert all(req.options.get("save_raw_scan") is False for req in mgr.scan_queue)
+    assert os.listdir(queue_dir) == []
+    assert os.listdir(temp_dir) == []
+
+
+def test_r1_05_default_first_ed_and_start_camera_null_device_id(tmp_path):
+    from src.ui.scan import ScanPage
+
+    async def _fake_io_bound(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    page = ScanPage.__new__(ScanPage)
+    page.recent_collection = Collection(name="Recent Scans")
+    page.temp_scans_path = str(tmp_path / "scans_temp.json")
+    page.slot_tracker = SessionSlotTracker(enabled=False)
+    page.state_machine = CardReplacementStateMachine()
+    page.default_condition = "Near Mint"
+    page.default_first_ed = True  # User checked "1st Ed" default
+    page.default_storage = None
+    page.save_warped_scan = False
+    page.save_raw_scan = False
+    page.hands_free_enabled = True
+    page.hands_free_paused = False
+    page.chime_enabled = True
+    page.rotation = 0
+    page.camera_select = MagicMock(value=None)
+    page.start_btn = MagicMock()
+    page.stop_btn = MagicMock()
+    page.load_data = AsyncMock()
+    page._ensure_global_variant_exists = AsyncMock()
+    page.render_session_stats = MagicMock()
+    page.render_hands_free_hud_bar = MagicMock()
+
+    api_card = ApiCard(id=46986414, name="Dark Magician", type="Normal Monster", frameType="normal", desc="")
+    with patch("src.ui.scan.run.io_bound", AsyncMock(side_effect=_fake_io_bound)), \
+         patch("src.ui.scan.persistence.save_ui_state"), \
+         patch("src.ui.scan.ygo_service.get_card", return_value=api_card), \
+         patch("src.ui.scan.changelog_manager.log_change"), \
+         patch("src.ui.scan.ui.notify"):
+        asyncio.run(page.on_card_confirmed({
+            "card_id": 46986414,
+            "name": "Dark Magician",
+            "set_code": "LOB-EN005",
+            "rarity": "Ultra Rare",
+            "language": "EN",
+            "first_edition": False,  # OCR did not detect 1st Ed -> default_first_ed applies
+        }))
+
+    assert page.recent_collection.cards[0].variants[0].entries[0].first_edition is True
+
+    # Verify start_camera passes JS null (never "None") when device_id is None
+    js_calls = []
+
+    def _fake_run_js(code, *args, **kwargs):
+        js_calls.append(code)
+        fut = asyncio.get_event_loop().create_future()
+        fut.set_result(True)
+        return fut
+
+    fake_mgr = MagicMock()
+    fake_mgr.is_paused.return_value = False
+    with patch("src.ui.scan.ui.run_javascript", side_effect=_fake_run_js), \
+         patch("src.ui.scan.scanner_service.scanner_manager", fake_mgr):
+        asyncio.run(page.start_camera())
+
+    assert any("startCamera(null)" in c for c in js_calls)
+    assert all('startCamera("None")' not in c for c in js_calls)
+
+
+def test_r1_06_submit_frame_bytes_bounded_backpressure(tmp_path):
+    mgr = ScannerManager.__new__(ScannerManager)
+    mgr.running = False
+    mgr.scanner = None
+    mgr.scan_queue = []
+    mgr.max_queue_size = 3
+    mgr.queue_lock = threading.Lock()
+    mgr.lookup_queue = pyqueue.Queue()
+    mgr.result_queue = pyqueue.Queue()
+    mgr.notification_queue = pyqueue.Queue()
+    mgr.listeners = []
+    mgr.listeners_lock = threading.Lock()
+    mgr.debug_state = None
+    mgr.queue_dir = str(tmp_path)
+
+    payload = b"\xff\xd8\xff\xe0FRAME\xff\xd9"
+    ids = [mgr.submit_frame_bytes(payload, {}) for _ in range(4)]
+
+    assert all(i is not None for i in ids[:3])
+    assert ids[3] is None
+    assert len(mgr.scan_queue) == 3
+    notif = mgr.get_latest_notification()
+    assert notif is not None and notif[0] == "warning"
