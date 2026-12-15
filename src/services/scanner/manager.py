@@ -468,6 +468,48 @@ class ScannerManager:
                     logger.warning(f"Failed to remove temporary art index file {tmp_path}: {cleanup_err}")
             raise
 
+    def _prepare_art_reference_image(self, img: Any, filename: str) -> Any:
+        """
+        Normalizes full-card reference images (aspect ratio 1.4 < h/w < 1.6) to
+        the scanner's roi_art crop so art-index embeddings match Tier 1A queries.
+        Pre-cropped images (*_cropped.*) and non-full-card images are preserved as-is.
+        """
+        if img is None or "_cropped" in filename.lower():
+            return img
+        if not hasattr(img, "shape") or len(img.shape) < 2:
+            return img
+        h_ref, w_ref = img.shape[:2]
+        if w_ref <= 0 or h_ref <= 0:
+            return img
+        aspect = h_ref / float(w_ref)
+        if not (1.4 < aspect < 1.6):
+            return img
+
+        target_w = getattr(self.scanner, "width", 600)
+        target_h = getattr(self.scanner, "height", 875)
+        roi_art = getattr(self.scanner, "roi_art", (50, 110, 500, 490))
+        if not (isinstance(target_w, int) and isinstance(target_h, int) and isinstance(roi_art, tuple) and len(roi_art) == 4):
+            return img
+
+        x, y, rw, rh = roi_art
+        if cv2 is not None:
+            try:
+                resized = cv2.resize(img, (target_w, target_h))
+                if hasattr(resized, "shape") and len(resized.shape) >= 2 and resized.shape[0] >= y + rh and resized.shape[1] >= x + rw:
+                    crop = resized[y:y + rh, x:x + rw]
+                    if getattr(crop, "size", 0) > 0:
+                        return crop
+            except Exception:
+                pass
+
+        # Fallback proportional crop without cv2.resize
+        x0 = int(round(w_ref * (x / float(target_w))))
+        y0 = int(round(h_ref * (y / float(target_h))))
+        x1 = int(round(w_ref * ((x + rw) / float(target_w))))
+        y1 = int(round(h_ref * ((y + rh) / float(target_h))))
+        crop = img[y0:y1, x0:x1]
+        return crop if getattr(crop, "size", 0) > 0 else img
+
     def _build_art_index(self, force=False):
         """Builds or loads the Art Match index from data/images."""
         if not self.scanner: return
@@ -520,8 +562,9 @@ class ScannerManager:
                     logger.warning(f"Failed to read image: {f}")
                     continue
 
-                # extract_yolo_features(image, model_name='yolo26n-cls.pt')
-                feat = self.scanner.extract_yolo_features(img)
+                # Align embedding domain with Tier 1A roi_art query crop (R1-01)
+                art_input = self._prepare_art_reference_image(img, f)
+                feat = self.scanner.extract_yolo_features(art_input)
                 if feat is not None:
                     new_index[f] = feat
                     count += 1
@@ -818,7 +861,7 @@ class ScannerManager:
             "no_card_detected": False,
             "exit_tier": 0,
             "orientation_angle": 0,
-            "sharpness": 0.0,
+            "sharpness": None,
             "review_reason": None,
         }
         for i in range(1, 3):
@@ -838,7 +881,8 @@ class ScannerManager:
         check_pause()
 
         report["orientation_angle"] = int(t0_meta.get("orientation_angle", 0))
-        report["sharpness"] = float(t0_meta.get("sharpness", 0.0))
+        raw_sharpness = t0_meta.get("sharpness")
+        report["sharpness"] = float(raw_sharpness) if raw_sharpness is not None else None
 
         if warped is None or t0_meta.get("no_card_detected"):
             reason = t0_meta.get("reason") or f"{prep_method}_no_card_contour"
@@ -848,11 +892,12 @@ class ScannerManager:
             report["review_reason"] = "no_card_detected"
             return report
 
+        sharp_str = f"{report['sharpness']:.1f}" if report["sharpness"] is not None else "n/a"
         report["steps"].append(
             ScanStep(
                 name="Tier 0: Card Gate",
                 status="SUCCESS",
-                details=f"angle={report['orientation_angle']} sharpness={report['sharpness']:.1f}",
+                details=f"angle={report['orientation_angle']} sharpness={sharp_str}",
             )
         )
 
@@ -1158,6 +1203,17 @@ class ScannerManager:
                 result.image_id = best.get('image_id')
                 result.variant_id = best.get('variant_id')
 
+                # Populate cached local image_path non-blockingly on the worker fast path (R1-05)
+                for candidate_img_id in (result.image_id, result.card_id):
+                    if candidate_img_id is None:
+                        continue
+                    for hi in (True, False):
+                        if image_manager.image_exists(candidate_img_id, high_res=hi):
+                            result.image_path = image_manager.get_local_path(candidate_img_id, high_res=hi)
+                            break
+                    if result.image_path:
+                        break
+
         if not result.set_code and ocr_res.set_id:
             result.set_code = ocr_res.set_id
 
@@ -1217,8 +1273,9 @@ class ScannerManager:
             if suggestion is not None:
                 result.fallback_suggestion = suggestion.model_dump()
                 result.exit_tier = 3
-                # Tier 3 suggestions are advisory only; never auto-accept
+                # Tier 3 suggestions are advisory only; never auto-accept and always require review (R1-02)
                 result.auto_accept = False
+                result.ambiguity_flag = True
                 return suggestion
         except Exception as e:
             logger.error(f"Tier 3 FallbackRecognizer ({getattr(self.fallback_recognizer, 'name', 'unknown')}) failed: {e}")
@@ -1621,8 +1678,8 @@ class ScannerManager:
                 if review_reason is None:
                     review_reason = "close_candidates"
 
-        # Guard D: Cross-era blur escalation (blurry frame matching legacy 1-letter code when 2-letter exists on same card)
-        is_blurry = sharpness is not None and 0.0 < sharpness < 45.0
+        # Guard D: Blur floor (includes sharpness == 0.0 for flat/fully blurred frames, R1-04)
+        is_blurry = sharpness is not None and sharpness < 45.0
         if is_blurry and review_reason is None:
             review_reason = "blur"
 
@@ -1642,8 +1699,11 @@ class ScannerManager:
             and set_code_confidence >= 0.70
             and rarity_confidence >= 0.99
         )
-        if not auto_accept and review_reason is None:
-            review_reason = "low_confidence"
+        if not auto_accept:
+            if review_reason is None:
+                review_reason = "low_confidence"
+            # Gate legacy UI consumers (src/ui/scan.py) that route on ambiguity_flag (R1-02)
+            ambiguous = True
 
         # Strip internal scoring keys before returning public candidates
         clean_candidates = [

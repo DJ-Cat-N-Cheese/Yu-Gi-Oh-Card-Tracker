@@ -574,3 +574,204 @@ def test_async_find_best_match_offloads_off_event_loop():
 
     mock_to_thread.assert_called_once()
     assert res["candidates"][0]["card_id"] == 53129443
+
+
+# ---------------------------------------------------------------------------
+# 6. Round 2 Review Fixes (R1-01 through R1-05)
+# ---------------------------------------------------------------------------
+
+def test_build_art_index_crops_full_card_to_roi_art_and_preserves_pre_cropped():
+    """R1-01: _build_art_index normalizes full-card images to roi_art and preserves *_cropped.*."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        full_card = np.zeros((875, 600, 3), dtype=np.uint8)
+        # Distinct marker inside roi_art=(50, 110, 500, 490)
+        full_card[110:600, 50:550] = 77
+        pre_cropped = np.full((300, 300, 3), 123, dtype=np.uint8)
+
+        captured_inputs = {}
+        manager = ScannerManager()
+        manager.debug_dir = tmpdir
+        manager.scanner = MagicMock()
+        manager.scanner.width = 600
+        manager.scanner.height = 875
+        manager.scanner.roi_art = (50, 110, 500, 490)
+
+        def _capture_feat(img):
+            captured_inputs[len(captured_inputs)] = img
+            return np.array([1.0, 0.0], dtype=np.float32)
+
+        manager.scanner.extract_yolo_features.side_effect = _capture_feat
+
+        with patch.object(scanner_manager_module, "cv2") as mock_cv2, \
+             patch("os.listdir", return_value=["12345.jpg", "12345_cropped.jpg"]), \
+             patch("os.path.exists", side_effect=lambda p: p == "data/images"):
+            mock_cv2.imread.side_effect = [full_card, pre_cropped]
+            mock_cv2.resize.side_effect = lambda im, dsize: im
+            manager.art_index = {}
+            manager._build_art_index()
+
+        # Full-card image was cropped to roi_art (490, 500, 3)
+        assert captured_inputs[0].shape == (490, 500, 3)
+        assert int(captured_inputs[0][0, 0, 0]) == 77
+        # Pre-cropped image was passed unchanged (300, 300, 3)
+        assert captured_inputs[1].shape == (300, 300, 3)
+        assert int(captured_inputs[1][0, 0, 0]) == 123
+
+
+def test_unverified_scans_set_ambiguity_flag_for_ui_safety():
+    """R1-02: Blurry, low-confidence, and Tier-3 fallback results never bypass UI confirmation."""
+    service = YugiohService()
+    card = _make_card(
+        53129443,
+        "Dark Hole",
+        sets=[("LOB-EN052", "Super Rare", 53129443)],
+        image_ids=[53129443],
+    )
+    service._cards_cache["en"] = [card]
+    service._rebuild_card_lookups("en", service._cards_cache["en"])
+
+    manager = ScannerManager()
+    manager.scanner = MagicMock()
+    manager.scanner._normalize_card_name = normalize_card_name
+
+    # 1. Blurry scan with high OCR text -> auto_accept=False AND ambiguity=True
+    ocr_strong = OCRResult(
+        engine="easyocr",
+        scope="roi",
+        raw_text="LOB-EN052 | Dark Hole | 53129443",
+        set_id="LOB-EN052",
+        card_passcode="53129443",
+        card_name="Dark Hole",
+        set_id_conf=96.0,
+    )
+    with patch.object(scanner_manager_module, "ygo_service", service):
+        res_blur = manager.find_best_match_sync(ocr_strong, None, sharpness=10.0)
+    assert res_blur["auto_accept"] is False
+    assert res_blur["ambiguity"] is True
+    assert res_blur["review_reason"] == "blur"
+
+    # 2. Low-confidence single-candidate name-only scan -> auto_accept=False AND ambiguity=True
+    ocr_name_only = OCRResult(
+        engine="easyocr",
+        scope="roi",
+        raw_text="Dark Hole",
+        card_name="Dark Hole",
+        set_id=None,
+        set_id_conf=0.0,
+    )
+    with patch.object(scanner_manager_module, "ygo_service", service):
+        res_low = manager.find_best_match_sync(ocr_name_only, None, sharpness=200.0)
+    assert len(res_low["candidates"]) == 1
+    assert res_low["auto_accept"] is False
+    assert res_low["ambiguity"] is True
+    assert res_low["review_reason"] == "low_confidence"
+
+    # 3. Tier-3 fallback suggestion -> auto_accept=False AND ambiguity_flag=True
+    class _MockVLM:
+        name = "mock-vlm"
+        is_local = True
+
+        async def identify(self, warped_jpeg, candidates, roi_hints):
+            return FallbackSuggestion(provider=self.name, card_name="Dark Hole", set_code="LOB-EN052", confidence=0.9)
+
+    manager.set_fallback_recognizer(_MockVLM())
+    scan_res = ScanResult(auto_accept=False, ambiguity_flag=False, review_reason="low_confidence")
+    asyncio.run(manager.invoke_fallback_recognizer(scan_res))
+    assert scan_res.auto_accept is False
+    assert scan_res.ambiguity_flag is True
+
+
+def test_tier0_rejects_full_frame_random_noise_with_real_cv2():
+    """R1-03: Full-frame 1280x720 random noise is rejected at Tier 0 (no_card_detected=True)."""
+    import pytest
+    try:
+        import cv2 as real_cv2
+    except ImportError:
+        pytest.skip("cv2 not installed in lightweight CI environment")
+
+    rng = np.random.default_rng(12345)
+    noise_frame = rng.integers(0, 256, size=(720, 1280, 3), dtype=np.uint8)
+
+    with patch.object(scanner_pipeline, "cv2", real_cv2), \
+         patch.object(scanner_pipeline, "np", np):
+        scanner = CardScanner()
+        warped, meta = scanner.detect_and_orient_card(noise_frame, prep_method="classic")
+
+    assert warped is None
+    assert meta["no_card_detected"] is True
+
+
+def test_zero_sharpness_triggers_blur_review_and_none_when_cv2_missing():
+    """R1-04: sharpness=0.0 triggers blur review; compute_sharpness returns None without cv2."""
+    service = YugiohService()
+    card = _make_card(
+        53129443,
+        "Dark Hole",
+        sets=[("LOB-EN052", "Super Rare", 53129443)],
+        image_ids=[53129443],
+    )
+    service._cards_cache["en"] = [card]
+    service._rebuild_card_lookups("en", service._cards_cache["en"])
+
+    manager = ScannerManager()
+    manager.scanner = MagicMock()
+    manager.scanner._normalize_card_name = normalize_card_name
+
+    ocr = OCRResult(
+        engine="easyocr",
+        scope="roi",
+        raw_text="LOB-EN052 | Dark Hole | 53129443",
+        set_id="LOB-EN052",
+        card_passcode="53129443",
+        card_name="Dark Hole",
+        set_id_conf=96.0,
+    )
+    with patch.object(scanner_manager_module, "ygo_service", service):
+        res = manager.find_best_match_sync(ocr, None, sharpness=0.0)
+
+    assert res["auto_accept"] is False
+    assert res["ambiguity"] is True
+    assert res["review_reason"] == "blur"
+
+    with patch.object(scanner_pipeline, "cv2", None):
+        scanner = CardScanner()
+        assert scanner.compute_sharpness(np.zeros((100, 100, 3), dtype=np.uint8)) is None
+
+
+def test_worker_fast_path_populates_cached_image_path():
+    """R1-05: _build_scan_result_from_match populates image_path when local cached image exists."""
+    with tempfile.TemporaryDirectory() as tmpdir:
+        cached_high = os.path.join(tmpdir, "53129443_high.jpg")
+        with open(cached_high, "wb") as f:
+            f.write(b"fake-jpg")
+
+        manager = ScannerManager()
+        ocr = OCRResult(engine="easyocr", scope="roi", raw_text="LOB-EN052", set_id="LOB-EN052", set_id_conf=95.0)
+        match_res = {
+            "ambiguity": False,
+            "auto_accept": True,
+            "card_confidence": 0.95,
+            "set_code_confidence": 0.95,
+            "rarity_confidence": 1.0,
+            "art_confidence": 1.0,
+            "overall_confidence": 0.96,
+            "review_reason": None,
+            "rarity_candidates": ["Super Rare"],
+            "candidates": [
+                {
+                    "card_id": 53129443,
+                    "name": "Dark Hole",
+                    "set_code": "LOB-EN052",
+                    "rarity": "Super Rare",
+                    "score": 140.0,
+                    "image_id": 53129443,
+                    "variant_id": "v1",
+                }
+            ],
+        }
+
+        with patch.object(scanner_manager_module.image_manager, "images_dir", tmpdir):
+            result = manager._build_scan_result_from_match(ocr_res=ocr, match_res=match_res)
+
+        assert result.image_path == cached_high
+

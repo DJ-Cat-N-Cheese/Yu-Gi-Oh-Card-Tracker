@@ -435,12 +435,14 @@ class CardScanner:
             return None
 
         h_img, w_img = frame.shape[:2]
+        total_area = h_img * w_img
         center_x, center_y = w_img // 2, h_img // 2
 
         valid_contours = []
         for cnt in contours:
-            if cv2.contourArea(cnt) > 25000:
-                 valid_contours.append(cnt)
+            area = cv2.contourArea(cnt)
+            if area > 25000 and area < total_area * 0.92:
+                valid_contours.append(cnt)
 
         contours = valid_contours
 
@@ -469,6 +471,7 @@ class CardScanner:
             (center), (w, h), angle = rect
 
             if w == 0 or h == 0: continue
+            if (w * h) > total_area * 0.92: continue
 
             ar = w / h
             if ar > 1: ar = 1 / ar
@@ -536,6 +539,7 @@ class CardScanner:
             (center), (w, h), angle = rect
 
             if w == 0 or h == 0: continue
+            if (w * h) > total_area * 0.92: continue
 
             ar = w / h
             if ar > 1: ar = 1 / ar
@@ -712,17 +716,21 @@ class CardScanner:
 
         return img, angle
 
-    def compute_sharpness(self, image: Any) -> float:
-        """Computes Laplacian variance sharpness score for blur gating."""
+    def compute_sharpness(self, image: Any) -> Optional[float]:
+        """Computes Laplacian variance sharpness score for blur gating (None if cv2 unavailable)."""
         if image is None or cv2 is None or np is None:
-            return 0.0
+            return None
         try:
             gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
             lap = cv2.Laplacian(gray, cv2.CV_64F)
-            val = float(lap.var()) if hasattr(lap, "var") else 0.0
-            return val
+            if not hasattr(lap, "var"):
+                return None
+            val = lap.var()
+            if isinstance(val, (int, float, np.floating, np.integer)):
+                return float(val)
+            return None
         except Exception:
-            return 0.0
+            return None
 
     def detect_and_orient_card(
         self,
@@ -754,7 +762,7 @@ class CardScanner:
                     "no_card_detected": True,
                     "reason": f"{prep_method}_no_card_contour",
                     "orientation_angle": 0,
-                    "sharpness": 0.0,
+                    "sharpness": None,
                 }
             warped = self.get_fallback_crop(frame)
             warped, angle = self.orient_upright_tier0(warped, initial_angle=0)
