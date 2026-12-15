@@ -132,9 +132,10 @@ class ScannerManager:
         if not SCANNER_AVAILABLE: return
 
         # Include current snapshot
-        snapshot = self.debug_state.model_copy()
-        with self.queue_lock:
-            snapshot.queue_len = len(self.scan_queue)
+        snapshot = self.debug_state.model_copy() if self.debug_state else None
+        if snapshot is not None:
+            with self.queue_lock:
+                snapshot.queue_len = len(self.scan_queue)
 
         event = ScanEvent(type=event_type, data=data, snapshot=snapshot)
 
