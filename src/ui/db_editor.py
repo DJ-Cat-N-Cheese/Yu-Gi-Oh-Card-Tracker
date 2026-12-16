@@ -930,8 +930,9 @@ class DbEditorPage:
                             # Process URL
                             if dialog_state['url_input']:
                                 try:
-                                    html_text = await pricing_service.fetch_html_from_url(dialog_state['url_input'])
-                                    if html_text:
+                                    fetch_res = await pricing_service.fetch_html_from_url(dialog_state['url_input'])
+                                    html_text = fetch_res.html if hasattr(fetch_res, 'html') else fetch_res
+                                    if fetch_res and html_text:
                                         parsed = pricing_service.parse_cardmarket_html(html_text)
                                         card_id, variant_id, candidates = pricing_service.resolve_card_variant(parsed, ygo_service)
 
@@ -940,6 +941,8 @@ class DbEditorPage:
                                             dialog_state['parsed_results'].append(item)
                                         else:
                                             dialog_state['ambiguous_items'].append(item)
+                                    elif hasattr(fetch_res, 'message') and fetch_res.message:
+                                        ui.notify(fetch_res.message, type='warning', timeout=10000)
                                 except Exception as e:
                                     logger.error(f"Failed to fetch URL: {e}")
                                     ui.notify("Failed to process URL", type='negative')
@@ -1297,11 +1300,13 @@ class DbEditorPage:
                 update_ui(f"Fetching: {display_name}", idx / total_variants)
 
                 success = False
+                last_error_reason = 'Failed to fetch after retries'
                 retries = 2
                 for attempt in range(retries + 1):
                     try:
-                        html_text = await pricing_service.fetch_html_from_url(variant.cardmarket_url)
-                        if html_text and "No items found" not in html_text: # basic validation
+                        fetch_res = await pricing_service.fetch_html_from_url(variant.cardmarket_url)
+                        html_text = fetch_res.html if hasattr(fetch_res, 'html') else fetch_res
+                        if fetch_res and html_text and "No items found" not in html_text: # basic validation
                             parsed_data = pricing_service.parse_cardmarket_html(html_text)
                             if parsed_data:
                                 pricing_service.save_pricing_data(
@@ -1316,14 +1321,20 @@ class DbEditorPage:
                                 success = True
                                 dialog_state['results'].append({'name': display_name, 'status': 'Updated', 'reason': 'Fetched new data'})
                                 break
+                        elif hasattr(fetch_res, 'error_code') and fetch_res.error_code in ('HTTP_403_BLOCKED', 'CLOUDFLARE_CHALLENGE'):
+                            last_error_reason = fetch_res.message or 'HTTP 403 Forbidden (Cardmarket blocked direct scraping)'
+                            break
+                        elif hasattr(fetch_res, 'message') and fetch_res.message:
+                            last_error_reason = fetch_res.message
                     except Exception as e:
-                        print(f"Error fetching {variant.cardmarket_url}: {e}")
+                        last_error_reason = str(e)
+                        logger.error(f"Error fetching {variant.cardmarket_url}: {e}")
 
                     if attempt < retries:
                         await asyncio.sleep(random.uniform(1.5, 3.0)) # Wait before retry
 
                 if not success:
-                    dialog_state['results'].append({'name': display_name, 'status': 'Error', 'reason': 'Failed to fetch after retries'})
+                    dialog_state['results'].append({'name': display_name, 'status': 'Error', 'reason': last_error_reason})
 
                 # Sleep to avoid bans
                 await asyncio.sleep(random.uniform(1.0, 2.0))
