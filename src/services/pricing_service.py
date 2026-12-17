@@ -92,13 +92,7 @@ class PricingService:
         self.daily_pricing_file = daily_pricing_file
         self.offers_pricing_file = offers_pricing_file
 
-        # Ensure data dirs exist
-        for path in (self.daily_pricing_file, self.offers_pricing_file):
-            parent = os.path.dirname(path)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-
-        # Load existing data
+        # Load existing data (directories are created lazily on save in _save_json)
         self.daily_pricing = self._load_json(self.daily_pricing_file)
         self.offers_pricing = self._load_json(self.offers_pricing_file)
 
@@ -595,10 +589,21 @@ class PricingService:
         ygo_service: Any,
         products_catalog: Optional[Union[str, bytes, Dict[str, Any], List[Dict[str, Any]]]] = None,
         snapshot_date: Optional[str] = None,
+        save_daily: bool = True,
+        save_offers: bool = True,
     ) -> Dict[str, Any]:
         """Import a local saved Cardmarket HTML file or Price Guide JSON/CSV export."""
         lower = filename.lower()
         if lower.endswith((".json", ".csv")):
+            if not save_daily:
+                return {
+                    "matched": 0,
+                    "unmatched": 0,
+                    "updated_variants": 0,
+                    "errors": [],
+                    "snapshot_date": _extract_snapshot_date(snapshot_date),
+                    "source": filename,
+                }
             return self.import_cardmarket_price_guide(
                 file_content,
                 ygo_service=ygo_service,
@@ -627,14 +632,14 @@ class PricingService:
             variant_id=variant_id,
             html_date=iso_date,
             parsed_data=parsed,
-            save_daily=True,
-            save_offers=True,
+            save_daily=save_daily,
+            save_offers=save_offers,
             ygo_service=None,
         )
         return {
             "matched": 1,
             "unmatched": 0,
-            "updated_variants": 1,
+            "updated_variants": 1 if (save_daily or save_offers) else 0,
             "errors": [],
             "snapshot_date": iso_date,
             "source": filename,
