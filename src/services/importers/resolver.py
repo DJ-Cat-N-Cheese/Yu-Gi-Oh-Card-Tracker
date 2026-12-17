@@ -1,0 +1,686 @@
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+from src.core.models import ApiCard, ApiCardSet
+from src.core.utils import (
+    LANGUAGE_TO_LEGACY_REGION_MAP,
+    generate_variant_id,
+    normalize_card_name,
+    normalize_set_code_format_safe,
+)
+from src.services.importers.models import (
+    AmbiguousImportItem,
+    FailedImportRow,
+    ImportRecord,
+    ResolvedImportItem,
+    VariantCandidate,
+    normalize_condition,
+    normalize_language,
+    normalize_rarity,
+)
+
+
+def _variant_image_id(card: ApiCard, card_set: ApiCardSet) -> Optional[int]:
+    if card_set.image_id is not None:
+        return card_set.image_id
+    if card.card_images:
+        return card.card_images[0].id
+    return card.id
+
+
+def _variant_id_for(
+    card: ApiCard,
+    card_set: ApiCardSet,
+    image_id: Optional[int] = None,
+    set_code: Optional[str] = None,
+    rarity: Optional[str] = None,
+) -> str:
+    resolved_img = image_id if image_id is not None else _variant_image_id(card, card_set)
+    effective_set_code = set_code if set_code is not None else card_set.set_code
+    effective_rarity = rarity if rarity is not None else card_set.set_rarity
+    if (
+        card_set.variant_id
+        and resolved_img == _variant_image_id(card, card_set)
+        and effective_set_code == card_set.set_code
+        and effective_rarity == card_set.set_rarity
+    ):
+        return card_set.variant_id
+    return generate_variant_id(card.id, effective_set_code, effective_rarity, resolved_img)
+
+
+def _names_compatible(name_a: str, name_b: str) -> bool:
+    """Check whether two card names are plausibly the same card (prevents set-code collisions)."""
+    norm_a = normalize_card_name(name_a)
+    norm_b = normalize_card_name(name_b)
+    if not norm_a or not norm_b:
+        return True
+    if norm_a == norm_b or norm_a in norm_b or norm_b in norm_a:
+        return True
+    w1 = set(re.findall(r"[a-z0-9]+", name_a.lower()))
+    w2 = set(re.findall(r"[a-z0-9]+", name_b.lower()))
+    return bool(w1.intersection(w2))
+
+
+def _name_similarity(str1: str, str2: str) -> float:
+    if not str1 or not str2:
+        return 0.0
+    s1, s2 = str1.lower().strip(), str2.lower().strip()
+    if s1 == s2:
+        return 1.0
+    if s1 in s2 or s2 in s1:
+        return 0.8
+    w1, w2 = set(s1.split()), set(s2.split())
+    if w1 and w2:
+        return len(w1.intersection(w2)) / len(w1.union(w2))
+    return 0.0
+
+
+def _dedupe_variant_pairs(
+    pairs: List[Tuple[ApiCard, ApiCardSet]]
+) -> List[Tuple[ApiCard, ApiCardSet]]:
+    seen = set()
+    unique: List[Tuple[ApiCard, ApiCardSet]] = []
+    for card, card_set in pairs:
+        vid = _variant_id_for(card, card_set)
+        key = (card.id, vid)
+        if key not in seen:
+            seen.add(key)
+            unique.append((card, card_set))
+    return unique
+
+
+class VariantResolver:
+    """
+    Shared O(1) card and variant resolver backed by YugiohService's format-safe lookup indexes.
+    Zero NiceGUI imports; accepts any ygo_service implementing the #540 lookup API.
+    """
+
+    def __init__(self, ygo_service: Any, default_language: str = "en"):
+        self.ygo_service = ygo_service
+        self.default_language = default_language
+        # Lazy set-name -> prefix index keyed by (service_id, card_count)
+        self._set_name_cache_key: Optional[Tuple[int, int]] = None
+        self._set_name_to_prefix: Dict[str, str] = {}
+
+    # ------------------------------------------------------------------
+    # Low-level O(1) wrappers (gracefully handle minimal mocks in tests)
+    # ------------------------------------------------------------------
+
+    def _lookup_card_by_id(self, card_id: int) -> Optional[ApiCard]:
+        fn = getattr(self.ygo_service, "lookup_card_by_id_or_image", None)
+        if callable(fn):
+            card = fn(card_id, language=self.default_language, fallback_languages=True)
+            if card is not None:
+                return card
+        get_card = getattr(self.ygo_service, "get_card", None)
+        if callable(get_card):
+            return get_card(card_id)
+        return None
+
+    def _lookup_by_passcode(self, passcode: Union[str, int]) -> Optional[ApiCard]:
+        fn = getattr(self.ygo_service, "lookup_by_passcode", None)
+        if callable(fn):
+            return fn(passcode, language=self.default_language, fallback_languages=True)
+        raw = str(passcode).strip()
+        if raw.isdigit():
+            return self._lookup_card_by_id(int(raw))
+        return None
+
+    def _lookup_by_exact_set_code(self, set_code: str) -> List[Tuple[ApiCard, ApiCardSet]]:
+        fn = getattr(self.ygo_service, "lookup_by_exact_set_code", None)
+        if callable(fn):
+            return fn(set_code, language=self.default_language, fallback_languages=True)
+        return []
+
+    def _lookup_by_format_safe_set_code(self, set_code: str) -> List[Tuple[ApiCard, ApiCardSet]]:
+        fn = getattr(self.ygo_service, "lookup_by_format_safe_set_code", None)
+        if callable(fn):
+            return fn(set_code, language=self.default_language, fallback_languages=True)
+        return []
+
+    def _lookup_by_normalized_name(self, name: str) -> Optional[ApiCard]:
+        fn = getattr(self.ygo_service, "lookup_by_normalized_name", None)
+        if callable(fn):
+            card = fn(name, language=self.default_language, fallback_languages=True)
+            if card is not None:
+                return card
+        search = getattr(self.ygo_service, "search_by_name", None)
+        if callable(search):
+            return search(name, language=self.default_language)
+        return None
+
+    def _ensure_set_name_index(self) -> Dict[str, str]:
+        cards_cache = getattr(self.ygo_service, "_cards_cache", {})
+        cards = cards_cache.get(self.default_language, []) if isinstance(cards_cache, dict) else []
+        cache_key = (id(self.ygo_service), len(cards))
+        if self._set_name_cache_key == cache_key:
+            return self._set_name_to_prefix
+
+        mapping: Dict[str, str] = {}
+        for card in cards:
+            for card_set in card.card_sets:
+                if card_set.set_name and card_set.set_code and "-" in card_set.set_code:
+                    prefix = card_set.set_code.split("-", 1)[0].upper()
+                    mapping.setdefault(card_set.set_name.strip().lower(), prefix)
+
+        self._set_name_cache_key = cache_key
+        self._set_name_to_prefix = mapping
+        return mapping
+
+    def infer_set_prefix(self, set_name: Optional[str] = None, url: Optional[str] = None) -> Optional[str]:
+        """Resolve a set name or Cardmarket URL slug to its set code prefix using the cached index."""
+        index = self._ensure_set_name_index()
+        if not index:
+            return None
+
+        queries: List[str] = []
+        if set_name and set_name.strip():
+            queries.append(set_name.strip().lower())
+        if url and "/" in url:
+            parts = url.rstrip("/").split("/")
+            if len(parts) >= 2:
+                queries.append(parts[-2].replace("-", " ").strip().lower())
+
+        for q in queries:
+            if q in index:
+                return index[q]
+            for name_lower, prefix in index.items():
+                if q in name_lower or name_lower in q:
+                    return prefix
+        return None
+
+    # ------------------------------------------------------------------
+    # ImportRecord Resolution
+    # ------------------------------------------------------------------
+
+    def _lookup_set_code_candidates(
+        self,
+        set_code: str,
+        name_hint: Optional[str] = None,
+    ) -> List[Tuple[ApiCard, ApiCardSet]]:
+        """
+        Format-safe O(1) lookup by set code.
+        Tries exact set code first, then format-safe key (preserving 2-letter vs 1-letter vs 0-letter).
+        """
+        hits = self._lookup_by_exact_set_code(set_code)
+        if not hits:
+            hits = self._lookup_by_format_safe_set_code(set_code)
+        if not hits:
+            return []
+        if name_hint:
+            compatible = [(c, s) for c, s in hits if _names_compatible(name_hint, c.name)]
+            if compatible:
+                return _dedupe_variant_pairs(compatible)
+            # Name strongly mismatches the set code -> reject false match
+            return []
+        return _dedupe_variant_pairs(hits)
+
+    def _lookup_prefix_number_candidates(
+        self,
+        prefix: str,
+        number: str,
+        language: str,
+        name_hint: Optional[str] = None,
+    ) -> List[Tuple[ApiCard, ApiCardSet]]:
+        """
+        Resolve (set_prefix, card_number) when no region prefix was embedded in the input.
+        Checks 2-letter, 1-letter legacy, and 0-letter neutral formats cleanly without cross-era collisions.
+        """
+        pref = prefix.strip().upper()
+        num = number.strip().upper()
+        lang = normalize_language(language)
+
+        candidate_codes: List[str] = []
+        # 2-letter region (e.g. LOB-DE001, LOB-EN001)
+        candidate_codes.append(f"{pref}-{lang}{num}")
+        if lang != "EN":
+            candidate_codes.append(f"{pref}-EN{num}")
+        # 1-letter legacy region (e.g. LOB-G001, LOB-E001)
+        legacy = LANGUAGE_TO_LEGACY_REGION_MAP.get(lang)
+        if legacy:
+            candidate_codes.append(f"{pref}-{legacy}{num}")
+        if legacy != "E":
+            candidate_codes.append(f"{pref}-E{num}")
+        # 0-letter neutral (e.g. LOB-001)
+        candidate_codes.append(f"{pref}-{num}")
+
+        # Collect matches per format class (exact first, then format-safe)
+        all_hits: List[Tuple[ApiCard, ApiCardSet]] = []
+        for code in candidate_codes:
+            hits = self._lookup_set_code_candidates(code, name_hint=name_hint)
+            if hits:
+                all_hits.extend(hits)
+        return _dedupe_variant_pairs(all_hits)
+
+    def _filter_by_rarity(
+        self,
+        candidates: List[Tuple[ApiCard, ApiCardSet]],
+        rarity: Optional[str],
+    ) -> List[Tuple[ApiCard, ApiCardSet]]:
+        if not rarity:
+            return candidates
+        norm_target = normalize_rarity(rarity).lower()
+        raw_target = rarity.strip().lower()
+
+        exact = [
+            (c, s)
+            for c, s in candidates
+            if s.set_rarity.strip().lower() == norm_target or s.set_rarity.strip().lower() == raw_target
+        ]
+        if exact:
+            return exact
+
+        partial = [
+            (c, s)
+            for c, s in candidates
+            if norm_target in s.set_rarity.strip().lower() or s.set_rarity.strip().lower() in norm_target
+        ]
+        if partial:
+            return partial
+
+        return []
+
+    def _filter_by_image_id(
+        self,
+        candidates: List[Tuple[ApiCard, ApiCardSet]],
+        image_id: Optional[int],
+    ) -> List[Tuple[ApiCard, ApiCardSet]]:
+        if image_id is None:
+            return candidates
+        matched = [
+            (c, s)
+            for c, s in candidates
+            if _variant_image_id(c, s) == image_id or s.image_id == image_id
+        ]
+        return matched
+
+    def _filter_by_set_code(
+        self,
+        candidates: List[Tuple[ApiCard, ApiCardSet]],
+        set_code: Optional[str],
+    ) -> List[Tuple[ApiCard, ApiCardSet]]:
+        if not set_code:
+            return candidates
+        code_upper = set_code.strip().upper()
+        exact = [(c, s) for c, s in candidates if s.set_code.strip().upper() == code_upper]
+        if exact:
+            return exact
+
+        fmt_key = normalize_set_code_format_safe(code_upper)
+        fmt_matches = [
+            (c, s)
+            for c, s in candidates
+            if normalize_set_code_format_safe(s.set_code) == fmt_key
+        ]
+        return fmt_matches
+
+    def _to_candidate(self, card: ApiCard, card_set: ApiCardSet, score: float = 0.0) -> VariantCandidate:
+        img_id = _variant_image_id(card, card_set)
+        return VariantCandidate(
+            card_id=card.id,
+            card_name=card.name,
+            variant_id=_variant_id_for(card, card_set, img_id),
+            set_code=card_set.set_code,
+            set_name=card_set.set_name,
+            rarity=card_set.set_rarity,
+            image_id=img_id,
+            score=score,
+        )
+
+    def _build_resolved(
+        self,
+        record: ImportRecord,
+        card: ApiCard,
+        card_set: Optional[ApiCardSet],
+        set_code_override: Optional[str] = None,
+        rarity_override: Optional[str] = None,
+    ) -> ResolvedImportItem:
+        set_code = set_code_override or (card_set.set_code if card_set else (record.set_code or ""))
+        rarity = rarity_override or (card_set.set_rarity if card_set else normalize_rarity(record.rarity))
+        if card_set is not None:
+            img_id = record.image_id if record.image_id is not None else _variant_image_id(card, card_set)
+            var_id = record.variant_id or _variant_id_for(
+                card, card_set, img_id, set_code=set_code, rarity=rarity
+            )
+        else:
+            img_id = record.image_id if record.image_id is not None else card.get_best_image_id()
+            var_id = record.variant_id or generate_variant_id(card.id, set_code, rarity, img_id)
+
+        return ResolvedImportItem(
+            card_id=card.id,
+            card_name=card.name,
+            variant_id=var_id,
+            set_code=set_code,
+            rarity=rarity,
+            image_id=img_id,
+            quantity=record.quantity,
+            condition=normalize_condition(record.condition),
+            language=normalize_language(record.language),
+            first_edition=record.first_edition,
+            storage_location=record.storage_location,
+            purchase_price=record.purchase_price,
+            market_value=record.market_value,
+            purchase_date=record.purchase_date,
+            source_line=record.source_line,
+        )
+
+    def resolve_record(
+        self, record: ImportRecord
+    ) -> Union[ResolvedImportItem, AmbiguousImportItem, FailedImportRow]:
+        """
+        Resolve a canonical ImportRecord into a ResolvedImportItem, AmbiguousImportItem,
+        or FailedImportRow using O(1) lookup indexes.
+        """
+        if record.quantity <= 0:
+            return FailedImportRow(
+                reason=f"Invalid quantity ({record.quantity}); must be > 0",
+                source_line=record.source_line,
+                row_index=record.row_index,
+                raw_data=record.raw_data,
+            )
+
+        candidates: List[Tuple[ApiCard, ApiCardSet]] = []
+        base_card: Optional[ApiCard] = None
+
+        # 1. Resolve card by explicit card_id or passcode
+        if record.card_id is not None:
+            base_card = self._lookup_card_by_id(record.card_id)
+            if base_card is None:
+                return FailedImportRow(
+                    reason=f"Card ID {record.card_id} not found in database",
+                    source_line=record.source_line,
+                    row_index=record.row_index,
+                    raw_data=record.raw_data,
+                )
+        elif record.passcode:
+            base_card = self._lookup_by_passcode(record.passcode)
+
+        # 2. Gather variant candidates
+        if base_card is not None:
+            candidates = [(base_card, s) for s in base_card.card_sets]
+            # Exact variant_id shortcut if present
+            if record.variant_id:
+                vid_matches = [(c, s) for c, s in candidates if s.variant_id == record.variant_id]
+                if len(vid_matches) == 1:
+                    return self._build_resolved(record, vid_matches[0][0], vid_matches[0][1])
+
+            if record.set_code:
+                filtered = self._filter_by_set_code(candidates, record.set_code)
+                if filtered:
+                    candidates = filtered
+                elif record.allow_unlisted_variant and record.rarity:
+                    # Backup/scan restore for custom/legacy variant not in current API DB
+                    return self._build_resolved(
+                        record,
+                        base_card,
+                        None,
+                        set_code_override=record.set_code.strip().upper(),
+                        rarity_override=normalize_rarity(record.rarity),
+                    )
+                else:
+                    return FailedImportRow(
+                        reason=f"Set code '{record.set_code}' not found for card '{base_card.name}' (format-safe match)",
+                        source_line=record.source_line,
+                        row_index=record.row_index,
+                        raw_data=record.raw_data,
+                    )
+        else:
+            # No card_id/passcode -> try set_code, then prefix+number, then normalized name
+            if record.set_code and "-" in record.set_code:
+                candidates = self._lookup_set_code_candidates(record.set_code, name_hint=record.name)
+            elif record.set_prefix and record.card_number:
+                candidates = self._lookup_prefix_number_candidates(
+                    record.set_prefix,
+                    record.card_number,
+                    record.language,
+                    name_hint=record.name,
+                )
+            elif record.set_name and record.card_number:
+                inferred_prefix = self.infer_set_prefix(set_name=record.set_name)
+                if inferred_prefix:
+                    candidates = self._lookup_prefix_number_candidates(
+                        inferred_prefix,
+                        record.card_number,
+                        record.language,
+                        name_hint=record.name,
+                    )
+
+            # Fallback to multilingual normalized card name lookup
+            if not candidates and record.name:
+                base_card = self._lookup_by_normalized_name(record.name)
+                if base_card is not None:
+                    candidates = [(base_card, s) for s in base_card.card_sets]
+                    if record.set_code and "-" in record.set_code:
+                        code_filtered = self._filter_by_set_code(candidates, record.set_code)
+                        if code_filtered:
+                            candidates = code_filtered
+                        else:
+                            return FailedImportRow(
+                                reason=f"Set code '{record.set_code}' not found for card '{base_card.name}' (format-safe match)",
+                                source_line=record.source_line,
+                                row_index=record.row_index,
+                                raw_data=record.raw_data,
+                            )
+                    elif record.set_prefix:
+                        pref_upper = record.set_prefix.strip().upper()
+                        pref_filtered = [
+                            (c, s)
+                            for c, s in candidates
+                            if s.set_code.strip().upper().startswith(f"{pref_upper}-")
+                        ]
+                        if pref_filtered:
+                            candidates = pref_filtered
+                    elif record.set_name:
+                        sn_lower = record.set_name.strip().lower()
+                        sn_filtered = [
+                            (c, s)
+                            for c, s in candidates
+                            if s.set_name and (sn_lower in s.set_name.lower() or s.set_name.lower() in sn_lower)
+                        ]
+                        if sn_filtered:
+                            candidates = sn_filtered
+
+        candidates = _dedupe_variant_pairs(candidates)
+
+        if not candidates:
+            if base_card is not None and record.allow_unlisted_variant and record.set_code and record.rarity:
+                return self._build_resolved(
+                    record,
+                    base_card,
+                    None,
+                    set_code_override=record.set_code.strip().upper(),
+                    rarity_override=normalize_rarity(record.rarity),
+                )
+            ident = record.set_code or record.name or record.passcode or str(record.card_id or "")
+            return FailedImportRow(
+                reason=f"No matching card or variant found for '{ident}'",
+                source_line=record.source_line,
+                row_index=record.row_index,
+                raw_data=record.raw_data,
+            )
+
+        # 3. Narrow candidates by rarity
+        if record.rarity:
+            rarity_filtered = self._filter_by_rarity(candidates, record.rarity)
+            if rarity_filtered:
+                candidates = rarity_filtered
+            elif record.allow_unlisted_variant and base_card is not None and record.set_code:
+                return self._build_resolved(
+                    record,
+                    base_card,
+                    None,
+                    set_code_override=record.set_code.strip().upper(),
+                    rarity_override=normalize_rarity(record.rarity),
+                )
+            else:
+                return AmbiguousImportItem(
+                    record=record,
+                    candidates=[self._to_candidate(c, s) for c, s in candidates],
+                    reason=f"Rarity '{record.rarity}' did not match any candidate variant cleanly",
+                    source_line=record.source_line,
+                )
+
+        # 4. Narrow candidates by image_id (alt-art disambiguation)
+        if record.image_id is not None:
+            img_filtered = self._filter_by_image_id(candidates, record.image_id)
+            if img_filtered:
+                candidates = img_filtered
+            elif len(candidates) == 1 and record.allow_unlisted_variant:
+                # Preserve explicit alt-art image_id from backup/scan
+                return self._build_resolved(record, candidates[0][0], candidates[0][1])
+
+        # 5. Final decision: never silently guess when multiple distinct variants remain
+        if len(candidates) == 1:
+            return self._build_resolved(record, candidates[0][0], candidates[0][1])
+
+        return AmbiguousImportItem(
+            record=record,
+            candidates=[self._to_candidate(c, s) for c, s in candidates],
+            reason=f"Multiple matching variants ({len(candidates)}) require disambiguation (alt-art, rarity, or set format)",
+            source_line=record.source_line,
+        )
+
+    # ------------------------------------------------------------------
+    # Shared PricingService Resolution (replaces O(N) scans)
+    # ------------------------------------------------------------------
+
+    def infer_pricing_set_code(self, parsed_info: Dict[str, Any]) -> str:
+        """Infer a full set code from Cardmarket HTML card_info using the cached set-name index."""
+        card_info = parsed_info.get("card_info", {})
+        number = card_info.get("number", "").strip()
+        printed_in = card_info.get("printed_in", "").strip()
+        url = card_info.get("url", "").strip()
+
+        if not number:
+            return ""
+        if "-" in number:
+            return number
+
+        prefix = self.infer_set_prefix(set_name=printed_in, url=url)
+        if prefix:
+            return f"{prefix}-EN{number}" if number.isdigit() and len(number) <= 3 else f"{prefix}-{number}"
+        return number
+
+    def resolve_pricing_variant(
+        self, parsed_info: Dict[str, Any]
+    ) -> Tuple[Optional[str], Optional[str], List[ApiCardSet]]:
+        """
+        Resolve Cardmarket parsed HTML metadata to (card_id, variant_id, candidates_list)
+        using O(1) lookup indexes instead of O(N) _cards_cache scans.
+        """
+        card_info = parsed_info.get("card_info", {})
+        title = card_info.get("title", "")
+        rarity = card_info.get("rarity", "")
+        printed_in = card_info.get("printed_in", "")
+        url = card_info.get("url", "")
+
+        target_set_code = self.infer_pricing_set_code(parsed_info)
+        card_info["target_set_code"] = target_set_code
+
+        clean_name = re.sub(r"\s*\(V\.\d+(?:\s*-\s*[^\)]+)?\)", "", title)
+        clean_name = re.split(r"\s*-\s*YGO Singles", clean_name)[0].strip()
+
+        api_card: Optional[ApiCard] = None
+
+        # 1. Primary O(1) lookup by exact / format-safe set code
+        if target_set_code and "-" in target_set_code:
+            hits = self._lookup_set_code_candidates(target_set_code, name_hint=clean_name or None)
+            if hits:
+                api_card = hits[0][0]
+
+        # 2. Fallback O(1) lookup by normalized card name
+        if api_card is None and clean_name:
+            api_card = self._lookup_by_normalized_name(clean_name)
+            if api_card is None:
+                stripped = re.sub(
+                    r"\s*\([^\)]+(?:Rare|Common|Ultimate|Ghost|Prismatic)\)",
+                    "",
+                    title,
+                    flags=re.IGNORECASE,
+                ).strip()
+                stripped = re.split(r"\s*-\s*YGO Singles", stripped)[0].strip()
+                if stripped:
+                    api_card = self._lookup_by_normalized_name(stripped)
+            if api_card is None and " - " in clean_name:
+                parts = clean_name.split(" - ")
+                for i in range(len(parts), 0, -1):
+                    candidate_name = " - ".join(parts[:i]).strip()
+                    api_card = self._lookup_by_normalized_name(candidate_name)
+                    if api_card is not None:
+                        break
+
+        if api_card is None:
+            return None, None, []
+
+        card_id = str(api_card.id)
+        scored_variants: List[Tuple[float, ApiCardSet]] = []
+        norm_target_rarity = normalize_rarity(rarity).lower() if rarity else ""
+
+        url_slug = ""
+        if url and "/" in url:
+            parts = url.rstrip("/").split("/")
+            if len(parts) >= 2:
+                url_slug = parts[-2].replace("-", " ").lower()
+
+        for v in api_card.card_sets:
+            score = 0.0
+
+            if target_set_code:
+                n_clean = target_set_code.lower().strip()
+                vc_clean = v.set_code.lower().strip()
+                if n_clean == vc_clean:
+                    score += 50.0
+                elif normalize_set_code_format_safe(target_set_code) == normalize_set_code_format_safe(v.set_code):
+                    score += 45.0
+                elif n_clean in vc_clean or vc_clean in n_clean:
+                    if vc_clean.endswith(n_clean) or n_clean.endswith(vc_clean):
+                        score += 35.0
+                    else:
+                        score += 20.0
+
+            set_name_score = 0.0
+            if printed_in and v.set_name:
+                set_name_score = max(set_name_score, _name_similarity(printed_in, v.set_name))
+            if url_slug and v.set_name:
+                set_name_score = max(set_name_score, _name_similarity(url_slug, v.set_name))
+            score += set_name_score * 40.0
+
+            if norm_target_rarity:
+                vr_clean = v.set_rarity.lower().strip()
+                if norm_target_rarity == vr_clean:
+                    score += 30.0
+                elif norm_target_rarity in vr_clean or vr_clean in norm_target_rarity:
+                    score += 15.0
+
+            if score > 0:
+                scored_variants.append((score, v))
+
+        scored_variants.sort(key=lambda x: x[0], reverse=True)
+        if not scored_variants:
+            return card_id, None, list(api_card.card_sets)
+
+        top_score = scored_variants[0][0]
+        top_candidates = [v for s, v in scored_variants if s == top_score]
+
+        if len(top_candidates) > 1 and norm_target_rarity:
+            exact_rarity = [v for v in top_candidates if v.set_rarity.lower().strip() == norm_target_rarity]
+            if len(exact_rarity) == 1:
+                v = exact_rarity[0]
+                return card_id, _variant_id_for(api_card, v), exact_rarity
+            if not exact_rarity:
+                partial_rarity = [
+                    v
+                    for v in top_candidates
+                    if norm_target_rarity in v.set_rarity.lower() or v.set_rarity.lower() in norm_target_rarity
+                ]
+                if len(partial_rarity) == 1:
+                    v = partial_rarity[0]
+                    return card_id, _variant_id_for(api_card, v), partial_rarity
+
+        if len(top_candidates) == 1 and top_score >= 40.0:
+            v = top_candidates[0]
+            return card_id, _variant_id_for(api_card, v), top_candidates
+
+        return card_id, None, top_candidates

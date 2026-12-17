@@ -93,7 +93,10 @@ class CollectionEditor:
         image_id: Optional[int] = None,
         variant_id: Optional[str] = None,
         mode: str = 'SET',
-        storage_location: Optional[str] = None
+        storage_location: Optional[str] = None,
+        purchase_price: Optional[float] = None,
+        market_value: Optional[float] = None,
+        purchase_date: Optional[str] = None
     ) -> bool:
         """
         Applies a change (add, set, remove) to a collection.
@@ -174,13 +177,47 @@ class CollectionEditor:
                     if target_entry.quantity != final_quantity:
                         target_entry.quantity = final_quantity
                         modified = True
+
+                    if mode == 'SET':
+                        if purchase_price is not None and target_entry.purchase_price != purchase_price:
+                            target_entry.purchase_price = purchase_price
+                            modified = True
+                        if market_value is not None and target_entry.market_value != market_value:
+                            target_entry.market_value = market_value
+                            modified = True
+                        if purchase_date is not None and target_entry.purchase_date != purchase_date:
+                            target_entry.purchase_date = purchase_date
+                            modified = True
+                    elif mode == 'ADD' and quantity > 0:
+                        if purchase_price is not None and purchase_price > 0:
+                            existing_price = target_entry.purchase_price or 0.0
+                            if existing_price > 0 and current_quantity > 0:
+                                weighted = round(
+                                    (current_quantity * existing_price + quantity * purchase_price) / final_quantity,
+                                    4,
+                                )
+                                if target_entry.purchase_price != weighted:
+                                    target_entry.purchase_price = weighted
+                                    modified = True
+                            elif target_entry.purchase_price != purchase_price:
+                                target_entry.purchase_price = purchase_price
+                                modified = True
+                        if market_value is not None and market_value > 0 and target_entry.market_value != market_value:
+                            target_entry.market_value = market_value
+                            modified = True
+                        if purchase_date is not None and not target_entry.purchase_date:
+                            target_entry.purchase_date = purchase_date
+                            modified = True
                 else:
                     target_variant.entries.append(CollectionEntry(
                         condition=condition,
                         language=language,
                         first_edition=first_edition,
                         quantity=final_quantity,
-                        storage_location=storage_location
+                        storage_location=storage_location,
+                        purchase_price=purchase_price if purchase_price is not None else 0.0,
+                        market_value=market_value if market_value is not None else 0.0,
+                        purchase_date=purchase_date,
                     ))
                     modified = True
             else:
@@ -231,6 +268,30 @@ class CollectionEditor:
         if available < quantity:
             return False
 
+        # Preserve entry metadata when moving between storages
+        src_purchase_price = None
+        src_market_value = None
+        src_purchase_date = None
+        target_variant_id = variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id)
+        src_card = next((c for c in collection.cards if c.card_id == api_card.id), None)
+        if src_card:
+            src_var = next((v for v in src_card.variants if v.variant_id == target_variant_id), None)
+            if src_var:
+                src_entry = next(
+                    (
+                        e for e in src_var.entries
+                        if e.language == language
+                        and e.condition == condition
+                        and e.first_edition == first_edition
+                        and e.storage_location == from_storage
+                    ),
+                    None,
+                )
+                if src_entry:
+                    src_purchase_price = src_entry.purchase_price
+                    src_market_value = src_entry.market_value
+                    src_purchase_date = src_entry.purchase_date
+
         # Remove from Source
         removed = CollectionEditor.apply_change(
             collection, api_card, set_code, rarity, language, -quantity,
@@ -242,7 +303,10 @@ class CollectionEditor:
         added = CollectionEditor.apply_change(
             collection, api_card, set_code, rarity, language, quantity,
             condition, first_edition, image_id, variant_id, mode='ADD',
-            storage_location=to_storage
+            storage_location=to_storage,
+            purchase_price=src_purchase_price,
+            market_value=src_market_value,
+            purchase_date=src_purchase_date,
         )
 
         return removed or added
