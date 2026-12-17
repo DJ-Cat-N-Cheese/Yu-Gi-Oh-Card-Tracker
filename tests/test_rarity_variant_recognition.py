@@ -16,6 +16,7 @@ from src.services.scanner.rarity_classifier import (
     ROI_ART,
     ROI_BORDER_LEFT,
     ROI_BORDER_RIGHT,
+    ROI_DESC,
     ROI_NAME,
     CalibratedLogReg,
     CharTrigramLangFallback,
@@ -599,3 +600,161 @@ def test_submit_frame_burst_and_single_frame_backward_compatibility():
 
         # Zero files written to disk by in-memory submissions
         assert os.listdir(tmpdir) == []
+
+
+# ---------------------------------------------------------------------------
+# 6. Round 2 Regression Tests (R1-01 through R1-05)
+# ---------------------------------------------------------------------------
+
+def test_r1_01_single_frame_never_auto_accepts_multi_rarity_sets():
+    clf = MultiFrameRarityClassifier(calibration_path=None)
+    matte_frame = _base_card_canvas()
+
+    for db_rarities in (["Common", "Ultra Rare"], ["Common", "Rare"]):
+        res = clf.classify_frames([matte_frame], db_plausible_rarities=db_rarities)
+        assert res["frame_count"] == 1
+        assert res["rarity_auto_accept"] is False
+        assert res["ambiguity"] is True
+        assert res["review_reason"] == "ambiguous_rarity"
+        assert set(res["rarity_candidates"]) == set(db_rarities)
+
+
+def test_r1_02_guard_b_preserves_guard_a_confirmed_rarity_on_multi_rarity_multi_art():
+    service = YugiohService()
+    card = _make_card(
+        89631139,
+        "Blue-Eyes White Dragon",
+        sets=[
+            ("RA01-EN001", "Common", 89631140),
+            ("RA01-EN001", "Ultra Rare", 89631139),
+            ("RA01-EN001", "Ultra Rare", 89631140),
+        ],
+        image_ids=[89631139, 89631140],
+    )
+    service._cards_cache["en"] = [card]
+    service._rebuild_card_lookups("en", service._cards_cache["en"])
+
+    manager = ScannerManager()
+    manager.scanner = MagicMock()
+    manager.scanner._normalize_card_name = normalize_card_name
+
+    ocr = OCRResult(
+        engine="easyocr",
+        scope="roi",
+        raw_text="RA01-EN001 | Blue-Eyes White Dragon | 89631139",
+        set_id="RA01-EN001",
+        card_passcode="89631139",
+        card_name="Blue-Eyes White Dragon",
+        set_id_conf=98.0,
+    )
+    clf = MultiFrameRarityClassifier(calibration_path=None)
+    ultra_analysis = clf.classify_frames(_make_rarity_burst("Ultra Rare", n_frames=5))
+
+    # Case 1: Both Ultra Rare AND image_id=89631140 exist -> promotes (Ultra Rare, 89631140), NOT (Common, 89631140)
+    with patch.object(scanner_manager_module, "ygo_service", service):
+        res = manager.find_best_match_sync(
+            ocr,
+            {"filename": "89631140.jpg", "score": 0.95},
+            sharpness=220.0,
+            rarity_analysis=ultra_analysis,
+            alt_art_analysis={
+                "best_image_id": 89631140,
+                "alt_art_confidence": 0.96,
+                "margin": 0.25,
+                "accepted": True,
+                "alt_art_candidates": [
+                    {"image_id": 89631140, "score": 0.96},
+                    {"image_id": 89631139, "score": 0.71},
+                ],
+            },
+        )
+    assert res["auto_accept"] is True
+    assert res["ambiguity"] is False
+    assert res["candidates"][0]["rarity"] == "Ultra Rare"
+    assert res["candidates"][0]["image_id"] == 89631140
+
+    # Case 2: No DB variant has BOTH confirmed Ultra Rare AND best_image_id -> never overwrites rarity, routes to review
+    card_mismatch = _make_card(
+        89631139,
+        "Blue-Eyes White Dragon",
+        sets=[
+            ("RA01-EN001", "Common", 89631140),
+            ("RA01-EN001", "Ultra Rare", 89631139),
+        ],
+        image_ids=[89631139, 89631140],
+    )
+    service._cards_cache["en"] = [card_mismatch]
+    service._rebuild_card_lookups("en", service._cards_cache["en"])
+    with patch.object(scanner_manager_module, "ygo_service", service):
+        res_mis = manager.find_best_match_sync(
+            ocr,
+            {"filename": "89631139.jpg", "score": 0.95},
+            sharpness=220.0,
+            rarity_analysis=ultra_analysis,
+            alt_art_analysis={
+                "best_image_id": 89631140,
+                "alt_art_confidence": 0.96,
+                "margin": 0.25,
+                "accepted": True,
+                "alt_art_candidates": [
+                    {"image_id": 89631140, "score": 0.96},
+                    {"image_id": 89631139, "score": 0.71},
+                ],
+            },
+        )
+    assert res_mis["candidates"][0]["rarity"] == "Ultra Rare"
+    assert res_mis["auto_accept"] is False
+    assert res_mis["ambiguity"] is True
+    assert res_mis["review_reason"] == "ambiguous_art"
+
+
+def test_r1_03_series9_edition_roi_has_zero_overlap_with_roi_desc_and_atk_def_trap():
+    scanner = CardScanner()
+    desc_bottom = ROI_DESC[1] + ROI_DESC[3]
+    assert ROI_1ST_ED_SERIES9[1] >= desc_bottom
+    assert scanner.roi_1st_ed_series9[1] >= scanner.roi_desc[1] + scanner.roi_desc[3]
+
+    # Trap: Unlimited card with dark ATK/DEF text at y=817..827 (inside ROI_DESC bottom)
+    trap_frames = []
+    for _ in range(3):
+        f = _base_card_canvas()
+        f[817:828, 210:395] = (10, 10, 10)
+        trap_frames.append(f)
+
+    ed_res = scanner.detect_edition_detailed(trap_frames, roi_1st_ed_text="")
+    assert ed_res["edition"] == "Unlimited"
+    assert ed_res["first_edition"] is False
+    assert ed_res["accepted"] is True
+
+
+def test_r1_04_thin_stroke_1st_edition_detected_with_aligned_ink_threshold():
+    scanner = CardScanner()
+    assert scanner.rarity_classifier.ink_threshold == 0.025
+
+    # Draw thin ~3.2% ink strokes inside ROI_1ST_ED_LEGACY (above 0.025, below old 0.045)
+    thin_frames = []
+    x, y, w, h = ROI_1ST_ED_LEGACY
+    for _ in range(3):
+        f = _base_card_canvas()
+        # 2px tall x 100px wide = 200 px out of 180*35=6300 px -> ~0.0317 ink ratio
+        f[y + 16 : y + 18, x + 20 : x + 120] = (10, 10, 10)
+        thin_frames.append(f)
+
+    ed_res = scanner.detect_edition_detailed(thin_frames, roi_1st_ed_text="1st Edition")
+    assert ed_res["edition"] == "1st Edition"
+    assert ed_res["first_edition"] is True
+    assert ed_res["accepted"] is True
+    assert 0.025 <= ed_res["ink_ratio"] < 0.045
+
+
+def test_r1_05_zero_tilt_static_dark_burst_does_not_auto_accept_common_over_foil():
+    clf = MultiFrameRarityClassifier(calibration_path=None)
+    static_dark = _base_card_canvas()
+    # Five identical frames -> zero inter-frame illumination/tilt variation
+    static_burst = [static_dark.copy() for _ in range(5)]
+
+    res = clf.classify_frames(static_burst, db_plausible_rarities=["Common", "Super Rare"])
+    assert res["rarity_auto_accept"] is False
+    assert res["ambiguity"] is True
+    assert res["review_reason"] == "ambiguous_rarity"
+    assert set(res["rarity_candidates"]) == {"Common", "Super Rare"}
