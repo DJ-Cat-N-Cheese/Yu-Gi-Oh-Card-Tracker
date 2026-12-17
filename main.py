@@ -15,6 +15,7 @@ from src.ui.layout import create_layout
 from src.ui.dashboard import dashboard_page
 from src.ui.collection import collection_page
 from src.ui.deck_builder import deck_builder_page
+from src.ui.playtest import playtest_page
 from src.ui.import_tools import import_tools_page
 from src.ui.browse_sets import browse_sets_page
 from src.ui.bulk_add import bulk_add_page
@@ -69,6 +70,17 @@ def sets():
 @ui.page('/decks')
 def decks():
     create_layout(deck_builder_page)
+
+@ui.page('/playtest')
+def playtest(request: Request):
+    create_layout(
+        lambda: playtest_page(
+            initial_p1=request.query_params.get('p1'),
+            initial_p1_group=request.query_params.get('p1_group'),
+            initial_p2=request.query_params.get('p2'),
+            initial_p2_group=request.query_params.get('p2_group'),
+        )
+    )
 
 @ui.page('/bulk_add')
 def bulk_add():
