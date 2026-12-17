@@ -52,8 +52,8 @@ ROI_NAME: Tuple[int, int, int, int] = (30, 25, 480, 50)
 ROI_ART: Tuple[int, int, int, int] = (50, 110, 500, 490)
 # Fixed 5px art-border overlap (art ends at y=600; trimmed start at y=605)
 ROI_1ST_ED_LEGACY: Tuple[int, int, int, int] = (20, 605, 180, 35)
-# Series 9+ bottom-left edition strip (adjacent to 8-digit passcode)
-ROI_1ST_ED_SERIES9: Tuple[int, int, int, int] = (205, 815, 195, 45)
+# Series 9+ bottom-left edition strip (strictly below ROI_DESC y=650..830)
+ROI_1ST_ED_SERIES9: Tuple[int, int, int, int] = (205, 832, 195, 32)
 ROI_SET_ID: Tuple[int, int, int, int] = (300, 580, 290, 80)
 ROI_DESC: Tuple[int, int, int, int] = (35, 650, 530, 180)
 
@@ -720,11 +720,12 @@ def constrain_with_db_rarities(
     top2_p = ranked_full[1][2] if len(ranked_full) > 1 else 0.0
     margin = top1_p - top2_p
 
-    # Non-guessing guard: if top winning tier contains >1 DB sub-tier (e.g. RA01/RA02
-    # QCR / PCR / PUR), visual tier alone cannot disambiguate -> always route to review!
+    # Non-guessing guard: require multi-frame tilt evidence (frame_count >= 2)
+    # and no visual-tier collision (e.g. RA01/RA02 QCR / PCR / PUR) before auto-accepting
     tier_collision = len(tier_to_db.get(top1_tier, [])) > 1
     accepted = bool(
         not tier_collision
+        and frame_count >= 2
         and top1_p >= tau_conf
         and margin >= tau_margin
     )
@@ -858,15 +859,21 @@ def _physics_prior_probs(feat44: np.ndarray, frame_count: int) -> np.ndarray:
         dtype=np.float64,
     )
 
-    # Flat-light / low-dynamic-range dampening: if a multi-frame burst shows
-    # almost zero temporal variation on a shiny/ambiguous surface, keep entropy
-    # moderate so DB-constrained non-guessing routes to Review Queue instead of
-    # over-confidently guessing among multiple foil tiers.
+    # Flat-light / static-burst dampening:
+    # 1. Zero-tilt / identical static burst (no inter-frame luminance/chroma change):
+    #    unconditionally dampen logits so static bursts cannot auto-accept "Common"
+    #    over foil alternatives (R1-05).
+    # 2. Low temporal specular energy on a shiny/textured surface: dampen logits so
+    #    DB-constrained non-guessing routes to Review Queue.
     if is_multiframe:
+        name_t_L_mean = float(feat44[27])
+        interframe_var = art_t_L_mean + art_t_C_mean + bor_t_C_mean + name_t_L_mean
         total_temporal_signal = art_t_C_mean + bor_t_C_mean + name_t_L_p95 * 0.25
-        # If there's moderate static saturation/variance (possible foil under flat light)
-        # yet almost zero temporal specular shift, dampen logits toward uncertain
-        if total_temporal_signal < 1.8 and (art_sat_mean > 65.0 or art_lap_var > 5.0 or b_lap_var > 4.5 or name_spec_excess > 25.0):
+        if interframe_var < 0.25:
+            logits = logits * 0.35
+        elif total_temporal_signal < 1.8 and (
+            art_sat_mean > 65.0 or art_lap_var > 5.0 or b_lap_var > 4.5 or name_spec_excess > 25.0
+        ):
             logits = logits * 0.35
 
     logits -= float(np.max(logits))
@@ -890,7 +897,7 @@ class MultiFrameRarityClassifier:
         self.tau_conf = tau_conf
         self.tau_margin = tau_margin
         self.calibrated_model: Optional[CalibratedLogReg] = None
-        self.ink_threshold: float = 0.045
+        self.ink_threshold: float = 0.025
         if calibration_path and os.path.exists(calibration_path):
             self.load_calibration(calibration_path)
 

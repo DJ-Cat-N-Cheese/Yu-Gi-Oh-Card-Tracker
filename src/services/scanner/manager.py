@@ -1993,6 +1993,7 @@ class ScannerManager:
         )
 
         # Guard A: Multi-Rarity Guard — DB-constrained visual narrowing, NEVER silently guesses!
+        confirmed_rarity: Optional[str] = None
         if len(distinct_rarities) > 1:
             if (
                 isinstance(rarity_analysis, dict)
@@ -2016,6 +2017,7 @@ class ScannerManager:
 
                 if rarity_auto_accept and constrained.get("pred_rarity"):
                     winning_rarity = constrained["pred_rarity"]
+                    confirmed_rarity = winning_rarity
                     # Promote the visually confirmed rarity variant to top-1
                     for idx, cand in enumerate(scored_variants):
                         if (
@@ -2040,6 +2042,7 @@ class ScannerManager:
             rarity_confidence = 1.0
             rarity_margin = 1.0
             rarity_auto_accept = True
+            confirmed_rarity = top.get("rarity")
 
         # Guard B: Constrained Alt-Art (image_id) Discrimination
         alt_art_confidence: float = 0.0
@@ -2082,18 +2085,26 @@ class ScannerManager:
                 art_confidence = max(art_confidence, alt_art_confidence)
                 promoted = False
                 for idx, cand in enumerate(scored_variants):
+                    rarity_matches = confirmed_rarity is None or cand.get("rarity") == confirmed_rarity
                     if (
                         cand["card_id"] == top["card_id"]
                         and cand["set_code"] == top["set_code"]
                         and cand.get("image_id") == best_img_id
+                        and rarity_matches
                     ):
                         if idx != 0:
                             scored_variants.insert(0, scored_variants.pop(idx))
                             top = scored_variants[0]
                         promoted = True
                         break
-                if not promoted and top.get("image_id") is None:
-                    top["image_id"] = best_img_id
+                if not promoted:
+                    if top.get("image_id") is None:
+                        top["image_id"] = best_img_id
+                    elif confirmed_rarity is not None and top.get("image_id") != best_img_id:
+                        # No DB variant matches both confirmed_rarity and best_img_id -> never overwrite rarity
+                        ambiguous = True
+                        if review_reason is None:
+                            review_reason = "ambiguous_art"
             else:
                 ambiguous = True
                 if review_reason is None:

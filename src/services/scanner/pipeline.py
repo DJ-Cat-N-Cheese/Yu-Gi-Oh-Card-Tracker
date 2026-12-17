@@ -78,7 +78,7 @@ except ImportError:
     CharTrigramLangFallback = None
     ROI_ART = (50, 110, 500, 490)
     ROI_1ST_ED_LEGACY = (20, 605, 180, 35)
-    ROI_1ST_ED_SERIES9 = (205, 815, 195, 45)
+    ROI_1ST_ED_SERIES9 = (205, 832, 195, 32)
     compute_art_descriptor = None
     detect_edition_from_frames = None
     match_alt_art_multiframe = None
@@ -147,7 +147,8 @@ class CardScanner:
         self.roi_set_id_search = (300, 580, 290, 80)
         # Fixed 5px art-border overlap: roi_art ends at y=600, so roi_1st_ed starts at y=605
         self.roi_1st_ed = (20, 605, 180, 35)
-        self.roi_1st_ed_series9 = (205, 815, 195, 45)
+        # Strictly below roi_desc (y=650..830) to prevent ATK/DEF text false positives
+        self.roi_1st_ed_series9 = (205, 832, 195, 32)
         self.roi_passcode = (15, 815, 190, 50)
         self.roi_desc = (35, 650, 530, 180)
         self.roi_art = (50, 110, 500, 490)
