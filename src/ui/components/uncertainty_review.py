@@ -1,0 +1,1013 @@
+"""
+Reusable NiceGUI Non-Blocking Uncertainty Review Queue Component.
+
+Mounts standalone in any tab, drawer, or panel for both `src/ui/scan.py`
+and `src/ui/import_tools.py` (#546) without duplicating UI or queue logic.
+"""
+
+from __future__ import annotations
+
+import base64
+import inspect
+import logging
+import os
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
+
+from nicegui import ui, run
+
+from src.core.constants import CARD_CONDITIONS
+from src.services.review_queue import (
+    REASON_AMBIGUOUS_ART,
+    REASON_AMBIGUOUS_RARITY,
+    REASON_AMBIGUOUS_VARIANT,
+    REASON_LABELS,
+    REASON_LOW_CONFIDENCE,
+    REASON_UNMATCHED_IMPORT,
+    ReviewCandidate,
+    ReviewGroup,
+    ReviewItem,
+    ReviewQueueService,
+    ReviewResolution,
+)
+from src.services.ygo_api import ygo_service
+
+logger = logging.getLogger(__name__)
+
+EDITABLE_TAG_NAMES = frozenset({"input", "textarea", "select", "option"})
+
+FILTER_CHIPS: List[Tuple[str, str]] = [
+    ("all", "All"),
+    (REASON_AMBIGUOUS_RARITY, "Rarity"),
+    (REASON_AMBIGUOUS_ART, "Alt-Art"),
+    (REASON_AMBIGUOUS_VARIANT, "Variant"),
+    (REASON_LOW_CONFIDENCE, "Low Confidence"),
+    ("import", "Import"),
+]
+
+
+def is_editable_target(tag_name: Optional[str], is_contenteditable: bool = False) -> bool:
+    """Returns True if keyboard focus is inside an editable form or contenteditable element."""
+    if is_contenteditable:
+        return True
+    if not tag_name:
+        return False
+    return str(tag_name).strip().lower() in EDITABLE_TAG_NAMES
+
+
+def resolve_keyboard_action(
+    key: str,
+    *,
+    target_tag: Optional[str] = None,
+    is_contenteditable: bool = False,
+    ctrl_key: bool = False,
+    meta_key: bool = False,
+    alt_key: bool = False,
+    focused_item: Optional[ReviewItem] = None,
+) -> Optional[Tuple[str, Any]]:
+    """
+    Pure-Python keyboard shortcut resolver mirroring the browser input-focus guard.
+
+    Returns (action_name, payload) or None if the key must be ignored.
+    """
+    if is_editable_target(target_tag, is_contenteditable=is_contenteditable):
+        return None
+    if ctrl_key or meta_key or alt_key:
+        return None
+
+    k = str(key or "")
+    if k in {"1", "2", "3", "4", "5"}:
+        return ("pick_candidate", int(k) - 1)
+    if k == "Enter":
+        # Never allow Enter to silently accept top candidate on ambiguous_rarity
+        if focused_item is not None and focused_item.reason == REASON_AMBIGUOUS_RARITY:
+            return None
+        return ("accept_top", 0)
+    if k in {"s", "S"}:
+        return ("skip", None)
+    if k == "Delete":
+        return ("discard", None)
+    if k in {"z", "Z"}:
+        return ("undo", None)
+    if k in {"j", "J", "ArrowDown"}:
+        return ("nav_next", 1)
+    if k in {"k", "K", "ArrowUp"}:
+        return ("nav_prev", -1)
+    return None
+
+
+REVIEW_QUEUE_CSS_JS = """
+<style>
+.oy-review-panel {
+    color: #f5f2fb;
+}
+.oy-review-touch {
+    min-height: 44px !important;
+    min-width: 44px !important;
+}
+.oy-review-panel button:focus-visible,
+.oy-review-panel [tabindex]:focus-visible,
+.oy-review-panel input:focus-visible,
+.oy-review-panel select:focus-visible {
+    outline: 2px solid #b491ff !important;
+    outline-offset: 2px !important;
+}
+.oy-review-item-row {
+    min-height: 48px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 10px;
+    padding: 8px 10px;
+    cursor: pointer;
+    transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.oy-review-item-row.focused {
+    border-color: #b491ff;
+    background: rgba(180, 145, 255, 0.14);
+}
+.oy-review-cand-card {
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 10px;
+    padding: 10px 12px;
+    background: rgba(255, 255, 255, 0.04);
+}
+@media (max-width: 767px) {
+    .oy-review-panel button,
+    .oy-review-panel .q-chip {
+        min-height: 44px !important;
+        min-width: 44px !important;
+    }
+}
+</style>
+<script>
+if (!window._oyReviewKeysBound) {
+    window._oyReviewKeysBound = true;
+    document.addEventListener('keydown', function(e) {
+        const panel = document.querySelector('[data-oy-review-panel="true"]');
+        if (!panel || panel.offsetParent === null) return;
+
+        const target = e.target;
+        if (target) {
+            if (target.isContentEditable) return;
+            if (target.closest && target.closest('[contenteditable], [contenteditable="true"]')) return;
+            if (target.matches && target.matches('input, textarea, select, option')) return;
+        }
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+        const key = e.key;
+        const allowed = ['1','2','3','4','5','Enter','s','S','Delete','z','Z','j','J','k','K','ArrowDown','ArrowUp'];
+        if (!allowed.includes(key)) return;
+
+        // Avoid hijacking Enter when focus is explicitly on a button
+        if (key === 'Enter' && target && target.matches && target.matches('button, a')) return;
+
+        e.preventDefault();
+        emitEvent('oy_review_keydown', {
+            panel_id: panel.getAttribute('data-panel-id') || 'uncertainty-review-panel',
+            key: key,
+            target_tag: target ? (target.tagName || '').toLowerCase() : '',
+            is_contenteditable: !!(target && (target.isContentEditable || (target.closest && target.closest('[contenteditable]')))),
+            ctrlKey: !!e.ctrlKey,
+            metaKey: !!e.metaKey,
+            altKey: !!e.altKey
+        });
+    });
+}
+</script>
+"""
+
+
+def _default_card_search(query: str, language: str = "en", limit: int = 12) -> List[Dict[str, Any]]:
+    """Searches local YGO card DB index without network blocking."""
+    q = (query or "").strip().lower()
+    if len(q) < 2:
+        return []
+    try:
+        idx = ygo_service.get_card_index(language.lower()) or {}
+    except Exception:
+        idx = {}
+    matches: List[Dict[str, Any]] = []
+    for card in idx.values():
+        name_match = q in (card.name or "").lower()
+        set_match = any(q in (s.set_code or "").lower() for s in (card.card_sets or []))
+        if not (name_match or set_match):
+            continue
+        first_set = card.card_sets[0] if card.card_sets else None
+        first_img = card.card_images[0].id if card.card_images else None
+        matches.append({
+            "card_id": card.id,
+            "name": card.name,
+            "set_code": first_set.set_code if first_set else "",
+            "rarity": first_set.set_rarity if first_set else "Common",
+            "image_id": first_set.image_id if (first_set and first_set.image_id) else first_img,
+            "variant_id": first_set.variant_id if first_set else None,
+            "sets": [
+                {
+                    "set_code": s.set_code,
+                    "rarity": s.set_rarity,
+                    "image_id": s.image_id or first_img,
+                    "variant_id": s.variant_id,
+                }
+                for s in (card.card_sets or [])[:25]
+            ],
+        })
+        if len(matches) >= limit:
+            break
+    return matches
+
+
+async def _maybe_await(result: Any) -> Any:
+    if inspect.isawaitable(result):
+        return await result
+    return result
+
+
+def _thumbnail_data_uri(item: ReviewItem) -> Optional[str]:
+    """Returns a browser-renderable image src for an item's crop/thumbnail if available."""
+    if item.thumbnail_bytes:
+        b64 = base64.b64encode(item.thumbnail_bytes).decode("ascii")
+        return f"data:image/jpeg;base64,{b64}"
+    if item.thumbnail_path:
+        if item.thumbnail_path.startswith(("http://", "https://", "data:", "/")):
+            if item.thumbnail_path.startswith("/") and os.path.exists(item.thumbnail_path):
+                try:
+                    with open(item.thumbnail_path, "rb") as fh:
+                        b64 = base64.b64encode(fh.read()).decode("ascii")
+                    return f"data:image/jpeg;base64,{b64}"
+                except OSError:
+                    return None
+            return item.thumbnail_path
+        if os.path.exists(item.thumbnail_path):
+            try:
+                with open(item.thumbnail_path, "rb") as fh:
+                    b64 = base64.b64encode(fh.read()).decode("ascii")
+                return f"data:image/jpeg;base64,{b64}"
+            except OSError:
+                return None
+    return None
+
+
+class UncertaintyReviewPanel:
+    """
+    Standalone NiceGUI component for triaging uncertain Scan & Import items.
+
+    Reusable across `src/ui/scan.py` and `src/ui/import_tools.py` (#546).
+    """
+
+    def __init__(
+        self,
+        queue_service: ReviewQueueService,
+        *,
+        on_resolve: Optional[Callable[[List[ReviewResolution]], Any]] = None,
+        on_undo_resolutions: Optional[Callable[[List[ReviewResolution]], Any]] = None,
+        on_queue_changed: Optional[Callable[[int], Any]] = None,
+        source_filter: Optional[str] = None,
+        card_search_fn: Optional[Callable[[str], List[Dict[str, Any]]]] = None,
+        panel_id: str = "uncertainty-review-panel",
+    ) -> None:
+        self.queue_service = queue_service
+        self.on_resolve = on_resolve
+        self.on_undo_resolutions = on_undo_resolutions
+        self.on_queue_changed = on_queue_changed
+        self.default_source_filter = source_filter
+        self.card_search_fn = card_search_fn or _default_card_search
+        self.panel_id = panel_id
+
+        # UI State
+        self.active_filter: str = "all"
+        self.search_text: str = ""
+        self.focused_item_id: Optional[str] = None
+        self.selected_ids: Set[str] = set()
+        self.group_mode: bool = False
+        self.batch_rarity_choice: str = ""
+        self.batch_language_choice: str = ""
+        self.last_feedback: str = ""
+
+        # Manual override form state for focused item
+        self.manual_query: str = ""
+        self.manual_results: List[Dict[str, Any]] = []
+        self.override_card_id: Optional[int] = None
+        self.override_name: str = ""
+        self.override_set_code: str = ""
+        self.override_rarity: str = ""
+        self.override_language: str = "EN"
+        self.override_first_ed: bool = False
+        self.override_condition: str = "Near Mint"
+        self.override_image_id: Optional[int] = None
+        self.override_variant_id: Optional[str] = None
+
+        self._mounted: bool = False
+
+    # ------------------------------------------------------------------
+    # Filtered Items & Focus Helpers (Pure Python — easily unit-tested)
+    # ------------------------------------------------------------------
+
+    def get_visible_items(self) -> List[ReviewItem]:
+        """Returns pending items matching current chip filter and search text."""
+        source = self.default_source_filter
+        reason = None
+        if self.active_filter == "import":
+            source = "import"
+        elif self.active_filter != "all":
+            reason = self.active_filter
+        return self.queue_service.list_items(
+            status="pending",
+            source=source,
+            reason=reason,
+            search=self.search_text,
+        )
+
+    def get_focused_item(self, visible: Optional[List[ReviewItem]] = None) -> Optional[ReviewItem]:
+        items = visible if visible is not None else self.get_visible_items()
+        if not items:
+            self.focused_item_id = None
+            return None
+        for it in items:
+            if it.id == self.focused_item_id:
+                return it
+        self.focused_item_id = items[0].id
+        self._sync_override_from_item(items[0])
+        return items[0]
+
+    def _sync_override_from_item(self, item: Optional[ReviewItem]) -> None:
+        if item is None:
+            return
+        self.override_card_id = item.card_id
+        self.override_name = item.name
+        self.override_set_code = item.set_code or ""
+        top_rarity = item.candidates[0].rarity if item.candidates else ""
+        self.override_rarity = "" if item.reason == REASON_AMBIGUOUS_RARITY else top_rarity
+        self.override_language = item.language or "EN"
+        self.override_first_ed = bool(item.first_edition)
+        self.override_condition = item.condition or "Near Mint"
+        self.override_image_id = item.candidates[0].image_id if item.candidates else None
+        self.override_variant_id = item.candidates[0].variant_id if item.candidates else None
+
+    def move_focus(self, delta: int) -> Optional[ReviewItem]:
+        items = self.get_visible_items()
+        if not items:
+            self.focused_item_id = None
+            return None
+        cur_idx = 0
+        for idx, it in enumerate(items):
+            if it.id == self.focused_item_id:
+                cur_idx = idx
+                break
+        next_idx = max(0, min(len(items) - 1, cur_idx + delta))
+        target = items[next_idx]
+        self.focused_item_id = target.id
+        self._sync_override_from_item(target)
+        return target
+
+    # ------------------------------------------------------------------
+    # Actions
+    # ------------------------------------------------------------------
+
+    async def _notify_queue_changed(self) -> None:
+        if self.on_queue_changed is not None:
+            await _maybe_await(self.on_queue_changed(self.queue_service.pending_count()))
+
+    def refresh(self) -> None:
+        if self._mounted:
+            self.render_body.refresh()
+
+    async def accept_candidate(self, item_id: str, candidate_index: int) -> Optional[ReviewResolution]:
+        try:
+            res = self.queue_service.resolve_item(item_id, candidate_index=candidate_index)
+        except Exception as exc:
+            self.last_feedback = str(exc)
+            ui.notify(str(exc), type="warning")
+            return None
+
+        self.selected_ids.discard(item_id)
+        if self.on_resolve is not None:
+            await _maybe_await(self.on_resolve([res]))
+        self.last_feedback = f"Accepted {res.name} ({res.set_code or '???'} · {res.rarity})"
+        await self._notify_queue_changed()
+        self.refresh()
+        return res
+
+    async def apply_manual_override(self, item_id: str) -> Optional[ReviewResolution]:
+        override = {
+            "card_id": self.override_card_id,
+            "name": self.override_name.strip() or "Unknown Card",
+            "set_code": self.override_set_code.strip() or None,
+            "rarity": self.override_rarity.strip() or "Unknown",
+            "language": self.override_language or "EN",
+            "first_edition": bool(self.override_first_ed),
+            "edition": "1st Edition" if self.override_first_ed else "Unlimited",
+            "condition": self.override_condition or "Near Mint",
+            "image_id": self.override_image_id,
+            "variant_id": self.override_variant_id,
+        }
+        try:
+            res = self.queue_service.resolve_item(item_id, manual_override=override)
+        except Exception as exc:
+            self.last_feedback = str(exc)
+            ui.notify(str(exc), type="warning")
+            return None
+
+        self.selected_ids.discard(item_id)
+        if self.on_resolve is not None:
+            await _maybe_await(self.on_resolve([res]))
+        self.last_feedback = f"Resolved override: {res.name} ({res.set_code or '???'} · {res.rarity})"
+        await self._notify_queue_changed()
+        self.refresh()
+        return res
+
+    async def skip_focused(self, item_id: Optional[str] = None) -> None:
+        target_id = item_id or self.focused_item_id
+        if not target_id:
+            return
+        try:
+            item = self.queue_service.skip_item(target_id)
+        except Exception as exc:
+            ui.notify(str(exc), type="warning")
+            return
+        self.selected_ids.discard(target_id)
+        self.last_feedback = f"Skipped {item.name}"
+        await self._notify_queue_changed()
+        self.refresh()
+
+    async def discard_focused(self, item_id: Optional[str] = None) -> None:
+        target_id = item_id or self.focused_item_id
+        if not target_id:
+            return
+        try:
+            item = self.queue_service.discard_item(target_id)
+        except Exception as exc:
+            ui.notify(str(exc), type="warning")
+            return
+        self.selected_ids.discard(target_id)
+        self.last_feedback = f"Discarded {item.name}"
+        await self._notify_queue_changed()
+        self.refresh()
+
+    async def undo_last(self) -> None:
+        entry = self.queue_service.undo_last()
+        if entry is None:
+            ui.notify("Nothing to undo in Review Queue.", type="info")
+            return
+        if entry.added_resolutions and self.on_undo_resolutions is not None:
+            await _maybe_await(self.on_undo_resolutions(list(entry.added_resolutions)))
+        self.last_feedback = f"Undid: {entry.description}"
+        ui.notify(self.last_feedback, type="info")
+        await self._notify_queue_changed()
+        self.refresh()
+
+    async def batch_resolve_items(
+        self,
+        item_ids: Sequence[str],
+        *,
+        candidate_index: Optional[int] = None,
+        override: Optional[Dict[str, Any]] = None,
+    ) -> List[ReviewResolution]:
+        if not item_ids:
+            ui.notify("Select at least one item to batch resolve.", type="info")
+            return []
+        try:
+            resolutions = self.queue_service.batch_resolve(
+                item_ids,
+                candidate_index=candidate_index,
+                override=override,
+            )
+        except Exception as exc:
+            self.last_feedback = str(exc)
+            ui.notify(str(exc), type="warning")
+            return []
+
+        for iid in item_ids:
+            self.selected_ids.discard(iid)
+        if resolutions and self.on_resolve is not None:
+            await _maybe_await(self.on_resolve(resolutions))
+        self.last_feedback = f"Batch resolved {len(resolutions)} items."
+        ui.notify(self.last_feedback, type="positive")
+        await self._notify_queue_changed()
+        self.refresh()
+        return resolutions
+
+    async def batch_accept_high_confidence(self, min_confidence: float = 0.85) -> List[ReviewResolution]:
+        resolutions = self.queue_service.batch_accept_above_threshold(
+            min_confidence,
+            source=self.default_source_filter,
+        )
+        if not resolutions:
+            ui.notify(
+                "No eligible non-rarity items met the confidence threshold.",
+                type="info",
+            )
+            return []
+        for r in resolutions:
+            self.selected_ids.discard(r.item_id)
+        if self.on_resolve is not None:
+            await _maybe_await(self.on_resolve(resolutions))
+        self.last_feedback = f"Accepted {len(resolutions)} high-confidence items."
+        ui.notify(self.last_feedback, type="positive")
+        await self._notify_queue_changed()
+        self.refresh()
+        return resolutions
+
+    async def batch_discard_selected(self) -> None:
+        ids = list(self.selected_ids)
+        if not ids:
+            ui.notify("Select at least one item to discard.", type="info")
+            return
+        try:
+            discarded = self.queue_service.batch_discard(ids)
+        except Exception as exc:
+            ui.notify(str(exc), type="warning")
+            return
+        self.selected_ids.clear()
+        self.last_feedback = f"Discarded {len(discarded)} items."
+        ui.notify(self.last_feedback, type="info")
+        await self._notify_queue_changed()
+        self.refresh()
+
+    async def handle_keydown_event(self, payload: Dict[str, Any]) -> bool:
+        """Handles `oy_review_keydown` events with strict input-focus guard."""
+        if not payload:
+            return False
+        if payload.get("panel_id") and payload.get("panel_id") != self.panel_id:
+            return False
+
+        focused = self.get_focused_item()
+        action = resolve_keyboard_action(
+            str(payload.get("key") or ""),
+            target_tag=payload.get("target_tag"),
+            is_contenteditable=bool(payload.get("is_contenteditable", False)),
+            ctrl_key=bool(payload.get("ctrlKey", False)),
+            meta_key=bool(payload.get("metaKey", False)),
+            alt_key=bool(payload.get("altKey", False)),
+            focused_item=focused,
+        )
+        if action is None:
+            return False
+
+        act_name, val = action
+        if act_name == "undo":
+            await self.undo_last()
+            return True
+        if act_name == "nav_next":
+            self.move_focus(1)
+            self.refresh()
+            return True
+        if act_name == "nav_prev":
+            self.move_focus(-1)
+            self.refresh()
+            return True
+        if focused is None:
+            return False
+        if act_name == "pick_candidate":
+            if 0 <= int(val) < len(focused.candidates):
+                await self.accept_candidate(focused.id, int(val))
+                return True
+            return False
+        if act_name == "accept_top":
+            if focused.candidates and focused.reason != REASON_AMBIGUOUS_RARITY:
+                await self.accept_candidate(focused.id, 0)
+                return True
+            return False
+        if act_name == "skip":
+            await self.skip_focused(focused.id)
+            return True
+        if act_name == "discard":
+            await self.discard_focused(focused.id)
+            return True
+        return False
+
+    # ------------------------------------------------------------------
+    # NiceGUI Rendering
+    # ------------------------------------------------------------------
+
+    def build(self) -> None:
+        """Mounts the Review Queue UI inside the current NiceGUI container."""
+        ui.add_head_html(REVIEW_QUEUE_CSS_JS)
+        ui.on("oy_review_keydown", lambda e: self.handle_keydown_event(e.args))
+        self._mounted = True
+        with ui.element("div").props(
+            f'data-oy-review-panel="true" data-panel-id="{self.panel_id}"'
+        ).classes("w-full oy-review-panel"):
+            self.render_body()
+
+    @ui.refreshable
+    def render_body(self) -> None:
+        pending_total = self.queue_service.pending_count(source=self.default_source_filter)
+        reason_counts = self.queue_service.counts_by_reason(source=self.default_source_filter)
+        source_counts = self.queue_service.counts_by_source()
+        visible_items = self.get_visible_items()
+        focused_item = self.get_focused_item(visible_items)
+
+        # Clean stale selection IDs
+        visible_id_set = {it.id for it in visible_items}
+        self.selected_ids &= visible_id_set
+
+        with ui.column().classes("w-full gap-3 p-3"):
+            # --- Top Bar: Title, Pending Badge, Search ---
+            with ui.row().classes("w-full items-center justify-between gap-2 flex-wrap"):
+                with ui.row().classes("items-center gap-2"):
+                    ui.icon("fact_check", color="warning").classes("text-2xl")
+                    ui.label("Uncertainty Review Queue").classes("text-lg font-bold text-white")
+                    ui.badge(str(pending_total), color="warning").classes("text-xs font-bold px-2 py-1")
+                    ui.label("Keys: 1–5 pick · Enter accept · S skip · Del discard · Z undo · J/K nav").classes(
+                        "text-xs text-gray-400 hidden md:inline"
+                    )
+
+                ui.input(
+                    placeholder="Filter by card name, set code, rarity...",
+                    value=self.search_text,
+                    on_change=lambda e: (setattr(self, "search_text", e.value or ""), self.render_body.refresh()),
+                ).props("dense outlined clearable").classes("w-full sm:w-72")
+
+            # --- Filter Chips ---
+            with ui.row().classes("w-full items-center gap-2 flex-wrap"):
+                for chip_key, chip_label in FILTER_CHIPS:
+                    if chip_key == "all":
+                        cnt = pending_total
+                    elif chip_key == "import":
+                        cnt = source_counts.get("import", 0)
+                    else:
+                        cnt = reason_counts.get(chip_key, 0)
+                    is_active = self.active_filter == chip_key
+                    ui.button(
+                        f"{chip_label} ({cnt})",
+                        on_click=lambda _=None, k=chip_key: (
+                            setattr(self, "active_filter", k),
+                            self.render_body.refresh(),
+                        ),
+                    ).props(
+                        f'dense {"unelevated color=purple" if is_active else "outline color=grey-4"}'
+                    ).classes("oy-review-touch text-xs px-3")
+
+            # --- Batch Action Bar ---
+            with ui.card().classes("w-full p-2 bg-gray-900 border border-gray-700"):
+                with ui.row().classes("w-full items-center justify-between gap-2 flex-wrap"):
+                    with ui.row().classes("items-center gap-2 flex-wrap"):
+                        ui.button(
+                            "Group Similar" if not self.group_mode else "Show List",
+                            icon="workspaces",
+                            on_click=lambda: (
+                                setattr(self, "group_mode", not self.group_mode),
+                                self.render_body.refresh(),
+                            ),
+                        ).props(
+                            f'dense {"color=purple" if self.group_mode else "outline color=purple-3"}'
+                        ).classes("oy-review-touch text-xs px-3")
+
+                        ui.button(
+                            f"Batch Resolve Selected ({len(self.selected_ids)})",
+                            icon="done_all",
+                            on_click=self._on_batch_resolve_selected_click,
+                        ).props("dense color=positive").classes("oy-review-touch text-xs px-3")
+
+                        ui.button(
+                            "Accept High-Conf (>=85%)",
+                            icon="bolt",
+                            on_click=lambda: self.batch_accept_high_confidence(0.85),
+                        ).props("dense outline color=info").classes("oy-review-touch text-xs px-3").tooltip(
+                            "Auto-accepts >=85% matches; strictly excludes ambiguous_rarity items"
+                        )
+
+                        ui.button(
+                            f"Discard Selected ({len(self.selected_ids)})",
+                            icon="delete_sweep",
+                            on_click=self.batch_discard_selected,
+                        ).props("dense outline color=negative").classes("oy-review-touch text-xs px-3")
+
+                    with ui.row().classes("items-center gap-2"):
+                        if self.last_feedback:
+                            ui.label(self.last_feedback).classes("text-xs text-purple-200")
+                        undo_desc = self.queue_service.last_undo_description()
+                        undo_btn = ui.button(
+                            "Undo Last [Z]",
+                            icon="undo",
+                            on_click=self.undo_last,
+                        ).props("dense outline color=warning").classes("oy-review-touch text-xs px-3")
+                        if undo_desc:
+                            undo_btn.tooltip(f"Undo: {undo_desc}")
+                        if not self.queue_service.can_undo():
+                            undo_btn.disable()
+
+            # --- Empty State ---
+            if not visible_items:
+                with ui.card().classes("w-full p-8 bg-gray-900 border border-gray-800 items-center text-center"):
+                    ui.icon("check_circle", color="positive").classes("text-5xl mb-2")
+                    ui.label("No pending uncertainties in this view.").classes("text-base font-bold text-gray-200")
+                    ui.label("Keep scanning or importing — uncertain cards will park here without blocking.").classes(
+                        "text-xs text-gray-400"
+                    )
+                return
+
+            # --- Grouped Similar View ---
+            if self.group_mode:
+                self._render_groups_view()
+                return
+
+            # --- Split View: Queue List (Left) + Focused Item Inspector (Right) ---
+            with ui.row().classes("w-full gap-4 flex-wrap lg:flex-nowrap items-start"):
+                # LEFT RAIL: Pending Queue List
+                with ui.card().classes("w-full lg:w-1/3 p-2 bg-gray-900 border border-gray-700"):
+                    with ui.row().classes("w-full items-center justify-between mb-2 px-1"):
+                        ui.label(f"Pending ({len(visible_items)})").classes("text-xs font-bold uppercase text-gray-400")
+                        all_selected = len(self.selected_ids) == len(visible_items) and len(visible_items) > 0
+                        ui.button(
+                            "Deselect All" if all_selected else "Select All",
+                            on_click=lambda: self._toggle_select_all(visible_items, not all_selected),
+                        ).props("flat dense size=sm color=purple-3").classes("oy-review-touch text-xs")
+
+                    with ui.scroll_area().classes("w-full h-[520px]"):
+                        with ui.column().classes("w-full gap-2 pr-1"):
+                            for item in visible_items:
+                                self._render_queue_row(item, is_focused=(focused_item is not None and item.id == focused_item.id))
+
+                # RIGHT PANE: Focused Item Inspector
+                with ui.card().classes("w-full lg:w-2/3 p-4 bg-gray-900 border border-gray-700"):
+                    if focused_item is not None:
+                        self._render_focused_inspector(focused_item)
+
+    def _toggle_select_all(self, visible_items: List[ReviewItem], select: bool) -> None:
+        if select:
+            self.selected_ids = {it.id for it in visible_items}
+        else:
+            self.selected_ids.clear()
+        self.render_body.refresh()
+
+    async def _on_batch_resolve_selected_click(self) -> None:
+        ids = list(self.selected_ids)
+        if not ids:
+            ui.notify("Select at least one item to batch resolve.", type="info")
+            return
+
+        selected_items = [self.queue_service.get_item(iid) for iid in ids]
+        selected_items = [it for it in selected_items if it is not None and it.status == "pending"]
+        has_ambiguous_rarity = any(it.reason == REASON_AMBIGUOUS_RARITY for it in selected_items)
+
+        if not has_ambiguous_rarity:
+            await self.batch_resolve_items(ids, candidate_index=0)
+            return
+
+        # Open a lightweight rarity picker dialog when resolving ambiguous_rarity items in batch
+        rarity_options: List[str] = []
+        for it in selected_items:
+            for r in it.rarity_candidates:
+                if r and r not in rarity_options:
+                    rarity_options.append(r)
+            for c in it.candidates:
+                if c.rarity and c.rarity != "Unknown" and c.rarity not in rarity_options:
+                    rarity_options.append(c.rarity)
+
+        with ui.dialog() as dlg, ui.card().classes("w-96 bg-gray-900 border border-purple-500 p-4 gap-3"):
+            ui.label(f"Batch Resolve {len(selected_items)} Items").classes("text-base font-bold text-white")
+            ui.label(
+                "Selection includes ambiguous rarity items. Choose the exact rarity to apply (never auto-guessed)."
+            ).classes("text-xs text-amber-200")
+            rarity_select = ui.select(
+                options=rarity_options or ["Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare"],
+                value=rarity_options[0] if rarity_options else None,
+                label="Explicit Rarity",
+            ).props("outlined dense").classes("w-full")
+
+            with ui.row().classes("w-full justify-end gap-2 mt-2"):
+                ui.button("Cancel", on_click=dlg.close).props("flat").classes("oy-review-touch")
+
+                async def confirm_batch():
+                    chosen = rarity_select.value
+                    if not chosen:
+                        ui.notify("Please select a rarity.", type="warning")
+                        return
+                    dlg.close()
+                    await self.batch_resolve_items(ids, override={"rarity": chosen})
+
+                ui.button("Apply Rarity to Batch", on_click=confirm_batch).props("color=positive").classes(
+                    "oy-review-touch"
+                )
+        dlg.open()
+
+    def _render_groups_view(self) -> None:
+        groups: List[ReviewGroup] = self.queue_service.group_similar_items(source=self.default_source_filter)
+        with ui.column().classes("w-full gap-2"):
+            for grp in groups:
+                with ui.card().classes("w-full p-3 bg-gray-900 border border-gray-700"):
+                    with ui.row().classes("w-full items-center justify-between gap-2 flex-wrap"):
+                        with ui.column().classes("gap-0"):
+                            ui.label(grp.label).classes("text-sm font-bold text-white")
+                            ui.label(
+                                f"{grp.count} pending items · Set: {grp.set_code or 'Mixed/Unknown'}"
+                            ).classes("text-xs text-gray-400")
+
+                        with ui.row().classes("items-center gap-2 flex-wrap"):
+                            if grp.reason == REASON_AMBIGUOUS_RARITY and grp.shared_rarities:
+                                for rar in grp.shared_rarities[:5]:
+                                    ui.button(
+                                        f"All -> {rar}",
+                                        on_click=lambda _=None, ids=list(grp.item_ids), r=rar: self.batch_resolve_items(
+                                            ids, override={"rarity": r}
+                                        ),
+                                    ).props("dense color=purple").classes("oy-review-touch text-xs px-3")
+                            elif grp.reason != REASON_AMBIGUOUS_RARITY:
+                                ui.button(
+                                    f"Accept Top for All ({grp.count})",
+                                    icon="done_all",
+                                    on_click=lambda _=None, ids=list(grp.item_ids): self.batch_resolve_items(
+                                        ids, candidate_index=0
+                                    ),
+                                ).props("dense color=positive").classes("oy-review-touch text-xs px-3")
+
+                            ui.button(
+                                "Discard Group",
+                                icon="delete",
+                                on_click=lambda _=None, ids=list(grp.item_ids): self._discard_group(ids),
+                            ).props("dense outline color=negative").classes("oy-review-touch text-xs px-3")
+
+    async def _discard_group(self, item_ids: List[str]) -> None:
+        self.queue_service.batch_discard(item_ids)
+        self.last_feedback = f"Discarded group of {len(item_ids)} items."
+        await self._notify_queue_changed()
+        self.refresh()
+
+    def _render_queue_row(self, item: ReviewItem, *, is_focused: bool) -> None:
+        cls = "w-full oy-review-item-row" + (" focused" if is_focused else "")
+        reason_lbl = REASON_LABELS.get(item.reason, item.reason)
+        conf_pct = int(round(item.overall_confidence * 100))
+
+        def focus_this():
+            self.focused_item_id = item.id
+            self._sync_override_from_item(item)
+            self.render_body.refresh()
+
+        with ui.row().classes(f"{cls} items-center justify-between gap-2 no-wrap").on("click", focus_this):
+            with ui.row().classes("items-center gap-2 min-w-0 flex-grow"):
+                ui.checkbox(
+                    value=item.id in self.selected_ids,
+                    on_change=lambda e, iid=item.id: (
+                        self.selected_ids.add(iid) if e.value else self.selected_ids.discard(iid),
+                        self.render_body.refresh(),
+                    ),
+                ).props("dense").on("click.stop", lambda: None)
+
+                with ui.column().classes("gap-0 min-w-0"):
+                    ui.label(item.name).classes("text-sm font-bold text-white truncate")
+                    ui.label(
+                        f"{item.set_code or 'No Set'} · {item.source.upper()} · {conf_pct}%"
+                    ).classes("text-xs text-gray-400")
+
+            ui.badge(reason_lbl, color="warning" if item.reason == REASON_AMBIGUOUS_RARITY else "purple").classes(
+                "text-[11px] shrink-0"
+            )
+
+    def _render_focused_inspector(self, item: ReviewItem) -> None:
+        reason_lbl = REASON_LABELS.get(item.reason, item.reason)
+        is_ambig_rarity = item.reason == REASON_AMBIGUOUS_RARITY
+
+        # Header & Reason Banner
+        with ui.row().classes("w-full items-start justify-between gap-3 flex-wrap mb-3"):
+            with ui.column().classes("gap-1"):
+                with ui.row().classes("items-center gap-2 flex-wrap"):
+                    ui.label(item.name).classes("text-lg font-bold text-white")
+                    ui.badge(reason_lbl, color="warning" if is_ambig_rarity else "purple")
+                    ui.badge(item.source.upper(), color="grey-8")
+                ui.label(item.reason_detail or "Verify printing details before committing.").classes(
+                    "text-xs text-amber-200" if is_ambig_rarity else "text-xs text-gray-300"
+                )
+                if is_ambig_rarity:
+                    ui.label("Enter shortcut disabled for ambiguous rarity — press 1–5 or click an explicit rarity.").classes(
+                        "text-[11px] text-amber-300"
+                    )
+
+            with ui.row().classes("items-center gap-2"):
+                ui.button(
+                    "Skip [S]",
+                    icon="skip_next",
+                    on_click=lambda: self.skip_focused(item.id),
+                ).props("dense outline color=grey-4").classes("oy-review-touch text-xs px-3")
+                ui.button(
+                    "Discard [Del]",
+                    icon="delete",
+                    on_click=lambda: self.discard_focused(item.id),
+                ).props("dense outline color=negative").classes("oy-review-touch text-xs px-3")
+
+        # Crop Preview + Candidates Split
+        with ui.row().classes("w-full gap-4 flex-wrap md:flex-nowrap items-start"):
+            # Preview Image
+            thumb_src = _thumbnail_data_uri(item)
+            with ui.column().classes("w-full md:w-1/3 items-center bg-black/50 rounded p-2 border border-gray-800"):
+                ui.label("Captured Crop").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
+                if thumb_src:
+                    ui.image(thumb_src).classes("w-full max-h-72 object-contain rounded")
+                else:
+                    with ui.column().classes("h-48 items-center justify-center text-gray-500"):
+                        ui.icon("image_not_supported", size="lg")
+                        ui.label("No preview crop").classes("text-xs")
+
+            # Candidate Printings (1..5)
+            with ui.column().classes("w-full md:w-2/3 gap-2"):
+                ui.label("Top Candidate Printings").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
+                if not item.candidates:
+                    ui.label("No automatic candidates — use Manual Search / Override below.").classes(
+                        "text-xs text-gray-400 italic"
+                    )
+                else:
+                    for idx, cand in enumerate(item.candidates[:5]):
+                        self._render_candidate_card(item, cand, idx)
+
+        # Manual Search & Override Picker
+        with ui.expansion("Manual Search / Override Picker", icon="search").classes(
+            "w-full mt-3 bg-gray-800/60 rounded border border-gray-700"
+        ):
+            with ui.column().classes("w-full gap-2 p-2"):
+                with ui.row().classes("w-full items-center gap-2"):
+                    ui.input(
+                        label="Search card name or set code",
+                        value=self.manual_query,
+                        on_change=lambda e: setattr(self, "manual_query", e.value or ""),
+                    ).props("dense outlined").classes("flex-grow")
+                    ui.button(
+                        "Search",
+                        icon="search",
+                        on_click=self._run_manual_search,
+                    ).props("dense color=purple").classes("oy-review-touch px-3")
+
+                if self.manual_results:
+                    with ui.column().classes("w-full gap-1 max-h-40 overflow-y-auto"):
+                        for hit in self.manual_results:
+                            ui.button(
+                                f"{hit['name']} ({hit.get('set_code') or 'No Set'} · {hit.get('rarity') or 'Common'})",
+                                on_click=lambda _=None, h=hit: self._select_manual_hit(h),
+                            ).props("flat dense align=left color=white").classes("w-full oy-review-touch text-xs")
+
+                with ui.row().classes("w-full gap-2 flex-wrap"):
+                    ui.input(
+                        label="Card Name",
+                        value=self.override_name,
+                        on_change=lambda e: setattr(self, "override_name", e.value or ""),
+                    ).props("dense outlined").classes("flex-grow min-w-[180px]")
+                    ui.input(
+                        label="Set Code",
+                        value=self.override_set_code,
+                        on_change=lambda e: setattr(self, "override_set_code", e.value or ""),
+                    ).props("dense outlined").classes("w-36")
+                    ui.input(
+                        label="Rarity",
+                        value=self.override_rarity,
+                        on_change=lambda e: setattr(self, "override_rarity", e.value or ""),
+                    ).props("dense outlined").classes("w-40")
+
+                with ui.row().classes("w-full items-center gap-2 flex-wrap"):
+                    ui.select(
+                        ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
+                        label="Lang",
+                        value=self.override_language,
+                        on_change=lambda e: setattr(self, "override_language", e.value),
+                    ).props("dense outlined").classes("w-24")
+                    ui.select(
+                        CARD_CONDITIONS,
+                        label="Condition",
+                        value=self.override_condition,
+                        on_change=lambda e: setattr(self, "override_condition", e.value),
+                    ).props("dense outlined").classes("w-36")
+                    ui.checkbox(
+                        "1st Edition",
+                        value=self.override_first_ed,
+                        on_change=lambda e: setattr(self, "override_first_ed", bool(e.value)),
+                    ).props("dense")
+                    ui.space()
+                    ui.button(
+                        "Apply Override",
+                        icon="check",
+                        on_click=lambda: self.apply_manual_override(item.id),
+                    ).props("dense color=positive").classes("oy-review-touch px-4 font-bold")
+
+    def _render_candidate_card(self, item: ReviewItem, cand: ReviewCandidate, idx: int) -> None:
+        conf_pct = int(round(cand.confidence * 100))
+        with ui.row().classes("w-full oy-review-cand-card items-center justify-between gap-2 flex-wrap"):
+            with ui.column().classes("gap-0 min-w-0 flex-grow"):
+                with ui.row().classes("items-center gap-2 flex-wrap"):
+                    ui.badge(str(idx + 1), color="purple").classes("text-xs font-bold")
+                    ui.label(cand.name).classes("text-sm font-bold text-white")
+                    ui.badge(cand.set_code or "Unknown Set", color="grey-8").classes("text-xs font-mono")
+                    ui.badge(cand.rarity, color="amber-9").classes("text-xs")
+                meta = f"{cand.edition} · {cand.language} · {conf_pct}% confidence"
+                if cand.reason_note:
+                    meta += f" · {cand.reason_note}"
+                ui.label(meta).classes("text-xs text-gray-400")
+
+            ui.button(
+                f"Accept [{idx + 1}]",
+                icon="check",
+                on_click=lambda _=None, iid=item.id, cidx=idx: self.accept_candidate(iid, cidx),
+            ).props("dense color=positive").classes("oy-review-touch px-3 font-bold")
+
+    async def _run_manual_search(self) -> None:
+        query = self.manual_query.strip()
+        if not query:
+            self.manual_results = []
+            self.render_body.refresh()
+            return
+        self.manual_results = await run.io_bound(self.card_search_fn, query)
+        self.render_body.refresh()
+
+    def _select_manual_hit(self, hit: Dict[str, Any]) -> None:
+        self.override_card_id = hit.get("card_id")
+        self.override_name = str(hit.get("name") or "")
+        self.override_set_code = str(hit.get("set_code") or "")
+        self.override_rarity = str(hit.get("rarity") or "")
+        self.override_image_id = hit.get("image_id")
+        self.override_variant_id = hit.get("variant_id")
+        self.render_body.refresh()
