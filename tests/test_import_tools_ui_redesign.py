@@ -47,6 +47,7 @@ from src.services.pricing_sync_helper import (
     SOURCE_CARDMARKET_URL,
     SOURCE_PRICE_GUIDE,
     SOURCE_YGOPRODECK,
+    format_price_update_results_html,
 )
 from src.services.review_queue import (
     REASON_AMBIGUOUS_RARITY,
@@ -639,3 +640,222 @@ print('PURE_OK')
     )
     assert proc.returncode == 0, f"Purity check failed: {proc.stderr}"
     assert "PURE_OK" in proc.stdout
+
+
+# ----------------------------------------------------------------------
+# 6. Round 2 Regression Tests (R1-01 through R1-05)
+# ----------------------------------------------------------------------
+
+
+def test_r1_01_partial_commit_clears_staged_items_and_prevents_double_commit(tmp_path: Path):
+    ygo = _StubYgoService(_sample_cards())
+    rq = ReviewQueueService(storage_path=str(tmp_path / "rq.json"))
+    session = ImportSession(ygo, review_queue=rq)
+    target = Collection(name="R1-01 Collection")
+
+    csv_bytes = (
+        "Name,Set Code,Rarity,Quantity,Storage\n"
+        "Blue-Eyes White Dragon,LOB-EN001,Ultra Rare,1,Main Binder\n"
+        "Ash Blossom & Joyous Spring,RA01-EN008,,2,Staples Box\n"
+    ).encode("utf-8")
+
+    session.stage_input(csv_bytes, filename="batch1.csv", target_collection=target)
+    pending_item = session.get_pending_review_items()[0]
+
+    # 1. Partial commit commits only Blue-Eyes (qty=1) and clears staged auto_matched
+    first_commit = session.commit(target, mode="ADD", acknowledge_unresolved=True)
+    assert first_commit.committed is True
+    assert first_commit.committed_items == 1
+    assert target.cards[0].variants[0].entries[0].quantity == 1
+
+    # 2. Immediate second commit does nothing (no duplication)
+    dup_commit = session.commit(target, mode="ADD", acknowledge_unresolved=True)
+    assert dup_commit.committed is False
+    assert target.cards[0].variants[0].entries[0].quantity == 1
+
+    # 3. Resolve Ash Blossom and commit again -> Blue-Eyes stays qty=1, Ash Blossom added with qty=2
+    res = rq.resolve_item(pending_item.id, candidate_index=1)  # Ultra Rare
+    session.on_review_resolved([res])
+    second_commit = session.commit(target, mode="ADD", acknowledge_unresolved=False)
+    assert second_commit.committed is True
+    assert second_commit.committed_items == 1
+
+    by_id = {c.card_id: c for c in target.cards}
+    assert by_id[89631139].variants[0].entries[0].quantity == 1
+    assert by_id[14558127].variants[0].entries[0].quantity == 2
+
+
+def test_r1_02_staging_second_file_preserves_parked_unresolved_items(tmp_path: Path):
+    ygo = _StubYgoService(_sample_cards())
+    rq = ReviewQueueService(storage_path=str(tmp_path / "rq.json"))
+    session = ImportSession(ygo, review_queue=rq)
+    target = Collection(name="R1-02 Collection")
+
+    file1 = (
+        "Name,Set Code,Rarity,Quantity\n"
+        "Blue-Eyes White Dragon,LOB-EN001,Ultra Rare,1\n"
+        "Ash Blossom & Joyous Spring,RA01-EN008,,2\n"
+    ).encode("utf-8")
+    session.stage_input(file1, filename="file1.csv", target_collection=target)
+    parked_id = session.get_pending_review_items()[0].id
+
+    # Partial commit parks Ash Blossom in ReviewQueueService
+    res1 = session.commit(target, mode="ADD", acknowledge_unresolved=True)
+    assert res1.committed is True
+    assert rq.pending_count(source="import") == 1
+
+    # Staging a second file MUST NOT discard File 1's parked item
+    file2 = (
+        "Name,Set Code,Rarity,Quantity\n"
+        "Dark Magician,LOB-EN005,Ultra Rare,1\n"
+    ).encode("utf-8")
+    session.stage_input(file2, filename="file2.csv", target_collection=target)
+    assert rq.pending_count(source="import") == 1
+    parked_item = rq.get_item(parked_id)
+    assert parked_item is not None
+    assert parked_item.status == "pending"
+
+
+def test_r1_03_auto_update_results_html_escapes_xss_payloads():
+    rendered = format_price_update_results_html([
+        {
+            "name": "<script>alert('xss')</script>",
+            "status": "Error",
+            "reason": "<img src=x onerror=alert(2)>",
+        }
+    ])
+    assert "<script>" not in rendered
+    assert "<img " not in rendered
+    assert "&lt;script&gt;alert(&#x27;xss&#x27;)&lt;/script&gt;" in rendered
+    assert "&lt;img src=x onerror=alert(2)&gt;" in rendered
+
+
+def test_r1_04_fetch_and_import_url_offloads_to_thread_and_local_file_honors_flags(tmp_path: Path):
+    import threading
+
+    ygo = _StubYgoService(_sample_cards())
+    svc = PricingService(
+        daily_pricing_file=str(tmp_path / "daily.json"),
+        offers_pricing_file=str(tmp_path / "offers.json"),
+    )
+
+    sample_html = (
+        "<html><head><title>Blue-Eyes White Dragon (LOB-EN001) | Cardmarket</title></head>"
+        "<body>"
+        "<dl class='labeled'><dt>Number</dt><dd>001</dd>"
+        "<dt>Printed in</dt><dd>Legend of Blue Eyes White Dragon</dd>"
+        "<dt>Rarity</dt><dd>Ultra Rare</dd></dl>"
+        "<div class='article-row'>"
+        "<div class='seller-name'><a>TestSeller</a></div>"
+        "<div class='article-condition'><span class='badge'>NM</span></div>"
+        "<div class='amount-container'><span class='item-count'>1</span></div>"
+        "<div class='price-container'><span class='color-primary'>25,00 €</span></div>"
+        "</div>"
+        "<script>var myLineChart = new Chart(ctx,{\"labels\":[\"01.03.2026\"],\"data\":[25.0]});</script>"
+        "</body></html>"
+    )
+
+    # 1. Verify import_local_file honors save_daily=True, save_offers=False
+    out_daily_only = PricingSyncHelper.import_local_file(
+        svc,
+        sample_html.encode("utf-8"),
+        "be.html",
+        ygo,
+        snapshot_date="2026-03-01",
+        save_daily=True,
+        save_offers=False,
+    )
+    assert out_daily_only.ok is True
+    assert "89631139" in svc.daily_pricing
+    assert "89631139" not in svc.offers_pricing
+
+    # 2. Verify import_local_file honors save_daily=False, save_offers=True
+    svc2 = PricingService(
+        daily_pricing_file=str(tmp_path / "daily2.json"),
+        offers_pricing_file=str(tmp_path / "offers2.json"),
+    )
+    out_offers_only = PricingSyncHelper.import_local_file(
+        svc2,
+        sample_html.encode("utf-8"),
+        "be.html",
+        ygo,
+        snapshot_date="2026-03-01",
+        save_daily=False,
+        save_offers=True,
+    )
+    assert out_offers_only.ok is True
+    assert "89631139" not in svc2.daily_pricing
+    assert "89631139" in svc2.offers_pricing
+
+    # 3. Verify fetch_and_import_url offloads sync parse/save to a worker thread
+    svc3 = PricingService(
+        daily_pricing_file=str(tmp_path / "daily3.json"),
+        offers_pricing_file=str(tmp_path / "offers3.json"),
+    )
+    caller_thread_id = threading.get_ident()
+    observed_parse_threads: List[int] = []
+    orig_parse = svc3.parse_cardmarket_html
+
+    def _spy_parse(text: str):
+        observed_parse_threads.append(threading.get_ident())
+        return orig_parse(text)
+
+    async def _fake_ok_fetch(url: str) -> PricingFetchResult:
+        return PricingFetchResult(ok=True, html=sample_html, status_code=200, url=url)
+
+    svc3.parse_cardmarket_html = _spy_parse  # type: ignore[method-assign]
+    svc3.fetch_html_from_url = _fake_ok_fetch  # type: ignore[method-assign]
+
+    out_url = asyncio.run(
+        PricingSyncHelper.fetch_and_import_url(
+            svc3,
+            "https://www.cardmarket.com/en/YuGiOh/Products/Singles/LOB/Blue-Eyes",
+            ygo,
+            snapshot_date="2026-03-01",
+            save_daily=True,
+            save_offers=False,
+        )
+    )
+    assert out_url.ok is True
+    assert len(observed_parse_threads) == 1
+    assert observed_parse_threads[0] != caller_thread_id
+    assert "89631139" in svc3.daily_pricing
+    assert "89631139" not in svc3.offers_pricing
+
+
+def test_r1_05_csv_preset_switch_resets_column_map_and_subtract_reports_skipped(tmp_path: Path):
+    ygo = _StubYgoService(_sample_cards())
+    rq = ReviewQueueService(storage_path=str(tmp_path / "rq.json"))
+    session = ImportSession(ygo, review_queue=rq)
+
+    # 1. Switching CSV preset resets stale custom column_map
+    ds_csv = (
+        "Folder Name,Quantity,Card Name,Set Code,Card Number,Rarity,Condition,Language,Price Bought\n"
+        "Binder 1,2,Blue-Eyes White Dragon,LOB,EN001,Ultra Rare,Near Mint,EN,15.00\n"
+    ).encode("utf-8")
+    session.stage_input(
+        ds_csv,
+        filename="ds.csv",
+        adapter_name="csv",
+        column_map={"name": "Folder Name", "storage_location": "Card Name"},
+    )
+    assert session.column_map["name"] == "Folder Name"
+
+    session.apply_csv_preset("dragon_shield")
+    assert session.csv_preset == "dragon_shield"
+    assert session.column_map["name"] == "Card Name"
+    assert session.column_map["storage_location"] == "Folder Name"
+    assert session.column_map["purchase_price"] == "Price Bought"
+
+    # 2. SUBTRACT on empty collection accurately reports committed_items=0, skipped_items=1
+    empty_target = Collection(name="Empty Target")
+    sub_csv = (
+        "Name,Set Code,Rarity,Quantity\n"
+        "Blue-Eyes White Dragon,LOB-EN001,Ultra Rare,1\n"
+    ).encode("utf-8")
+    session.stage_input(sub_csv, filename="sub.csv", target_collection=empty_target)
+    sub_res = session.commit(empty_target, mode="SUBTRACT")
+    assert sub_res.committed is False
+    assert sub_res.committed_items == 0
+    assert sub_res.skipped_items == 1
+
