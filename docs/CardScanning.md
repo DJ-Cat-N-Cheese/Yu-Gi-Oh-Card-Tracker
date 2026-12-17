@@ -1,163 +1,129 @@
 # AI Card Scanner Documentation
 
-## 1. Introduction
+## 1. Overview & Design Philosophy
 
-The OpenYuGi AI Scanner is a local-first computer vision system designed to identify Yu-Gi-Oh! cards via a webcam. Unlike cloud-based scanners, it runs entirely on your hardware, ensuring privacy and zero latency penalties from network uploads.
+The OpenYuGi AI Card Scanner is a **local-first, hands-free computer vision system** built for rapid, high-precision Yu-Gi-Oh! card ingestion via a standard webcam. All core recognition runs locally on your machine with zero required cloud uploads, zero silent guesses on uncertain printings, and non-blocking review for ambiguous cards.
 
-It utilizes a multi-stage pipeline involving:
-1.  **Object Detection**: Finding the card in the video frame (Contour or YOLO).
-2.  **Optical Character Recognition (OCR)**: Reading text (Set Code, Name, Stats) using EasyOCR or DocTR.
-3.  **Visual Analysis**: Identifying Rarity (foil vs common) and 1st Edition status.
-4.  **Feature Matching**: Verifying artwork against a local database using YOLO classification or ORB features.
-5.  **Heuristic Matching**: A weighted scoring algorithm to determine the best match from the database.
+Key architectural pillars:
+
+1. **Tiered Local-First Recognition Pipeline (Tiers 0–2 + Optional Async Tier 3)** — Fast O(1) indexed lookups and targeted Region-of-Interest (ROI) OCR handle clean cards in a single pass, escalating to enhanced verification only when confidence is low.
+2. **Continuous Hands-Free Scanning & Identical-Copy Swap Detection** — A deterministic, 2-frame-debounced state machine (`CardReplacementStateMachine`) automatically captures cards on placement and detects physical card swaps—even for identical copies of the same card.
+3. **Multi-Frame Rarity, Edition, Language & Alt-Art Recognition** — Aggregates specular/foil, FFT directional, and LAB color features across a short frame burst, constrained by the card database. Uncertain multi-rarity sets are **never silently guessed**.
+4. **Non-Blocking Uncertainty Review Queue** — Ambiguous rarities, alt-arts, or low-confidence scans route to a persistent, keyboard-driven review queue (`ReviewQueueService`) shared with Import Tools, keeping live capture uninterrupted.
 
 ---
 
-## 2. Hardware & Setup
+## 2. Hardware & Compute Setup
 
 ### Requirements
-*   **Webcam**: 1080p resolution recommended. The scanner relies on reading small text (Set IDs), so 720p or lower may struggle.
-*   **Lighting**: Bright, even, diffused lighting is critical.
-    *   *Avoid*: Direct overhead lights that create glare (white spots) on glossy cards/sleeves. Glare blinds the OCR.
-    *   *Best*: Angled desk lamp or natural daylight.
-*   **Compute**:
-    *   **CPU**: Works on modern CPUs (Intel i5/Ryzen 5 or newer).
-    *   **GPU**: Highly recommended for real-time performance. Supports NVIDIA (CUDA) and Apple Silicon (MPS) if PyTorch is configured correctly.
+* **Webcam**: 1080p resolution recommended so small text (Set IDs, 8-digit passcodes, and 1st Edition stamps) resolves cleanly.
+* **Lighting**: Bright, even, diffused lighting is critical.
+  * *Avoid*: Direct overhead spotlights that create blown-out white glare on glossy sleeves or foil art boxes.
+  * *Best*: Angled desk lamp or diffused natural light; slight tilt during a multi-frame burst actually helps distinguish foil tiers.
+* **Compute (`select_compute_device`)**:
+  * Automatically selects the fastest available backend in priority order: **NVIDIA CUDA (`cuda`) → Apple Silicon Metal (`mps`) → CPU (`cpu`)**.
+  * Runs cleanly on CPU-only systems and degrades gracefully when optional ML/CV packages (`cv2`, `torch`, `ultralytics`, `easyocr`, `doctr`) are not installed.
 
 ### Initial Configuration
-1.  Navigate to the **Scan Cards** tab.
-2.  **Camera Selection**: In the left panel, select your device from the dropdown.
-3.  **Start/Stop**: Click **Start** to initialize the feed.
+1. Navigate to the **Scan Cards** (`/scan`) page.
+2. Select your webcam device in the capture panel and click **Start**.
+3. Choose your **Target Collection**, default **Condition**, fallback **Language**, and optional **Storage Location** (e.g., `Binder 1`) in the session bar.
 
 ---
 
-## 3. Workflow Guide
+## 3. Tiered Local-First Recognition Pipeline
 
-### A. The "Live Scan" Interface
+`ScannerManager` executes recognition off the NiceGUI event loop in a dedicated worker thread, emitting structured events consumed by the UI.
 
-The interface is split into two zones:
-*   **Left (Capture)**: The active camera feed and capture controls.
-*   **Right (Staging Gallery)**: The "Recent Scans" list. This is a temporary holding area (persisted to `data/scans/scans_temp.json`) where you review cards before committing them to your main collection.
+### O(1) Format-Safe Database Indexes
+Before matching, `YgoApiService` maintains O(1) lookup tables keyed by:
+* Exact Set Code (e.g., `LOB-EN001`)
+* Format-safe normalized Set Code (preserving set prefix and card number while normalizing regional tokens such as `LOB-G001` ↔ `LOB-EN001` without collapsing distinct formats)
+* 8-digit Passcode and card/image ID
+* Normalized card name (diacritic-folded, punctuation-stripped)
 
-### B. Scanning Process
+### Pipeline Tiers
 
-#### 1. Preparation
-*   **Target Collection**: Select the destination collection in the top header (e.g., "Main Binder").
-*   **Set Defaults**: Configure the attributes that will apply to *all new scans*:
-    *   **Lang**: Default language (e.g., EN, DE). The scanner will try to detect this, but this serves as a fallback.
-    *   **Cond**: Default condition (e.g., Near Mint).
-    *   **Storage**: (Optional) Assign a default container (e.g., "Binder 1").
-
-#### 2. Capture
-Place the card in the center of the frame.
-*   **Trigger**: Press **SPACEBAR** or click **CAPTURE & SCAN**.
-*   **Freeze Frame**: The video will freeze for a configurable duration (default 1000ms) to confirm the capture.
-*   **Feedback**:
-    *   *Success*: A green notification appears, and the card is added to the right-hand gallery.
-    *   *Ambiguous*: An orange dialog appears asking you to clarify (see below).
-    *   *Failure*: A red notification indicates no match or detection failure.
-
-#### 3. Resolving Ambiguity
-The system triggers an **Ambiguity Dialog** if:
-*   **DB Ambiguity**: The detected Set Code (e.g., `LOB-EN001`) exists in the database with multiple rarities (e.g., Ultra Rare vs. Secret Rare) or different artworks.
-*   **Match Ambiguity**: The top two candidates have a Score difference smaller than the **Ambiguity Threshold**.
-
-**Action**: Click the correct card from the list. If the correct card is missing (e.g., OCR misread `LOB` as `L0B`), you can dismiss and rescan.
-
-#### 4. Managing "Recent Scans"
-This gallery supports bulk operations similar to the main storage views.
-*   **Right-Click**: Decrement quantity by 1 (removes card if qty becomes 0).
-*   **Tooltip**: Hover over any card to fetch and display the high-resolution artwork from the local cache or API.
-*   **Edit**: Click a card to open the **Single Card View** editor.
-*   **Undo**: Reverts the last action.
-    *   *Logic*: It compares the timestamp of the last "Recent Scan" change vs. the last "Target Collection" change. It effectively undoes whichever happened last.
-*   **Batch Update**:
-    1.  In the gallery header, check the properties to update (Lang, Cond, Storage).
-    2.  Click **UPDATE**.
-    3.  The system applies the *current defaults* from the top header to *all filtered cards* in the list.
-
-#### 5. Commit
-Click **COMMIT** to move all cards from "Recent Scans" to your **Target Collection**. This action clears the staging area.
-
----
-
-## 4. Technical Deep Dive: The Matching Algorithm
-
-The scanner uses a weighted scoring system to rank database candidates against the OCR results. A score > 30 is required for a match.
-
-| Factor | Points | Description |
+| Tier | Stage | Purpose & Escalation Trigger |
 | :--- | :--- | :--- |
-| **Exact Set Code** | **+80** | OCR matches DB exactly (e.g., `MRD-EN001`). |
-| **Normalized Code** | **+75** | Region-agnostic match (e.g., OCR sees `MRD-DE001`, DB has `MRD-EN001`). |
-| **Name Match** | **+50** | Exact name match (normalized). |
-| **Partial Name** | **+25** | Partial string match on name. |
-| **Passcode** | **+45** | 8-digit code at bottom-left matches exactly. |
-| **Art Match** | **+40** | Artwork matches a specific variant image ID. |
-| **Card Type** | **+10** | "Spell"/"Trap" keyword matches card type. |
-| **Stats** | **+15** (x2) | ATK and/or DEF values match. |
+| **Tier 0** | **Card Gate & 4-Way Orientation** | Detects card boundaries (Contour, White-BG Contour, or YOLO-OBB), warps to canonical `600×875` upright space, checks 0°/90°/180°/270° layout orientation, and rejects non-card frames early. |
+| **Tier 1** | **Fast Local Identification** | Runs vectorized cosine-similarity art search against the local `.npz` embedding index (`art_index_yolo.npz`, pickle-free atomic NumPy archive) in parallel with single-pass targeted ROI OCR (`roi_set_id`, `roi_name`, `roi_desc`), multi-frame rarity/edition/language analysis, and O(1) DB scoring. |
+| **Tier 2** | **High-Accuracy Verification** | Triggered **only** when Tier 1 confidence or margin is below threshold. Applies LAB L-channel CLAHE contrast enhancement, shifted multi-crop ROI OCR, optional secondary OCR engine (`doctr` / `easyocr`), and ORB artwork verification. |
+| **Tier 3** | **Optional Async VLM Fallback** | Pluggable `FallbackRecognizer` protocol (`src/services/scanner/fallback.py`). Defaults to `DisabledFallbackRecognizer` (100% offline, zero downloads). Optional local (e.g., MLX/Ollama) or explicitly opted-in adapters can enrich unresolved review-queue items asynchronously without ever blocking live capture. |
 
-**Virtual Candidates**: If the scanner finds a "Normalized Match" (e.g., German card scanned, only English in DB), it injects a "Virtual Candidate" with the scanned Set Code (`MRD-DE...`) and gives it a score boost (+12) to ensure it appears as the top result, allowing you to add the localized variant to your DB automatically.
+### Safe `.npz` Art Embeddings
+Art embeddings are stored in `art_index_yolo.npz` using standard NumPy `.npz` archives (no `pickle` deserialization) with atomic temp-file writes. Embeddings are extracted from the canonical `roi_art` crop so index entries align directly with Tier 1 query crops.
 
 ---
 
-## 5. Advanced Configuration (Debug Lab)
+## 4. Continuous Hands-Free Scanning & Identical-Copy Swap Detection
 
-The **Debug Lab** tab exposes the internal parameters of the pipeline.
+Hands-free ingestion is driven by `CardReplacementStateMachine` (`src/services/scanner/session_state.py`), a pure-Python deterministic state machine mirrored by the browser HUD loop.
 
-### A. Preprocessing Modes
-Controls how the system finds the card in the video frame.
-1.  **Classic (Default)**: Uses OpenCV Contour detection. Fast. Requires a dark background.
-2.  **Classic (White BG)**: Uses inverted thresholding. Optimized for white paper/mats.
-3.  **YOLO / YOLOv26**: Uses a Neural Network (`yolov8n-obb` or `yolo26l-obb`) to detect the card.
-    *   *Pros*: Extremely robust. Ignores background clutter. Handles partial occlusion.
-    *   *Cons*: Slower (requires GPU for smooth performance).
+### Lifecycle States (`ScanSessionState`)
+`IDLE` → `SETTLING` → `CAPTURE_READY` → `LOCKED_STATIONARY` → (`ABSENT_DEBOUNCE` or `SWAP_DETECTED`) → `SETTLING`
 
-### B. OCR Engines
-1.  **EasyOCR**:
-    *   *Speed*: Fast.
-    *   *Accuracy*: Good for Set Codes, decent for names.
-2.  **DocTR**:
-    *   *Speed*: Slow (1-2s per scan).
-    *   *Accuracy*: Excellent. Handles non-English characters and small text significantly better.
-
-### C. Thresholds
-*   **Ambiguity Threshold (Default: 10.0)**:
-    *   The "Safety Zone" score difference.
-    *   *Example*: Candidate A (Score 85), Candidate B (Score 80). Diff is 5. Since 5 < 10, the system flags this as ambiguous and asks the user.
-    *   *Tuning*: Lower this value if you want fewer dialogs (but more risk of wrong auto-selection).
-*   **Art Match Threshold (Default: 0.42)**:
-    *   Minimum Cosine Similarity (0.0 - 1.0) required to consider an image a match.
-    *   *Note*: Requires "Index Images" to be run once to build the `art_index_yolo.npz` from your `data/images` folder.
-
-### D. Visualizations
-*   **Latest Capture**: The raw frame passed to the pipeline.
-*   **Perspective Warp**: The rectified "top-down" view of the card used for OCR.
-*   **Regions of Interest (ROI)**: Boxes showing where the scanner looked for Set ID, Name, and Art.
+1. **Placement & Settle**: When a card enters the frame and remains calm (`motion_mad <= 5.0`) for `settle_frames` (default `2`), the machine emits a capture trigger (`INITIAL_PRESENT` or `PRESENT_AFTER_ABSENT`) and locks onto the card's pose and visual signature.
+2. **Stationary Lock**: Sub-threshold camera jitter while the same card sits undisturbed produces **zero** duplicate triggers.
+3. **2-Frame-Debounced Physical Swap Detection**: While `LOCKED_STATIONARY`, three independent physical signals unlock and re-arm capture so even **identical copies of the same card** (identical `dhash`) are captured reliably without requiring manual clicks:
+   * **Signal 1 — Removal / Motion Burst**: Card absent for `2` consecutive frames (`ABSENT_DEBOUNCE`), or an inter-frame motion burst (`motion_mad >= 14.0` for `2` frames, e.g., hand swipe).
+   * **Signal 2 — Physical Pose Shift (Drop-on-Top)**: Sustained displacement (`>= 10 px` or `>= 2.5%` normalized), rotation (`>= 1.5°`), or scale delta (`>= 5%`) across `2` consecutive frames (`POSE_SHIFT`).
+   * **Signal 3 — Subtle Visual / Illumination Shift**: Sustained aligned crop `1 - NCC >= 0.085`, border MAD delta `>= 8.0`, histogram delta `>= 0.12`, or glare/edge shift across `2` consecutive frames (`SUBTLE_VISUAL_SHIFT`), or large perceptual hash jump (`dhash >= 10/64` bits, `DIFFERENT_CARD_DHASH`).
+4. **Force Copy Fallback**: If a stack of identical cards is placed with zero measurable pose or illumination change, pressing **Force Copy** (or keyboard shortcut) emits an explicit `FORCE_COPY` capture without interrupting the session.
+5. **Slot Tracking (`SessionSlotTracker`)**: Automatically increments binder page/slot labels (e.g., `Binder 1 / P1-S1` → `P1-S2`) with rewind support on undo.
 
 ---
 
-## 6. Troubleshooting
+## 5. Multi-Frame Rarity, Edition, Language & Alt-Art Recognition
 
-### "No Match Found"
-*   **Cause**: OCR failed to read the Set Code AND Name.
-*   **Fix**:
-    *   Check lighting. Glare on the Set ID is the #1 cause of failure.
-    *   Try **DocTR** engine in Debug Lab.
-    *   Ensure the card is oriented correctly (text right-side up).
+`MultiFrameRarityClassifier` (`src/services/scanner/rarity_classifier.py`) operates in canonical `600×875` warped card space using pure NumPy (with optional OpenCV acceleration):
 
-### "Scanner is Stuck / Frozen"
-*   **Cause**: The backend worker thread might have crashed or paused.
-*   **Fix**:
-    *   Click **Stop** then **Start** in the Live Scan tab.
-    *   Check the console logs for error tracebacks.
+### 6 Canonical Visual Rarity Tiers
+Database rarity strings are mapped into six visual tiers:
+1. `Common`
+2. `Rare`
+3. `Super Rare`
+4. `Ultra Rare`
+5. `Secret Rare`
+6. `Textured Holo` (Ultimate, Collector's, Quarter Century Secret, Starlight, Ghost, Pharaoh's, etc.)
 
-### "Wrong Rarity Detected"
-*   **Cause**: Visual rarity detection (Common vs Foil) is based on pixel brightness variance and specific color thresholds (Gold/Silver).
-*   **Fix**: This is heuristic-only. Always verify the rarity in the Ambiguity Dialog or Recent Scans list.
+### Multi-Frame Features & Non-Guessing Abstention
+* Extracts per-frame and temporal features across a short burst (typically 3–5 frames): specular highlight centroid travel, 96×96 directional FFT ratios (diagonal Secret Rare crosshatch vs. cardinal texture), LAB chroma/luminance variance across `roi_art`, `roi_name`, and outer border strips.
+* **Database-Constrained Resolution (`constrain_with_db_rarities`)**:
+  * **Single-rarity printing**: If the matched set code only exists in one rarity in the database, the printing resolves deterministically without guessing.
+  * **Multi-rarity printing (e.g., `RA01` / Rarity Collection sets)**: Auto-accepts **only** when `frame_count >= 3`, top probability `>= 0.95` (`DEFAULT_TAU_CONF`), and margin over runner-up `>= 0.45` (`DEFAULT_TAU_MARGIN`).
+  * **Single-frame safety guard**: Multi-rarity sets never auto-accept from a single frame—they always route to the Review Queue.
+* **Optional Local Calibration**: Users can calibrate a temperature-scaled `CalibratedLogReg` model to their specific webcam and lighting setup, saved locally to `data/rarity_calibration.json`.
 
-### "Art Match Not Working"
-*   **Cause**: The index is empty or the image isn't in `data/images`.
-*   **Fix**:
-    1.  Go to **Debug Lab**.
-    2.  Click **Index Images** (Purple button).
-    3.  Wait for the logs to show "Art Index complete".
+### Edition, Multilingual Language & Constrained Alt-Art
+* **Edition Detection**: Inspects both pre-Series 9 (`ROI_1ST_ED_LEGACY` below the art box) and Series 9+ (`ROI_1ST_ED_SERIES9` along the bottom-left strip) for localized `1st Edition` and `Limited Edition` tokens (`1st`, `1. Auflage`, `1re Édition`, `1a Edizione`, `1a Edición`, `1ª Edição`, `Limited`, etc.), falling back to ink-ratio heuristics when OCR text is faint.
+* **Language Detection**: Parses Set Code regional prefixes (`EN`, `DE`, `FR`, `IT`, `ES`, `PT`, `JP`, `KR`, `E`/`G`/`F`/`I`/`S`/`P`) first, with a pure-Python character-trigram fallback (`CharTrigramLangFallback`) over `EN`/`DE`/`FR`/`IT`/`ES`/`PT` when the set code lacks a region tag.
+* **Constrained Alt-Art Matching**: When a card has multiple artworks in the database, `match_alt_art_multiframe` scores `roi_art` descriptors strictly against the candidate artwork set for that card ID and routes close ties to the Review Queue.
+
+---
+
+## 6. Non-Blocking Uncertainty Review Queue
+
+Instead of halting live scanning with modal popups, any scan with `ambiguous_rarity`, `ambiguous_art`, `ambiguous_variant`, or `low_confidence` is enqueued in `ReviewQueueService` (`src/services/review_queue.py`) and persisted atomically to `data/review_queue.json`.
+
+### Shared with Import Tools
+Both the Scanner (`source="scan"`) and Import Tools (`source="import"`) feed the same reusable `UncertaintyReviewPanel` component (`src/ui/components/uncertainty_review.py`):
+
+* **Keyboard Triage**: Use number keys (`1`–`9`) to pick a ranked candidate, `S` to skip, `D` to discard, and `Z` / Undo to revert the last resolution.
+* **Batch Resolution**: Select multiple pending items from the same set/card group and apply a single resolution in one click via `batch_resolve(...)`.
+* **Staging & Commit**: Resolved items join your staging session and commit cleanly to your Target Collection via `CollectionEditor` (the sole authorized collection mutator), preserving existing metadata and storage definitions.
+
+---
+
+## 7. Advanced Configuration (Debug Lab) & Troubleshooting
+
+The **Debug Lab** tab exposes pipeline diagnostics and tuning controls:
+* **Preprocessing Modes**: Classic (dark mat), Classic (White BG), or YOLO-OBB (`yolov8n-obb` / `yolo26l-obb`) for cluttered desks.
+* **OCR Engine**: `EasyOCR` (fast default) or `DocTR` (higher accuracy on small/non-English text).
+* **Art Index Rebuild**: Click **Index Images** to build or refresh `art_index_yolo.npz` from `data/images`.
+* **Visualizations**: Inspect the raw capture, `600×875` perspective warp, and ROI overlay boxes (`roi_name`, `roi_art`, `roi_set_id`, `roi_1st_ed`).
+
+### Common Issues
+* **Repeated Review Queue routing on foil sets**: This is intentional safety behavior when lighting is flat or single-frame mode is active. Use diffused angled light, enable multi-frame burst capture, or calibrate `data/rarity_calibration.json` for your webcam.
+* **No card detected / Tier 0 rejection**: Ensure high contrast between the card border and desk surface, or switch Preprocessing Mode to **Classic (White BG)** or **YOLO**.
+* **Art Match unavailable**: Run **Index Images** in Debug Lab to generate `art_index_yolo.npz`.
