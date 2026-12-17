@@ -26,6 +26,7 @@ from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import page_header
 from dataclasses import dataclass
 from typing import List, Optional, Dict, Set
+from urllib.parse import urlencode
 import logging
 import asyncio
 import copy
@@ -34,6 +35,19 @@ import uuid
 import json
 
 logger = logging.getLogger(__name__)
+
+
+def build_playtest_navigation_url(
+    deck_name: Optional[str] = None,
+    deck_group: Optional[str] = None,
+) -> str:
+    """Build /playtest URL optionally pre-selecting the active deck as Player 1."""
+    if not deck_name:
+        return "/playtest"
+    params = {"p1": deck_name}
+    if deck_group:
+        params["p1_group"] = deck_group
+    return f"/playtest?{urlencode(params)}"
 
 @dataclass
 class DeckCardViewModel:
@@ -2480,6 +2494,14 @@ class DeckBuilderPage:
                 ui.button('Close', on_click=d.close).props('flat color=white')
         d.open()
 
+    def open_in_playtest(self):
+        """Navigate to /playtest with the currently active deck pre-selected as P1."""
+        url = build_playtest_navigation_url(
+            self.state.get('current_deck_name'),
+            self.state.get('current_deck_group', 'main'),
+        )
+        ui.navigate.to(url)
+
     @ui.refreshable
     def render_right_subnav(self):
         """Persistent right-pane sub-navigation (Deck Zones | Test Hand | Storage Pull-List)."""
@@ -2501,6 +2523,14 @@ class DeckBuilderPage:
                             icon=icon,
                             on_click=lambda _=None, t=tab_id: self.set_right_tab(t),
                         ).props(props).classes('oy-subnav-btn' + (' btn-accent' if is_active else ''))
+
+                    ui.button(
+                        'Playtest',
+                        icon='sports_esports',
+                        on_click=self.open_in_playtest,
+                    ).props('dense outline no-caps color=secondary').tooltip(
+                        'Open current deck as Player 1 on the 2-Deck Playtest Board'
+                    )
 
                 with ui.row().classes('items-center gap-2 text-xs flex-wrap'):
                     if breakdown.has_reference_collection:

@@ -797,6 +797,240 @@ a:hover { color: #e6d9fb; }
   box-shadow: 0 0 8px var(--oy-accent);
   flex: none;
 }
+
+/* ---------- Playtest Board (Item #11 / #548) ---------- */
+.oy-pt-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 16px;
+  align-items: start;
+  width: 100%;
+  min-width: 0;
+}
+.oy-pt-workspace.oy-pt-sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+.oy-pt-playmat {
+  background: #100d1b;
+  border: 1px solid var(--oy-border-strong);
+  border-radius: 16px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+.oy-pt-hand-bar {
+  background: var(--oy-surface-solid);
+  border: 1px solid var(--oy-border);
+  border-radius: 12px;
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.oy-pt-hand-scroll {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 4px 2px 6px;
+  scrollbar-width: thin;
+}
+.oy-pt-grid-scroll {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-top: 8px;
+  padding-bottom: 4px;
+}
+.oy-pt-grid-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 690px;
+}
+.oy-pt-zone-row {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 8px;
+  align-items: stretch;
+}
+.oy-pt-slot {
+  position: relative;
+  width: 100%;
+  min-height: 102px;
+  border-radius: 10px;
+  border: 1px dashed var(--oy-border-strong);
+  background: rgba(255,255,255,.03);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  text-align: center;
+  transition: border-color .14s, background .14s;
+}
+.oy-pt-slot.has-pend {
+  padding-top: 14px;
+}
+.oy-pt-slot:hover {
+  border-color: var(--oy-accent-border);
+  background: rgba(203,166,247,.08);
+}
+.oy-pt-slot-target {
+  border: 2px solid var(--oy-green) !important;
+  background: var(--oy-green-bg) !important;
+  cursor: pointer;
+}
+.oy-pt-slot-emz {
+  border-style: solid;
+  border-color: var(--oy-accent-border);
+  background: var(--oy-accent-bg);
+}
+.oy-pt-slot-pile {
+  border-style: solid;
+  background: var(--oy-surface-solid);
+  cursor: pointer;
+}
+.oy-pt-slot-pile-empty {
+  border-style: dashed;
+  border-color: var(--oy-red);
+  background: var(--oy-red-bg);
+}
+.oy-pt-zone-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: .04em;
+  color: var(--oy-faint);
+  line-height: 1.1;
+}
+.oy-pt-slot-emz .oy-pt-zone-label,
+.oy-pt-slot-pile-empty .oy-pt-zone-label {
+  color: var(--oy-text);
+}
+.oy-pt-pend-badge {
+  position: absolute;
+  top: -8px;
+  z-index: 5;
+  pointer-events: none;
+  font-family: var(--oy-font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--oy-surface-solid);
+  color: var(--oy-blue);
+  border: 1px solid var(--oy-blue);
+}
+.oy-pt-pend-left { left: 4px; }
+.oy-pt-pend-right { right: 4px; }
+
+.oy-pt-card {
+  position: relative;
+  width: 100%;
+  min-height: 86px;
+  border-radius: 8px;
+  background: #1c182c;
+  border: 1.5px solid var(--oy-border-strong);
+  border-top: 4px solid #d99b52;
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: left;
+  color: var(--oy-text);
+  cursor: pointer;
+  transition: transform .15s, box-shadow .15s, border-color .15s;
+}
+.oy-pt-card:hover {
+  border-color: var(--oy-accent);
+  transform: translateY(-1px);
+}
+.oy-pt-card.selected {
+  border-color: var(--oy-accent);
+  box-shadow: 0 0 0 2px var(--oy-accent);
+}
+.oy-pt-card.type-spell { border-top-color: #4eb89a; }
+.oy-pt-card.type-trap { border-top-color: #d975a8; }
+.oy-pt-card.type-xyz { border-top-color: #a3a3c2; }
+.oy-pt-card.type-fusion { border-top-color: #b884e6; }
+.oy-pt-card.type-synchro { border-top-color: #e6e2f5; }
+.oy-pt-card.type-link { border-top-color: #6ea3f0; }
+.oy-pt-card.type-token { border-top-color: #99a3b8; border-style: dashed; }
+.oy-pt-card.pos-def {
+  transform: rotate(-90deg) scale(0.84);
+  margin: 0 auto;
+  width: 78px;
+  min-height: 84px;
+}
+.oy-pt-card.pos-def:hover {
+  transform: rotate(-90deg) scale(0.87);
+}
+.oy-pt-card.face-down {
+  background: #291c3d;
+  border-color: var(--oy-accent-border);
+  border-top-color: var(--oy-accent);
+  color: #f5f2fb;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.oy-pt-card.has-xyz {
+  box-shadow: 0 3px 0 0 rgba(255,255,255,.12), 0 6px 0 0 var(--oy-accent-border);
+}
+.oy-pt-card.has-xyz.selected {
+  box-shadow: 0 0 0 2px var(--oy-accent), 0 4px 0 0 rgba(255,255,255,.12), 0 7px 0 0 var(--oy-accent-border);
+}
+.oy-pt-hand-card {
+  flex: 0 0 116px;
+  min-height: 86px;
+}
+.oy-pt-card-name {
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--oy-text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+.oy-pt-mini-tag {
+  font-family: var(--oy-font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: rgba(255,255,255,.08);
+  color: var(--oy-text);
+  border: 1px solid var(--oy-border);
+}
+.oy-pt-mini-tag.xyz { background: var(--oy-accent-bg); color: var(--oy-accent); border-color: var(--oy-accent-border); }
+.oy-pt-mini-tag.ctr { background: rgba(249,226,175,.14); color: var(--oy-yellow); border-color: var(--oy-yellow); }
+.oy-pt-mini-tag.pos { background: rgba(137,180,250,.14); color: var(--oy-blue); border-color: var(--oy-blue); }
+.oy-pt-mini-tag.tok { background: var(--oy-green-bg); color: var(--oy-green); border-color: var(--oy-green); }
+.oy-pt-lp-block {
+  background: var(--oy-surface-solid);
+  border: 1px solid var(--oy-border);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+.oy-pt-lp-block.active-turn {
+  border-color: var(--oy-accent);
+  box-shadow: 0 0 0 1px var(--oy-accent-border);
+}
+@media (max-width: 1180px) {
+  .oy-pt-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 </style>
 """
 
