@@ -92,13 +92,7 @@ class PricingService:
         self.daily_pricing_file = daily_pricing_file
         self.offers_pricing_file = offers_pricing_file
 
-        # Ensure data dirs exist
-        for path in (self.daily_pricing_file, self.offers_pricing_file):
-            parent = os.path.dirname(path)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-
-        # Load existing data
+        # Load existing data (directories are created lazily on save in _save_json)
         self.daily_pricing = self._load_json(self.daily_pricing_file)
         self.offers_pricing = self._load_json(self.offers_pricing_file)
 
