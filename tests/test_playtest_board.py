@@ -17,6 +17,12 @@ from src.services.playtest_engine import (
     Position,
     Zone,
 )
+from src.services.playtest_view_model import (
+    classify_visual_frame,
+    resolve_card_image_urls,
+    serialize_playtest_state,
+)
+from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS
 from src.ui.deck_builder import DeckBuilderPage, build_playtest_navigation_url
 from src.ui.layout import NAV_ITEMS, PALETTE_ROUTES, filter_command_palette_routes
 from src.ui.playtest import (
@@ -546,3 +552,279 @@ def test_r1_03_excavate_sequential_resolution_keeps_remaining_cards():
     assert page._do_undo() is True
     assert page.excavated_cards == []
 
+
+
+# ---------------------------------------------------------------------------
+# Visual YGOPro-Style Playtest Board Overhaul tests (Item #16 / #564)
+# ---------------------------------------------------------------------------
+
+
+def test_playtest_view_model_has_zero_ui_or_ml_imports():
+    vm_path = REPO_ROOT / "src" / "services" / "playtest_view_model.py"
+    tree = ast.parse(vm_path.read_text(encoding="utf-8"))
+    forbidden = {"nicegui", "cv2", "torch", "ultralytics", "easyocr", "doctr", "scipy"}
+    imported = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                imported.add(alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            imported.add(node.module.split(".")[0])
+    assert imported.isdisjoint(forbidden)
+
+
+def test_serialize_playtest_state_art_urls_frames_def_rotation_and_xyz(tmp_path):
+    img_dir = tmp_path / "images"
+    alt_dir = tmp_path / "img"
+    img_dir.mkdir()
+    alt_dir.mkdir()
+
+    # Seed primary and fallback art files in temp dirs only
+    (img_dir / "1000.jpg").write_bytes(b"jpg-primary")
+    (alt_dir / "1000.jpg").write_bytes(b"jpg-fallback")
+    (alt_dir / "1001.jpg").write_bytes(b"jpg-alt-only")
+
+    assert resolve_card_image_urls(1000, 1000, str(img_dir), str(alt_dir)) == (
+        "/images/1000.jpg",
+        "/data/img/1000.jpg",
+    )
+    assert resolve_card_image_urls(1001, 1001, str(img_dir), str(alt_dir)) == (
+        "/data/img/1001.jpg",
+        None,
+    )
+    assert resolve_card_image_urls(9999, 9999, str(img_dir), str(alt_dir)) == (None, None)
+
+    # Verify visual frame classification across all Yu-Gi-Oh! card types
+    assert classify_visual_frame("monster", "Normal Monster", "normal") == "normal"
+    assert classify_visual_frame("monster", "Effect Monster", "effect") == "effect"
+    assert classify_visual_frame("monster", "Ritual Effect Monster", "ritual") == "ritual"
+    assert classify_visual_frame("fusion", "Fusion Monster", "fusion") == "fusion"
+    assert classify_visual_frame("synchro", "Synchro Monster", "synchro") == "synchro"
+    assert classify_visual_frame("xyz", "XYZ Monster", "xyz") == "xyz"
+    assert classify_visual_frame("link", "Link Monster", "link") == "link"
+    assert classify_visual_frame("spell", "Spell Card", "spell") == "spell"
+    assert classify_visual_frame("trap", "Trap Card", "trap") == "trap"
+    assert classify_visual_frame("token", "Token", "token", is_token=True) == "token"
+
+    p1 = _sample_deck("VisualDeck", main_start=1000, main_count=10, extra_count=2)
+    meta = _sample_metadata()
+    meta[1000]["desc"] = "Test monster effect text."
+    meta[1000]["level"] = 4
+    meta[1000]["attribute"] = "LIGHT"
+    meta[1000]["race"] = "Dragon"
+
+    engine = PlaytestEngine()
+    engine.start_duel(p1, seed=42, opening_hand=5, reshuffle=False, card_metadata=meta)
+
+    c0 = engine.state.players["p1"].hand[0]  # card_id 1000
+    c1 = engine.state.players["p1"].hand[1]  # card_id 1001
+    c2 = engine.state.players["p1"].hand[2]
+    c3 = engine.state.players["p1"].hand[3]
+    xyz = engine.state.players["p1"].extra_deck[0]  # card_id 1500
+
+    # Place c0 in MMZ 0 in DEF (90° rotation flag = True), c1 to GY, c2 banished face-down, xyz in EMZ 0 with c3 attached
+    engine.move_card(c0.instance_id, "p1", Zone.MMZ, target_slot=0, position=Position.DEF)
+    engine.adjust_counters(c0.instance_id, "spell", 2)
+    engine.move_card(c1.instance_id, "p1", Zone.GY)
+    engine.move_card(c2.instance_id, "p1", Zone.BANISHED, face_down=True)
+    engine.move_card(xyz.instance_id, "p1", Zone.EMZ, target_slot=0, position=Position.ATK)
+    engine.attach_material(c3.instance_id, xyz.instance_id)
+
+    payload = serialize_playtest_state(
+        engine,
+        card_lookup=meta,
+        perspective="both",
+        images_dir=str(img_dir),
+        alt_img_dir=str(alt_dir),
+    )
+
+    mmz0 = payload["players"]["p1"]["mmz"][0]
+    assert mmz0["img"] == "/images/1000.jpg"
+    assert mmz0["fallback_img"] == "/data/img/1000.jpg"
+    assert mmz0["is_def"] is True
+    assert mmz0["frame"] == "effect"
+    assert mmz0["total_counters"] == 2
+    assert mmz0["desc"] == "Test monster effect text."
+    assert mmz0["attribute"] == "LIGHT"
+
+    emz0 = payload["emz"][0]
+    assert emz0["frame"] == "xyz"
+    assert emz0["is_def"] is False
+    assert emz0["xyz_count"] == 1
+    assert emz0["xyz_materials"][0]["id"] == c3.instance_id
+
+    # GY top card exposes real art; face-down Banished top card stays masked on pile
+    gy_top = payload["players"]["p1"]["gy_top"]
+    assert gy_top is not None
+    assert gy_top["img"] == "/data/img/1001.jpg"
+    ban_top = payload["players"]["p1"]["banished_top"]
+    assert ban_top is not None
+    assert ban_top["face_down"] is True
+    assert ban_top["frame"] == "back"
+    assert ban_top["img"] is None
+
+
+def test_serialize_playtest_state_strict_opponent_hidden_masking(tmp_path):
+    img_dir = tmp_path / "images"
+    img_dir.mkdir()
+    (img_dir / "1000.jpg").write_bytes(b"p1-img")
+    (img_dir / "2000.jpg").write_bytes(b"p2-img")
+
+    p1 = _sample_deck("Hero", main_start=1000, main_count=8, extra_count=2)
+    p2 = _sample_deck("Rival", main_start=2000, main_count=8, extra_count=2)
+    meta = _sample_metadata()
+    meta[2000]["desc"] = "TOP SECRET OPPONENT EFFECT"
+    meta[1000]["desc"] = "P1 OWN SECRET EFFECT"
+
+    engine = PlaytestEngine()
+    engine.start_duel(p1, p2, seed=7, opening_hand=5, reshuffle=False, card_metadata=meta)
+
+    p1_set = engine.state.players["p1"].hand[0]  # 1000
+    p2_set = engine.state.players["p2"].hand[0]  # 2000
+    engine.move_card(p1_set.instance_id, "p1", Zone.STZ, target_slot=0, face_down=True)
+    engine.move_card(p2_set.instance_id, "p2", Zone.STZ, target_slot=0, face_down=True)
+
+    # P1 perspective: P2's hand, P2's face-down STZ, and P2's decks must NOT leak anything
+    state_p1 = serialize_playtest_state(
+        engine, card_lookup=meta, perspective="p1", images_dir=str(img_dir), alt_img_dir=str(tmp_path)
+    )
+    assert state_p1["bottom_player"] == "p1"
+    assert state_p1["top_player"] == "p2"
+
+    p2_stz0 = state_p1["players"]["p2"]["stz"][0]
+    assert p2_stz0["name"] == "Face-down card"
+    assert p2_stz0["card_id"] == 0
+    assert p2_stz0["img"] is None
+    assert p2_stz0["desc"] == ""
+    assert p2_stz0["frame"] == "back"
+    assert p2_stz0["peek"] is None
+    assert "2000" not in str(p2_stz0)
+    assert "TOP SECRET" not in str(p2_stz0)
+
+    for h_card in state_p1["players"]["p2"]["hand"]:
+        assert h_card["name"] == "Hidden card"
+        assert h_card["card_id"] == 0
+        assert h_card["img"] is None
+        assert h_card["peek"] is None
+
+    for d_card in state_p1["players"]["p2"]["piles"]["MAIN_DECK"]:
+        assert d_card["card_id"] == 0
+        assert d_card["peek"] is None
+
+    # P1's OWN face-down card keeps masked tile label/frame but includes peek for P1's zoom inspector
+    p1_stz0 = state_p1["players"]["p1"]["stz"][0]
+    assert p1_stz0["name"] == "Face-down card"
+    assert p1_stz0["frame"] == "back"
+    assert p1_stz0["peek"] is not None
+    assert p1_stz0["peek"]["name"] == "Main Monster 1000"
+    assert p1_stz0["peek"]["img"] == "/images/1000.jpg"
+    assert p1_stz0["peek"]["desc"] == "P1 OWN SECRET EFFECT"
+
+    # P2 perspective flips board and masks P1's hidden cards instead
+    state_p2 = serialize_playtest_state(
+        engine, card_lookup=meta, perspective="p2", images_dir=str(img_dir), alt_img_dir=str(tmp_path)
+    )
+    assert state_p2["bottom_player"] == "p2"
+    assert state_p2["top_player"] == "p1"
+    assert state_p2["players"]["p1"]["stz"][0]["peek"] is None
+    assert state_p2["players"]["p1"]["stz"][0]["img"] is None
+    assert state_p2["players"]["p2"]["stz"][0]["peek"]["name"] == "P2 Spell 2000"
+
+
+def test_visual_board_action_dispatcher_drag_drop_and_all_actions():
+    p1 = _sample_deck("ActionHero", main_start=1000, main_count=12, extra_count=2)
+    p2 = _sample_deck("ActionRival", main_start=2000, main_count=12, extra_count=2)
+    page = PlaytestPage()
+    page.api_card_map = _sample_metadata()
+    page.engine.start_duel(p1, p2, seed=22, opening_hand=5, reshuffle=False, card_metadata=page.api_card_map)
+    page.duel_started = True
+    page.refresh_all = lambda: setattr(page, "last_serialized_state", page.build_view_payload())
+
+    c0 = page.engine.state.players["p1"].hand[0]
+    c1 = page.engine.state.players["p1"].hand[1]
+    ex0 = page.engine.state.players["p1"].extra_deck[0]
+
+    # Drag-drop move to MMZ slot 2 in DEF
+    assert page.handle_board_action({
+        "action": "move",
+        "instance_id": c0.instance_id,
+        "target_player": "p1",
+        "target_zone": "MMZ",
+        "target_slot": 2,
+        "position": "DEF",
+    }) is True
+    assert page.engine.state.players["p1"].mmz[2].instance_id == c0.instance_id
+    assert page.engine.state.players["p1"].mmz[2].position == Position.DEF
+
+    # Extra Deck -> EMZ 0
+    assert page.handle_board_action({
+        "action": "move",
+        "instance_id": ex0.instance_id,
+        "target_player": "p1",
+        "target_zone": "EMZ",
+        "target_slot": 0,
+    }) is True
+    assert page.engine.state.emz[0].instance_id == ex0.instance_id
+
+    # Attach Xyz material & detach
+    assert page.handle_board_action({
+        "action": "attach_material",
+        "source_id": c1.instance_id,
+        "target_xyz_id": ex0.instance_id,
+    }) is True
+    assert len(ex0.attached_xyz) == 1
+    assert page.handle_board_action({
+        "action": "detach_material",
+        "material_id": c1.instance_id,
+        "target_zone": "GY",
+    }) is True
+    assert len(ex0.attached_xyz) == 0
+    assert page.engine.state.players["p1"].gy[0].instance_id == c1.instance_id
+
+    # Flip, position, counters, token spawn & remove
+    assert page.handle_board_action({"action": "toggle_face_down", "instance_id": c0.instance_id}) is True
+    assert c0.face_down is True
+    assert page.handle_board_action({"action": "set_position", "instance_id": c0.instance_id, "position": "ATK"}) is True
+    assert c0.position == Position.ATK and c0.face_down is False
+    assert page.handle_board_action({"action": "adjust_counters", "instance_id": c0.instance_id, "delta": 2}) is True
+    assert c0.total_counters == 2
+
+    assert page.handle_board_action({"action": "spawn_token", "player": "p1", "name": "VisToken", "atk": 500, "def_": 500}) is True
+    tok = next(c for c in page.engine.state.players["p1"].mmz if c and c.is_token)
+    assert page.handle_board_action({"action": "remove_token", "instance_id": tok.instance_id}) is True
+    assert page.engine.find_card(tok.instance_id) is None
+
+    # LP delta & halve, phases & turns, draw/mill/excavate/shuffle, coin/die, undo/redo
+    assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": -1000, "mode": "delta"}) is True
+    assert page.engine.state.players["p1"].lp == 7000
+    assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": 0, "mode": "halve"}) is True
+    assert page.engine.state.players["p1"].lp == 3500
+    assert page.handle_board_action({"action": "set_phase", "phase": "MP1"}) is True
+    assert page.engine.state.phase == Phase.MP1
+    assert page.handle_board_action({"action": "next_turn"}) is True
+    assert page.engine.state.turn == 2 and page.engine.state.active_player == "p2"
+    assert page.handle_board_action({"action": "draw", "player": "p1", "count": 1}) is True
+    assert page.handle_board_action({"action": "mill", "player": "p1", "count": 1}) is True
+    assert page.handle_board_action({"action": "excavate", "player": "p1", "count": 3}) is True
+    assert len(page.excavated_cards) == 3
+    assert page.handle_board_action({"action": "shuffle", "player": "p1"}) is True
+    assert page.excavated_cards == []
+    assert page.handle_board_action({"action": "flip_coin"}) is True
+    assert page.engine.state.last_coin in ("HEADS", "TAILS")
+    assert page.handle_board_action({"action": "roll_die"}) is True
+    assert 1 <= page.engine.state.last_die <= 6
+    assert page.handle_board_action({"action": "undo"}) is True
+    assert page.handle_board_action({"action": "redo"}) is True
+    assert page.handle_board_action({"action": "clear_log"}) is True
+    assert page.engine.state.log == []
+
+
+def test_visual_board_assets_xss_svg_and_controls():
+    assert "function escapeHtml(" in PLAYTEST_BOARD_JS
+    assert "<svg viewBox=" in PLAYTEST_BOARD_JS
+    assert "dragstart" in PLAYTEST_BOARD_JS
+    assert "dragover" in PLAYTEST_BOARD_JS
+    assert "drop" in PLAYTEST_BOARD_JS
+    assert "oy-vp-modal-search-input" in PLAYTEST_BOARD_JS
+    assert "rotate(-90deg)" in PLAYTEST_BOARD_CSS
+    assert "--fan-rot" in PLAYTEST_BOARD_CSS
