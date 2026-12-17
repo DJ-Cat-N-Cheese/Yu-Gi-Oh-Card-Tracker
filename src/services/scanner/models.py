@@ -22,10 +22,11 @@ class ScanStep(BaseModel):
 class ScanRequest(BaseModel):
     id: str
     timestamp: float
-    filepath: str
+    filepath: Optional[str] = None
     options: Dict[str, Any]
     type: str = "Manual Scan"
     filename: str
+    image_bytes: Optional[bytes] = Field(default=None, exclude=True)
 
 class CandidatePrinting(BaseModel):
     """Structured candidate printing for matching and Tier 3 fallback."""

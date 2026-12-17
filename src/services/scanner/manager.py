@@ -74,6 +74,7 @@ class ScannerManager:
         # Queues
         self.scan_queue: List[ScanRequest] = []
         self.queue_lock = threading.Lock()
+        self.max_queue_size: int = 128
 
         self.lookup_queue = queue.Queue() # Best result -> DB Lookup
         self.result_queue = queue.Queue() # Finished results (ScanResult) -> UI
@@ -132,9 +133,10 @@ class ScannerManager:
         if not SCANNER_AVAILABLE: return
 
         # Include current snapshot
-        snapshot = self.debug_state.model_copy()
-        with self.queue_lock:
-            snapshot.queue_len = len(self.scan_queue)
+        snapshot = self.debug_state.model_copy() if self.debug_state else None
+        if snapshot is not None:
+            with self.queue_lock:
+                snapshot.queue_len = len(self.scan_queue)
 
         event = ScanEvent(type=event_type, data=data, snapshot=snapshot)
 
@@ -174,6 +176,67 @@ class ScannerManager:
                 self.thread = None
         logger.info("Scanner stopped")
         self._emit("status_update", {"status": "Stopped"})
+
+    def submit_frame_bytes(
+        self,
+        image_bytes: bytes,
+        options: Dict[str, Any],
+        label: str = "Hands-Free Scan",
+        filename: Optional[str] = None,
+    ) -> Optional[str]:
+        """
+        Fast in-memory scan submission (zero disk writes to scans/queue/).
+        Preferred for continuous hands-free scanning to eliminate disk churn.
+        """
+        if not image_bytes:
+            logger.warning("submit_frame_bytes called with empty image_bytes")
+            return None
+
+        if not filename:
+            filename = f"hf_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
+
+        request = ScanRequest(
+            id=str(uuid.uuid4())[:8],
+            timestamp=time.time(),
+            filepath=None,
+            options=dict(options or {}),
+            type=label,
+            filename=filename,
+            image_bytes=bytes(image_bytes),
+        )
+
+        dropped_queue_len: Optional[int] = None
+        max_q = getattr(self, "max_queue_size", 128)
+        with self.queue_lock:
+            if max_q and max_q > 0 and len(self.scan_queue) >= max_q:
+                dropped_queue_len = len(self.scan_queue)
+            else:
+                self.scan_queue.append(request)
+
+        if dropped_queue_len is not None:
+            logger.warning(f"Scanner queue full ({dropped_queue_len}/{max_q}); dropping in-memory frame {filename}")
+            self.notification_queue.put(("warning", "Scanner queue full — slow down slightly to let recognition catch up."))
+            self._emit("queue_full", {"queue_len": dropped_queue_len, "max_queue_size": max_q})
+            return None
+
+        self._log_debug(f"Scan Queued (In-Memory): {label}")
+        self._emit("scan_queued", {"filename": filename, "in_memory": True})
+        return request.id
+
+    def _decode_task_frame(self, task: ScanRequest) -> Any:
+        """Decodes a ScanRequest frame from in-memory bytes or legacy disk filepath."""
+        if cv2 is None:
+            return None
+        if task.image_bytes is not None:
+            if np is None:
+                return None
+            buf = np.frombuffer(task.image_bytes, dtype=np.uint8)
+            if buf.size == 0:
+                return None
+            return cv2.imdecode(buf, cv2.IMREAD_COLOR)
+        if task.filepath:
+            return cv2.imread(task.filepath)
+        return None
 
     def submit_scan(self, image_data: bytes, options: Dict[str, Any], label: str = "Manual Scan", filename: str = None):
         """Submits a scan task to the queue."""
@@ -616,9 +679,10 @@ class ScannerManager:
 
                 filename = task.filename
                 filepath = task.filepath
+                has_memory_bytes = task.image_bytes is not None
 
-                # Check if file exists
-                if not filepath or not os.path.exists(filepath):
+                # Check if input source exists (in-memory bytes or on-disk file)
+                if not has_memory_bytes and (not filepath or not os.path.exists(filepath)):
                      logger.error(f"File not found: {filepath}")
                      with self.queue_lock:
                          if self.scan_queue and self.scan_queue[0] == task:
@@ -633,8 +697,8 @@ class ScannerManager:
                 self._emit("scan_started", {"filename": filename})
 
                 try:
-                    # Load Image
-                    frame = cv2.imread(filepath)
+                    # Load Image (in-memory fast path or disk fallback)
+                    frame = self._decode_task_frame(task)
 
                     # Apply Rotation (if requested) - BEFORE any processing
                     rotation = task.options.get("rotation", 0)
@@ -714,15 +778,19 @@ class ScannerManager:
                                 ambiguity_threshold = task.options.get("ambiguity_threshold", 10.0)
                                 art_threshold = task.options.get("art_match_threshold", 0.42)
 
-                                # Handle Raw Image Saving (Copy to temp)
+                                # Handle Raw Image Saving (Copy to temp or write from memory if enabled)
                                 temp_raw_path = None
                                 if task.options.get("save_raw_scan", True):
                                     try:
                                         temp_raw_filename = f"raw_{os.path.basename(filename)}"
                                         temp_raw_path = os.path.join(self.temp_dir, temp_raw_filename)
-                                        shutil.copy2(filepath, temp_raw_path)
+                                        if filepath and os.path.exists(filepath):
+                                            shutil.copy2(filepath, temp_raw_path)
+                                        elif task.image_bytes is not None:
+                                            with open(temp_raw_path, "wb") as raw_f:
+                                                raw_f.write(task.image_bytes)
                                     except Exception as e:
-                                        logger.error(f"Failed to copy raw image to temp: {e}")
+                                        logger.error(f"Failed to save raw image to temp: {e}")
 
                                 if match_res is not None:
                                     # Off-loop matching already completed in background worker thread!
@@ -781,24 +849,27 @@ class ScannerManager:
                         logger.info(f"Finished scan for: {filename}")
                         self._log_debug(f"Finished: {filename}")
 
-                        # Remove from queue and delete file ON SUCCESS (or clean fail)
+                        # Remove from queue and release/delete input ON SUCCESS (or clean fail)
                         with self.queue_lock:
                              if self.scan_queue and self.scan_queue[0].id == task.id:
                                  self.scan_queue.pop(0)
 
-                        try:
-                            os.remove(filepath)
-                        except OSError:
-                            pass
+                        task.image_bytes = None
+                        if filepath:
+                            try:
+                                os.remove(filepath)
+                            except OSError:
+                                pass
 
                         self._emit("scan_finished", {"success": True})
 
                     else:
-                        self._log_debug(f"Frame read failed for {filepath}")
-                        # Remove bad file
+                        self._log_debug(f"Frame read failed for {filepath or filename}")
+                        # Remove bad item
                         with self.queue_lock:
                              if self.scan_queue and self.scan_queue[0].id == task.id:
                                  self.scan_queue.pop(0)
+                        task.image_bytes = None
                         self._emit("scan_finished", {"success": False, "error": "Frame read failed"})
 
                 except ScanAborted:
@@ -812,10 +883,11 @@ class ScannerManager:
                 except Exception as e:
                     logger.error(f"Task Execution Error: {e}", exc_info=True)
                     self._log_debug(f"Error: {str(e)}")
-                    # On error, remove to prevent infinite loop
+                    # On error, remove to prevent infinite loop and release memory
                     with self.queue_lock:
                         if self.scan_queue and self.scan_queue[0].id == task.id:
                             self.scan_queue.pop(0)
+                    task.image_bytes = None
                     self._emit("scan_finished", {"success": False, "error": str(e)})
 
             except Exception as e:
