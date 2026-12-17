@@ -424,6 +424,9 @@ class UnifiedImportController:
         target_col = await run.io_bound(persistence.load_collection, self.selected_collection)
         self.target_collection_obj = target_col
 
+        # Capture committable items before commit clears staged buckets (R1-01)
+        committable_before = list(self.session.get_committable_items())
+
         commit_res = await run.io_bound(
             lambda: self.session.commit(
                 target_col,
@@ -450,7 +453,6 @@ class UnifiedImportController:
 
         # Log batch change to ChangelogManager
         try:
-            committable = self.session.get_committable_items()
             action = "REMOVE" if self.import_mode == "SUBTRACT" else "ADD"
             batch_changes = [
                 {
@@ -469,7 +471,7 @@ class UnifiedImportController:
                         "storage_location": it.storage_location,
                     },
                 }
-                for it in committable
+                for it in committable_before
             ]
             changelog_manager.log_batch_change(
                 self.selected_collection,
@@ -479,6 +481,7 @@ class UnifiedImportController:
         except Exception as exc:
             logger.warning("Failed to record import changelog entry: %s", exc)
 
+        self._sync_pending_changes_mirror()
         await self.load_target_collection()
         await self.refresh_dry_run()
         ui.notify(commit_res.message, type="positive")
@@ -737,11 +740,15 @@ def import_tools_page() -> None:
                                         f"Detected delimiter: {preview.delimiter!r} · Preset: {preview.detected_preset} · {preview.total_rows} data row(s)"
                                     ).classes("text-xs text-gray-400")
                                 with ui.row().classes("items-center gap-2"):
+                                    def _on_preset_change(e: Any) -> None:
+                                        controller.session.apply_csv_preset(e.value)
+                                        render_csv_mapper.refresh()
+
                                     ui.select(
                                         options=list(CSV_PRESETS.keys()),
                                         label="Preset",
                                         value=controller.session.csv_preset or preview.detected_preset,
-                                        on_change=lambda e: setattr(controller.session, "csv_preset", e.value),
+                                        on_change=_on_preset_change,
                                     ).props("dark dense outlined").classes("w-40")
                                     ui.button(
                                         "Re-parse with Mapping",

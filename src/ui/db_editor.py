@@ -11,6 +11,7 @@ from src.ui.theme import page_header
 from dataclasses import dataclass
 from typing import List, Optional
 import logging
+import html
 import re
 import asyncio
 
@@ -1087,6 +1088,8 @@ class DbEditorPage:
                                         f['name'],
                                         ygo_service,
                                         snapshot_date=snap,
+                                        save_daily=bool(dialog_state['import_daily']),
+                                        save_offers=bool(dialog_state['import_offers']),
                                     )
                                 )
                                 total_updated += file_res.updated_variants
@@ -1348,19 +1351,10 @@ class DbEditorPage:
         dialog.open()
 
         def update_ui(card_name, progress_val):
+            from src.services.pricing_sync_helper import format_price_update_results_html
             status_label.set_text(card_name)
             progress_bar.set_value(progress_val)
-
-            # Build HTML for results
-            html_content = []
-            for res in reversed(dialog_state['results'][-100:]): # Show last 100
-                color = 'text-green-400' if res['status'] == 'Updated' else 'text-yellow-400' if res['status'] == 'Skipped' else 'text-red-400'
-                html_content.append(f"<div class='{color}'>{res['name']}: {res['status']} ({res['reason']})</div>")
-
-            if html_content:
-                results_html.set_content(''.join(html_content))
-            else:
-                results_html.set_content('<div class="text-gray-400">Waiting to start...</div>')
+            results_html.set_content(format_price_update_results_html(dialog_state['results']))
 
         # Load all cards
         cards = await ygo_service.load_card_database("en")
@@ -1422,17 +1416,28 @@ class DbEditorPage:
                         fetch_res = await pricing_service.fetch_html_from_url(variant.cardmarket_url)
                         html_text = fetch_res.html if hasattr(fetch_res, 'html') else fetch_res
                         if fetch_res and html_text and "No items found" not in html_text: # basic validation
-                            parsed_data = pricing_service.parse_cardmarket_html(html_text)
-                            if parsed_data:
-                                pricing_service.save_pricing_data(
-                                    card_id=card_id_str,
-                                    variant_id=variant_id,
-                                    html_date=html_date,
-                                    parsed_data=parsed_data,
-                                    save_daily=True,
-                                    save_offers=True,
-                                    ygo_service=ygo_service
-                                )
+                            def _parse_and_save_html(
+                                _html=html_text,
+                                _cid=card_id_str,
+                                _vid=variant_id,
+                                _date=html_date,
+                            ):
+                                parsed = pricing_service.parse_cardmarket_html(_html)
+                                if parsed:
+                                    pricing_service.save_pricing_data(
+                                        card_id=_cid,
+                                        variant_id=_vid,
+                                        html_date=_date,
+                                        parsed_data=parsed,
+                                        save_daily=True,
+                                        save_offers=True,
+                                        ygo_service=None,
+                                    )
+                                    return True
+                                return False
+
+                            saved = await run.io_bound(_parse_and_save_html)
+                            if saved:
                                 success = True
                                 dialog_state['results'].append({'name': display_name, 'status': 'Updated', 'reason': 'Fetched new data'})
                                 break

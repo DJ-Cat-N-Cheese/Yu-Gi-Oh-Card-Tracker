@@ -167,6 +167,7 @@ class ImportDryRunPreview(BaseModel):
 
     mode: str = "ADD"
     items_to_commit: int = 0
+    skipped_items: int = 0
     total_quantity_delta: int = 0
     before_card_count: int = 0
     after_card_count: int = 0
@@ -212,6 +213,9 @@ class ImportUndoSnapshot(BaseModel):
     mode: str = "ADD"
     description: str = ""
     collection_data: Dict[str, Any] = Field(default_factory=dict)
+    committed_auto_matched: List[Dict[str, Any]] = Field(default_factory=list)
+    committed_resolved_from_review: Dict[str, Dict[str, Any]] = Field(default_factory=dict)
+    detached_review_item_ids: List[str] = Field(default_factory=list)
 
 
 class ImportUndoResult(BaseModel):
@@ -672,6 +676,22 @@ class ImportSession:
 
         return self._build_stage_summary()
 
+    def apply_csv_preset(self, preset: str) -> Optional[CsvPreview]:
+        """Switches CSV preset and resets column_map from fresh header auto-detection."""
+        self.csv_preset = preset
+        if self.raw_content is None:
+            self.column_map = {}
+            return None
+        preview = inspect_csv(
+            self.raw_content,
+            delimiter=self.csv_delimiter,
+            preset=preset,
+            column_map=None,
+        )
+        self.csv_preview = preview
+        self.column_map = dict(preview.column_map)
+        return preview
+
     def reparse_with_mapping(
         self,
         column_map: Dict[str, str],
@@ -849,6 +869,8 @@ class ImportSession:
         target_clone: Collection = _clone_model(target_collection)
         storage_defs = list(self.batch.storage_definitions) if self.batch else []
         existing_names = {s.name for s in target_clone.storage_definitions}
+        effective_items_to_commit = len(committable)
+        effective_skipped_items = 0
 
         if eff_mode == "ADD":
             staged_col = _build_staged_collection(
@@ -908,6 +930,8 @@ class ImportSession:
                 storage_remap=eff_remap,
             )
             warnings.extend(applied.warnings)
+            effective_items_to_commit = applied.applied_count
+            effective_skipped_items = applied.skipped_count
             resulting = target_clone
 
         after_qty, after_vars = _count_collection_stats(resulting)
@@ -933,12 +957,16 @@ class ImportSession:
                 f"{unresolved_count} item(s) still pending in Review Queue — resolve them or "
                 "explicitly acknowledge to commit only resolved items."
             )
-        elif not committable:
-            block_reason = "No resolved items ready to commit."
+        elif effective_items_to_commit == 0:
+            if eff_mode == "SUBTRACT" and effective_skipped_items > 0:
+                block_reason = f"No matching cards found to subtract ({effective_skipped_items} skipped)."
+            else:
+                block_reason = "No resolved items ready to commit."
 
         return ImportDryRunPreview(
             mode=eff_mode,
-            items_to_commit=len(committable),
+            items_to_commit=effective_items_to_commit,
+            skipped_items=effective_skipped_items,
             total_quantity_delta=after_qty - before_qty,
             before_card_count=before_qty,
             after_card_count=after_qty,
@@ -949,7 +977,7 @@ class ImportSession:
             warnings=warnings,
             unresolved_review_count=unresolved_count,
             aborted=False,
-            can_commit=(len(committable) > 0 and unresolved_count == 0),
+            can_commit=(effective_items_to_commit > 0 and unresolved_count == 0),
             block_reason=block_reason,
             preview_rows=preview_rows,
             resulting_collection=resulting,
@@ -1009,20 +1037,28 @@ class ImportSession:
             return ImportCommitResult(
                 committed=False,
                 mode=preview.mode,
+                committed_items=0,
+                skipped_items=preview.skipped_items,
                 before_card_count=preview.before_card_count,
                 after_card_count=preview.before_card_count,
                 unresolved_kept_in_queue=preview.unresolved_review_count,
                 can_undo=self.can_undo(),
-                message="No resolved items to commit.",
+                message=preview.block_reason or "No resolved items to commit.",
                 warnings=preview.warnings,
             )
 
-        # Save pre-commit snapshot for Undo Import
+        # Save pre-commit snapshot for Undo Import (including staged items & detached review IDs)
+        detached_ids = list(self.review_item_ids)
         snapshot = ImportUndoSnapshot(
             filename=collection_filename,
             mode=preview.mode,
             description=f"{preview.mode} {preview.items_to_commit} item(s) from {self.source_format or 'import'}",
             collection_data=target_collection.model_dump(mode="json"),
+            committed_auto_matched=[it.model_dump(mode="json") for it in self.auto_matched],
+            committed_resolved_from_review={
+                k: v.model_dump(mode="json") for k, v in self.resolved_from_review.items()
+            },
+            detached_review_item_ids=detached_ids,
         )
         self._undo_stack.append(snapshot)
         if len(self._undo_stack) > self.max_undo_snapshots:
@@ -1033,11 +1069,17 @@ class ImportSession:
         target_collection.cards = resulting.cards
         target_collection.storage_definitions = resulting.storage_definitions
 
+        # R1-01: Clear committed staged items so subsequent commits NEVER duplicate them
+        self.auto_matched = []
+        self.resolved_from_review = {}
+        # R1-02: Detach parked unresolved review items so staging a new file never wipes them
+        self.review_item_ids = []
+
         return ImportCommitResult(
             committed=True,
             mode=preview.mode,
             committed_items=preview.items_to_commit,
-            skipped_items=0,
+            skipped_items=preview.skipped_items,
             total_quantity_delta=preview.total_quantity_delta,
             before_card_count=preview.before_card_count,
             after_card_count=preview.after_card_count,
@@ -1063,7 +1105,7 @@ class ImportSession:
         return self._undo_stack[-1].description
 
     def undo_last_commit(self, target_collection: Optional[Collection] = None) -> ImportUndoResult:
-        """Restores the exact pre-commit Collection snapshot from the Undo stack."""
+        """Restores the exact pre-commit Collection snapshot and staged items from the Undo stack."""
         if not self._undo_stack:
             return ImportUndoResult(undone=False, message="No committed import to undo.")
 
@@ -1074,6 +1116,20 @@ class ImportSession:
             target_collection.description = restored.description
             target_collection.cards = restored.cards
             target_collection.storage_definitions = restored.storage_definitions
+
+        # Restore staged items & any still-pending review IDs from that commit
+        self.auto_matched = [
+            ResolvedImportItem.model_validate(d) for d in snapshot.committed_auto_matched
+        ]
+        self.resolved_from_review = {
+            k: ResolvedImportItem.model_validate(v)
+            for k, v in snapshot.committed_resolved_from_review.items()
+        }
+        for iid in snapshot.detached_review_item_ids:
+            if iid not in self.review_item_ids:
+                item = self.review_queue.get_item(iid)
+                if item is not None and item.status == "pending":
+                    self.review_item_ids.append(iid)
 
         return ImportUndoResult(
             undone=True,

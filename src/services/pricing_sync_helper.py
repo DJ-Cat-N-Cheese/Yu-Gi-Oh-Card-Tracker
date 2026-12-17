@@ -12,7 +12,9 @@ Zero NiceGUI or heavy ML imports so it runs cleanly in lightweight CI.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+import asyncio
+import html
+from typing import Any, Dict, List, Optional, Sequence
 
 from pydantic import BaseModel, Field
 
@@ -29,6 +31,27 @@ CARDMARKET_403_FALLBACK_ACTIONS: List[str] = [
     "Import Cardmarket Price Guide JSON (price_guide_6.json + optional products_singles_6.json)",
     "Upload a locally saved Cardmarket HTML, JSON, or CSV price file",
 ]
+
+
+def format_price_update_results_html(results: Sequence[Dict[str, Any]], max_rows: int = 100) -> str:
+    """Renders escaped HTML rows for DB Editor auto-update pricing results (XSS-safe)."""
+    if not results:
+        return '<div class="text-gray-400">Waiting to start...</div>'
+    rows: List[str] = []
+    for res in reversed(list(results)[-max_rows:]):
+        status = str(res.get("status", ""))
+        color = (
+            "text-green-400"
+            if status == "Updated"
+            else "text-yellow-400"
+            if status == "Skipped"
+            else "text-red-400"
+        )
+        safe_name = html.escape(str(res.get("name", "")), quote=True)
+        safe_status = html.escape(status, quote=True)
+        safe_reason = html.escape(str(res.get("reason", "")), quote=True)
+        rows.append(f"<div class='{color}'>{safe_name}: {safe_status} ({safe_reason})</div>")
+    return "".join(rows)
 
 
 class PricingSyncOutcome(BaseModel):
@@ -133,6 +156,8 @@ class PricingSyncHelper:
         *,
         products_catalog: Optional[bytes] = None,
         snapshot_date: Optional[str] = None,
+        save_daily: bool = True,
+        save_offers: bool = True,
     ) -> PricingSyncOutcome:
         result = pricing_service.import_local_pricing_file(
             file_content,
@@ -140,6 +165,8 @@ class PricingSyncHelper:
             ygo_service=ygo_service,
             products_catalog=products_catalog,
             snapshot_date=snapshot_date,
+            save_daily=save_daily,
+            save_offers=save_offers,
         )
         errors = list(result.get("errors") or [])
         matched = int(result.get("matched", 0))
@@ -216,37 +243,71 @@ class PricingSyncHelper:
         save_offers: bool = True,
     ) -> PricingSyncOutcome:
         """
-        Fetches a Cardmarket URL asynchronously and surfaces structured HTTP 403
-        fallback guidance if blocked instead of crashing or failing silently.
+        Fetches a Cardmarket URL asynchronously and offloads HTML parsing, variant
+        resolution, and disk persistence via asyncio.to_thread so the event loop
+        never blocks. Surfaces structured HTTP 403 fallback guidance if blocked.
         """
         fetch_res = await pricing_service.fetch_html_from_url(url)
         if not fetch_res.ok:
             return PricingSyncHelper.classify_fetch_result(fetch_res)
 
-        parsed = pricing_service.parse_cardmarket_html(fetch_res.html)
-        if "url" not in parsed.get("card_info", {}):
-            parsed.setdefault("card_info", {})["url"] = url
+        def _parse_resolve_and_save() -> Dict[str, Any]:
+            parsed = pricing_service.parse_cardmarket_html(fetch_res.html)
+            if "url" not in parsed.get("card_info", {}):
+                parsed.setdefault("card_info", {})["url"] = url
 
-        card_id, variant_id, candidates = pricing_service.resolve_card_variant(parsed, ygo_service)
-        if not card_id or not variant_id:
+            card_id, variant_id, candidates = pricing_service.resolve_card_variant(parsed, ygo_service)
+            if not card_id or not variant_id:
+                return {
+                    "ok": False,
+                    "candidates_count": len(candidates),
+                }
+
+            pricing_service.save_pricing_data(
+                card_id=card_id,
+                variant_id=variant_id,
+                html_date=snapshot_date or "",
+                parsed_data=parsed,
+                save_daily=save_daily,
+                save_offers=save_offers,
+                ygo_service=None,
+            )
+            return {
+                "ok": True,
+                "card_id": card_id,
+                "variant_id": variant_id,
+                "cm_url": parsed.get("card_info", {}).get("url"),
+            }
+
+        work = await asyncio.to_thread(_parse_resolve_and_save)
+        if not work["ok"]:
             return PricingSyncOutcome(
                 ok=False,
                 source=SOURCE_CARDMARKET_URL,
                 status_code=fetch_res.status_code,
                 unmatched=1,
-                message=f"Fetched URL but could not uniquely resolve variant ({len(candidates)} candidate(s)).",
+                message=(
+                    f"Fetched URL but could not uniquely resolve variant "
+                    f"({work['candidates_count']} candidate(s))."
+                ),
                 errors=["Ambiguous or unmatched variant from URL HTML"],
             )
 
-        pricing_service.save_pricing_data(
-            card_id=card_id,
-            variant_id=variant_id,
-            html_date=snapshot_date or "",
-            parsed_data=parsed,
-            save_daily=save_daily,
-            save_offers=save_offers,
-            ygo_service=ygo_service,
-        )
+        # Schedule optional cardmarket_url DB update on the running event loop
+        if ygo_service is not None and work.get("cm_url") and hasattr(pricing_service, "_update_cardmarket_url"):
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(
+                    pricing_service._update_cardmarket_url(
+                        str(work["card_id"]),
+                        str(work["variant_id"]),
+                        str(work["cm_url"]),
+                        ygo_service,
+                    )
+                )
+            except RuntimeError:
+                pass
+
         return PricingSyncOutcome(
             ok=True,
             source=SOURCE_CARDMARKET_URL,
@@ -254,5 +315,5 @@ class PricingSyncHelper:
             updated_variants=1,
             matched=1,
             snapshot_date=snapshot_date or "",
-            message=f"Imported pricing from URL for card {card_id} ({variant_id}).",
+            message=f"Imported pricing from URL for card {work['card_id']} ({work['variant_id']}).",
         )
