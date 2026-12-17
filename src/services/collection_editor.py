@@ -2,7 +2,42 @@ from src.core.models import Collection, CollectionCard, CollectionVariant, Colle
 from src.core.utils import generate_variant_id
 from typing import Optional
 
+def _normalize_storage_position(position: Optional[str]) -> Optional[str]:
+    if position is None:
+        return None
+    cleaned = position.strip()
+    return cleaned if cleaned else None
+
+
 class CollectionEditor:
+    @staticmethod
+    def _merge_duplicate_entries(variant: CollectionVariant) -> bool:
+        """Merges entries sharing identical identity keys (condition, language, 1st ed, location, position)."""
+        merged = []
+        by_key = {}
+        changed = False
+        for entry in variant.entries:
+            norm_pos = _normalize_storage_position(entry.storage_position)
+            if entry.storage_position != norm_pos:
+                entry.storage_position = norm_pos
+            key = (
+                entry.condition,
+                entry.language,
+                entry.first_edition,
+                entry.storage_location,
+                norm_pos,
+            )
+            existing = by_key.get(key)
+            if existing is not None:
+                existing.quantity += entry.quantity
+                changed = True
+            else:
+                by_key[key] = entry
+                merged.append(entry)
+        if changed:
+            variant.entries = merged
+        return changed
+
     @staticmethod
     def get_quantity(
         collection: Collection,
@@ -14,10 +49,11 @@ class CollectionEditor:
         language: str = 'EN',
         condition: str = 'Near Mint',
         first_edition: bool = False,
-        storage_location: Optional[str] = None
+        storage_location: Optional[str] = None,
+        storage_position: Optional[str] = None
     ) -> int:
         """
-        Returns the quantity of a specific card entry (specific storage location).
+        Returns the quantity of a specific card entry (specific storage location and optional position).
         """
         target_card = next((c for c in collection.cards if c.card_id == card_id), None)
         if not target_card:
@@ -34,11 +70,13 @@ class CollectionEditor:
         if not target_variant:
             return 0
 
+        norm_pos = _normalize_storage_position(storage_position)
         target_entry = next((e for e in target_variant.entries
                              if e.language == language and
                                 e.condition == condition and
                                 e.first_edition == first_edition and
-                                e.storage_location == storage_location), None)
+                                e.storage_location == storage_location and
+                                _normalize_storage_position(e.storage_position) == norm_pos), None)
 
         return target_entry.quantity if target_entry else 0
 
@@ -96,13 +134,15 @@ class CollectionEditor:
         storage_location: Optional[str] = None,
         purchase_price: Optional[float] = None,
         market_value: Optional[float] = None,
-        purchase_date: Optional[str] = None
+        purchase_date: Optional[str] = None,
+        storage_position: Optional[str] = None
     ) -> bool:
         """
         Applies a change (add, set, remove) to a collection.
         Returns True if the collection was modified, False otherwise.
         """
         modified = False
+        norm_pos = _normalize_storage_position(storage_position)
 
         # 1. Find or Create CollectionCard
         target_card = None
@@ -158,7 +198,8 @@ class CollectionEditor:
                 if (e.condition == condition and
                     e.language == language and
                     e.first_edition == first_edition and
-                    e.storage_location == storage_location):
+                    e.storage_location == storage_location and
+                    _normalize_storage_position(e.storage_position) == norm_pos):
                     target_entry = e
                     break
 
@@ -215,6 +256,7 @@ class CollectionEditor:
                         first_edition=first_edition,
                         quantity=final_quantity,
                         storage_location=storage_location,
+                        storage_position=norm_pos,
                         purchase_price=purchase_price if purchase_price is not None else 0.0,
                         market_value=market_value if market_value is not None else 0.0,
                         purchase_date=purchase_date,
@@ -251,18 +293,24 @@ class CollectionEditor:
         to_storage: Optional[str],
         quantity: int = 1,
         image_id: Optional[int] = None,
-        variant_id: Optional[str] = None
+        variant_id: Optional[str] = None,
+        from_position: Optional[str] = None,
+        to_position: Optional[str] = None
     ) -> bool:
         """
-        Moves a specific quantity of a card from one storage location to another.
+        Moves a specific quantity of a card from one storage location/position to another.
         """
-        if from_storage == to_storage:
+        norm_from_pos = _normalize_storage_position(from_position)
+        norm_to_pos = _normalize_storage_position(to_position)
+
+        if from_storage == to_storage and norm_from_pos == norm_to_pos:
             return False
 
         # Verify availability
         available = CollectionEditor.get_quantity(
             collection, api_card.id, variant_id, set_code, rarity, image_id,
-            language, condition, first_edition, from_storage
+            language, condition, first_edition, from_storage,
+            storage_position=norm_from_pos
         )
 
         if available < quantity:
@@ -284,6 +332,7 @@ class CollectionEditor:
                         and e.condition == condition
                         and e.first_edition == first_edition
                         and e.storage_location == from_storage
+                        and _normalize_storage_position(e.storage_position) == norm_from_pos
                     ),
                     None,
                 )
@@ -296,7 +345,8 @@ class CollectionEditor:
         removed = CollectionEditor.apply_change(
             collection, api_card, set_code, rarity, language, -quantity,
             condition, first_edition, image_id, variant_id, mode='ADD',
-            storage_location=from_storage
+            storage_location=from_storage,
+            storage_position=norm_from_pos
         )
 
         # Add to Target
@@ -307,6 +357,7 @@ class CollectionEditor:
             purchase_price=src_purchase_price,
             market_value=src_market_value,
             purchase_date=src_purchase_date,
+            storage_position=norm_to_pos
         )
 
         return removed or added
@@ -323,9 +374,43 @@ class CollectionEditor:
         modified = False
         for card in collection.cards:
             for variant in card.variants:
+                variant_changed = False
                 for entry in variant.entries:
                     if entry.storage_location == old_name:
                         entry.storage_location = new_name
                         modified = True
+                        variant_changed = True
+                if variant_changed:
+                    CollectionEditor._merge_duplicate_entries(variant)
 
         return modified
+
+    @staticmethod
+    def clear_storage_location(
+        collection: Collection,
+        storage_name: str,
+        remap_to: Optional[str] = None
+    ) -> int:
+        """
+        Clears or remaps all entries assigned to `storage_name`, clearing their
+        storage_position so no orphaned references remain after storage deletion.
+        Merges any resulting duplicate entry stacks. Returns count of affected entries.
+        """
+        if not collection or not storage_name:
+            return 0
+
+        target_loc = remap_to if remap_to and remap_to != storage_name else None
+        affected = 0
+        for card in collection.cards:
+            for variant in card.variants:
+                variant_changed = False
+                for entry in variant.entries:
+                    if entry.storage_location == storage_name:
+                        entry.storage_location = target_loc
+                        entry.storage_position = None
+                        affected += 1
+                        variant_changed = True
+                if variant_changed:
+                    CollectionEditor._merge_duplicate_entries(variant)
+
+        return affected
