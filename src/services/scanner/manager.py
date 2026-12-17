@@ -28,6 +28,15 @@ from src.services.scanner.models import (
     CandidatePrinting, FallbackSuggestion,
 )
 from src.services.scanner.fallback import FallbackRecognizer, DisabledFallbackRecognizer
+try:
+    from src.services.scanner.rarity_classifier import (
+        RARITY_TIERS,
+        constrain_with_db_rarities,
+    )
+except ImportError:
+    RARITY_TIERS = ("Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Textured Holo")
+    constrain_with_db_rarities = None
+
 if SCANNER_AVAILABLE:
     from src.services.scanner.pipeline import CardScanner
 else:
@@ -223,8 +232,59 @@ class ScannerManager:
         self._emit("scan_queued", {"filename": filename, "in_memory": True})
         return request.id
 
+    def submit_frame_burst(
+        self,
+        frames_bytes: List[bytes],
+        options: Dict[str, Any],
+        label: str = "Hands-Free Burst",
+        filename: Optional[str] = None,
+    ) -> Optional[str]:
+        """
+        Multi-frame in-memory burst submission (typically 3-5 frames) enabling
+        temporal specular rarity classification, glare-suppressed edition
+        detection, and temporal-median alt-art discrimination with zero disk churn.
+        Single-frame ``submit_frame_bytes`` / ``submit_scan`` remain 100% compatible.
+        """
+        valid_frames = [bytes(fb) for fb in (frames_bytes or []) if fb]
+        if not valid_frames:
+            logger.warning("submit_frame_burst called with empty frames_bytes")
+            return None
+
+        if not filename:
+            filename = f"burst_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
+
+        primary_frame = valid_frames[len(valid_frames) // 2]
+        request = ScanRequest(
+            id=str(uuid.uuid4())[:8],
+            timestamp=time.time(),
+            filepath=None,
+            options=dict(options or {}),
+            type=label,
+            filename=filename,
+            image_bytes=primary_frame,
+            frames_bytes=valid_frames,
+        )
+
+        dropped_queue_len: Optional[int] = None
+        max_q = getattr(self, "max_queue_size", 128)
+        with self.queue_lock:
+            if max_q and max_q > 0 and len(self.scan_queue) >= max_q:
+                dropped_queue_len = len(self.scan_queue)
+            else:
+                self.scan_queue.append(request)
+
+        if dropped_queue_len is not None:
+            logger.warning(f"Scanner queue full ({dropped_queue_len}/{max_q}); dropping burst {filename}")
+            self.notification_queue.put(("warning", "Scanner queue full — slow down slightly to let recognition catch up."))
+            self._emit("queue_full", {"queue_len": dropped_queue_len, "max_queue_size": max_q})
+            return None
+
+        self._log_debug(f"Burst Queued (In-Memory, {len(valid_frames)}f): {label}")
+        self._emit("scan_queued", {"filename": filename, "in_memory": True, "frame_count": len(valid_frames)})
+        return request.id
+
     def _decode_task_frame(self, task: ScanRequest) -> Any:
-        """Decodes a ScanRequest frame from in-memory bytes or legacy disk filepath."""
+        """Decodes a ScanRequest primary frame from in-memory bytes or legacy disk filepath."""
         if cv2 is None:
             return None
         if task.image_bytes is not None:
@@ -237,6 +297,24 @@ class ScannerManager:
         if task.filepath:
             return cv2.imread(task.filepath)
         return None
+
+    def _decode_task_frames(self, task: ScanRequest) -> List[Any]:
+        """Decodes all frames in a multi-frame burst, or [primary_frame] for single-frame tasks."""
+        if task.frames_bytes and cv2 is not None and np is not None:
+            decoded: List[Any] = []
+            for fb in task.frames_bytes:
+                if not fb:
+                    continue
+                buf = np.frombuffer(fb, dtype=np.uint8)
+                if buf.size == 0:
+                    continue
+                img = cv2.imdecode(buf, cv2.IMREAD_COLOR)
+                if img is not None:
+                    decoded.append(img)
+            if decoded:
+                return decoded
+        primary = self._decode_task_frame(task)
+        return [primary] if primary is not None else []
 
     def submit_scan(self, image_data: bytes, options: Dict[str, Any], label: str = "Manual Scan", filename: str = None):
         """Submits a scan task to the queue."""
@@ -697,22 +775,26 @@ class ScannerManager:
                 self._emit("scan_started", {"filename": filename})
 
                 try:
-                    # Load Image (in-memory fast path or disk fallback)
-                    frame = self._decode_task_frame(task)
+                    # Load Image(s) (in-memory burst/single fast path or disk fallback)
+                    decoded_frames = self._decode_task_frames(task)
 
                     # Apply Rotation (if requested) - BEFORE any processing
                     rotation = task.options.get("rotation", 0)
-                    if frame is not None and rotation in [90, 180, 270]:
+                    if decoded_frames and rotation in [90, 180, 270]:
                         try:
-                            if rotation == 90:
-                                frame = cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
-                            elif rotation == 180:
-                                frame = cv2.rotate(frame, cv2.ROTATE_180)
-                            elif rotation == 270:
-                                frame = cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
-                            logger.info(f"Applied {rotation}° rotation to scan image.")
+                            rot_code = (
+                                cv2.ROTATE_90_CLOCKWISE if rotation == 90
+                                else cv2.ROTATE_180 if rotation == 180
+                                else cv2.ROTATE_90_COUNTERCLOCKWISE
+                            )
+                            decoded_frames = [cv2.rotate(f, rot_code) for f in decoded_frames]
+                            logger.info(f"Applied {rotation}° rotation to {len(decoded_frames)} scan frame(s).")
                         except Exception as rot_err:
                             logger.error(f"Failed to rotate image: {rot_err}")
+
+                    primary_idx = len(decoded_frames) // 2 if decoded_frames else 0
+                    frame = decoded_frames[primary_idx] if decoded_frames else None
+                    extra_frames = [f for i, f in enumerate(decoded_frames) if i != primary_idx]
 
                     if frame is not None:
                         save_debug = bool(task.options.get("save_debug_images", self.save_debug_images))
@@ -744,7 +826,12 @@ class ScannerManager:
                             self._emit("step_complete", {"step": step_name})
 
                         # Run Tiered Pipeline (including off-loop O(1) matching in worker thread)
-                        report = self._process_scan(frame, task.options, status_cb=update_step)
+                        report = self._process_scan(
+                            frame,
+                            task.options,
+                            status_cb=update_step,
+                            extra_frames=extra_frames,
+                        )
 
                         # Merge report into debug state
                         logger.info(f"Scan Report Merged: {list(report.keys())}")
@@ -803,6 +890,9 @@ class ScannerManager:
                                         raw_path=temp_raw_path,
                                         exit_tier=int(report.get("exit_tier", 1)),
                                         orientation_angle=int(report.get("orientation_angle", 0)),
+                                        edition_analysis=report.get("edition_analysis"),
+                                        language_analysis=report.get("language_analysis"),
+                                        frame_count=int(report.get("frame_count", 1)),
                                     )
                                     if self.debug_state:
                                         self.debug_state.match_candidates = result.candidates
@@ -843,6 +933,11 @@ class ScannerManager:
                                         "sharpness": report.get("sharpness"),
                                         "exit_tier": int(report.get("exit_tier", 1)),
                                         "orientation_angle": int(report.get("orientation_angle", 0)),
+                                        "rarity_analysis": report.get("rarity_analysis"),
+                                        "edition_analysis": report.get("edition_analysis"),
+                                        "language_analysis": report.get("language_analysis"),
+                                        "warped_frames": report.get("warped_frames"),
+                                        "frame_count": int(report.get("frame_count", 1)),
                                     }
                                     self.lookup_queue.put(lookup_data)
 
@@ -855,6 +950,7 @@ class ScannerManager:
                                  self.scan_queue.pop(0)
 
                         task.image_bytes = None
+                        task.frames_bytes = None
                         if filepath:
                             try:
                                 os.remove(filepath)
@@ -870,6 +966,7 @@ class ScannerManager:
                              if self.scan_queue and self.scan_queue[0].id == task.id:
                                  self.scan_queue.pop(0)
                         task.image_bytes = None
+                        task.frames_bytes = None
                         self._emit("scan_finished", {"success": False, "error": "Frame read failed"})
 
                 except ScanAborted:
@@ -888,6 +985,7 @@ class ScannerManager:
                         if self.scan_queue and self.scan_queue[0].id == task.id:
                             self.scan_queue.pop(0)
                     task.image_bytes = None
+                    task.frames_bytes = None
                     self._emit("scan_finished", {"success": False, "error": str(e)})
 
             except Exception as e:
@@ -904,11 +1002,11 @@ class ScannerManager:
                     self._emit("status_update", {"status": "Idle"})
                 self.is_processing = False
 
-    def _process_scan(self, frame, options, status_cb=None) -> Dict[str, Any]:
+    def _process_scan(self, frame, options, status_cb=None, extra_frames=None) -> Dict[str, Any]:
         """
-        Runs the tiered recognition cascade on the frame:
+        Runs the tiered recognition cascade on the frame (or multi-frame burst):
           Tier 0: Fast card gate + 4-way upright orientation (rejects non-cards).
-          Tier 1: Vectorized Art NN + single-pass targeted ROI OCR + O(1) DB match.
+          Tier 1: Vectorized Art NN + single-pass targeted ROI OCR + multi-frame rarity/edition/lang + O(1) DB match.
           Tier 2: CLAHE + multi-crop / secondary OCR + ORB verification (only on low confidence).
         """
         if not self.scanner:
@@ -972,6 +1070,23 @@ class ScannerManager:
                 details=f"angle={report['orientation_angle']} sharpness={sharp_str}",
             )
         )
+
+        # Build multi-frame warped burst (up to 5 frames) for temporal rarity/edition/alt-art
+        warped_frames: List[Any] = [warped]
+        if extra_frames:
+            for extra_f in list(extra_frames)[:4]:
+                try:
+                    w_extra, extra_meta = self.scanner.detect_and_orient_card(
+                        extra_f,
+                        prep_method=prep_method,
+                        allow_fallback_crop=allow_fallback_crop,
+                    )
+                    if w_extra is not None and not (isinstance(extra_meta, dict) and extra_meta.get("no_card_detected")):
+                        warped_frames.append(w_extra)
+                except Exception:
+                    pass
+        report["warped_frames"] = warped_frames
+        report["frame_count"] = len(warped_frames)
 
         if save_debug:
             url = self._save_debug_image(warped, "warped")
@@ -1061,21 +1176,76 @@ class ScannerManager:
                 logger.error(f"Tier 1 ROI OCR ({primary_engine}) failed: {e}")
                 report["steps"].append(ScanStep(name="Tier 1: ROI OCR", status="FAIL", details=str(e)))
 
-        # Visual traits
+        # Visual traits (Multi-frame rarity, dedicated roi_1st_ed edition, real language)
         check_pause()
         set_step("Tier 1: Visual Features")
         available_texts = [r.raw_text for r in ocr_results if r and r.raw_text]
-        report['visual_rarity'] = self.scanner.detect_rarity_visual(warped)
-        report['first_edition'] = self.scanner.detect_first_edition(available_texts)
-        report['card_type'] = next((r.card_type for r in ocr_results if r and r.card_type), None)
-        report['warped_image_data'] = warped
+        roi_ed_texts = [r.roi_1st_ed_text for r in ocr_results if r and getattr(r, "roi_1st_ed_text", None)]
+        roi_desc_texts = [r.roi_desc_text for r in ocr_results if r and getattr(r, "roi_desc_text", None)]
+        roi_ed_joined = " ".join(roi_ed_texts).strip()
+        roi_desc_joined = " ".join(roi_desc_texts).strip()
+
+        rarity_analysis: Optional[Dict[str, Any]] = None
+        if hasattr(self.scanner, "analyze_rarity"):
+            try:
+                cand_ra = self.scanner.analyze_rarity(warped_frames)
+                if isinstance(cand_ra, dict) and "tier_probs" in cand_ra:
+                    rarity_analysis = cand_ra
+            except Exception as e:
+                logger.debug(f"Multi-frame rarity analysis skipped: {e}")
+
+        report["rarity_analysis"] = rarity_analysis
+        if rarity_analysis and rarity_analysis.get("visual_tier"):
+            conf_pct = int(round(float(rarity_analysis.get("rarity_confidence", 0.0)) * 100))
+            report["visual_rarity"] = f"{rarity_analysis['visual_tier']} ({conf_pct}%)"
+        else:
+            report["visual_rarity"] = self.scanner.detect_rarity_visual(warped)
+
+        edition_analysis: Optional[Dict[str, Any]] = None
+        if hasattr(self.scanner, "detect_edition_detailed"):
+            try:
+                cand_ed = self.scanner.detect_edition_detailed(warped_frames, roi_1st_ed_text=roi_ed_joined)
+                if isinstance(cand_ed, dict) and "edition" in cand_ed:
+                    edition_analysis = cand_ed
+            except Exception as e:
+                logger.debug(f"Detailed edition detection skipped: {e}")
+
+        report["edition_analysis"] = edition_analysis
+        if edition_analysis is not None:
+            report["first_edition"] = bool(edition_analysis.get("first_edition", False))
+        else:
+            report["first_edition"] = self.scanner.detect_first_edition(available_texts)
+
+        report["card_type"] = next((r.card_type for r in ocr_results if r and r.card_type), None)
+        report["warped_image_data"] = warped
 
         if self.debug_state:
-            self.debug_state.visual_rarity = report['visual_rarity']
-            self.debug_state.first_edition = report['first_edition']
-            self.debug_state.card_type = report['card_type']
+            self.debug_state.visual_rarity = report["visual_rarity"]
+            self.debug_state.first_edition = report["first_edition"]
+            self.debug_state.card_type = report["card_type"]
 
         best_ocr = self._pick_best_ocr_from_list(ocr_results) or self._pick_best_result(report)
+        language_analysis: Optional[Dict[str, Any]] = None
+        if hasattr(self.scanner, "detect_language_detailed"):
+            try:
+                det_lang = self.scanner.detect_language_detailed(
+                    warped,
+                    best_ocr.set_id if best_ocr else None,
+                    roi_1st_ed_text=roi_ed_joined,
+                    desc_text=roi_desc_joined,
+                )
+                if isinstance(det_lang, tuple) and len(det_lang) == 3 and isinstance(det_lang[0], str):
+                    lang_code, lang_conf, lang_src = det_lang
+                    language_analysis = {
+                        "language": lang_code,
+                        "confidence": float(lang_conf),
+                        "source": str(lang_src),
+                    }
+                    if best_ocr is not None:
+                        best_ocr.language = lang_code
+            except Exception as e:
+                logger.debug(f"Detailed language detection skipped: {e}")
+        report["language_analysis"] = language_analysis
         report["best_ocr"] = best_ocr
         report["exit_tier"] = 1
 
@@ -1088,8 +1258,12 @@ class ScannerManager:
                 report.get("art_match_yolo"),
                 threshold=ambiguity_threshold,
                 art_threshold=art_threshold,
-                visual_rarity=report['visual_rarity'],
+                visual_rarity=report["visual_rarity"],
                 sharpness=report["sharpness"],
+                rarity_analysis=rarity_analysis,
+                edition_analysis=edition_analysis,
+                language_analysis=language_analysis,
+                warped_frames=warped_frames,
             )
             report["match_result"] = match_res
 
@@ -1129,7 +1303,23 @@ class ScannerManager:
 
             # Update texts/first_ed/card_type with Tier 2 findings
             available_texts = [r.raw_text for r in ocr_results if r and r.raw_text]
-            report['first_edition'] = self.scanner.detect_first_edition(available_texts)
+            roi_ed_texts = [r.roi_1st_ed_text for r in ocr_results if r and getattr(r, "roi_1st_ed_text", None)]
+            roi_desc_texts = [r.roi_desc_text for r in ocr_results if r and getattr(r, "roi_desc_text", None)]
+            roi_ed_joined = " ".join(roi_ed_texts).strip()
+            roi_desc_joined = " ".join(roi_desc_texts).strip()
+            if hasattr(self.scanner, "detect_edition_detailed"):
+                try:
+                    cand_ed = self.scanner.detect_edition_detailed(warped_frames, roi_1st_ed_text=roi_ed_joined)
+                    if isinstance(cand_ed, dict) and "edition" in cand_ed:
+                        edition_analysis = cand_ed
+                        report["edition_analysis"] = edition_analysis
+                        report["first_edition"] = bool(edition_analysis.get("first_edition", False))
+                    else:
+                        report["first_edition"] = self.scanner.detect_first_edition(available_texts)
+                except Exception:
+                    report["first_edition"] = self.scanner.detect_first_edition(available_texts)
+            else:
+                report["first_edition"] = self.scanner.detect_first_edition(available_texts)
             if not report.get('card_type'):
                 report['card_type'] = next((r.card_type for r in ocr_results if r and r.card_type), None)
 
@@ -1161,6 +1351,26 @@ class ScannerManager:
                             report["art_match_yolo"] = art_match_for_t2
 
             best_ocr = self._pick_best_ocr_from_list(ocr_results) or best_ocr
+            if hasattr(self.scanner, "detect_language_detailed"):
+                try:
+                    det_lang = self.scanner.detect_language_detailed(
+                        warped,
+                        best_ocr.set_id if best_ocr else None,
+                        roi_1st_ed_text=roi_ed_joined,
+                        desc_text=roi_desc_joined,
+                    )
+                    if isinstance(det_lang, tuple) and len(det_lang) == 3 and isinstance(det_lang[0], str):
+                        lang_code, lang_conf, lang_src = det_lang
+                        language_analysis = {
+                            "language": lang_code,
+                            "confidence": float(lang_conf),
+                            "source": str(lang_src),
+                        }
+                        report["language_analysis"] = language_analysis
+                        if best_ocr is not None:
+                            best_ocr.language = lang_code
+                except Exception:
+                    pass
             report["best_ocr"] = best_ocr
 
             if self._has_loaded_db_cache():
@@ -1172,6 +1382,10 @@ class ScannerManager:
                     art_threshold=art_threshold,
                     visual_rarity=report['visual_rarity'],
                     sharpness=report["sharpness"],
+                    rarity_analysis=rarity_analysis,
+                    edition_analysis=edition_analysis,
+                    language_analysis=language_analysis,
+                    warped_frames=warped_frames,
                 )
                 report["match_result"] = match_res
 
@@ -1238,16 +1452,31 @@ class ScannerManager:
         raw_path: Optional[str] = None,
         exit_tier: int = 1,
         orientation_angle: int = 0,
+        edition_analysis: Optional[Dict[str, Any]] = None,
+        language_analysis: Optional[Dict[str, Any]] = None,
+        frame_count: int = 1,
     ) -> ScanResult:
         result = ScanResult()
         result.language = ocr_res.language
         result.ocr_conf = ocr_res.set_id_conf
         result.visual_rarity = visual_rarity
         result.first_edition = first_edition
+        result.edition = "1st Edition" if first_edition else "Unlimited"
         result.raw_ocr = [ocr_res]
         result.raw_image_path = raw_path
         result.exit_tier = exit_tier
         result.orientation_angle = orientation_angle
+        result.frame_count = max(1, int(frame_count))
+
+        if isinstance(edition_analysis, dict):
+            result.edition = str(edition_analysis.get("edition", result.edition))
+            result.first_edition = bool(edition_analysis.get("first_edition", first_edition))
+            result.edition_confidence = float(edition_analysis.get("confidence", 0.0))
+
+        if isinstance(language_analysis, dict):
+            result.language = str(language_analysis.get("language", result.language))
+            result.language_confidence = float(language_analysis.get("confidence", 0.0))
+            result.language_source = str(language_analysis.get("source", "default"))
 
         if warped_url:
             filename = os.path.basename(warped_url)
@@ -1259,11 +1488,27 @@ class ScannerManager:
             result.card_confidence = float(match_res.get('card_confidence', 0.0))
             result.set_code_confidence = float(match_res.get('set_code_confidence', 0.0))
             result.rarity_confidence = float(match_res.get('rarity_confidence', 0.0))
+            result.rarity_margin = float(match_res.get('rarity_margin', 0.0))
+            result.rarity_auto_accept = bool(match_res.get('rarity_auto_accept', False))
             result.art_confidence = float(match_res.get('art_confidence', 0.0))
+            result.alt_art_confidence = float(match_res.get('alt_art_confidence', 0.0))
+            result.alt_art_candidates = list(match_res.get('alt_art_candidates', []))
             result.overall_confidence = float(match_res.get('overall_confidence', 0.0))
             result.auto_accept = bool(match_res.get('auto_accept', False))
             result.review_reason = match_res.get('review_reason')
             result.rarity_candidates = list(match_res.get('rarity_candidates', []))
+            if match_res.get("edition"):
+                result.edition = str(match_res["edition"])
+            if "edition_confidence" in match_res:
+                result.edition_confidence = float(match_res["edition_confidence"])
+            if match_res.get("language"):
+                result.language = str(match_res["language"])
+            if "language_confidence" in match_res:
+                result.language_confidence = float(match_res["language_confidence"])
+            if match_res.get("language_source"):
+                result.language_source = str(match_res["language_source"])
+            if "frame_count" in match_res:
+                result.frame_count = max(1, int(match_res["frame_count"]))
 
             if result.candidates:
                 best = result.candidates[0]
@@ -1402,6 +1647,10 @@ class ScannerManager:
                 art_threshold,
                 visual_rarity=data.get('visual_rarity', 'Common'),
                 sharpness=data.get('sharpness'),
+                rarity_analysis=data.get('rarity_analysis'),
+                edition_analysis=data.get('edition_analysis'),
+                language_analysis=data.get('language_analysis'),
+                warped_frames=data.get('warped_frames'),
             )
 
             result = self._build_scan_result_from_match(
@@ -1413,6 +1662,9 @@ class ScannerManager:
                 raw_path=raw_path,
                 exit_tier=int(data.get('exit_tier', 1)),
                 orientation_angle=int(data.get('orientation_angle', 0)),
+                edition_analysis=data.get('edition_analysis'),
+                language_analysis=data.get('language_analysis'),
+                frame_count=int(data.get('frame_count', 1)),
             )
 
             # Resolve image path asynchronously if candidate has image_id
@@ -1483,6 +1735,11 @@ class ScannerManager:
         sharpness: Optional[float] = None,
         language: str = "en",
         cards_override: Optional[List[Any]] = None,
+        rarity_analysis: Optional[Dict[str, Any]] = None,
+        edition_analysis: Optional[Dict[str, Any]] = None,
+        language_analysis: Optional[Dict[str, Any]] = None,
+        alt_art_analysis: Optional[Dict[str, Any]] = None,
+        warped_frames: Optional[List[Any]] = None,
     ) -> Dict[str, Any]:
         """
         O(1)-indexed synchronous matching algorithm with calibrated per-field
@@ -1729,17 +1986,132 @@ class ScannerManager:
         ambiguous = False
         review_reason: Optional[str] = None
         rarity_candidates: List[str] = list(distinct_rarities)
+        rarity_margin: float = 1.0 if len(distinct_rarities) <= 1 else 0.0
+        rarity_auto_accept: bool = len(distinct_rarities) <= 1
+        frame_count: int = int(
+            (rarity_analysis or {}).get("frame_count", len(warped_frames) if warped_frames else 1)
+        )
 
-        # Guard A: Multi-Rarity Guard — NEVER auto-accept a guessed rarity!
+        # Guard A: Multi-Rarity Guard — DB-constrained visual narrowing, NEVER silently guesses!
+        confirmed_rarity: Optional[str] = None
         if len(distinct_rarities) > 1:
-            ambiguous = True
-            rarity_confidence = 0.0
-            review_reason = "ambiguous_rarity"
+            if (
+                isinstance(rarity_analysis, dict)
+                and isinstance(rarity_analysis.get("tier_probs"), dict)
+                and constrain_with_db_rarities is not None
+                and np is not None
+            ):
+                probs_vec = np.array(
+                    [float(rarity_analysis["tier_probs"].get(t, 1.0 / len(RARITY_TIERS))) for t in RARITY_TIERS],
+                    dtype=np.float64,
+                )
+                constrained = constrain_with_db_rarities(
+                    probs_vec,
+                    distinct_rarities,
+                    frame_count=frame_count,
+                )
+                rarity_candidates = list(constrained.get("rarity_candidates", distinct_rarities))
+                rarity_confidence = float(constrained.get("rarity_confidence", 0.0))
+                rarity_margin = float(constrained.get("rarity_margin", 0.0))
+                rarity_auto_accept = bool(constrained.get("rarity_auto_accept", False))
+
+                if rarity_auto_accept and constrained.get("pred_rarity"):
+                    winning_rarity = constrained["pred_rarity"]
+                    confirmed_rarity = winning_rarity
+                    # Promote the visually confirmed rarity variant to top-1
+                    for idx, cand in enumerate(scored_variants):
+                        if (
+                            cand["card_id"] == top["card_id"]
+                            and cand["set_code"] == top["set_code"]
+                            and cand["rarity"] == winning_rarity
+                        ):
+                            if idx != 0:
+                                scored_variants.insert(0, scored_variants.pop(idx))
+                                top = scored_variants[0]
+                            break
+                else:
+                    ambiguous = True
+                    review_reason = "ambiguous_rarity"
+            else:
+                ambiguous = True
+                rarity_confidence = 0.0
+                rarity_margin = 0.0
+                rarity_auto_accept = False
+                review_reason = "ambiguous_rarity"
         else:
             rarity_confidence = 1.0
-            # Guard B: Multiple artworks for same set code without art disambiguation
-            if len(distinct_image_ids) > 1:
+            rarity_margin = 1.0
+            rarity_auto_accept = True
+            confirmed_rarity = top.get("rarity")
+
+        # Guard B: Constrained Alt-Art (image_id) Discrimination
+        alt_art_confidence: float = 0.0
+        alt_art_candidates: List[Dict[str, Any]] = []
+        top_card = next((c for c in potential_cards if getattr(c, "id", None) == top["card_id"]), None)
+        card_image_ids = [
+            img.id for img in (getattr(top_card, "card_images", None) or []) if getattr(img, "id", None) is not None
+        ]
+        has_multiple_artworks = len(distinct_image_ids) > 1 or len(set(card_image_ids)) > 1
+
+        effective_alt_art: Optional[Dict[str, Any]] = alt_art_analysis if isinstance(alt_art_analysis, dict) else None
+        if (
+            effective_alt_art is None
+            and has_multiple_artworks
+            and warped_frames
+            and self.scanner is not None
+            and hasattr(self.scanner, "match_alt_art_constrained")
+        ):
+            ref_paths_by_id: Dict[int, str] = {}
+            candidate_img_ids = sorted(set(card_image_ids) | {i for i in distinct_image_ids if i is not None})
+            for iid in candidate_img_ids:
+                for suffix in ("_cropped", "", "_high"):
+                    p = os.path.join("data", "images", f"{iid}{suffix}.jpg")
+                    if os.path.exists(p):
+                        ref_paths_by_id[int(iid)] = p
+                        break
+            if len(ref_paths_by_id) >= 2:
+                try:
+                    cand_aa = self.scanner.match_alt_art_constrained(warped_frames, ref_paths_by_id)
+                    if isinstance(cand_aa, dict) and cand_aa.get("alt_art_candidates"):
+                        effective_alt_art = cand_aa
+                except Exception as e:
+                    logger.debug(f"Constrained alt-art check skipped: {e}")
+
+        if isinstance(effective_alt_art, dict) and effective_alt_art.get("alt_art_candidates"):
+            alt_art_confidence = float(effective_alt_art.get("alt_art_confidence", 0.0))
+            alt_art_candidates = list(effective_alt_art.get("alt_art_candidates", []))
+            if effective_alt_art.get("accepted") and effective_alt_art.get("best_image_id") is not None:
+                best_img_id = int(effective_alt_art["best_image_id"])
+                art_confidence = max(art_confidence, alt_art_confidence)
+                promoted = False
+                for idx, cand in enumerate(scored_variants):
+                    rarity_matches = confirmed_rarity is None or cand.get("rarity") == confirmed_rarity
+                    if (
+                        cand["card_id"] == top["card_id"]
+                        and cand["set_code"] == top["set_code"]
+                        and cand.get("image_id") == best_img_id
+                        and rarity_matches
+                    ):
+                        if idx != 0:
+                            scored_variants.insert(0, scored_variants.pop(idx))
+                            top = scored_variants[0]
+                        promoted = True
+                        break
+                if not promoted:
+                    if top.get("image_id") is None:
+                        top["image_id"] = best_img_id
+                    elif confirmed_rarity is not None and top.get("image_id") != best_img_id:
+                        # No DB variant matches both confirmed_rarity and best_img_id -> never overwrite rarity
+                        ambiguous = True
+                        if review_reason is None:
+                            review_reason = "ambiguous_art"
+            else:
                 ambiguous = True
+                if review_reason is None:
+                    review_reason = "ambiguous_art"
+        elif len(distinct_image_ids) > 1 and not (art_id is not None and art_score >= art_threshold):
+            ambiguous = True
+            if review_reason is None:
                 review_reason = "ambiguous_art"
 
         # Guard C: Matching Ambiguity (Top 2 distinct set codes have close scores)
@@ -1755,6 +2127,29 @@ class ScannerManager:
         if is_blurry and review_reason is None:
             review_reason = "blur"
 
+        # Guard E: Edition & Language Uncertainty Routing (never silently guess!)
+        edition_label = "Unlimited"
+        edition_conf = 0.0
+        if isinstance(edition_analysis, dict):
+            edition_label = str(edition_analysis.get("edition", "Unlimited"))
+            edition_conf = float(edition_analysis.get("confidence", 0.0))
+            if edition_analysis.get("accepted") is False:
+                ambiguous = True
+                if review_reason is None:
+                    review_reason = "uncertain_edition"
+
+        lang_label = ocr_res.language
+        lang_conf = 0.0
+        lang_src = "default"
+        if isinstance(language_analysis, dict):
+            lang_label = str(language_analysis.get("language", ocr_res.language))
+            lang_conf = float(language_analysis.get("confidence", 0.0))
+            lang_src = str(language_analysis.get("source", "default"))
+            if lang_src == "fallback_uncertain":
+                ambiguous = True
+                if review_reason is None:
+                    review_reason = "uncertain_language"
+
         overall_confidence = round(
             0.40 * card_confidence
             + 0.35 * set_code_confidence
@@ -1763,13 +2158,14 @@ class ScannerManager:
             4,
         )
 
+        rarity_gate_ok = rarity_auto_accept and (rarity_confidence >= 0.95 or len(distinct_rarities) <= 1)
         auto_accept = (
             not ambiguous
             and not is_blurry
             and overall_confidence >= 0.80
             and card_confidence >= 0.75
             and set_code_confidence >= 0.70
-            and rarity_confidence >= 0.99
+            and rarity_gate_ok
         )
         if not auto_accept:
             if review_reason is None:
@@ -1789,11 +2185,21 @@ class ScannerManager:
             "card_confidence": round(card_confidence, 4),
             "set_code_confidence": round(set_code_confidence, 4),
             "rarity_confidence": round(rarity_confidence, 4),
+            "rarity_margin": round(rarity_margin, 4),
+            "rarity_auto_accept": rarity_auto_accept,
             "art_confidence": round(art_confidence, 4),
+            "alt_art_confidence": round(alt_art_confidence, 4),
+            "alt_art_candidates": alt_art_candidates,
             "overall_confidence": overall_confidence,
             "auto_accept": auto_accept,
             "review_reason": review_reason,
             "rarity_candidates": rarity_candidates,
+            "edition": edition_label,
+            "edition_confidence": round(edition_conf, 4),
+            "language": lang_label,
+            "language_confidence": round(lang_conf, 4),
+            "language_source": lang_src,
+            "frame_count": frame_count,
         }
 
     async def find_best_match(
@@ -1805,6 +2211,11 @@ class ScannerManager:
         visual_rarity: str = "Common",
         sharpness: Optional[float] = None,
         language: str = "en",
+        rarity_analysis: Optional[Dict[str, Any]] = None,
+        edition_analysis: Optional[Dict[str, Any]] = None,
+        language_analysis: Optional[Dict[str, Any]] = None,
+        alt_art_analysis: Optional[Dict[str, Any]] = None,
+        warped_frames: Optional[List[Any]] = None,
     ) -> Dict[str, Any]:
         """
         Async wrapper around find_best_match_sync: ensures the DB is loaded and
@@ -1826,6 +2237,11 @@ class ScannerManager:
             sharpness,
             language,
             cards_override,
+            rarity_analysis,
+            edition_analysis,
+            language_analysis,
+            alt_art_analysis,
+            warped_frames,
         )
 
 # Singleton instantiation logic
