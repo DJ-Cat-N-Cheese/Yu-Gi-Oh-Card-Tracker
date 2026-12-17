@@ -13,6 +13,7 @@ langdetect
 pypdf
 numpy<2
 orjson
+rapidfuzz
 beautifulsoup4
 werkzeug>=3.1,<4
 pytest

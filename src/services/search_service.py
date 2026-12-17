@@ -1,4 +1,5 @@
 import difflib
+import heapq
 import re
 import unicodedata
 from dataclasses import dataclass, field
@@ -525,8 +526,8 @@ class SearchService:
                         for cid in self._rarity_map[rar_key]:
                             _record(cid, 620.0, "rarity", rar_key)
 
-            # 9. Card type / description fallback
-            if include_description and len(q_folded) >= 3:
+            # 9. Card type / description fallback (skip when limit is already filled by higher-tier hits)
+            if include_description and len(q_folded) >= 3 and (limit is None or exact_substring_count < limit):
                 for cid, type_f, desc_f in self._type_and_desc:
                     if cid in best_by_card:
                         continue
@@ -535,9 +536,20 @@ class SearchService:
                     elif q_folded in desc_f:
                         _record(cid, 350.0, "description", raw_query)
 
-        # Build sorted SearchHit list
+        # Select top candidates before materializing SearchHit objects
+        def _rank_key(item: Tuple[int, Tuple[float, str, str, Optional[str]]]) -> Tuple[float, int, str]:
+            cid, (score, _f, _mt, _lang) = item
+            c_card = owned_lookup.get(cid)
+            owned_qty = c_card.total_quantity if c_card else 0
+            return (-score, -owned_qty, self._cards_by_id[cid].name.lower())
+
+        if limit is not None and len(best_by_card) > limit:
+            selected_items = heapq.nsmallest(limit, best_by_card.items(), key=_rank_key)
+        else:
+            selected_items = sorted(best_by_card.items(), key=_rank_key)
+
         hits: List[SearchHit] = []
-        for cid, (score, field_name, matched_text, lang) in best_by_card.items():
+        for cid, (score, field_name, matched_text, lang) in selected_items:
             api_card = self._cards_by_id[cid]
             owned_qty, storage_locs = self._extract_ownership(owned_lookup.get(cid))
             hits.append(
@@ -553,9 +565,6 @@ class SearchService:
                 )
             )
 
-        hits.sort(key=lambda h: (-h.score, -h.owned_quantity, h.api_card.name.lower()))
-        if limit is not None:
-            return hits[:limit]
         return hits
 
     def search_card_scores(
