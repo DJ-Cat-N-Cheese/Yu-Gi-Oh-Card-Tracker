@@ -61,6 +61,29 @@ except ImportError:
     }
     normalize_card_name = None
 
+try:
+    from src.services.scanner.rarity_classifier import (
+        MultiFrameRarityClassifier,
+        CharTrigramLangFallback,
+        ROI_ART,
+        ROI_1ST_ED_LEGACY,
+        ROI_1ST_ED_SERIES9,
+        compute_art_descriptor,
+        detect_edition_from_frames,
+        match_alt_art_multiframe,
+        parse_set_code_language,
+    )
+except ImportError:
+    MultiFrameRarityClassifier = None
+    CharTrigramLangFallback = None
+    ROI_ART = (50, 110, 500, 490)
+    ROI_1ST_ED_LEGACY = (20, 605, 180, 35)
+    ROI_1ST_ED_SERIES9 = (205, 815, 195, 45)
+    compute_art_descriptor = None
+    detect_edition_from_frames = None
+    match_alt_art_multiframe = None
+    parse_set_code_language = None
+
 logger = logging.getLogger(__name__)
 
 CUSTOM_CARD_MODEL_PATH = os.path.join("data", "models", "custom_card_model.pt")
@@ -122,7 +145,9 @@ class CardScanner:
 
         # ROI definitions (x, y, w, h) based on 600x875
         self.roi_set_id_search = (300, 580, 290, 80)
-        self.roi_1st_ed = (20, 595, 180, 45)
+        # Fixed 5px art-border overlap: roi_art ends at y=600, so roi_1st_ed starts at y=605
+        self.roi_1st_ed = (20, 605, 180, 35)
+        self.roi_1st_ed_series9 = (205, 815, 195, 45)
         self.roi_passcode = (15, 815, 190, 50)
         self.roi_desc = (35, 650, 530, 180)
         self.roi_art = (50, 110, 500, 490)
@@ -131,11 +156,15 @@ class CardScanner:
         self.rois = {
             "set_id": self.roi_set_id_search,
             "first_ed": self.roi_1st_ed,
+            "first_ed_series9": self.roi_1st_ed_series9,
             "passcode": self.roi_passcode,
             "desc": self.roi_desc,
             "art": self.roi_art,
             "name": self.roi_name
         }
+
+        self.rarity_classifier = MultiFrameRarityClassifier() if MultiFrameRarityClassifier is not None else None
+        self.lang_detector = CharTrigramLangFallback() if CharTrigramLangFallback is not None else None
 
         self.device = select_compute_device()
 
@@ -879,6 +908,9 @@ class CardScanner:
         pass_texts, _, _ = self._run_ocr_on_crop(_crop_roi(self.roi_passcode), engine=engine)
         name_texts, _, name_raw = self._run_ocr_on_crop(_crop_roi(self.roi_name), engine=engine)
         ed_texts, _, _ = self._run_ocr_on_crop(_crop_roi(self.roi_1st_ed), engine=engine)
+        if not ed_texts:
+            ed_s9_texts, _, _ = self._run_ocr_on_crop(_crop_roi(self.roi_1st_ed_series9), engine=engine)
+            ed_texts.extend(ed_s9_texts)
 
         all_texts.extend(set_texts)
         all_texts.extend(name_texts)
@@ -886,8 +918,22 @@ class CardScanner:
         all_texts.extend(pass_texts)
         full_text = " | ".join(all_texts)
 
+        roi_1st_ed_text = " ".join(ed_texts).strip() or None
         set_id, set_id_conf, lang = self._parse_set_id(set_texts, set_confs, " | ".join(set_texts))
         card_passcode = self._parse_passcode(pass_texts or all_texts)
+
+        # If set_id is missing or neutral (e.g. LOB-001), scan roi_desc for language fallback
+        roi_desc_text: Optional[str] = None
+        set_lang = parse_set_code_language(set_id) if parse_set_code_language is not None else None
+        if set_lang is None:
+            desc_texts, _, _ = self._run_ocr_on_crop(_crop_roi(self.roi_desc), engine=engine)
+            roi_desc_text = " ".join(desc_texts).strip() or None
+        if self.lang_detector is not None:
+            lang, _, _ = self.lang_detector.detect(
+                set_id,
+                roi_1st_ed_text=roi_1st_ed_text or "",
+                desc_text=roi_desc_text or "",
+            )
 
         card_name = None
         if engine == 'doctr' and name_raw is not None:
@@ -911,6 +957,8 @@ class CardScanner:
             atk=atk,
             def_val=def_val,
             card_type=card_type,
+            roi_1st_ed_text=roi_1st_ed_text,
+            roi_desc_text=roi_desc_text,
         )
 
     def ocr_scan_tier2(
@@ -1245,53 +1293,185 @@ class CardScanner:
 
         return best_id, best_score, lang
 
-    def detect_first_edition(self, text_sources: List[str]) -> bool:
+    def detect_edition_detailed(
+        self,
+        frames: List[Any],
+        roi_1st_ed_text: str = "",
+    ) -> Dict[str, Any]:
         """
-        Simplified 1st Edition check based on keywords in provided text sources.
-        Checks for: Edition, Auflage, Edizione, Edición, Edição
+        Inspects ONLY the dedicated edition ROIs (pre-Series 9 trimmed below
+        the art border + Series 9+ bottom-left) for 1st Edition / Limited
+        Edition / Unlimited. Never scans card description text.
         """
-        keywords = ["EDITION", "AUFLAGE", "EDIZIONE", "EDICIÓN", "EDIÇÃO", "EDICAO"]
+        if detect_edition_from_frames is None or not frames:
+            return {
+                "edition": "Unlimited",
+                "first_edition": False,
+                "confidence": 0.0,
+                "accepted": True,
+                "ink_ratio": 0.0,
+            }
+        ink_thr = (
+            self.rarity_classifier.ink_threshold
+            if self.rarity_classifier is not None
+            else 0.025
+        )
+        return detect_edition_from_frames(
+            frames,
+            roi_1st_ed_text=roi_1st_ed_text or "",
+            ink_threshold=ink_thr,
+        )
 
-        for text in text_sources:
+    def detect_first_edition(
+        self,
+        text_sources: List[str],
+        frames: Optional[List[Any]] = None,
+        roi_1st_ed_text: Optional[str] = None,
+    ) -> bool:
+        """
+        Dedicated 1st Edition check.
+        When ``frames`` is supplied, inspects ONLY ``roi_1st_ed`` (pre-Series 9
+        and Series 9+) pixels + ``roi_1st_ed_text`` so card description text
+        containing "Special Edition" / "Limited Edition" never causes a false
+        positive.
+        When called in legacy text-only mode, matches strict 1st-edition phrases
+        rather than bare "EDITION".
+        """
+        if frames:
+            ed_res = self.detect_edition_detailed(frames, roi_1st_ed_text=roi_1st_ed_text or "")
+            return bool(ed_res.get("first_edition", False))
+
+        if roi_1st_ed_text is not None:
+            upper = roi_1st_ed_text.upper()
+            if any(tok in upper for tok in ("LIMITED", "LIMITIERTE", "LIMITEE", "LIMITÉE", "LIMITATA", "LIMITADA")):
+                return False
+            return any(
+                tok in upper
+                for tok in ("1ST", "1.", "1RE", "1ÈRE", "1A", "AUFLAGE", "EDITION", "EDIZIONE", "EDICION", "EDICIÓN", "EDICAO", "EDIÇÃO")
+            )
+
+        # Legacy text-only fallback: strict 1st-edition phrases only (rejects "Special Edition" / "Limited Edition")
+        strict_phrases = (
+            "1ST EDITION", "FIRST EDITION", "1. AUFLAGE", "1RE EDITION", "1RE ÉDITION",
+            "1ERE EDITION", "1ÈRE ÉDITION", "1A EDIZIONE", "1A EDICION", "1A EDICIÓN",
+            "1A EDICAO", "1A EDIÇÃO",
+        )
+        for text in text_sources or []:
             if not text:
                 continue
-
-            upper_text = text.upper()
-            for kw in keywords:
-                if kw in upper_text:
-                    return True
-
+            upper_text = re.sub(r"\s+", " ", text.upper())
+            if any(phrase in upper_text for phrase in strict_phrases):
+                return True
         return False
 
-    def detect_language(self, warped, set_id: Optional[str]) -> str:
-        """Determines card language."""
-        if set_id:
-            # Try to extract region from Set ID
-            m = re.match(r'^([A-Z0-9]+)-([A-Z]+)(\d+)$', set_id)
-            if m:
-                region = m.group(2)
-                if region in REGION_TO_LANGUAGE_MAP:
-                    return REGION_TO_LANGUAGE_MAP[region]
+    def detect_language_detailed(
+        self,
+        warped: Any,
+        set_id: Optional[str],
+        roi_1st_ed_text: str = "",
+        desc_text: str = "",
+    ) -> Tuple[str, float, str]:
+        """
+        Combines longest-match set-code region parsing (2-letter + legacy 1-letter + AE)
+        with lightweight ``CharTrigramLangFallback`` when set_id is occluded or neutral
+        (e.g. ``LOB-001``). Routes low-confidence / heavy-glare text to review
+        (source="fallback_uncertain") rather than silently guessing.
+        """
+        if self.lang_detector is None:
+            return "EN", 0.5, "fallback_uncertain"
 
-            # Fallback for simple dash split if regex fails but structure is similar
-            parts = set_id.split('-')
-            if len(parts) > 1:
-                # Check for known 2-letter regions first
-                suffix = parts[1][:2]
-                if suffix in REGION_TO_LANGUAGE_MAP:
-                    return REGION_TO_LANGUAGE_MAP[suffix]
+        if parse_set_code_language is not None:
+            from_code = parse_set_code_language(set_id)
+            if from_code is not None:
+                return from_code, 0.995, "set_code"
 
-        try:
-             x, y, w, h = self.roi_desc
-             roi = warped[y:y+h, x:x+w]
-             res = self.ocr_scan(roi, engine='easyocr')
-             text = res.raw_text
-             if len(text) > 5:
-                  return detect(text).upper()
-        except:
-             pass
+        effective_desc = desc_text or ""
+        if not effective_desc and warped is not None and hasattr(warped, "shape"):
+            try:
+                x, y, w, h = self.roi_desc
+                roi = warped[y:y + h, x:x + w]
+                desc_texts, _, _ = self._run_ocr_on_crop(roi, engine="easyocr")
+                effective_desc = " ".join(desc_texts).strip()
+            except Exception:
+                pass
 
-        return "EN"
+        return self.lang_detector.detect(
+            set_id,
+            roi_1st_ed_text=roi_1st_ed_text or "",
+            desc_text=effective_desc,
+        )
+
+    def detect_language(
+        self,
+        warped: Any,
+        set_id: Optional[str],
+        roi_1st_ed_text: str = "",
+        desc_text: str = "",
+    ) -> str:
+        """Determines card language using set-code parser + CharTrigramLangFallback."""
+        lang, _, _ = self.detect_language_detailed(
+            warped,
+            set_id,
+            roi_1st_ed_text=roi_1st_ed_text,
+            desc_text=desc_text,
+        )
+        return lang
+
+    def match_alt_art_constrained(
+        self,
+        frames: List[Any],
+        ref_paths_by_id: Dict[int, str],
+        tau_margin: float = 0.04,
+        min_cosine: float = 0.75,
+    ) -> Dict[str, Any]:
+        """
+        Constrains alt-art (``image_id``) comparison strictly to the matched card's
+        ``card_images`` reference files using temporal-median Lab + HOG-lite cosine
+        similarity. Routes close ties to Review Queue instead of guessing.
+        """
+        if not frames or not ref_paths_by_id or compute_art_descriptor is None or match_alt_art_multiframe is None:
+            return {
+                "best_image_id": None,
+                "alt_art_confidence": 0.0,
+                "margin": 0.0,
+                "accepted": False,
+                "alt_art_candidates": [],
+            }
+
+        ref_descriptors: Dict[int, Any] = {}
+        x, y, w, h = self.roi_art
+        for img_id, ref_path in ref_paths_by_id.items():
+            if not ref_path or cv2 is None:
+                continue
+            try:
+                ref_img = cv2.imread(ref_path)
+                if ref_img is None:
+                    continue
+                h_ref, w_ref = ref_img.shape[:2]
+                if w_ref > 0 and 1.35 < (h_ref / float(w_ref)) < 1.65:
+                    ref_resized = cv2.resize(ref_img, (self.width, self.height))
+                    ref_art = ref_resized[y:y + h, x:x + w]
+                else:
+                    ref_art = ref_img
+                ref_descriptors[int(img_id)] = compute_art_descriptor(ref_art)
+            except Exception as e:
+                logger.debug(f"Could not compute alt-art descriptor for {ref_path}: {e}")
+
+        if not ref_descriptors:
+            return {
+                "best_image_id": None,
+                "alt_art_confidence": 0.0,
+                "margin": 0.0,
+                "accepted": False,
+                "alt_art_candidates": [],
+            }
+
+        return match_alt_art_multiframe(
+            frames,
+            ref_descriptors,
+            tau_margin=tau_margin,
+            min_cosine=min_cosine,
+        )
 
     def match_artwork(self, warped, reference_paths: List[str]) -> Tuple[Optional[str], int]:
         """Matches artwork using ORB features."""
@@ -1342,54 +1522,47 @@ class CardScanner:
 
         return None, 0
 
-    def detect_rarity_visual(self, warped) -> str:
+    def analyze_rarity(
+        self,
+        frames: List[Any],
+        db_plausible_rarities: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
         """
-        Visual analysis for rarity based on reflectivity (brightness variance)
-        and specific color tones (Gold/Silver).
+        Runs the multi-frame temporal specular + directional FFT + name-band
+        metallic + border holo rarity classifier (with graceful 1-frame fallback).
         """
-        x, y, w, h = self.roi_name
-        roi_name = warped[y:y+h, x:x+w]
-        hsv = cv2.cvtColor(roi_name, cv2.COLOR_BGR2HSV)
+        if self.rarity_classifier is None or not frames:
+            return {
+                "visual_tier": "Common",
+                "pred_rarity": None,
+                "top_candidate": "Common",
+                "rarity_confidence": 0.0,
+                "rarity_margin": 0.0,
+                "rarity_auto_accept": False,
+                "ambiguity": True,
+                "review_reason": "ambiguous_rarity",
+                "rarity_candidates": list(db_plausible_rarities or []),
+                "ranked_candidates": [],
+                "tier_probs": {},
+                "frame_count": len(frames) if frames else 0,
+            }
+        return self.rarity_classifier.classify_frames(
+            frames,
+            db_plausible_rarities=db_plausible_rarities,
+        )
 
-        # Tuned Color Thresholds
-        lower_gold = np.array([10, 80, 80])
-        upper_gold = np.array([40, 255, 255])
-        mask_gold = cv2.inRange(hsv, lower_gold, upper_gold)
-
-        lower_silver = np.array([0, 0, 180]) # Bright whites/silvers
-        upper_silver = np.array([180, 30, 255])
-        mask_silver = cv2.inRange(hsv, lower_silver, upper_silver)
-
-        gold_pixels = cv2.countNonZero(mask_gold)
-        silver_pixels = cv2.countNonZero(mask_silver)
-        total_pixels = w * h
-
-        # Reflectivity (Variance) Analysis
-        gray = cv2.cvtColor(roi_name, cv2.COLOR_BGR2GRAY)
-        mean, std_dev = cv2.meanStdDev(gray)
-        std_val = std_dev[0][0]
-
-        rarity = "Common"
-        confidence = 0.0 # 0.0 to 1.0
-
-        # Thresholds
-        if gold_pixels > total_pixels * 0.10:
-            rarity = "Gold/Ultra Rare"
-            confidence = 0.85
-        elif silver_pixels > total_pixels * 0.10:
-             # Distinguish Silver Foil vs White Ink (Common Spell/Trap titles)
-             if std_val > 50: # High variance suggests foil noise
-                 rarity = "Secret Rare"
-                 confidence = 0.65
-             else:
-                 rarity = "Common" # Likely White Ink
-                 confidence = 0.5
-        else:
-            rarity = "Common"
-            confidence = 0.9
-
-        # Return formatted string with confidence
-        return f"{rarity} ({int(confidence*100)}%)"
+    def detect_rarity_visual(self, warped, frames: Optional[List[Any]] = None) -> str:
+        """
+        Visual rarity summary string backed by the multi-frame rarity classifier
+        (maintains backward-compatible ``"<Tier> (<pct>%)"`` format).
+        """
+        frame_list = list(frames) if frames else ([warped] if warped is not None else [])
+        if self.rarity_classifier is not None and frame_list:
+            res = self.rarity_classifier.classify_frames(frame_list)
+            tier = res.get("visual_tier", "Common")
+            conf = float(res.get("rarity_confidence", 0.0))
+            return f"{tier} ({int(round(conf * 100))}%)"
+        return "Common (50%)"
 
     def debug_draw_rois(self, image=None):
         """Draws ROIs on the provided image."""

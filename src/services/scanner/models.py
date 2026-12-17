@@ -13,6 +13,8 @@ class OCRResult(BaseModel):
     atk: Optional[str] = None
     def_val: Optional[str] = Field(None, alias="def")
     card_type: Optional[str] = None # "Spell", "Trap", "Monster" (inferred)
+    roi_1st_ed_text: Optional[str] = None
+    roi_desc_text: Optional[str] = None
 
 class ScanStep(BaseModel):
     name: str
@@ -27,6 +29,7 @@ class ScanRequest(BaseModel):
     type: str = "Manual Scan"
     filename: str
     image_bytes: Optional[bytes] = Field(default=None, exclude=True)
+    frames_bytes: Optional[List[bytes]] = Field(default=None, exclude=True)
 
 class CandidatePrinting(BaseModel):
     """Structured candidate printing for matching and Tier 3 fallback."""
@@ -79,6 +82,15 @@ class ScanResult(BaseModel):
     exit_tier: int = 0
     orientation_angle: int = 0
     rarity_candidates: List[str] = Field(default_factory=list)
+    rarity_margin: float = 0.0
+    rarity_auto_accept: bool = False
+    edition: str = "Unlimited"
+    edition_confidence: float = 0.0
+    language_confidence: float = 0.0
+    language_source: str = "default"
+    alt_art_confidence: float = 0.0
+    alt_art_candidates: List[Dict[str, Any]] = Field(default_factory=list)
+    frame_count: int = 1
     fallback_suggestion: Optional[Dict[str, Any]] = None
     # For UI display
     raw_ocr: Optional[List[OCRResult]] = None
