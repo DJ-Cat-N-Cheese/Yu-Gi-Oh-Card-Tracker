@@ -25,7 +25,7 @@ from src.ui.components.filter_pane import FilterPane
 from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import page_header
 from dataclasses import dataclass
-from typing import List, Optional, Dict, Set
+from typing import Any, List, Optional, Dict, Set, Tuple
 from urllib.parse import urlencode
 import logging
 import asyncio
@@ -173,7 +173,12 @@ class DeckBuilderPage:
             'filtered_items': [], # List[ApiCard] for search results
 
             'page': 1,
-            'page_size': config_manager.get_deck_builder_page_size(),
+            'page_size': (
+                raw_ps
+                if isinstance((raw_ps := config_manager.get_deck_builder_page_size()), int) and raw_ps > 0
+                else 60
+            ),
+            'extra_loaded_pages': 0,
             'total_pages': 1,
 
             'active_right_tab': 'zones',  # 'zones' | 'hand' | 'pull'
@@ -197,6 +202,60 @@ class DeckBuilderPage:
 
         self.deck_changelog_manager = ChangelogManager(os.path.join("data", "changelogs", "decks"))
 
+        # Performance caches & debounced non-blocking save state
+        self._owned_map_cache: Dict[int, int] = {}
+        self._owned_map_cache_key: Optional[Tuple[Any, ...]] = None
+        self._owned_card_obj_cache: Dict[int, Any] = {}
+        self._owned_card_obj_key: Optional[Tuple[Any, ...]] = None
+        self._gallery_search_service: Optional[SearchService] = None
+        self._gallery_search_fingerprint: Optional[Tuple[Any, ...]] = None
+        self._save_debounce_task: Optional[asyncio.Task] = None
+        self._pending_save_payload: Optional[Tuple[Deck, str, str]] = None
+        self._save_debounce_seconds: float = 0.25
+
+    def _changelog_deck_key(self) -> Optional[str]:
+        if not self.state.get('current_deck_name'):
+            return None
+        safe_group = str(self.state.get('current_deck_group', 'main')).replace('/', '__')
+        return f"{safe_group}_{self.state['current_deck_name']}.ydk"
+
+    def _invalidate_owned_map_cache(self) -> None:
+        self._owned_map_cache = {}
+        self._owned_map_cache_key = None
+        self._owned_card_obj_cache = {}
+        self._owned_card_obj_key = None
+
+    def _get_owned_card_obj_map(self) -> Dict[int, Any]:
+        ref_col = self.state.get('reference_collection')
+        if not ref_col:
+            self._owned_card_obj_cache = {}
+            self._owned_card_obj_key = None
+            return {}
+        key = (id(ref_col), len(ref_col.cards))
+        if self._owned_card_obj_key == key:
+            return self._owned_card_obj_cache
+        mapping = {card.card_id: card for card in ref_col.cards}
+        self._owned_card_obj_cache = mapping
+        self._owned_card_obj_key = key
+        return mapping
+
+    def _get_gallery_search_service(self, source: List[ApiCard], lang_code: str) -> SearchService:
+        """Return an indexed SearchService without rebuilding or allocating O(N) sets per keystroke."""
+        ygo_cache = getattr(ygo_service, '_cards_cache', None) or {}
+        if ygo_cache.get(lang_code) is source and source:
+            search_service.sync_from_ygo_service(ygo_service, primary_language=lang_code)
+            return search_service
+
+        fp = (lang_code, id(source), len(source))
+        if self._gallery_search_service is not None and self._gallery_search_fingerprint == fp:
+            return self._gallery_search_service
+
+        svc = SearchService()
+        svc.build_index(source, primary_language=lang_code)
+        self._gallery_search_service = svc
+        self._gallery_search_fingerprint = fp
+        return svc
+
     def _resolve_card_id(self, card_id: int) -> int:
         """Resolves an ID to its base card ID if it's a known alternate art."""
         return self.alt_art_map.get(card_id, card_id)
@@ -208,39 +267,43 @@ class DeckBuilderPage:
 
     def _get_filtered_owned_map(self) -> Dict[int, int]:
         """
-        Returns a map of {card_id: quantity} based on the selected reference_storage.
+        Returns a cached O(1) map of {card_id: quantity} based on the selected reference_storage.
         If reference_storage is None, returns total quantity (All Storage).
         If reference_storage is '__UNASSIGNED__', returns quantity in unassigned storage.
         Otherwise, returns quantity in the specific named storage.
         """
         ref_col = self.state['reference_collection']
         if not ref_col:
-            return {}
+            self._owned_map_cache = {}
+            self._owned_map_cache_key = None
+            return self._owned_map_cache
 
-        target_storage = self.state.get('reference_storage') # None = All
+        target_storage = self.state.get('reference_storage')  # None = All
+        cache_key = (id(ref_col), len(ref_col.cards), target_storage)
+        if self._owned_map_cache_key == cache_key:
+            return self._owned_map_cache
 
-        owned_map = {}
+        owned_map: Dict[int, int] = {}
         for c in ref_col.cards:
             count = 0
             if target_storage is None:
-                # All Storage
                 count = c.total_quantity
             else:
-                # Specific or Unassigned
-                # We need to iterate variants -> entries
                 for v in c.variants:
                     for e in v.entries:
                         if target_storage == '__UNASSIGNED__':
-                             if e.storage_location is None:
-                                 count += e.quantity
+                            if e.storage_location is None:
+                                count += e.quantity
                         else:
-                             if e.storage_location == target_storage:
-                                 count += e.quantity
+                            if e.storage_location == target_storage:
+                                count += e.quantity
 
             if count > 0:
                 owned_map[c.card_id] = count
 
-        return owned_map
+        self._owned_map_cache = owned_map
+        self._owned_map_cache_key = cache_key
+        return self._owned_map_cache
 
     def calculate_hierarchical_usage(self, target_zone: str) -> Dict[int, int]:
         """
@@ -453,11 +516,9 @@ class DeckBuilderPage:
         if not current_deck:
             return Deck(name="Empty")
 
-        owned_map = self._get_filtered_owned_map()
+        owned_map = dict(self._get_filtered_owned_map())
 
         missing_deck = Deck(name=f"{current_deck.name}_Missing")
-
-        # Process Main
         for card_id in current_deck.main:
             if owned_map.get(card_id, 0) > 0:
                 owned_map[card_id] -= 1
@@ -568,6 +629,8 @@ class DeckBuilderPage:
             else:
                  self.state['reference_collection'] = None
                  self.state['reference_collection_name'] = None
+            self._invalidate_owned_map_cache()
+            self._get_filtered_owned_map()
 
             # Load Deck if present in session
             if self.state['current_deck_name']:
@@ -587,10 +650,11 @@ class DeckBuilderPage:
 
     async def load_deck(self, filename):
         try:
+            await self.flush_pending_save()
             group = self.state['current_deck_group']
             deck = await run.io_bound(persistence.load_deck, filename, group)
             self.state['current_deck'] = deck
-            name = filename.replace('.ydk', '')
+            name = filename[:-4] if filename.lower().endswith('.ydk') else filename
             self.state['current_deck_name'] = name
             self.state['test_hand_state'] = None
 
@@ -616,16 +680,74 @@ class DeckBuilderPage:
             logger.error(f"Error loading deck {filename}: {e}")
             ui.notify(f"Error loading deck: {e}", type='negative')
 
-    async def save_current_deck(self):
+    def schedule_deck_save(self, delay: Optional[float] = None) -> None:
+        """Coalesce rapid deck edits into a single non-blocking background disk write."""
+        if not self.state['current_deck'] or not self.state['current_deck_name']:
+            return
+
+        wait_s = self._save_debounce_seconds if delay is None else max(0.0, float(delay))
+        filename = f"{self.state['current_deck_name']}.ydk"
+        group = self.state['current_deck_group']
+        self._pending_save_payload = (copy.deepcopy(self.state['current_deck']), filename, group)
+
+        if self._save_debounce_task is not None and not self._save_debounce_task.done():
+            self._save_debounce_task.cancel()
+
+        try:
+            loop = asyncio.get_running_loop()
+            self._save_debounce_task = loop.create_task(self._debounced_save_worker(wait_s))
+        except RuntimeError:
+            self._save_debounce_task = None
+
+    async def _debounced_save_worker(self, wait_s: float) -> None:
+        try:
+            if wait_s > 0:
+                await asyncio.sleep(wait_s)
+        except asyncio.CancelledError:
+            return
+        await self._persist_pending_snapshot()
+
+    async def _persist_pending_snapshot(self) -> None:
+        payload = self._pending_save_payload
+        self._pending_save_payload = None
+        if not payload:
+            return
+        deck_copy, filename, group = payload
+        try:
+            await run.io_bound(persistence.save_deck, deck_copy, filename, group)
+        except Exception as e:
+            logger.error(f"Error saving deck {filename}: {e}")
+            ui.notify(f"Error saving deck: {e}", type='negative')
+
+    async def flush_pending_save(self) -> None:
+        """Immediately flush any debounced deck save before switching/exporting/playtesting."""
+        task = self._save_debounce_task
+        self._save_debounce_task = None
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if self._pending_save_payload is not None:
+            await self._persist_pending_snapshot()
+
+    async def save_current_deck(self, notify: bool = True):
         if not self.state['current_deck'] or not self.state['current_deck_name']:
             return
         try:
+            if self._save_debounce_task is not None and not self._save_debounce_task.done():
+                self._save_debounce_task.cancel()
+            self._save_debounce_task = None
+            self._pending_save_payload = None
+
             filename = f"{self.state['current_deck_name']}.ydk"
             group = self.state['current_deck_group']
-            await run.io_bound(persistence.save_deck, self.state['current_deck'], filename, group)
-            ui.notify('Deck saved.', type='positive')
-            self.state['available_decks'] = persistence.list_decks(group)
-            self.render_header.refresh()
+            await run.io_bound(persistence.save_deck, copy.deepcopy(self.state['current_deck']), filename, group)
+            if notify:
+                ui.notify('Deck saved.', type='positive')
+                self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
+                self.render_header.refresh()
         except Exception as e:
             logger.error(f"Error saving deck: {e}")
             ui.notify(f"Error saving deck: {e}", type='negative')
@@ -667,6 +789,7 @@ class DeckBuilderPage:
 
                 filename = f"{self.state['current_deck_name']}.ydk"
                 try:
+                    await self.flush_pending_save()
                     await run.io_bound(
                         persistence.move_deck,
                         filename,
@@ -717,10 +840,9 @@ class DeckBuilderPage:
         self.refresh_deck_area()
 
     def _log_change(self, action: str, card_id: int, quantity: int, target_zone: str, from_zone: str = None):
-        if not self.state['current_deck_name']: return
-
-        group = self.state['current_deck_group']
-        filename = f"{group}_{self.state['current_deck_name']}.ydk"
+        filename = self._changelog_deck_key()
+        if not filename:
+            return
 
         card_data = {
             'card_id': card_id,
@@ -756,7 +878,7 @@ class DeckBuilderPage:
         if target == 'main':
             self.state['test_hand_state'] = None
 
-        await self.save_current_deck()
+        self.schedule_deck_save()
         self._log_change('ADD', card_id, quantity, target)
         self.refresh_zone(target)
         self._refresh_downstream_zones(target)
@@ -904,7 +1026,7 @@ class DeckBuilderPage:
             target_list.remove(card_id)
             if real_target == 'main':
                 self.state['test_hand_state'] = None
-            await self.save_current_deck()
+            self.schedule_deck_save()
             self._log_change('REMOVE', card_id, 1, real_target)
 
             if card_element:
@@ -918,25 +1040,27 @@ class DeckBuilderPage:
     async def apply_filters(self):
         source = self.state['all_api_cards']
         ref_col = self.state['reference_collection']
-        owned_map = {card.card_id: card for card in ref_col.cards} if ref_col else {}
+        owned_map = self._get_owned_card_obj_map()
         state = self.state
         text = (state['search_text'] or '').strip()
         search_scores: Dict[int, float] = {}
         if text:
             lang_code = (config_manager.get_language() or 'en').lower()
-            search_service.sync_from_ygo_service(ygo_service, primary_language=lang_code)
-            source_ids = {card.id for card in source}
-            if source_ids and source_ids.issubset(search_service._cards_by_id.keys()):
-                active_search = search_service
-            else:
-                active_search = SearchService()
-                active_search.build_index(source, primary_language=lang_code)
+            active_search = self._get_gallery_search_service(source, lang_code)
             search_scores = active_search.search_card_scores(
                 text,
                 collection=ref_col,
                 include_description=True,
                 primary_language=lang_code,
             )
+            if not search_scores:
+                candidates = []
+            elif len(self.api_card_map) == len(source) and all(cid in self.api_card_map for cid in search_scores):
+                candidates = [self.api_card_map[cid] for cid in search_scores]
+            else:
+                candidates = [card for card in source if card.id in search_scores]
+        else:
+            candidates = source
 
         card_types = state['filter_card_type']
         if isinstance(card_types, str):
@@ -957,7 +1081,7 @@ class DeckBuilderPage:
         price_active = price_min > 0 or price_max < 1000
         result = []
 
-        for card in source:
+        for card in candidates:
             # Search first because it normally eliminates nearly all cards.
             if text and card.id not in search_scores:
                 continue
@@ -1072,6 +1196,7 @@ class DeckBuilderPage:
 
         state['filtered_items'] = result
         state['page'] = 1
+        state['extra_loaded_pages'] = 0
         self.update_pagination()
         await self.prepare_current_page_images()
         self.refresh_search_results()
@@ -1082,7 +1207,8 @@ class DeckBuilderPage:
 
     async def prepare_current_page_images(self):
         start = (self.state['page'] - 1) * self.state['page_size']
-        end = min(start + self.state['page_size'], len(self.state['filtered_items']))
+        span = (1 + self.state.get('extra_loaded_pages', 0)) * self.state['page_size']
+        end = min(start + span, len(self.state['filtered_items']))
         items = self.state['filtered_items'][start:end]
         if not items: return
 
@@ -1252,9 +1378,10 @@ class DeckBuilderPage:
 
             async def on_group_change(e):
                 if e.value:
+                    await self.flush_pending_save()
                     self.state['current_deck_group'] = e.value
                     persistence.save_ui_state({'deck_builder_last_deck_group': e.value})
-                    self.state['available_decks'] = persistence.list_decks(e.value)
+                    self.state['available_decks'] = await run.io_bound(persistence.list_decks, e.value)
 
                     # Auto-select the first deck in the new group, or None
                     if self.state['available_decks']:
@@ -1356,6 +1483,8 @@ class DeckBuilderPage:
                      self.state['reference_collection'] = await run.io_bound(persistence.load_collection, val)
                 else:
                      self.state['reference_collection'] = None
+                self._invalidate_owned_map_cache()
+                self._get_filtered_owned_map()
 
                 self.render_header.refresh() # Update storage options
                 await self.apply_filters()
@@ -1388,6 +1517,8 @@ class DeckBuilderPage:
 
             async def on_storage_change(e):
                  self.state['reference_storage'] = e.value
+                 self._invalidate_owned_map_cache()
+                 self._get_filtered_owned_map()
                  self.refresh_deck_area()
 
             ui.select(storage_options, value=curr_storage, label='Reference Storage', on_change=on_storage_change) \
@@ -1460,8 +1591,7 @@ class DeckBuilderPage:
 
             # Undo Button
             has_history = False
-            group = self.state['current_deck_group']
-            deck_filename = f"{group}_{self.state['current_deck_name']}.ydk" if self.state['current_deck_name'] else None
+            deck_filename = self._changelog_deck_key()
             if deck_filename:
                  last = self.deck_changelog_manager.get_last_change(deck_filename)
                  has_history = last is not None
@@ -1721,17 +1851,21 @@ class DeckBuilderPage:
         with self.search_results_container:
             # Header is now static in build_ui
 
+            total_items = len(self.state['filtered_items'])
             start = (self.state['page'] - 1) * self.state['page_size']
-            end = min(start + self.state['page_size'], len(self.state['filtered_items']))
+            span = (1 + self.state.get('extra_loaded_pages', 0)) * self.state['page_size']
+            end = min(start + span, total_items)
             items = self.state['filtered_items'][start:end]
 
             with ui.row().classes('w-full items-center justify-between q-mb-xs px-2'):
-                ui.label(f"{start+1}-{end} of {len(self.state['filtered_items'])}").classes('text-xs text-grey')
+                range_label = f"{start+1}-{end} of {total_items}" if total_items else "0 of 0"
+                ui.label(range_label).classes('text-xs text-grey')
                 with ui.row().classes('gap-1'):
                      async def change_page(delta):
-                         new_p = max(1, min(self.state['total_pages'], self.state['page'] + delta))
+                         new_p = max(1, min(max(1, self.state['total_pages']), self.state['page'] + delta))
                          if new_p != self.state['page']:
                              self.state['page'] = new_p
+                             self.state['extra_loaded_pages'] = 0
                              await self.prepare_current_page_images()
                              self.refresh_search_results()
                      ui.button(icon='chevron_left', on_click=lambda: change_page(-1)).props('flat dense color=white')
@@ -1745,11 +1879,8 @@ class DeckBuilderPage:
                         ui.label('Try a different search term or reset active filters.').classes('text-xs oy-text-muted')
                     return
 
-                # Calculate owned counts for the current page
-                owned_map = {}
-                if self.state['reference_collection']:
-                    for c in self.state['reference_collection'].cards:
-                        owned_map[c.card_id] = c.total_quantity
+                # Reuse O(1) cached ownership map
+                owned_map = self._get_filtered_owned_map()
 
                 with ui.grid(columns='repeat(auto-fill, minmax(120px, 1fr))').classes('w-full gap-2').props('id="gallery-list"'):
                     for card in items:
@@ -1790,6 +1921,19 @@ class DeckBuilderPage:
                                  ).classes('oy-quick-add-btn flex-1').on('click.stop', lambda: None)
 
                              self._setup_card_tooltip(card)
+
+                if end < total_items:
+                    async def load_more():
+                        self.state['extra_loaded_pages'] = self.state.get('extra_loaded_pages', 0) + 1
+                        await self.prepare_current_page_images()
+                        self.refresh_search_results()
+
+                    with ui.row().classes('w-full justify-center py-2'):
+                        ui.button(
+                            f'Load More ({total_items - end} remaining)',
+                            icon='expand_more',
+                            on_click=load_more,
+                        ).props('outline dense no-caps color=white size=sm')
 
                 ui.run_javascript('initSortable("gallery-list", "deck", "clone", false)')
 
@@ -2082,7 +2226,7 @@ class DeckBuilderPage:
 
         new_list = [x[0] for x in sortable] + unknown
         setattr(deck, zone, new_list)
-        await self.save_current_deck()
+        self.schedule_deck_save()
         self.refresh_zone(zone)
         ui.notify(f"Sorted {zone} deck.", type='positive')
 
@@ -2219,7 +2363,7 @@ class DeckBuilderPage:
         except Exception as e:
             logger.error(f"Error logging drag action: {e}")
 
-        await self.save_current_deck()
+        self.schedule_deck_save()
 
         # Refresh UI
         zones_to_refresh = set()
@@ -2348,9 +2492,9 @@ class DeckBuilderPage:
         d.open()
 
     async def undo_last_action(self):
-        if not self.state['current_deck_name']: return
-        group = self.state['current_deck_group']
-        filename = f"{group}_{self.state['current_deck_name']}.ydk"
+        filename = self._changelog_deck_key()
+        if not filename:
+            return
 
         last_change = self.deck_changelog_manager.undo_last_change(filename)
         if not last_change:
@@ -2421,7 +2565,7 @@ class DeckBuilderPage:
                     else:
                         ui.notify("Undo Failed: Card not found in target zone.", type='negative')
 
-            await self.save_current_deck()
+            self.schedule_deck_save()
             self.update_zone_headers()
             self.render_header.refresh() # Update Undo button availability
 
@@ -2496,11 +2640,26 @@ class DeckBuilderPage:
 
     def open_in_playtest(self):
         """Navigate to /playtest with the currently active deck pre-selected as P1."""
+        if getattr(self, '_save_debounce_task', None) is not None and not self._save_debounce_task.done():
+            self._save_debounce_task.cancel()
+            self._save_debounce_task = None
+        pending = getattr(self, '_pending_save_payload', None)
+        if pending is not None:
+            self._pending_save_payload = None
+            deck_copy, filename, group = pending
+            try:
+                persistence.save_deck(deck_copy, filename, group)
+            except Exception as e:
+                logger.error(f"Error flushing pending deck save before playtest: {e}")
         url = build_playtest_navigation_url(
             self.state.get('current_deck_name'),
             self.state.get('current_deck_group', 'main'),
         )
         ui.navigate.to(url)
+
+    async def _open_in_playtest_async(self):
+        await self.flush_pending_save()
+        self.open_in_playtest()
 
     @ui.refreshable
     def render_right_subnav(self):
@@ -2527,7 +2686,7 @@ class DeckBuilderPage:
                     ui.button(
                         'Playtest',
                         icon='sports_esports',
-                        on_click=self.open_in_playtest,
+                        on_click=self._open_in_playtest_async,
                     ).props('dense outline no-caps color=secondary').tooltip(
                         'Open current deck as Player 1 on the 2-Deck Playtest Board'
                     )
@@ -2810,7 +2969,7 @@ class DeckBuilderPage:
                             await self.quick_add_card(self.state['filtered_items'][0], 'auto')
 
                      ui.input(placeholder='Search name, set, passcode, storage… (↵ quick-add)', value=self.state['search_text'], on_change=on_search) \
-                        .props('debounce=250 icon=search clearable dense outlined dark input-class=text-white').classes('w-full') \
+                        .props('debounce=120 icon=search clearable dense outlined dark input-class=text-white').classes('w-full') \
                         .on('keydown.enter.prevent', on_search_enter)
 
                 # RESULTS CONTAINER

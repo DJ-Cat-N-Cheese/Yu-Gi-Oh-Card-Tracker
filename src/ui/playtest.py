@@ -70,11 +70,23 @@ def decode_deck_key(key: str) -> Tuple[str, str]:
     return "main", key
 
 
+def format_deck_option_label(group: str, filename: str) -> str:
+    """Format a deck dropdown label cleanly across root and nested folders (group/name)."""
+    stem = filename[:-4] if filename.lower().endswith(".ydk") else filename
+    if not group or group == "main":
+        return stem
+    return f"{group}/{stem}"
+
+
 def _list_all_decks_sync() -> List[Tuple[str, str, str]]:
-    """Return sorted list of (key, group, filename) across all saved deck groups."""
+    """Return sorted list of (key, group, filename) across all saved deck groups (including nested folders)."""
     items: List[Tuple[str, str, str]] = []
-    for group in persistence.list_deck_groups():
-        for fname in sorted(persistence.list_decks(group)):
+    groups = sorted(
+        persistence.list_deck_groups(),
+        key=lambda g: (0 if g == "main" else 1, g.lower()),
+    )
+    for group in groups:
+        for fname in sorted(persistence.list_decks(group), key=lambda f: f.lower()):
             items.append((encode_deck_key(group, fname), group, fname))
     return items
 
@@ -395,7 +407,7 @@ class PlaytestPage:
                 return
 
             deck_options = {
-                key: (f"{fname.replace('.ydk', '')}" if grp == "main" else f"[{grp}] {fname.replace('.ydk', '')}")
+                key: format_deck_option_label(grp, fname)
                 for key, grp, fname in self.available_decks
             }
             p2_options = {SOLO_DECK_KEY: "Solo / Goldfish (Empty P2)"}
