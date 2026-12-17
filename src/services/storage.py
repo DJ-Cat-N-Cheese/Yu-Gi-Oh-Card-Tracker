@@ -373,12 +373,15 @@ class StorageService:
         if not target_s:
             return False
 
+        if remap_to is not None:
+            if remap_to == name or not any(s.name == remap_to for s in collection.storage_definitions):
+                raise ValueError(f"Invalid remap_to storage target: {remap_to!r}")
+
         collection.storage_definitions.remove(target_s)
 
         # Safely clear or remap all entries referencing the deleted storage so
         # no orphaned storage_location / storage_position references remain.
-        safe_remap = remap_to if remap_to and remap_to != name else None
-        CollectionEditor.clear_storage_location(collection, name, remap_to=safe_remap)
+        CollectionEditor.clear_storage_location(collection, name, remap_to=remap_to)
 
         return True
 

@@ -1346,7 +1346,20 @@ class StoragePage:
                 if row.storage_position:
                     ui.label(row.storage_position).classes('text-[10px] font-mono text-amber-300 truncate w-full')
 
-    async def _update_view_model(self, card_id, variant_id, set_code, rarity, language, condition, first_edition, image_id, quantity_change, storage_location=None):
+    async def _update_view_model(
+        self,
+        card_id,
+        variant_id,
+        set_code,
+        rarity,
+        language,
+        condition,
+        first_edition,
+        image_id,
+        quantity_change,
+        storage_location=None,
+        storage_position=None,
+    ):
         """Updates the in-memory rows and refreshes the grid without full reload."""
         rows = self.state['rows']
 
@@ -1359,16 +1372,19 @@ class StoragePage:
             # This update is for a storage location not currently being viewed.
             return
 
+        norm_pos = (storage_position.strip() or None) if isinstance(storage_position, str) else None
         target_row = None
         target_index = -1
 
-        # Find existing row
+        # Find existing row matching exact storage_position as well
         for i, row in enumerate(rows):
+            row_pos = (row.storage_position.strip() or None) if isinstance(row.storage_position, str) else None
             if (row.variant_id == variant_id and
                 row.language == language and
                 row.condition == condition and
                 row.first_edition == first_edition and
-                row.storage_location == storage_location):
+                row.storage_location == storage_location and
+                row_pos == norm_pos):
                 target_row = row
                 target_index = i
                 break
@@ -1412,7 +1428,8 @@ class StoragePage:
                     first_edition=first_edition,
                     image_id=image_id,
                     variant_id=variant_id,
-                    storage_location=storage_location
+                    storage_location=storage_location,
+                    storage_position=norm_pos,
                 )
                 rows.append(new_row)
 
@@ -1460,7 +1477,8 @@ class StoragePage:
                         image_id=data.get('image_id'),
                         variant_id=data.get('variant_id'),
                         mode='ADD',
-                        storage_location=data.get('storage_location')
+                        storage_location=data.get('storage_location'),
+                        storage_position=data.get('storage_position'),
                     )
 
                 # 2. Update Frontend View Model
@@ -1479,7 +1497,8 @@ class StoragePage:
                         first_edition=data['first_edition'],
                         image_id=data.get('image_id'),
                         quantity_change=revert_qty,
-                        storage_location=change_loc
+                        storage_location=change_loc,
+                        storage_position=data.get('storage_position'),
                     )
 
             if last_change.get('type') == 'batch':
@@ -1541,7 +1560,8 @@ class StoragePage:
                     'set_code': row.set_code, 'rarity': row.rarity,
                     'language': row.language, 'condition': row.condition, 'first_edition': row.first_edition,
                     'image_id': row.image_id,
-                    'storage_location': from_loc
+                    'storage_location': from_loc,
+                    'storage_position': row.storage_position,
                 }},
                 {'action': 'ADD', 'quantity': qty, 'card_data': {
                     'card_id': row.api_card.id,
@@ -1549,7 +1569,8 @@ class StoragePage:
                     'set_code': row.set_code, 'rarity': row.rarity,
                     'language': row.language, 'condition': row.condition, 'first_edition': row.first_edition,
                     'image_id': row.image_id,
-                    'storage_location': to_loc
+                    'storage_location': to_loc,
+                    'storage_position': None,
                 }}
             ]
             changelog_manager.log_batch_change(col_file, f"Moved {row.api_card.name}", changes)
@@ -1574,7 +1595,8 @@ class StoragePage:
                 first_edition=row.first_edition,
                 image_id=row.image_id,
                 quantity_change=-qty,
-                storage_location=view_loc
+                storage_location=view_loc,
+                storage_position=row.storage_position,
             )
 
             self.schedule_save()

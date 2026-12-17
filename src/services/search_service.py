@@ -495,7 +495,9 @@ class SearchService:
                     exact_substring_count += 1
 
             # 6. Fuzzy name matches (for typos like "Blue Eys" or diacritic/spelling drift)
-            if len(q_folded) >= 3:
+            # Short-circuit when exact/substring hits already fill the requested limit.
+            fuzzy_target = limit if limit is not None else 50
+            if len(q_folded) >= 3 and exact_substring_count < fuzzy_target:
                 fuzzy_limit = max(limit or 100, 60)
                 fuzzy_cutoff = 65.0 if exact_substring_count == 0 else 78.0
                 for idx, ratio in self._fuzzy_name_matches(q_folded, limit=fuzzy_limit, score_cutoff=fuzzy_cutoff):

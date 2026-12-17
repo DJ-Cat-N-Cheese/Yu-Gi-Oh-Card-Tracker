@@ -237,12 +237,13 @@ def test_fuzzy_multilingual_search_under_50ms_on_13500_cards():
 
 
 def test_search_difflib_fallback_without_rapidfuzz(monkeypatch):
-    catalog = _build_large_synthetic_catalog(2000)
+    catalog = _build_large_synthetic_catalog(13500)
     svc = SearchService()
     svc.build_index(catalog, primary_language="en")
 
     monkeypatch.setattr(search_service_mod, "HAS_RAPIDFUZZ", False)
 
+    # Warm-up trigram index for typo query
     typo_hits = svc.search("Blue Eys", limit=5)
     assert typo_hits
     assert typo_hits[0].card_id == 89631139
@@ -250,6 +251,13 @@ def test_search_difflib_fallback_without_rapidfuzz(monkeypatch):
     de_hits = svc.search("Blauäugiger", limit=5)
     assert de_hits
     assert de_hits[0].card_id == 89631139
+
+    # R1-03: High-cardinality substring query must short-circuit fuzzy scan and stay <50ms under difflib
+    t0 = time.perf_counter()
+    broad_hits = svc.search("Synthetic Dragon", limit=20)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    assert len(broad_hits) == 20
+    assert elapsed_ms < 50.0, f"difflib high-cardinality query took {elapsed_ms:.2f}ms (budget: <50ms)"
 
 
 def test_legacy_collection_json_backward_compatibility(tmp_path):
@@ -377,6 +385,14 @@ def test_storage_positioning_move_rename_and_safe_delete():
     entries = col.cards[0].variants[0].entries
     assert all(e.storage_location == "Prime Binder" for e in entries)
     assert {e.storage_position for e in entries} == {"P1-S1", "P2-S3"}
+
+    # R1-02: Invalid or self-referential remap_to must raise ValueError without mutating collection
+    with pytest.raises(ValueError):
+        storage_svc.delete_storage(col, "Prime Binder", remap_to="NonExistentBox")
+    with pytest.raises(ValueError):
+        storage_svc.delete_storage(col, "Prime Binder", remap_to="Prime Binder")
+    assert storage_svc.get_storage(col, "Prime Binder") is not None
+    assert all(e.storage_location == "Prime Binder" for e in col.cards[0].variants[0].entries)
 
     # Safe delete with remap_to="Bulk Box" merges entries cleanly and clears obsolete binder positions
     assert storage_svc.delete_storage(col, "Prime Binder", remap_to="Bulk Box")
@@ -603,3 +619,96 @@ def test_build_deck_pull_list_grouped_and_missing():
     assert simple_pull.total_cards_owned == 1
     assert simple_pull.total_cards_missing == 1
     assert simple_pull.missing_cards[0].card_name == "Card #99999999"
+
+
+def test_storage_page_right_click_and_undo_preserves_storage_position(tmp_path):
+    """R1-01: Right-clicking a specific slotted stack removes that exact stack in UI & backend, and Undo restores its slot."""
+    from src.core.changelog_manager import ChangelogManager
+
+    mock_ui = MagicMock()
+    storage_module = import_with_module_mocks(
+        "src.ui.storage",
+        {"nicegui": mock_ui, "nicegui.ui": mock_ui},
+    )
+
+    isolated_changelog = ChangelogManager(str(tmp_path / "changelogs"))
+    bewd = ApiCard(
+        id=89631139,
+        name="Blue-Eyes White Dragon",
+        type="Normal Monster",
+        frameType="normal",
+        desc="...",
+        card_sets=[ApiCardSet(set_name="LOB", set_code="LOB-EN001", set_rarity="Ultra Rare")],
+    )
+    col = Collection(
+        name="Binder Test",
+        storage_definitions=[
+            StorageDefinition(name="Trade Binder", type="Binder", layout_type="binder", pages=10, rows=3, cols=3)
+        ],
+        cards=[],
+    )
+    CollectionEditor.apply_change(
+        col, bewd, "LOB-EN001", "Ultra Rare", "EN", 1, "Near Mint", True,
+        variant_id="v_bewd", mode="ADD", storage_location="Trade Binder", storage_position="P1-S1"
+    )
+    CollectionEditor.apply_change(
+        col, bewd, "LOB-EN001", "Ultra Rare", "EN", 1, "Near Mint", True,
+        variant_id="v_bewd", mode="ADD", storage_location="Trade Binder", storage_position="P2-S4"
+    )
+
+    with patch.object(storage_module, "persistence") as mock_pers, \
+         patch.object(storage_module, "config_manager") as mock_cfg, \
+         patch.object(storage_module, "changelog_manager", isolated_changelog), \
+         patch.object(storage_module, "ygo_service") as mock_ygo:
+        mock_pers.list_collections.return_value = ["binder_test.json"]
+        mock_pers.load_ui_state.return_value = {}
+        mock_cfg.get_language.return_value = "en"
+        mock_ygo._cards_cache = {"en": [bewd]}
+
+        page = storage_module.StoragePage()
+        page.state["current_collection"] = col
+        page.state["selected_collection_file"] = "binder_test.json"
+        page.state["current_storage"] = {"name": "Trade Binder", "layout_type": "binder", "pages": 10, "rows": 3, "cols": 3}
+        page.state["in_storage_only"] = True
+        page.schedule_save = MagicMock()
+        page.render_detail_grid = MagicMock()
+        page.render_detail_grid.refresh = MagicMock()
+        page.render_pagination_controls = MagicMock()
+        page.render_pagination_controls.refresh = MagicMock()
+        page.render_undo_button = MagicMock()
+        page.render_undo_button.refresh = MagicMock()
+
+        row_p1 = storage_module.StorageRow(
+            api_card=bewd, set_code="LOB-EN001", set_name="LOB", rarity="Ultra Rare",
+            image_url="", quantity=1, language="EN", condition="Near Mint", first_edition=True,
+            image_id=None, variant_id="v_bewd", storage_location="Trade Binder", storage_position="P1-S1",
+        )
+        row_p2 = storage_module.StorageRow(
+            api_card=bewd, set_code="LOB-EN001", set_name="LOB", rarity="Ultra Rare",
+            image_url="", quantity=1, language="EN", condition="Near Mint", first_edition=True,
+            image_id=None, variant_id="v_bewd", storage_location="Trade Binder", storage_position="P2-S4",
+        )
+        page.state["rows"] = [row_p1, row_p2]
+
+        # Right-click P2-S4: must remove P2-S4 (not P1-S1) in both backend and UI rows
+        asyncio.run(page.handle_right_click(None, row_p2))
+
+        backend_binder_positions = sorted(
+            e.storage_position
+            for e in col.cards[0].variants[0].entries
+            if e.storage_location == "Trade Binder"
+        )
+        assert backend_binder_positions == ["P1-S1"]
+        assert [r.storage_position for r in page.state["rows"]] == ["P1-S1"]
+
+        # Undo: must restore P2-S4 in both backend and UI rows
+        asyncio.run(page.undo_last_action())
+
+        backend_binder_positions_after_undo = sorted(
+            e.storage_position
+            for e in col.cards[0].variants[0].entries
+            if e.storage_location == "Trade Binder"
+        )
+        assert backend_binder_positions_after_undo == ["P1-S1", "P2-S4"]
+        assert sorted(r.storage_position for r in page.state["rows"]) == ["P1-S1", "P2-S4"]
+
