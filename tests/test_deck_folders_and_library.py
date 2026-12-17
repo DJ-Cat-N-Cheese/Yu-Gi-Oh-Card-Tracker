@@ -516,3 +516,149 @@ def test_playtest_nested_folder_listing_and_labels(tmp_path):
 
     resolved = _resolve_initial_deck_key(all_decks, "NestedDeck", "Tournament/2026")
     assert resolved == encode_deck_key("Tournament/2026", "NestedDeck.ydk")
+
+
+# ---------------------------------------------------------------------------
+# 5. Review Round 1 Regression Tests (R1-01 .. R1-04)
+# ---------------------------------------------------------------------------
+
+
+def test_r1_01_debounced_save_cancelled_on_delete_and_flushed_on_create_and_group_switch(tmp_path):
+    mock_ui = MagicMock()
+    captured_buttons = {}
+
+    def _capture_button(label, *args, **kwargs):
+        if "on_click" in kwargs:
+            captured_buttons[label] = kwargs["on_click"]
+        return MagicMock()
+
+    mock_ui.button.side_effect = _capture_button
+    input_mock = MagicMock()
+    input_mock.value = "NewGroup"
+    mock_ui.input.return_value = input_mock
+
+    db_mod = import_with_module_mocks(
+        "src.ui.deck_builder",
+        {"nicegui": mock_ui, "nicegui.ui": mock_ui, "nicegui.run": mock_ui.run},
+    )
+
+    pm = _make_pm(tmp_path)
+    pm.save_deck(Deck(name="DeckA", main=[1]), "DeckA.ydk", "main")
+    pm.save_deck(Deck(name="DeckB", main=[2]), "DeckB.ydk", "main")
+
+    async def fake_io_bound(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    with patch.object(db_mod, "persistence", pm), \
+         patch.object(db_mod, "config_manager") as cfg_mock, \
+         patch.object(db_mod, "run") as run_mock, \
+         patch.object(db_mod, "ui", mock_ui):
+        cfg_mock.get_deck_builder_page_size.return_value = 60
+        run_mock.io_bound = AsyncMock(side_effect=fake_io_bound)
+
+        page = db_mod.DeckBuilderPage()
+        page.refresh_zone = MagicMock()
+        page.update_zone_headers = MagicMock()
+        page.render_header = MagicMock()
+        page.refresh_deck_area = MagicMock()
+        page.deck_changelog_manager = MagicMock()
+        page._save_debounce_seconds = 0.05
+
+        async def _run_scenario():
+            # (a) Deleting DeckA with a pending debounced save must NOT resurrect DeckA.ydk
+            page.state["current_deck_group"] = "main"
+            page.state["available_decks"] = ["DeckA.ydk", "DeckB.ydk"]
+            page.state["current_deck"] = Deck(name="DeckA", main=[1])
+            page.state["current_deck_name"] = "DeckA"
+
+            await page.add_card_to_deck(89631139, 1, "main")
+            assert page._pending_save_payload is not None
+
+            await page.delete_current_deck()
+            confirm_delete = captured_buttons["Delete"]
+            await confirm_delete()
+            await asyncio.sleep(0.1)
+
+            assert not (tmp_path / "decks" / "DeckA.ydk").exists()
+            assert page.state["current_deck_name"] == "DeckB"
+
+            # (b) Creating DeckC while DeckB has pending edits must flush DeckB to disk
+            await page.add_card_to_deck(89631139, 1, "main")
+            await page.add_card_to_deck(46986414, 1, "main")
+            await page.create_new_deck("DeckC")
+
+            assert pm.load_deck("DeckB.ydk", "main").main == [2, 89631139, 46986414]
+            assert (tmp_path / "decks" / "DeckC.ydk").exists()
+
+            # (c) Creating a new group while DeckC has pending edits must flush DeckC to disk
+            await page.add_card_to_deck(14558127, 1, "main")
+            page.open_new_group_dialog()
+            create_group_cb = captured_buttons["Create"]
+            await create_group_cb()
+
+            assert pm.load_deck("DeckC.ydk", "main").main == [14558127]
+            assert page.state["current_deck_group"] == "NewGroup"
+
+        asyncio.run(_run_scenario())
+
+
+def test_r1_02_symlink_ydk_file_and_symlink_group_rejected(tmp_path):
+    pm = _make_pm(tmp_path)
+    outside = tmp_path / "outside.ydk"
+    outside.write_text("#main\n99999999\n", encoding="utf-8")
+
+    evil_link = tmp_path / "decks" / "evil.ydk"
+    os.symlink(str(outside), str(evil_link))
+
+    with pytest.raises(ValueError, match="escapes decks directory"):
+        pm.load_deck("evil.ydk", "main")
+    with pytest.raises(ValueError, match="escapes decks directory"):
+        pm.save_deck(_sample_deck("Overwrite"), "evil.ydk", "main")
+    with pytest.raises(ValueError, match="escapes decks directory"):
+        pm.save_deck_content("#main\n1\n", "evil.ydk", "main")
+    with pytest.raises(ValueError, match="escapes decks directory"):
+        pm.delete_deck("evil.ydk", "main")
+    with pytest.raises(ValueError, match="escapes decks directory"):
+        pm.rename_deck("evil.ydk", "renamed.ydk", "main")
+    with pytest.raises(ValueError, match="escapes decks directory"):
+        pm.duplicate_deck("evil.ydk", group="main")
+    with pytest.raises(ValueError, match="escapes decks directory"):
+        pm.move_deck("evil.ydk", "main", "Other")
+
+    # Outside file must be completely untouched
+    assert outside.exists()
+    assert outside.read_text(encoding="utf-8") == "#main\n99999999\n"
+
+    # Internal symlink group must also be rejected by delete_deck_group and rename_deck_group
+    pm.save_deck(_sample_deck("Real"), "Real.ydk", "RealGroup")
+    internal_link = tmp_path / "decks" / "InternalLink"
+    os.symlink(str(tmp_path / "decks" / "RealGroup"), str(internal_link))
+
+    with pytest.raises(ValueError, match="symlink"):
+        pm.delete_deck_group("InternalLink", mode="delete_contents")
+    with pytest.raises(ValueError, match="symlink"):
+        pm.rename_deck_group("InternalLink", "RenamedLink")
+
+    assert pm.load_deck("Real.ydk", "RealGroup").main == [89631139, 89631139, 89631139, 14558127]
+
+
+def test_r1_03_rename_deck_group_rejects_subtree_depth_overflow(tmp_path):
+    pm = _make_pm(tmp_path)
+    pm.save_deck(_sample_deck("Deep"), "Deep.ydk", "A/B/C/D/E")
+
+    with pytest.raises(ValueError, match="maximum folder depth"):
+        pm.rename_deck_group("A/B/C", "X/Y/Z/W")
+
+    assert "A/B/C/D/E" in pm.list_deck_groups()
+    assert pm.load_deck("Deep.ydk", "A/B/C/D/E").main == [89631139, 89631139, 89631139, 14558127]
+
+
+def test_r1_04_move_deck_missing_source_does_not_create_destination_dir(tmp_path):
+    pm = _make_pm(tmp_path)
+
+    with pytest.raises(FileNotFoundError):
+        pm.move_deck("nonexistent.ydk", "main", "GhostTarget")
+
+    assert not (tmp_path / "decks" / "GhostTarget").exists()
+    assert "GhostTarget" not in pm.list_deck_groups()
+

@@ -719,6 +719,14 @@ class DeckBuilderPage:
             logger.error(f"Error saving deck {filename}: {e}")
             ui.notify(f"Error saving deck: {e}", type='negative')
 
+    def cancel_pending_save(self) -> None:
+        """Cancel any pending debounced save without writing to disk (e.g., before deleting a deck)."""
+        task = self._save_debounce_task
+        self._save_debounce_task = None
+        if task is not None and not task.done():
+            task.cancel()
+        self._pending_save_payload = None
+
     async def flush_pending_save(self) -> None:
         """Immediately flush any debounced deck save before switching/exporting/playtesting."""
         task = self._save_debounce_task
@@ -736,10 +744,7 @@ class DeckBuilderPage:
         if not self.state['current_deck'] or not self.state['current_deck_name']:
             return
         try:
-            if self._save_debounce_task is not None and not self._save_debounce_task.done():
-                self._save_debounce_task.cancel()
-            self._save_debounce_task = None
-            self._pending_save_payload = None
+            self.cancel_pending_save()
 
             filename = f"{self.state['current_deck_name']}.ydk"
             group = self.state['current_deck_group']
@@ -825,6 +830,7 @@ class DeckBuilderPage:
 
     async def create_new_deck(self, name):
         if not name: return
+        await self.flush_pending_save()
         if self._is_duplicate_deck(name):
              ui.notify("Deck already exists!", type='warning')
              return
@@ -1261,6 +1267,7 @@ class DeckBuilderPage:
                     ui.notify("Group already exists!", type='warning')
                     return
 
+                await self.flush_pending_save()
                 name = persistence.create_deck_group(name)
 
                 self.state['available_deck_groups'] = persistence.list_deck_groups()
@@ -1446,6 +1453,7 @@ class DeckBuilderPage:
                              return
 
                         try:
+                            self.cancel_pending_save()
                             filename = f"{name}.ydk"
                             # Save current deck content to new file
                             await run.io_bound(persistence.save_deck, self.state['current_deck'], filename, group)
@@ -2241,6 +2249,7 @@ class DeckBuilderPage:
 
             async def confirm():
                 try:
+                    self.cancel_pending_save()
                     filename = f"{self.state['current_deck_name']}.ydk"
                     group = self.state['current_deck_group']
                     # Use run.io_bound to keep UI responsive

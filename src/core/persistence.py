@@ -177,6 +177,28 @@ class PersistenceManager:
             raise ValueError("Deck path escapes decks directory")
         return candidate
 
+    def _resolve_safe_deck_file(
+        self,
+        group: str,
+        filename: str,
+        *,
+        create_dir: bool = False,
+    ) -> Tuple[str, str, str]:
+        """Validate group + filename and ensure the final .ydk path stays strictly inside self.decks_dir."""
+        clean_group = self.normalize_deck_group(group)
+        clean_filename = self._sanitize_deck_filename(filename)
+        group_dir = self._get_group_dir(clean_group, create=create_dir)
+
+        rel_parts = ([*clean_group.split('/'), clean_filename] if clean_group != 'main' else [clean_filename])
+        self._resolve_safe_deck_path(*rel_parts)
+
+        filepath = os.path.join(group_dir, clean_filename)
+        root_real = os.path.realpath(self.decks_dir)
+        file_real = os.path.realpath(filepath)
+        if file_real == root_real or not file_real.startswith(root_real + os.sep):
+            raise ValueError("Deck file path escapes decks directory")
+        return clean_group, clean_filename, filepath
+
     def list_deck_groups(self) -> List[str]:
         """Returns a sorted list of available deck groups across nested folders. 'main' is always included."""
         groups = ['main']
@@ -287,9 +309,31 @@ class PersistenceManager:
         if clean_new.lower().startswith(clean_old.lower() + '/'):
             raise ValueError("Cannot move a folder into its own descendant")
 
+        raw_old_dir = os.path.join(self.decks_dir, *clean_old.split('/'))
+        if os.path.islink(raw_old_dir):
+            raise ValueError("Refusing to rename symlinked deck group")
+
         old_dir = self._get_group_dir(clean_old, create=False)
         if not os.path.isdir(old_dir):
             raise FileNotFoundError(f"Deck group '{clean_old}' not found")
+
+        # Ensure moving the subtree cannot push any nested descendant past MAX_DECK_FOLDER_DEPTH
+        max_subtree_depth = 0
+        for dirpath, dirnames, _ in os.walk(old_dir):
+            dirnames[:] = [
+                d for d in dirnames
+                if not d.startswith('.') and not os.path.islink(os.path.join(dirpath, d))
+            ]
+            if dirpath != old_dir:
+                rel = os.path.relpath(dirpath, old_dir)
+                depth = len(rel.split(os.sep))
+                if depth > max_subtree_depth:
+                    max_subtree_depth = depth
+        new_depth = len(clean_new.split('/'))
+        if new_depth + max_subtree_depth > MAX_DECK_FOLDER_DEPTH:
+            raise ValueError(
+                f"Renaming deck group would exceed maximum folder depth of {MAX_DECK_FOLDER_DEPTH}"
+            )
 
         new_dir = self._resolve_safe_deck_path(*clean_new.split('/'))
         new_parent = os.path.dirname(new_dir)
@@ -333,6 +377,10 @@ class PersistenceManager:
         if mode not in {"move_to_main", "delete_contents"}:
             raise ValueError(f"Unsupported delete mode: {mode}")
 
+        raw_group_dir = os.path.join(self.decks_dir, *clean_group.split('/'))
+        if os.path.islink(raw_group_dir):
+            raise ValueError("Refusing to delete symlinked deck group")
+
         group_dir = self._get_group_dir(clean_group, create=False)
         if not os.path.isdir(group_dir):
             raise FileNotFoundError(f"Deck group '{clean_group}' not found")
@@ -356,6 +404,8 @@ class PersistenceManager:
                     if not fname.lower().endswith('.ydk') or fname.startswith('.'):
                         continue
                     src_file = os.path.join(dirpath, fname)
+                    if os.path.islink(src_file):
+                        continue
                     dest_fname = fname
                     if dest_fname.lower() in existing_main_lower:
                         stem = fname[:-4]
@@ -381,10 +431,8 @@ class PersistenceManager:
 
     def load_deck(self, filename: str, group: str = 'main') -> Deck:
         """Loads a deck from a .ydk file in a specific group."""
-        group_dir = self._get_group_dir(group, create=False)
-        filename = self._sanitize_deck_filename(filename)
-        logger.info(f"Loading deck: {filename} from group {group}")
-        filepath = os.path.join(group_dir, filename)
+        clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
+        logger.info(f"Loading deck: {filename} from group {clean_group}")
         if not os.path.exists(filepath):
             logger.error(f"Deck file {filename} not found.")
             raise FileNotFoundError(f"Deck file {filename} not found.")
@@ -428,10 +476,8 @@ class PersistenceManager:
 
     def save_deck(self, deck: Deck, filename: str, group: str = 'main'):
         """Atomically saves a deck to a .ydk file in a specific group."""
-        group_dir = self._get_group_dir(group, create=True)
-        filename = self._sanitize_deck_filename(filename)
-        logger.info(f"Saving deck: {filename} to group {group}")
-        filepath = os.path.join(group_dir, filename)
+        clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
+        logger.info(f"Saving deck: {filename} to group {clean_group}")
 
         def _write(f):
             f.write("#created by OpenYugi\n")
@@ -455,10 +501,8 @@ class PersistenceManager:
 
     def save_deck_content(self, content: str, filename: str, group: str = 'main'):
         """Atomically saves raw .ydk content to a deck file in a specific group."""
-        group_dir = self._get_group_dir(group, create=True)
-        filename = self._sanitize_deck_filename(filename)
-        logger.info(f"Saving imported deck content: {filename} to group {group}")
-        filepath = os.path.join(group_dir, filename)
+        clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
+        logger.info(f"Saving imported deck content: {filename} to group {clean_group}")
 
         try:
             self._atomic_write_text(filepath, lambda f: f.write(content))
@@ -468,10 +512,8 @@ class PersistenceManager:
 
     def delete_deck(self, filename: str, group: str = 'main'):
         """Deletes a deck file in a specific group."""
-        group_dir = self._get_group_dir(group, create=False)
-        filename = self._sanitize_deck_filename(filename)
-        logger.info(f"Deleting deck: {filename} from group {group}")
-        filepath = os.path.join(group_dir, filename)
+        clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
+        logger.info(f"Deleting deck: {filename} from group {clean_group}")
         if os.path.exists(filepath):
             try:
                 os.remove(filepath)
@@ -483,13 +525,9 @@ class PersistenceManager:
 
     def rename_deck(self, old_filename: str, new_filename: str, group: str = 'main') -> str:
         """Atomically rename a deck inside a group with case-insensitive collision checks."""
-        clean_group = self.normalize_deck_group(group)
-        clean_old = self._sanitize_deck_filename(old_filename)
-        clean_new = self._sanitize_deck_filename(new_filename)
-
-        group_dir = self._get_group_dir(clean_group, create=False)
-        old_path = os.path.join(group_dir, clean_old)
-        new_path = os.path.join(group_dir, clean_new)
+        clean_group, clean_old, old_path = self._resolve_safe_deck_file(group, old_filename, create_dir=False)
+        _, clean_new, new_path = self._resolve_safe_deck_file(clean_group, new_filename, create_dir=False)
+        group_dir = os.path.dirname(old_path)
 
         if not os.path.exists(old_path):
             raise FileNotFoundError(f"Deck file {clean_old} not found in group {clean_group}")
@@ -525,12 +563,9 @@ class PersistenceManager:
         target_group: Optional[str] = None,
     ) -> str:
         """Duplicate a deck file atomically, auto-generating a unique '(Copy).ydk' name if omitted."""
-        clean_group = self.normalize_deck_group(group)
+        clean_group, clean_src, src_path = self._resolve_safe_deck_file(group, filename, create_dir=False)
         clean_target_group = self.normalize_deck_group(target_group if target_group is not None else clean_group)
-        clean_src = self._sanitize_deck_filename(filename)
 
-        src_dir = self._get_group_dir(clean_group, create=False)
-        src_path = os.path.join(src_dir, clean_src)
         if not os.path.exists(src_path):
             raise FileNotFoundError(f"Deck file {clean_src} not found in group {clean_group}")
 
@@ -553,34 +588,36 @@ class PersistenceManager:
             if clean_dest.lower() in existing_lower:
                 raise FileExistsError(f"Deck file {clean_dest} already exists in group {clean_target_group}")
 
-        dest_path = os.path.join(dest_dir, clean_dest)
+        _, _, dest_path = self._resolve_safe_deck_file(clean_target_group, clean_dest, create_dir=True)
         self._atomic_write_text(dest_path, lambda f: f.write(content))
         return clean_dest
 
     def move_deck(self, filename: str, source_group: str, destination_group: str):
         """Atomically move a deck between groups (including nested folders) without overwriting another deck."""
-        filename = self._sanitize_deck_filename(filename)
-        source_group = self.normalize_deck_group(source_group)
-        destination_group = self.normalize_deck_group(destination_group)
+        clean_source, filename, source_path = self._resolve_safe_deck_file(
+            source_group, filename, create_dir=False
+        )
+        clean_dest = self.normalize_deck_group(destination_group)
 
-        if source_group == destination_group:
+        if clean_source == clean_dest:
             raise ValueError("Source and destination deck groups must be different")
 
-        source_path = os.path.join(self._get_group_dir(source_group, create=False), filename)
-        destination_dir = self._get_group_dir(destination_group, create=True)
-        destination_path = os.path.join(destination_dir, filename)
-
         if not os.path.exists(source_path):
-            raise FileNotFoundError(f"Deck file {filename} not found in group {source_group}")
+            raise FileNotFoundError(f"Deck file {filename} not found in group {clean_source}")
+
+        _, _, destination_path = self._resolve_safe_deck_file(
+            clean_dest, filename, create_dir=True
+        )
+        destination_dir = os.path.dirname(destination_path)
         destination_filenames = os.listdir(destination_dir)
         if filename.lower() in {existing_filename.lower() for existing_filename in destination_filenames}:
-            raise FileExistsError(f"Deck file {filename} already exists in group {destination_group}")
+            raise FileExistsError(f"Deck file {filename} already exists in group {clean_dest}")
 
         logger.info(
             "Moving deck %s from group %s to group %s",
             filename,
-            source_group,
-            destination_group,
+            clean_source,
+            clean_dest,
         )
         os.replace(source_path, destination_path)
 
