@@ -21,8 +21,10 @@ from src.services.deck_analytics import (
 )
 from src.core.config import config_manager
 from src.ui.collection import build_storage_navigation_url
+from src.ui.components.deck_library_view import DeckLibraryController, DeckLibraryView
 from src.ui.components.filter_pane import FilterPane
 from src.ui.components.single_card_view import SingleCardView
+from src.services.deck_library import deck_library_service
 from src.ui.theme import page_header
 from dataclasses import dataclass
 from typing import Any, List, Optional, Dict, Set, Tuple
@@ -30,11 +32,20 @@ from urllib.parse import urlencode
 import logging
 import asyncio
 import copy
+import inspect
 import os
 import uuid
 import json
 
 logger = logging.getLogger(__name__)
+
+
+async def _run_io(func, *args, **kwargs):
+    """Run blocking filesystem work off NiceGUI's event loop, tolerating sync MagicMock tests."""
+    res = run.io_bound(func, *args, **kwargs)
+    if inspect.isawaitable(res):
+        return await res
+    return func(*args, **kwargs)
 
 
 def build_playtest_navigation_url(
@@ -60,7 +71,12 @@ class DeckCardViewModel:
     main_quantity: int = 0
 
 class DeckBuilderPage:
-    def __init__(self):
+    def __init__(
+        self,
+        initial_deck: Optional[str] = None,
+        initial_group: Optional[str] = None,
+        initial_view: Optional[str] = None,
+    ):
         ui.add_head_html('<script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>')
         ui.add_head_html('<style>.sortable-ghost-custom { opacity: 0.5; }</style>')
         ui.add_body_html('''
@@ -183,15 +199,48 @@ class DeckBuilderPage:
 
             'active_right_tab': 'zones',  # 'zones' | 'hand' | 'pull'
             'test_hand_state': None,      # Optional[TestHandState]
+            'active_workspace': (
+                'editor'
+                if initial_deck
+                else (initial_view if initial_view in ('library', 'editor') else 'library')
+            ),
 
             'loading': False
         }
+
+        self._initial_deck_param: Optional[str] = initial_deck
+        self._initial_group_param: Optional[str] = initial_group
+        self.library_workspace_container = None
+        self.editor_workspace_container = None
 
         self.single_card_view = SingleCardView()
         self.filter_pane: Optional[FilterPane] = None
         self.api_card_map = {} # ID -> ApiCard
         self.alt_art_map = {} # Alt Art Image ID -> Base Card ID
         self.dragged_item = None
+
+        self.library_view = DeckLibraryView(
+            controller=DeckLibraryController(deck_library_service),
+            on_open_deck=self.open_deck_from_library,
+            on_create_deck_in_folder=lambda folder: self.open_new_deck_dialog(
+                target_folder=folder, initial_tab='new'
+            ),
+            on_import_ydk_in_folder=lambda folder: self.open_new_deck_dialog(
+                target_folder=folder, initial_tab='import'
+            ),
+            on_playtest_deck=lambda folder, name: ui.navigate.to(
+                build_playtest_navigation_url(name, folder)
+            ),
+            on_before_deck_mutation=self._handle_before_library_mutation,
+            on_deck_mutated=self._handle_library_mutation_complete,
+            get_owned_map=lambda: (
+                self._get_filtered_owned_map()
+                if self.state.get('reference_collection')
+                else None
+            ),
+            get_alt_art_map=lambda: self.alt_art_map,
+            get_api_card_map=lambda: self.api_card_map,
+        )
 
         self.search_results_container = None
         self.deck_area_container = None
@@ -548,7 +597,45 @@ class DeckBuilderPage:
     async def load_initial_data(self):
         self.state['loading'] = True
         try:
-            # Load API Data
+            # 1. Fast Deck Library & Reference Collection bootstrap (renders /decks instantly)
+            self.state['available_deck_groups'] = await _run_io(persistence.list_deck_groups)
+
+            if self._initial_group_param:
+                try:
+                    req_group = persistence.normalize_deck_group(self._initial_group_param)
+                    if req_group in self.state['available_deck_groups']:
+                        self.state['current_deck_group'] = req_group
+                except ValueError:
+                    pass
+
+            if self.state['current_deck_group'] not in self.state['available_deck_groups']:
+                self.state['current_deck_group'] = 'main'
+
+            self.state['available_decks'] = await _run_io(
+                persistence.list_decks, self.state['current_deck_group']
+            )
+
+            cols = await _run_io(persistence.list_collections)
+            self.state['available_collections'] = cols
+
+            target_col = self.state.get('reference_collection_name')
+            if target_col and target_col in cols:
+                try:
+                    self.state['reference_collection'] = await _run_io(persistence.load_collection, target_col)
+                except Exception as e:
+                    logger.error(f"Failed to load reference collection {target_col}: {e}")
+                    self.state['reference_collection'] = None
+            else:
+                self.state['reference_collection'] = None
+                self.state['reference_collection_name'] = None
+            self._invalidate_owned_map_cache()
+            self._get_filtered_owned_map()
+
+            if self.library_view._mounted:
+                await self.library_view.refresh_data()
+            self._safe_refresh_topbar()
+
+            # 2. Load Card Database & Banlists for Deck Editor
             lang = (config_manager.get_language() or 'en').lower()
             api_cards = await ygo_service.load_card_database(lang)
             self.state['all_api_cards'] = api_cards
@@ -604,47 +691,34 @@ class DeckBuilderPage:
 
             self.state.update(await ygo_service.get_filter_metadata(lang))
 
-            # Load Decks List
-            self.state['available_deck_groups'] = persistence.list_deck_groups()
-
-            # Ensure the saved group exists or fallback to main
-            if self.state['current_deck_group'] not in self.state['available_deck_groups']:
-                self.state['current_deck_group'] = 'main'
-
-            self.state['available_decks'] = persistence.list_decks(self.state['current_deck_group'])
-
-            # Load Collections List (for reference)
-            cols = persistence.list_collections()
-            self.state['available_collections'] = cols
-
-            # Load Reference Collection
-            target_col = self.state.get('reference_collection_name')
-
-            if target_col and target_col in cols:
-                 try:
-                    self.state['reference_collection'] = await run.io_bound(persistence.load_collection, target_col)
-                 except Exception as e:
-                    logger.error(f"Failed to load reference collection {target_col}: {e}")
-                    self.state['reference_collection'] = None
-            else:
-                 self.state['reference_collection'] = None
-                 self.state['reference_collection_name'] = None
-            self._invalidate_owned_map_cache()
-            self._get_filtered_owned_map()
-
-            # Load Deck if present in session
-            if self.state['current_deck_name']:
-                 await self.load_deck(f"{self.state['current_deck_name']}.ydk")
+            # Load requested deck or session deck
+            if self._initial_deck_param:
+                req_file = (
+                    self._initial_deck_param
+                    if self._initial_deck_param.lower().endswith('.ydk')
+                    else f"{self._initial_deck_param}.ydk"
+                )
+                await self.load_deck(req_file)
+            elif self.state['current_deck_name']:
+                candidate_file = f"{self.state['current_deck_name']}.ydk"
+                if candidate_file in self.state['available_decks']:
+                    await self.load_deck(candidate_file)
 
             # Apply initial filters
             await self.apply_filters()
-            self.filter_pane.update_options()
+            if self.filter_pane:
+                self.filter_pane.update_options()
+
+            # Refresh Deck Library once more with alt_art_map populated
+            if self.alt_art_map:
+                await self.library_view.refresh_data()
 
         except Exception as e:
             logger.error(f"Error loading initial data: {e}", exc_info=True)
             ui.notify(f"Error loading data: {e}", type='negative')
         finally:
             self.state['loading'] = False
+            self._safe_refresh_topbar()
             self.render_header.refresh()
             self.refresh_search_results()
 
@@ -1286,19 +1360,46 @@ class DeckBuilderPage:
             ui.button('Create', on_click=create).props('color=positive')
         d.open()
 
-    def open_new_deck_dialog(self):
-        with ui.dialog() as d, ui.card().classes('w-[600px] max-w-full'):
-             ui.label('Create New Deck').classes('text-h6')
+    def open_new_deck_dialog(
+        self,
+        target_folder: Optional[str] = None,
+        initial_tab: str = 'new',
+        open_in_editor: bool = True,
+    ):
+        groups = list(self.state.get('available_deck_groups') or ['main'])
+        if 'main' not in groups:
+            groups.insert(0, 'main')
+        chosen_folder = target_folder or self.state.get('current_deck_group') or 'main'
+        if chosen_folder not in groups:
+            groups.append(chosen_folder)
+        folder_options = {g: ('Main (Root)' if g == 'main' else g) for g in groups}
+
+        with ui.dialog() as d, ui.card().classes('w-[600px] max-w-[95vw]'):
+             ui.label('Create or Import Deck').classes('text-h6')
+             folder_select = ui.select(
+                 folder_options,
+                 value=chosen_folder,
+                 label='Target Folder',
+             ).props('dense outlined dark').classes('w-full q-mb-sm')
              with ui.tabs().classes('w-full') as tabs:
                  t_new = ui.tab('New Empty')
                  t_import = ui.tab('Import .ydk')
                  t_url = ui.tab('Import from URL')
-             with ui.tab_panels(tabs, value=t_new).classes('w-full'):
+             initial_panel = t_import if initial_tab == 'import' else (t_url if initial_tab == 'url' else t_new)
+             with ui.tab_panels(tabs, value=initial_panel).classes('w-full'):
                  with ui.tab_panel(t_new):
                      name_input = ui.input('Deck Name').classes('w-full')
                      async def create():
+                         folder = folder_select.value or 'main'
+                         await self.flush_pending_save()
+                         self.state['current_deck_group'] = folder
+                         self.state['available_decks'] = await run.io_bound(persistence.list_decks, folder)
+                         persistence.save_ui_state({'deck_builder_last_deck_group': folder})
                          await self.create_new_deck(name_input.value)
+                         await self.library_view.refresh_data()
                          d.close()
+                         if open_in_editor and self.state.get('current_deck'):
+                             await self.set_workspace('editor')
                      ui.button('Create', on_click=create).props('color=positive').classes('w-full q-mt-md')
                  with ui.tab_panel(t_import):
                      ui.label('Select .ydk file').classes('text-sm text-grey')
@@ -1320,11 +1421,17 @@ class DeckBuilderPage:
 
                              name = os.path.basename(raw_name).replace('.ydk', '')
                              filename = f"{name}.ydk"
-                             group = self.state['current_deck_group']
+                             group = folder_select.value or self.state['current_deck_group'] or 'main'
+                             await self.flush_pending_save()
+                             self.state['current_deck_group'] = group
+                             persistence.save_ui_state({'deck_builder_last_deck_group': group})
                              await run.io_bound(persistence.save_deck_content, content, filename, group)
-                             self.state['available_decks'] = persistence.list_decks(group)
+                             self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
                              await self.load_deck(filename)
+                             await self.library_view.refresh_data()
                              d.close()
+                             if open_in_editor:
+                                 await self.set_workspace('editor')
                              ui.notify(f"Imported deck: {name}", type='positive')
                          except Exception as ex:
                              logger.error(f"Error importing deck: {ex}", exc_info=True)
@@ -1342,6 +1449,12 @@ class DeckBuilderPage:
                          try:
                              deck = await fetch_ygoprodeck_deck(url)
                              if deck:
+                                 group = folder_select.value or self.state['current_deck_group'] or 'main'
+                                 await self.flush_pending_save()
+                                 self.state['current_deck_group'] = group
+                                 self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
+                                 persistence.save_ui_state({'deck_builder_last_deck_group': group})
+
                                  # Ensure unique name
                                  base_name = deck.name
                                  name = base_name
@@ -1352,15 +1465,17 @@ class DeckBuilderPage:
 
                                  deck.name = name
                                  filename = f"{name}.ydk"
-                                 group = self.state['current_deck_group']
                                  await run.io_bound(persistence.save_deck, deck, filename, group)
 
                                  # Refresh deck list and load
-                                 self.state['available_decks'] = persistence.list_decks(group)
+                                 self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
                                  await self.load_deck(filename)
+                                 await self.library_view.refresh_data()
 
                                  n.dismiss()
                                  d.close()
+                                 if open_in_editor:
+                                     await self.set_workspace('editor')
                                  ui.notify(f"Imported deck: {name}", type='positive')
                              else:
                                  n.dismiss()
@@ -2903,6 +3018,235 @@ class DeckBuilderPage:
                                 ui.label(m.card_name).classes('text-sm text-white truncate')
                                 ui.label(f"Need {m.missing} more (own {m.owned}/{m.needed})").classes('text-xs oy-mono text-red-300 shrink-0')
 
+    def _safe_refresh_topbar(self) -> None:
+        if self.library_workspace_container is None:
+            return
+        if hasattr(self, 'render_workspace_topbar') and hasattr(self.render_workspace_topbar, 'refresh'):
+            try:
+                self.render_workspace_topbar.refresh()
+            except Exception:
+                pass
+
+    def _active_deck_key(self) -> Optional[str]:
+        if not self.state.get('current_deck_name'):
+            return None
+        return f"{self.state.get('current_deck_group', 'main')}/{self.state['current_deck_name']}.ydk"
+
+    def _sync_workspace_visibility(self) -> None:
+        mode = self.state.get('active_workspace', 'library')
+        if self.library_workspace_container is not None:
+            self.library_workspace_container.set_visibility(mode == 'library')
+        if self.editor_workspace_container is not None:
+            self.editor_workspace_container.set_visibility(mode == 'editor')
+
+    async def set_workspace(
+        self,
+        mode: str,
+        library_scope: Optional[str] = None,
+    ) -> None:
+        """Switch between 'library' and 'editor', flushing pending edits first."""
+        target = 'editor' if mode == 'editor' else 'library'
+        if self.state.get('active_workspace') == 'editor' and target == 'library':
+            await self.flush_pending_save()
+
+        self.state['active_workspace'] = target
+        if library_scope is not None:
+            self.library_view.controller.set_scope(library_scope)
+
+        self._sync_workspace_visibility()
+        self._safe_refresh_topbar()
+
+        if target == 'library':
+            await self.library_view.refresh_data()
+            self._safe_refresh_topbar()
+        else:
+            if self.editor_workspace_container is not None and hasattr(self, 'render_header') and hasattr(self.render_header, 'refresh'):
+                try:
+                    self.render_header.refresh()
+                except Exception:
+                    pass
+
+    async def open_deck_from_library(self, folder: str, filename: str) -> None:
+        """Load a deck chosen from the Deck Library and switch straight into Editor."""
+        await self.flush_pending_save()
+        self.state['current_deck_group'] = folder
+        persistence.save_ui_state({'deck_builder_last_deck_group': folder})
+        self.state['available_deck_groups'] = await run.io_bound(persistence.list_deck_groups)
+        self.state['available_decks'] = await run.io_bound(persistence.list_decks, folder)
+        await self.load_deck(filename)
+        await self.set_workspace('editor')
+
+    async def _handle_before_library_mutation(
+        self,
+        affected_keys: Optional[Set[str]],
+        is_delete: bool,
+    ) -> None:
+        active_key = self._active_deck_key()
+        if is_delete and active_key and (affected_keys is None or active_key in affected_keys):
+            self.cancel_pending_save()
+        else:
+            await self.flush_pending_save()
+
+    async def _handle_library_mutation_complete(
+        self,
+        event: str,
+        payload: Dict[str, Any],
+    ) -> None:
+        curr_group = self.state.get('current_deck_group', 'main')
+        curr_name = self.state.get('current_deck_name')
+        curr_file = f"{curr_name}.ydk" if curr_name else None
+
+        if event == 'rename_deck' and curr_file:
+            if payload.get('folder') == curr_group and payload.get('old_filename') == curr_file:
+                new_file = payload.get('new_filename', curr_file)
+                new_name = new_file[:-4] if new_file.lower().endswith('.ydk') else new_file
+                self.state['current_deck_name'] = new_name
+                if self.state.get('current_deck') is not None:
+                    self.state['current_deck'].name = new_name
+                persistence.save_ui_state({'deck_builder_last_deck': new_name})
+
+        elif event == 'move_deck' and curr_file:
+            if payload.get('old_folder') == curr_group and payload.get('filename') == curr_file:
+                new_folder = payload.get('new_folder', curr_group)
+                self.state['current_deck_group'] = new_folder
+                persistence.save_ui_state({'deck_builder_last_deck_group': new_folder})
+
+        elif event == 'bulk_move' and curr_file:
+            dst = payload.get('destination')
+            moved = (payload.get('result') or {}).get('moved') or []
+            if dst and any(fname == curr_file for _f, fname in moved):
+                self.state['current_deck_group'] = dst
+                persistence.save_ui_state({'deck_builder_last_deck_group': dst})
+
+        elif event == 'delete_decks' and curr_file:
+            deleted = payload.get('deleted') or []
+            if any(grp == curr_group and fname == curr_file for grp, fname in deleted):
+                self.state['current_deck'] = None
+                self.state['current_deck_name'] = None
+                self.state['test_hand_state'] = None
+                persistence.save_ui_state({'deck_builder_last_deck': None})
+                self.refresh_deck_area()
+
+        elif event == 'rename_folder':
+            old_f = payload.get('old_folder', '')
+            new_f = payload.get('new_folder', '')
+            if old_f and new_f:
+                if curr_group == old_f:
+                    self.state['current_deck_group'] = new_f
+                    persistence.save_ui_state({'deck_builder_last_deck_group': new_f})
+                elif curr_group.startswith(old_f + '/'):
+                    remapped = new_f + curr_group[len(old_f):]
+                    self.state['current_deck_group'] = remapped
+                    persistence.save_ui_state({'deck_builder_last_deck_group': remapped})
+
+        elif event == 'delete_folder':
+            del_f = payload.get('folder', '')
+            mode = payload.get('mode', 'move_to_main')
+            if del_f and (curr_group == del_f or curr_group.startswith(del_f + '/')):
+                if mode == 'move_to_main':
+                    self.state['current_deck_group'] = 'main'
+                    persistence.save_ui_state({'deck_builder_last_deck_group': 'main'})
+                else:
+                    self.state['current_deck_group'] = 'main'
+                    self.state['current_deck'] = None
+                    self.state['current_deck_name'] = None
+                    self.state['test_hand_state'] = None
+                    persistence.save_ui_state({
+                        'deck_builder_last_deck_group': 'main',
+                        'deck_builder_last_deck': None,
+                    })
+                    self.refresh_deck_area()
+
+        self.state['available_deck_groups'] = await run.io_bound(persistence.list_deck_groups)
+        self.state['available_decks'] = await run.io_bound(
+            persistence.list_decks, self.state['current_deck_group']
+        )
+        self._safe_refresh_topbar()
+        if self.editor_workspace_container is not None and hasattr(self, 'render_header') and hasattr(self.render_header, 'refresh'):
+            try:
+                self.render_header.refresh()
+            except Exception:
+                pass
+
+    @ui.refreshable
+    def render_workspace_topbar(self):
+        """Top segmented switcher (Deck Library | Deck Editor) + Editor breadcrumb."""
+        mode = self.state.get('active_workspace', 'library')
+        ctrl = self.library_view.controller
+
+        with ui.element('div').classes('oy-decks-topbar q-mb-md'):
+            with ui.row().classes('items-center gap-3 flex-wrap min-w-0'):
+                # Segmented Switcher
+                with ui.element('div').classes('oy-seg-group'):
+                    lib_cls = 'oy-seg-btn oy-seg-active' if mode == 'library' else 'oy-seg-btn'
+                    ed_cls = 'oy-seg-btn oy-seg-active' if mode == 'editor' else 'oy-seg-btn'
+                    ui.button(
+                        'Deck Library',
+                        icon='grid_view',
+                        on_click=lambda: self.set_workspace('library'),
+                    ).props('flat dense no-caps').classes(lib_cls)
+                    ui.button(
+                        'Deck Editor',
+                        icon='edit_note',
+                        on_click=lambda: self.set_workspace('editor'),
+                    ).props('flat dense no-caps').classes(ed_cls)
+
+                # Breadcrumb when in Editor mode
+                if mode == 'editor':
+                    curr_folder = self.state.get('current_deck_group') or 'main'
+                    folder_label = 'Main' if curr_folder == 'main' else curr_folder
+                    deck_label = self.state.get('current_deck_name') or 'No Deck Selected'
+                    with ui.row().classes('items-center gap-1 text-xs flex-wrap min-w-0'):
+                        ui.button(
+                            'Library',
+                            on_click=lambda: self.set_workspace('library', library_scope='all'),
+                        ).props('flat dense no-caps size=sm color=secondary').classes('px-1')
+                        ui.label('/').classes('oy-text-faint')
+                        ui.button(
+                            folder_label,
+                            on_click=lambda f=curr_folder: self.set_workspace('library', library_scope=f),
+                        ).props('flat dense no-caps size=sm color=white').classes('px-1')
+                        ui.label('/').classes('oy-text-faint')
+                        ui.label(deck_label).classes('font-semibold text-white truncate max-w-[220px]')
+
+            # Right summary + quick Reference Collection selector when in Library mode
+            if mode == 'library':
+                with ui.row().classes('items-center gap-3 flex-wrap'):
+                    ui.label(
+                        f"{ctrl.total_decks_count} deck{'s' if ctrl.total_decks_count != 1 else ''} · "
+                        f"{ctrl.favorites_count} ★"
+                    ).classes('text-xs oy-mono oy-text-muted')
+
+                    col_options = {None: 'No Collection (Hide Owned %)'}
+                    for f in self.state.get('available_collections') or []:
+                        col_options[f] = f.replace('.json', '')
+                    curr_col_file = self.state.get('reference_collection_name')
+                    if curr_col_file and curr_col_file not in col_options:
+                        curr_col_file = None
+
+                    async def on_lib_col_change(e):
+                        val = e.value
+                        persistence.save_ui_state({'deck_builder_last_collection': val})
+                        self.state['reference_collection_name'] = val
+                        self.state['reference_storage'] = None
+                        if val:
+                            self.state['reference_collection'] = await run.io_bound(
+                                persistence.load_collection, val
+                            )
+                        else:
+                            self.state['reference_collection'] = None
+                        self._invalidate_owned_map_cache()
+                        self._get_filtered_owned_map()
+                        await self.library_view.refresh_data()
+                        self.render_header.refresh()
+
+                    ui.select(
+                        col_options,
+                        value=curr_col_file,
+                        label='Collection',
+                        on_change=on_lib_col_change,
+                    ).props('dense outlined dark options-dense').classes('min-w-[190px]')
+
     def build_ui(self):
         self.filter_dialog = ui.dialog().props('position=right')
         with self.filter_dialog, ui.card().classes('h-full w-96 bg-gray-900 border-l border-gray-700 p-0 flex flex-col'):
@@ -2910,110 +3254,133 @@ class DeckBuilderPage:
                  self.filter_pane = FilterPane(self.state, self.apply_filters, self.reset_filters)
                  self.filter_pane.build()
 
-        self.render_header()
-        # Removed fixed height to allow page scrolling
-        with ui.row().classes('w-full gap-4 flex-nowrap items-start') \
-            .props('id="deck-builder-container"') \
-            .on('deck_change', self.handle_deck_change):
+        self.render_workspace_topbar()
 
-            # Gallery is sticky so it stays visible while scrolling decks
-            with ui.column().classes('w-1/4 h-[calc(100vh-140px)] sticky top-4 oy-card flex flex-col deck-builder-search-results relative overflow-hidden'):
-                # HEADER (Search, Filters, etc.)
-                with ui.column().classes('w-full p-2 gap-2 border-b border-white/10 bg-white/[.03]'):
-                     with ui.row().classes('deck-builder-library-header w-full items-center justify-between'):
-                         ui.label('Library').classes('oy-display text-base font-semibold text-white px-2')
+        # Deck Library Workspace
+        self.library_workspace_container = ui.column().classes('w-full gap-3 min-w-0')
+        with self.library_workspace_container:
+            page_header(
+                'Deck Library',
+                'Organize decks across nested folders, track collection ownership, and jump straight into editing or playtesting.',
+            )
+            self.library_view.build()
 
-                         with ui.row().classes('deck-builder-library-controls gap-1 items-center'):
-                             async def on_owned_toggle(e):
-                                self.state['only_owned'] = e.value
-                                persistence.save_ui_state({'deck_builder_only_owned': e.value})
-                                await self.apply_filters()
-                             ui.switch('Owned Only', value=self.state['only_owned'], on_change=on_owned_toggle).props('dense').classes('text-white text-xs')
+        # Deck Editor Workspace (100% existing editor features preserved)
+        self.editor_workspace_container = ui.column().classes('w-full gap-2 min-w-0')
+        with self.editor_workspace_container:
+            self.render_header()
+            # Removed fixed height to allow page scrolling
+            with ui.row().classes('w-full gap-4 flex-nowrap items-start') \
+                .props('id="deck-builder-container"') \
+                .on('deck_change', self.handle_deck_change):
 
-                             ui.separator().props('vertical').classes('mx-2 h-6 bg-gray-800')
+                # Gallery is sticky so it stays visible while scrolling decks
+                with ui.column().classes('w-1/4 h-[calc(100vh-140px)] sticky top-4 oy-card flex flex-col deck-builder-search-results relative overflow-hidden'):
+                    # HEADER (Search, Filters, etc.)
+                    with ui.column().classes('w-full p-2 gap-2 border-b border-white/10 bg-white/[.03]'):
+                         with ui.row().classes('deck-builder-library-header w-full items-center justify-between'):
+                             ui.label('Library').classes('oy-display text-base font-semibold text-white px-2')
 
-                             # Sort Controls
-                             sort_btn = None
+                             with ui.row().classes('deck-builder-library-controls gap-1 items-center'):
+                                 async def on_owned_toggle(e):
+                                    self.state['only_owned'] = e.value
+                                    persistence.save_ui_state({'deck_builder_only_owned': e.value})
+                                    await self.apply_filters()
+                                 ui.switch('Owned Only', value=self.state['only_owned'], on_change=on_owned_toggle).props('dense').classes('text-white text-xs')
 
-                             async def on_sort_change(e):
-                                 self.state['sort_by'] = e.value
-                                 # Smart default similar to Collection
-                                 if e.value != 'Name': self.state['sort_descending'] = True
-                                 else: self.state['sort_descending'] = False
+                                 ui.separator().props('vertical').classes('mx-2 h-6 bg-gray-800')
 
-                                 persistence.save_ui_state({
-                                     'deck_builder_sort_by': self.state['sort_by'],
-                                     'deck_builder_sort_desc': self.state['sort_descending']
-                                 })
+                                 # Sort Controls
+                                 sort_btn = None
 
-                                 if sort_btn:
-                                     sort_btn.props(f'icon={"arrow_downward" if self.state["sort_descending"] else "arrow_upward"}')
-                                 await self.apply_filters()
+                                 async def on_sort_change(e):
+                                     self.state['sort_by'] = e.value
+                                     # Smart default similar to Collection
+                                     if e.value != 'Name': self.state['sort_descending'] = True
+                                     else: self.state['sort_descending'] = False
 
-                             ui.select(['Name', 'ATK', 'DEF', 'Level', 'Newest', 'Price', 'Quantity', 'Set Code'],
-                                       value=self.state['sort_by'], on_change=on_sort_change) \
-                                       .props('dense options-dense').classes('w-24 text-xs')
+                                     persistence.save_ui_state({
+                                         'deck_builder_sort_by': self.state['sort_by'],
+                                         'deck_builder_sort_desc': self.state['sort_descending']
+                                     })
 
-                             async def toggle_sort():
-                                 self.state['sort_descending'] = not self.state['sort_descending']
-                                 persistence.save_ui_state({'deck_builder_sort_desc': self.state['sort_descending']})
-                                 if sort_btn:
-                                     sort_btn.props(f'icon={"arrow_downward" if self.state["sort_descending"] else "arrow_upward"}')
-                                 await self.apply_filters()
+                                     if sort_btn:
+                                         sort_btn.props(f'icon={"arrow_downward" if self.state["sort_descending"] else "arrow_upward"}')
+                                     await self.apply_filters()
 
-                             sort_icon = 'arrow_downward' if self.state['sort_descending'] else 'arrow_upward'
-                             with ui.button(icon=sort_icon, on_click=toggle_sort).props('flat dense size=sm color=white') as b:
-                                 sort_btn = b
-                                 ui.tooltip('Toggle Sort Direction')
+                                 ui.select(['Name', 'ATK', 'DEF', 'Level', 'Newest', 'Price', 'Quantity', 'Set Code'],
+                                           value=self.state['sort_by'], on_change=on_sort_change) \
+                                           .props('dense options-dense').classes('w-24 text-xs')
 
-                             with ui.button(icon='filter_list', on_click=self.filter_dialog.open).props('flat color=white dense'):
-                                 ui.tooltip('Filters')
+                                 async def toggle_sort():
+                                     self.state['sort_descending'] = not self.state['sort_descending']
+                                     persistence.save_ui_state({'deck_builder_sort_desc': self.state['sort_descending']})
+                                     if sort_btn:
+                                         sort_btn.props(f'icon={"arrow_downward" if self.state["sort_descending"] else "arrow_upward"}')
+                                     await self.apply_filters()
 
-                     async def on_search(e):
-                        self.state['search_text'] = e.value
-                        await self.apply_filters()
+                                 sort_icon = 'arrow_downward' if self.state['sort_descending'] else 'arrow_upward'
+                                 with ui.button(icon=sort_icon, on_click=toggle_sort).props('flat dense size=sm color=white') as b:
+                                     sort_btn = b
+                                     ui.tooltip('Toggle Sort Direction')
 
-                     async def on_search_enter():
-                        if self.state['filtered_items'] and self.state['current_deck']:
-                            await self.quick_add_card(self.state['filtered_items'][0], 'auto')
+                                 with ui.button(icon='filter_list', on_click=self.filter_dialog.open).props('flat color=white dense'):
+                                     ui.tooltip('Filters')
 
-                     ui.input(placeholder='Search name, set, passcode, storage… (↵ quick-add)', value=self.state['search_text'], on_change=on_search) \
-                        .props('debounce=120 icon=search clearable dense outlined dark input-class=text-white').classes('w-full') \
-                        .on('keydown.enter.prevent', on_search_enter)
+                         async def on_search(e):
+                            self.state['search_text'] = e.value
+                            await self.apply_filters()
 
-                # RESULTS CONTAINER
-                self.search_results_container = ui.column().classes('w-full flex-grow overflow-hidden flex flex-col')
+                         async def on_search_enter():
+                            if self.state['filtered_items'] and self.state['current_deck']:
+                                await self.quick_add_card(self.state['filtered_items'][0], 'auto')
 
-            # Deck area grows with content; persistent sub-nav never disappears
-            with ui.column().classes('flex-grow relative deck-builder-deck-area gap-3'):
-                 self.render_right_subnav()
+                         ui.input(placeholder='Search name, set, passcode, storage… (↵ quick-add)', value=self.state['search_text'], on_change=on_search) \
+                            .props('debounce=120 icon=search clearable dense outlined dark input-class=text-white').classes('w-full') \
+                            .on('keydown.enter.prevent', on_search_enter)
 
-                 self.zones_panel = ui.column().classes('w-full gap-2')
-                 with self.zones_panel:
-                     self.empty_deck_banner = ui.column().classes('oy-empty-state w-full')
-                     with self.empty_deck_banner:
-                         ui.icon('style', size='lg').classes('oy-text-faint')
-                         ui.label('No Deck Selected').classes('text-base font-semibold text-white')
-                         ui.label('Create a new deck, import a .ydk or YGOPRODeck URL, or pick an existing deck above.').classes('text-xs oy-text-muted max-w-md')
-                         ui.button('New / Import Deck', icon='add', on_click=self.open_new_deck_dialog).props('dense no-caps color=secondary')
+                    # RESULTS CONTAINER
+                    self.search_results_container = ui.column().classes('w-full flex-grow overflow-hidden flex flex-col')
 
-                     self.setup_zone('Main Deck', 'main')
-                     self.setup_zone('Extra Deck', 'extra')
-                     self.setup_zone('Side Deck', 'side')
+                # Deck area grows with content; persistent sub-nav never disappears
+                with ui.column().classes('flex-grow relative deck-builder-deck-area gap-3'):
+                     self.render_right_subnav()
 
-                 self.hand_panel = ui.column().classes('w-full gap-2')
-                 with self.hand_panel:
-                     self.render_test_hand_panel()
+                     self.zones_panel = ui.column().classes('w-full gap-2')
+                     with self.zones_panel:
+                         self.empty_deck_banner = ui.column().classes('oy-empty-state w-full')
+                         with self.empty_deck_banner:
+                             ui.icon('style', size='lg').classes('oy-text-faint')
+                             ui.label('No Deck Selected').classes('text-base font-semibold text-white')
+                             ui.label('Create a new deck, import a .ydk or YGOPRODeck URL, or pick an existing deck above.').classes('text-xs oy-text-muted max-w-md')
+                             ui.button('New / Import Deck', icon='add', on_click=self.open_new_deck_dialog).props('dense no-caps color=secondary')
 
-                 self.pull_panel = ui.column().classes('w-full gap-2')
-                 with self.pull_panel:
-                     self.render_pull_list_panel()
+                         self.setup_zone('Main Deck', 'main')
+                         self.setup_zone('Extra Deck', 'extra')
+                         self.setup_zone('Side Deck', 'side')
 
-                 self._sync_right_tab_visibility()
+                     self.hand_panel = ui.column().classes('w-full gap-2')
+                     with self.hand_panel:
+                         self.render_test_hand_panel()
 
+                     self.pull_panel = ui.column().classes('w-full gap-2')
+                     with self.pull_panel:
+                         self.render_pull_list_panel()
+
+                     self._sync_right_tab_visibility()
+
+        self._sync_workspace_visibility()
         self.refresh_search_results()
         ui.timer(0.1, self.load_initial_data, once=True)
 
-def deck_builder_page():
-    page = DeckBuilderPage()
+def deck_builder_page(
+    initial_deck: Optional[str] = None,
+    initial_group: Optional[str] = None,
+    initial_view: Optional[str] = None,
+):
+    page = DeckBuilderPage(
+        initial_deck=initial_deck,
+        initial_group=initial_group,
+        initial_view=initial_view,
+    )
     page.build_ui()
