@@ -105,6 +105,7 @@ class SearchService:
         self._exact_folded_name: Dict[str, List[Tuple[int, str, str]]] = {}
         self._passcode_map: Dict[str, int] = {}
         self._exact_set_code_map: Dict[str, List[Tuple[int, str]]] = {}
+        self._set_code_keys: List[str] = []
         self._format_safe_set_code_map: Dict[str, List[Tuple[int, str]]] = {}
         self._norm_set_code_map: Dict[str, List[Tuple[int, str]]] = {}
         self._set_prefix_map: Dict[str, List[Tuple[int, str]]] = {}
@@ -236,6 +237,7 @@ class SearchService:
         self._exact_folded_name = exact_folded_name
         self._passcode_map = passcode_map
         self._exact_set_code_map = exact_set_code_map
+        self._set_code_keys = list(exact_set_code_map.keys())
         self._format_safe_set_code_map = format_safe_set_code_map
         self._norm_set_code_map = norm_set_code_map
         self._set_prefix_map = set_prefix_map
@@ -440,6 +442,12 @@ class SearchService:
             for cid, code in self._set_prefix_map.get(prefix, ()):
                 if q_upper in code:
                     _record(cid, 760.0, "set_code", code)
+        elif not is_exact_identifier and len(q_upper) >= 3 and any(ch.isdigit() for ch in q_upper):
+            # Set code suffix/substring (e.g. "EN001", "G001")
+            for code in self._set_code_keys:
+                if q_upper in code:
+                    for cid, exact_c in self._exact_set_code_map[code]:
+                        _record(cid, 740.0, "set_code", exact_c)
 
         # 3. Collection storage location & position search (when collection is provided)
         owned_lookup = self._build_collection_lookup(collection)

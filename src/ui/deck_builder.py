@@ -6,7 +6,10 @@ from src.services.ygo_api import ygo_service, ApiCard
 from src.services.deck_import_service import fetch_ygoprodeck_deck
 from src.services.banlist_service import banlist_service
 from src.services.image_manager import image_manager
+from src.services.search_service import SearchService, search_service
+from src.services.storage import build_deck_pull_list
 from src.core.config import config_manager
+from src.ui.collection import build_storage_navigation_url
 from src.ui.components.filter_pane import FilterPane
 from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import page_header
@@ -746,7 +749,24 @@ class DeckBuilderPage:
         ref_col = self.state['reference_collection']
         owned_map = {card.card_id: card for card in ref_col.cards} if ref_col else {}
         state = self.state
-        text = (state['search_text'] or '').lower()
+        text = (state['search_text'] or '').strip()
+        search_scores: Dict[int, float] = {}
+        if text:
+            lang_code = (config_manager.get_language() or 'en').lower()
+            search_service.sync_from_ygo_service(ygo_service, primary_language=lang_code)
+            source_ids = {card.id for card in source}
+            if source_ids and source_ids.issubset(search_service._cards_by_id.keys()):
+                active_search = search_service
+            else:
+                active_search = SearchService()
+                active_search.build_index(source, primary_language=lang_code)
+            search_scores = active_search.search_card_scores(
+                text,
+                collection=ref_col,
+                include_description=True,
+                primary_language=lang_code,
+            )
+
         card_types = state['filter_card_type']
         if isinstance(card_types, str):
             card_types = [card_types]
@@ -768,12 +788,7 @@ class DeckBuilderPage:
 
         for card in source:
             # Search first because it normally eliminates nearly all cards.
-            if text and not (
-                text in card.name.lower()
-                or text in card.type.lower()
-                or text in card.desc.lower()
-                or any(text in card_set.set_code.lower() for card_set in card.card_sets)
-            ):
+            if text and card.id not in search_scores:
                 continue
             if card_types and not any(card_type in card.type for card_type in card_types):
                 continue
@@ -862,7 +877,10 @@ class DeckBuilderPage:
         reverse = state['sort_descending']
 
         if key == 'Name':
-            result.sort(key=lambda card: card.name, reverse=reverse)
+            if search_scores and not reverse:
+                result.sort(key=lambda card: (-search_scores.get(card.id, 0.0), card.name))
+            else:
+                result.sort(key=lambda card: card.name, reverse=reverse)
         elif key == 'ATK':
             result.sort(key=lambda card: card.atk or -1, reverse=reverse)
         elif key == 'DEF':
@@ -1159,6 +1177,8 @@ class DeckBuilderPage:
             ui.button(icon='delete', on_click=self.delete_current_deck).props('flat round color=red-400').tooltip('Delete Deck')
 
             ui.button(icon='download', on_click=self.open_export_dialog).props('flat round color=white').tooltip('Export Deck / Missing Cards')
+
+            ui.button('Pull-List', icon='inventory_2', on_click=self.open_pull_list_dialog).props('outline dense color=amber').tooltip('Physical Storage Pull-List for this deck')
 
             col_options = {None: 'None (All Owned)'}
             for f in self.state['available_collections']:
@@ -2171,6 +2191,71 @@ class DeckBuilderPage:
             logger.error(f"Undo failed: {e}", exc_info=True)
             ui.notify(f"Undo failed: {e}", type='negative')
 
+    def open_pull_list_dialog(self):
+        """Opens the Physical Storage Pull-List grouped by storage_location and storage_position."""
+        deck = self.state.get('current_deck')
+        if not deck:
+            ui.notify('No deck loaded.', type='warning')
+            return
+
+        ref_col = self.state.get('reference_collection')
+        ref_col_file = self.state.get('reference_collection_name')
+        pull_list = build_deck_pull_list(deck, ref_col, self.api_card_map)
+
+        with ui.dialog() as d, ui.card().classes('w-[680px] max-w-[95vw] max-h-[85vh] bg-gray-900 border border-gray-700 flex flex-col'):
+            with ui.row().classes('w-full items-center justify-between pb-2 border-b border-gray-700'):
+                with ui.column().classes('gap-0'):
+                    ui.label(f"Physical Storage Pull-List — {pull_list.deck_name}").classes('text-h6 text-white')
+                    ui.label(
+                        f"Owned: {pull_list.total_cards_owned} / {pull_list.total_cards_needed} · Missing: {pull_list.total_cards_missing}"
+                    ).classes('text-xs text-gray-400')
+                ui.button(icon='close', on_click=d.close).props('flat round dense color=white')
+
+            with ui.scroll_area().classes('w-full flex-grow pr-2 mt-2'):
+                if not pull_list.groups and not pull_list.missing_cards:
+                    ui.label('This deck has no cards yet.').classes('text-sm text-gray-400 py-4')
+                else:
+                    for group in pull_list.groups:
+                        with ui.card().classes('w-full bg-gray-800/80 border border-gray-700 mb-3 p-3'):
+                            with ui.row().classes('w-full items-center justify-between mb-2'):
+                                with ui.row().classes('items-center gap-2'):
+                                    ui.icon('inventory_2', size='sm').classes('text-amber-400')
+                                    ui.label(group.display_name).classes('text-sm font-bold text-white')
+                                    ui.label(f"{group.total_cards} cards").classes('text-xs text-gray-400')
+                                if group.storage_location:
+                                    group_url = build_storage_navigation_url(group.storage_location, None, ref_col_file)
+                                    ui.button('Open Storage', icon='open_in_new', on_click=lambda u=group_url: ui.navigate.to(u)) \
+                                        .props('flat dense no-caps size=sm color=amber')
+
+                            with ui.column().classes('w-full gap-1'):
+                                for entry in group.entries:
+                                    with ui.row().classes('w-full items-center justify-between bg-gray-900/60 px-2 py-1 rounded gap-2'):
+                                        with ui.row().classes('items-center gap-2 flex-grow min-w-0'):
+                                            ui.checkbox(value=False).props('dense')
+                                            ui.label(f"{entry.quantity_to_pull}×").classes('text-xs font-mono font-bold text-amber-300')
+                                            ui.label(entry.card_name).classes('text-sm text-white truncate')
+                                            ui.label(f"{entry.set_code} · {entry.rarity}").classes('text-xs text-gray-400 truncate')
+                                        if entry.storage_location:
+                                            chip_label = f"{entry.storage_location} · {entry.storage_position}" if entry.storage_position else entry.storage_location
+                                            chip_url = build_storage_navigation_url(entry.storage_location, entry.storage_position, ref_col_file)
+                                            ui.button(chip_label, icon='place', on_click=lambda u=chip_url: ui.navigate.to(u)) \
+                                                .props('dense flat no-caps size=xs color=amber') \
+                                                .classes('text-[11px] bg-amber-950/60 border border-amber-500/40 rounded px-2 shrink-0')
+
+                    if pull_list.missing_cards:
+                        with ui.card().classes('w-full bg-red-950/30 border border-red-700/60 mb-2 p-3'):
+                            with ui.row().classes('w-full items-center justify-between mb-2'):
+                                ui.label(f"Missing Cards ({pull_list.total_cards_missing})").classes('text-sm font-bold text-red-300')
+                            with ui.column().classes('w-full gap-1'):
+                                for m in pull_list.missing_cards:
+                                    with ui.row().classes('w-full items-center justify-between bg-black/30 px-2 py-1 rounded'):
+                                        ui.label(m.card_name).classes('text-sm text-red-100 truncate')
+                                        ui.label(f"Need {m.missing} more (own {m.owned}/{m.needed})").classes('text-xs font-mono text-red-300 shrink-0')
+
+            with ui.row().classes('w-full justify-end pt-2 border-t border-gray-700'):
+                ui.button('Close', on_click=d.close).props('flat color=white')
+        d.open()
+
     def build_ui(self):
         self.filter_dialog = ui.dialog().props('position=right')
         with self.filter_dialog, ui.card().classes('h-full w-96 bg-gray-900 border-l border-gray-700 p-0 flex flex-col'):
@@ -2240,8 +2325,8 @@ class DeckBuilderPage:
                      async def on_search(e):
                         self.state['search_text'] = e.value
                         await self.apply_filters()
-                     ui.input(placeholder='Search...', value=self.state['search_text'], on_change=on_search) \
-                        .props('debounce=300 icon=search dense outlined dark input-class=text-white').classes('w-full')
+                     ui.input(placeholder='Search name, set, passcode, storage...', value=self.state['search_text'], on_change=on_search) \
+                        .props('debounce=250 icon=search clearable dense outlined dark input-class=text-white').classes('w-full')
 
                 # RESULTS CONTAINER
                 self.search_results_container = ui.column().classes('w-full flex-grow overflow-hidden flex flex-col')

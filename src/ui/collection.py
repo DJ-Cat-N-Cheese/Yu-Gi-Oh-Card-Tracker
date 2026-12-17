@@ -11,8 +11,10 @@ from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import METRIC_VALUE_CLASSES, page_header
 from src.services.collection_editor import CollectionEditor
 from src.services.pricing_service import pricing_service
+from src.services.search_service import SearchService, search_service
 from dataclasses import dataclass, field, replace
-from typing import List, Optional, Dict, Set, Callable
+from typing import List, Optional, Dict, Set, Callable, Tuple
+from urllib.parse import urlencode
 import asyncio
 import traceback
 import re
@@ -38,6 +40,33 @@ class CardViewModel:
     lowest_price: float = 0.0
     owned_languages: Set[str] = field(default_factory=set)
     owned_conditions: Set[str] = field(default_factory=set)
+    owned_storages: Set[str] = field(default_factory=set)
+    storage_entries: List[CollectionEntry] = field(default_factory=list)
+
+
+def build_storage_navigation_url(
+    location: str,
+    position: Optional[str] = None,
+    collection_file: Optional[str] = None,
+) -> str:
+    params = {'location': location}
+    if position:
+        params['position'] = position
+    if collection_file:
+        params['collection'] = collection_file
+    return f"/storage?{urlencode(params)}"
+
+
+def _unique_storage_chips(entries: List[CollectionEntry], max_chips: int = 2) -> List[Tuple[str, Optional[str], int]]:
+    """Aggregates entries into unique (storage_location, storage_position, qty) tuples for UI chips."""
+    counts: Dict[Tuple[str, Optional[str]], int] = {}
+    for e in entries:
+        if e.quantity <= 0 or not e.storage_location:
+            continue
+        key = (e.storage_location, e.storage_position)
+        counts[key] = counts.get(key, 0) + e.quantity
+    ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][0].lower(), (kv[0][1] or '').lower()))
+    return [(loc, pos, qty) for (loc, pos), qty in ordered[:max_chips]]
 
 @dataclass
 class CollectorRow:
@@ -63,11 +92,17 @@ def build_consolidated_vms(api_cards: List[ApiCard], owned_details: Dict[int, Co
         qty = c_card.total_quantity if c_card else 0
         owned_langs = set()
         owned_conds = set()
+        owned_storages = set()
+        storage_entries: List[CollectionEntry] = []
         if c_card:
             for v in c_card.variants:
                 for e in v.entries:
+                    if e.quantity <= 0:
+                        continue
                     owned_langs.add(e.language)
                     owned_conds.add(e.condition)
+                    owned_storages.add(e.storage_location if e.storage_location else 'None')
+                    storage_entries.append(e)
 
         lowest = 0.0
         prices = []
@@ -82,7 +117,7 @@ def build_consolidated_vms(api_cards: List[ApiCard], owned_details: Dict[int, Co
         if prices:
             lowest = min(prices)
 
-        vms.append(CardViewModel(card, qty, qty > 0, lowest, owned_langs, owned_conds))
+        vms.append(CardViewModel(card, qty, qty > 0, lowest, owned_langs, owned_conds, owned_storages, storage_entries))
     return vms
 
 
@@ -614,30 +649,37 @@ class CollectionPage:
 
         res = list(source)
 
-        txt = self.state['search_text'].lower()
+        txt = (self.state['search_text'] or '').strip()
+        search_scores: Dict[int, float] = {}
         if txt:
-            def matches_search(item):
-                # 1. Check common fields
-                if (txt in item.api_card.name.lower() or
-                    txt in item.api_card.type.lower() or
-                    txt in item.api_card.desc.lower()):
-                    return True
+            lang_code = (self.state.get('language') or 'en').lower()
+            search_service.sync_from_ygo_service(ygo_service, primary_language=lang_code)
+            source_ids = {item.api_card.id for item in res}
+            if source_ids and source_ids.issubset(search_service._cards_by_id.keys()):
+                active_search = search_service
+            else:
+                active_search = SearchService()
+                unique_cards = list({item.api_card.id: item.api_card for item in res}.values())
+                active_search.build_index(unique_cards, primary_language=lang_code)
 
-                # 2. Check Set Code
-                if self.state['view_scope'] == 'consolidated':
-                    # In consolidated view, check if ANY of the card's sets match
-                    if item.api_card.card_sets:
-                        for s in item.api_card.card_sets:
-                            if txt in s.set_code.lower():
-                                return True
-                else:
-                    # In collectors view, check the SPECIFIC set code of this row
-                    if hasattr(item, 'set_code') and txt in item.set_code.lower():
-                        return True
+            search_scores = active_search.search_card_scores(
+                txt,
+                collection=self.state.get('current_collection'),
+                include_description=True,
+                primary_language=lang_code,
+            )
 
-                return False
-
-            res = [c for c in res if matches_search(c)]
+            if self.state['view_scope'] == 'collectors':
+                txt_lower = txt.lower()
+                filtered_rows = []
+                for item in res:
+                    if item.api_card.id in search_scores:
+                        filtered_rows.append(item)
+                    elif hasattr(item, 'set_code') and txt_lower in (item.set_code or '').lower():
+                        filtered_rows.append(item)
+                res = filtered_rows
+            else:
+                res = [c for c in res if c.api_card.id in search_scores]
 
         if self.state['only_owned']:
             res = [c for c in res if c.is_owned]
@@ -690,10 +732,19 @@ class CollectionPage:
                         new_item = replace(item, owned_count=visible_qty)
                         new_res.append(new_item)
                 else:
-                    new_res.append(item)
+                    if item.storage_entries:
+                        visible_qty = 0
+                        for e in item.storage_entries:
+                            loc = e.storage_location if e.storage_location else 'None'
+                            if loc in selected_storage:
+                                visible_qty += e.quantity
+                        if visible_qty > 0:
+                            new_item = replace(item, owned_quantity=visible_qty, is_owned=True)
+                            new_res.append(new_item)
+                    elif item.owned_storages and any(loc in selected_storage for loc in item.owned_storages):
+                        new_res.append(item)
 
-            if self.state['view_scope'] == 'collectors':
-                res = new_res
+            res = new_res
 
         if self.state['filter_attr']:
             res = [c for c in res if c.api_card.attribute == self.state['filter_attr']]
@@ -777,7 +828,10 @@ class CollectionPage:
         reverse = self.state.get('sort_descending', False)
 
         if key == 'Name':
-            res.sort(key=lambda x: x.api_card.name, reverse=reverse)
+            if search_scores and not reverse:
+                res.sort(key=lambda x: (-search_scores.get(x.api_card.id, 0.0), x.api_card.name))
+            else:
+                res.sort(key=lambda x: x.api_card.name, reverse=reverse)
         elif key == 'ATK':
             res.sort(key=lambda x: (x.api_card.atk or -1), reverse=reverse)
         elif key == 'DEF':
@@ -958,22 +1012,32 @@ class CollectionPage:
                 total_qty = c_card.total_quantity
                 owned_langs = set()
                 owned_conds = set()
+                owned_storages = set()
+                storage_entries: List[CollectionEntry] = []
                 for v in c_card.variants:
                     for e in v.entries:
+                        if e.quantity <= 0:
+                            continue
                         owned_langs.add(e.language)
                         owned_conds.add(e.condition)
+                        owned_storages.add(e.storage_location if e.storage_location else 'None')
+                        storage_entries.append(e)
 
                 vm = self.state['cards_consolidated'][vm_index]
                 vm.owned_quantity = total_qty
                 vm.is_owned = total_qty > 0
                 vm.owned_languages = owned_langs
                 vm.owned_conditions = owned_conds
+                vm.owned_storages = owned_storages
+                vm.storage_entries = storage_entries
             else:
                 vm = self.state['cards_consolidated'][vm_index]
                 vm.owned_quantity = 0
                 vm.is_owned = False
                 vm.owned_languages = set()
                 vm.owned_conditions = set()
+                vm.owned_storages = set()
+                vm.storage_entries = []
 
         # 2. Update Collectors View
         if not variant_id:
@@ -1416,6 +1480,21 @@ class CollectionPage:
 
     # --- Renderers ---
 
+    def _render_storage_chips(self, entries: List[CollectionEntry], max_chips: int = 2):
+        chips = _unique_storage_chips(entries, max_chips=max_chips)
+        if not chips:
+            return
+        selected_file = self.state.get('selected_file')
+        with ui.row().classes('w-full flex-wrap gap-1 mt-1'):
+            for loc, pos, _qty in chips:
+                label_txt = f"{loc} · {pos}" if pos else loc
+                url = build_storage_navigation_url(loc, pos, selected_file)
+                btn = ui.button(label_txt, icon='place').props('dense flat no-caps size=xs color=amber') \
+                    .classes('text-[10px] px-1 py-0 min-h-0 bg-amber-950/60 border border-amber-500/40 rounded max-w-full truncate')
+                btn.on('click.stop', lambda _e, target=url: ui.navigate.to(target))
+                with btn:
+                    ui.tooltip(f"Jump to {label_txt} in Storage")
+
     def render_consolidated_grid(self, items: List[CardViewModel]):
         with ui.element('div').classes(f'grid {CARD_GRID_COLUMNS} gap-4 w-full'):
             for vm in items:
@@ -1440,6 +1519,8 @@ class CollectionPage:
                     with ui.column().classes('p-2 gap-0 w-full'):
                         ui.label(card.name).classes('text-xs font-bold truncate w-full')
                         ui.label(card.type).classes('text-[10px] text-gray-400 truncate w-full')
+                        if vm.storage_entries:
+                            self._render_storage_chips(vm.storage_entries, max_chips=1)
 
                     self._setup_card_tooltip(card)
 
@@ -1464,6 +1545,8 @@ class CollectionPage:
                         ui.label(card.name).classes('truncate text-sm font-bold')
                         if card.level:
                             ui.label(f"Lv {card.level}").classes('text-[10px] text-gray-500')
+                        if vm.storage_entries:
+                            self._render_storage_chips(vm.storage_entries, max_chips=2)
                     ui.label(card.race).classes('text-xs text-gray-400')
                     ui.label(card.type).classes('text-xs text-gray-400')
 
@@ -1502,7 +1585,10 @@ class CollectionPage:
                         .on('click', lambda c=item: self.open_single_view(c.api_card, c.is_owned, c.owned_count, initial_set=c.set_code, rarity=c.rarity, set_name=c.set_name, language=c.language, condition=c.condition, first_edition=c.first_edition, image_url=c.image_url, image_id=c.image_id, set_price=c.price, variant_id=c.variant_id)):
                     with ui.image(img_src).classes('h-10 w-8 object-cover'):
                          self._setup_card_tooltip(item.api_card, specific_image_id=item.image_id)
-                    ui.label(item.api_card.name).classes('truncate text-sm font-bold')
+                    with ui.column().classes('gap-0'):
+                        ui.label(item.api_card.name).classes('truncate text-sm font-bold')
+                        if item.entries:
+                            self._render_storage_chips(item.entries, max_chips=2)
                     with ui.column().classes('gap-0'):
                         ui.label(item.set_code).classes('text-xs font-mono font-bold text-yellow-500')
                         ui.label(item.set_name).classes('text-xs text-gray-400 truncate')
@@ -1576,6 +1662,8 @@ class CollectionPage:
                         ui.label(f"{item.rarity}").classes('text-[10px] text-gray-400')
                         if show_price:
                             ui.label(f"€{item.price:.2f}").classes('text-xs text-green-400')
+                        if item.entries:
+                            self._render_storage_chips(item.entries, max_chips=1)
 
                     self._setup_card_tooltip(item.api_card, specific_image_id=item.image_id)
 
@@ -1689,10 +1777,10 @@ class CollectionPage:
                 self.state['search_text'] = e.value
                 await self.apply_filters()
 
-            with ui.input(placeholder='Search...', on_change=on_search) \
-                .props('debounce=300 icon=search').classes('w-64') as i:
+            with ui.input(placeholder='Search name, set, passcode, rarity, storage...', on_change=on_search) \
+                .props('debounce=250 icon=search clearable').classes('w-72') as i:
                 i.value = self.state['search_text']
-                ui.tooltip('Search by card name, type, or description')
+                ui.tooltip('Fuzzy multilingual search across card names, set codes, passcodes, archetypes, rarities, and storage locations')
 
             async def on_sort_change(e):
                 self.state['sort_by'] = e.value
