@@ -10,6 +10,7 @@ class CollectionEntry(BaseModel):
     first_edition: bool = False
     quantity: int = 1
     storage_location: Optional[str] = Field(None, description="e.g., Box A, Row 2")
+    storage_position: Optional[str] = Field(None, description="Optional slot or divider, e.g., P3-S5 or Div: Handtraps")
     purchase_price: Optional[float] = 0.0
     market_value: Optional[float] = 0.0
     purchase_date: Optional[str] = None
@@ -20,6 +21,11 @@ class StorageDefinition(BaseModel):
     description: Optional[str] = ""
     image_path: Optional[str] = None
     set_code: Optional[str] = None
+    layout_type: Optional[Literal["none", "binder", "box"]] = "none"
+    pages: Optional[int] = None
+    rows: Optional[int] = None
+    cols: Optional[int] = None
+    dividers: List[str] = Field(default_factory=list)
 
 class CollectionVariant(BaseModel):
     variant_id: str

@@ -53,8 +53,14 @@ def collection():
     create_layout(collection_page)
 
 @ui.page('/storage')
-def storage():
-    create_layout(storage_page)
+def storage(request: Request):
+    create_layout(
+        lambda: storage_page(
+            initial_location=request.query_params.get('location'),
+            initial_position=request.query_params.get('position'),
+            initial_collection=request.query_params.get('collection'),
+        )
+    )
 
 @ui.page('/sets')
 def sets():
