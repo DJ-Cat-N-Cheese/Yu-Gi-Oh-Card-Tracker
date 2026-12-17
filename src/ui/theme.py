@@ -28,20 +28,26 @@ GLOBAL_CSS = """
 :root {
   --oy-bg: #0a0912;
   --oy-surface: rgba(255,255,255,.035);
+  --oy-surface-solid: #13111f;
   --oy-surface-2: rgba(255,255,255,.06);
   --oy-border: rgba(255,255,255,.08);
   --oy-border-soft: rgba(255,255,255,.07);
+  --oy-border-strong: rgba(255,255,255,.17);
   --oy-text: #f5f2fb;
   --oy-body-text: #c9c1de;
-  --oy-muted: #8f89a3;
-  --oy-faint: #726d84;
+  --oy-muted: #9c95b2;
+  --oy-faint: #8f88a6;
   --oy-soft: #a79fc0;
   --oy-placeholder: #4c465e;
   --oy-accent: #cba6f7;
   --oy-accent-deep: #8a5ce8;
+  --oy-accent-bg: rgba(203,166,247,.14);
+  --oy-accent-border: rgba(203,166,247,.38);
   --oy-blue: #89b4fa;
   --oy-green: #6fcf7c;
+  --oy-green-bg: rgba(111,207,124,.14);
   --oy-red: #f38ba8;
+  --oy-red-bg: rgba(243,139,168,.15);
   --oy-yellow: #f9e2af;
   --oy-gold: #e8b34d;
   --oy-ink: #14101d;
@@ -60,6 +66,122 @@ body, body.body--dark {
 
 a { color: var(--oy-accent); }
 a:hover { color: #e6d9fb; }
+
+/* ---------- Accessibility: focus-visible & reduced motion (WCAG 2.2 AA) ---------- */
+:focus-visible {
+  outline: 2px solid var(--oy-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---------- Keycaps & accent button keycap contrast ---------- */
+.kbd, .oy-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-family: var(--oy-font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  background: rgba(255,255,255,.08);
+  color: var(--oy-text);
+  border: 1px solid var(--oy-border-strong);
+}
+.btn-accent {
+  background: var(--oy-accent) !important;
+  border-color: var(--oy-accent) !important;
+  color: var(--oy-ink) !important;
+}
+.btn-accent .kbd,
+.btn-accent .oy-kbd,
+.btn-accent .badge,
+.q-btn.bg-secondary .kbd,
+.q-btn.bg-secondary .oy-kbd {
+  background: rgba(20, 16, 29, .18);
+  color: var(--oy-ink);
+  border-color: rgba(20, 16, 29, .28);
+}
+
+/* ---------- Deck Builder accessible tiles, ratio bar, empty states ---------- */
+.oy-deck-tile {
+  position: relative;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--oy-border-strong);
+  background: var(--oy-surface-2);
+  display: flex;
+  flex-direction: column;
+}
+.oy-deck-tile-missing {
+  border: 2px dashed var(--oy-red) !important;
+}
+.oy-deck-tile-missing .oy-deck-tile-art {
+  opacity: .66;
+  filter: saturate(.45);
+}
+.oy-deck-tile-miss-badge {
+  position: absolute;
+  bottom: 4px;
+  left: 4px;
+  z-index: 10;
+  background: #bf224b;
+  color: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 5px;
+  line-height: 1.3;
+  pointer-events: none;
+}
+.oy-deck-tile-actions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-top: 1px solid var(--oy-border);
+  background: var(--oy-surface-solid);
+}
+.oy-tile-act-btn {
+  min-height: 26px !important;
+  min-width: 0 !important;
+  padding: 0 2px !important;
+  border-radius: 0 !important;
+  font-size: 11px !important;
+  font-weight: 700 !important;
+  color: var(--oy-text) !important;
+}
+.oy-tile-act-btn:hover {
+  background: var(--oy-accent-bg) !important;
+  color: var(--oy-accent) !important;
+}
+.oy-ratio-bar {
+  display: flex;
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255,255,255,.09);
+}
+.oy-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 36px 20px;
+  gap: 8px;
+  border: 1px dashed var(--oy-border-strong);
+  border-radius: 14px;
+  background: var(--oy-surface);
+}
 
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -565,7 +687,11 @@ a:hover { color: #e6d9fb; }
   .oy-deck-builder-header > .q-space { display: none; }
   .oy-deck-builder-header .q-btn,
   .deck-builder-library-controls .q-btn,
-  .deck-builder-deck-area .q-btn {
+  .deck-builder-deck-area .q-btn,
+  .oy-tile-act-btn,
+  .oy-quick-add-btn,
+  .oy-subnav-btn,
+  .oy-navrow {
     min-width: 44px;
     min-height: 44px;
   }
@@ -643,7 +769,7 @@ a:hover { color: #e6d9fb; }
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 1.6px;
-  color: #6d6784;
+  color: var(--oy-faint);
   padding: 0 12px;
 }
 .oy-navrow {
