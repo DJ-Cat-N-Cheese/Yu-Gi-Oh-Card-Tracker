@@ -27,6 +27,27 @@ class ScanRequest(BaseModel):
     type: str = "Manual Scan"
     filename: str
 
+class CandidatePrinting(BaseModel):
+    """Structured candidate printing for matching and Tier 3 fallback."""
+    card_id: int
+    name: str
+    set_code: str
+    rarity: str = "Unknown"
+    image_id: Optional[int] = None
+    variant_id: Optional[str] = None
+    score: float = 0.0
+
+
+class FallbackSuggestion(BaseModel):
+    """Optional non-binding suggestion emitted by a Tier 3 FallbackRecognizer."""
+    provider: str
+    card_name: Optional[str] = None
+    set_code: Optional[str] = None
+    rarity: Optional[str] = None
+    confidence: float = 0.0
+    notes: Optional[str] = None
+
+
 class ScanResult(BaseModel):
     """Final result for consumption by the UI/DB"""
     name: str = "Unknown Card"
@@ -42,15 +63,28 @@ class ScanResult(BaseModel):
     variant_id: Optional[str] = None
     match_score: int = 0
     ambiguity_flag: bool = False
-    candidates: List[Dict[str, Any]] = [] # List of potential matches
+    candidates: List[Dict[str, Any]] = Field(default_factory=list) # List of potential matches
     scan_image_path: Optional[str] = None # Path to the temporary warped image
     raw_image_path: Optional[str] = None # Path to the temporary raw image
+    # Calibrated per-field confidence & routing metadata (Arch C)
+    card_confidence: float = 0.0
+    set_code_confidence: float = 0.0
+    rarity_confidence: float = 0.0
+    art_confidence: float = 0.0
+    overall_confidence: float = 0.0
+    auto_accept: bool = False
+    review_reason: Optional[str] = None
+    no_card_detected: bool = False
+    exit_tier: int = 0
+    orientation_angle: int = 0
+    rarity_candidates: List[str] = Field(default_factory=list)
+    fallback_suggestion: Optional[Dict[str, Any]] = None
     # For UI display
     raw_ocr: Optional[List[OCRResult]] = None
 
 class ScanDebugReport(BaseModel):
     """Comprehensive state for the Debug Lab"""
-    logs: List[str] = []
+    logs: List[str] = Field(default_factory=list)
     queue_len: int = 0
     paused: bool = True
     current_step: str = "Idle"
@@ -70,15 +104,20 @@ class ScanDebugReport(BaseModel):
 
     # Metadata
     preprocessing: str = "classic"
-    active_tracks: List[str] = []
+    active_tracks: List[str] = Field(default_factory=list)
+    device: str = "cpu"
+    exit_tier: int = 0
+    orientation_angle: int = 0
+    no_card_detected: bool = False
+    review_reason: Optional[str] = None
 
     visual_rarity: str = "Unknown"
     first_edition: bool = False
     card_type: Optional[str] = None # "Spell", "Trap"
-    steps: List[ScanStep] = []
+    steps: List[ScanStep] = Field(default_factory=list)
 
     # Final Match Candidates
-    match_candidates: List[Dict[str, Any]] = []
+    match_candidates: List[Dict[str, Any]] = Field(default_factory=list)
 
 class ScanEvent(BaseModel):
     type: str # 'status_update', 'scan_queued', 'scan_finished', 'error'

@@ -15,7 +15,8 @@ try:
     import torch
     from ultralytics import YOLO
 except ImportError:
-    pass
+    torch = None
+    YOLO = None
 
 try:
     from langdetect import detect, LangDetectException
@@ -44,7 +45,11 @@ else:
 
 # Import mappings from utils
 try:
-    from src.core.utils import REGION_TO_LANGUAGE_MAP, LANGUAGE_TO_LEGACY_REGION_MAP
+    from src.core.utils import (
+        REGION_TO_LANGUAGE_MAP,
+        LANGUAGE_TO_LEGACY_REGION_MAP,
+        normalize_card_name,
+    )
 except ImportError:
     # Fallback if utils not available in test context
     REGION_TO_LANGUAGE_MAP = {
@@ -54,8 +59,61 @@ except ImportError:
     LANGUAGE_TO_LEGACY_REGION_MAP = {
         'EN': 'E', 'DE': 'G', 'FR': 'F', 'IT': 'I', 'ES': 'S', 'PT': 'P', 'JP': 'J', 'KR': 'K'
     }
+    normalize_card_name = None
 
 logger = logging.getLogger(__name__)
+
+CUSTOM_CARD_MODEL_PATH = os.path.join("data", "models", "custom_card_model.pt")
+
+
+def select_compute_device(torch_module: Any = None) -> str:
+    """
+    Selects the best available compute device cleanly: 'cuda' -> 'mps' -> 'cpu'.
+    Never raises if torch is missing, mocked, or lacks CUDA/MPS backends.
+    """
+    t = torch_module if torch_module is not None else globals().get("torch")
+    if t is None:
+        return "cpu"
+
+    try:
+        cuda = getattr(t, "cuda", None)
+        if cuda is not None and callable(getattr(cuda, "is_available", None)):
+            if cuda.is_available() is True:
+                return "cuda"
+    except Exception:
+        pass
+
+    try:
+        backends = getattr(t, "backends", None)
+        mps = getattr(backends, "mps", None) if backends is not None else None
+        if mps is not None and callable(getattr(mps, "is_available", None)):
+            if mps.is_available() is True:
+                return "mps"
+    except Exception:
+        pass
+
+    return "cpu"
+
+
+def resolve_yolo_detect_model(
+    requested_model: Optional[str] = None,
+    custom_model_path: Optional[str] = None,
+) -> str:
+    """
+    Resolves the YOLO card-detection model path, preferring a custom trained
+    model at data/models/custom_card_model.pt when requested ('custom'/'auto'/None)
+    and present on disk.
+    """
+    candidate_custom = custom_model_path or CUSTOM_CARD_MODEL_PATH
+    if requested_model in (None, "", "auto", "custom"):
+        if os.path.exists(candidate_custom):
+            return candidate_custom
+        if requested_model == "custom":
+            logger.info(
+                f"Custom card model not found at {candidate_custom}; falling back to yolov8l.pt"
+            )
+        return "yolov8l.pt"
+    return requested_model
 
 class CardScanner:
     def __init__(self):
@@ -65,6 +123,7 @@ class CardScanner:
         # ROI definitions (x, y, w, h) based on 600x875
         self.roi_set_id_search = (300, 580, 290, 80)
         self.roi_1st_ed = (20, 595, 180, 45)
+        self.roi_passcode = (15, 815, 190, 50)
         self.roi_desc = (35, 650, 530, 180)
         self.roi_art = (50, 110, 500, 490)
         self.roi_name = (30, 25, 480, 50)
@@ -72,10 +131,13 @@ class CardScanner:
         self.rois = {
             "set_id": self.roi_set_id_search,
             "first_ed": self.roi_1st_ed,
+            "passcode": self.roi_passcode,
             "desc": self.roi_desc,
             "art": self.roi_art,
             "name": self.roi_name
         }
+
+        self.device = select_compute_device()
 
         # Lazy Init
         self.easyocr_reader = None
@@ -203,21 +265,31 @@ class CardScanner:
 
     def get_easyocr(self):
         if self.easyocr_reader is None:
-            logger.info("Initializing EasyOCR Reader...")
-            use_gpu = hasattr(torch, 'cuda') and torch.cuda.is_available()
-            self.easyocr_reader = easyocr.Reader(['en'], gpu=use_gpu)
+            device = select_compute_device()
+            self.device = device
+            use_gpu = device in ("cuda", "mps")
+            logger.info(f"Initializing EasyOCR Reader (device={device}, gpu={use_gpu})...")
+            try:
+                self.easyocr_reader = easyocr.Reader(['en'], gpu=use_gpu)
+            except Exception as e:
+                if use_gpu:
+                    logger.warning(f"EasyOCR GPU init failed on {device} ({e}); falling back to CPU.")
+                    self.easyocr_reader = easyocr.Reader(['en'], gpu=False)
+                else:
+                    raise
         return self.easyocr_reader
 
-    def get_yolo(self, model_name: str = 'yolov8l.pt'):
+    def get_yolo(self, model_name: Optional[str] = None):
+        resolved_name = resolve_yolo_detect_model(model_name)
         # If model is not loaded or loaded model is different from requested
-        if self.yolo_model is None or self.yolo_model_name != model_name:
-            logger.info(f"Initializing YOLO model ({model_name})...")
+        if self.yolo_model is None or self.yolo_model_name != resolved_name:
+            logger.info(f"Initializing YOLO model ({resolved_name})...")
             try:
-                self.yolo_model = YOLO(model_name)
-                self.yolo_model_name = model_name
+                self.yolo_model = YOLO(resolved_name)
+                self.yolo_model_name = resolved_name
             except Exception as e:
-                logger.error(f"Failed to load YOLO model {model_name}: {e}. Falling back to yolov8l.pt")
-                if model_name != 'yolov8l.pt':
+                logger.error(f"Failed to load YOLO model {resolved_name}: {e}. Falling back to yolov8l.pt")
+                if resolved_name != 'yolov8l.pt':
                     return self.get_yolo('yolov8l.pt')
                 else:
                     raise
@@ -294,11 +366,21 @@ class CardScanner:
 
     def get_doctr(self):
         if self.doctr_model is None:
-            logger.info("Initializing DocTR...")
+            device = select_compute_device()
+            self.device = device
+            logger.info(f"Initializing DocTR (device={device})...")
             # pretrained=True downloads models if needed
             self.doctr_model = ocr_predictor(det_arch='db_resnet50', reco_arch='crnn_vgg16_bn', pretrained=True)
-            if hasattr(torch, 'cuda') and torch.cuda.is_available():
-                self.doctr_model = self.doctr_model.cuda()
+            if device == "cuda":
+                try:
+                    self.doctr_model = self.doctr_model.cuda()
+                except Exception as e:
+                    logger.warning(f"DocTR CUDA transfer failed ({e}); using CPU.")
+            elif device == "mps":
+                try:
+                    self.doctr_model = self.doctr_model.to("mps")
+                except Exception as e:
+                    logger.warning(f"DocTR MPS transfer failed ({e}); using CPU.")
         return self.doctr_model
 
     def preprocess_image(self, frame):
@@ -353,12 +435,14 @@ class CardScanner:
             return None
 
         h_img, w_img = frame.shape[:2]
+        total_area = h_img * w_img
         center_x, center_y = w_img // 2, h_img // 2
 
         valid_contours = []
         for cnt in contours:
-            if cv2.contourArea(cnt) > 25000:
-                 valid_contours.append(cnt)
+            area = cv2.contourArea(cnt)
+            if area > 25000 and area < total_area * 0.92:
+                valid_contours.append(cnt)
 
         contours = valid_contours
 
@@ -387,6 +471,7 @@ class CardScanner:
             (center), (w, h), angle = rect
 
             if w == 0 or h == 0: continue
+            if (w * h) > total_area * 0.92: continue
 
             ar = w / h
             if ar > 1: ar = 1 / ar
@@ -454,6 +539,7 @@ class CardScanner:
             (center), (w, h), angle = rect
 
             if w == 0 or h == 0: continue
+            if (w * h) > total_area * 0.92: continue
 
             ar = w / h
             if ar > 1: ar = 1 / ar
@@ -527,6 +613,11 @@ class CardScanner:
         return best_box
 
     def warp_card(self, frame, contour) -> Any:
+        warped, _ = self._warp_card_with_angle(frame, contour)
+        return warped
+
+    def _warp_card_with_angle(self, frame, contour) -> Tuple[Any, int]:
+        """Warps a 4-point contour to portrait (600x875), handling 90/270 sideways quads."""
         pts = contour.reshape(4, 2)
         rect = np.zeros((4, 2), dtype="float32")
 
@@ -538,6 +629,15 @@ class CardScanner:
         rect[1] = pts[np.argmin(diff)]
         rect[3] = pts[np.argmax(diff)]
 
+        # Detect sideways (landscape) card quad and rotate corner order 90 deg CW
+        top_w = float(np.linalg.norm(rect[1] - rect[0]))
+        left_h = float(np.linalg.norm(rect[3] - rect[0]))
+        base_angle = 0
+        if top_w > left_h * 1.1:
+            # Rotate point order so long edge maps to vertical height
+            rect = np.array([rect[3], rect[0], rect[1], rect[2]], dtype="float32")
+            base_angle = 90
+
         dst = np.array([
             [0, 0],
             [self.width - 1, 0],
@@ -547,7 +647,301 @@ class CardScanner:
 
         M = cv2.getPerspectiveTransform(rect, dst)
         warped = cv2.warpPerspective(frame, M, (self.width, self.height))
-        return warped
+        return warped, base_angle
+
+    def _layout_upright_score(self, bgr_img: Any) -> float:
+        """
+        Scores how strongly a portrait card image matches upright Yu-Gi-Oh! layout:
+        the bottom description box (y=74%..93%) is brighter and lower-saturation
+        (cream text box) than the upper title+artwork band (y=7%..26%).
+        """
+        if np is None or bgr_img is None or not hasattr(bgr_img, "shape"):
+            return 0.0
+        h, w = bgr_img.shape[:2]
+        if h < 16 or w < 16:
+            return 0.0
+
+        # Downscale to thumbnail for sub-millisecond evaluation when cv2 is real
+        thumb = bgr_img
+        if cv2 is not None and h > 220:
+            try:
+                resized = cv2.resize(bgr_img, (150, 219), interpolation=cv2.INTER_AREA)
+                if hasattr(resized, "shape") and len(resized.shape) >= 2:
+                    thumb = resized
+            except Exception:
+                thumb = bgr_img
+
+        th, tw = thumb.shape[:2]
+        x1, x2 = int(tw * 0.08), max(int(tw * 0.92), int(tw * 0.08) + 1)
+        top_band = thumb[int(th * 0.07):max(int(th * 0.26), int(th * 0.07) + 1), x1:x2]
+        bot_band = thumb[int(th * 0.74):max(int(th * 0.93), int(th * 0.74) + 1), x1:x2]
+
+        def _band_creaminess(band: Any) -> float:
+            arr = np.asarray(band, dtype=np.float32)
+            if arr.size == 0:
+                return 0.0
+            if arr.ndim == 3 and arr.shape[2] >= 3:
+                cmax = arr.max(axis=2)
+                cmin = arr.min(axis=2)
+                brightness = float(cmax.mean())
+                saturation = float((cmax - cmin).mean())
+                return brightness - 0.8 * saturation
+            return float(arr.mean())
+
+        return _band_creaminess(bot_band) - _band_creaminess(top_band)
+
+    def orient_upright_tier0(self, warped: Any, initial_angle: int = 0) -> Tuple[Any, int]:
+        """
+        Lightweight Tier 0 4-way upright orientation check (0/90/180/270).
+        If the image is landscape, rotates 90° CW first, then disambiguates 0° vs 180°
+        using Yu-Gi-Oh! bottom description-box vs upper title/art asymmetry.
+        """
+        if warped is None or np is None or not hasattr(warped, "shape"):
+            return warped, initial_angle % 360
+
+        angle = initial_angle % 360
+        img = warped
+        h, w = img.shape[:2]
+
+        if w > h:
+            img = np.rot90(img, k=-1).copy()
+            angle = (angle + 90) % 360
+
+        upright_score = self._layout_upright_score(img)
+        flipped = np.rot90(img, k=2)
+        flipped_score = self._layout_upright_score(flipped)
+
+        if flipped_score > upright_score + 2.0:
+            return flipped.copy(), (angle + 180) % 360
+
+        return img, angle
+
+    def compute_sharpness(self, image: Any) -> Optional[float]:
+        """Computes Laplacian variance sharpness score for blur gating (None if cv2 unavailable)."""
+        if image is None or cv2 is None or np is None:
+            return None
+        try:
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY) if len(image.shape) == 3 else image
+            lap = cv2.Laplacian(gray, cv2.CV_64F)
+            if not hasattr(lap, "var"):
+                return None
+            val = lap.var()
+            if isinstance(val, (int, float, np.floating, np.integer)):
+                return float(val)
+            return None
+        except Exception:
+            return None
+
+    def detect_and_orient_card(
+        self,
+        frame: Any,
+        prep_method: str = "classic",
+        allow_fallback_crop: bool = False,
+    ) -> Tuple[Optional[Any], Dict[str, Any]]:
+        """
+        Tier 0 Fast Gate & Orientation:
+        Detects a card quad, rejects frames with no valid card contour (eliminating
+        silent center-crop leaks unless allow_fallback_crop=True), warps to portrait,
+        and runs 4-way upright orientation check.
+        """
+        contour = None
+        if prep_method == "custom":
+            contour = self.find_card_yolo(frame, model_name="custom")
+        elif prep_method == "yolo":
+            contour = self.find_card_yolo(frame, model_name='yolov8n-obb.pt')
+        elif prep_method == "yolo26":
+            contour = self.find_card_yolo(frame, model_name='yolo26l-obb.pt')
+        elif prep_method == "classic_white_bg":
+            contour = self.find_card_contour_white_bg(frame)
+        else:
+            contour = self.find_card_contour(frame)
+
+        if contour is None:
+            if not allow_fallback_crop:
+                return None, {
+                    "no_card_detected": True,
+                    "reason": f"{prep_method}_no_card_contour",
+                    "orientation_angle": 0,
+                    "sharpness": None,
+                }
+            warped = self.get_fallback_crop(frame)
+            warped, angle = self.orient_upright_tier0(warped, initial_angle=0)
+            return warped, {
+                "no_card_detected": False,
+                "reason": "fallback_crop",
+                "orientation_angle": angle,
+                "sharpness": self.compute_sharpness(warped),
+            }
+
+        warped, base_angle = self._warp_card_with_angle(frame, contour)
+        warped, final_angle = self.orient_upright_tier0(warped, initial_angle=base_angle)
+        sharpness = self.compute_sharpness(warped)
+        return warped, {
+            "no_card_detected": False,
+            "reason": None,
+            "orientation_angle": final_angle,
+            "sharpness": sharpness,
+        }
+
+    def apply_clahe(self, image: Any) -> Any:
+        """Applies LAB L-channel CLAHE contrast enhancement for Tier 2 glare/dim recovery."""
+        if image is None or cv2 is None:
+            return image
+        try:
+            clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+            if hasattr(image, "ndim") and image.ndim == 3 and image.shape[2] == 3:
+                lab = cv2.cvtColor(image, cv2.COLOR_BGR2LAB)
+                l_ch, a_ch, b_ch = cv2.split(lab)
+                l_eq = clahe.apply(l_ch)
+                merged = cv2.merge((l_eq, a_ch, b_ch))
+                return cv2.cvtColor(merged, cv2.COLOR_LAB2BGR)
+            return clahe.apply(image)
+        except Exception as e:
+            logger.debug(f"CLAHE enhancement skipped: {e}")
+            return image
+
+    def _run_ocr_on_crop(self, crop: Any, engine: str = 'easyocr') -> Tuple[List[str], List[float], Any]:
+        """Runs OCR on a single small ROI crop with modest height normalization."""
+        raw_text_list: List[str] = []
+        confidences: List[float] = []
+        raw_result: Any = None
+
+        if crop is None or not hasattr(crop, "shape") or crop.size == 0:
+            return raw_text_list, confidences, raw_result
+
+        h, w = crop.shape[:2]
+        roi_img = crop
+        # Modest upscale only for tiny ROI strips (avoid 1600px full-frame bloat)
+        if cv2 is not None and 0 < h < 64:
+            scale = 64.0 / float(h)
+            roi_img = cv2.resize(crop, (0, 0), fx=scale, fy=scale)
+
+        if engine == 'doctr':
+            model = self.get_doctr()
+            rgb_img = cv2.cvtColor(roi_img, cv2.COLOR_BGR2RGB)
+            raw_result = model([rgb_img])
+            for page in raw_result.pages:
+                for block in page.blocks:
+                    for line in block.lines:
+                        for word in line.words:
+                            raw_text_list.append(word.value)
+                            confidences.append(word.confidence)
+        elif engine == 'easyocr':
+            reader = self.get_easyocr()
+            results = reader.readtext(roi_img, detail=1, paragraph=False, mag_ratio=1.2)
+            raw_result = results
+            for (_bbox, text, conf) in results:
+                raw_text_list.append(text)
+                confidences.append(conf)
+        else:
+            logger.warning(f"Unknown OCR engine: {engine}")
+
+        return raw_text_list, confidences, raw_result
+
+    def _match_card_name_texts(self, texts: List[str]) -> Optional[str]:
+        """Matches extracted name-ROI text lines against normalized DB card names."""
+        self.ensure_validation_data()
+        if not texts:
+            return None
+        candidates = [" ".join(texts).strip()] + [t.strip() for t in texts if t and t.strip()]
+        for cand in candidates:
+            if len(cand) < 3:
+                continue
+            norm = self._normalize_card_name(cand)
+            if norm in self.valid_card_names_norm:
+                return self.valid_card_names_norm[norm]
+        return None
+
+    def ocr_scan_rois(
+        self,
+        warped: Any,
+        engine: str = 'easyocr',
+        enhance_clahe: bool = False,
+        shift_px: int = 0,
+    ) -> 'OCRResult':
+        """
+        Tier 1/2 Targeted ROI OCR: scans only the structured card ROIs
+        (roi_set_id, roi_passcode, roi_name, roi_1st_ed) in a single pass.
+        """
+        img = self.apply_clahe(warped) if enhance_clahe else warped
+        h_img, w_img = img.shape[:2] if hasattr(img, "shape") else (self.height, self.width)
+
+        def _crop_roi(roi_tuple: Tuple[int, int, int, int]) -> Any:
+            x, y, rw, rh = roi_tuple
+            y0 = max(0, min(h_img - 1, y + shift_px))
+            y1 = max(y0 + 1, min(h_img, y + rh + shift_px))
+            x0 = max(0, min(w_img - 1, x))
+            x1 = max(x0 + 1, min(w_img, x + rw))
+            return img[y0:y1, x0:x1]
+
+        all_texts: List[str] = []
+        set_texts, set_confs, _ = self._run_ocr_on_crop(_crop_roi(self.roi_set_id_search), engine=engine)
+        pass_texts, _, _ = self._run_ocr_on_crop(_crop_roi(self.roi_passcode), engine=engine)
+        name_texts, _, name_raw = self._run_ocr_on_crop(_crop_roi(self.roi_name), engine=engine)
+        ed_texts, _, _ = self._run_ocr_on_crop(_crop_roi(self.roi_1st_ed), engine=engine)
+
+        all_texts.extend(set_texts)
+        all_texts.extend(name_texts)
+        all_texts.extend(ed_texts)
+        all_texts.extend(pass_texts)
+        full_text = " | ".join(all_texts)
+
+        set_id, set_id_conf, lang = self._parse_set_id(set_texts, set_confs, " | ".join(set_texts))
+        card_passcode = self._parse_passcode(pass_texts or all_texts)
+
+        card_name = None
+        if engine == 'doctr' and name_raw is not None:
+            card_name = self._parse_card_name(name_raw, engine='doctr', scope='roi')
+        if not card_name:
+            card_name = self._match_card_name_texts(name_texts)
+
+        atk, def_val = self._extract_stats(full_text)
+        card_type = self._detect_card_type(full_text)
+        scope_label = "roi_clahe" if enhance_clahe else "roi"
+
+        return OCRResult(
+            engine=engine,
+            scope=scope_label,
+            raw_text=full_text,
+            set_id=set_id,
+            card_passcode=card_passcode,
+            card_name=card_name,
+            set_id_conf=set_id_conf * 100.0,
+            language=lang,
+            atk=atk,
+            def_val=def_val,
+            card_type=card_type,
+        )
+
+    def ocr_scan_tier2(
+        self,
+        warped: Any,
+        primary_engine: str = 'easyocr',
+        secondary_engine: Optional[str] = 'doctr',
+    ) -> List['OCRResult']:
+        """
+        Tier 2 High-Accuracy Verification:
+        Runs CLAHE-enhanced ROI OCR + shifted multi-crop verification and an
+        optional secondary OCR engine when Tier 1 confidence is below threshold.
+        """
+        results: List[OCRResult] = []
+        try:
+            results.append(self.ocr_scan_rois(warped, engine=primary_engine, enhance_clahe=True, shift_px=0))
+        except Exception as e:
+            logger.error(f"Tier 2 CLAHE ROI OCR ({primary_engine}) failed: {e}")
+
+        try:
+            results.append(self.ocr_scan_rois(warped, engine=primary_engine, enhance_clahe=True, shift_px=6))
+        except Exception as e:
+            logger.error(f"Tier 2 shifted multi-crop OCR ({primary_engine}) failed: {e}")
+
+        if secondary_engine and secondary_engine != primary_engine:
+            try:
+                results.append(self.ocr_scan_rois(warped, engine=secondary_engine, enhance_clahe=True, shift_px=0))
+            except Exception as e:
+                logger.warning(f"Tier 2 secondary OCR ({secondary_engine}) unavailable/failed: {e}")
+
+        return results
 
     def ocr_scan(self, image: Any, engine: str = 'easyocr', scope: str = 'full') -> 'OCRResult':
         """

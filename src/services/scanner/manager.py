@@ -1,4 +1,5 @@
 import logging
+import re
 import threading
 import queue
 import time
@@ -23,8 +24,10 @@ except ImportError:
     cv2 = None
 
 from src.services.scanner.models import (
-    ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent
+    ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent,
+    CandidatePrinting, FallbackSuggestion,
 )
+from src.services.scanner.fallback import FallbackRecognizer, DisabledFallbackRecognizer
 if SCANNER_AVAILABLE:
     from src.services.scanner.pipeline import CardScanner
 else:
@@ -32,10 +35,33 @@ else:
 
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
-from src.core.utils import normalize_set_code, extract_language_code
+from src.core.utils import (
+    normalize_set_code,
+    normalize_set_code_format_safe,
+    normalize_card_name,
+    extract_language_code,
+)
 from nicegui import run
 
 logger = logging.getLogger(__name__)
+
+
+def parse_image_id_from_filename(filename: Optional[str]) -> Optional[int]:
+    """
+    Safely parses a numeric card/image ID from an image filename.
+    Handles standard ('12345.jpg') as well as suffixed ('12345_high.jpg',
+    '12345_cropped.jpg') filenames without raising ValueError.
+    """
+    if not filename:
+        return None
+    stem = os.path.splitext(os.path.basename(filename))[0]
+    m = re.match(r'^(\d+)(?:_.*)?$', stem)
+    if not m:
+        return None
+    try:
+        return int(m.group(1))
+    except ValueError:
+        return None
 
 class ScanAborted(Exception):
     pass
@@ -63,9 +89,21 @@ class ScannerManager:
         self.status_message = "Stopped"
 
         self.art_index = {}
+        self._art_filenames: List[str] = []
+        self._art_matrix: Optional[Any] = None
+        self._art_heterogeneous: List[Tuple[str, Any]] = []
+        self._art_index_signature: Optional[Tuple[int, int]] = None
+
+        # Debug JPEG disk churn is disabled by default; opt-in via options or flag
+        self.save_debug_images: bool = False
+
+        # Strictly async & optional Tier 3 fallback recognizer (disabled by default)
+        self.fallback_recognizer: FallbackRecognizer = DisabledFallbackRecognizer()
 
         # Debug State (using Model)
         self.debug_state = ScanDebugReport() if SCANNER_AVAILABLE else None
+        if self.debug_state and self.scanner:
+            self.debug_state.device = getattr(self.scanner, "device", "cpu")
 
         # Event System
         self.listeners: List[Callable[[ScanEvent], None]] = []
@@ -253,8 +291,101 @@ class ScannerManager:
         except queue.Empty:
             return None
 
-    def _save_debug_image(self, image, prefix="img") -> str:
-        if image is None: return None
+    def set_fallback_recognizer(self, recognizer: Optional[FallbackRecognizer]) -> None:
+        """Registers an optional async Tier 3 FallbackRecognizer (or resets to disabled)."""
+        self.fallback_recognizer = recognizer if recognizer is not None else DisabledFallbackRecognizer()
+
+    def _rebuild_art_matrix(self) -> None:
+        """Builds a pre-normalized float32 NumPy matrix for vectorized cosine-similarity NN."""
+        self._art_filenames = []
+        self._art_matrix = None
+        self._art_heterogeneous = []
+        self._art_index_signature = (id(self.art_index), len(self.art_index))
+
+        if np is None or not self.art_index:
+            return
+
+        uniform_names: List[str] = []
+        uniform_vecs: List[Any] = []
+        target_dim: Optional[int] = None
+
+        for fname, raw_vec in self.art_index.items():
+            if raw_vec is None:
+                continue
+            vec = np.asarray(raw_vec, dtype=np.float32).reshape(-1)
+            if vec.size == 0:
+                continue
+            norm = float(np.linalg.norm(vec))
+            if norm == 0.0:
+                continue
+            unit_vec = vec / norm
+
+            if target_dim is None:
+                target_dim = unit_vec.shape[0]
+            if unit_vec.shape[0] == target_dim:
+                uniform_names.append(fname)
+                uniform_vecs.append(unit_vec)
+            else:
+                self._art_heterogeneous.append((fname, unit_vec))
+
+        if uniform_vecs:
+            self._art_filenames = uniform_names
+            self._art_matrix = np.vstack(uniform_vecs).astype(np.float32, copy=False)
+
+    def search_art_index(self, query_vec: Any, top_k: int = 5) -> List[Dict[str, Any]]:
+        """
+        Vectorized NumPy cosine-similarity nearest-neighbor search over the art index.
+        Returns up to top_k matches sorted by descending cosine similarity.
+        """
+        if query_vec is None or not self.art_index:
+            return []
+
+        if self._art_index_signature != (id(self.art_index), len(self.art_index)):
+            self._rebuild_art_matrix()
+
+        results: List[Tuple[float, str]] = []
+
+        if np is not None:
+            q = np.asarray(query_vec, dtype=np.float32).reshape(-1)
+            q_norm = float(np.linalg.norm(q))
+            if q_norm == 0.0:
+                return []
+            q = q / q_norm
+
+            if self._art_matrix is not None and self._art_matrix.shape[1] == q.shape[0]:
+                scores = self._art_matrix @ q
+                n = len(scores)
+                k = min(max(1, top_k), n)
+                if k < n:
+                    top_idx = np.argpartition(scores, -k)[-k:]
+                    top_idx = top_idx[np.argsort(scores[top_idx])[::-1]]
+                else:
+                    top_idx = np.argsort(scores)[::-1]
+                for idx in top_idx:
+                    results.append((float(scores[idx]), self._art_filenames[int(idx)]))
+
+            for fname, unit_vec in self._art_heterogeneous:
+                if unit_vec.shape[0] == q.shape[0]:
+                    results.append((float(np.dot(unit_vec, q)), fname))
+        elif self.scanner is not None:
+            for fname, ref_feat in self.art_index.items():
+                score = float(self.scanner.calculate_similarity(query_vec, ref_feat))
+                results.append((score, fname))
+
+        results.sort(key=lambda item: item[0], reverse=True)
+        top_matches: List[Dict[str, Any]] = []
+        for score, fname in results[:max(1, top_k)]:
+            top_matches.append({
+                "filename": fname,
+                "image_id": parse_image_id_from_filename(fname),
+                "score": float(score),
+                "image_url": f"/images/{fname}",
+            })
+        return top_matches
+
+    def _save_debug_image(self, image, prefix="img") -> Optional[str]:
+        if image is None or cv2 is None:
+            return None
         filename = f"{prefix}_{uuid.uuid4().hex[:8]}.jpg"
         path = os.path.join(self.debug_dir, filename)
         cv2.imwrite(path, image, [int(cv2.IMWRITE_JPEG_QUALITY), 95])
@@ -337,6 +468,48 @@ class ScannerManager:
                     logger.warning(f"Failed to remove temporary art index file {tmp_path}: {cleanup_err}")
             raise
 
+    def _prepare_art_reference_image(self, img: Any, filename: str) -> Any:
+        """
+        Normalizes full-card reference images (aspect ratio 1.4 < h/w < 1.6) to
+        the scanner's roi_art crop so art-index embeddings match Tier 1A queries.
+        Pre-cropped images (*_cropped.*) and non-full-card images are preserved as-is.
+        """
+        if img is None or "_cropped" in filename.lower():
+            return img
+        if not hasattr(img, "shape") or len(img.shape) < 2:
+            return img
+        h_ref, w_ref = img.shape[:2]
+        if w_ref <= 0 or h_ref <= 0:
+            return img
+        aspect = h_ref / float(w_ref)
+        if not (1.4 < aspect < 1.6):
+            return img
+
+        target_w = getattr(self.scanner, "width", 600)
+        target_h = getattr(self.scanner, "height", 875)
+        roi_art = getattr(self.scanner, "roi_art", (50, 110, 500, 490))
+        if not (isinstance(target_w, int) and isinstance(target_h, int) and isinstance(roi_art, tuple) and len(roi_art) == 4):
+            return img
+
+        x, y, rw, rh = roi_art
+        if cv2 is not None:
+            try:
+                resized = cv2.resize(img, (target_w, target_h))
+                if hasattr(resized, "shape") and len(resized.shape) >= 2 and resized.shape[0] >= y + rh and resized.shape[1] >= x + rw:
+                    crop = resized[y:y + rh, x:x + rw]
+                    if getattr(crop, "size", 0) > 0:
+                        return crop
+            except Exception:
+                pass
+
+        # Fallback proportional crop without cv2.resize
+        x0 = int(round(w_ref * (x / float(target_w))))
+        y0 = int(round(h_ref * (y / float(target_h))))
+        x1 = int(round(w_ref * ((x + rw) / float(target_w))))
+        y1 = int(round(h_ref * ((y + rh) / float(target_h))))
+        crop = img[y0:y1, x0:x1]
+        return crop if getattr(crop, "size", 0) > 0 else img
+
     def _build_art_index(self, force=False):
         """Builds or loads the Art Match index from data/images."""
         if not self.scanner: return
@@ -350,6 +523,7 @@ class ScannerManager:
             loaded_index = self._load_art_index_cache(index_path)
             if loaded_index:
                 self.art_index = loaded_index
+                self._rebuild_art_matrix()
                 logger.info(f"Loaded Art Index: {len(self.art_index)} items")
                 return
             logger.info("Cached Art Index is empty or invalid. Rebuilding...")
@@ -388,8 +562,9 @@ class ScannerManager:
                     logger.warning(f"Failed to read image: {f}")
                     continue
 
-                # extract_yolo_features(image, model_name='yolo26n-cls.pt')
-                feat = self.scanner.extract_yolo_features(img)
+                # Align embedding domain with Tier 1A roi_art query crop (R1-01)
+                art_input = self._prepare_art_reference_image(img, f)
+                feat = self.scanner.extract_yolo_features(art_input)
                 if feat is not None:
                     new_index[f] = feat
                     count += 1
@@ -405,6 +580,7 @@ class ScannerManager:
                 logger.error(f"Error indexing {f}: {e}")
 
         self.art_index = new_index
+        self._rebuild_art_matrix()
         logger.info(f"Art Index complete: {len(self.art_index)} items")
 
         # Save Cache safely without pickle
@@ -475,8 +651,8 @@ class ScannerManager:
                             logger.error(f"Failed to rotate image: {rot_err}")
 
                     if frame is not None:
-                        # Update debug state basics
-                        cap_url = self._save_debug_image(frame, "manual_cap")
+                        save_debug = bool(task.options.get("save_debug_images", self.save_debug_images))
+                        cap_url = self._save_debug_image(frame, "manual_cap") if save_debug else None
 
                         # Reset previous results to avoid confusion
                         for i in range(1, 3): # 1 to 2 (EasyOCR, DocTR)
@@ -486,6 +662,10 @@ class ScannerManager:
                         self.debug_state.warped_image_url = None
                         self.debug_state.roi_viz_url = None
                         self.debug_state.match_candidates = [] # Reset candidates
+                        self.debug_state.no_card_detected = False
+                        self.debug_state.review_reason = None
+                        self.debug_state.exit_tier = 0
+                        self.debug_state.orientation_angle = 0
 
                         self.debug_state.captured_image_url = cap_url
                         self.debug_state.preprocessing = task.options.get("preprocessing", "classic")
@@ -499,7 +679,7 @@ class ScannerManager:
                             self.status_message = f"Processing: {filename} ({step_name})"
                             self._emit("step_complete", {"step": step_name})
 
-                        # Run Pipeline
+                        # Run Tiered Pipeline (including off-loop O(1) matching in worker thread)
                         report = self._process_scan(frame, task.options, status_cb=update_step)
 
                         # Merge report into debug state
@@ -509,45 +689,94 @@ class ScannerManager:
                              if hasattr(self.debug_state, key):
                                  setattr(self.debug_state, key, value)
 
-                        # If we found a card, push to result queue
-                        # We pick the best result.
-                        best_res = self._pick_best_result(report)
-                        art_match = report.get('art_match_yolo')
+                        # Handle Tier 0 explicit non-card rejection immediately
+                        if report.get("no_card_detected"):
+                            no_card_res = ScanResult(
+                                name="No Card Detected",
+                                no_card_detected=True,
+                                auto_accept=False,
+                                review_reason="no_card_detected",
+                                exit_tier=0,
+                                orientation_angle=int(report.get("orientation_angle", 0)),
+                            )
+                            self.result_queue.put(no_card_res)
+                            self._emit("result_ready", {"set_code": None, "ambiguous": False, "no_card_detected": True})
+                        else:
+                            best_res = report.get("best_ocr") or self._pick_best_result(report)
+                            art_match = report.get('art_match_yolo')
+                            match_res = report.get('match_result')
 
-                        if best_res or art_match:
-                            if not best_res:
-                                # Create dummy OCR result if missing but art match exists
-                                best_res = OCRResult(engine="none", raw_text="", language="EN")
+                            if best_res or art_match or match_res:
+                                if not best_res:
+                                    best_res = OCRResult(engine="none", raw_text="", language="EN")
 
-                            # Enhance with visual traits if warped image exists
-                            warped = report.get('warped_image_data') # Not in model, but returned by _process_scan
+                                warped = report.get('warped_image_data')
+                                ambiguity_threshold = task.options.get("ambiguity_threshold", 10.0)
+                                art_threshold = task.options.get("art_match_threshold", 0.42)
 
-                            ambiguity_threshold = task.options.get("ambiguity_threshold", 10.0)
-                            art_threshold = task.options.get("art_match_threshold", 0.42)
+                                # Handle Raw Image Saving (Copy to temp)
+                                temp_raw_path = None
+                                if task.options.get("save_raw_scan", True):
+                                    try:
+                                        temp_raw_filename = f"raw_{os.path.basename(filename)}"
+                                        temp_raw_path = os.path.join(self.temp_dir, temp_raw_filename)
+                                        shutil.copy2(filepath, temp_raw_path)
+                                    except Exception as e:
+                                        logger.error(f"Failed to copy raw image to temp: {e}")
 
-                            # Handle Raw Image Saving (Copy to temp)
-                            temp_raw_path = None
-                            if task.options.get("save_raw_scan", True):
-                                try:
-                                    temp_raw_filename = f"raw_{os.path.basename(filename)}"
-                                    temp_raw_path = os.path.join(self.temp_dir, temp_raw_filename)
-                                    shutil.copy2(filepath, temp_raw_path)
-                                except Exception as e:
-                                    logger.error(f"Failed to copy raw image to temp: {e}")
+                                if match_res is not None:
+                                    # Off-loop matching already completed in background worker thread!
+                                    result = self._build_scan_result_from_match(
+                                        ocr_res=best_res,
+                                        match_res=match_res,
+                                        visual_rarity=report.get('visual_rarity', 'Common'),
+                                        first_edition=report.get('first_edition', False),
+                                        warped_url=report.get("warped_image_url"),
+                                        raw_path=temp_raw_path,
+                                        exit_tier=int(report.get("exit_tier", 1)),
+                                        orientation_angle=int(report.get("orientation_angle", 0)),
+                                    )
+                                    if self.debug_state:
+                                        self.debug_state.match_candidates = result.candidates
+                                        self.debug_state.review_reason = result.review_reason
+                                        self._emit("step_complete", {"step": "matched"})
 
-                            # Construct lookup data (Internal structure for LookupQueue)
-                            lookup_data = {
-                                "ocr_result": best_res.model_dump(),
-                                "art_match": report.get('art_match_yolo'),
-                                "visual_rarity": report.get('visual_rarity', 'Common'),
-                                "first_edition": report.get('first_edition', False),
-                                "warped_image": warped,
-                                "warped_image_url": report.get("warped_image_url"),
-                                "raw_image_path": temp_raw_path,
-                                "threshold": ambiguity_threshold,
-                                "art_threshold": art_threshold
-                            }
-                            self.lookup_queue.put(lookup_data)
+                                    needs_tier3 = (
+                                        not isinstance(self.fallback_recognizer, DisabledFallbackRecognizer)
+                                        and not result.auto_accept
+                                        and result.review_reason != "ambiguous_rarity"
+                                    )
+                                    if needs_tier3:
+                                        self.lookup_queue.put({
+                                            "precomputed_result": result,
+                                            "warped_image": warped,
+                                            "ocr_result": best_res.model_dump(),
+                                        })
+                                    else:
+                                        self.result_queue.put(result)
+                                        self._emit("result_ready", {
+                                            "set_code": result.set_code,
+                                            "ambiguous": result.ambiguity_flag,
+                                            "auto_accept": result.auto_accept,
+                                            "review_reason": result.review_reason,
+                                        })
+                                else:
+                                    # Fallback path if DB cache was not yet loaded in worker thread
+                                    lookup_data = {
+                                        "ocr_result": best_res.model_dump(),
+                                        "art_match": art_match,
+                                        "visual_rarity": report.get('visual_rarity', 'Common'),
+                                        "first_edition": report.get('first_edition', False),
+                                        "warped_image": warped,
+                                        "warped_image_url": report.get("warped_image_url"),
+                                        "raw_image_path": temp_raw_path,
+                                        "threshold": ambiguity_threshold,
+                                        "art_threshold": art_threshold,
+                                        "sharpness": report.get("sharpness"),
+                                        "exit_tier": int(report.get("exit_tier", 1)),
+                                        "orientation_angle": int(report.get("orientation_angle", 0)),
+                                    }
+                                    self.lookup_queue.put(lookup_data)
 
                         logger.info(f"Finished scan for: {filename}")
                         self._log_debug(f"Finished: {filename}")
@@ -604,166 +833,314 @@ class ScannerManager:
                 self.is_processing = False
 
     def _process_scan(self, frame, options, status_cb=None) -> Dict[str, Any]:
-        """Runs the configured tracks on the frame."""
-        if not self.scanner: return {}
+        """
+        Runs the tiered recognition cascade on the frame:
+          Tier 0: Fast card gate + 4-way upright orientation (rejects non-cards).
+          Tier 1: Vectorized Art NN + single-pass targeted ROI OCR + O(1) DB match.
+          Tier 2: CLAHE + multi-crop / secondary OCR + ORB verification (only on low confidence).
+        """
+        if not self.scanner:
+            return {}
 
         def check_pause():
             if self.paused:
                 raise ScanAborted()
 
         def set_step(msg):
-            if status_cb: status_cb(msg)
+            if status_cb:
+                status_cb(msg)
 
         check_pause()
 
-        # Temporary dict to hold results (kept for return value)
-        report = {
+        save_debug = bool(options.get("save_debug_images", self.save_debug_images))
+        ambiguity_threshold = options.get("ambiguity_threshold", 10.0)
+        art_threshold = options.get("art_match_threshold", 0.42)
+
+        report: Dict[str, Any] = {
             "steps": [],
+            "no_card_detected": False,
+            "exit_tier": 0,
+            "orientation_angle": 0,
+            "sharpness": None,
+            "review_reason": None,
         }
-        for i in range(1, 3): # 1 to 2
+        for i in range(1, 3):
             report[f"t{i}_full"] = None
             report[f"t{i}_crop"] = None
 
-        # 1. Preprocessing (Crop)
-        set_step("Preprocessing: Contour/Crop")
+        # --- TIER 0: Fast Gate & 4-Way Upright Orientation ---
+        set_step("Tier 0: Card Gate & Orientation")
         prep_method = options.get("preprocessing", "classic")
-        contour = None
-        warped = None
+        allow_fallback_crop = bool(options.get("allow_fallback_crop", False))
 
-        if prep_method == "yolo":
-             contour = self.scanner.find_card_yolo(frame, model_name='yolov8n-obb.pt')
-        elif prep_method == "yolo26":
-             contour = self.scanner.find_card_yolo(frame, model_name='yolo26l-obb.pt')
-        elif prep_method == "classic_white_bg":
-             contour = self.scanner.find_card_contour_white_bg(frame)
-        else:
-             contour = self.scanner.find_card_contour(frame)
+        warped, t0_meta = self.scanner.detect_and_orient_card(
+            frame,
+            prep_method=prep_method,
+            allow_fallback_crop=allow_fallback_crop,
+        )
+        check_pause()
+
+        report["orientation_angle"] = int(t0_meta.get("orientation_angle", 0))
+        raw_sharpness = t0_meta.get("sharpness")
+        report["sharpness"] = float(raw_sharpness) if raw_sharpness is not None else None
+
+        if warped is None or t0_meta.get("no_card_detected"):
+            reason = t0_meta.get("reason") or f"{prep_method}_no_card_contour"
+            report["steps"].append(ScanStep(name="Tier 0: Card Gate", status="FAIL", details=reason))
+            report["no_card_detected"] = True
+            report["exit_tier"] = 0
+            report["review_reason"] = "no_card_detected"
+            return report
+
+        sharp_str = f"{report['sharpness']:.1f}" if report["sharpness"] is not None else "n/a"
+        report["steps"].append(
+            ScanStep(
+                name="Tier 0: Card Gate",
+                status="SUCCESS",
+                details=f"angle={report['orientation_angle']} sharpness={sharp_str}",
+            )
+        )
+
+        if save_debug:
+            url = self._save_debug_image(warped, "warped")
+            report["warped_image_url"] = url
+            if self.debug_state:
+                self.debug_state.warped_image_url = url
+
+            roi_viz = self.scanner.debug_draw_rois(warped)
+            url_roi = self._save_debug_image(roi_viz, "roi_viz")
+            report["roi_viz_url"] = url_roi
+            if self.debug_state:
+                self.debug_state.roi_viz_url = url_roi
 
         check_pause()
 
-        if contour is not None:
-             warped = self.scanner.warp_card(frame, contour)
-             url = self._save_debug_image(warped, "warped")
-             report["warped_image_url"] = url
-             if self.debug_state: self.debug_state.warped_image_url = url
+        # --- TIER 1: Fast Path (Vectorized Art NN + Targeted ROI OCR + O(1) Lookup) ---
+        tracks = options.get("tracks", ["easyocr"])
+        primary_engine = tracks[0] if tracks else "easyocr"
+        secondary_engine = tracks[1] if len(tracks) > 1 else ("doctr" if primary_engine == "easyocr" else "easyocr")
 
-             roi_viz = self.scanner.debug_draw_rois(warped)
-             url_roi = self._save_debug_image(roi_viz, "roi_viz")
-             report["roi_viz_url"] = url_roi
-             if self.debug_state: self.debug_state.roi_viz_url = url_roi
-        else:
-             report["steps"].append(ScanStep(name="Contour", status="FAIL", details=f"{prep_method} failed"))
-             warped = self.scanner.get_fallback_crop(frame) # Fallback for crop tracks
-             url = self._save_debug_image(warped, "warped")
-             report["warped_image_url"] = url
-             if self.debug_state: self.debug_state.warped_image_url = url
-
-             roi_viz = self.scanner.debug_draw_rois(warped)
-             url_roi = self._save_debug_image(roi_viz, "roi_viz")
-             report["roi_viz_url"] = url_roi
-             if self.debug_state: self.debug_state.roi_viz_url = url_roi
-
-
-        check_pause()
-
-        tracks = options.get("tracks", ["easyocr"]) # ['easyocr', 'doctr']
-
-        # Config mapping: (engine_key, label_base, field_prefix)
-        track_config = [
-            ("easyocr", "Track 1: EasyOCR", "t1"),
-            ("doctr", "Track 2: DocTR", "t2"),
-        ]
-
-        for engine_key, label_base, field_prefix in track_config:
-            if engine_key in tracks:
-                 try:
-                     check_pause()
-                     set_step(f"{label_base} (Full)")
-                     res_full = self.scanner.ocr_scan(frame, engine=engine_key, scope='full')
-                     report[f"{field_prefix}_full"] = res_full
-                     if self.debug_state: setattr(self.debug_state, f"{field_prefix}_full", res_full)
-
-                     check_pause()
-
-                     set_step(f"{label_base} (Crop)")
-                     if warped is not None:
-                         res_crop = self.scanner.ocr_scan(warped, engine=engine_key, scope='crop')
-                         report[f"{field_prefix}_crop"] = res_crop
-                         if self.debug_state: setattr(self.debug_state, f"{field_prefix}_crop", res_crop)
-                 except ScanAborted:
-                     raise
-                 except Exception as e:
-                     logger.error(f"{label_base} Failed: {e}")
-                     report["steps"].append(ScanStep(name=label_base, status="FAIL", details=str(e)))
-
-        # Extra Analysis on Warped (if available)
-        if warped is not None:
-             check_pause()
-             set_step("Analysis: Visual Features")
-
-             # Gather all available text from enabled OCR tracks
-             available_texts = []
-             for key in ["t1_full", "t1_crop", "t2_full", "t2_crop"]:
-                 res = report.get(key)
-                 if res and res.raw_text:
-                     available_texts.append(res.raw_text)
-
-             report['visual_rarity'] = self.scanner.detect_rarity_visual(warped)
-             # Use the collected texts instead of warped image scan
-             report['first_edition'] = self.scanner.detect_first_edition(available_texts)
-
-             # Detect Card Type from aggregated results
-             detected_type = None
-             for key in ["t1_full", "t1_crop", "t2_full", "t2_crop"]:
-                 res = report.get(key)
-                 if res and res.card_type:
-                     detected_type = res.card_type
-                     break
-             report['card_type'] = detected_type
-
-             report['warped_image_data'] = warped # Pass along for Art Match
-
-             if self.debug_state:
-                 if hasattr(self.debug_state, 'visual_rarity'): self.debug_state.visual_rarity = report['visual_rarity']
-                 if hasattr(self.debug_state, 'first_edition'): self.debug_state.first_edition = report['first_edition']
-                 if hasattr(self.debug_state, 'card_type'): self.debug_state.card_type = report['card_type']
-
-        # Art Match (YOLO)
+        # 1A. Vectorized Art NN (on art crop when available)
         if options.get("art_match_yolo", False) and self.scanner:
-             check_pause()
-             set_step("Art Match: YOLO")
+            check_pause()
+            set_step("Tier 1: Vectorized Art NN")
+            if not self.art_index:
+                self._build_art_index()
 
-             if not self.art_index:
-                  self._build_art_index()
+            if not self.art_index:
+                report["steps"].append(ScanStep(name="Art Match", status="SKIP", details="Index empty (no images found)"))
+            else:
+                art_crop = self.scanner.get_roi_crop(warped, "art")
+                art_input = art_crop if art_crop is not None and getattr(art_crop, "size", 0) > 0 else warped
+                feat = self.scanner.extract_yolo_features(art_input)
+                if feat is not None:
+                    top_matches = self.search_art_index(feat, top_k=5)
+                    if top_matches:
+                        report["art_match_yolo"] = top_matches[0]
+                        report["art_matches_top_k"] = top_matches
+                        if self.debug_state:
+                            self.debug_state.art_match_yolo = top_matches[0]
+                else:
+                    report["steps"].append(ScanStep(name="Art Match", status="FAIL", details="Feature extraction failed"))
 
-             if not self.art_index:
-                  report["steps"].append(ScanStep(name="Art Match", status="SKIP", details="Index empty (no images found)"))
-             elif warped is not None:
-                  feat = self.scanner.extract_yolo_features(warped)
-                  if feat is not None:
-                      best_score = -1.0
-                      best_match = None
+        # 1B. Targeted ROI OCR (single pass) or optional legacy dual full-frame mode
+        ocr_results: List[OCRResult] = []
+        if options.get("legacy_dual_full_ocr", False):
+            track_config = [
+                ("easyocr", "Track 1: EasyOCR", "t1"),
+                ("doctr", "Track 2: DocTR", "t2"),
+            ]
+            for engine_key, label_base, field_prefix in track_config:
+                if engine_key in tracks:
+                    try:
+                        check_pause()
+                        set_step(f"{label_base} (Full)")
+                        res_full = self.scanner.ocr_scan(frame, engine=engine_key, scope='full')
+                        report[f"{field_prefix}_full"] = res_full
+                        ocr_results.append(res_full)
+                        if self.debug_state:
+                            setattr(self.debug_state, f"{field_prefix}_full", res_full)
 
-                      # Find best match
-                      for fname, ref_feat in self.art_index.items():
-                           score = self.scanner.calculate_similarity(feat, ref_feat)
-                           if score > best_score:
-                               best_score = score
-                               best_match = fname
+                        check_pause()
+                        set_step(f"{label_base} (Crop)")
+                        res_crop = self.scanner.ocr_scan(warped, engine=engine_key, scope='crop')
+                        report[f"{field_prefix}_crop"] = res_crop
+                        ocr_results.append(res_crop)
+                        if self.debug_state:
+                            setattr(self.debug_state, f"{field_prefix}_crop", res_crop)
+                    except ScanAborted:
+                        raise
+                    except Exception as e:
+                        logger.error(f"{label_base} Failed: {e}")
+                        report["steps"].append(ScanStep(name=label_base, status="FAIL", details=str(e)))
+        else:
+            check_pause()
+            set_step(f"Tier 1: ROI OCR ({primary_engine})")
+            try:
+                t1_ocr = self.scanner.ocr_scan_rois(warped, engine=primary_engine, enhance_clahe=False)
+                field_key = "t1_crop" if primary_engine == "easyocr" else "t2_crop"
+                report[field_key] = t1_ocr
+                ocr_results.append(t1_ocr)
+                if self.debug_state:
+                    setattr(self.debug_state, field_key, t1_ocr)
+            except ScanAborted:
+                raise
+            except Exception as e:
+                logger.error(f"Tier 1 ROI OCR ({primary_engine}) failed: {e}")
+                report["steps"].append(ScanStep(name="Tier 1: ROI OCR", status="FAIL", details=str(e)))
 
-                      # Threshold?
-                      report["art_match_yolo"] = {
-                          "filename": best_match,
-                          "score": float(best_score),
-                          "image_url": f"/images/{best_match}"
-                      }
-                      if self.debug_state: self.debug_state.art_match_yolo = report["art_match_yolo"]
-                  else:
-                      report["steps"].append(ScanStep(name="Art Match", status="FAIL", details="Feature extraction failed"))
-             else:
-                  report["steps"].append(ScanStep(name="Art Match", status="FAIL", details="No Warped Image"))
+        # Visual traits
+        check_pause()
+        set_step("Tier 1: Visual Features")
+        available_texts = [r.raw_text for r in ocr_results if r and r.raw_text]
+        report['visual_rarity'] = self.scanner.detect_rarity_visual(warped)
+        report['first_edition'] = self.scanner.detect_first_edition(available_texts)
+        report['card_type'] = next((r.card_type for r in ocr_results if r and r.card_type), None)
+        report['warped_image_data'] = warped
+
+        if self.debug_state:
+            self.debug_state.visual_rarity = report['visual_rarity']
+            self.debug_state.first_edition = report['first_edition']
+            self.debug_state.card_type = report['card_type']
+
+        best_ocr = self._pick_best_ocr_from_list(ocr_results) or self._pick_best_result(report)
+        report["best_ocr"] = best_ocr
+        report["exit_tier"] = 1
+
+        # Off-loop O(1) matching in worker thread when DB cache is loaded
+        match_res = None
+        if self._has_loaded_db_cache():
+            ocr_for_match = best_ocr or OCRResult(engine="none", raw_text="", language="EN")
+            match_res = self.find_best_match_sync(
+                ocr_for_match,
+                report.get("art_match_yolo"),
+                threshold=ambiguity_threshold,
+                art_threshold=art_threshold,
+                visual_rarity=report['visual_rarity'],
+                sharpness=report["sharpness"],
+            )
+            report["match_result"] = match_res
+
+        # Check if Tier 1 resolved cleanly (auto_accept OR high-confidence constrained multi-rarity)
+        tier1_resolved = False
+        if match_res is not None:
+            if match_res.get("auto_accept"):
+                tier1_resolved = True
+            elif (
+                match_res.get("review_reason") == "ambiguous_rarity"
+                and match_res.get("set_code_confidence", 0.0) >= 0.70
+            ):
+                tier1_resolved = True
+
+        # --- TIER 2: High-Accuracy Verification (Only on unresolved / low-conf / blur / tie) ---
+        enable_tier2 = bool(options.get("enable_tier2", True)) and not options.get("legacy_dual_full_ocr", False)
+        if enable_tier2 and not tier1_resolved:
+            check_pause()
+            set_step("Tier 2: CLAHE & Multi-Crop Verification")
+            report["exit_tier"] = 2
+
+            t2_results = self.scanner.ocr_scan_tier2(
+                warped,
+                primary_engine=primary_engine,
+                secondary_engine=secondary_engine if secondary_engine in tracks else None,
+            )
+            for idx, r in enumerate(t2_results):
+                ocr_results.append(r)
+                if r.engine == "doctr" and report.get("t2_crop") is None:
+                    report["t2_crop"] = r
+                    if self.debug_state:
+                        self.debug_state.t2_crop = r
+                elif idx == 0 and report.get("t1_full") is None:
+                    report["t1_full"] = r
+                    if self.debug_state:
+                        self.debug_state.t1_full = r
+
+            # Update texts/first_ed/card_type with Tier 2 findings
+            available_texts = [r.raw_text for r in ocr_results if r and r.raw_text]
+            report['first_edition'] = self.scanner.detect_first_edition(available_texts)
+            if not report.get('card_type'):
+                report['card_type'] = next((r.card_type for r in ocr_results if r and r.card_type), None)
+
+            # Optional ORB art tie-breaker when top candidates have local reference images
+            art_match_for_t2 = report.get("art_match_yolo")
+            if match_res and match_res.get("candidates"):
+                ref_paths = []
+                for cand in match_res["candidates"][:5]:
+                    img_id = cand.get("image_id")
+                    if img_id:
+                        for suffix in ("", "_high", "_cropped"):
+                            p = os.path.join("data", "images", f"{img_id}{suffix}.jpg")
+                            if os.path.exists(p):
+                                ref_paths.append(p)
+                                break
+                if ref_paths:
+                    orb_path, orb_count = self.scanner.match_artwork(warped, ref_paths)
+                    if orb_path and orb_count > 10:
+                        orb_fname = os.path.basename(orb_path)
+                        orb_score = min(1.0, max(art_threshold + 0.15, orb_count / 60.0))
+                        if not art_match_for_t2 or orb_score > art_match_for_t2.get("score", 0.0):
+                            art_match_for_t2 = {
+                                "filename": orb_fname,
+                                "image_id": parse_image_id_from_filename(orb_fname),
+                                "score": orb_score,
+                                "image_url": f"/images/{orb_fname}",
+                                "method": "orb",
+                            }
+                            report["art_match_yolo"] = art_match_for_t2
+
+            best_ocr = self._pick_best_ocr_from_list(ocr_results) or best_ocr
+            report["best_ocr"] = best_ocr
+
+            if self._has_loaded_db_cache():
+                ocr_for_match = best_ocr or OCRResult(engine="none", raw_text="", language="EN")
+                match_res = self.find_best_match_sync(
+                    ocr_for_match,
+                    art_match_for_t2,
+                    threshold=ambiguity_threshold,
+                    art_threshold=art_threshold,
+                    visual_rarity=report['visual_rarity'],
+                    sharpness=report["sharpness"],
+                )
+                report["match_result"] = match_res
 
         return report
+
+    def _has_loaded_db_cache(self) -> bool:
+        cache = getattr(ygo_service, "_cards_cache", None)
+        return isinstance(cache, dict) and bool(cache)
+
+    def _pick_best_ocr_from_list(self, results: List[OCRResult]) -> Optional[OCRResult]:
+        """Merges/selects the strongest OCR result across Tier 1 & Tier 2 passes."""
+        valid = [r for r in results if r is not None]
+        if not valid:
+            return None
+
+        # Rank by set_id presence + confidence, passcode presence, card_name presence
+        def _rank(r: OCRResult) -> Tuple[int, float, int, int]:
+            return (
+                1 if r.set_id else 0,
+                float(r.set_id_conf or 0.0),
+                1 if r.card_passcode else 0,
+                1 if r.card_name else 0,
+            )
+
+        ranked = sorted(valid, key=_rank, reverse=True)
+        best = ranked[0].model_copy()
+
+        # Enrich missing fields (passcode, card_name, card_type) from corroborating passes
+        for other in ranked[1:]:
+            if not best.card_passcode and other.card_passcode:
+                best.card_passcode = other.card_passcode
+            if not best.card_name and other.card_name:
+                best.card_name = other.card_name
+            if not best.card_type and other.card_type:
+                best.card_type = other.card_type
+            if not best.atk and other.atk:
+                best.atk = other.atk
+            if not best.def_val and other.def_val:
+                best.def_val = other.def_val
+
+        return best
 
     def _pick_best_result(self, report):
         """Heuristic to pick the best result from all zones."""
@@ -772,15 +1149,144 @@ class ScannerManager:
             for scope in ["full", "crop"]:
                 key = f"t{i}_{scope}"
                 res = report.get(key)
-                if res and res.set_id:
+                if res and (res.set_id or res.card_passcode or res.card_name):
                     candidates.append(res)
 
-        if not candidates: return None
-        # Sort by confidence
-        candidates.sort(key=lambda x: x.set_id_conf, reverse=True)
-        return candidates[0]
+        if not candidates:
+            return None
+        return self._pick_best_ocr_from_list(candidates)
+
+    def _build_scan_result_from_match(
+        self,
+        ocr_res: OCRResult,
+        match_res: Optional[Dict[str, Any]],
+        visual_rarity: str = "Common",
+        first_edition: bool = False,
+        warped_url: Optional[str] = None,
+        raw_path: Optional[str] = None,
+        exit_tier: int = 1,
+        orientation_angle: int = 0,
+    ) -> ScanResult:
+        result = ScanResult()
+        result.language = ocr_res.language
+        result.ocr_conf = ocr_res.set_id_conf
+        result.visual_rarity = visual_rarity
+        result.first_edition = first_edition
+        result.raw_ocr = [ocr_res]
+        result.raw_image_path = raw_path
+        result.exit_tier = exit_tier
+        result.orientation_angle = orientation_angle
+
+        if warped_url:
+            filename = os.path.basename(warped_url)
+            result.scan_image_path = os.path.join(self.debug_dir, filename)
+
+        if match_res:
+            result.ambiguity_flag = bool(match_res.get('ambiguity', False))
+            result.candidates = match_res.get('candidates', [])
+            result.card_confidence = float(match_res.get('card_confidence', 0.0))
+            result.set_code_confidence = float(match_res.get('set_code_confidence', 0.0))
+            result.rarity_confidence = float(match_res.get('rarity_confidence', 0.0))
+            result.art_confidence = float(match_res.get('art_confidence', 0.0))
+            result.overall_confidence = float(match_res.get('overall_confidence', 0.0))
+            result.auto_accept = bool(match_res.get('auto_accept', False))
+            result.review_reason = match_res.get('review_reason')
+            result.rarity_candidates = list(match_res.get('rarity_candidates', []))
+
+            if result.candidates:
+                best = result.candidates[0]
+                result.name = best.get('name') or "Unknown Card"
+                result.card_id = best.get('card_id')
+                result.set_code = best.get('set_code')
+                result.rarity = best.get('rarity', 'Unknown')
+                result.match_score = int(best.get('score', 0))
+                result.image_id = best.get('image_id')
+                result.variant_id = best.get('variant_id')
+
+                # Populate cached local image_path non-blockingly on the worker fast path (R1-05)
+                for candidate_img_id in (result.image_id, result.card_id):
+                    if candidate_img_id is None:
+                        continue
+                    for hi in (True, False):
+                        if image_manager.image_exists(candidate_img_id, high_res=hi):
+                            result.image_path = image_manager.get_local_path(candidate_img_id, high_res=hi)
+                            break
+                    if result.image_path:
+                        break
+
+        if not result.set_code and ocr_res.set_id:
+            result.set_code = ocr_res.set_id
+
+        return result
+
+    async def invoke_fallback_recognizer(
+        self,
+        result: ScanResult,
+        warped_image: Any = None,
+        ocr_res: Optional[OCRResult] = None,
+    ) -> Optional[FallbackSuggestion]:
+        """
+        Strictly async & optional Tier 3 fallback invocation.
+        Never auto-accepts; only enriches unresolved review items with a suggestion.
+        """
+        if isinstance(self.fallback_recognizer, DisabledFallbackRecognizer):
+            return None
+
+        warped_jpeg = b""
+        if warped_image is not None and cv2 is not None:
+            try:
+                ok, buf = cv2.imencode(".jpg", warped_image, [int(cv2.IMWRITE_JPEG_QUALITY), 85])
+                if ok:
+                    warped_jpeg = bytes(buf.tobytes())
+            except Exception as e:
+                logger.debug(f"Could not encode warped image for Tier 3 fallback: {e}")
+
+        candidate_models = [
+            CandidatePrinting(
+                card_id=c["card_id"],
+                name=c["name"],
+                set_code=c["set_code"],
+                rarity=c.get("rarity", "Unknown"),
+                image_id=c.get("image_id"),
+                variant_id=c.get("variant_id"),
+                score=float(c.get("score", 0.0)),
+            )
+            for c in result.candidates[:5]
+            if c.get("card_id") is not None and c.get("name") and c.get("set_code")
+        ]
+
+        roi_hints: Dict[str, str] = {}
+        if ocr_res is not None:
+            if ocr_res.set_id:
+                roi_hints["set_id"] = ocr_res.set_id
+            if ocr_res.card_passcode:
+                roi_hints["passcode"] = ocr_res.card_passcode
+            if ocr_res.card_name:
+                roi_hints["name"] = ocr_res.card_name
+
+        try:
+            suggestion = await self.fallback_recognizer.identify(
+                warped_jpeg=warped_jpeg,
+                candidates=candidate_models,
+                roi_hints=roi_hints,
+            )
+            if suggestion is not None:
+                result.fallback_suggestion = suggestion.model_dump()
+                result.exit_tier = 3
+                # Tier 3 suggestions are advisory only; never auto-accept and always require review (R1-02)
+                result.auto_accept = False
+                result.ambiguity_flag = True
+                return suggestion
+        except Exception as e:
+            logger.error(f"Tier 3 FallbackRecognizer ({getattr(self.fallback_recognizer, 'name', 'unknown')}) failed: {e}")
+
+        return None
 
     async def process_pending_lookups(self):
+        """
+        Lightweight async consumer for any queued lookups or Tier 3 fallback enrichment.
+        Heavy matching is offloaded off the UI event loop via asyncio.to_thread / worker thread.
+        """
         try:
             try:
                 data = self.lookup_queue.get_nowait()
@@ -790,6 +1296,25 @@ class ScannerManager:
             logger.info("Starting matching process...")
             start_time = time.time()
 
+            # Fast path: precomputed result only awaiting optional async Tier 3 enrichment
+            precomputed = data.get("precomputed_result")
+            if isinstance(precomputed, ScanResult):
+                ocr_dict = data.get("ocr_result")
+                ocr_res = OCRResult(**ocr_dict) if isinstance(ocr_dict, dict) else None
+                await self.invoke_fallback_recognizer(
+                    precomputed,
+                    warped_image=data.get("warped_image"),
+                    ocr_res=ocr_res,
+                )
+                self.result_queue.put(precomputed)
+                self._emit("result_ready", {
+                    "set_code": precomputed.set_code,
+                    "ambiguous": precomputed.ambiguity_flag,
+                    "auto_accept": precomputed.auto_accept,
+                    "review_reason": precomputed.review_reason,
+                })
+                return
+
             ocr_res = OCRResult(**data.get('ocr_result'))
             art_match = data.get('art_match')
             warped = data.pop('warped_image', None)
@@ -798,227 +1323,251 @@ class ScannerManager:
             warped_url = data.get('warped_image_url')
             raw_path = data.get('raw_image_path')
 
-            # Base Result
-            result = ScanResult()
-            result.language = ocr_res.language
-            result.ocr_conf = ocr_res.set_id_conf
-            result.visual_rarity = data.get('visual_rarity', 'Common')
-            result.first_edition = data.get('first_edition', False)
-            result.raw_ocr = [ocr_res]
-            result.raw_image_path = raw_path
+            match_res = await self.find_best_match(
+                ocr_res,
+                art_match,
+                threshold,
+                art_threshold,
+                visual_rarity=data.get('visual_rarity', 'Common'),
+                sharpness=data.get('sharpness'),
+            )
 
-            # Resolve warped image path for result
-            if warped_url:
-                # URL is like /debug/scans/warped_....jpg
-                # We need filesystem path.
-                filename = os.path.basename(warped_url)
-                result.scan_image_path = os.path.join(self.debug_dir, filename)
+            result = self._build_scan_result_from_match(
+                ocr_res=ocr_res,
+                match_res=match_res,
+                visual_rarity=data.get('visual_rarity', 'Common'),
+                first_edition=data.get('first_edition', False),
+                warped_url=warped_url,
+                raw_path=raw_path,
+                exit_tier=int(data.get('exit_tier', 1)),
+                orientation_angle=int(data.get('orientation_angle', 0)),
+            )
 
-            # Find Best Match
-            match_res = await self.find_best_match(ocr_res, art_match, threshold, art_threshold)
+            # Resolve image path asynchronously if candidate has image_id
+            if result.candidates and result.candidates[0].get('image_id') and result.card_id is not None:
+                best = result.candidates[0]
+                api_card = ygo_service.get_card(result.card_id)
+                if api_card and getattr(api_card, 'card_images', None):
+                    img = next((i for i in api_card.card_images if i.id == best['image_id']), None)
+                    if img:
+                        path = await image_manager.ensure_image(result.card_id, img.image_url, high_res=True)
+                        result.image_path = path
 
-            if match_res:
-                # If ambiguity or match found
-                result.ambiguity_flag = match_res.get('ambiguity', False)
-                result.candidates = match_res.get('candidates', [])
+            # Optional async Tier 3 enrichment on unresolved scans (never blocks capture)
+            if (
+                not isinstance(self.fallback_recognizer, DisabledFallbackRecognizer)
+                and not result.auto_accept
+                and result.review_reason != "ambiguous_rarity"
+            ):
+                await self.invoke_fallback_recognizer(result, warped_image=warped, ocr_res=ocr_res)
 
-                # If we have a clear winner (first candidate), fill basics
-                if result.candidates:
-                    best = result.candidates[0]
-                    result.name = best.get('name')
-                    result.card_id = best.get('card_id')
-                    result.set_code = best.get('set_code')
-                    result.rarity = best.get('rarity', 'Unknown')
-                    result.match_score = int(best.get('score', 0))
-                    result.image_id = best.get('image_id')
-                    result.variant_id = best.get('variant_id')
-
-                    # Image Path
-                    if best.get('image_id'):
-                        # Resolve image path using image_manager
-                        # We need to construct url or just use ID?
-                        # ygo_api helper?
-                        api_card = ygo_service.get_card(result.card_id)
-                        if api_card:
-                            # find image url
-                            img = next((i for i in api_card.card_images if i.id == best['image_id']), None)
-                            if img:
-                                path = await image_manager.ensure_image(result.card_id, img.image_url, high_res=True)
-                                result.image_path = path
-
-            # Update Debug State with candidates for UI
             if self.debug_state:
                 self.debug_state.match_candidates = result.candidates
+                self.debug_state.review_reason = result.review_reason
                 self._emit("step_complete", {"step": "matched"})
-
-            # Fallback if no match but Set ID exists in OCR?
-            if not result.set_code and ocr_res.set_id:
-                result.set_code = ocr_res.set_id
 
             logger.info(f"Matching finished in {time.time() - start_time:.3f}s. Ambiguity: {result.ambiguity_flag}")
 
             self.result_queue.put(result)
-            self._emit("result_ready", {"set_code": result.set_code, "ambiguous": result.ambiguity_flag})
+            self._emit("result_ready", {
+                "set_code": result.set_code,
+                "ambiguous": result.ambiguity_flag,
+                "auto_accept": result.auto_accept,
+                "review_reason": result.review_reason,
+            })
 
         except Exception as e:
             logger.error(f"Error in process_pending_lookups: {e}", exc_info=True)
 
-    def _score_set_code_match(self, ocr_code: str, db_code: str) -> float:
-        if not ocr_code or not db_code: return 0.0
+    def _score_set_code_match(self, ocr_code: Optional[str], db_code: Optional[str]) -> float:
+        if not ocr_code or not db_code:
+            return 0.0
+
+        ocr_upper = ocr_code.strip().upper()
+        db_upper = db_code.strip().upper()
 
         # 1. Exact Match
-        if ocr_code == db_code:
+        if ocr_upper == db_upper:
             return 80.0
 
-        # 2. Normalized Match (Cross-Region)
-        # Matches EEN-DE041 to EEN-EN041, SRL-G021 to SRL-E021
+        # 2. Format-Safe Normalized Match (Cross-Region within same format class)
+        # Matches EEN-DE041 to EEN-EN041 (both 2-letter) and SRL-G021 to SRL-E021 (both 1-letter),
+        # while NEVER colliding LOB-EN001 (2-letter) with LOB-E001 (1-letter) or LOB-001 (0-letter).
         try:
-             norm_ocr = normalize_set_code(ocr_code)
-             norm_db = normalize_set_code(db_code)
-             if norm_ocr == norm_db:
-                 return 69.0
-        except:
-             pass
+            if normalize_set_code_format_safe(ocr_upper) == normalize_set_code_format_safe(db_upper):
+                return 69.0
+        except Exception:
+            pass
 
         return 0.0
 
-    async def find_best_match(self, ocr_res: 'OCRResult', art_match: Dict, threshold: float = 10.0, art_threshold: float = 0.42) -> Dict[str, Any]:
+    def find_best_match_sync(
+        self,
+        ocr_res: 'OCRResult',
+        art_match: Optional[Dict[str, Any]],
+        threshold: float = 10.0,
+        art_threshold: float = 0.42,
+        visual_rarity: str = "Common",
+        sharpness: Optional[float] = None,
+        language: str = "en",
+        cards_override: Optional[List[Any]] = None,
+    ) -> Dict[str, Any]:
         """
-        Weighted matching algorithm.
-        Returns dict with 'ambiguity' (bool) and 'candidates' (List).
+        O(1)-indexed synchronous matching algorithm with calibrated per-field
+        confidence scores and a strict multi-rarity guard. Safe to execute in
+        background worker threads (off the NiceGUI UI event loop).
         """
-        cards = await ygo_service.load_card_database("en") # TODO: Optimize language loading?
-
-        candidates = []
-
-        # Helper to normalize
-        def norm(s): return self.scanner._normalize_card_name(s) if s else ""
+        def norm(s: Optional[str]) -> str:
+            if not s:
+                return ""
+            if self.scanner is not None and hasattr(self.scanner, "_normalize_card_name"):
+                return self.scanner._normalize_card_name(s)
+            return normalize_card_name(s)
 
         ocr_norm_name = norm(ocr_res.card_name)
 
-        # 0. Filter Potential Database Entries
-        # Scanning 12k cards * variants is expensive if we do full scoring.
-        # Filter first by: Set Code OR Name Match OR Art Match ID
-
-        # Art Match ID & Score Check
-        art_id = None
+        # Art Match ID & Score Check (handles _high/_cropped filenames safely)
+        art_id: Optional[int] = None
+        art_score: float = 0.0
         if art_match and art_match.get('filename'):
-            score = art_match.get('score', 0)
-            if score >= art_threshold:
-                try:
-                    art_id = int(os.path.splitext(art_match['filename'])[0])
-                except: pass
+            raw_score = float(art_match.get('score', 0.0))
+            if raw_score >= art_threshold:
+                art_score = raw_score
+                art_id = art_match.get('image_id')
+                if art_id is None:
+                    art_id = parse_image_id_from_filename(art_match['filename'])
             else:
-                logger.info(f"Art Match Discarded: Score {score:.3f} < Threshold {art_threshold}")
+                logger.info(f"Art Match Discarded: Score {raw_score:.3f} < Threshold {art_threshold}")
 
         # Passcode Match Check
-        passcode_id = None
+        passcode_id: Optional[int] = None
         if ocr_res.card_passcode:
             try:
                 passcode_id = int(ocr_res.card_passcode)
             except ValueError:
                 pass
 
-        potential_cards = []
+        # 0. O(1) Candidate Gathering via ygo_service precomputed indexes
+        potential_cards_by_id: Dict[int, Any] = {}
+        use_indexes = cards_override is None and self._has_loaded_db_cache()
 
-        for card in cards:
-            is_candidate = False
+        if use_indexes:
+            if ocr_res.set_id:
+                for card, _variant in ygo_service.lookup_by_exact_set_code(ocr_res.set_id, language=language):
+                    potential_cards_by_id.setdefault(card.id, card)
+                for card, _variant in ygo_service.lookup_by_format_safe_set_code(ocr_res.set_id, language=language):
+                    potential_cards_by_id.setdefault(card.id, card)
 
-            # Check Set Code
-            if ocr_res.set_id and card.card_sets:
-                 if any(self._score_set_code_match(ocr_res.set_id, s.set_code) > 0 for s in card.card_sets):
-                     is_candidate = True
+            if passcode_id is not None:
+                p_card = ygo_service.lookup_by_passcode(ocr_res.card_passcode, language=language)
+                if p_card is not None:
+                    potential_cards_by_id.setdefault(p_card.id, p_card)
 
-            # Check Name (if Set Code didn't match or missing)
-            if not is_candidate and ocr_norm_name:
-                 if norm(card.name) == ocr_norm_name:
-                     is_candidate = True
+            if ocr_res.card_name:
+                n_card = ygo_service.lookup_by_normalized_name(ocr_res.card_name, language=language)
+                if n_card is not None:
+                    potential_cards_by_id.setdefault(n_card.id, n_card)
 
-            # Check Art ID
-            if not is_candidate and art_id:
-                 if card.id == art_id:
-                     is_candidate = True
-                 elif any(img.id == art_id for img in card.card_images):
-                     is_candidate = True
-                 elif card.card_sets and any(s.image_id == art_id for s in card.card_sets):
-                     is_candidate = True
+            if art_id is not None:
+                a_card = ygo_service.lookup_card_by_id_or_image(art_id, language=language)
+                if a_card is not None:
+                    potential_cards_by_id.setdefault(a_card.id, a_card)
 
-            # Check Passcode
-            if not is_candidate and passcode_id:
-                 if card.id == passcode_id:
-                     is_candidate = True
+            potential_cards = list(potential_cards_by_id.values())
+        else:
+            # Fallback for unit tests that inject mock cards via cards_override
+            cards = cards_override or []
+            potential_cards = []
+            for card in cards:
+                is_candidate = False
+                if ocr_res.set_id and card.card_sets:
+                    if any(self._score_set_code_match(ocr_res.set_id, s.set_code) > 0 for s in card.card_sets):
+                        is_candidate = True
+                if not is_candidate and ocr_norm_name:
+                    if norm(card.name) == ocr_norm_name:
+                        is_candidate = True
+                if not is_candidate and art_id is not None:
+                    if card.id == art_id:
+                        is_candidate = True
+                    elif getattr(card, 'card_images', None) and any(img.id == art_id for img in card.card_images):
+                        is_candidate = True
+                    elif card.card_sets and any(s.image_id == art_id for s in card.card_sets):
+                        is_candidate = True
+                if not is_candidate and passcode_id is not None:
+                    if card.id == passcode_id:
+                        is_candidate = True
+                if is_candidate:
+                    potential_cards.append(card)
 
-            if is_candidate:
-                potential_cards.append(card)
-
-        # 1. Score Candidates (Variants)
-        scored_variants = []
+        # 1. Score Candidate Variants
+        scored_variants: List[Dict[str, Any]] = []
 
         for card in potential_cards:
-            if not card.card_sets: continue
+            if not card.card_sets:
+                continue
 
-            # Check if this card has the exact set code we are looking for
             has_exact_match = False
             if ocr_res.set_id:
-                 has_exact_match = any(v.set_code == ocr_res.set_id for v in card.card_sets)
+                ocr_upper = ocr_res.set_id.strip().upper()
+                has_exact_match = any(v.set_code.strip().upper() == ocr_upper for v in card.card_sets if v.set_code)
 
             for variant in card.card_sets:
                 score = 0.0
 
-                # A. Set Code (80+)
+                # A. Set Code (80 exact / 69 format-safe cross-region)
                 set_score = self._score_set_code_match(ocr_res.set_id, variant.set_code)
                 if set_score > 0:
                     score += set_score
                     score += (ocr_res.set_id_conf / 100.0) * 10.0
 
-                # B. Name (50+)
-                if ocr_norm_name and norm(card.name) == ocr_norm_name:
+                # B. Name (50 exact / 25 partial)
+                card_norm_name = norm(card.name)
+                name_matched = False
+                if ocr_norm_name and card_norm_name == ocr_norm_name:
                     score += 50.0
-                elif ocr_norm_name and ocr_norm_name in norm(card.name): # Partial
+                    name_matched = True
+                elif ocr_norm_name and ocr_norm_name in card_norm_name:
                     score += 25.0
 
-                # C. Art Match (40+)
-                if art_id:
+                # C. Art Match (40 exact variant art / 35 card-level art)
+                art_matched_variant = False
+                if art_id is not None:
                     if variant.image_id == art_id:
                         score += 40.0
-                    elif any(img.id == art_id for img in card.card_images) or card.id == art_id:
-                        score += 35.0 # Wrong variant but correct card
+                        art_matched_variant = True
+                    elif (getattr(card, 'card_images', None) and any(img.id == art_id for img in card.card_images)) or card.id == art_id:
+                        score += 35.0
 
                 # C2. Card Type Bonus (+10)
-                # If OCR detected "Spell" or "Trap" and the card type matches
                 if ocr_res.card_type and card.type:
-                     # Simple check: string contains 'Spell' or 'Trap'
-                     ocr_type = ocr_res.card_type.upper()
-                     db_type = card.type.upper()
-                     if ("SPELL" in ocr_type and "SPELL" in db_type) or \
-                        ("TRAP" in ocr_type and "TRAP" in db_type):
-                         score += 10.0
+                    ocr_type = ocr_res.card_type.upper()
+                    db_type = card.type.upper()
+                    if ("SPELL" in ocr_type and "SPELL" in db_type) or ("TRAP" in ocr_type and "TRAP" in db_type):
+                        score += 10.0
 
-                # D. Stats (+/- 15)
-                # Need to check OCR extraction of ATK/DEF vs Card
-                # OCRResult now has atk/def
+                # D. Stats (+15 each)
                 if ocr_res.atk:
                     try:
-                        # Handle ?
                         val = str(card.atk) if card.atk is not None else "?"
-                        if val == ocr_res.atk: score += 15.0
-                    except: pass
+                        if val == ocr_res.atk:
+                            score += 15.0
+                    except Exception:
+                        pass
 
                 if ocr_res.def_val:
-                     try:
+                    try:
                         val = str(card.def_) if card.def_ is not None else "?"
-                        if val == ocr_res.def_val: score += 15.0
-                     except: pass
+                        if val == ocr_res.def_val:
+                            score += 15.0
+                    except Exception:
+                        pass
 
                 # E. Passcode Match (+45)
-                if passcode_id and card.id == passcode_id:
+                passcode_matched = bool(passcode_id is not None and card.id == passcode_id)
+                if passcode_matched:
                     score += 45.0
 
-                if score > 30.0: # Minimum threshold
-                    # Debug log for Art-Only matches
-                    if art_id and score >= 35.0 and set_score == 0 and not ocr_norm_name:
-                         logger.debug(f"Candidate added via Art Match: {card.name} (Score: {score})")
-
+                if score > 30.0:
                     candidate_entry = {
                         "score": score,
                         "card_id": card.id,
@@ -1026,73 +1575,186 @@ class ScannerManager:
                         "set_code": variant.set_code,
                         "rarity": variant.set_rarity,
                         "image_id": variant.image_id,
-                        "variant_id": variant.variant_id
+                        "variant_id": variant.variant_id,
+                        "_set_score": set_score,
+                        "_name_matched": name_matched,
+                        "_passcode_matched": passcode_matched,
+                        "_art_matched_variant": art_matched_variant,
                     }
                     scored_variants.append(candidate_entry)
 
-                    # --- VIRTUAL CANDIDATE INJECTION ---
-                    # If we scanned a Non-English card (e.g., LOB-G001) and matched it to an English variant (LOB-E001),
-                    # inject a virtual candidate for the scanned code.
-                    # This allows users to see/add the exact code they scanned, even if DB only has English.
-                    # Robust Logic: Check Region != EN AND Normalized Codes Match.
+                    # Virtual Candidate Injection for non-English scans matching EN DB variant (format-safe!)
                     should_inject_virtual = False
                     if ocr_res.set_id and ocr_res.set_id != variant.set_code and not has_exact_match:
-                         # 1. Check if scanned code is Non-English
-                         scanned_lang = extract_language_code(ocr_res.set_id)
-                         if scanned_lang != 'EN':
-                             # 2. Check if normalized codes match (meaning it is the corresponding variant)
-                             # normalize_set_code("LOB-G001") -> "LOB-001"
-                             # normalize_set_code("LOB-E001") -> "LOB-001"
-                             if normalize_set_code(ocr_res.set_id) == normalize_set_code(variant.set_code):
-                                 # Ensure we are matching against an English variant
-                                 if extract_language_code(variant.set_code) == 'EN':
-                                     should_inject_virtual = True
+                        scanned_lang = extract_language_code(ocr_res.set_id)
+                        if scanned_lang != 'EN':
+                            if normalize_set_code_format_safe(ocr_res.set_id) == normalize_set_code_format_safe(variant.set_code):
+                                if extract_language_code(variant.set_code) == 'EN':
+                                    should_inject_virtual = True
 
                     if should_inject_virtual:
-                         virtual_entry = candidate_entry.copy()
-                         virtual_entry["set_code"] = ocr_res.set_id
-                         # Boost score slightly above the EN variant to prioritize the user's actual scan
-                         virtual_entry["score"] = score + 12.0 # Enough to beat the base match (EN)
-                         # We set variant_id to None so confirmation triggers "Add Custom" logic (via "Other" flow logic or new flow)
-                         virtual_entry["variant_id"] = None
-                         scored_variants.append(virtual_entry)
+                        virtual_entry = candidate_entry.copy()
+                        virtual_entry["set_code"] = ocr_res.set_id
+                        virtual_entry["score"] = score + 12.0
+                        virtual_entry["variant_id"] = None
+                        scored_variants.append(virtual_entry)
 
         scored_variants.sort(key=lambda x: x['score'], reverse=True)
 
         if not scored_variants:
-            return {"ambiguity": False, "candidates": []}
+            return {
+                "ambiguity": False,
+                "candidates": [],
+                "card_confidence": 0.0,
+                "set_code_confidence": 0.0,
+                "rarity_confidence": 0.0,
+                "art_confidence": 0.0,
+                "overall_confidence": 0.0,
+                "auto_accept": False,
+                "review_reason": "no_match",
+                "rarity_candidates": [],
+            }
 
-        # 2. Determine Ambiguity
-        ambiguous = False
-
-        # A. Database Ambiguity: Top winner has multiple rarities OR multiple images for SAME Set Code
+        # 2. Calibrated Per-Field Confidence & Multi-Rarity / Ambiguity Guard
         top = scored_variants[0]
-        same_code_variants = [v for v in scored_variants if v['set_code'] == top['set_code'] and v['score'] >= top['score'] - 5.0]
+        same_code_variants = [
+            v for v in scored_variants
+            if v['set_code'] == top['set_code']
+            and v['card_id'] == top['card_id']
+            and v['score'] >= top['score'] - 5.0
+        ]
 
-        # Check if they have different rarities
-        rarities = set(v['rarity'] for v in same_code_variants)
-        if len(rarities) > 1:
-            ambiguous = True
+        distinct_rarities = sorted({v['rarity'] for v in same_code_variants if v.get('rarity')})
+        distinct_image_ids = {v['image_id'] for v in same_code_variants if v.get('image_id') is not None}
+
+        # Per-field confidences in [0.0, 1.0]
+        ocr_conf_norm = min(1.0, max(0.0, float(ocr_res.set_id_conf or 0.0) / 100.0))
+        if top["_set_score"] >= 80.0:
+            set_code_confidence = min(1.0, 0.55 + 0.45 * ocr_conf_norm)
+        elif top["_set_score"] >= 69.0:
+            set_code_confidence = min(0.92, 0.45 + 0.45 * ocr_conf_norm)
         else:
-            # If rarities are same, check if they have different art (image_id)
-            # Filter variants by the dominant rarity (since we know there's only 1 rarity type in this branch, or we check for it)
-            # Actually, just check all same-code variants. If they have mixed art, it's ambiguous.
-            image_ids = set(v['image_id'] for v in same_code_variants if v.get('image_id'))
-            if len(image_ids) > 1:
-                ambiguous = True
+            set_code_confidence = 0.0
 
-        # B. Matching Ambiguity: Top 2 scores are close
+        card_signals = 0.0
+        if top["_set_score"] > 0:
+            card_signals += 0.55 * set_code_confidence
+        if top["_name_matched"]:
+            card_signals += 0.35
+        if top["_passcode_matched"]:
+            card_signals += 0.45
+        if art_id is not None and (top["_art_matched_variant"] or art_score >= art_threshold):
+            card_signals += 0.35 * min(1.0, art_score)
+        card_confidence = min(1.0, card_signals)
+
+        if art_id is not None and art_score >= art_threshold:
+            art_confidence = min(1.0, max(0.0, art_score))
+        elif len(distinct_image_ids) <= 1:
+            art_confidence = 1.0
+        else:
+            art_confidence = 0.0
+
+        ambiguous = False
+        review_reason: Optional[str] = None
+        rarity_candidates: List[str] = list(distinct_rarities)
+
+        # Guard A: Multi-Rarity Guard — NEVER auto-accept a guessed rarity!
+        if len(distinct_rarities) > 1:
+            ambiguous = True
+            rarity_confidence = 0.0
+            review_reason = "ambiguous_rarity"
+        else:
+            rarity_confidence = 1.0
+            # Guard B: Multiple artworks for same set code without art disambiguation
+            if len(distinct_image_ids) > 1:
+                ambiguous = True
+                review_reason = "ambiguous_art"
+
+        # Guard C: Matching Ambiguity (Top 2 distinct set codes have close scores)
         if len(scored_variants) > 1:
             second = scored_variants[1]
-            if top['score'] - second['score'] < threshold: # Use Configured Threshold
-                 # Check if they are actually different cards/variants (not just same card diff rarity which is covered above)
-                 if top['set_code'] != second['set_code']:
-                     ambiguous = True
+            if top['score'] - second['score'] < threshold and top['set_code'] != second['set_code']:
+                ambiguous = True
+                if review_reason is None:
+                    review_reason = "close_candidates"
+
+        # Guard D: Blur floor (includes sharpness == 0.0 for flat/fully blurred frames, R1-04)
+        is_blurry = sharpness is not None and sharpness < 45.0
+        if is_blurry and review_reason is None:
+            review_reason = "blur"
+
+        overall_confidence = round(
+            0.40 * card_confidence
+            + 0.35 * set_code_confidence
+            + 0.15 * rarity_confidence
+            + 0.10 * art_confidence,
+            4,
+        )
+
+        auto_accept = (
+            not ambiguous
+            and not is_blurry
+            and overall_confidence >= 0.80
+            and card_confidence >= 0.75
+            and set_code_confidence >= 0.70
+            and rarity_confidence >= 0.99
+        )
+        if not auto_accept:
+            if review_reason is None:
+                review_reason = "low_confidence"
+            # Gate legacy UI consumers (src/ui/scan.py) that route on ambiguity_flag (R1-02)
+            ambiguous = True
+
+        # Strip internal scoring keys before returning public candidates
+        clean_candidates = [
+            {k: v for k, v in cand.items() if not k.startswith("_")}
+            for cand in scored_variants[:10]
+        ]
 
         return {
             "ambiguity": ambiguous,
-            "candidates": scored_variants[:10] # Return top 10
+            "candidates": clean_candidates,
+            "card_confidence": round(card_confidence, 4),
+            "set_code_confidence": round(set_code_confidence, 4),
+            "rarity_confidence": round(rarity_confidence, 4),
+            "art_confidence": round(art_confidence, 4),
+            "overall_confidence": overall_confidence,
+            "auto_accept": auto_accept,
+            "review_reason": review_reason,
+            "rarity_candidates": rarity_candidates,
         }
+
+    async def find_best_match(
+        self,
+        ocr_res: 'OCRResult',
+        art_match: Optional[Dict[str, Any]],
+        threshold: float = 10.0,
+        art_threshold: float = 0.42,
+        visual_rarity: str = "Common",
+        sharpness: Optional[float] = None,
+        language: str = "en",
+    ) -> Dict[str, Any]:
+        """
+        Async wrapper around find_best_match_sync: ensures the DB is loaded and
+        offloads matching off the NiceGUI UI event loop.
+        """
+        cards_override = None
+        if not self._has_loaded_db_cache():
+            loaded_cards = await ygo_service.load_card_database(language)
+            if not self._has_loaded_db_cache():
+                cards_override = loaded_cards
+
+        return await asyncio.to_thread(
+            self.find_best_match_sync,
+            ocr_res,
+            art_match,
+            threshold,
+            art_threshold,
+            visual_rarity,
+            sharpness,
+            language,
+            cards_override,
+        )
 
 # Singleton instantiation logic
 # To avoid multiple instances during reload, we might need a more complex strategy if this wasn't enough.
