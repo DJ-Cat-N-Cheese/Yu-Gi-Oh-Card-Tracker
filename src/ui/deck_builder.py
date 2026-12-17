@@ -695,6 +695,7 @@ class DeckBuilderPage:
         new_deck = Deck(name=name)
         self.state['current_deck'] = new_deck
         self.state['current_deck_name'] = name
+        self.state['test_hand_state'] = None
         persistence.save_ui_state({'deck_builder_last_deck': name})
 
         await self.save_current_deck()
@@ -717,6 +718,16 @@ class DeckBuilderPage:
         self.deck_changelog_manager.log_change(filename, action, card_data, quantity)
         self.render_header.refresh() # Update Undo button state
 
+    def _refresh_downstream_zones(self, changed_zone: str):
+        """Refresh lower-priority zones so hierarchical ownership shading stays accurate."""
+        if not self.state.get('reference_collection'):
+            return
+        if changed_zone == 'main':
+            self.refresh_zone('extra')
+            self.refresh_zone('side')
+        elif changed_zone == 'extra':
+            self.refresh_zone('side')
+
     async def add_card_to_deck(self, card_id: int, quantity: int, target: str):
         if not self.state['current_deck']:
             ui.notify("Please select or create a deck first.", type='warning')
@@ -728,12 +739,21 @@ class DeckBuilderPage:
         for _ in range(quantity):
             target_list.append(card_id)
 
+        if target == 'main':
+            self.state['test_hand_state'] = None
+
         await self.save_current_deck()
         self._log_change('ADD', card_id, quantity, target)
         self.refresh_zone(target)
+        self._refresh_downstream_zones(target)
         self.update_zone_headers()
 
-    async def quick_add_card(self, card: ApiCard, requested_zone: str = 'auto'):
+    async def quick_add_card(
+        self,
+        card: ApiCard,
+        requested_zone: str = 'auto',
+        card_id_override: Optional[int] = None,
+    ):
         """Quick-add a card using deck_analytics zone routing and copy-limit feedback."""
         if not self.state['current_deck']:
             ui.notify("Please select or create a deck first.", type='warning')
@@ -747,7 +767,8 @@ class DeckBuilderPage:
             banlist_type=self.state.get('current_banlist_type', 'classical'),
             alt_art_map=self.alt_art_map,
         )
-        await self.add_card_to_deck(card.id, 1, route.target_zone)
+        effective_card_id = card_id_override if card_id_override is not None else card.id
+        await self.add_card_to_deck(effective_card_id, 1, route.target_zone)
         if route.feedback:
             notify_type = 'warning' if (route.exceeds_limit or route.exceeds_zone_limit) else 'info'
             ui.notify(route.feedback, type=notify_type)
@@ -867,6 +888,8 @@ class DeckBuilderPage:
 
         if card_id in target_list:
             target_list.remove(card_id)
+            if real_target == 'main':
+                self.state['test_hand_state'] = None
             await self.save_current_deck()
             self._log_change('REMOVE', card_id, 1, real_target)
 
@@ -875,6 +898,7 @@ class DeckBuilderPage:
             else:
                 self.refresh_zone(real_target)
 
+            self._refresh_downstream_zones(real_target)
             self.update_zone_headers()
 
     async def apply_filters(self):
@@ -1901,7 +1925,7 @@ class DeckBuilderPage:
                 ).classes('oy-tile-act-btn border-x border-white/10').on('click.stop', lambda: None)
                 ui.button(
                     '+1',
-                    on_click=lambda _=None, c=card, t=target: self.quick_add_card(c, t),
+                    on_click=lambda _=None, c=card, t=target, cid=card_id: self.quick_add_card(c, t, card_id_override=cid),
                 ).props(
                     f'flat dense no-caps aria-label="Add 1 copy of {card.name} to {target}"'
                 ).classes('oy-tile-act-btn').on('click.stop', lambda: None)
@@ -2163,6 +2187,9 @@ class DeckBuilderPage:
         if from_zone in valid_zones and from_zone != to_zone:
              setattr(deck, from_zone, from_ids)
 
+        if 'main' in (to_zone, from_zone):
+            self.state['test_hand_state'] = None
+
         # Logging for Drag & Drop
         try:
              new_index = args.get('new_index')
@@ -2335,8 +2362,11 @@ class DeckBuilderPage:
                             target_list.remove(card_id)
                             removed_count += 1
 
+                    if zone == 'main':
+                        self.state['test_hand_state'] = None
                     ui.notify(f"Undid Add.", type='positive')
                     self.refresh_zone(zone)
+                    self._refresh_downstream_zones(zone)
 
             elif action == 'REMOVE':
                 # Revert: Add cards back
@@ -2347,8 +2377,11 @@ class DeckBuilderPage:
                     for _ in range(quantity):
                         target_list.append(card_id)
 
+                    if zone == 'main':
+                        self.state['test_hand_state'] = None
                     ui.notify(f"Undid Remove.", type='positive')
                     self.refresh_zone(zone)
+                    self._refresh_downstream_zones(zone)
 
             elif action == 'MOVE':
                 # Revert: Move back from target to source
@@ -2364,9 +2397,13 @@ class DeckBuilderPage:
                         to_list.remove(card_id)
                         from_list.append(card_id)
 
+                        if 'main' in (to_zone, from_zone):
+                            self.state['test_hand_state'] = None
                         ui.notify(f"Undid Move.", type='positive')
                         self.refresh_zone(to_zone)
                         self.refresh_zone(from_zone)
+                        self._refresh_downstream_zones(from_zone)
+                        self._refresh_downstream_zones(to_zone)
                     else:
                         ui.notify("Undo Failed: Card not found in target zone.", type='negative')
 

@@ -728,7 +728,7 @@ a:hover { color: #e6d9fb; }
   }
   .deck-builder-library-controls .q-separator { display: none; }
   #gallery-list {
-    grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)) !important;
+    grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)) !important;
   }
   .deck-builder-deck-area {
     width: 100%;
@@ -737,7 +737,7 @@ a:hover { color: #e6d9fb; }
   }
   .deck-builder-deck-area > .oy-card { padding: 10px !important; }
   #deck-main, #deck-extra, #deck-side {
-    grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)) !important;
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)) !important;
     gap: 8px !important;
   }
   .q-dialog__inner--right > .q-card {

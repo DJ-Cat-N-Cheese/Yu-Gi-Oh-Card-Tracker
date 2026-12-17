@@ -124,6 +124,16 @@ def _build_command_palette():
                 'flat round dense color=white aria-label="Close quick jump"'
             )
 
+        def on_query_change(e):
+            palette_state['query'] = e.value or ''
+            render_results()
+
+        search_input = ui.input(
+            placeholder='Jump to page or search cards…',
+            value='',
+            on_change=on_query_change,
+        ).props('autofocus clearable dense outlined dark debounce=120').classes('w-full')
+
         results_container = ui.column().classes('w-full gap-2 max-h-[60vh] overflow-y-auto')
 
         def render_results():
@@ -174,16 +184,6 @@ def _build_command_palette():
                                     'Decks',
                                     on_click=lambda u=item['deck_url']: (palette_dialog.close(), ui.navigate.to(u)),
                                 ).props('flat dense no-caps size=sm color=accent')
-
-        def on_query_change(e):
-            palette_state['query'] = e.value or ''
-            render_results()
-
-        search_input = ui.input(
-            placeholder='Jump to page or search cards…',
-            value='',
-            on_change=on_query_change,
-        ).props('autofocus clearable dense outlined dark debounce=120').classes('w-full')
 
         def open_palette():
             palette_state['query'] = ''

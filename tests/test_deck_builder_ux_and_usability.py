@@ -526,3 +526,185 @@ def test_command_palette_route_filter_card_search_and_input_guard():
     assert "SELECT" in COMMAND_PALETTE_SHORTCUT_JS
     assert "isContentEditable" in COMMAND_PALETTE_SHORTCUT_JS
     assert "metaKey || e.ctrlKey" in COMMAND_PALETTE_SHORTCUT_JS
+
+
+# ---------------------------------------------------------------------------
+# 6. Round 2 Regression Tests (R1-01 through R1-04)
+# ---------------------------------------------------------------------------
+
+
+def test_r1_01_command_palette_creates_search_input_before_results_container():
+    import src.ui.layout as layout_mod
+
+    creation_order = []
+
+    def _make_elem(kind):
+        el = MagicMock()
+        el.__enter__ = MagicMock(return_value=el)
+        el.__exit__ = MagicMock(return_value=False)
+
+        def _classes(cls=""):
+            if kind == "column" and "max-h-[60vh]" in cls:
+                creation_order.append("results_container")
+            return el
+
+        el.classes.side_effect = _classes
+        el.props.return_value = el
+        return el
+
+    def _mock_input(*args, **kwargs):
+        creation_order.append("search_input")
+        return _make_elem("input")
+
+    def _mock_column(*args, **kwargs):
+        return _make_elem("column")
+
+    with patch.object(layout_mod, "ui") as ui_mock:
+        ui_mock.dialog.return_value = _make_elem("dialog")
+        ui_mock.card.return_value = _make_elem("card")
+        ui_mock.row.return_value = _make_elem("row")
+        ui_mock.button.return_value = _make_elem("button")
+        ui_mock.label.return_value = _make_elem("label")
+        ui_mock.icon.return_value = _make_elem("icon")
+        ui_mock.input.side_effect = _mock_input
+        ui_mock.column.side_effect = _mock_column
+
+        layout_mod._build_command_palette()
+
+    assert "search_input" in creation_order
+    assert "results_container" in creation_order
+    assert creation_order.index("search_input") < creation_order.index("results_container")
+
+
+def test_r1_02_mobile_grid_column_minimums_fit_44px_touch_targets_unclipped():
+    import re
+
+    mobile_idx = theme.GLOBAL_CSS.find("@media (max-width: 767px)")
+    assert mobile_idx != -1
+    mobile_block = theme.GLOBAL_CSS[mobile_idx:]
+
+    deck_match = re.search(
+        r"#deck-main,\s*#deck-extra,\s*#deck-side\s*\{[^}]*minmax\((\d+)px,\s*1fr\)",
+        mobile_block,
+    )
+    assert deck_match is not None
+    assert int(deck_match.group(1)) >= 132  # 3 x 44px tile action buttons fit unclipped
+
+    gallery_match = re.search(
+        r"#gallery-list\s*\{[^}]*minmax\((\d+)px,\s*1fr\)",
+        mobile_block,
+    )
+    assert gallery_match is not None
+    assert int(gallery_match.group(1)) >= 104  # 2 x 44px quick-add buttons + gap fit unclipped
+
+
+def test_r1_03_main_deck_mutations_invalidate_stale_test_hand_state():
+    db_mod, _ = _build_mocked_deck_builder()
+    cards = _sample_cards()
+
+    with patch.object(db_mod, "persistence") as persist_mock, \
+         patch.object(db_mod, "config_manager") as cfg_mock:
+        persist_mock.load_ui_state.return_value = {}
+        cfg_mock.get_deck_builder_page_size.return_value = 50
+
+        page = db_mod.DeckBuilderPage()
+        page.api_card_map = cards
+        page.state["current_deck"] = Deck(name="HandTest", main=[89631139] * 10, extra=[], side=[])
+        page.state["current_deck_name"] = "HandTest"
+        page.save_current_deck = AsyncMock()
+        page.refresh_zone = MagicMock()
+        page.update_zone_headers = MagicMock()
+        page.render_header = MagicMock()
+        page.refresh_deck_area = MagicMock()
+        page.refresh_search_results = MagicMock()
+        page.deck_changelog_manager = MagicMock()
+
+        # 1. Add to main clears test_hand_state
+        page.new_test_hand(seed=11)
+        assert page.state["test_hand_state"] is not None
+        asyncio.run(page.add_card_to_deck(14558127, 1, "main"))
+        assert page.state["test_hand_state"] is None
+
+        # Switching back to 'hand' draws from the updated 11-card main deck
+        page.set_right_tab("hand")
+        assert page.state["test_hand_state"] is not None
+        assert len(page.state["test_hand_state"].hand) + len(page.state["test_hand_state"].remaining_deck) == 11
+
+        # 2. Remove from main clears test_hand_state
+        asyncio.run(page.remove_card_from_deck(14558127, "main"))
+        assert page.state["test_hand_state"] is None
+
+        # 3. Drag-and-drop touching main clears test_hand_state
+        page.new_test_hand(seed=12)
+        assert page.state["test_hand_state"] is not None
+        evt = MagicMock()
+        evt.args = {
+            "detail": {
+                "from_zone": "main",
+                "to_zone": "side",
+                "from_ids": [str(89631139)] * 9,
+                "to_ids": [str(89631139)],
+                "old_index": 0,
+                "new_index": 0,
+            }
+        }
+        asyncio.run(page.handle_deck_change(evt))
+        assert page.state["test_hand_state"] is None
+
+        # 4. Undo touching main clears test_hand_state
+        page.new_test_hand(seed=13)
+        assert page.state["test_hand_state"] is not None
+        page.deck_changelog_manager.undo_last_change.return_value = {
+            "action": "ADD",
+            "card_data": {"card_id": 89631139, "target_zone": "main"},
+            "quantity": 1,
+        }
+        asyncio.run(page.undo_last_action())
+        assert page.state["test_hand_state"] is None
+
+        # 5. Creating a new deck clears test_hand_state
+        page.new_test_hand(seed=14)
+        assert page.state["test_hand_state"] is not None
+        asyncio.run(page.create_new_deck("FreshDeck"))
+        assert page.state["test_hand_state"] is None
+
+
+def test_r1_04_downstream_ownership_refresh_and_alt_art_tile_preservation():
+    db_mod, _ = _build_mocked_deck_builder()
+    cards = _sample_cards()
+    col = _sample_collection()
+
+    with patch.object(db_mod, "persistence") as persist_mock, \
+         patch.object(db_mod, "config_manager") as cfg_mock:
+        persist_mock.load_ui_state.return_value = {}
+        cfg_mock.get_deck_builder_page_size.return_value = 50
+
+        page = db_mod.DeckBuilderPage()
+        page.api_card_map = cards
+        page.alt_art_map = {89631140: 89631139}
+        page.state["current_deck"] = Deck(name="AltArtTest", main=[89631140], extra=[], side=[89631139])
+        page.state["current_deck_name"] = "AltArtTest"
+        page.state["reference_collection"] = col
+        page.save_current_deck = AsyncMock()
+        page.refresh_zone = MagicMock()
+        page.update_zone_headers = MagicMock()
+        page.render_header = MagicMock()
+        page.deck_changelog_manager = MagicMock()
+
+        # Adding an alt-art copy via quick_add_card preserves alt-art card_id 89631140
+        asyncio.run(page.quick_add_card(cards[89631139], "main", card_id_override=89631140))
+        assert page.state["current_deck"].main == [89631140, 89631140]
+
+        # Main change with reference_collection refreshes main AND downstream extra/side zones
+        refreshed = [c.args[0] for c in page.refresh_zone.call_args_list]
+        assert "main" in refreshed
+        assert "extra" in refreshed
+        assert "side" in refreshed
+
+        # Removing from main also refreshes downstream zones
+        page.refresh_zone.reset_mock()
+        asyncio.run(page.remove_card_from_deck(89631140, "main"))
+        refreshed_after_rm = [c.args[0] for c in page.refresh_zone.call_args_list]
+        assert "main" in refreshed_after_rm
+        assert "extra" in refreshed_after_rm
+        assert "side" in refreshed_after_rm
