@@ -32,7 +32,12 @@ from src.services.collection_editor import CollectionEditor
 from src.services.undo_service import UndoService
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
-from src.ui.components.ambiguity_dialog import AmbiguityDialog
+from src.services.review_queue import (
+    ReviewQueueService,
+    ReviewResolution,
+    should_route_to_review,
+)
+from src.ui.components.uncertainty_review import UncertaintyReviewPanel
 from src.ui.components.filter_pane import FilterPane
 from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import page_header
@@ -894,7 +899,11 @@ class ScanPage:
         self.camera_error: Optional[str] = None
         self.hud_state: str = "Waiting"
         self.last_ack_message: str = "Place a card inside the reticle to auto-capture."
-        self.pending_review_count: int = 0
+        self.review_queue = ReviewQueueService(storage_path="data/review_queue.json")
+        self.pending_review_count: int = self.review_queue.pending_count()
+        self.review_panel: Optional[UncertaintyReviewPanel] = None
+        self.tabs = None
+        self.review_tab_name: str = "Review Queue"
         self._hud_badge_el = None
         self._hud_toast_el = None
 
@@ -1065,7 +1074,7 @@ class ScanPage:
             with ui.card().classes('p-2 bg-gray-900 border border-gray-700 text-center'):
                 ui.label(str(total_cards)).classes('text-xl font-bold text-green-400 leading-tight')
                 ui.label('SESSION CARDS').classes('text-[10px] tracking-wider text-gray-400 uppercase')
-            with ui.card().classes('p-2 bg-gray-900 border border-gray-700 text-center'):
+            with ui.card().classes('p-2 bg-gray-900 border border-gray-700 text-center cursor-pointer').on('click', self.open_review_queue_tab):
                 ui.label(str(self.pending_review_count)).classes('text-xl font-bold text-amber-300 leading-tight')
                 ui.label('PENDING REVIEW').classes('text-[10px] tracking-wider text-gray-400 uppercase')
             with ui.card().classes('p-2 bg-gray-900 border border-gray-700 text-center'):
@@ -1168,16 +1177,147 @@ class ScanPage:
                 ui.button("Clear Session", on_click=confirm).props('color=negative')
         d.open()
 
+    @ui.refreshable
+    def render_review_cta(self):
+        cnt = self.pending_review_count
+        desktop_lbl = f'Review Queue ({cnt})' if cnt else 'Review Queue'
+        mobile_lbl = f'Review ({cnt})' if cnt else 'Review'
+        ui.button(
+            desktop_lbl,
+            icon='fact_check',
+            on_click=self.open_review_queue_tab,
+        ).props('outline dense color=warning').classes('scan-hide-mobile scan-hud-btn')
+        ui.button(
+            mobile_lbl,
+            icon='fact_check',
+            on_click=self.open_review_queue_tab,
+        ).props('outline dense size=sm color=warning').classes('scan-show-mobile scan-hud-btn')
+
+    def open_review_queue_tab(self):
+        if self.tabs is not None:
+            self.tabs.set_value(self.review_tab_name)
+        if self.review_panel is not None:
+            self.review_panel.refresh()
+
+    def on_review_queue_changed(self, pending_count: int):
+        self.pending_review_count = int(pending_count)
+        try:
+            self.render_session_stats.refresh()
+        except Exception:
+            pass
+        try:
+            self.render_review_cta.refresh()
+        except Exception:
+            pass
+
+    def _normalize_review_resolution_params(self, res: ReviewResolution) -> Dict[str, Any]:
+        """Normalizes ReviewResolution fields identically for ADD and REMOVE rollback symmetry."""
+        api_card = ygo_service.get_card(res.card_id)
+        if not api_card:
+            api_card = ApiCard(id=res.card_id, name=res.name, type="", frameType="", desc="")
+        storage_loc = res.storage_location if res.storage_location not in ("",) else None
+        return {
+            "api_card": api_card,
+            "set_code": res.set_code,
+            "rarity": res.rarity,
+            "language": res.language or self.default_language or "EN",
+            "quantity": max(1, int(res.quantity)),
+            "condition": res.condition or self.default_condition,
+            "first_edition": bool(res.first_edition),
+            "image_id": res.image_id,
+            "variant_id": res.variant_id,
+            "storage_location": storage_loc,
+        }
+
+    def _apply_review_resolution(self, res: ReviewResolution, mode: str) -> bool:
+        """Symmetrically applies (ADD) or reverses (REMOVE) a ReviewResolution on recent_collection."""
+        if not res.card_id:
+            return False
+        params = self._normalize_review_resolution_params(res)
+        changed = CollectionEditor.apply_change(
+            collection=self.recent_collection,
+            api_card=params["api_card"],
+            set_code=params["set_code"],
+            rarity=params["rarity"],
+            language=params["language"],
+            quantity=params["quantity"],
+            condition=params["condition"],
+            first_edition=params["first_edition"],
+            image_id=params["image_id"],
+            variant_id=params["variant_id"],
+            mode=mode,
+            storage_location=params["storage_location"],
+        )
+        if mode == "ADD":
+            self._update_entry_timestamp(
+                res.card_id,
+                {
+                    "set_code": params["set_code"],
+                    "rarity": params["rarity"],
+                    "condition": params["condition"],
+                    "language": params["language"],
+                    "first_edition": params["first_edition"],
+                },
+                datetime.now().isoformat(),
+            )
+            self.slot_tracker.advance()
+        elif mode == "REMOVE":
+            self.slot_tracker.rewind()
+        return bool(changed)
+
+    async def on_review_resolved(self, resolutions: List[ReviewResolution]):
+        """Commits resolved review items directly into the active scan session."""
+        if not resolutions:
+            return
+        added_names: List[str] = []
+        for res in resolutions:
+            if not res.card_id:
+                continue
+            await self._ensure_global_variant_exists(res.to_collection_payload())
+            self._apply_review_resolution(res, mode="ADD")
+            added_names.append(res.name)
+        await self.save_recent_scans_async()
+        await self._persist_slot_state_async()
+        await self.load_data()
+        rq = getattr(self, 'review_queue', None)
+        if rq is not None:
+            await run.io_bound(rq.commit_resolved, [r.item_id for r in resolutions])
+            self.pending_review_count = rq.pending_count()
+        self.on_review_queue_changed(self.pending_review_count)
+        if len(added_names) == 1:
+            ui.notify(f"Added: {added_names[0]}", type='positive')
+        elif len(added_names) > 1:
+            ui.notify(f"Added {len(added_names)} resolved cards.", type='positive')
+
+    async def on_review_undo_resolutions(self, resolutions: List[ReviewResolution]):
+        """Reverses collection/session additions when a review resolution is undone."""
+        if not resolutions:
+            return
+        for res in resolutions:
+            self._apply_review_resolution(res, mode="REMOVE")
+        await self.save_recent_scans_async()
+        await self._persist_slot_state_async()
+        await self.load_data()
+        rq = getattr(self, 'review_queue', None)
+        if rq is not None:
+            self.pending_review_count = rq.pending_count()
+        self.on_review_queue_changed(self.pending_review_count)
+
     async def clear_session(self):
         self.recent_collection = Collection(name="Recent Scans")
         self.state_machine.reset()
-        self.pending_review_count = 0
+        rq = getattr(self, 'review_queue', None)
+        self.pending_review_count = rq.pending_count() if rq is not None else 0
         self.slot_tracker.page = 1
         self.slot_tracker.slot = 1
         await self.save_recent_scans_async()
         await self._persist_slot_state_async()
         await self.load_data()
         self.render_session_stats.refresh()
+        try:
+            self.render_review_cta.refresh()
+        except Exception:
+            pass
         ui.notify("Scan session cleared.", type='info')
 
     def on_camera_error(self, payload: Dict[str, Any]):
@@ -1983,6 +2123,13 @@ class ScanPage:
             # I might need to find the entry and update it.
 
             first_ed = bool(result_dict.get('first_edition', False) or self.default_first_ed)
+            cond = result_dict.get('condition') or self.default_condition
+            storage_loc = (
+                result_dict['storage_location']
+                if 'storage_location' in result_dict
+                else self.default_storage
+            )
+            qty = max(1, int(result_dict.get('quantity', 1)))
 
             added = CollectionEditor.apply_change(
                 collection=self.recent_collection,
@@ -1990,13 +2137,13 @@ class ScanPage:
                 set_code=result_dict.get('set_code'),
                 rarity=result_dict.get('rarity'),
                 language=result_dict.get('language', 'EN'),
-                quantity=1,
-                condition=self.default_condition,
+                quantity=qty,
+                condition=cond,
                 first_edition=first_ed,
                 image_id=result_dict.get('image_id'),
                 variant_id=result_dict.get('variant_id'),
                 mode='ADD',
-                storage_location=self.default_storage
+                storage_location=storage_loc
             )
 
             # Post-update: Find the entry and set timestamp if added
@@ -2015,13 +2162,13 @@ class ScanPage:
                 'set_code': result_dict.get('set_code'),
                 'rarity': result_dict.get('rarity'),
                 'language': result_dict.get('language', 'EN'),
-                'condition': self.default_condition,
+                'condition': cond,
                 'first_edition': first_ed,
                 'variant_id': result_dict.get('variant_id'),
                 'image_id': result_dict.get('image_id'),
-                'storage_location': self.default_storage
+                'storage_location': storage_loc
             }
-            changelog_manager.log_change('scan_temp', 'ADD', card_data, 1)
+            changelog_manager.log_change('scan_temp', 'ADD', card_data, qty)
 
             # Force timestamp update on the entry we just added/updated
             # Use shared helper
@@ -2030,7 +2177,7 @@ class ScanPage:
                 {
                     'set_code': result_dict.get('set_code'),
                     'rarity': result_dict.get('rarity'),
-                    'condition': self.default_condition,
+                    'condition': cond,
                     'language': result_dict.get('language', 'EN'),
                     'first_edition': first_ed
                 },
@@ -2043,6 +2190,65 @@ class ScanPage:
             await self.load_data()
             self.render_session_stats.refresh()
             ui.notify(f"Added: {result_dict.get('name')}", type='positive')
+
+    async def handle_scan_result(self, res: Dict[str, Any]) -> str:
+        """
+        Routes a completed scan result non-blockingly:
+        - `no_card_detected` -> resets HUD to Waiting
+        - uncertain (`auto_accept=False`, `ambiguity_flag=True`, `ambiguous_rarity`, etc.) ->
+          enqueues into `ReviewQueueService` with a non-blocking toast & HUD badge increment
+        - high-confidence (`auto_accept=True` and no ambiguity) -> auto-accepts immediately
+        """
+        logger.info(
+            "UI Received Result: %s, Ambiguous: %s, AutoAccept: %s",
+            res.get('set_code'),
+            res.get('ambiguity_flag'),
+            res.get('auto_accept'),
+        )
+
+        if res.get('no_card_detected'):
+            self.hud_state = "Waiting"
+            try:
+                self.render_hands_free_hud_bar.refresh()
+            except Exception:
+                pass
+            return "no_card"
+
+        needs_review, reason, _detail = should_route_to_review(res)
+        if needs_review:
+            rq = getattr(self, 'review_queue', None)
+            if rq is None:
+                self.review_queue = ReviewQueueService(storage_path="data/review_queue.json")
+                rq = self.review_queue
+
+            item = await run.io_bound(
+                lambda: rq.enqueue_scan_result(
+                    res,
+                    source_detail="hands_free" if getattr(self, 'hands_free_enabled', False) else "live_scan",
+                    default_condition=getattr(self, 'default_condition', 'Near Mint'),
+                    default_storage=getattr(self, 'default_storage', None),
+                    default_language=getattr(self, 'default_language', 'EN'),
+                    default_first_ed=bool(getattr(self, 'default_first_ed', False)),
+                )
+            )
+            self.pending_review_count = rq.pending_count()
+            self.last_ack_message = (
+                f"Queued for Review ({self.pending_review_count}): {item.name} ({reason})"
+            )
+            self.on_review_queue_changed(self.pending_review_count)
+            panel = getattr(self, 'review_panel', None)
+            if panel is not None:
+                panel.refresh()
+            ui.notify(
+                f"Queued for Review ({self.pending_review_count}): {item.name}",
+                type='warning',
+                timeout=3500,
+            )
+            return "queued_review"
+
+        ui.notify("Scan Successful!", type='positive', timeout=3000)
+        await self.on_card_confirmed(res)
+        return "auto_accepted"
 
     async def event_consumer(self):
         """Consumes events from the local queue and updates UI."""
@@ -2089,33 +2295,10 @@ class ScanPage:
                     self.debug_report = snapshot
                     self.refresh_debug_ui()
 
-            # 3. Check result queue
+            # 3. Check result queue (strictly non-blocking routing)
             res = scanner_service.scanner_manager.get_latest_result()
             if res:
-                logger.info(f"UI Received Result: {res.get('set_code')}, Ambiguous: {res.get('ambiguity_flag')}")
-
-                if res.get('no_card_detected'):
-                    self.hud_state = "Waiting"
-                    self.render_hands_free_hud_bar.refresh()
-                # Check for empty candidates (No Match)
-                elif not res.get('candidates'):
-                    ui.notify("No match found", type='negative')
-
-                elif res.get('ambiguity_flag'):
-                    self.pending_review_count += 1
-                    self.render_session_stats.refresh()
-                    ui.notify("Scan Ambiguous: Please resolve.", type='warning', timeout=5000)
-
-                    async def _on_ambiguity_resolved(confirmed_dict: Dict[str, Any]):
-                        self.pending_review_count = max(0, self.pending_review_count - 1)
-                        await self.on_card_confirmed(confirmed_dict)
-
-                    dialog = AmbiguityDialog(res, _on_ambiguity_resolved)
-                    dialog.open()
-                else:
-                    ui.notify("Scan Successful!", type='positive', timeout=3000)
-                    await self.on_card_confirmed(res)
-
+                await self.handle_scan_result(res)
                 self.refresh_debug_ui() # Ensure final result is shown
 
             if scanner_service.scanner_manager.is_idle() and self.event_queue.empty():
@@ -2379,6 +2562,11 @@ class ScanPage:
             await run.io_bound(persistence.save_collection, target_collection, self.target_collection_file)
 
             ui.notify(f"Added {count} cards to {target_collection.name}", type='positive')
+            if self.pending_review_count > 0:
+                ui.notify(
+                    f"{self.pending_review_count} unresolved items remain safely in the Review Queue.",
+                    type='info',
+                )
 
             # Clear Recent Scans
             self.recent_collection = Collection(name="Recent Scans")
@@ -3000,6 +3188,9 @@ def scan_page():
     def handle_tab_change(e):
         if e.value == 'Live Scan':
             ui.run_javascript('reattachScannerVideo()')
+        elif e.value == page.review_tab_name:
+            if page.review_panel is not None:
+                page.review_panel.refresh()
         elif e.value == 'Debug Lab':
             ui.run_javascript('initDebugStream()')
 
@@ -3009,20 +3200,13 @@ def scan_page():
     with ui.row().classes('w-full items-end justify-between q-mb-sm gap-2'):
         page_header('Scan Cards', 'Hands-free local webcam scanner · <150ms capture pulse · zero cloud uploads.')
         # Single responsive Review Queue CTA hook (desktop vs mobile — never duplicated at 390px)
-        ui.button(
-            'Review Queue',
-            icon='fact_check',
-            on_click=lambda: ui.notify(f'{page.pending_review_count} items pending review.', type='info'),
-        ).props('outline dense color=warning').classes('scan-hide-mobile scan-hud-btn')
-        ui.button(
-            'Review',
-            icon='fact_check',
-            on_click=lambda: ui.notify(f'{page.pending_review_count} items pending review.', type='info'),
-        ).props('outline dense size=sm color=warning').classes('scan-show-mobile scan-hud-btn')
+        page.render_review_cta()
 
     with ui.tabs(on_change=handle_tab_change).classes('w-full') as tabs:
         live_tab = ui.tab('Live Scan')
+        review_tab = ui.tab(page.review_tab_name)
         debug_tab = ui.tab('Debug Lab')
+    page.tabs = tabs
 
     with ui.tab_panels(tabs, value=live_tab).classes('w-full h-full'):
 
@@ -3075,7 +3259,18 @@ def scan_page():
                         with ui.scroll_area().classes('w-full h-full'):
                             page.render_live_list()
 
-        # --- TAB 2: DEBUG LAB ---
+        # --- TAB 2: REVIEW QUEUE (Non-Blocking) ---
+        with ui.tab_panel(review_tab).classes('p-0'):
+            page.review_panel = UncertaintyReviewPanel(
+                page.review_queue,
+                on_resolve=page.on_review_resolved,
+                on_undo_resolutions=page.on_review_undo_resolutions,
+                on_queue_changed=page.on_review_queue_changed,
+                panel_id='scan-uncertainty-review-panel',
+            )
+            page.review_panel.build()
+
+        # --- TAB 3: DEBUG LAB ---
         with ui.tab_panel(debug_tab):
              page.render_debug_lab()
 
