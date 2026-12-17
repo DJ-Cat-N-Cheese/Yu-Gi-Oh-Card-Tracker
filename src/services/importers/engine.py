@@ -185,7 +185,9 @@ class ImportEngine:
         batch.skipped_count = 0
         batch.created_storages = []
 
-        if missing and storage_policy == StorageConflictPolicy.ABORT:
+        normalized_mode = mode.upper()
+
+        if missing and storage_policy == StorageConflictPolicy.ABORT and normalized_mode != "SUBTRACT":
             batch.aborted = True
             batch.warnings.append(
                 f"Import aborted due to missing storage locations: {', '.join(missing)}"
@@ -195,8 +197,8 @@ class ImportEngine:
         existing_storage_names = {s.name for s in target_collection.storage_definitions}
         batch_storage_defs = {s.name: s for s in batch.storage_definitions}
 
-        # Apply storage_definitions when CREATE_MISSING
-        if storage_policy == StorageConflictPolicy.CREATE_MISSING:
+        # Apply storage_definitions when CREATE_MISSING (never create storages during SUBTRACT)
+        if storage_policy == StorageConflictPolicy.CREATE_MISSING and normalized_mode != "SUBTRACT":
             # First add any storage definitions explicitly carried by the backup/export
             for sdef in batch.storage_definitions:
                 if sdef.name not in existing_storage_names:
@@ -214,7 +216,6 @@ class ImportEngine:
                     batch.created_storages.append(loc)
 
         remap_dict = storage_remap or {}
-        normalized_mode = mode.upper()
 
         for item in batch.resolved:
             effective_storage = item.storage_location

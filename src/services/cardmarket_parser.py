@@ -79,9 +79,11 @@ class CardmarketParser:
 
     # Updated Regex:
     # 1. Number: \d{3} -> [A-Za-z0-9]+
-    # 2. Added optional Comment Group: (?:\s+(.+?))? before price
+    # 2. Condition: [A-Z]{1,2} to support 1-letter 'M' (Mint) as well as 2-letter codes
+    # 3. Added optional Comment Group: (?:\s+(.+?))? before price
+    # 4. Multi-currency price group consistent with _parse_cm_price
     LINE_REGEX = re.compile(
-        r'^(\d+)\s+(.+?)\s+([A-Za-z0-9]+)\s+([A-Z]{2})\s+([A-Z]{2})\s+([A-Z0-9]+)\s+([A-Za-z0-9]+)(?:\s+(First Edition))?(?:\s+(.+?))?\s+([\d,.]+\s+EUR)$'
+        r'^(\d+)\s+(.+?)\s+([A-Za-z0-9]+)\s+([A-Z]{2})\s+([A-Z]{1,2})\s+([A-Z0-9]+)\s+([A-Za-z0-9]+)(?:\s+(First Edition))?(?:\s+(.+?))?\s+([\d,.]+\s+(?:EUR|USD|GBP|CHF|€|\$|[A-Z]{3}))$'
     )
 
     # Known non-card summary/header lines inside the singles section
@@ -168,8 +170,8 @@ class CardmarketParser:
             if not parsing_singles:
                 continue
 
-            # Skip known summary/metadata lines inside section
-            if any(line.startswith(prefix) or prefix in line for prefix in CardmarketParser.SUMMARY_LINE_PREFIXES):
+            # Skip known summary/metadata lines inside section (anchored to line start so card names like 'Total Defense Shogun' are never dropped)
+            if any(line.startswith(prefix) for prefix in CardmarketParser.SUMMARY_LINE_PREFIXES):
                 continue
 
             match = CardmarketParser.LINE_REGEX.match(line)

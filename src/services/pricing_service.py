@@ -9,6 +9,7 @@ import json
 import logging
 import os
 import re
+import tempfile
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 try:
@@ -122,14 +123,25 @@ class PricingService:
         return {}
 
     def _save_json(self, path: str, data: Dict):
+        abs_path = os.path.abspath(path)
+        directory = os.path.dirname(abs_path) or "."
+        tmp_path: Optional[str] = None
         try:
-            parent = os.path.dirname(path)
-            if parent:
-                os.makedirs(parent, exist_ok=True)
-            with open(path, "w", encoding='utf-8') as f:
+            os.makedirs(directory, exist_ok=True)
+            fd, tmp_path = tempfile.mkstemp(prefix=".openyugi-pricing-", suffix=".tmp", dir=directory)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f, indent=2, ensure_ascii=False)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, abs_path)
+            tmp_path = None
         except Exception as e:
             logger.error(f"Error saving {path}: {e}")
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError as cleanup_err:
+                    logger.warning(f"Failed to remove temporary pricing file {tmp_path}: {cleanup_err}")
 
     async def fetch_html_from_url(self, url: str) -> PricingFetchResult:
         """
@@ -402,7 +414,18 @@ class PricingService:
         products_singles_6.json) as well as flat JSON or CSV price guide exports.
         """
         resolver = self._get_resolver(ygo_service)
-        catalog = self._load_products_catalog(products_catalog)
+        try:
+            catalog = self._load_products_catalog(products_catalog)
+        except (json.JSONDecodeError, ValueError, OSError) as exc:
+            return {
+                "matched": 0,
+                "unmatched": 0,
+                "updated_variants": 0,
+                "errors": [f"Failed to parse products catalog: {exc}"],
+                "snapshot_date": _extract_snapshot_date(snapshot_date),
+                "source": filename or "cardmarket_price_guide",
+            }
+
         entries: List[Dict[str, Any]] = []
         created_at: Optional[str] = None
         source_label = filename or "cardmarket_price_guide"
@@ -417,15 +440,35 @@ class PricingService:
         elif isinstance(source, str):
             if os.path.exists(source):
                 source_label = os.path.basename(source)
-                with open(source, "r", encoding="utf-8-sig") as f:
-                    raw_text = f.read()
+                try:
+                    with open(source, "r", encoding="utf-8-sig") as f:
+                        raw_text = f.read()
+                except OSError as exc:
+                    return {
+                        "matched": 0,
+                        "unmatched": 0,
+                        "updated_variants": 0,
+                        "errors": [f"Failed to read price guide file: {exc}"],
+                        "snapshot_date": _extract_snapshot_date(snapshot_date),
+                        "source": source_label,
+                    }
             else:
                 raw_text = source
 
         if parsed_obj is None and raw_text is not None:
             stripped = raw_text.strip()
             if stripped.startswith("{") or stripped.startswith("["):
-                parsed_obj = json.loads(stripped)
+                try:
+                    parsed_obj = json.loads(stripped)
+                except (json.JSONDecodeError, ValueError) as exc:
+                    return {
+                        "matched": 0,
+                        "unmatched": 0,
+                        "updated_variants": 0,
+                        "errors": [f"Invalid JSON price guide: {exc}"],
+                        "snapshot_date": _extract_snapshot_date(snapshot_date),
+                        "source": source_label,
+                    }
             else:
                 # CSV price guide
                 first_line = stripped.splitlines()[0] if stripped.splitlines() else ""
@@ -719,11 +762,15 @@ class PricingService:
 
             self._save_json(self.offers_pricing_file, self.offers_pricing)
 
-        # Update cardmarket_url in the main card database
+        # Update cardmarket_url in the main card database (only when inside a running event loop)
         if ygo_service and variant_id:
             cm_url = parsed_data.get('card_info', {}).get('url')
             if cm_url:
-                asyncio.create_task(self._update_cardmarket_url(card_id, variant_id, cm_url, ygo_service))
+                try:
+                    loop = asyncio.get_running_loop()
+                    loop.create_task(self._update_cardmarket_url(card_id, variant_id, cm_url, ygo_service))
+                except RuntimeError:
+                    logger.debug("Skipping async cardmarket_url update: no running event loop")
 
     async def _update_cardmarket_url(self, card_id: str, variant_id: str, url: str, ygo_service):
         try:

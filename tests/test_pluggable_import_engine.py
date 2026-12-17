@@ -838,3 +838,160 @@ def test_pricing_service_cardmarket_price_guide_json_and_ygoprodeck_fallback(tmp
     # SDY-006 had set_price="0.00", so it falls back to card_prices[0].cardmarket_price ("4.25")
     assert svc.daily_pricing["46986414"][sdy_vid]["cardmarket"]["2026-12-17"] == 4.25
     assert svc.daily_pricing["89631139"][be_vid]["cardmarket"]["2026-12-17"] == 25.5
+
+
+# ----------------------------------------------------------------------
+# 8. Round 2 Review Regression Tests (R1-01 through R1-05)
+# ----------------------------------------------------------------------
+
+def test_r1_01_unlisted_alt_art_image_id_distinct_variant_no_collision(sample_ygo_service):
+    be = sample_ygo_service.get_card(89631139)
+    col = Collection(name="Alt-Art Collection")
+    # Existing default-art printing (image_id=89631139)
+    CollectionEditor.apply_change(
+        col, be, "LOB-EN001", "Ultra Rare", "EN", 1, "Near Mint", True,
+        image_id=89631139, mode="ADD",
+    )
+
+    # Backup carries unlisted alt-art image_id=89631140 without explicit variant_id
+    backup_payload = {
+        "name": "Alt Art Backup",
+        "cards": [
+            {
+                "card_id": 89631139,
+                "name": "Blue-Eyes White Dragon",
+                "variants": [
+                    {
+                        "set_code": "LOB-EN001",
+                        "rarity": "Ultra Rare",
+                        "image_id": 89631140,
+                        "entries": [
+                            {"quantity": 1, "condition": "Near Mint", "language": "EN", "first_edition": True}
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+    engine = ImportEngine(sample_ygo_service)
+    batch = engine.stage(json.dumps(backup_payload).encode("utf-8"), filename="alt_backup.json", target_collection=col)
+    assert len(batch.resolved) == 1
+    assert batch.resolved[0].image_id == 89631140
+    assert batch.resolved[0].variant_id == generate_variant_id(89631139, "LOB-EN001", "Ultra Rare", 89631140)
+
+    engine.apply(batch, col, mode="ADD")
+    assert len(col.cards) == 1
+    variants = col.cards[0].variants
+    assert len(variants) == 2
+    assert {v.image_id for v in variants} == {89631139, 89631140}
+    assert len({v.variant_id for v in variants}) == 2
+    assert all(v.total_quantity == 1 for v in variants)
+
+
+def test_r1_02_cardmarket_parser_total_defense_shogun_mint_and_multi_currency():
+    order_text = """
+Yugioh Singles:
+1 Total Defense Shogun 012 EN NM CT1 SCR 1,50 EUR
+2 Blue-Eyes White Dragon 001 EN M LOB UR 19.99 USD
+1 Dark Magician 006 EN EX SDY UR 15.50 GBP
+Total: 36,99 EUR
+"""
+    rows, failed = CardmarketParser.parse_text_with_failures(order_text)
+    assert len(failed) == 0
+    assert len(rows) == 3
+
+    assert rows[0].name == "Total Defense Shogun"
+    assert rows[0].purchase_price == 1.5
+    assert rows[0].currency == "EUR"
+
+    assert rows[1].name == "Blue-Eyes White Dragon"
+    assert rows[1].condition == "M"
+    assert rows[1].set_condition == "Mint"
+    assert rows[1].purchase_price == 19.99
+    assert rows[1].currency == "USD"
+
+    assert rows[2].name == "Dark Magician"
+    assert rows[2].purchase_price == 15.5
+    assert rows[2].currency == "GBP"
+
+
+def test_r1_03_pricing_service_malformed_json_and_sync_save_pricing_data(tmp_path, sample_ygo_service):
+    svc = PricingService(
+        daily_pricing_file=str(tmp_path / "daily.json"),
+        offers_pricing_file=str(tmp_path / "offers.json"),
+    )
+
+    # Malformed JSON price guide returns structured error without raising
+    res_bad_json = svc.import_cardmarket_price_guide("{malformed", ygo_service=sample_ygo_service)
+    assert res_bad_json["matched"] == 0
+    assert res_bad_json["errors"]
+
+    # Malformed products catalog returns structured error without raising
+    res_bad_cat = svc.import_cardmarket_price_guide(
+        {"priceGuides": []},
+        ygo_service=sample_ygo_service,
+        products_catalog="{bad_catalog",
+    )
+    assert res_bad_cat["matched"] == 0
+    assert res_bad_cat["errors"]
+
+    # Synchronous save_pricing_data with ygo_service + URL outside any running event loop does not crash
+    be_vid = generate_variant_id(89631139, "LOB-EN001", "Ultra Rare", 89631139)
+    svc.save_pricing_data(
+        card_id="89631139",
+        variant_id=be_vid,
+        html_date="2026-12-17",
+        parsed_data={
+            "prices": [("17.12.2026", 31.25)],
+            "offers": [],
+            "card_info": {"url": "https://www.cardmarket.com/en/YuGiOh/Products/Singles/LOB/Blue-Eyes"},
+        },
+        save_daily=True,
+        save_offers=False,
+        ygo_service=sample_ygo_service,
+    )
+    assert svc.daily_pricing["89631139"][be_vid]["cardmarket"]["2026-12-17"] == 31.25
+
+
+def test_r1_04_pricing_service_atomic_save_json_no_tmp_leftovers(tmp_path, sample_ygo_service):
+    daily_file = tmp_path / "daily.json"
+    offers_file = tmp_path / "offers.json"
+    svc = PricingService(daily_pricing_file=str(daily_file), offers_pricing_file=str(offers_file))
+
+    svc.refresh_prices_from_ygoprodeck(sample_ygo_service, snapshot_date="2026-12-17")
+    assert daily_file.exists()
+    assert not list(tmp_path.glob("*.tmp"))
+
+    original_content = daily_file.read_text(encoding="utf-8")
+
+    # Simulate mid-write os.replace failure: target remains intact and temp file is cleaned up
+    with patch("src.services.pricing_service.os.replace", side_effect=OSError("simulated replace failure")):
+        svc._save_json(str(daily_file), {"corrupted": True})
+
+    assert daily_file.read_text(encoding="utf-8") == original_content
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_r1_05_subtract_mode_does_not_create_missing_storages(sample_ygo_service):
+    scan_payload = [
+        {
+            "card_id": 89631139,
+            "set_code": "LOB-EN001",
+            "rarity": "Ultra Rare",
+            "image_id": 89631139,
+            "quantity": 1,
+            "condition": "Near Mint",
+            "language": "EN",
+            "first_edition": True,
+            "storage_location": "Ghost Box",
+        }
+    ]
+    col = Collection(name="Empty Target")
+    engine = ImportEngine(sample_ygo_service)
+    batch = engine.stage(json.dumps(scan_payload).encode("utf-8"), filename="scan.json", target_collection=col)
+
+    engine.apply(batch, col, mode="SUBTRACT", storage_policy=StorageConflictPolicy.CREATE_MISSING)
+    assert batch.aborted is False
+    assert batch.created_storages == []
+    assert col.storage_definitions == []
+    assert col.total_cards == 0

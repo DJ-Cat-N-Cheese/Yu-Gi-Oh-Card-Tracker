@@ -30,11 +30,24 @@ def _variant_image_id(card: ApiCard, card_set: ApiCardSet) -> Optional[int]:
     return card.id
 
 
-def _variant_id_for(card: ApiCard, card_set: ApiCardSet, image_id: Optional[int] = None) -> str:
-    if card_set.variant_id:
-        return card_set.variant_id
+def _variant_id_for(
+    card: ApiCard,
+    card_set: ApiCardSet,
+    image_id: Optional[int] = None,
+    set_code: Optional[str] = None,
+    rarity: Optional[str] = None,
+) -> str:
     resolved_img = image_id if image_id is not None else _variant_image_id(card, card_set)
-    return generate_variant_id(card.id, card_set.set_code, card_set.set_rarity, resolved_img)
+    effective_set_code = set_code if set_code is not None else card_set.set_code
+    effective_rarity = rarity if rarity is not None else card_set.set_rarity
+    if (
+        card_set.variant_id
+        and resolved_img == _variant_image_id(card, card_set)
+        and effective_set_code == card_set.set_code
+        and effective_rarity == card_set.set_rarity
+    ):
+        return card_set.variant_id
+    return generate_variant_id(card.id, effective_set_code, effective_rarity, resolved_img)
 
 
 def _names_compatible(name_a: str, name_b: str) -> bool:
@@ -328,7 +341,9 @@ class VariantResolver:
         rarity = rarity_override or (card_set.set_rarity if card_set else normalize_rarity(record.rarity))
         if card_set is not None:
             img_id = record.image_id if record.image_id is not None else _variant_image_id(card, card_set)
-            var_id = record.variant_id or _variant_id_for(card, card_set, img_id)
+            var_id = record.variant_id or _variant_id_for(
+                card, card_set, img_id, set_code=set_code, rarity=rarity
+            )
         else:
             img_id = record.image_id if record.image_id is not None else card.get_best_image_id()
             var_id = record.variant_id or generate_variant_id(card.id, set_code, rarity, img_id)
