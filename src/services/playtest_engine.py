@@ -919,6 +919,8 @@ class PlaytestEngine:
             raise KeyError(f"Target Xyz card not found: {target_xyz_id!r}")
         if source.is_token:
             raise ValueError("Tokens cannot be attached as Xyz materials")
+        if target.is_token:
+            raise ValueError("Cannot attach Xyz materials to a token")
         if target.zone not in (Zone.MMZ, Zone.EMZ):
             raise ValueError("Target Xyz card must be on the field (MMZ or EMZ)")
 
@@ -1018,6 +1020,7 @@ class PlaytestEngine:
 
         self._push_undo()
         removed, _ = self._find_and_remove_card(instance_id)
+        self._detach_overlays_to_gy(removed)
         removed.counters.clear()
         removed.slot_index = None
         self._log(

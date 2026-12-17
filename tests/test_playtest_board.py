@@ -21,7 +21,9 @@ from src.ui.deck_builder import DeckBuilderPage, build_playtest_navigation_url
 from src.ui.layout import NAV_ITEMS, PALETTE_ROUTES, filter_command_palette_routes
 from src.ui.playtest import (
     PLAYTEST_SHORTCUT_JS,
+    PlaytestPage,
     _resolve_initial_deck_key,
+    card_tile_accessible_label,
     decode_deck_key,
     encode_deck_key,
 )
@@ -455,3 +457,92 @@ def test_deck_builder_playtest_launch_wiring_and_helpers():
     assert "TEXTAREA" in PLAYTEST_SHORTCUT_JS
     assert "SELECT" in PLAYTEST_SHORTCUT_JS
     assert "isContentEditable" in PLAYTEST_SHORTCUT_JS
+
+
+# ---------------------------------------------------------------------------
+# Round 1 review regression tests (R1-01, R1-02, R1-03)
+# ---------------------------------------------------------------------------
+
+
+def test_r1_01_cannot_attach_material_to_token_and_remove_token_preserves_overlays():
+    p1 = _sample_deck("TokenSafety", main_start=1000, main_count=6, extra_count=0)
+    engine = PlaytestEngine()
+    engine.start_duel(p1, seed=12, opening_hand=5)
+
+    tok = engine.spawn_token("p1", slot=0, name="Guard Token", atk=0, def_=0)
+    real_card = engine.state.players["p1"].hand[0]
+
+    with pytest.raises(ValueError, match="Cannot attach Xyz materials to a token"):
+        engine.attach_material(real_card.instance_id, tok.instance_id)
+
+    # Defensive check: even if a token had an overlay, remove_token detaches it to owner's GY
+    moved_real, _ = engine._find_and_remove_card(real_card.instance_id)
+    moved_real.zone = Zone.XYZ_MATERIAL
+    tok.attached_xyz.append(moved_real)
+
+    engine.remove_token(tok.instance_id)
+    assert engine.state.players["p1"].mmz[0] is None
+    assert any(c.instance_id == real_card.instance_id for c in engine.state.players["p1"].gy)
+    assert engine.find_card(real_card.instance_id) is not None
+
+
+def test_r1_02_face_down_and_hidden_cards_do_not_leak_card_name():
+    p1 = _sample_deck("SecretCards", main_start=1000, main_count=6, extra_count=0)
+    engine = PlaytestEngine()
+    engine.start_duel(p1, seed=13, opening_hand=5, card_metadata=_sample_metadata())
+
+    hand_card = engine.state.players["p1"].hand[0]
+    secret_name = hand_card.name
+
+    # Visible face-up card exposes its name
+    assert card_tile_accessible_label(hand_card, hide_face=False) == secret_name
+
+    # Hidden opponent hand card must not leak name
+    hidden_label = card_tile_accessible_label(hand_card, hide_face=True)
+    assert hidden_label == "Hidden card"
+    assert secret_name not in hidden_label
+
+    # Face-down card on field must not leak name
+    engine.move_card(hand_card.instance_id, "p1", Zone.STZ, target_slot=0, face_down=True)
+    fd_label = card_tile_accessible_label(hand_card, hide_face=False)
+    assert fd_label == "Face-down card"
+    assert secret_name not in fd_label
+
+
+def test_r1_03_excavate_sequential_resolution_keeps_remaining_cards():
+    p1 = _sample_deck("ExcavateSeq", main_start=1000, main_count=10, extra_count=0)
+    page = PlaytestPage()
+    page.engine.start_duel(p1, seed=14, opening_hand=5, reshuffle=False)
+    page.duel_started = True
+    page.refresh_all = lambda: None  # avoid NiceGUI client context
+
+    page.excavate_top("p1", 3)
+    assert len(page.excavated_cards) == 3
+    c1, c2, c3 = page.excavated_cards
+
+    # Move 1st excavated card to Hand -> 2nd and 3rd remain actionable
+    assert page._safe_action(page.engine.move_card, c1.instance_id, "p1", Zone.HAND) is True
+    assert [c.instance_id for c in page.excavated_cards] == [c2.instance_id, c3.instance_id]
+
+    # Move 2nd excavated card to Deck Bottom -> only 3rd remains
+    assert page._safe_action(
+        page.engine.move_card, c2.instance_id, "p1", Zone.MAIN_DECK, deck_position="bottom"
+    ) is True
+    assert [c.instance_id for c in page.excavated_cards] == [c3.instance_id]
+
+    # Move 3rd excavated card to GY -> excavated list clears cleanly
+    assert page._safe_action(page.engine.move_card, c3.instance_id, "p1", Zone.GY) is True
+    assert page.excavated_cards == []
+    assert page.excavated_player is None
+
+    # Shuffle and undo also clear excavated list
+    page.excavate_top("p1", 2)
+    assert len(page.excavated_cards) == 2
+    assert page._safe_action(page.engine.shuffle_deck, "p1") is True
+    assert page.excavated_cards == []
+
+    page.excavate_top("p1", 2)
+    assert len(page.excavated_cards) == 2
+    assert page._do_undo() is True
+    assert page.excavated_cards == []
+

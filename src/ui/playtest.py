@@ -112,6 +112,13 @@ def _local_card_image_url(image_id: Optional[int]) -> Optional[str]:
     return None
 
 
+def card_tile_accessible_label(card: CardInstance, hide_face: bool = False) -> str:
+    """Return a non-leaking title/aria-label for a card tile."""
+    if card.face_down or hide_face:
+        return "Hidden card" if card.zone == Zone.HAND else "Face-down card"
+    return card.name
+
+
 class PlaytestPage:
     """Controller for the interactive 2-deck manual playtest board."""
 
@@ -235,11 +242,40 @@ class PlaytestPage:
     # Action wrappers
     # ------------------------------------------------------------------
 
+    def _clear_excavated(self) -> None:
+        self.excavated_cards = []
+        self.excavated_player = None
+
+    def _do_undo(self) -> bool:
+        if self.engine.undo():
+            self.selected_id = None
+            self._clear_excavated()
+            self.refresh_all()
+            return True
+        return False
+
+    def _do_redo(self) -> bool:
+        if self.engine.redo():
+            self.selected_id = None
+            self._clear_excavated()
+            self.refresh_all()
+            return True
+        return False
+
     def _safe_action(self, fn, *args, **kwargs) -> bool:
         try:
             fn(*args, **kwargs)
-            self.excavated_cards = []
-            self.excavated_player = None
+            if fn in (self.engine.shuffle_deck, self.engine.reset_duel, self.engine.start_duel):
+                self._clear_excavated()
+            elif self.excavated_cards and self.excavated_player is not None:
+                moved_id = args[0] if (fn == self.engine.move_card and args) else None
+                deck_ids = {c.instance_id for c in self.engine.state.players[self.excavated_player].main_deck}
+                self.excavated_cards = [
+                    c for c in self.excavated_cards
+                    if c.instance_id != moved_id and c.instance_id in deck_ids
+                ]
+                if not self.excavated_cards:
+                    self.excavated_player = None
             self.refresh_all()
             return True
         except (ValueError, KeyError) as exc:
@@ -253,13 +289,9 @@ class PlaytestPage:
         if key == "d":
             self._safe_action(self.engine.draw, bottom_player, 1)
         elif key == "z":
-            if self.engine.undo():
-                self.selected_id = None
-                self.refresh_all()
+            self._do_undo()
         elif key == "y":
-            if self.engine.redo():
-                self.selected_id = None
-                self.refresh_all()
+            self._do_redo()
         elif key == "space":
             self._safe_action(self.engine.next_phase)
         elif self.selected_id:
@@ -486,9 +518,7 @@ class PlaytestPage:
                     undo_btn = ui.button(
                         "Undo",
                         icon="undo",
-                        on_click=lambda: (
-                            self.engine.undo() and (setattr(self, "selected_id", None) or True) and self.refresh_all()
-                        ),
+                        on_click=self._do_undo,
                     ).props("outline dense no-caps size=sm color=white").tooltip("Undo (Z)")
                     if not self.engine.can_undo:
                         undo_btn.disable()
@@ -496,9 +526,7 @@ class PlaytestPage:
                     redo_btn = ui.button(
                         "Redo",
                         icon="redo",
-                        on_click=lambda: (
-                            self.engine.redo() and (setattr(self, "selected_id", None) or True) and self.refresh_all()
-                        ),
+                        on_click=self._do_redo,
                     ).props("outline dense no-caps size=sm color=white").tooltip("Redo (Y)")
                     if not self.engine.can_redo:
                         redo_btn.disable()
@@ -560,9 +588,9 @@ class PlaytestPage:
             "oy-pt-hand-card" if in_hand else "",
         ]
         cls_str = " ".join(c for c in classes if c)
-        safe_name = html.escape(card.name, quote=True)
+        safe_label = html.escape(card_tile_accessible_label(card, hide_face=hide_face), quote=True)
         tile = ui.element("button").classes(cls_str).props(
-            f'type="button" title="{safe_name}" aria-label="{safe_name}"'
+            f'type="button" title="{safe_label}" aria-label="{safe_label}"'
         )
         tile.on("click", lambda cid=card.instance_id: self.select_card(cid))
 
