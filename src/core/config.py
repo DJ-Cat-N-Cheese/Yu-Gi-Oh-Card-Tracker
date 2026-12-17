@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import stat
 import tempfile
@@ -7,6 +8,7 @@ from typing import Dict, Any
 
 from werkzeug.security import generate_password_hash
 
+logger = logging.getLogger(__name__)
 CONFIG_FILE = "config.json"
 
 class ConfigManager:
@@ -23,7 +25,8 @@ class ConfigManager:
         try:
             with open(self.config_file, 'r', encoding='utf-8') as f:
                 return json.load(f)
-        except Exception:
+        except Exception as e:
+            logger.warning(f"Failed to load config file {self.config_file}: {e}; falling back to defaults")
             return self._default_config()
 
     def _default_config(self) -> Dict[str, Any]:

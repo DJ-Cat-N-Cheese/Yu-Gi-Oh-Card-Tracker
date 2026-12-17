@@ -127,7 +127,7 @@ Controls how the system finds the card in the video frame.
     *   *Tuning*: Lower this value if you want fewer dialogs (but more risk of wrong auto-selection).
 *   **Art Match Threshold (Default: 0.42)**:
     *   Minimum Cosine Similarity (0.0 - 1.0) required to consider an image a match.
-    *   *Note*: Requires "Index Images" to be run once to build the `art_index_yolo.pkl` from your `data/images` folder.
+    *   *Note*: Requires "Index Images" to be run once to build the `art_index_yolo.npz` from your `data/images` folder.
 
 ### D. Visualizations
 *   **Latest Capture**: The raw frame passed to the pipeline.

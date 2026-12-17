@@ -1,3 +1,5 @@
+import os
+import tempfile
 import unittest
 from unittest.mock import MagicMock, AsyncMock, patch
 from src.services.ygo_api import YugiohService
@@ -5,15 +7,28 @@ from src.core.models import ApiCard, ApiCardSet, ApiCardImage
 
 class TestImportSetFromYugipedia(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.sets_file = os.path.join(self.temp_dir.name, "sets.json")
+        self.sets_file_patcher = patch('src.services.ygo_api.SETS_FILE', self.sets_file)
+        self.sets_file_patcher.start()
+
         self.service = YugiohService()
         self.service.save_card_database = AsyncMock()
-        # Mock image manager
+        self.service.fetch_all_sets = AsyncMock()
+        # Mock image manager and yugipedia service so tests stay offline and deterministic
         self.patcher = patch('src.services.ygo_api.image_manager')
         self.mock_image_manager = self.patcher.start()
         self.mock_image_manager.ensure_set_image = AsyncMock()
 
+        self.yugipedia_patcher = patch('src.services.ygo_api.yugipedia_service')
+        self.mock_yugipedia_service = self.yugipedia_patcher.start()
+        self.mock_yugipedia_service.get_card_data_by_name = AsyncMock(return_value=None)
+
     def tearDown(self):
+        self.yugipedia_patcher.stop()
         self.patcher.stop()
+        self.sets_file_patcher.stop()
+        self.temp_dir.cleanup()
 
     async def test_import_set_success(self):
         # Setup existing cards

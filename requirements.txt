@@ -3,6 +3,7 @@ pydantic
 pyyaml
 requests
 aiohttp
+aiofiles
 Pillow
 opencv-python-headless<4.10
 opencv-contrib-python<4.10

@@ -1,5 +1,6 @@
 import os
 import json
+import tempfile
 import time
 from itertools import count
 import logging
@@ -82,9 +83,16 @@ class ChangelogManager:
         history = []
         try:
             with open(filepath, 'r', encoding='utf-8') as f:
-                for line in f:
-                    if line.strip():
-                        history.append(json.loads(line))
+                for line_num, line in enumerate(f, start=1):
+                    stripped = line.strip()
+                    if not stripped:
+                        continue
+                    try:
+                        history.append(json.loads(stripped))
+                    except json.JSONDecodeError as e:
+                        logger.warning(
+                            f"Skipping malformed changelog entry in {collection_name} line {line_num}: {e}"
+                        )
         except Exception as e:
             logger.error(f"Error loading history for {collection_name}: {e}")
 
@@ -100,14 +108,26 @@ class ChangelogManager:
 
         last_item = history.pop()
 
-        # Rewrite file
+        # Atomically rewrite file so a write failure never truncates history
         filepath = self._get_filepath(collection_name)
+        abs_path = os.path.abspath(filepath)
+        directory = os.path.dirname(abs_path)
+        os.makedirs(directory, exist_ok=True)
+        fd, temp_filepath = tempfile.mkstemp(prefix=".openyugi-changelog-", suffix=".tmp", dir=directory)
         try:
-            with open(filepath, 'w', encoding='utf-8') as f:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
                 for item in history:
                     f.write(json.dumps(item) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(temp_filepath, abs_path)
         except Exception as e:
             logger.error(f"Error rewriting history for {collection_name}: {e}")
+            if os.path.exists(temp_filepath):
+                try:
+                    os.remove(temp_filepath)
+                except OSError as cleanup_err:
+                    logger.warning(f"Failed to remove temporary changelog file {temp_filepath}: {cleanup_err}")
             return None
 
         return last_item
