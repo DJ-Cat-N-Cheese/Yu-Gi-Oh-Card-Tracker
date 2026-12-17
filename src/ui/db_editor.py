@@ -825,237 +825,325 @@ class DbEditorPage:
 
     def show_pricing_import_dialog(self):
         from src.services.pricing_service import pricing_service
+        from src.services.pricing_sync_helper import (
+            PricingSyncHelper,
+            SOURCE_CARDMARKET_URL,
+            SOURCE_LOCAL_FILE,
+            SOURCE_PRICE_GUIDE,
+            SOURCE_YGOPRODECK,
+        )
         from src.services.ygo_api import ygo_service
-        from src.core.utils import generate_variant_id
         import datetime
 
         dialog_state = {
+            'source': SOURCE_YGOPRODECK,
             'import_daily': True,
             'import_offers': True,
+            'overwrite_existing': True,
             'url_input': '',
-            'files': [],
-            'parsed_results': [],
-            'ambiguous_items': [],
-            'step': 1,
-            'offers_date': datetime.datetime.now().strftime('%Y-%m-%d')
+            'price_guide_file': None,
+            'catalog_file': None,
+            'local_files': [],
+            'offers_date': datetime.datetime.now().strftime('%Y-%m-%d'),
+            'running': False,
+            'status_text': '',
+            'outcome': None,
         }
 
-        with ui.dialog() as dialog, ui.card().classes('w-full max-w-4xl bg-gray-900 border border-gray-700'):
-            ui.label("Import Pricing Info").classes('text-h6 text-white mb-4')
+        async def _read_upload_bytes(e):
+            if hasattr(e, 'file'):
+                data = await e.file.read()
+                fname = e.file.name
+            elif hasattr(e, 'content'):
+                data = e.content.read()
+                fname = getattr(e, 'name', 'unknown')
+                if asyncio.iscoroutine(data):
+                    data = await data
+            else:
+                return None, 'unknown'
+            return data, fname
 
-            step_container = ui.column().classes('w-full gap-4')
+        with ui.dialog() as dialog, ui.card().classes('w-full max-w-4xl bg-gray-900 border border-gray-700 p-5'):
+            with ui.row().classes('w-full items-center justify-between mb-3'):
+                with ui.column().classes('gap-0'):
+                    ui.label("Import & Sync Pricing").classes('text-h6 text-white')
+                    ui.label(
+                        "Sync from YGOPRODeck, import Cardmarket Price Guide JSON/CSV, upload local price files, or fetch a URL with 403 fallback guidance."
+                    ).classes('text-xs text-gray-400')
+                ui.button(icon='close', on_click=dialog.close).props('flat round dense color=grey-4')
 
-            def render_step():
-                step_container.clear()
-                with step_container:
-                    if dialog_state['step'] == 1:
-                        # Step 1: Configuration & Upload
-                        with ui.row().classes('w-full gap-4 items-center'):
-                            ui.checkbox('Import Daily Prices', value=dialog_state['import_daily']).bind_value(dialog_state, 'import_daily')
-                            ui.checkbox('Import Offers', value=dialog_state['import_offers']).bind_value(dialog_state, 'import_offers')
-                            ui.input('Offers Date (YYYY-MM-DD)', placeholder='2023-10-10').bind_value(dialog_state, 'offers_date')
+            @ui.refreshable
+            def render_pricing_dialog():
+                # Source selector
+                source_options = {
+                    SOURCE_YGOPRODECK: 'YGOPRODeck Sync (Recommended)',
+                    SOURCE_PRICE_GUIDE: 'Cardmarket Price Guide (JSON/CSV)',
+                    SOURCE_LOCAL_FILE: 'Local File (JSON / CSV / HTML)',
+                    SOURCE_CARDMARKET_URL: 'Cardmarket URL (Direct Fetch)',
+                }
+                ui.toggle(
+                    source_options,
+                    value=dialog_state['source'],
+                    on_change=lambda e: (
+                        dialog_state.update({'source': e.value, 'outcome': None}),
+                        render_pricing_dialog.refresh(),
+                    ),
+                ).props('dark dense no-caps toggle-color=purple').classes('mb-3')
 
-                        ui.separator().classes('mt-4 mb-4')
+                with ui.row().classes('w-full gap-4 items-center mb-3 flex-wrap'):
+                    ui.input('Snapshot Date (YYYY-MM-DD)', placeholder='2026-01-01').bind_value(
+                        dialog_state, 'offers_date'
+                    ).props('dark dense outlined').classes('w-56')
+                    if dialog_state['source'] == SOURCE_YGOPRODECK:
+                        ui.checkbox('Overwrite existing date prices', value=dialog_state['overwrite_existing']).bind_value(
+                            dialog_state, 'overwrite_existing'
+                        ).props('dark dense')
+                    elif dialog_state['source'] in (SOURCE_LOCAL_FILE, SOURCE_CARDMARKET_URL):
+                        ui.checkbox('Import Daily Prices', value=dialog_state['import_daily']).bind_value(
+                            dialog_state, 'import_daily'
+                        ).props('dark dense')
+                        ui.checkbox('Import Offers', value=dialog_state['import_offers']).bind_value(
+                            dialog_state, 'import_offers'
+                        ).props('dark dense')
 
-                        with ui.tabs().classes('w-full') as tabs:
-                            file_tab = ui.tab('File Upload')
-                            url_tab = ui.tab('URL Link')
+                # Source-specific inputs
+                if dialog_state['source'] == SOURCE_YGOPRODECK:
+                    with ui.card().classes('w-full p-4 bg-gray-950 border border-gray-700'):
+                        ui.label('YGOPRODeck API / Cache Price Sync').classes('text-sm font-bold text-white')
+                        ui.label(
+                            'Populates daily variant pricing from YGOPRODeck set prices and Cardmarket/TCGPlayer fallback prices without hitting Cardmarket bot protection.'
+                        ).classes('text-xs text-gray-400 mt-1')
 
-                        with ui.tab_panels(tabs, value=file_tab).classes('w-full bg-transparent'):
-                            with ui.tab_panel(file_tab):
-                                async def handle_upload(e):
-                                    if hasattr(e, 'file'): # NiceGUI 1.4.15+ / 2.0+ / 3.0+
-                                        content = await e.file.read()
-                                        filename = e.file.name
-                                    elif hasattr(e, 'content'): # Legacy
-                                        content = e.content.read()
-                                        filename = getattr(e, 'name', 'unknown')
-                                        if asyncio.iscoroutine(content):
-                                            content = await content
-                                    else:
-                                        ui.notify("Failed to parse upload event", type='negative')
-                                        return
+                elif dialog_state['source'] == SOURCE_PRICE_GUIDE:
+                    with ui.card().classes('w-full p-4 bg-gray-950 border border-gray-700 flex flex-col gap-3'):
+                        ui.label('Cardmarket Price Guide JSON / CSV').classes('text-sm font-bold text-white')
+                        ui.label(
+                            'Upload official price_guide_6.json or CSV export, plus optional products_singles_6.json catalog for idProduct resolution.'
+                        ).classes('text-xs text-gray-400')
 
-                                    if content:
-                                        dialog_state['files'].append({'name': filename, 'content': content})
-                                        ui.notify(f"Added {filename}")
-                                    else:
-                                        ui.notify(f"Failed to read file {filename}", type='negative')
+                        async def on_pg_upload(e):
+                            data, fname = await _read_upload_bytes(e)
+                            if data:
+                                dialog_state['price_guide_file'] = {'name': fname, 'content': data}
+                                ui.notify(f"Loaded Price Guide: {fname}", type='info')
+                                render_pricing_dialog.refresh()
 
-                                ui.upload(on_upload=handle_upload, multiple=True, auto_upload=True, label="Upload Cardmarket HTML files").props('accept=".html" dark').classes('w-full')
+                        async def on_cat_upload(e):
+                            data, fname = await _read_upload_bytes(e)
+                            if data:
+                                dialog_state['catalog_file'] = {'name': fname, 'content': data}
+                                ui.notify(f"Loaded Products Catalog: {fname}", type='info')
+                                render_pricing_dialog.refresh()
 
-                            with ui.tab_panel(url_tab):
-                                ui.input('Paste Cardmarket URL', placeholder='https://www.cardmarket.com/...').bind_value(dialog_state, 'url_input').classes('w-full')
+                        ui.upload(
+                            on_upload=on_pg_upload,
+                            auto_upload=True,
+                            label=f"Price Guide File ({dialog_state['price_guide_file']['name'] if dialog_state['price_guide_file'] else 'JSON / CSV'})",
+                        ).props('accept=".json,.csv" dark').classes('w-full')
+                        ui.upload(
+                            on_upload=on_cat_upload,
+                            auto_upload=True,
+                            label=f"Optional Products Catalog ({dialog_state['catalog_file']['name'] if dialog_state['catalog_file'] else 'products_singles_6.json'})",
+                        ).props('accept=".json" dark').classes('w-full')
 
+                elif dialog_state['source'] == SOURCE_LOCAL_FILE:
+                    with ui.card().classes('w-full p-4 bg-gray-950 border border-gray-700 flex flex-col gap-2'):
+                        ui.label('Upload Local Pricing Files (JSON, CSV, or Saved Cardmarket HTML)').classes(
+                            'text-sm font-bold text-white'
+                        )
 
-                        async def process_inputs():
-                            logger.info(f"Process inputs triggered. Files: {len(dialog_state['files'])}, URL: {dialog_state['url_input']}")
-                            if len(dialog_state['files']) == 0 and not dialog_state['url_input']:
-                                ui.notify("Please upload a file or enter a URL.", type='warning')
+                        async def on_local_upload(e):
+                            data, fname = await _read_upload_bytes(e)
+                            if data:
+                                dialog_state['local_files'].append({'name': fname, 'content': data})
+                                ui.notify(f"Queued {fname}", type='info')
+                                render_pricing_dialog.refresh()
+
+                        ui.upload(
+                            on_upload=on_local_upload,
+                            multiple=True,
+                            auto_upload=True,
+                            label='Drop JSON, CSV, or saved HTML pricing files',
+                        ).props('accept=".json,.csv,.html,.htm" dark').classes('w-full')
+                        if dialog_state['local_files']:
+                            ui.label(
+                                f"Queued {len(dialog_state['local_files'])} file(s): "
+                                + ", ".join(f['name'] for f in dialog_state['local_files'][:5])
+                            ).classes('text-xs text-green-300')
+
+                elif dialog_state['source'] == SOURCE_CARDMARKET_URL:
+                    with ui.card().classes('w-full p-4 bg-gray-950 border border-gray-700 flex flex-col gap-2'):
+                        ui.label('Direct Cardmarket Product URL').classes('text-sm font-bold text-white')
+                        ui.input(
+                            'Cardmarket Product URL',
+                            placeholder='https://www.cardmarket.com/en/YuGiOh/Products/Singles/...',
+                        ).bind_value(dialog_state, 'url_input').props('dark dense outlined').classes('w-full')
+                        ui.label(
+                            'Note: Cardmarket frequently returns HTTP 403 / Cloudflare challenges to automated requests. If blocked, use the one-click fallback below.'
+                        ).classes('text-xs text-amber-300')
+
+                # Progress / Status Indicator
+                if dialog_state['running']:
+                    with ui.row().classes('w-full items-center gap-3 mt-3'):
+                        ui.spinner(size='sm', color='purple')
+                        ui.label(dialog_state['status_text'] or 'Syncing prices...').classes('text-sm text-purple-200')
+                    ui.linear_progress().props('indeterminate color=purple').classes('w-full')
+
+                # Structured Outcome / Actionable HTTP 403 Fallback Banner
+                outcome = dialog_state['outcome']
+                if outcome is not None:
+                    if outcome.ok:
+                        with ui.card().classes('w-full p-3 mt-3 bg-green-950/60 border border-green-600/70'):
+                            ui.label(outcome.message).classes('text-sm font-bold text-green-300')
+                    elif outcome.is_cardmarket_403:
+                        with ui.card().classes('w-full p-4 mt-3 bg-amber-950/60 border border-amber-500/80'):
+                            ui.label('Cardmarket Returned HTTP 403 Forbidden (Bot / Cloudflare Protection)').classes(
+                                'text-sm font-bold text-amber-200'
+                            )
+                            ui.label(outcome.message).classes('text-xs text-amber-100 mt-1')
+                            with ui.row().classes('w-full gap-2 mt-3 flex-wrap'):
+                                ui.button(
+                                    'Switch to YGOPRODeck Sync',
+                                    icon='sync',
+                                    on_click=lambda: (
+                                        dialog_state.update({'source': SOURCE_YGOPRODECK, 'outcome': None}),
+                                        render_pricing_dialog.refresh(),
+                                    ),
+                                ).props('color=positive dense unelevated')
+                                ui.button(
+                                    'Import Price Guide JSON',
+                                    icon='upload_file',
+                                    on_click=lambda: (
+                                        dialog_state.update({'source': SOURCE_PRICE_GUIDE, 'outcome': None}),
+                                        render_pricing_dialog.refresh(),
+                                    ),
+                                ).props('color=purple dense outline')
+                    else:
+                        with ui.card().classes('w-full p-3 mt-3 bg-red-950/60 border border-red-600/70'):
+                            ui.label(outcome.message or 'Pricing sync failed.').classes('text-sm font-bold text-red-200')
+
+                async def run_sync():
+                    if dialog_state['running']:
+                        return
+                    dialog_state['running'] = True
+                    dialog_state['outcome'] = None
+                    dialog_state['status_text'] = 'Loading card database...'
+                    render_pricing_dialog.refresh()
+
+                    try:
+                        cards = await ygo_service.load_card_database("en")
+                        src = dialog_state['source']
+                        snap = dialog_state['offers_date'] or None
+
+                        if src == SOURCE_YGOPRODECK:
+                            dialog_state['status_text'] = 'Refreshing prices from YGOPRODeck...'
+                            render_pricing_dialog.refresh()
+                            res = await run.io_bound(
+                                lambda: PricingSyncHelper.sync_from_ygoprodeck(
+                                    pricing_service,
+                                    ygo_service,
+                                    language="en",
+                                    snapshot_date=snap,
+                                    cards=cards,
+                                    overwrite=bool(dialog_state['overwrite_existing']),
+                                )
+                            )
+                            dialog_state['outcome'] = res
+
+                        elif src == SOURCE_PRICE_GUIDE:
+                            pg = dialog_state['price_guide_file']
+                            if not pg:
+                                ui.notify('Please upload a Price Guide JSON or CSV file first.', type='warning')
                                 return
+                            cat = dialog_state['catalog_file']
+                            dialog_state['status_text'] = f"Importing Price Guide '{pg['name']}'..."
+                            render_pricing_dialog.refresh()
+                            res = await run.io_bound(
+                                lambda: PricingSyncHelper.import_price_guide(
+                                    pricing_service,
+                                    pg['content'],
+                                    pg['name'],
+                                    ygo_service,
+                                    products_catalog=cat['content'] if cat else None,
+                                    snapshot_date=snap,
+                                )
+                            )
+                            dialog_state['outcome'] = res
 
-
-                            dialog_state['parsed_results'].clear()
-                            dialog_state['ambiguous_items'].clear()
-
-                            ui.notify("Processing...", type='info')
-
-                            # Process Files
-                            total_files = len(dialog_state['files'])
-                            progress_notify = ui.notify("Processing files...", type='info', timeout=0) if total_files > 0 else None
-
-                            for i, f in enumerate(dialog_state['files']):
-                                await asyncio.sleep(0)  # Yield to event loop to prevent UI freezing
-                                logger.info(f"Processing file {i+1}/{total_files}: {f['name']}")
-                                if progress_notify and i % max(1, total_files // 10) == 0:
-                                    progress_notify.message = f"Processing file {i+1} of {total_files}..."
-
-                                try:
-                                    html_text = f['content'].decode('utf-8')
-                                    parsed = pricing_service.parse_cardmarket_html(html_text)
-                                    card_id, variant_id, candidates = pricing_service.resolve_card_variant(parsed, ygo_service)
-
-                                    item = {'source': f['name'], 'parsed': parsed, 'card_id': card_id, 'variant_id': variant_id, 'candidates': candidates}
-                                    if variant_id:
-                                        dialog_state['parsed_results'].append(item)
-                                    else:
-                                        dialog_state['ambiguous_items'].append(item)
-                                except Exception as e:
-                                    logger.error(f"Failed to parse file {f['name']}: {e}")
-                                    ui.notify(f"Failed to parse {f['name']}", type='negative')
-
-                            if progress_notify:
-                                progress_notify.dismiss()
-
-                            # Process URL
-                            if dialog_state['url_input']:
-                                try:
-                                    fetch_res = await pricing_service.fetch_html_from_url(dialog_state['url_input'])
-                                    html_text = fetch_res.html if hasattr(fetch_res, 'html') else fetch_res
-                                    if fetch_res and html_text:
-                                        parsed = pricing_service.parse_cardmarket_html(html_text)
-                                        card_id, variant_id, candidates = pricing_service.resolve_card_variant(parsed, ygo_service)
-
-                                        item = {'source': 'URL', 'parsed': parsed, 'card_id': card_id, 'variant_id': variant_id, 'candidates': candidates}
-                                        if variant_id:
-                                            dialog_state['parsed_results'].append(item)
-                                        else:
-                                            dialog_state['ambiguous_items'].append(item)
-                                    elif hasattr(fetch_res, 'message') and fetch_res.message:
-                                        ui.notify(fetch_res.message, type='warning', timeout=10000)
-                                except Exception as e:
-                                    logger.error(f"Failed to fetch URL: {e}")
-                                    ui.notify("Failed to process URL", type='negative')
-
-                            if dialog_state['ambiguous_items']:
-                                dialog_state['step'] = 2
-                            else:
-                                dialog_state['step'] = 3
-                            render_step()
-
-                        ui.button('Next', on_click=process_inputs).classes('w-full mt-4')
-
-                    elif dialog_state['step'] == 2:
-                        # Step 2: Ambiguity Resolution
-                        ui.label("Resolve Ambiguities").classes('text-lg font-bold text-yellow-500')
-                        ui.label("Some items could not be uniquely matched. Please select the correct variant.").classes('text-gray-300 mb-4')
-
-                        for idx, item in enumerate(dialog_state['ambiguous_items']):
-                            title = item['parsed']['card_info'].get('title', 'Unknown')
-                            number = item['parsed']['card_info'].get('number', 'Unknown')
-                            rarity = item['parsed']['card_info'].get('rarity', 'Unknown')
-
-                            with ui.card().classes('w-full p-4 mb-2 bg-gray-800'):
-                                ui.label(f"{title} ({number} - {rarity})").classes('font-bold')
-
-                                if not item['candidates']:
-                                    ui.label("No variants found in database. Item will be skipped.").classes('text-red-400')
-                                else:
-                                    item['selected_variant_id'] = None
-                                    with ui.row().classes('w-full items-start gap-4 flex-nowrap'):
-
-                                        options = {getattr(c, "variant_id", None) or generate_variant_id(item['card_id'], c.set_code, c.set_rarity, c.image_id): f"{c.set_code} - {c.set_rarity} (Art: {c.image_id})" for c in item['candidates']}
-
-                                        # We need a mapping from variant_id to image url
-                                        var_images = {}
-                                        for c in item['candidates']:
-                                            vid = getattr(c, "variant_id", None) or generate_variant_id(item['card_id'], c.set_code, c.set_rarity, c.image_id)
-                                            img_url = f"/images/{c.image_id}.jpg" if c.image_id else f"/images/{item['card_id']}.jpg"
-                                            var_images[vid] = img_url
-
-                                        with ui.card().classes('w-32 h-48 p-0 bg-black flex-shrink-0 flex items-center justify-center overflow-hidden border border-gray-700'):
-                                            preview_image = ui.image('').classes('w-full h-full object-contain hidden')
-
-                                        def on_change(e, img=preview_image, img_map=var_images):
-                                            val = e.value
-                                            if isinstance(val, dict):
-                                                val = val.get('value', val)
-                                            if val and isinstance(val, str) and val in img_map:
-                                                img.source = img_map[val]
-                                                img.classes(remove='hidden')
-                                            else:
-                                                img.classes(add='hidden')
-
-                                        with ui.column().classes('flex-grow w-full'):
-                                            select = ui.select(options, label="Select Variant", on_change=on_change).bind_value(item, 'selected_variant_id').classes('w-full')
-
-                        def finish_resolution():
-                            # Move resolved to parsed, ignore skipped
-                            for item in dialog_state['ambiguous_items']:
-                                if item.get('selected_variant_id'):
-                                    item['variant_id'] = item['selected_variant_id']
-                                    dialog_state['parsed_results'].append(item)
-                            dialog_state['step'] = 3
-                            render_step()
-
-                        ui.button('Continue', on_click=finish_resolution).classes('w-full mt-4')
-
-                    elif dialog_state['step'] == 3:
-                        # Step 3: Preview & Confirm
-                        ui.label("Preview & Confirm").classes('text-lg font-bold text-green-500')
-
-                        if not dialog_state['parsed_results']:
-                            ui.label("No valid items to import.").classes('text-gray-300')
-                        else:
-                            with ui.grid(columns='1fr 1fr 1fr 1fr').classes('w-full bg-gray-800 p-2 font-bold'):
-                                ui.label('Source')
-                                ui.label('Card Name')
-                                ui.label('Daily Prices')
-                                ui.label('Offers')
-
-                            for item in dialog_state['parsed_results']:
-                                with ui.grid(columns='1fr 1fr 1fr 1fr').classes('w-full p-2 border-b border-gray-700'):
-                                    ui.label(item['source'])
-                                    ui.label(item['parsed']['card_info'].get('title', 'Unknown')).classes('truncate')
-                                    ui.label(str(len(item['parsed'].get('prices', []))))
-                                    ui.label(str(len(item['parsed'].get('offers', []))))
-
-                        async def finalize_import():
-                            try:
-                                for item in dialog_state['parsed_results']:
-                                    # Use url from input if this is from URL and no url was in card_info
-                                    if item['source'] == 'URL' and 'url' not in item['parsed']['card_info'] and dialog_state['url_input']:
-                                        item['parsed']['card_info']['url'] = dialog_state['url_input']
-
-                                    pricing_service.save_pricing_data(
-                                        card_id=item['card_id'],
-                                        variant_id=item['variant_id'],
-                                        html_date=dialog_state['offers_date'], # User specified date
-                                        parsed_data=item['parsed'],
-                                        save_daily=dialog_state['import_daily'],
-                                        save_offers=dialog_state['import_offers'],
-                                        ygo_service=ygo_service
+                        elif src == SOURCE_LOCAL_FILE:
+                            if not dialog_state['local_files']:
+                                ui.notify('Please upload at least one local pricing file.', type='warning')
+                                return
+                            total_updated = 0
+                            total_unmatched = 0
+                            all_errors = []
+                            for idx, lf in enumerate(dialog_state['local_files'], start=1):
+                                dialog_state['status_text'] = f"Importing {idx}/{len(dialog_state['local_files'])}: {lf['name']}..."
+                                render_pricing_dialog.refresh()
+                                file_res = await run.io_bound(
+                                    lambda f=lf: PricingSyncHelper.import_local_file(
+                                        pricing_service,
+                                        f['content'],
+                                        f['name'],
+                                        ygo_service,
+                                        snapshot_date=snap,
                                     )
-                                ui.notify("Pricing imported successfully!", type='positive')
-                                dialog.close()
-                                await self.load_data()
-                            except Exception as e:
-                                logger.error(f"Error finalizing import: {e}")
-                                ui.notify("Error saving data", type='negative')
+                                )
+                                total_updated += file_res.updated_variants
+                                total_unmatched += file_res.unmatched
+                                all_errors.extend(file_res.errors)
+                            from src.services.pricing_sync_helper import PricingSyncOutcome
+                            dialog_state['outcome'] = PricingSyncOutcome(
+                                ok=(total_updated > 0 and not all_errors),
+                                source=SOURCE_LOCAL_FILE,
+                                updated_variants=total_updated,
+                                matched=total_updated,
+                                unmatched=total_unmatched,
+                                snapshot_date=snap or '',
+                                message=(
+                                    f"Imported {total_updated} variant(s) from {len(dialog_state['local_files'])} file(s)"
+                                    + (f" ({total_unmatched} unmatched)." if total_unmatched else ".")
+                                ),
+                                errors=all_errors,
+                            )
 
-                        ui.button('Confirm & Save', on_click=finalize_import).classes('w-full mt-4')
+                        elif src == SOURCE_CARDMARKET_URL:
+                            url = (dialog_state['url_input'] or '').strip()
+                            if not url:
+                                ui.notify('Please enter a Cardmarket URL.', type='warning')
+                                return
+                            dialog_state['status_text'] = 'Fetching Cardmarket URL...'
+                            render_pricing_dialog.refresh()
+                            res = await PricingSyncHelper.fetch_and_import_url(
+                                pricing_service,
+                                url,
+                                ygo_service,
+                                snapshot_date=snap,
+                                save_daily=bool(dialog_state['import_daily']),
+                                save_offers=bool(dialog_state['import_offers']),
+                            )
+                            dialog_state['outcome'] = res
 
-            render_step()
+                        if dialog_state['outcome'] and dialog_state['outcome'].ok:
+                            ui.notify(dialog_state['outcome'].message, type='positive')
+                            await self.load_data()
+                        elif dialog_state['outcome'] and dialog_state['outcome'].is_cardmarket_403:
+                            ui.notify('Cardmarket returned HTTP 403 — use YGOPRODeck or Price Guide JSON fallback.', type='warning', timeout=8000)
+                    except Exception as exc:
+                        logger.error("Pricing sync error: %s", exc)
+                        ui.notify(f"Pricing sync failed: {exc}", type='negative')
+                    finally:
+                        dialog_state['running'] = False
+                        dialog_state['status_text'] = ''
+                        render_pricing_dialog.refresh()
+
+                with ui.row().classes('w-full justify-end gap-3 mt-4'):
+                    ui.button('Close', on_click=dialog.close).props('flat color=grey-4')
+                    sync_btn = ui.button('Run Pricing Sync', icon='sync', on_click=run_sync).props('color=purple unelevated')
+                    if dialog_state['running']:
+                        sync_btn.disable()
+
+            render_pricing_dialog()
 
         dialog.open()
 
@@ -1227,6 +1315,33 @@ class DbEditorPage:
             # Use an html element for fast updating of many lines without re-creating ui elements
             results_html = ui.html('<div class="text-gray-400">Waiting to start...</div>').classes('w-full h-64 overflow-y-auto bg-gray-800 p-2 rounded text-sm')
 
+            fallback_banner = ui.card().classes('w-full p-3 mt-3 bg-amber-950/60 border border-amber-500/80')
+            fallback_banner.set_visibility(False)
+            with fallback_banner:
+                ui.label('Cardmarket Returned HTTP 403 Forbidden (Bot / Cloudflare Protection)').classes('text-sm font-bold text-amber-200')
+                ui.label(
+                    'Direct URL scraping was blocked. Run YGOPRODeck Fallback Sync or open Import Pricing Info to load a Cardmarket Price Guide JSON.'
+                ).classes('text-xs text-amber-100')
+
+                async def run_ygoprodeck_fallback():
+                    from src.services.pricing_sync_helper import PricingSyncHelper
+                    update_ui('Running YGOPRODeck fallback sync...', 0.5)
+                    cards_en = await ygo_service.load_card_database("en")
+                    out = await run.io_bound(
+                        lambda: PricingSyncHelper.sync_from_ygoprodeck(
+                            pricing_service,
+                            ygo_service,
+                            language="en",
+                            cards=cards_en,
+                        )
+                    )
+                    dialog_state['results'].append({'name': 'YGOPRODeck Fallback', 'status': 'Updated', 'reason': out.message})
+                    update_ui(out.message, 1.0)
+                    ui.notify(out.message, type='positive')
+                    await self.load_data()
+
+                ui.button('Run YGOPRODeck Fallback Sync', icon='sync', on_click=run_ygoprodeck_fallback).props('color=positive dense unelevated').classes('mt-2')
+
             close_btn = ui.button('Close', on_click=dialog.close).props('color=secondary').classes('mt-4 w-full')
             close_btn.set_visibility(False)
 
@@ -1323,7 +1438,11 @@ class DbEditorPage:
                                 break
                         elif hasattr(fetch_res, 'error_code') and fetch_res.error_code in ('HTTP_403_BLOCKED', 'CLOUDFLARE_CHALLENGE'):
                             last_error_reason = fetch_res.message or 'HTTP 403 Forbidden (Cardmarket blocked direct scraping)'
-                            break
+                            fallback_banner.set_visibility(True)
+                            dialog_state['results'].append({'name': display_name, 'status': 'Error', 'reason': last_error_reason})
+                            update_ui('Blocked by Cardmarket HTTP 403 — use YGOPRODeck or Price Guide JSON fallback', 1.0)
+                            close_btn.set_visibility(True)
+                            return
                         elif hasattr(fetch_res, 'message') and fetch_res.message:
                             last_error_reason = fetch_res.message
                     except Exception as e:
