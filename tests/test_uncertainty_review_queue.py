@@ -15,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from src.core.changelog_manager import ChangelogManager
 from src.core.models import ApiCard, Collection
 from src.services.review_queue import (
     REASON_AMBIGUOUS_ART,
@@ -25,12 +26,16 @@ from src.services.review_queue import (
     ReviewCandidate,
     ReviewQueueService,
     ReviewResolution,
+    _normalize_confidence,
+    _normalize_heuristic_score,
+    has_unresolved_rarity_or_printing,
     should_route_to_review,
 )
 from src.services.scanner.session_state import CardReplacementStateMachine, SessionSlotTracker
 from src.ui.components.uncertainty_review import (
     REVIEW_QUEUE_CSS_JS,
     UncertaintyReviewPanel,
+    _thumbnail_data_uri,
     is_editable_target,
     resolve_keyboard_action,
 )
@@ -309,11 +314,29 @@ def test_strict_guard_never_silently_guesses_ambiguous_rarity(tmp_path):
     assert q.get_item(ambig_rarity.id).status == "pending"
     assert q.get_item(high_conf_art.id).status == "pending"
 
-    # 3. batch_accept_above_threshold MUST strictly exclude ambiguous_rarity even at 97% confidence
+    # 3. batch_accept_above_threshold MUST strictly exclude ambiguous_rarity AND ambiguous_art
+    unambiguous_low_conf = q.enqueue(
+        source="scan",
+        reason=REASON_LOW_CONFIDENCE,
+        card_id=46986414,
+        name="Dark Magician",
+        set_code="SDY-006",
+        candidates=[
+            ReviewCandidate(
+                card_id=46986414,
+                name="Dark Magician",
+                set_code="SDY-006",
+                rarity="Ultra Rare",
+                confidence=0.92,
+            )
+        ],
+        overall_confidence=0.91,
+    )
     accepted = q.batch_accept_above_threshold(0.85)
     assert len(accepted) == 1
-    assert accepted[0].item_id == high_conf_art.id
+    assert accepted[0].item_id == unambiguous_low_conf.id
     assert q.get_item(ambig_rarity.id).status == "pending"
+    assert q.get_item(high_conf_art.id).status == "pending"
 
     # 4. Mixed-set rarity override guard
     other_set = q.enqueue(
@@ -681,3 +704,294 @@ def test_review_queue_service_has_no_heavy_or_ui_imports():
         elif isinstance(node, ast.ImportFrom) and node.module:
             imported.add(node.module.split(".")[0])
     assert imported.isdisjoint(forbidden), f"Forbidden heavy/UI imports found: {imported & forbidden}"
+
+
+# ---------------------------------------------------------------------------
+# 6. Round 2 Regression Tests (R1-01 through R1-04)
+# ---------------------------------------------------------------------------
+
+
+def test_r1_01_scan_page_resolve_undo_symmetry_and_no_stale_changelog(tmp_path):
+    """
+    R1-01: Resolving a review item with explicit first_edition=False and storage_location=None
+    while ScanPage defaults are default_first_ed=True and default_storage='Binder A' MUST:
+    - add with exact resolution fields,
+    - leave zero stale 'scan_temp' changelog entries,
+    - cleanly remove back to total_cards == 0 on review undo,
+    - not double-remove or double-rewind on a subsequent undo_recent_scan().
+    """
+    from src.ui.scan import ScanPage
+
+    async def _fake_io_bound(fn, *args, **kwargs):
+        return fn(*args, **kwargs)
+
+    page = ScanPage.__new__(ScanPage)
+    page.recent_collection = Collection(name="Recent Scans")
+    page.temp_scans_path = str(tmp_path / "scans_temp.json")
+    page.review_queue = ReviewQueueService(storage_path=str(tmp_path / "review_queue.json"))
+    page.pending_review_count = 0
+    page.review_panel = None
+    page.tabs = None
+    page.slot_tracker = SessionSlotTracker(enabled=True, page=1, slot=1, slots_per_page=9)
+    page.state_machine = CardReplacementStateMachine()
+    page.default_condition = "Near Mint"
+    page.default_first_ed = True
+    page.default_storage = "Binder A"
+    page.default_language = "EN"
+    page.save_warped_scan = False
+    page.save_raw_scan = False
+    page.load_data = AsyncMock()
+    page._ensure_global_variant_exists = AsyncMock()
+    page.render_session_stats = MagicMock()
+    page.render_review_cta = MagicMock()
+    page.render_hands_free_hud_bar = MagicMock()
+
+    isolated_changelog = ChangelogManager(data_dir=str(tmp_path / "changelogs"))
+    api_card = ApiCard(id=14558127, name="Ash Blossom", type="Effect Monster", frameType="effect", desc="")
+
+    item = page.review_queue.enqueue(
+        source="scan",
+        reason=REASON_LOW_CONFIDENCE,
+        card_id=14558127,
+        name="Ash Blossom",
+        set_code="RA01-EN008",
+        first_edition=False,
+        storage_location=None,
+        candidates=[
+            ReviewCandidate(
+                card_id=14558127,
+                name="Ash Blossom",
+                set_code="RA01-EN008",
+                rarity="Ultra Rare",
+                first_edition=False,
+                storage_location=None,
+                confidence=0.80,
+            )
+        ],
+    )
+    resolution = page.review_queue.resolve_item(item.id, candidate_index=0)
+    assert resolution.first_edition is False
+    assert resolution.storage_location is None
+
+    with patch("src.ui.scan.run.io_bound", side_effect=_fake_io_bound), \
+         patch("src.ui.scan.persistence.save_ui_state"), \
+         patch("src.ui.scan.ygo_service.get_card", return_value=api_card), \
+         patch("src.ui.scan.changelog_manager", isolated_changelog), \
+         patch("src.ui.scan.ui.notify"):
+
+        asyncio.run(page.on_review_resolved([resolution]))
+        assert page.get_session_card_count() == 1
+        assert page.slot_tracker.slot == 2
+        entry = page.recent_collection.cards[0].variants[0].entries[0]
+        assert entry.first_edition is False
+        assert entry.storage_location is None
+        # No stale scan_temp changelog entry from review resolution
+        assert isolated_changelog.load_history("scan_temp") == []
+
+        # Undo via Review Queue -> cleanly removes back to 0 and rewinds slot
+        undone = page.review_queue.undo_last()
+        assert undone is not None
+        asyncio.run(page.on_review_undo_resolutions(undone.added_resolutions))
+        assert page.get_session_card_count() == 0
+        assert page.slot_tracker.slot == 1
+        assert isolated_changelog.load_history("scan_temp") == []
+
+        # Subsequent Scan HUD undo must be a safe no-op (no double-undo)
+        asyncio.run(page.undo_recent_scan())
+        assert page.get_session_card_count() == 0
+        assert page.slot_tracker.slot == 1
+
+
+def test_r1_02_monotonic_confidence_and_strict_batch_accept_guards(tmp_path):
+    """
+    R1-02: _normalize_confidence and _normalize_heuristic_score are monotonic, and
+    batch_accept_above_threshold + Enter shortcut NEVER silently accept ambiguous_art,
+    ambiguous_rarity, ambiguous_variant, multi-rarity_candidates, or rarity='Unknown'.
+    """
+    # Monotonicity checks
+    assert _normalize_confidence(0.0) <= _normalize_confidence(0.5) <= _normalize_confidence(1.0)
+    assert _normalize_confidence(90) <= _normalize_confidence(100) <= _normalize_confidence(130)
+    assert _normalize_heuristic_score(90) < _normalize_heuristic_score(100) < _normalize_heuristic_score(130) < _normalize_heuristic_score(170)
+    assert _normalize_heuristic_score(90) < 0.60
+
+    q = ReviewQueueService(storage_path=str(tmp_path / "rq.json"))
+
+    # 1. ambiguous_art with overall_confidence=0.60 and heuristic score=90
+    it_art = q.enqueue_scan_result({
+        "card_id": 46986414,
+        "name": "Dark Magician",
+        "set_code": "MP24-EN001",
+        "rarity": "Quarter Century Secret Rare",
+        "review_reason": "ambiguous_art",
+        "overall_confidence": 0.60,
+        "candidates": [
+            {"card_id": 46986414, "name": "Dark Magician", "set_code": "MP24-EN001", "rarity": "Quarter Century Secret Rare", "score": 90}
+        ],
+    })
+    assert it_art.candidates[0].confidence < 0.60
+
+    # 2. ambiguous_rarity
+    it_rar = q.enqueue(
+        source="scan",
+        reason=REASON_AMBIGUOUS_RARITY,
+        card_id=14558127,
+        name="Ash Blossom",
+        set_code="RA01-EN008",
+        rarity_candidates=["Super Rare", "Ultra Rare"],
+        candidates=_sample_candidates(),
+        overall_confidence=0.96,
+    )
+
+    # 3. ambiguous_variant
+    it_var = q.enqueue(
+        source="scan",
+        reason=REASON_AMBIGUOUS_VARIANT,
+        card_id=89631139,
+        name="Blue-Eyes White Dragon",
+        set_code="LOB-EN001",
+        candidates=[
+            ReviewCandidate(card_id=89631139, name="Blue-Eyes White Dragon", set_code="LOB-EN001", rarity="Ultra Rare", confidence=0.95)
+        ],
+        overall_confidence=0.95,
+    )
+
+    # 4. import item with non-concrete rarity="Unknown"
+    it_unk = q.enqueue(
+        source="import",
+        reason=REASON_UNMATCHED_IMPORT,
+        card_id=89631139,
+        name="Blue-Eyes White Dragon",
+        set_code="SDK-001",
+        candidates=[
+            ReviewCandidate(card_id=89631139, name="Blue-Eyes White Dragon", set_code="SDK-001", rarity="Unknown", confidence=0.96)
+        ],
+        overall_confidence=0.96,
+    )
+
+    # 5. low_confidence item that still carries multiple distinct rarity_candidates
+    it_multi_rar = q.enqueue(
+        source="scan",
+        reason=REASON_LOW_CONFIDENCE,
+        card_id=14558127,
+        name="Ash Blossom",
+        set_code="RA01-EN008",
+        rarity_candidates=["Super Rare", "Secret Rare"],
+        candidates=_sample_candidates(),
+        overall_confidence=0.93,
+    )
+
+    # 6. Eligible unambiguous high-confidence item with concrete rarity
+    it_ok = q.enqueue(
+        source="scan",
+        reason=REASON_LOW_CONFIDENCE,
+        card_id=97268402,
+        name="Effect Veiler",
+        set_code="DREV-EN002",
+        candidates=[
+            ReviewCandidate(card_id=97268402, name="Effect Veiler", set_code="DREV-EN002", rarity="Ultra Rare", confidence=0.91)
+        ],
+        overall_confidence=0.89,
+    )
+
+    for blocked in (it_art, it_rar, it_var, it_unk, it_multi_rar):
+        assert has_unresolved_rarity_or_printing(blocked) is True
+        assert resolve_keyboard_action("Enter", target_tag="body", focused_item=blocked) is None
+
+    assert has_unresolved_rarity_or_printing(it_ok) is False
+    assert resolve_keyboard_action("Enter", target_tag="body", focused_item=it_ok) == ("accept_top", 0)
+
+    accepted = q.batch_accept_above_threshold(0.85)
+    assert [r.item_id for r in accepted] == [it_ok.id]
+    for blocked in (it_art, it_rar, it_var, it_unk, it_multi_rar):
+        assert q.get_item(blocked.id).status == "pending"
+
+
+def test_r1_03_panel_offloads_mutations_and_thumbnail_reads_via_io_bound(tmp_path):
+    """
+    R1-03: UncertaintyReviewPanel async mutations and local thumbnail reads MUST run
+    via run.io_bound rather than blocking the NiceGUI event loop.
+    """
+    q = ReviewQueueService(storage_path=str(tmp_path / "rq.json"))
+    thumb_file = tmp_path / "crop.jpg"
+    thumb_file.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg-bytes")
+
+    it = q.enqueue(
+        source="scan",
+        reason=REASON_LOW_CONFIDENCE,
+        card_id=97268402,
+        name="Effect Veiler",
+        set_code="DREV-EN002",
+        thumbnail_path=str(thumb_file),
+        candidates=[
+            ReviewCandidate(card_id=97268402, name="Effect Veiler", set_code="DREV-EN002", rarity="Ultra Rare", confidence=0.90)
+        ],
+        overall_confidence=0.90,
+    )
+    panel = UncertaintyReviewPanel(q, panel_id="io-test")
+
+    # Synchronous _thumbnail_data_uri must NOT read from disk before async preload
+    assert _thumbnail_data_uri(it, cache=panel._thumb_uri_cache) is None
+
+    io_calls = []
+
+    async def _tracking_io_bound(fn, *args, **kwargs):
+        io_calls.append(getattr(fn, "__name__", repr(fn)))
+        return fn(*args, **kwargs)
+
+    with patch("src.ui.components.uncertainty_review.run.io_bound", side_effect=_tracking_io_bound), \
+         patch("src.ui.components.uncertainty_review.ui.notify"):
+        asyncio.run(panel._load_thumbnail_async(it.id, str(thumb_file)))
+        assert _thumbnail_data_uri(it, cache=panel._thumb_uri_cache).startswith("data:image/jpeg;base64,")
+
+        asyncio.run(panel.accept_candidate(it.id, 0))
+        asyncio.run(panel.undo_last())
+        assert panel.get_focused_item() is not None
+        asyncio.run(panel.skip_focused())
+        asyncio.run(panel.undo_last())
+        assert panel.get_focused_item() is not None
+        asyncio.run(panel.discard_focused())
+        asyncio.run(panel.undo_last())
+        asyncio.run(panel.batch_accept_high_confidence(0.85))
+        asyncio.run(panel.undo_last())
+
+    # Every disk read / mutation went through run.io_bound
+    assert len(io_calls) >= 9
+
+
+def test_r1_04_multi_panel_js_scoping_and_queue_pagination(tmp_path):
+    """
+    R1-04: Keyboard listener iterates all mounted panels via querySelectorAll to find
+    the visible panel, and left-rail queue rendering paginates 500+ items cleanly.
+    """
+    assert "document.querySelectorAll('[data-oy-review-panel=\"true\"]')" in REVIEW_QUEUE_CSS_JS
+    assert "p.offsetParent !== null" in REVIEW_QUEUE_CSS_JS
+    assert "document.querySelector('[data-oy-review-panel=\"true\"]')" not in REVIEW_QUEUE_CSS_JS
+
+    q = ReviewQueueService(storage_path=str(tmp_path / "rq.json"), auto_save=False)
+    for i in range(520):
+        q.enqueue(
+            source="scan",
+            reason=REASON_LOW_CONFIDENCE,
+            name=f"Queued Card {i}",
+        )
+
+    panel = UncertaintyReviewPanel(q, panel_id="page-test")
+    visible = panel.get_visible_items()
+    assert len(visible) == 520
+
+    page1, cur_page, total_pages = panel.get_page_slice(visible)
+    assert cur_page == 1
+    assert total_pages == 11
+    assert len(page1) == 50
+
+    panel.current_page = 11
+    page11, cur_page, total_pages = panel.get_page_slice(visible)
+    assert cur_page == 11
+    assert len(page11) == 20
+
+    # Focusing across page boundary updates current_page automatically
+    panel.focused_item_id = visible[49].id
+    panel.current_page = 1
+    moved = panel.move_focus(1)
+    assert moved is not None and moved.id == visible[50].id
+    assert panel.current_page == 2
