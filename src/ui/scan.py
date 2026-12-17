@@ -1210,43 +1210,91 @@ class ScanPage:
         except Exception:
             pass
 
+    def _normalize_review_resolution_params(self, res: ReviewResolution) -> Dict[str, Any]:
+        """Normalizes ReviewResolution fields identically for ADD and REMOVE rollback symmetry."""
+        api_card = ygo_service.get_card(res.card_id)
+        if not api_card:
+            api_card = ApiCard(id=res.card_id, name=res.name, type="", frameType="", desc="")
+        storage_loc = res.storage_location if res.storage_location not in ("",) else None
+        return {
+            "api_card": api_card,
+            "set_code": res.set_code,
+            "rarity": res.rarity,
+            "language": res.language or self.default_language or "EN",
+            "quantity": max(1, int(res.quantity)),
+            "condition": res.condition or self.default_condition,
+            "first_edition": bool(res.first_edition),
+            "image_id": res.image_id,
+            "variant_id": res.variant_id,
+            "storage_location": storage_loc,
+        }
+
+    def _apply_review_resolution(self, res: ReviewResolution, mode: str) -> bool:
+        """Symmetrically applies (ADD) or reverses (REMOVE) a ReviewResolution on recent_collection."""
+        if not res.card_id:
+            return False
+        params = self._normalize_review_resolution_params(res)
+        changed = CollectionEditor.apply_change(
+            collection=self.recent_collection,
+            api_card=params["api_card"],
+            set_code=params["set_code"],
+            rarity=params["rarity"],
+            language=params["language"],
+            quantity=params["quantity"],
+            condition=params["condition"],
+            first_edition=params["first_edition"],
+            image_id=params["image_id"],
+            variant_id=params["variant_id"],
+            mode=mode,
+            storage_location=params["storage_location"],
+        )
+        if mode == "ADD":
+            self._update_entry_timestamp(
+                res.card_id,
+                {
+                    "set_code": params["set_code"],
+                    "rarity": params["rarity"],
+                    "condition": params["condition"],
+                    "language": params["language"],
+                    "first_edition": params["first_edition"],
+                },
+                datetime.now().isoformat(),
+            )
+            self.slot_tracker.advance()
+        elif mode == "REMOVE":
+            self.slot_tracker.rewind()
+        return bool(changed)
+
     async def on_review_resolved(self, resolutions: List[ReviewResolution]):
         """Commits resolved review items directly into the active scan session."""
         if not resolutions:
             return
+        added_names: List[str] = []
         for res in resolutions:
-            await self.on_card_confirmed(res.to_collection_payload())
+            if not res.card_id:
+                continue
+            await self._ensure_global_variant_exists(res.to_collection_payload())
+            self._apply_review_resolution(res, mode="ADD")
+            added_names.append(res.name)
+        await self.save_recent_scans_async()
+        await self._persist_slot_state_async()
+        await self.load_data()
         rq = getattr(self, 'review_queue', None)
         if rq is not None:
             await run.io_bound(rq.commit_resolved, [r.item_id for r in resolutions])
             self.pending_review_count = rq.pending_count()
         self.on_review_queue_changed(self.pending_review_count)
+        if len(added_names) == 1:
+            ui.notify(f"Added: {added_names[0]}", type='positive')
+        elif len(added_names) > 1:
+            ui.notify(f"Added {len(added_names)} resolved cards.", type='positive')
 
     async def on_review_undo_resolutions(self, resolutions: List[ReviewResolution]):
         """Reverses collection/session additions when a review resolution is undone."""
         if not resolutions:
             return
         for res in resolutions:
-            if not res.card_id:
-                continue
-            api_card = ygo_service.get_card(res.card_id)
-            if not api_card:
-                api_card = ApiCard(id=res.card_id, name=res.name, type="", frameType="", desc="")
-            CollectionEditor.apply_change(
-                collection=self.recent_collection,
-                api_card=api_card,
-                set_code=res.set_code,
-                rarity=res.rarity,
-                language=res.language or 'EN',
-                quantity=max(1, int(res.quantity)),
-                condition=res.condition or self.default_condition,
-                first_edition=bool(res.first_edition),
-                image_id=res.image_id,
-                variant_id=res.variant_id,
-                mode='REMOVE',
-                storage_location=res.storage_location if res.storage_location is not None else self.default_storage,
-            )
-            self.slot_tracker.rewind()
+            self._apply_review_resolution(res, mode="REMOVE")
         await self.save_recent_scans_async()
         await self._persist_slot_state_async()
         await self.load_data()

@@ -73,19 +73,29 @@ def _atomic_write_json(path: str, payload: Any) -> None:
 
 
 def _normalize_confidence(value: Any) -> float:
-    """Normalizes confidence or score values into [0.0, 1.0]."""
+    """Monotonically normalizes confidence values ([0..1] or [0..100]) into [0.0, 1.0]."""
     try:
         val = float(value)
     except (TypeError, ValueError):
         return 0.0
-    if val < 0.0:
+    if val <= 0.0:
         return 0.0
-    if val > 1.0:
-        # Handle 0..100 or 0..170 heuristic scores gracefully
-        if val <= 100.0:
-            return round(val / 100.0, 4)
-        return round(min(1.0, val / 170.0), 4)
-    return round(val, 4)
+    if val <= 1.0:
+        return round(val, 4)
+    return round(min(1.0, val / 100.0), 4)
+
+
+def _normalize_heuristic_score(value: Any, max_score: float = 170.0) -> float:
+    """Monotonically normalizes raw scanner heuristic scores (0..170) into [0.0, 1.0]."""
+    try:
+        val = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if val <= 0.0:
+        return 0.0
+    if val <= 1.0:
+        return round(val, 4)
+    return round(min(1.0, val / max(1.0, float(max_score))), 4)
 
 
 def _normalize_rarity(value: Optional[str]) -> str:
@@ -246,6 +256,26 @@ class ReviewQueueState(BaseModel):
     updated_at: float = Field(default_factory=time.time)
 
 
+def has_unresolved_rarity_or_printing(item: Optional[ReviewItem]) -> bool:
+    """
+    Shared safety guard returning True whenever an item has an unresolved rarity,
+    alt-art, or printing ambiguity that MUST NOT be auto-accepted or silently guessed.
+    """
+    if item is None:
+        return True
+    if item.reason in {REASON_AMBIGUOUS_RARITY, REASON_AMBIGUOUS_ART, REASON_AMBIGUOUS_VARIANT}:
+        return True
+    distinct_rarities = {r.strip().lower() for r in item.rarity_candidates if _is_concrete_rarity(r)}
+    if len(distinct_rarities) > 1:
+        return True
+    if not item.candidates:
+        return True
+    top = item.candidates[0]
+    if not _is_concrete_rarity(top.rarity):
+        return True
+    return False
+
+
 def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
     """Determines canonical review reason and human-readable detail from a scanner result."""
     raw_reason = str(scan_result.get("review_reason") or "").strip().lower()
@@ -353,7 +383,10 @@ def build_candidates_from_scan_result(
             continue
         seen_keys.add(key)
 
-        conf = _normalize_confidence(c.get("confidence", c.get("score", 0.0)))
+        if "confidence" in c and c.get("confidence") is not None:
+            conf = _normalize_confidence(c.get("confidence"))
+        else:
+            conf = _normalize_heuristic_score(c.get("score", 0.0))
         built.append(
             ReviewCandidate(
                 card_id=cid,
@@ -1149,8 +1182,10 @@ class ReviewQueueService:
         """
         Accepts top candidates for pending items meeting `min_confidence`.
 
-        STRICTLY EXCLUDES all items with `reason == "ambiguous_rarity"` so uncertain
-        rarities are never silently guessed.
+        STRICTLY EXCLUDES all items with unresolved rarity or printing ambiguity
+        (`ambiguous_rarity`, `ambiguous_art`, `ambiguous_variant`, multiple
+        `rarity_candidates`, or non-concrete top rarity such as `"Unknown"`).
+        Uses calibrated confidence without inflating via raw heuristic scores.
         """
         threshold = _normalize_confidence(min_confidence)
         with self._lock:
@@ -1163,15 +1198,17 @@ class ReviewQueueService:
                     continue
                 if allowed_ids is not None and it.id not in allowed_ids:
                     continue
-                # STRICT SAFETY INVARIANT: never auto-accept ambiguous_rarity
-                if it.reason == REASON_AMBIGUOUS_RARITY:
-                    continue
-                if not it.candidates:
+                # STRICT SAFETY INVARIANT: never silently accept unresolved rarity/printing
+                if has_unresolved_rarity_or_printing(it):
                     continue
                 top = it.candidates[0]
                 if top.card_id is None or not top.set_code:
                     continue
-                effective_conf = max(top.confidence, it.overall_confidence)
+                effective_conf = (
+                    min(top.confidence, it.overall_confidence)
+                    if it.overall_confidence > 0.0
+                    else top.confidence
+                )
                 if effective_conf < threshold:
                     continue
                 eligible_ids.append(it.id)

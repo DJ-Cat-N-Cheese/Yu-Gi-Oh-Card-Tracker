@@ -7,9 +7,11 @@ and `src/ui/import_tools.py` (#546) without duplicating UI or queue logic.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import inspect
 import logging
+import math
 import os
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
@@ -28,6 +30,7 @@ from src.services.review_queue import (
     ReviewItem,
     ReviewQueueService,
     ReviewResolution,
+    has_unresolved_rarity_or_printing,
 )
 from src.services.ygo_api import ygo_service
 
@@ -78,8 +81,8 @@ def resolve_keyboard_action(
     if k in {"1", "2", "3", "4", "5"}:
         return ("pick_candidate", int(k) - 1)
     if k == "Enter":
-        # Never allow Enter to silently accept top candidate on ambiguous_rarity
-        if focused_item is not None and focused_item.reason == REASON_AMBIGUOUS_RARITY:
+        # Never allow Enter to silently accept unresolved rarity/art/variant printings
+        if focused_item is not None and has_unresolved_rarity_or_printing(focused_item):
             return None
         return ("accept_top", 0)
     if k in {"s", "S"}:
@@ -141,8 +144,15 @@ REVIEW_QUEUE_CSS_JS = """
 if (!window._oyReviewKeysBound) {
     window._oyReviewKeysBound = true;
     document.addEventListener('keydown', function(e) {
-        const panel = document.querySelector('[data-oy-review-panel="true"]');
-        if (!panel || panel.offsetParent === null) return;
+        const panels = document.querySelectorAll('[data-oy-review-panel="true"]');
+        let panel = null;
+        for (const p of panels) {
+            if (p.offsetParent !== null) {
+                panel = p;
+                break;
+            }
+        }
+        if (!panel) return;
 
         const target = e.target;
         if (target) {
@@ -220,28 +230,31 @@ async def _maybe_await(result: Any) -> Any:
     return result
 
 
-def _thumbnail_data_uri(item: ReviewItem) -> Optional[str]:
-    """Returns a browser-renderable image src for an item's crop/thumbnail if available."""
+def _read_file_as_data_uri(path: str) -> Optional[str]:
+    """Blocking disk helper intended to run only via run.io_bound()."""
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path, "rb") as fh:
+            b64 = base64.b64encode(fh.read()).decode("ascii")
+        return f"data:image/jpeg;base64,{b64}"
+    except OSError:
+        return None
+
+
+def _thumbnail_data_uri(item: ReviewItem, cache: Optional[Dict[str, Optional[str]]] = None) -> Optional[str]:
+    """
+    Returns a browser-renderable image src without blocking disk I/O.
+    Local file paths are resolved asynchronously via `_load_thumbnail_async` and served from `cache`.
+    """
     if item.thumbnail_bytes:
         b64 = base64.b64encode(item.thumbnail_bytes).decode("ascii")
         return f"data:image/jpeg;base64,{b64}"
     if item.thumbnail_path:
-        if item.thumbnail_path.startswith(("http://", "https://", "data:", "/")):
-            if item.thumbnail_path.startswith("/") and os.path.exists(item.thumbnail_path):
-                try:
-                    with open(item.thumbnail_path, "rb") as fh:
-                        b64 = base64.b64encode(fh.read()).decode("ascii")
-                    return f"data:image/jpeg;base64,{b64}"
-                except OSError:
-                    return None
+        if item.thumbnail_path.startswith(("http://", "https://", "data:")):
             return item.thumbnail_path
-        if os.path.exists(item.thumbnail_path):
-            try:
-                with open(item.thumbnail_path, "rb") as fh:
-                    b64 = base64.b64encode(fh.read()).decode("ascii")
-                return f"data:image/jpeg;base64,{b64}"
-            except OSError:
-                return None
+        if cache is not None and item.id in cache:
+            return cache[item.id]
     return None
 
 
@@ -280,6 +293,10 @@ class UncertaintyReviewPanel:
         self.batch_rarity_choice: str = ""
         self.batch_language_choice: str = ""
         self.last_feedback: str = ""
+        self.page_size: int = 50
+        self.current_page: int = 1
+        self._thumb_uri_cache: Dict[str, Optional[str]] = {}
+        self._thumb_loading: Set[str] = set()
 
         # Manual override form state for focused item
         self.manual_query: str = ""
@@ -354,8 +371,34 @@ class UncertaintyReviewPanel:
         next_idx = max(0, min(len(items) - 1, cur_idx + delta))
         target = items[next_idx]
         self.focused_item_id = target.id
+        self.current_page = (next_idx // max(1, self.page_size)) + 1
         self._sync_override_from_item(target)
         return target
+
+    def get_page_slice(self, visible_items: List[ReviewItem]) -> Tuple[List[ReviewItem], int, int]:
+        """Paginates visible items (default 50/page) so 500+ queued rows stay fast."""
+        total = len(visible_items)
+        page_size = max(1, int(self.page_size))
+        total_pages = max(1, math.ceil(total / page_size))
+        self.current_page = max(1, min(self.current_page, total_pages))
+        start = (self.current_page - 1) * page_size
+        end = start + page_size
+        return visible_items[start:end], self.current_page, total_pages
+
+    async def _load_thumbnail_async(self, item_id: str, path: str) -> None:
+        if item_id in self._thumb_loading or item_id in self._thumb_uri_cache:
+            return
+        self._thumb_loading.add(item_id)
+        try:
+            uri = await run.io_bound(_read_file_as_data_uri, path)
+            if len(self._thumb_uri_cache) >= 64:
+                oldest_key = next(iter(self._thumb_uri_cache))
+                self._thumb_uri_cache.pop(oldest_key, None)
+            self._thumb_uri_cache[item_id] = uri
+            if self._mounted and self.focused_item_id == item_id:
+                self.render_body.refresh()
+        finally:
+            self._thumb_loading.discard(item_id)
 
     # ------------------------------------------------------------------
     # Actions
@@ -371,7 +414,9 @@ class UncertaintyReviewPanel:
 
     async def accept_candidate(self, item_id: str, candidate_index: int) -> Optional[ReviewResolution]:
         try:
-            res = self.queue_service.resolve_item(item_id, candidate_index=candidate_index)
+            res = await run.io_bound(
+                lambda: self.queue_service.resolve_item(item_id, candidate_index=candidate_index)
+            )
         except Exception as exc:
             self.last_feedback = str(exc)
             ui.notify(str(exc), type="warning")
@@ -399,7 +444,9 @@ class UncertaintyReviewPanel:
             "variant_id": self.override_variant_id,
         }
         try:
-            res = self.queue_service.resolve_item(item_id, manual_override=override)
+            res = await run.io_bound(
+                lambda: self.queue_service.resolve_item(item_id, manual_override=override)
+            )
         except Exception as exc:
             self.last_feedback = str(exc)
             ui.notify(str(exc), type="warning")
@@ -418,7 +465,7 @@ class UncertaintyReviewPanel:
         if not target_id:
             return
         try:
-            item = self.queue_service.skip_item(target_id)
+            item = await run.io_bound(self.queue_service.skip_item, target_id)
         except Exception as exc:
             ui.notify(str(exc), type="warning")
             return
@@ -432,7 +479,7 @@ class UncertaintyReviewPanel:
         if not target_id:
             return
         try:
-            item = self.queue_service.discard_item(target_id)
+            item = await run.io_bound(self.queue_service.discard_item, target_id)
         except Exception as exc:
             ui.notify(str(exc), type="warning")
             return
@@ -442,7 +489,7 @@ class UncertaintyReviewPanel:
         self.refresh()
 
     async def undo_last(self) -> None:
-        entry = self.queue_service.undo_last()
+        entry = await run.io_bound(self.queue_service.undo_last)
         if entry is None:
             ui.notify("Nothing to undo in Review Queue.", type="info")
             return
@@ -464,10 +511,12 @@ class UncertaintyReviewPanel:
             ui.notify("Select at least one item to batch resolve.", type="info")
             return []
         try:
-            resolutions = self.queue_service.batch_resolve(
-                item_ids,
-                candidate_index=candidate_index,
-                override=override,
+            resolutions = await run.io_bound(
+                lambda: self.queue_service.batch_resolve(
+                    item_ids,
+                    candidate_index=candidate_index,
+                    override=override,
+                )
             )
         except Exception as exc:
             self.last_feedback = str(exc)
@@ -485,13 +534,15 @@ class UncertaintyReviewPanel:
         return resolutions
 
     async def batch_accept_high_confidence(self, min_confidence: float = 0.85) -> List[ReviewResolution]:
-        resolutions = self.queue_service.batch_accept_above_threshold(
-            min_confidence,
-            source=self.default_source_filter,
+        resolutions = await run.io_bound(
+            lambda: self.queue_service.batch_accept_above_threshold(
+                min_confidence,
+                source=self.default_source_filter,
+            )
         )
         if not resolutions:
             ui.notify(
-                "No eligible non-rarity items met the confidence threshold.",
+                "No eligible unambiguous items met the confidence threshold.",
                 type="info",
             )
             return []
@@ -511,7 +562,7 @@ class UncertaintyReviewPanel:
             ui.notify("Select at least one item to discard.", type="info")
             return
         try:
-            discarded = self.queue_service.batch_discard(ids)
+            discarded = await run.io_bound(self.queue_service.batch_discard, ids)
         except Exception as exc:
             ui.notify(str(exc), type="warning")
             return
@@ -561,7 +612,7 @@ class UncertaintyReviewPanel:
                 return True
             return False
         if act_name == "accept_top":
-            if focused.candidates and focused.reason != REASON_AMBIGUOUS_RARITY:
+            if focused.candidates and not has_unresolved_rarity_or_printing(focused):
                 await self.accept_candidate(focused.id, 0)
                 return True
             return False
@@ -701,8 +752,9 @@ class UncertaintyReviewPanel:
                 return
 
             # --- Split View: Queue List (Left) + Focused Item Inspector (Right) ---
+            page_items, cur_page, total_pages = self.get_page_slice(visible_items)
             with ui.row().classes("w-full gap-4 flex-wrap lg:flex-nowrap items-start"):
-                # LEFT RAIL: Pending Queue List
+                # LEFT RAIL: Pending Queue List (paginated for 500+ scale)
                 with ui.card().classes("w-full lg:w-1/3 p-2 bg-gray-900 border border-gray-700"):
                     with ui.row().classes("w-full items-center justify-between mb-2 px-1"):
                         ui.label(f"Pending ({len(visible_items)})").classes("text-xs font-bold uppercase text-gray-400")
@@ -714,8 +766,32 @@ class UncertaintyReviewPanel:
 
                     with ui.scroll_area().classes("w-full h-[520px]"):
                         with ui.column().classes("w-full gap-2 pr-1"):
-                            for item in visible_items:
+                            for item in page_items:
                                 self._render_queue_row(item, is_focused=(focused_item is not None and item.id == focused_item.id))
+
+                    if total_pages > 1:
+                        with ui.row().classes("w-full items-center justify-between pt-2 border-t border-gray-800"):
+                            prev_btn = ui.button(
+                                "Prev",
+                                icon="chevron_left",
+                                on_click=lambda: (
+                                    setattr(self, "current_page", max(1, self.current_page - 1)),
+                                    self.render_body.refresh(),
+                                ),
+                            ).props("flat dense size=sm color=purple-3").classes("oy-review-touch text-xs")
+                            if cur_page <= 1:
+                                prev_btn.disable()
+                            ui.label(f"Page {cur_page} / {total_pages}").classes("text-xs text-gray-400")
+                            next_btn = ui.button(
+                                "Next",
+                                icon="chevron_right",
+                                on_click=lambda: (
+                                    setattr(self, "current_page", min(total_pages, self.current_page + 1)),
+                                    self.render_body.refresh(),
+                                ),
+                            ).props("flat dense size=sm color=purple-3").classes("oy-review-touch text-xs")
+                            if cur_page >= total_pages:
+                                next_btn.disable()
 
                 # RIGHT PANE: Focused Item Inspector
                 with ui.card().classes("w-full lg:w-2/3 p-4 bg-gray-900 border border-gray-700"):
@@ -817,7 +893,7 @@ class UncertaintyReviewPanel:
                             ).props("dense outline color=negative").classes("oy-review-touch text-xs px-3")
 
     async def _discard_group(self, item_ids: List[str]) -> None:
-        self.queue_service.batch_discard(item_ids)
+        await run.io_bound(self.queue_service.batch_discard, item_ids)
         self.last_feedback = f"Discarded group of {len(item_ids)} items."
         await self._notify_queue_changed()
         self.refresh()
@@ -885,8 +961,20 @@ class UncertaintyReviewPanel:
 
         # Crop Preview + Candidates Split
         with ui.row().classes("w-full gap-4 flex-wrap md:flex-nowrap items-start"):
-            # Preview Image
-            thumb_src = _thumbnail_data_uri(item)
+            # Preview Image (non-blocking: disk reads offloaded via run.io_bound)
+            thumb_src = _thumbnail_data_uri(item, cache=self._thumb_uri_cache)
+            if (
+                thumb_src is None
+                and item.thumbnail_path
+                and not item.thumbnail_path.startswith(("http://", "https://", "data:"))
+                and item.id not in self._thumb_uri_cache
+            ):
+                try:
+                    asyncio.get_running_loop().create_task(
+                        self._load_thumbnail_async(item.id, item.thumbnail_path)
+                    )
+                except RuntimeError:
+                    pass
             with ui.column().classes("w-full md:w-1/3 items-center bg-black/50 rounded p-2 border border-gray-800"):
                 ui.label("Captured Crop").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
                 if thumb_src:
