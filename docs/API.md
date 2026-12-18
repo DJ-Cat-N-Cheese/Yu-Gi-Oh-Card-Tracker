@@ -79,9 +79,15 @@ All authentication errors are JSON `{"detail": "..."}`:
 | 401 | No session and no bearer key (header `WWW-Authenticate: Bearer`) | `Not authenticated` |
 | 401 | Unknown, malformed, revoked or expired key | `Invalid API key` |
 | 403 | Valid caller, insufficient scope | `Insufficient scope: requires '<scope>'` |
-| 429 | Too many failed key attempts from this client (10 within 5 minutes); header `Retry-After` | `Too many failed authentication attempts` |
+| 429 | An invalid key from a client with 10 failed key attempts within 5 minutes; header `Retry-After` | `Too many failed authentication attempts` |
+| 503 | The key store `data/api_keys.json` exists but cannot be read (keys fail closed; nothing is counted against the client, and key creation/revocation is refused until it is fixed or removed) | `API key store unavailable` |
 
-The sign-in page applies the same limit (10 failed attempts per client within 5 minutes). Limits are per client IP and in memory; behind a reverse proxy all clients share the proxy's address.
+### Rate limiting
+
+- **API keys**: only failed attempts are throttled. A valid key always authenticates, even from a throttled address, so nobody can lock a key holder out by sending bad keys.
+- **Sign-in page**: 10 failed attempts per client within 5 minutes block further sign-ins from that client until the window passes, even with the right password (passwords can be weak). The block is per address, so someone on the same network can delay the owner's sign-in for that time.
+- Limits are kept in memory per client address and reset on restart.
+- **Client address behind a proxy**: uvicorn rewrites the client address from `X-Forwarded-For` when the connection comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). With a reverse proxy on the same host that *appends* the real client address, limits are per real client. A proxy that passes a client-supplied `X-Forwarded-For` through unchanged lets clients choose their own address and evade the limit; configure the proxy to overwrite it. A proxy on another host is not trusted by default, so all its clients share one address. See #580.
 
 ## Examples
 
