@@ -1,3 +1,4 @@
+import difflib
 import logging
 import re
 import os
@@ -880,6 +881,15 @@ class CardScanner:
             norm = self._normalize_card_name(cand)
             if norm in self.valid_card_names_norm:
                 return self.valid_card_names_norm[norm]
+        # Fuzzy fallback for one or two misread letters ("loyous" for "Joyous"): only
+        # long names and a strict ratio, so short noise never turns into a card name.
+        for cand in candidates:
+            norm = self._normalize_card_name(cand)
+            if len(norm) < 8:
+                continue
+            close = difflib.get_close_matches(norm, self.valid_card_names_norm.keys(), n=1, cutoff=0.88)
+            if close:
+                return self.valid_card_names_norm[close[0]]
         return None
 
     def ocr_scan_rois(
