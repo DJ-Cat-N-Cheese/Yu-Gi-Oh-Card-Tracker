@@ -147,7 +147,7 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
                 with ui.column().classes("gap-0 w-full"):
                     ui.label(title).classes("text-sm font-medium")
                     with ui.row().classes("gap-2 items-center"):
-                        ui.badge(entry.get("source") or "?").props("outline")
+                        ui.badge(entry.get("source") or "?", color="grey-8").props('data-testid="history-source"')
                         ui.label(_actor_label(entry)).classes("text-xs oy-text-muted")
                         if entry.get("operation"):
                             ui.label(entry["operation"]).classes("text-xs oy-text-muted")

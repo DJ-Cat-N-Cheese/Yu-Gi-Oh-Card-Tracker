@@ -476,7 +476,7 @@ class YugiohService:
 
         return added_count
 
-    @audited("DB editor: add variant")
+    @audited("Add card variant")
     async def add_card_variant(self, card_id: int, set_name: str, set_code: str, set_rarity: str,
                                set_rarity_code: Optional[str] = None, set_price: Optional[str] = None,
                                image_id: Optional[int] = None, language: str = "en") -> Optional[ApiCardSet]:
@@ -524,7 +524,7 @@ class YugiohService:
 
         return new_set
 
-    @audited("DB editor: edit variant")
+    @audited("Edit card variant")
     async def update_card_variant(self, card_id: int, variant_id: str,
                                   set_code: str, set_rarity: str, image_id: int,
                                   language: str = "en", cardmarket_url: Optional[str] = None) -> bool:
@@ -595,7 +595,7 @@ class YugiohService:
         logger.info(f"Updated variant {variant_id} for card {card_id}")
         return True
 
-    @audited("DB editor: delete variant")
+    @audited("Delete card variant")
     async def delete_card_variant(self, card_id: int, variant_id: str, language: str = "en") -> bool:
         """
         Deletes a specific variant from a card in the database.
@@ -1129,7 +1129,7 @@ class YugiohService:
             self._rebuild_card_metadata(language, cards)
         return self._set_card_counts[language]
 
-    @audited("DB editor: rename set prefix")
+    @audited("Rename set prefix")
     async def bulk_update_set_prefix(self, old_prefix: str, new_prefix: str, language: str = "en") -> int:
         """
         Updates the set prefix for all cards in the specified set.
@@ -1167,7 +1167,7 @@ class YugiohService:
         logger.info(f"Bulk updated prefix from {old_p} to {new_p}. Updated {updated_count} variants.")
         return updated_count
 
-    @audited("DB editor: add rarity to set")
+    @audited("Add rarity to set")
     async def bulk_add_rarity_to_set(self, set_prefix: str, rarity: str, language: str = "en") -> int:
         """
         Adds a new variant with the specified rarity to all cards belonging to the set.
@@ -1233,7 +1233,7 @@ class YugiohService:
         logger.info(f"Bulk added rarity {rarity} to set {target_prefix}. Added {added_count} variants.")
         return added_count
 
-    @audited("DB editor: delete set")
+    @audited("Delete set")
     async def bulk_delete_set(self, set_prefix: str, language: str = "en") -> int:
         """
         Deletes all variants belonging to the specified set prefix.
