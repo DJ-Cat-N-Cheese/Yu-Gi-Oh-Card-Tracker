@@ -23,6 +23,7 @@ Before writing anything it keeps a one-time copy of the local file under
 from __future__ import annotations
 
 import json
+import html
 import os
 import shutil
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
@@ -56,6 +57,22 @@ def keep_pre_migration_copy(db_file: str, db_dir: str) -> Optional[str]:
         shutil.copy2(db_file, tmp)
         os.replace(tmp, target)
     return target
+
+
+# Link marker names older databases used, and the names upstream uses now.
+_LINK_MARKERS = {"top-center": "top", "bottom-center": "bottom", "middle-left": "left", "middle-right": "right"}
+
+
+def _normalized(field: str, value: Any) -> Any:
+    if isinstance(value, str):
+        return " ".join(html.unescape(value).split())
+    if field == "linkmarkers" and isinstance(value, list):
+        return sorted(_LINK_MARKERS.get(str(v).strip().lower(), str(v).strip().lower()) for v in value)
+    return value
+
+
+def _absent(value: Any) -> bool:
+    return value is None or value == "" or value == [] or value == {}
 
 
 def _set_date(code: str, set_dates: Mapping[str, Optional[str]]) -> Optional[str]:
@@ -102,8 +119,9 @@ def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
     lang_doc = co.empty_language()
     items: Dict[str, List[Dict[str, Any]]] = {
         "custom_cards": [], "field_edits": [], "variant_adds": [], "variant_edits": [],
-        "possible_deletions": [],
+        "possible_deletions": [], "missing_locally": [],
     }
+    cleared: Dict[str, Any] = {}
     known = [_set_date(s.set_code, set_dates) for c in local_cards for s in c.card_sets if s.set_code]
     known = [d for d in known if d]
     local_latest = max(known) if known else None
@@ -127,8 +145,22 @@ def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
 
         local_dump = local.model_dump(mode="json", by_alias=True)
         upstream_dump = upstream.model_dump(mode="json", by_alias=True)
-        changed = {k: local_dump.get(k) for k in co.EDITABLE_CARD_FIELDS
-                   if local_dump.get(k) != upstream_dump.get(k)}
+        # A value missing locally (null, empty) is absence, not an edit (#620 R1-01); values
+        # equal after normalising (whitespace, HTML entities, old link marker names) are
+        # the same value (R2-01).
+        changed = {}
+        for k in co.EDITABLE_CARD_FIELDS:
+            mine, theirs = local_dump.get(k), upstream_dump.get(k)
+            if _absent(mine):
+                if mine is not None and not _absent(theirs):
+                    cleared[k] = {"local": mine, "upstream": theirs}
+                continue
+            if _normalized(k, mine) != _normalized(k, theirs):
+                changed[k] = mine
+        if cleared:
+            # Emptied locally, maybe on purpose: not kept, listed so the owner can see it (R2-02).
+            items["missing_locally"].append({"card_id": local.id, "name": local.name, "fields": dict(cleared)})
+            cleared.clear()
         if changed:
             co.record_card_fields(lang_doc, local.id, changed)
             items["field_edits"].append({
@@ -145,11 +177,21 @@ def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
             if mapped and mapped != s.set_code:
                 upstream_keys.add(co._identity_key(mapped, s.set_rarity, s.image_id))
         local_vids = {s.variant_id for s in local.card_sets if s.variant_id}
-        local_keys = {co._variant_key(s) for s in local.card_sets}
+        # A local printing without an art id shows the card's default art (as a refresh
+        # merges it), so it matches the upstream printing with that art (#620 R1-02).
+        # Any other art id is kept as it is: art versions are real local data.
+        default_art = local.card_images[0].id if local.card_images else (
+            upstream.card_images[0].id if upstream.card_images else None)
+
+        def key_of(variant: ApiCardSet) -> Tuple[str, str, str]:
+            image_id = variant.image_id if variant.image_id is not None else default_art
+            return co._identity_key(variant.set_code, variant.set_rarity, image_id, variant.set_name)
+
+        local_keys = {key_of(s) for s in local.card_sets}
 
         for variant in local.card_sets:
             vid = variant.variant_id
-            if not vid or co._variant_key(variant) in upstream_keys:
+            if not vid or key_of(variant) in upstream_keys:
                 continue
             original = upstream_by_vid.get(vid)
             if original is not None:

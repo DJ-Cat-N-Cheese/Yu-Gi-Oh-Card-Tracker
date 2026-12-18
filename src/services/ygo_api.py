@@ -545,7 +545,16 @@ class YugiohService:
     async def migrate_language(self, language: str = "en") -> Dict[str, Any]:
         """Run the one-time overlay migration for ``language`` now (downloads the upstream
         database). Raises ``CatalogMigrationDeferred`` when offline; nothing is written
-        except the deferred status."""
+        except the deferred status. Any other error is recorded as ``failed`` and raised."""
+        try:
+            return await self._migrate_language_now(language)
+        except CatalogMigrationDeferred:
+            raise
+        except Exception as exc:
+            await self._run_off_loop(self._record_migration_failed, language, str(exc))
+            raise
+
+    async def _migrate_language_now(self, language: str) -> Dict[str, Any]:
         async with self._catalog_write(language):
             if await self._run_off_loop(self._is_migrated, language):
                 return await self._run_off_loop(self.migration_status, language)
@@ -574,7 +583,7 @@ class YugiohService:
         lang_doc = doc["languages"].get(language) or {}
         migration = dict(lang_doc.get("migration") or {})
         status = migration.pop("status", None) or ("done" if lang_doc.get("migrated_at") else "pending")
-        if status != "done" and migration_deferred_by_setting():
+        if status == "pending" and migration_deferred_by_setting():
             status = "deferred"
             migration["deferred_by"] = f"{MIGRATION_SETTING}=defer"
         has_db = os.path.exists(self._get_db_file(language))
@@ -635,23 +644,43 @@ class YugiohService:
                 self._migration_tasks[language] = task
 
     async def _migration_worker(self, languages: List[str]) -> None:
+        """Migrate ``languages`` one at a time. Each language stands alone (#618): one that
+        fails is recorded as ``failed`` and the others still run; deferred ones (upstream
+        unreachable) are retried after the rest, every 15 minutes."""
+        pending = list(languages)
         try:
-            for language in languages:
-                while True:
+            while pending:
+                retry = []
+                for language in pending:
                     try:
                         await self.migrate_language(language)
-                        break
                     except CatalogMigrationDeferred as exc:
                         logger.warning(f"Overlay migration ({language}) deferred, retrying later: {exc}")
-                    except catalog_overlay.OverlayError as exc:
-                        logger.error(f"Overlay migration ({language}) stopped: {exc}")
-                        return
+                        retry.append(language)
+                        continue
+                    except Exception as exc:  # noqa: BLE001 - recorded, then the next language runs
+                        logger.error(f"Overlay migration ({language}) failed: {exc}")  # status: failed
+                    self._migration_tasks.pop(language, None)
+                    gc.collect()
+                pending = retry
+                if pending:
                     await asyncio.sleep(self.MIGRATION_RETRY_SECONDS)
-                self._migration_tasks.pop(language, None)
-                gc.collect()
         finally:
             for language in languages:
                 self._migration_tasks.pop(language, None)
+
+    def _record_migration_failed(self, language: str, error: str) -> None:
+        """Status ``failed`` with the error; the migration runs again at the next start or
+        ``POST /api/v1/db/overlay/migration``. Nothing else is written."""
+        def mutate(lang_doc: Dict[str, Any]) -> None:
+            previous = lang_doc.get("migration") or {}
+            lang_doc["migration"] = {"status": "failed", "attempts": previous.get("attempts", 0) + 1,
+                                     "last_error": error[:300], "last_attempt_at": catalog_overlay.utc_now()}
+
+        try:
+            self.overlay.update(language, mutate, summary=f"Catalog overlay migration ({language}) failed")
+        except Exception as exc:  # noqa: BLE001 - a damaged overlay file: the log has it
+            logger.error(f"Could not record the failed overlay migration ({language}): {exc}")
 
     def _merge_database_data(self, local_cards: List[ApiCard], api_cards: List[ApiCard]) -> List[ApiCard]:
         """Merges API data into local data, preserving custom variants and IDs."""
@@ -949,7 +978,7 @@ class YugiohService:
             return False
 
         variant = next((v for v in card.card_sets if v.variant_id == variant_id), None)
-        new_key = catalog_overlay._identity_key(set_code, set_rarity, image_id)
+        new_key = catalog_overlay._identity_key(set_code, set_rarity, image_id, variant.set_name if variant else None)
         clashes = [v for v in card.card_sets
                    if v.variant_id != variant_id and catalog_overlay._variant_key(v) == new_key]
         if clashes:
@@ -1173,7 +1202,8 @@ class YugiohService:
                     if card is None:
                         continue
                     gone = {p["variant_id"] for p in printings(row)}
-                    keys = {catalog_overlay._identity_key(p["set_code"], p["set_rarity"], p.get("card_image_id"))
+                    keys = {catalog_overlay._identity_key(p["set_code"], p["set_rarity"], p.get("card_image_id"),
+                                                          p.get("set_name"))
                             for p in printings(row)}
                     card.card_sets = [v for v in card.card_sets
                                       if v.variant_id not in gone and catalog_overlay._variant_key(v) not in keys]
