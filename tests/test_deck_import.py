@@ -32,6 +32,7 @@ class TestDeckImport(unittest.IsolatedAsyncioTestCase):
         mock_response = AsyncMock()
         mock_response.status = 200
         mock_response.text.return_value = html_content
+        mock_response.url = MagicMock(host="ygoprodeck.com")
 
         # Mock Context Manager for session.get()
         # It needs __aenter__ and __aexit__
