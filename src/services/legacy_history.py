@@ -16,7 +16,12 @@ and one correlation id per legacy file. The originals are never modified.
 The changelogs are still written next to the audit log (Undo uses them), so a change
 made since the audit log exists is in both. Per file, lines at or after the first
 native (non-legacy) audit entry of that collection or deck are ``superseded`` and not
-imported. The report accounts for every line:
+imported. The changelog line is written at once but the audit entry only after the
+debounced save, so the first change made with the audit version is stamped just before
+the cutoff: a line up to ``GRACE_SECONDS`` before the cutoff is also ``superseded`` when
+a native entry of the same entity within ``GRACE_SECONDS`` after it names the same
+card(s) with a matching action (ADD/REMOVE/SET/MOVE/BATCH ↔ create/update/import,
+UNDO ↔ undo); otherwise it is imported. The report accounts for every line:
 ``lines == converted + already_present + superseded + blank + invalid``.
 """
 
@@ -25,7 +30,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import datetime, timezone
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from src.core.actor_context import Actor
@@ -33,6 +39,8 @@ from src.core.audit import SCHEMA_VERSION, AuditLog, _resolve_actor_name, audit
 
 REPORT_NAME = "legacy_import_report.json"
 REPORT_SCHEMA_VERSION = 1
+GRACE_SECONDS = 10
+NATIVE_CHANGE_ACTIONS = frozenset({"create", "update", "import"})
 
 
 def legacy_files(changelogs_dir: str) -> List[Tuple[str, str]]:
@@ -147,6 +155,60 @@ def _entity_id(entity_type: str, path: str, changelogs_dir: str) -> str:
     return relative[:-4] if relative.endswith(".log") else relative
 
 
+def _native_keys(entry: Dict[str, Any]) -> List[Tuple[str, str]]:
+    kind, entity_id = entry.get("entity_type"), str(entry.get("entity_id") or "")
+    if kind == "collection":
+        return [("collection", entity_id)]
+    if kind == "deck":
+        group, _, filename = entity_id.rpartition("/")
+        keys = [("deck", filename)]
+        if group:
+            keys.append(("deck", f"{group.replace('/', '__')}_{filename}"))
+        return keys
+    return []
+
+
+def native_window(log: AuditLog, cutoffs: Dict[Tuple[str, str], str]
+                  ) -> Dict[Tuple[str, str], List[Tuple[datetime, str, str]]]:
+    """Native entries in ``[cutoff, cutoff + GRACE_SECONDS)`` per key: (time, action, values as text)."""
+    ends = {key: _parse_timestamp(value) + timedelta(seconds=GRACE_SECONDS) for key, value in cutoffs.items()}
+    found: Dict[Tuple[str, str], List[Tuple[datetime, str, str]]] = {}
+    for entry in log.iter_entries(newest_first=False):
+        if entry.get("source") == "legacy" or not isinstance(entry.get("timestamp"), str):
+            continue
+        when = None
+        for key in _native_keys(entry):
+            if key not in ends:
+                continue
+            when = when or _parse_timestamp(entry["timestamp"])
+            if when is not None and when < ends[key]:
+                text = json.dumps([entry.get("before"), entry.get("after")], default=str)
+                found.setdefault(key, []).append((when, str(entry.get("action")), text))
+    return found
+
+
+def _line_card_ids(line: Dict[str, Any]) -> List[str]:
+    cards = [line.get("card_data")] + [c.get("card_data") for c in line.get("changes") or [] if isinstance(c, dict)]
+    return sorted({str(c["card_id"]) for c in cards if isinstance(c, dict) and c.get("card_id") is not None})
+
+
+def _matches_native(line: Dict[str, Any], when: datetime,
+                    natives: List[Tuple[datetime, str, str]]) -> bool:
+    is_undo = line.get("type") == "undo"
+    ids = _line_card_ids(line)
+    for native_time, action, text in natives:
+        if not (when <= native_time < when + timedelta(seconds=GRACE_SECONDS)):
+            continue
+        if is_undo:
+            if action == "undo":
+                return True
+            continue
+        if action in NATIVE_CHANGE_ACTIONS and ids and all(
+                re.search(rf"(?<![0-9]){re.escape(card_id)}(?![0-9])", text) for card_id in ids):
+            return True
+    return False
+
+
 def native_cutoffs(log: AuditLog) -> Dict[Tuple[str, str], str]:
     """Earliest native audit timestamp per legacy changelog key.
 
@@ -162,14 +224,8 @@ def native_cutoffs(log: AuditLog) -> Dict[Tuple[str, str], str]:
     for entry in log.iter_entries(newest_first=False):
         if entry.get("source") == "legacy" or not isinstance(entry.get("timestamp"), str):
             continue
-        kind, entity_id = entry.get("entity_type"), str(entry.get("entity_id") or "")
-        if kind == "collection":
-            keep(("collection", entity_id), entry["timestamp"])
-        elif kind == "deck":
-            group, _, filename = entity_id.rpartition("/")
-            keep(("deck", filename), entry["timestamp"])
-            if group:
-                keep(("deck", f"{group.replace('/', '__')}_{filename}"), entry["timestamp"])
+        for key in _native_keys(entry):
+            keep(key, entry["timestamp"])
     return cutoffs
 
 
@@ -180,7 +236,9 @@ def _iter_lines(path: str) -> Iterator[Tuple[int, str]]:
 
 
 def build_entries(entity_type: str, path: str, changelogs_dir: str, actor_name: str,
-                  cutoff: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+                  cutoff: Optional[str] = None,
+                  natives: Optional[List[Tuple[datetime, str, str]]] = None
+                  ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Audit entries for one legacy file plus that file's line accounting.
 
     Lines timestamped at or after ``cutoff`` (ISO, from :func:`native_cutoffs`) are
@@ -220,6 +278,10 @@ def build_entries(entity_type: str, path: str, changelogs_dir: str, actor_name: 
         iso = when.isoformat(timespec="milliseconds").replace("+00:00", "Z")
         if cutoff is not None and iso >= cutoff:
             stats["superseded"] += 1
+            continue
+        if natives and _matches_native(line, when, natives):
+            stats["superseded"] += 1
+            stats.setdefault("superseded_in_grace", []).append(number)
             continue
         action, summary, meta = _describe(line)
         digest = hashlib.sha256(f"{rel}\0{number}\0{stripped}".encode("utf-8")).hexdigest()
@@ -269,9 +331,11 @@ def convert_legacy_history(data_dir: str = "data", audit_log: Optional[AuditLog]
     totals = {"files": 0, "lines": 0, "converted": 0, "already_present": 0, "superseded": 0, "blank": 0,
               "invalid": 0}
     cutoffs = native_cutoffs(log)
+    window = native_window(log, cutoffs) if cutoffs else {}
     for entity_type, path in legacy_files(changelogs_dir):
         key = (entity_type, _entity_id(entity_type, path, changelogs_dir))
-        entries, stats = build_entries(entity_type, path, changelogs_dir, actor_name, cutoffs.get(key))
+        entries, stats = build_entries(entity_type, path, changelogs_dir, actor_name, cutoffs.get(key),
+                                       window.get(key))
         if dry_run:
             existing = set()
             for month in {e["timestamp"][:7] for e in entries}:

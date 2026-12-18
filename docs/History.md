@@ -108,6 +108,10 @@ card, the properties that changed (old → new) when the line recorded the old v
 it again adds nothing. The changelogs are still written next to the audit log (Undo uses them),
 so per file, lines at or after the first native history entry of that collection or deck are
 counted as `superseded` and not imported; a file without native history is imported in full.
+Because the changelog line is written at once and the history entry only after the debounced
+save, a line up to 10 seconds before that first entry also counts as `superseded`, but only when
+a history entry of the same collection or deck within 10 seconds after it names the same card(s)
+with a matching action; otherwise it is imported.
 `data/audit/legacy_import_report.json` accounts for every line (converted, already present,
 superseded, blank, unreadable with reason). The original files stay.
 

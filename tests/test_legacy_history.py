@@ -270,3 +270,38 @@ def test_batch_with_updates_gets_a_delta_and_the_changed_properties(tmp_path):
     assert entry["metadata"]["quantity_delta"] == 3
     assert entry["metadata"]["updates"] == [{"card_id": 1, "quantity": 2, "changed": {
         "condition": ["Played", "Near Mint"], "storage_location": [None, "Box A"]}}]
+
+
+def test_first_change_before_a_debounced_native_save_is_superseded_only_when_it_matches(tmp_path):
+    """The changelog line is written at once, the audit entry after the debounced save
+    (deck 0.25 s), so the first change after the update is stamped before the cutoff (R2-01)."""
+    data = tmp_path / "data"
+    deck = _vps_deck_log(10)
+    _write_log(str(data / "changelogs" / "decks" / "main_Blue (x).ydk.log"), deck)
+    line10 = deck[9]  # card 35726898, the debounced first change
+    line9 = deck[8]   # 1 s earlier, a different card the save does not contain
+    native = _native("deck", "main/Blue (x).ydk", line10["timestamp"] + 0.25, 1)
+    native["before"] = {"main": [35726880], "extra": [], "side": []}
+    native["after"] = {"main": [35726880, 35726898], "extra": [], "side": []}
+    log = AuditLog(str(tmp_path / "audit"))
+    log.import_entries([native])
+
+    report = convert_legacy_history(str(data), audit_log=log)
+    (stats,) = report["files"]
+    assert report["ok"] and stats["superseded"] == 1 and stats["superseded_in_grace"] == [10]
+    assert stats["converted"] == 9  # line 9 is in the window but names another card
+    legacy_lines = {e["metadata"]["legacy"]["line"] for e in log.iter_entries() if e["source"] == "legacy"}
+    assert 10 not in legacy_lines and 9 in legacy_lines
+
+
+def test_a_line_in_the_grace_window_without_a_matching_native_entry_is_imported(tmp_path):
+    data = tmp_path / "data"
+    _write_log(str(data / "changelogs" / "Main.json.log"), [
+        {"action": "ADD", "quantity": 1, "card_data": {"card_id": 111}, "type": "single", "id": 1, "timestamp": T0},
+    ])
+    native = _native("collection", "Main.json", T0 + 2, 1)
+    native["after"] = {"cards": {"222|v|Near Mint|EN|unl||": {"quantity": 1}}}
+    log = AuditLog(str(tmp_path / "audit"))
+    log.import_entries([native])
+    report = convert_legacy_history(str(data), audit_log=log)
+    assert report["totals"]["converted"] == 1 and report["totals"]["superseded"] == 0
