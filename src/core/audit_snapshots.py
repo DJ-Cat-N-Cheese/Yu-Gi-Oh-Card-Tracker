@@ -138,15 +138,19 @@ def record_collection_change(
                 "quantity": sum((r.get("quantity") or 0) for r in (new_s if new is not None else old_s)["entries"].values()),
             }
             if old is None:
+                full = _full_collection(new_s) if stats["truncated"] else None
                 _rec("collection", filename, "create", before=None,
                      after={"meta": new_s["meta"], "cards": after_entries, "storage": sorted(new_s["storage"])},
                      summary=f"Created collection {name}",
-                     metadata={"stats": stats, "totals": totals})
+                     metadata={"stats": stats, "totals": totals},
+                     full_diff={"before": None, "after": full} if full else None)
             else:
+                # A delete always keeps everything needed to rebuild the collection.
                 _rec("collection", filename, "delete",
                      before={"meta": old_s["meta"], "cards": before_entries, "storage": sorted(old_s["storage"])},
                      after=None, summary=f"Deleted collection {name}",
-                     metadata={"stats": stats, "totals": totals})
+                     metadata={"stats": stats, "totals": totals},
+                     full_diff={"before": _full_collection(old_s), "after": None})
             return written
 
         meta_before, meta_after, _ = diff_mappings(old_s["meta"], new_s["meta"])
@@ -175,10 +179,54 @@ def record_collection_change(
             action = "update"
             if _is_pure_move(eb, ea):
                 action = "move"
+            full = None
+            if stats["truncated"]:
+                fb, fa, _ = diff_mappings(old_s["entries"], new_s["entries"], max_items=UNLIMITED)
+                full = {"before": {"cards": fb}, "after": {"cards": fa}}
             _rec("collection", filename, action, before={"cards": eb}, after={"cards": ea},
                  summary=f"{name}: {_collection_card_summary(eb, ea)}",
-                 metadata={"stats": stats, "quantity_delta": delta})
+                 metadata={"stats": stats, "quantity_delta": delta}, full_diff=full)
     return written
+
+
+UNLIMITED = 1 << 62
+
+
+def _full_collection(snapshot: Mapping[str, Any]) -> Dict[str, Any]:
+    return {"meta": snapshot["meta"], "cards": snapshot["entries"], "storage": snapshot["storage"]}
+
+
+def collection_from_full(full: Mapping[str, Any]) -> Any:
+    """Rebuild a Collection from a full snapshot stored with a history entry."""
+    from src.core.models import (
+        Collection, CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition,
+    )
+
+    cards: Dict[Any, CollectionCard] = {}
+    variants: Dict[Any, CollectionVariant] = {}
+    for row in full.get("cards", {}).values():
+        card = cards.get(row["card_id"])
+        if card is None:
+            card = cards[row["card_id"]] = CollectionCard(card_id=row["card_id"], name=row["name"], variants=[])
+        vkey = (row["card_id"], row["variant_id"])
+        variant = variants.get(vkey)
+        if variant is None:
+            variant = variants[vkey] = CollectionVariant(
+                variant_id=row["variant_id"], set_code=row["set_code"], rarity=row["rarity"],
+                image_id=row.get("image_id"), entries=[],
+            )
+            card.variants.append(variant)
+        variant.entries.append(CollectionEntry(**{
+            k: row[k] for k in ("condition", "language", "first_edition", "storage_location", "storage_position",
+                                "quantity", "purchase_price", "market_value", "purchase_date") if k in row
+        }))
+    meta = full.get("meta") or {}
+    return Collection(
+        name=meta.get("name") or "Restored",
+        description=meta.get("description") or "",
+        cards=list(cards.values()),
+        storage_definitions=[StorageDefinition(**d) for d in (full.get("storage") or {}).values()],
+    )
 
 
 def _is_pure_move(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
@@ -297,6 +345,10 @@ def record_document_change(
     if not changed_before and not changed_after:
         return None
     resolved = action or ("create" if before_doc is None else "delete" if after_doc is None else "update")
+    full = None
+    if stats["truncated"] or resolved == "delete":
+        fb, fa, _ = diff_mappings(before_flat, after_flat, max_items=UNLIMITED)
+        full = {"before": fb or None, "after": fa or None}
     if summary is None:
         changed_keys = sorted(set(changed_before) | set(changed_after))
         shown = ", ".join(changed_keys[:3]) + (f" and {len(changed_keys) - 3} more" if len(changed_keys) > 3 else "")
@@ -305,7 +357,7 @@ def record_document_change(
     if metadata:
         meta.update(metadata)
     return audit.record(entity_type, entity_id, resolved, before=changed_before or None,
-                        after=changed_after or None, summary=summary, metadata=meta)
+                        after=changed_after or None, summary=summary, metadata=meta, full_diff=full)
 
 
 # --------------------------------------------------------------------------- catalog
@@ -382,6 +434,10 @@ def record_catalog_change(language: str, before_raw: Any, after_raw: Any) -> Lis
                 "changed_ids": changed[:CATALOG_ID_LIMIT],
                 "added_ids": added[:CATALOG_ID_LIMIT],
                 "removed_ids": removed[:CATALOG_ID_LIMIT],
+            },
+            full_diff={
+                "before": {cid: before[cid] for cid in changed + removed} or None,
+                "after": {cid: after[cid] for cid in changed + added} or None,
             },
         )
         if entry:

@@ -789,3 +789,68 @@ def test_query_edge_cases(audit_dir):
     ts = audit.query(entity_type="storage")["items"][0]["timestamp"]
     assert audit.query(until=ts[:19] + "Z", entity_type="storage")["total"] == 1  # whole second included
     assert audit.query(until=ts[:16], entity_type="storage")["total"] == 1  # whole minute included
+
+
+def _big_collection(n_cards: int) -> Collection:
+    from src.core.models import CollectionCard, CollectionEntry, CollectionVariant, StorageDefinition
+
+    cards = []
+    for cid in range(1, n_cards + 1):
+        entries = [CollectionEntry(quantity=2, storage_location="Box A", purchase_price=1.5),
+                   CollectionEntry(condition="Played", language="DE", quantity=1)]
+        cards.append(CollectionCard(card_id=cid, name=f"Card {cid}", variants=[
+            CollectionVariant(variant_id=f"v{cid}", set_code=f"SET-{cid:05d}", rarity="Common", entries=entries)]))
+    return Collection(name="Huge", description="big", cards=cards,
+                      storage_definitions=[StorageDefinition(name="Box A", type="Box")])
+
+
+def test_deleting_a_40000_entry_collection_can_be_rebuilt_from_history(pm):
+    """R1-06 / D3."""
+    from src.core.audit_snapshots import collection_from_full, collection_snapshot
+
+    original = _big_collection(20_000)  # 40 000 entries
+    pm.save_collection(original, "huge.json")
+    pm.delete_collection("huge.json")
+    entry = audit.query(action="delete", entity_type="collection")["items"][0]
+    assert entry["metadata"]["stats"]["truncated"] == 1
+    blob = entry["metadata"]["blob"]
+    assert blob["path"].startswith("blobs/") and len(blob["sha256"]) == 64
+    full = audit.load_blob(entry)
+    rebuilt = collection_from_full(full["before"])
+    assert collection_snapshot(rebuilt) == collection_snapshot(original)
+
+
+def test_large_update_keeps_full_change_in_a_checked_blob(pm, audit_dir):
+    original = _big_collection(300)
+    pm.save_collection(original, "c.json")
+    changed = pm.load_collection("c.json")
+    for card in changed.cards:
+        card.variants[0].entries[0].quantity += 1
+    pm.save_collection(changed, "c.json")
+    entry = audit.query(entity_type="collection", action="update")["items"][0]
+    assert len(entry["after"]["cards"]) == 200  # inline stays small
+    full = audit.load_blob(entry)
+    assert len(full["after"]["cards"]) == 300
+    assert sum(r["quantity"] for r in full["after"]["cards"].values()) - sum(
+        r["quantity"] for r in full["before"]["cards"].values()) == 300
+
+    blob_path = audit_dir / entry["metadata"]["blob"]["path"]
+    blob_path.write_bytes(blob_path.read_bytes() + b"x")
+    with pytest.raises(ValueError):
+        audit.load_blob(entry)
+
+
+def test_catalog_bulk_change_keeps_every_changed_card(tmp_path, monkeypatch, audit_dir):
+    import src.services.ygo_api as ygo_api
+
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(tmp_path / "db"))
+    service = ygo_api.YugiohService.__new__(ygo_api.YugiohService)
+    service.__init__()
+    cards = [_card(i, f"Card {i}") for i in range(1, 101)]
+    asyncio.run(service.save_card_database(cards))
+    renamed = [_card(i, f"Card {i} (edited)") for i in range(1, 101)]
+    asyncio.run(service.save_card_database(renamed))
+    entry = audit.query(entity_type="catalog", action="bulk_update")["items"][0]
+    full = audit.load_blob(entry)
+    assert len(full["after"]) == 100 and full["after"]["57"]["name"] == "Card 57 (edited)"
+    assert full["before"]["57"]["name"] == "Card 57"
