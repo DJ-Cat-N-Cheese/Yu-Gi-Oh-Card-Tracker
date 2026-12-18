@@ -473,3 +473,81 @@ def test_alternate_art_passcode_keeps_metadata_and_its_own_artwork():
     assert card.image_id == 14558128
     got = collect_missing_card_images([14558128, 14558127], lookup, image_exists=lambda _i: False)
     assert got == {14558128: "https://img.example/b_s.jpg", 14558127: "https://img.example/a_s.jpg"}
+
+
+# ---------------------------------------------------------------------------
+# Review round 1 regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_r1_01_counter_on_face_down_card_is_redacted_for_opponent(tmp_path):
+    meta = _meta()
+    engine = PlaytestEngine()
+    engine.start_duel(
+        _deck([100, 101, 102, 103, 104, 105]),
+        _deck([112, 111, 106, 107, 108, 109], name="Rival"),
+        seed=1, reshuffle=False, card_metadata=meta,
+    )
+    secret = engine.state.players["p2"].hand[0]  # Normal Trap
+    engine.play(secret.instance_id, "set_st", target_slot=0)
+    engine.adjust_counters(secret.instance_id, "generic", 1)
+    kw = dict(card_lookup=meta, images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
+    as_p1 = serialize_playtest_state(engine, perspective="p1", **kw)
+    assert as_p1["log"][0]["message"] == "Counters (generic) on a face-down card in S1: +1 → 1."
+    assert "Normal Trap" not in str(as_p1["log"])
+    as_p2 = serialize_playtest_state(engine, perspective="p2", **kw)
+    assert as_p2["log"][0]["message"] == "Counters (generic) on Normal Trap: +1 → 1."
+    both = serialize_playtest_state(engine, perspective="both", **kw)
+    assert "Normal Trap" in both["log"][0]["message"]
+    # Face-up card: no redaction needed
+    engine.play(secret.instance_id, "flip_face_up")
+    engine.adjust_counters(secret.instance_id, "generic", 1)
+    assert engine.state.log[0].public_message is None
+
+
+def test_r1_03_face_down_monster_cannot_change_position():
+    engine = _engine()
+    c = _hand(engine, 100)
+    engine.play(c.instance_id, "set_monster", target_slot=0)
+    depth = len(engine._undo_stack)
+    with pytest.raises(ValueError):
+        engine.play(c.instance_id, "change_position")
+    assert c.position == Position.FACE_DOWN_DEF and len(engine._undo_stack) == depth
+    engine.play(c.instance_id, "flip_summon")
+    engine.play(c.instance_id, "change_position")
+    assert c.position == Position.DEF and not c.face_down
+
+
+def test_r1_04_activate_hand_monster_logs_and_stays_in_hand():
+    engine = _engine()
+    c = _hand(engine, 100)
+    engine.play(c.instance_id, "activate")
+    assert c.zone == Zone.HAND and c in engine.state.players["p1"].hand
+    entry = engine.state.log[0]
+    assert entry.message == "Activated Monster 100 from hand."
+    assert entry.public_message is None  # an activation reveals the card
+    assert engine.undo() is True
+
+
+def test_r1_05_engine_validates_destinations_like_the_menus():
+    engine = _engine()
+    quick, field, mon = _hand(engine, 111), _hand(engine, 110), _hand(engine, 100)
+    with pytest.raises(ValueError):
+        engine.play(quick.instance_id, "activate", target_zone="FIELD_ZONE")
+    with pytest.raises(ValueError):
+        engine.play(field.instance_id, "set_st", target_zone="STZ")
+    with pytest.raises(ValueError):
+        engine.play(mon.instance_id, "set_st", target_zone="FIELD_ZONE")
+    with pytest.raises(ValueError):
+        engine.play(mon.instance_id, "set_st")
+    with pytest.raises(ValueError):
+        engine.play(quick.instance_id, "normal_summon")
+    assert all(c.zone == Zone.HAND for c in (quick, field, mon))
+    # Pendulum monsters may still go to the Spell & Trap Zone as a Scale
+    pend = next(c for c in engine.state.players["p1"].main_deck if c.card_id == 113)
+    engine.play(pend.instance_id, "activate", target_zone="STZ", target_slot=0)
+    assert engine.state.players["p1"].stz[0] is pend
+    # Face-down monsters cannot attack
+    engine.play(mon.instance_id, "set_monster", target_slot=0)
+    with pytest.raises(ValueError):
+        engine.declare_attack(mon.instance_id)

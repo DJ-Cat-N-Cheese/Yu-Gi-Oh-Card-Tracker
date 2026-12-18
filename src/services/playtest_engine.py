@@ -1050,6 +1050,10 @@ class PlaytestEngine:
         if v in ("flip_summon", "flip_face_up", "change_position", "flip_face_down"):
             if not on_field:
                 raise ValueError(f"{PLAY_VERBS[v]} needs a card on the field")
+            if v == "change_position" and card.zone not in (Zone.MMZ, Zone.EMZ):
+                raise ValueError("Only monsters can change battle position")
+            if v == "change_position" and card.face_down:
+                raise ValueError("A face-down monster cannot change position; use Flip Summon")
             self._push_undo()
             where = zone_label(card.zone, card.slot_index)
             if v == "flip_summon":
@@ -1071,9 +1075,7 @@ class PlaytestEngine:
                     actor=card.controller,
                     public=f"Set a card face-down in {where}.",
                 )
-            else:  # change_position
-                if card.zone not in (Zone.MMZ, Zone.EMZ):
-                    raise ValueError("Only monsters can change battle position")
+            else:  # change_position (validated above)
                 if card.is_defense:
                     card.position = Position.FACE_DOWN_ATK if card.face_down else Position.ATK
                     label = "ATK"
@@ -1087,6 +1089,22 @@ class PlaytestEngine:
         if v == "activate" and on_field and card.zone in (Zone.STZ, Zone.FIELD_ZONE) and tz_override is None:
             # Activate a Set Spell/Trap (or re-activate a face-up one) in place
             return self.play(instance_id, "flip_face_up")
+
+        is_spell_trap = card.card_type in ("spell", "trap")
+        if v == "activate" and card.zone == Zone.HAND and not is_spell_trap and not card.is_pendulum:
+            # Hand monster effect (e.g. a hand trap): reveal it in the log, the card stays in hand.
+            self._push_undo()
+            self._log(f"Activated {card.name} from hand.", actor=card.controller)
+            return card
+        if v in ("normal_summon", "set_monster", "special_summon_atk", "special_summon_def") and is_spell_trap:
+            raise ValueError(f"{card.name} is a Spell/Trap and cannot be summoned")
+        if v in ("activate", "set_st") and not (is_spell_trap or card.is_pendulum):
+            raise ValueError(f"{card.name} is a monster: it cannot be placed in a Spell & Trap Zone")
+        if v in ("activate", "set_st") and tz_override is not None:
+            if card.is_field_spell and tz_override != Zone.FIELD_ZONE:
+                raise ValueError("A Field Spell can only be placed in the Field Zone")
+            if not card.is_field_spell and tz_override == Zone.FIELD_ZONE:
+                raise ValueError("Only Field Spells can be placed in the Field Zone")
 
         # --- Placement verbs -------------------------------------------------
         monster_zones = (Zone.MMZ, Zone.EMZ)
@@ -1195,6 +1213,8 @@ class PlaytestEngine:
             raise KeyError(f"Card instance not found: {attacker_id!r}")
         if attacker.zone not in (Zone.MMZ, Zone.EMZ):
             raise ValueError("Only a monster on the field can attack")
+        if attacker.face_down:
+            raise ValueError("A face-down monster cannot attack; Flip Summon it first")
         target: Optional[CardInstance] = None
         if target_id:
             target = self.find_card(target_id)
@@ -1457,10 +1477,17 @@ class PlaytestEngine:
             card.counters[ctype] = new_val
 
         sign = "+" if delta >= 0 else ""
-        self._log(
-            f"Counters ({ctype}) on {card.name}: {sign}{delta} → {new_val}.",
-            actor=card.controller,
-        )
+        text = f"Counters ({ctype}) on {{}}: {sign}{delta} → {new_val}."
+        if card.face_down or card.zone in PRIVATE_ZONES:
+            where = (
+                f"a face-down card in {zone_label(card.zone, card.slot_index)}"
+                if card.zone in FIELD_ZONES
+                else f"a card in {zone_label(card.zone)}"
+            )
+            public: Optional[str] = text.format(where)
+        else:
+            public = None
+        self._log(text.format(card.name), actor=card.controller, public=public)
         return new_val
 
     # ------------------------------------------------------------------
