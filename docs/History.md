@@ -58,7 +58,6 @@ redacted anywhere, including summaries, reasons and ids.
 | `card` | card id | Card database edits of up to 20 cards (one entry per card, field-level before/after) |
 | `catalog` | `card_db/en` | `refresh_failed` when a refresh is refused (damaged overlay). Bulk catalog changes such as a database refresh: counts, ids, first diffs; the blob holds a compact diff (changed fields, added/removed/changed variants, removed cards in full). Price-only changes are counted (`stats.price_only`, `price_changed_ids`), not stored |
 | `catalog_overlay` | language (`en`) | Local catalog edits kept across refreshes (`data/db/overlay.json`, see `docs/Catalog.md`), including the one-time migration |
-
 | `catalog_set`, `catalog_sets` | set code, `sets` | Set list (`data/db/sets.json`): names, dates, images |
 | `price` | `daily_card_pricing` | Price writes and imports (changed card/variant/source paths) |
 | `banlist` | banlist name | Banlist downloads and edits |
