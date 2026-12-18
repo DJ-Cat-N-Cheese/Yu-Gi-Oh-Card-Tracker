@@ -29,3 +29,16 @@ def test_browse_sets_release_date_slider_has_room_on_phones():
     assert "date_min_input = ui.input(placeholder='YYYY-MM').classes('w-16 md:w-28')" in source
     assert "date_max_input = ui.input(placeholder='YYYY-MM').classes('w-16 md:w-28')" in source
 
+
+def test_bulk_add_pane_headers_wrap_instead_of_scrolling_sideways():
+    """R1-02: the headers needed 577/677 px in a ~310 px pane."""
+    assert 'flex-wrap' in bulk_add.BULK_ADD_PANE_HEADER_CLASSES
+    assert 'flex-nowrap' not in bulk_add.BULK_ADD_PANE_HEADER_CLASSES
+    assert 'overflow-x-auto' not in bulk_add.BULK_ADD_PANE_HEADER_CLASSES
+    assert bulk_add.BULK_ADD_PANE_TOOLS_CLASSES == 'items-center gap-1 flex-wrap'
+    assert bulk_add.BULK_ADD_SEARCH_CLASSES.startswith('w-full ')
+    source = inspect.getsource(bulk_add)
+    assert source.count('ui.row().classes(BULK_ADD_PANE_HEADER_CLASSES)') == 2
+    assert source.count('ui.row().classes(BULK_ADD_PANE_TOOLS_CLASSES)') == 2
+    assert source.count('.classes(BULK_ADD_SEARCH_CLASSES)') == 2
+
