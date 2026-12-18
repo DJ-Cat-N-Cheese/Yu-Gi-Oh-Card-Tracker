@@ -93,3 +93,6 @@ def test_nav_drawer_starts_closed_on_phones_and_pinned_on_desktop():
     assert kwargs['value'] is None
     props = fake_ui.left_drawer.return_value.props.call_args.args[0]
     assert 'show-if-above' in props and 'breakpoint=1023' in props
+    # Content clears the floating menu button on phones (title was hidden under it).
+    content_classes = [c.args[0] for c in fake_ui.column.return_value.classes.call_args_list]
+    assert any('pt-16' in c and 'lg:py-7' in c for c in content_classes)

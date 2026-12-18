@@ -265,7 +265,8 @@ def create_layout(content_function):
         'flat round aria-label="Toggle navigation drawer"'
     ).classes('lg:hidden fixed top-2 left-2 z-50 bg-black/40 text-white min-w-[44px] min-h-[44px]')
 
-    with ui.column().classes('w-full items-start px-4 py-5 lg:px-8 lg:py-7'):
+    # pt-16 on phones keeps page titles clear of the floating menu button.
+    with ui.column().classes('w-full items-start px-4 pt-16 pb-5 lg:px-8 lg:py-7'):
         _history_health_banner()
         content_function()
 
