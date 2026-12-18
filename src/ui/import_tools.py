@@ -7,11 +7,12 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from nicegui import events, run, ui
-from src.core.audit import audit, io_bound as audit_io_bound
+from src.core.audit import audit
 
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import persistence, sanitize_collection_filename
+from src.ui.save_conflict import save_collection_from_ui
 from src.services.import_session import (
     CSV_MAPPABLE_FIELDS,
     ImportCommitResult,
@@ -204,7 +205,7 @@ class UnifiedImportController:
             return
 
         new_collection = Collection(name=clean_name)
-        await run.io_bound(persistence.save_collection, new_collection, filename)
+        await save_collection_from_ui(new_collection, filename)
         self.refresh_collections()
         self.selected_collection = filename
         if self.collection_select is not None:
@@ -447,7 +448,7 @@ class UnifiedImportController:
 
         try:
             with audit.batch("Collection import", source="import"):
-                await audit_io_bound(persistence.save_collection, target_col, self.selected_collection)
+                await save_collection_from_ui(target_col, self.selected_collection)
         except ValueError as exc:
             logger.error("Import save rejected for %r: %s", self.selected_collection, exc)
             ui.notify(f"Could not save collection: {exc}", type="negative")
@@ -506,7 +507,7 @@ class UnifiedImportController:
 
         try:
             with audit.batch("Undo collection import", source="import"):
-                await audit_io_bound(persistence.save_collection, undo_res.restored_collection, target_file)
+                await save_collection_from_ui(undo_res.restored_collection, target_file)
             self.target_collection_obj = undo_res.restored_collection
             await self.refresh_dry_run()
             ui.notify(undo_res.message, type="positive")
@@ -581,7 +582,7 @@ class MergeController:
                 )
             )
             with audit.batch("Collection merge", source="import"):
-                await audit_io_bound(persistence.save_collection, merged, new_filename)
+                await save_collection_from_ui(merged, new_filename)
             ui.notify(
                 f"Merged into '{clean_name}' ({len(merged.cards)} unique cards, "
                 f"{len(merged.storage_definitions)} storages preserved).",

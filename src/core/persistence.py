@@ -13,6 +13,7 @@ from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
 from src.core.file_locks import deck_files_under, lock_for, locks_for
+from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
 
 DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
@@ -93,6 +94,10 @@ class PersistenceManager:
         self._collection_snapshots: dict = {}
 
     @staticmethod
+    def _path_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    @staticmethod
     def _stat_key(path: str) -> Optional[Tuple[int, int]]:
         try:
             st = os.stat(path)
@@ -144,7 +149,10 @@ class PersistenceManager:
             logger.error(f"Error loading collection {filename}: {e}")
             raise
         try:
-            self._remember_collection_snapshot(filepath, audit_snapshots.collection_snapshot(collection))
+            snapshot = audit_snapshots.collection_snapshot(collection)
+            self._remember_collection_snapshot(filepath, snapshot)
+            collection._base_snapshot = snapshot
+            collection._base_path = self._path_key(filepath)
         except Exception as exc:  # pragma: no cover - auditing must never block loading
             logger.warning(f"Could not snapshot collection {filename}: {exc}")
         return collection
@@ -191,26 +199,43 @@ class PersistenceManager:
                     logger.warning(f"Failed to remove temporary file {temp_filepath}: {cleanup_err}")
             raise
 
-    def save_collection(self, collection: Collection, filename: str):
-        """Saves a collection to a file."""
+    def save_collection(self, collection: Collection, filename: str, *, force: bool = False):
+        """Saves a collection to a file.
+
+        If the file changed since ``collection`` was loaded (or last saved), the
+        other changes are merged into it instead of being overwritten, and
+        ``collection`` is updated in place to the merged state. Changes that
+        cannot be combined raise :class:`SaveConflictError` and nothing is
+        written; ``force=True`` overwrites anyway (after the user confirmed).
+        """
         filename = sanitize_collection_filename(filename)
         if not filename.endswith(('.json', '.yaml', '.yml')):
             raise ValueError("Unsupported file format")
 
         logger.info(f"Saving collection: {filename}")
         filepath = os.path.join(self.data_dir, filename)
-        data = collection.model_dump(mode='json')
-
-        def _write(f):
-            if filename.endswith('.json'):
-                json.dump(data, f, indent=2)
-            else:
-                yaml.safe_dump(data, f)
 
         # One writer per file from "before" to the history entry, so the
         # recorded change is exactly what this write did to the file on disk.
         with lock_for(filepath):
             before = self._collection_snapshot_on_disk(filename, filepath)
+            # Only a copy loaded from this very file can be stale; a copy saved
+            # under another name (save as, import) is written as given.
+            same_file = collection._base_path == self._path_key(filepath)
+            base = collection._base_snapshot if same_file else None
+            if base is not None and before is None:
+                if not force:
+                    raise SaveConflictError(f"Collection {filename}", [], gone=True)
+            elif base is not None and before is not base and before != base:
+                self._merge_into_collection(collection, base, before, filename, prefer_mine=force)
+            data = collection.model_dump(mode='json')
+
+            def _write(f):
+                if filename.endswith('.json'):
+                    json.dump(data, f, indent=2)
+                else:
+                    yaml.safe_dump(data, f)
+
             try:
                 self._atomic_write_text(filepath, _write)
             except Exception as e:
@@ -218,7 +243,31 @@ class PersistenceManager:
                 raise
             after = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, after)
+            collection._base_snapshot = after
+            collection._base_path = self._path_key(filepath)
             audit_snapshots.record_collection_change(filename, before, after)
+
+    @staticmethod
+    def _merge_into_collection(collection: Collection, base: dict, theirs: dict, filename: str,
+                               prefer_mine: bool = False) -> None:
+        """Replace ``collection``'s content by base -> theirs plus base -> collection (#585).
+
+        ``prefer_mine`` resolves conflicts in favour of ``collection`` and still
+        keeps every other change made elsewhere ("Overwrite with mine").
+        """
+        mine = audit_snapshots.collection_snapshot(collection)
+        if mine == base:
+            merged = theirs
+        else:
+            merged = merge_collection_snapshots(base, mine, theirs, f"Collection {filename}", prefer_mine=prefer_mine)
+        rebuilt = audit_snapshots.collection_from_full(
+            {"meta": merged["meta"], "cards": merged["entries"], "storage": merged["storage"]}
+        )
+        collection.name = merged["meta"].get("name") or collection.name
+        collection.description = merged["meta"].get("description")
+        collection.cards = rebuilt.cards
+        collection.storage_definitions = rebuilt.storage_definitions
+        logger.info(f"Merged changes made elsewhere into {filename} before saving")
 
     @contextmanager
     def collection_lock(self, filename: str) -> Iterator[None]:
@@ -253,6 +302,83 @@ class PersistenceManager:
             os.remove(filepath)
             self._remember_collection_snapshot(filepath, None)
             audit_snapshots.record_collection_change(filename, before, None)
+
+    def rename_collection(self, old_filename: str, new_filename: str, new_name: Optional[str] = None) -> Collection:
+        """Rename a collection file (and optionally its display name) as one locked step.
+
+        The undo changelog moves with the file, and the history records the rename
+        under both the old and the new filename (one correlation id), so either
+        timeline leads to the other.
+        """
+        old_filename = sanitize_collection_filename(old_filename)
+        new_filename = sanitize_collection_filename(new_filename)
+        if not new_filename.endswith(('.json', '.yaml', '.yml')):
+            raise ValueError("Unsupported file format")
+        old_path = os.path.join(self.data_dir, old_filename)
+        new_path = os.path.join(self.data_dir, new_filename)
+        with locks_for([old_path, new_path]):
+            if not os.path.exists(old_path):
+                raise FileNotFoundError(f"Collection file {old_filename} not found.")
+            same_file = old_filename.lower() == new_filename.lower()
+            if not same_file and any(f.lower() == new_filename.lower() for f in os.listdir(self.data_dir)):
+                raise FileExistsError(f"Collection file {new_filename} already exists.")
+            if (same_file and old_filename != new_filename and os.path.exists(new_path)
+                    and not os.path.samefile(old_path, new_path)):
+                raise FileExistsError(f"Collection file {new_filename} already exists.")
+            collection = self._read_collection_file(old_filename, old_path)
+            old_name = collection.name
+            if new_name is not None:
+                collection.name = new_name
+            if old_filename == new_filename and collection.name == old_name:
+                return collection
+            data = collection.model_dump(mode='json')
+
+            def _write(f):
+                if new_filename.endswith('.json'):
+                    json.dump(data, f, indent=2)
+                else:
+                    yaml.safe_dump(data, f)
+
+            if same_file and old_filename != new_filename:
+                # Case-only rename on a case-insensitive file system: go via a temp name.
+                tmp_path = old_path + ".renaming"
+                os.replace(old_path, tmp_path)
+                try:
+                    self._atomic_write_text(new_path, _write)
+                except Exception:
+                    os.replace(tmp_path, old_path)
+                    raise
+                os.remove(tmp_path)
+            else:
+                self._atomic_write_text(new_path, _write)
+                if old_filename != new_filename:
+                    os.remove(old_path)
+            self._remember_collection_snapshot(old_path, None)
+            self._remember_collection_snapshot(new_path, audit_snapshots.collection_snapshot(collection))
+            self._move_changelog(old_filename, new_filename)
+            before = {"filename": old_filename, "name": old_name}
+            after = {"filename": new_filename, "name": collection.name}
+            summary = f"Renamed collection {old_filename} ({old_name}) to {new_filename} ({collection.name})"
+            with audit.batch("Rename collection"):
+                audit.record("collection", new_filename, "rename", before=before, after=after, summary=summary,
+                             metadata={"renamed_from": old_filename})
+                if old_filename != new_filename:
+                    audit.record("collection", old_filename, "rename", before=before, after=after, summary=summary,
+                                 metadata={"renamed_to": new_filename})
+        return collection
+
+    @staticmethod
+    def _move_changelog(old_filename: str, new_filename: str) -> None:
+        if old_filename == new_filename:
+            return
+        from src.core.changelog_manager import changelog_manager
+        old_log = changelog_manager._get_filepath(old_filename)
+        new_log = changelog_manager._get_filepath(new_filename)
+        try:
+            if os.path.exists(old_log) and not os.path.exists(new_log):
+                os.replace(old_log, new_log)
+        except OSError as exc:
+            logger.warning(f"Could not move the undo changelog of {old_filename}: {exc}")
 
     # --- Deck Management ---
 
@@ -599,13 +725,21 @@ class PersistenceManager:
                     elif current_section == 'side':
                         deck.side.append(card_id)
 
+            deck._base_sections = audit_snapshots.deck_sections(deck)
+            deck._base_path = self._path_key(filepath)
             return deck
         except Exception as e:
             logger.error(f"Error loading deck {filename}: {e}")
             raise
 
-    def save_deck(self, deck: Deck, filename: str, group: str = 'main'):
-        """Atomically saves a deck to a .ydk file in a specific group."""
+    def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False) -> Deck:
+        """Atomically saves a deck to a .ydk file in a specific group.
+
+        If the file changed since ``deck`` was loaded (or last saved), the other
+        side's additions and removals are merged into ``deck`` (in place) before
+        writing, so they are not lost (#585). ``force=True`` overwrites.
+        Returns ``deck``.
+        """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
         logger.info(f"Saving deck: {filename} to group {clean_group}")
 
@@ -625,14 +759,25 @@ class PersistenceManager:
 
         with lock_for(filepath):
             before = audit_snapshots.read_ydk_sections(filepath)
+            base = deck._base_sections if deck._base_path == self._path_key(filepath) else None
+            if base is not None and before is None and not force:
+                raise SaveConflictError(f"Deck {clean_group}/{filename}", [], gone=True)
+            if not force and base is not None and before is not None and before != base:
+                merged = merge_deck_sections(base, audit_snapshots.deck_sections(deck), before)
+                deck.main, deck.extra, deck.side = merged["main"], merged["extra"], merged["side"]
+                logger.info(f"Merged changes made elsewhere into deck {filename} before saving")
             try:
                 self._atomic_write_text(filepath, _write)
             except Exception as e:
                 logger.error(f"Error saving deck {filename}: {e}")
                 raise
+            after = audit_snapshots.deck_sections(deck)
+            deck._base_sections = {k: list(v) for k, v in after.items()}
+            deck._base_path = self._path_key(filepath)
             audit_snapshots.record_deck_save(
-                audit_snapshots.deck_entity_id(clean_group, filename), before, audit_snapshots.deck_sections(deck)
+                audit_snapshots.deck_entity_id(clean_group, filename), before, after
             )
+        return deck
 
     def save_deck_content(self, content: str, filename: str, group: str = 'main'):
         """Atomically saves raw .ydk content to a deck file in a specific group."""
