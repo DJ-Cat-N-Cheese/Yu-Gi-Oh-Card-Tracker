@@ -117,4 +117,34 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 curl -s -H "Authorization: Bearer $KEY" -H "X-OpenYuGi-Source: mcp" $OPENYUGI/api/v1/collections
 ```
 
+## Catalog (card database) routes
+
+Changes need `admin`; reads need `read`. All take `?language=en` (two letters, default `en`).
+Every change is kept in the catalog overlay so it survives database refreshes (see
+`docs/Catalog.md`) and is written to the history.
+
+| Method and path | Does |
+| --- | --- |
+| `GET /api/v1/db/overlay`, `GET /api/v1/db/overlay/summary` | The overlay document (for export/backups) and counts of local edits |
+| `PUT /api/v1/db/overlay` | Validate, replace and apply the overlay (e.g. from a backup) |
+| `POST /api/v1/db/refresh` | Download the card database again (`{"language": "en"}`); local edits are re-applied |
+| `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
+| `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...) |
+| `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |
+| `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`) |
+| `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`) |
+| `DELETE /api/v1/db/cards/{id}/variants/{variant_id}` | Delete a variant |
+| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`) |
+| `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
+| `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
+| `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`) |
+| `GET /api/v1/banlists`, `GET /api/v1/banlists/{name}` | Banlist names and one banlist |
+| `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`) |
+| `POST /api/v1/banlists/refresh` | Download the TCG, OCG, Goat and Genesys banlists again |
+
+```bash
+curl -s -X PATCH -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"desc": "Corrected text"}' $OPENYUGI/api/v1/db/cards/46986414
+```
+
 The full list of routes, request bodies and responses is in `/api/docs`.

@@ -412,6 +412,15 @@ class DbEditorPage:
             else:
                  ui.notify(f"Variant already exists: {set_code} / {rarity}", type='warning')
 
+        async def on_save_card(fields):
+            try:
+                await ygo_service.update_card_fields(row.api_card.id, fields, self.state['language'])
+            except (KeyError, ValueError) as exc:
+                logger.warning(f"Card edit rejected: {exc}")
+                return False
+            await self.load_data()
+            return True
+
         try:
             await self.single_card_view.open_db_edit_view(
                 card=row.api_card,
@@ -422,7 +431,8 @@ class DbEditorPage:
                 on_save_callback=on_save,
                 on_delete_callback=on_delete,
                 on_add_callback=on_add,
-                known_variants=all_card_rows
+                known_variants=all_card_rows,
+                on_save_card_callback=on_save_card,
             )
             logger.info("Edit view opened successfully")
         except Exception as e:

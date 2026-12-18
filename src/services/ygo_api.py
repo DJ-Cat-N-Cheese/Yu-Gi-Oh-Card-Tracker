@@ -377,7 +377,8 @@ class YugiohService:
             return
         if lang_doc.get("migrated_at"):
             return
-        derived = catalog_overlay.derive_overlay_from_local(local_cards, api_cards) if local_cards else None
+        derived = (catalog_overlay.derive_overlay_from_local(local_cards, api_cards, lang_doc)
+                   if local_cards else None)
         counts: Dict[str, int] = {}
 
         def mutate(doc: Dict[str, Any]) -> None:

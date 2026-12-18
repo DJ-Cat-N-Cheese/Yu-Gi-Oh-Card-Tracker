@@ -675,7 +675,8 @@ def _dedupe(variants: List[ApiCardSet], preferred: Set[str]) -> List[ApiCardSet]
 # --------------------------------------------------------------------------- migration
 
 
-def derive_overlay_from_local(local_cards: List[ApiCard], api_cards: List[ApiCard]) -> Dict[str, Any]:
+def derive_overlay_from_local(local_cards: List[ApiCard], api_cards: List[ApiCard],
+                              existing: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Best-effort overlay for a database edited before overlays existed.
 
     Derived (from comparing the local file with a fresh download):
@@ -690,7 +691,11 @@ def derive_overlay_from_local(local_cards: List[ApiCard], api_cards: List[ApiCar
     an upstream errata), variant and card deletions (indistinguishable from
     printings new upstream) and prefix renames as rules (they become per-variant
     edits, so cards added upstream to the old prefix later are not renamed).
+
+    Variants that the ``existing`` overlay's set rules already explain (a rename
+    made after the upgrade but before the first refresh) are not derived again.
     """
+    rules = _RuleMapper((existing or {}).get("set_rules") or [])
     lang_doc = empty_language()
     api_by_id = {c.id: c for c in api_cards}
     for local in local_cards:
@@ -711,6 +716,9 @@ def derive_overlay_from_local(local_cards: List[ApiCard], api_cards: List[ApiCar
             vid = generate_variant_id(api_card.id, s.set_code, s.set_rarity, image_id)
             api_by_vid[vid] = s.model_copy(update={"image_id": image_id, "variant_id": vid})
             api_keys.add(_identity_key(s.set_code, s.set_rarity, image_id))
+            mapped = rules.code(s.set_code)
+            if mapped and mapped != s.set_code:
+                api_keys.add(_identity_key(mapped, s.set_rarity, image_id))
         for variant in local.card_sets:
             vid = variant.variant_id
             if not vid or _variant_key(variant) in api_keys:

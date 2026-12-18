@@ -200,6 +200,21 @@ def test_migration_derives_custom_cards_variants_and_edits(tmp_path, monkeypatch
     assert 950000000 in cards and ("PRO-1", "Common") in _codes(cards[3])
 
 
+def test_migration_skips_variants_explained_by_existing_rules(tmp_path, monkeypatch, audit_dir):
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(tmp_path / "db"))
+    service = ygo_api.YugiohService()
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        asyncio.run(service.fetch_card_database("en"))
+    # Simulate an upgrade: no migration yet, then a rename before the first refresh.
+    service.overlay.update("en", lambda doc: doc.update({"migrated_at": None}))
+    asyncio.run(service.bulk_update_set_prefix("LOB", "LOB2"))
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        asyncio.run(service.fetch_card_database("en"))
+    lang = service.get_overlay()["languages"]["en"]
+    assert lang["migrated_at"] and lang["cards"] == {}
+    assert _codes(_cards(service)[1]) == [("LOB2-EN001", "Ultra Rare"), ("SDK-001", "Ultra Rare")]
+
+
 def test_overlay_validation_and_import(svc):
     with pytest.raises(catalog_overlay.OverlayError):
         catalog_overlay.validate_overlay({"schema_version": 99, "languages": {}})
