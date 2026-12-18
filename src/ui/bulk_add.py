@@ -52,6 +52,14 @@ def get_grouping_key_parts(set_code: str):
     # Fallback
     return set_code, 'UNKNOWN', '000'
 
+# Library and Collection side by side from lg up; stacked (each 70% of the screen) on
+# phones, where two half-width panes left no room for search or the card grid.
+BULK_ADD_PANES_CLASSES = (
+    'w-full gap-4 flex-col lg:flex-row lg:flex-nowrap lg:h-[calc(100vh-140px)] relative z-[60]'
+)
+BULK_ADD_PANE_CLASSES = 'w-full lg:w-1/2 h-[70vh] lg:h-full oy-card flex flex-col overflow-hidden'
+
+
 @dataclass
 class LibraryEntry:
     id: str # Unique ID for UI (card_id + variant hash)
@@ -2135,9 +2143,9 @@ class BulkAddPage:
         self.warning_dialog = ui.dialog()
         self.render_header()
 
-        with ui.row().classes('w-full h-[calc(100vh-140px)] gap-4 flex-nowrap relative z-[60]').props('id="bulk-add-container"').on('card_drop', self.handle_drop):
+        with ui.row().classes(BULK_ADD_PANES_CLASSES).props('id="bulk-add-container"').on('card_drop', self.handle_drop):
             # Left: Library
-            with ui.column().classes('w-1/2 h-full oy-card flex flex-col overflow-hidden'):
+            with ui.column().classes(BULK_ADD_PANE_CLASSES):
                 # Header
                 with ui.row().classes('w-full p-2 bg-white/[.03] border-b border-white/10 items-center justify-between gap-2 flex-nowrap overflow-x-auto'):
                     ui.label('Library').classes('oy-display text-base font-semibold text-white px-2')
@@ -2188,7 +2196,7 @@ class BulkAddPage:
                          self.render_library_content()
 
             # Right: Collection
-            with ui.column().classes('w-1/2 h-full oy-card flex flex-col overflow-hidden'):
+            with ui.column().classes(BULK_ADD_PANE_CLASSES):
                 # Header
                 with ui.row().classes('w-full p-2 bg-white/[.03] border-b border-white/10 items-center justify-between gap-2 flex-nowrap overflow-x-auto'):
                     ui.label('Collection').classes('oy-display text-base font-semibold text-white px-2')
