@@ -52,7 +52,7 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_VERSION = 1
 AUDIT_DIR = os.path.join("data", "audit")
-SOURCES = ("ui", "api", "mcp", "import", "scan", "system")
+SOURCES = ("ui", "api", "mcp", "import", "scan", "system", "legacy")
 DEFAULT_MAX_DIFF_ITEMS = 200
 _REDACTED = "[redacted]"
 _SECRET_NAMES = frozenset({
@@ -382,6 +382,47 @@ class AuditLog:
         self._notify(public)
         return public
 
+    def import_entries(self, entries: List[Dict[str, Any]]) -> Dict[str, int]:
+        """Write complete entries built elsewhere (legacy conversion) into the month file
+        of their own timestamp. Entries whose id is already in the log are skipped, so
+        importing the same entries again writes nothing. Values are redacted as usual."""
+        by_month: Dict[str, List[Dict[str, Any]]] = {}
+        for entry in entries:
+            clean = dict(entry)
+            for key in ("before", "after", "metadata"):
+                if key in clean:
+                    clean[key] = redact_secrets(clean[key])
+            for key in ("entity_id", "summary"):
+                if isinstance(clean.get(key), str):
+                    clean[key] = redact_text(clean[key])
+            by_month.setdefault(clean["timestamp"][:7], []).append(clean)
+        written = skipped = 0
+        with self._lock:
+            for month, items in sorted(by_month.items()):
+                path = os.path.join(self.directory, f"{month}.jsonl")
+                present = self._ids_in_file(path)
+                fresh = []
+                for item in sorted(items, key=lambda e: (e["timestamp"], e["id"])):
+                    if item["id"] in present:
+                        skipped += 1
+                        continue
+                    present.add(item["id"])
+                    fresh.append(item)
+                if fresh:
+                    self._append_lines(path, fresh)
+                    written += len(fresh)
+        return {"written": written, "already_present": skipped}
+
+    @staticmethod
+    def _ids_in_file(path: str) -> set:
+        ids = set()
+        if not os.path.exists(path):
+            return ids
+        for raw in _read_jsonl(path):
+            if isinstance(raw, dict) and raw.get("id"):
+                ids.add(raw["id"])
+        return ids
+
     def recover(self) -> Dict[str, Any]:
         """Load the spool (e.g. at startup) and write whatever is pending."""
         with self._lock:
@@ -549,7 +590,13 @@ class AuditLog:
         return False
 
     def _append_line(self, path: str, entry: Dict[str, Any]) -> None:
-        line = (json.dumps(entry, ensure_ascii=False, separators=(",", ":"), default=str) + "\n").encode("utf-8")
+        self._append_lines(path, [entry])
+
+    def _append_lines(self, path: str, entries: List[Dict[str, Any]]) -> None:
+        """Append entries with one write and one flush to disk (same guarantees as one line)."""
+        line = "".join(
+            json.dumps(entry, ensure_ascii=False, separators=(",", ":"), default=str) + "\n" for entry in entries
+        ).encode("utf-8")
         directory = os.path.dirname(path)
         os.makedirs(directory, exist_ok=True)
         created = not os.path.exists(path)
