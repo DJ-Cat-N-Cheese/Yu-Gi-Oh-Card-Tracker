@@ -18,7 +18,7 @@ same operation. Entries are never edited or deleted. An undo is recorded as a ne
 |---|---|
 | `id` | Unique id, sortable in write order |
 | `timestamp` | UTC, ISO 8601 with milliseconds (`...Z`) |
-| `actor` | `{kind, name, key_id}`: `user`/`api_key`/`system`; default `local-user` |
+| `actor` | `{kind, name, key_id}`: `user`/`api_key`/`system`; the owner appears under the configured username (`local-user` only if none is known) |
 | `source` | `ui`, `api`, `mcp`, `import`, `scan` or `system` |
 | `entity_type`, `entity_id` | What changed, see the table below |
 | `action` | `create`, `update`, `delete`, `rename`, `move`, `import`, `undo`, `bulk_update`, ... |

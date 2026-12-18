@@ -106,6 +106,24 @@ def redact_secrets(value: Any) -> Any:
     return value
 
 
+FALLBACK_USER_NAME = "local-user"
+
+
+def _resolve_actor_name(actor: Any) -> str:
+    """The owner is recorded under the configured username, wherever the change
+    came from (UI event handlers never pass the HTTP middleware). ``local-user``
+    is only the fallback when no username is known. Reads the username only."""
+    if actor.kind != "user" or actor.name != FALLBACK_USER_NAME:
+        return actor.name
+    try:
+        from src.core.config import config_manager  # lazy: config imports this module
+
+        username = config_manager.get_auth_username()
+    except Exception:
+        return actor.name
+    return username.strip() if isinstance(username, str) and username.strip() else actor.name
+
+
 # --------------------------------------------------------------------------- diffs
 
 
@@ -284,6 +302,7 @@ class AuditLog:
                      correlation_id, source, metadata) -> Dict[str, Any]:
         now = _utc_now()
         actor = get_current_actor()
+        actor_name = _resolve_actor_name(actor)
         scope = _scope.get()
         resolved_source = source or (scope.source if scope and scope.source else None) or actor.source or "ui"
         if resolved_source not in SOURCES:
@@ -292,7 +311,7 @@ class AuditLog:
             "schema_version": SCHEMA_VERSION,
             "id": _new_id(now),
             "timestamp": now.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
-            "actor": {"kind": actor.kind, "name": actor.name, "key_id": actor.key_id},
+            "actor": {"kind": actor.kind, "name": actor_name, "key_id": actor.key_id},
             "source": resolved_source,
             "entity_type": str(entity_type),
             "entity_id": str(entity_id),

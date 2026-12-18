@@ -41,6 +41,16 @@ def _card(card_id: int = 1, name: str = "Blue-Eyes White Dragon") -> ApiCard:
     )
 
 
+OWNER = "owner-test"
+
+
+@pytest.fixture(autouse=True)
+def configured_owner(monkeypatch):
+    from src.core.config import config_manager
+
+    monkeypatch.setattr(config_manager, "get_auth_username", lambda: OWNER)
+
+
 @pytest.fixture
 def audit_dir(tmp_path):
     directory = tmp_path / "audit"
@@ -264,7 +274,7 @@ def test_every_mutating_path_writes_an_entry_with_before_and_after(name, tmp_pat
         assert entry["after"] is not None
     elif action == "delete":
         assert entry["before"] is not None
-    assert entry["actor"]["name"] == "local-user"
+    assert entry["actor"]["name"] == OWNER
     assert entry["schema_version"] == 1
     assert entry["timestamp"].endswith("Z")
 
@@ -606,4 +616,31 @@ def test_actor_survives_the_thread_hop_of_io_bound(audit_dir, monkeypatch):
     for entry in (a, b):
         assert entry["actor"] == {"kind": "api_key", "name": "agent", "key_id": "k2"}
         assert entry["source"] == "mcp" and entry["operation"] == "Threaded op"
-    assert c["actor"]["name"] == "local-user"
+    assert c["actor"]["name"] == OWNER
+
+
+def test_default_actor_is_the_configured_username(audit_dir, monkeypatch):
+    """UI handlers never pass the HTTP middleware: the owner still shows by username."""
+    from src.core.config import ConfigManager, config_manager
+
+    entry = audit.record("deck", "a", "update", before={}, after={"x": 1})
+    assert entry["actor"] == {"kind": "user", "name": OWNER, "key_id": None}
+
+    # Real lookup reads only the username, never the password hash.
+    manager = ConfigManager.__new__(ConfigManager)
+    manager.config = {"auth_username": "dj"}  # no auth_password_hash key at all
+    monkeypatch.setattr(config_manager, "get_auth_username", manager.get_auth_username)
+    monkeypatch.delenv("OPENYUGI_ADMIN_USERNAME", raising=False)
+    assert audit.record("deck", "a", "update", before={}, after={"x": 2})["actor"]["name"] == "dj"
+
+    # API keys and explicit actors keep their own name.
+    with acting_as(Actor(kind="api_key", name="agent", key_id="k1", source="api")):
+        assert audit.record("deck", "a", "update", before={}, after={"x": 3})["actor"]["name"] == "agent"
+
+
+@pytest.mark.parametrize("lookup", [lambda: "", lambda: (_ for _ in ()).throw(KeyError("auth_username"))])
+def test_default_actor_falls_back_to_local_user(audit_dir, monkeypatch, lookup):
+    from src.core.config import config_manager
+
+    monkeypatch.setattr(config_manager, "get_auth_username", lookup)
+    assert audit.record("deck", "a", "update", before={}, after={"x": 1})["actor"]["name"] == "local-user"
