@@ -19,7 +19,9 @@ from src.services import auth_middleware, scan_api
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 from tests.api_coverage_helpers import build_env
 
-IMAGES = os.path.join("data", "images")
+# tests/conftest.py runs tests in a temporary directory; card images live in the checkout.
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+IMAGES = os.path.join(REPO, "data", "images")
 REAL_LOAD = type(common.ygo_service).load_card_database.__get__(common.ygo_service)
 ASH, CAT, ABAKI = 14558127, 24140059, 12694768
 
@@ -130,7 +132,10 @@ def test_scans_run_off_the_event_loop(api, monkeypatch):
 # --------------------------------------------------------------------------- real pipeline
 
 @needs_scanner
-def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api):
+def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monkeypatch):
+    # The pipeline reads data/images and its art-index cache relative to the working directory.
+    # Collections, keys and the audit log stay isolated by the fixture.
+    monkeypatch.chdir(REPO)
     c = api.client
     r = c.post("/api/v1/scan", files={"file": ("ash.jpg", photo(ASH), "image/jpeg")})
     assert r.status_code == 200, r.text

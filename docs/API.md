@@ -107,6 +107,7 @@ nested folders as `Tournament/2026`). Every file and folder name is checked agai
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
 | History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`) |
+| Scan | `GET /scan/status`, `POST /scan`, `POST /scan/{scan_id}/commit` (see "Photo scan" below) |
 
 Every change is recorded in the history with the calling key as actor. Conflicts give `409`
 (name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the
@@ -120,6 +121,41 @@ the JSON export is unchanged.
 
 A deck's `PUT` replaces its cards as sent; a page that has the same collection or deck open
 merges that change into its next save (see `docs/History.md`, "Concurrent edits").
+
+## Photo scan
+
+Identify a card from one photo with the same pipeline as the Scan page (card detection, OCR of name,
+set id and passcode, YOLO art match), then add the chosen printing.
+
+- `GET /scan/status` (read): `{"available", "missing", "message"}`. The scanner's dependencies
+  (OpenCV, EasyOCR, docTR, Ultralytics, langdetect) are optional; without them every `POST /scan`
+  answers `503` with this object instead of failing.
+- `POST /scan?rotation=0|90|180|270&max_candidates=5` (write): the photo as the multipart field
+  `file`, the raw body (`Content-Type: image/jpeg`), or JSON `{"image_base64": "..."}` (a `data:` URL
+  prefix is accepted). JPEG, PNG or WebP, at most 10 MB (`413`; as base64 the request body is capped,
+  so about 7.5 MB of image), at most 40 megapixels and at least 64 px per side (`422`); other types
+  give `415`. One scan runs at a time; a request that waits longer than 60 s gets `503`, a scan
+  over 120 s `504`.
+  The answer has `scan_id`, `card_detected`, `best` and up to `max_candidates` ranked `candidates`,
+  each with `rank`, `card_id`, `name`, `set_code`, `rarity`, `image_id`, `variant_id`, `language`,
+  `first_edition`, `score`, `confidence` (0 to 1) and `why` (the evidence: OCR'd name, set id,
+  passcode, art match). It also has `overall_confidence`, `auto_accept`, `ambiguous`,
+  `review_reason`, the OCR text, `seconds`, `photo_stored: false` and `expires_in_seconds`.
+  Nothing is added to a collection.
+- `POST /scan/{scan_id}/commit` (write): `{"collection": "main.json", "rank": 1, "quantity": 1,
+  "condition": "Near Mint", "language": null, "first_edition": null, "storage_location": null}`
+  adds that candidate through the same code as `POST /collections/{f}/cards`. Language and edition
+  default to what the scan read. It is recorded in the history as one operation with source `scan`,
+  `via: api` and the key as actor. Unknown or expired `scan_id` gives `404`; a `rank` beyond the
+  candidates gives `400`.
+
+Retention: the photo is never written to disk or logged. It is decoded in memory and dropped when
+the scan ends. Only the scan's text result (candidates, OCR text) is kept, in memory, for 30
+minutes (at most 200 scans) so it can be committed, and it is gone on restart.
+
+Limits: works best with the whole card visible on a contrasting background. A tight crop is
+retried with an added border. A card whose edges are cut off by the photo is often not detected;
+send a wider shot.
 
 ## Examples
 
