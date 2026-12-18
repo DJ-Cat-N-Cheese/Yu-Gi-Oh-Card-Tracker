@@ -402,7 +402,8 @@ async def update_collection_details(filename: str, request: CollectionUpdateRequ
 
 
 UI_STATE_COLLECTION_KEYS = ("collection_selected_file", "bulk_selected_collection",
-                            "deck_builder_last_collection", "last_collection")
+                            "deck_builder_last_collection", "last_collection", "storage_selected_file",
+                            "import_last_collection", "scan_target_collection")
 
 
 @router.post("/collections/{filename}/rename", response_model=Collection)

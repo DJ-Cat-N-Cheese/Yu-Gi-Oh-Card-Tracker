@@ -5,7 +5,8 @@ from src.core.changelog_manager import changelog_manager, ChangelogManager
 from src.core.models import Deck, Collection
 from src.services.ygo_api import ygo_service, ApiCard
 from src.services.deck_import_service import fetch_ygoprodeck_deck
-from src.core.save_merge import rebase_live_deck
+from src.core.save_merge import SaveConflictError, rebase_live_deck
+from src.ui.save_conflict import ask_deck_reload
 from src.services.banlist_service import banlist_service
 from src.services.image_manager import image_manager
 from src.services.search_service import SearchService, search_service
@@ -795,6 +796,8 @@ class DeckBuilderPage:
         deck_copy, filename, group = payload
         try:
             await self._save_deck_copy(deck_copy, filename, group)
+        except SaveConflictError:
+            pass  # the dialog already explains it
         except Exception as e:
             logger.error(f"Error saving deck {filename}: {e}")
             ui.notify(f"Error saving deck: {e}", type='negative')
@@ -804,7 +807,20 @@ class DeckBuilderPage:
         loaded (e.g. through the API) are merged, not overwritten (#585), and
         then shown in the editor."""
         sent = {"main": list(deck_copy.main), "extra": list(deck_copy.extra), "side": list(deck_copy.side)}
-        await run.io_bound(in_current_context(persistence.save_deck), deck_copy, filename, group)
+        try:
+            await run.io_bound(in_current_context(persistence.save_deck), deck_copy, filename, group)
+        except SaveConflictError as exc:
+            logger.warning(str(exc))
+            client = getattr(self, '_save_client', None)
+            try:
+                if client is not None:
+                    with client:
+                        ask_deck_reload(exc)
+                else:
+                    ask_deck_reload(exc)
+            except RuntimeError:  # page closed meanwhile
+                pass
+            raise
         live = self.state.get('current_deck')
         same_deck = (live is not None and f"{self.state.get('current_deck_name')}.ydk" == filename
                      and self.state.get('current_deck_group') == group)
@@ -855,6 +871,8 @@ class DeckBuilderPage:
                 ui.notify('Deck saved.', type='positive')
                 self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
                 self.render_header.refresh()
+        except SaveConflictError:
+            pass  # the dialog already explains it
         except Exception as e:
             logger.error(f"Error saving deck: {e}")
             ui.notify(f"Error saving deck: {e}", type='negative')

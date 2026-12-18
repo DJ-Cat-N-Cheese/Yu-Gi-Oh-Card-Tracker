@@ -197,3 +197,15 @@ def test_language_and_purchase_date_are_validated(client, env):
     assert bad_batch.status_code == 422
     good = client.patch("/api/v1/collections/main.json/entries", json={"entry": ref, "changes": {"purchase_date": "2026-12-01"}})
     assert good.status_code == 200, good.text
+
+
+def test_rename_moves_every_page_selection_to_the_new_file(client, env):
+    """Found in the R1-02 browser check: the storage page fell back to another collection."""
+    from src.api.routes_collections import UI_STATE_COLLECTION_KEYS
+
+    _seed(env)
+    env.pm.save_ui_state({key: "main.json" for key in UI_STATE_COLLECTION_KEYS})
+    assert client.post("/api/v1/collections/main.json/rename", json={"new_name": "binder.json"}).status_code == 200
+    state = env.pm.load_ui_state()
+    assert {state[key] for key in UI_STATE_COLLECTION_KEYS} == {"binder.json"}
+    assert "storage_selected_file" in UI_STATE_COLLECTION_KEYS

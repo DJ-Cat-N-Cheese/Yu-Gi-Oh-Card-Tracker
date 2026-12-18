@@ -77,3 +77,27 @@ def _ask(collection: Collection, filename: str, exc: SaveConflictError) -> None:
                 ui.button('Overwrite with mine', on_click=overwrite).props('outline color=negative')
             ui.button('Reload', icon='refresh', on_click=ui.navigate.reload).props('color=primary')
     dialog.open()
+
+
+def ask_deck_reload(exc: SaveConflictError) -> None:
+    """A deck save was refused (file renamed or deleted elsewhere, or both sides
+    removed the same copies): say so and offer a reload; nothing was written."""
+    with ui.dialog().props('persistent') as dialog, ui.card().classes('w-[540px]'):
+        if exc.gone:
+            ui.label('Deck renamed or deleted elsewhere').classes('text-h6')
+            text = (f'{exc.target} was renamed, moved or deleted since this page loaded it (for example through '
+                    'the API). Your change was not saved, so the old file is not recreated. Reload to continue.')
+        else:
+            ui.label('Deck changed elsewhere').classes('text-h6')
+            text = (f'{exc.target} was changed since this page loaded it and the changes conflict: '
+                    + '; '.join(exc.conflicts[:5]) + '. Nothing was saved. Reload to continue.')
+        ui.label(text).classes('text-sm')
+
+        def cancel() -> None:
+            dialog.close()
+            ui.notify('Your deck changes are not saved.', type='warning', timeout=8000)
+
+        with ui.row().classes('w-full justify-end q-mt-md gap-2'):
+            ui.button('Cancel', on_click=cancel).props('flat color=white')
+            ui.button('Reload', icon='refresh', on_click=ui.navigate.reload).props('color=primary')
+    dialog.open()
