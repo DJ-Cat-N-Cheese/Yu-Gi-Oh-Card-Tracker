@@ -1,11 +1,11 @@
 """Purchases ledger + price history API and Cardmarket purchase import modes (#573, #574)."""
 
 import asyncio
+import contextvars
 from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from nicegui import run as nicegui_run
 from nicegui.storage import set_storage_secret
 
 import main
@@ -65,10 +65,14 @@ def api(tmp_path, monkeypatch, stores):
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
 
     async def threaded_io_bound(func, *args, **kwargs):
+        # Like src.services.async_utils.io_bound: a worker thread with the caller's context.
         loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+        ctx = contextvars.copy_context()
+        return await loop.run_in_executor(None, lambda: ctx.run(func, *args, **kwargs))
 
-    monkeypatch.setattr(nicegui_run, "io_bound", threaded_io_bound)
+    # Patch the routers' helper directly: other tests may leave nicegui.run replaced by a mock.
+    monkeypatch.setattr(price_routes, "io_bound", threaded_io_bound)
+    monkeypatch.setattr(purchase_routes, "io_bound", threaded_io_bound)
     client = TestClient(main.app, follow_redirects=False)
     keys = {scope: key_service.create_key(f"{scope}-key", scope).key for scope in ("read", "write")}
     yield SimpleNamespace(client=client, keys=keys, **vars(stores))
