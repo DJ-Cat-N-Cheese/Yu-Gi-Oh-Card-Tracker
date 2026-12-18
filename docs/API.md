@@ -90,6 +90,29 @@ All authentication errors are JSON `{"detail": "..."}`:
 - Limits are kept in memory per client address and reset on restart.
 - **Client address behind a proxy**: uvicorn rewrites the client address from `X-Forwarded-For` when the connection comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). With a reverse proxy on the same host that *appends* the real client address, limits are per real client. A proxy that passes a client-supplied `X-Forwarded-For` through unchanged lets clients choose their own address and evade the limit; configure the proxy to overwrite it. A proxy on another host is not trusted by default, so all its clients share one address. See #580.
 
+## Routes by area
+
+Scope is `read` for `GET`, `write` for other methods, unless marked **admin**. Collection files are
+addressed as `{filename}` (`main.json`); decks as `/decks/{name}?folder=<path>` (`main` is the root,
+nested folders as `Tournament/2026`). Every file and folder name is checked against path traversal
+(raw, URL-decoded and Unicode-normalized); invalid names give `400`.
+
+| Area | Routes |
+| --- | --- |
+| Collections | `GET/POST /collections`, `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |
+| Cards and entries | `GET/POST /collections/{f}/cards`, `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`, `PATCH /collections/{f}/entries` (`{entry, changes}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack), `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`), `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation) |
+| Storage | `GET/POST /collections/{f}/storage`, `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`), `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP, max 10 MB, stored under a generated name) |
+| Decks | `GET /decks` (filters, `collection` for ownership), `GET /decks/tree`, `POST /decks`, `POST /decks/import` (`ydk` text or a `url` on ygoprodeck.com), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
+| Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**) |
+| Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
+| Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
+| History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`) |
+
+Every change is recorded in the history with the calling key as actor. Conflicts give `409`
+(name taken, nothing changed), missing things `404`. A deck's `PUT` replaces its cards as sent;
+a page that has the same collection or deck open merges that change into its next save
+(see `docs/History.md`, "Concurrent edits").
+
 ## Examples
 
 ```bash
@@ -113,6 +136,12 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 # Import a card from Yugipedia (admin scope)
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"url": "https://yugipedia.com/wiki/Blue-Eyes_White_Dragon"}' $OPENYUGI/api/v1/db/import/card
+
+# Create a deck, then check what is missing from a collection (write / read scope)
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"name": "Dragons", "folder": "Tournament/2026", "main": [89631139, 89631139]}' $OPENYUGI/api/v1/decks
+curl -s -H "Authorization: Bearer $KEY" \
+  "$OPENYUGI/api/v1/decks/Dragons/export?folder=Tournament/2026&format=cardmarket&scope=missing&collection=Binder.json"
 
 # Identify an agent's calls as MCP in the history log
 curl -s -H "Authorization: Bearer $KEY" -H "X-OpenYuGi-Source: mcp" $OPENYUGI/api/v1/collections
