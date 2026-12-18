@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 
 from src.api.auth import Principal, get_principal, require_method_scope, require_scope
 from src.api.models import ApiKeyCreatedResponse, ApiKeyCreateRequest, ApiKeyInfo, WhoAmIResponse
-from src.api.routes import _io_bound
+from src.api.common import _io_bound
 from src.core.actor_context import get_current_actor
 from src.services.api_key_service import ApiKeyStoreUnavailable, api_key_service
 

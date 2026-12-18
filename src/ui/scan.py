@@ -1,5 +1,5 @@
 from nicegui import ui, app, run, events
-from src.core.audit import audit, audited, io_bound as audit_io_bound
+from src.core.audit import audit, audited
 import logging
 import os
 import shutil
@@ -28,6 +28,7 @@ from src.services.scanner.session_state import (
     parse_dhash_hex,
 )
 from src.core.persistence import persistence
+from src.ui.save_conflict import save_collection_from_ui
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
 from src.services.collection_editor import CollectionEditor
 from src.services.undo_service import UndoService
@@ -1897,7 +1898,7 @@ class ScanPage:
             # Revert on Target (Remove cards)
             UndoService.apply_inverse(target_collection, last_change)
             with audit.batch("Undo add from scan", source="scan"):
-                await audit_io_bound(persistence.save_collection, target_collection, self.target_collection_file)
+                await save_collection_from_ui(target_collection, self.target_collection_file)
 
             # Add cards back to Recent Scans
             changes = last_change.get('changes', [])
@@ -2564,7 +2565,7 @@ class ScanPage:
             )
 
             with audit.batch("Add scanned cards", source="scan"):
-                await audit_io_bound(persistence.save_collection, target_collection, self.target_collection_file)
+                await save_collection_from_ui(target_collection, self.target_collection_file)
 
             ui.notify(f"Added {count} cards to {target_collection.name}", type='positive')
             if self.pending_review_count > 0:
