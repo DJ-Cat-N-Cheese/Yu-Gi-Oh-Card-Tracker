@@ -46,6 +46,9 @@ def purchases_page(order_id: Optional[str] = None) -> None:
             if linked:
                 ui.label(f"This order added {linked} card(s) to your collection. Keep them or remove them too?"
                          ).classes("text-sm")
+            elif order.status == "undone":
+                ui.label("The import of this order was undone, so it owns no cards; only the order record is "
+                         "removed and your cards stay.").classes("text-sm")
             else:
                 ui.label("This order did not add cards to a collection (or they were already there); only the "
                          "order record is removed and your cards stay.").classes("text-sm")
