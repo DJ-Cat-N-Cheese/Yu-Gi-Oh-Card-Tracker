@@ -49,6 +49,7 @@ The data structure is hierarchical to support aggregation and variant management
 ### 3.2. Reference Data (`ApiCard`)
 *   `ApiCard` objects are transient (loaded from `card_db.json` cache).
 *   They are **never** serialized into the user's collection JSON.
+*   Local catalog edits live in the **catalog overlay** `data/db/overlay.json` (`src/services/catalog_overlay.py`, `docs/Catalog.md`), applied on every load and refresh. Change the catalog only through `ygo_service` methods (they record the overlay and the history); code that edits `ApiCard` objects and calls `save_card_database` directly loses its change at the next refresh.
 *   The UI joins `CollectionCard` (User Data) with `ApiCard` (Metadata) at runtime using `ygo_service`.
 
 ---

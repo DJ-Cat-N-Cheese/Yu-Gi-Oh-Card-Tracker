@@ -56,7 +56,8 @@ redacted anywhere, including summaries, reasons and ids.
 | `deck` | `folder/name.ydk` | Save, import, rename, duplicate, move, delete; deck details (favorite, tags, notes, cover, format) |
 | `deck_folder` | `Tournament/2026` | Create, rename, delete (with moved or deleted decks), folder style |
 | `card` | card id | Card database edits of up to 20 cards (one entry per card, field-level before/after) |
-| `catalog` | `card_db/en` | Bulk catalog changes such as a database refresh (counts, ids, first diffs; full change in a blob) |
+| `catalog` | `card_db/en` | `refresh_failed` when a refresh is refused (damaged overlay). Bulk catalog changes such as a database refresh: counts, ids, first diffs; the blob holds a compact diff (changed fields, added/removed/changed variants, removed cards in full). Price-only changes are counted (`stats.price_only`, `price_changed_ids`), not stored |
+| `catalog_overlay` | language (`en`) | Local catalog edits kept across refreshes (`data/db/overlay.json`, see `docs/Catalog.md`), including the one-time migration |
 | `catalog_set`, `catalog_sets` | set code, `sets` | Set list (`data/db/sets.json`): names, dates, images |
 | `price` | `daily_card_pricing` | Price writes and imports (changed card/variant/source paths) |
 | `banlist` | banlist name | Banlist downloads and edits |
@@ -107,7 +108,8 @@ always shows the original change, the undo, and the compensating change.
   `{items, total, limit, offset, has_more}`; `total` is `null` when the search stopped
   early, so use `has_more` for paging. Reading needs the `read` scope.
   `GET /api/v1/history/{id}` returns one entry, `GET /api/v1/history/{id}/full` its full
-  before/after, and `GET /api/v1/history/status` the spool state.
+  before/after, and `GET /api/v1/history/status` the spool state and the disk space used
+  (`storage`: log and blob files and bytes, also shown on the History page).
 
 ## For developers: recording changes
 

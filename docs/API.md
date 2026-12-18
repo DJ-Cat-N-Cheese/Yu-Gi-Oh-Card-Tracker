@@ -49,7 +49,7 @@ Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
 
 `src/api/auth.py` provides the dependencies; the middleware has already authenticated the caller and stored a `Principal` on `request.state`.
 
-- **Routes live in one module per area** (`src/api/routes_collections.py`, `routes_decks.py`, `routes_storage.py`, `routes_settings.py`, `routes_db.py`, `routes_history.py`, ...). Create an area router with `make_router("<tag>")` from `src/api/common.py` and register it in `AREA_ROUTERS` in `src/api/routes.py`, the single registration point; `main.py` and `/api/docs` pick it up from there.
+- **Routes live in one module per area** (`src/api/routes_collections.py`, `routes_decks.py`, `routes_storage.py`, `routes_settings.py`, `routes_db.py` (catalog reads, Yugipedia imports), `routes_catalog.py` (catalog administration: overlay, migration, card/variant/set edits, banlists), `routes_history.py`, ...). Create an area router with `make_router("<tag>")` from `src/api/common.py` and register it in `AREA_ROUTERS` in `src/api/routes.py`, the single registration point; `main.py` and `/api/docs` pick it up from there.
 - **Every `/api` route must declare a scope.** `make_router` applies `require_method_scope` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`), as does `src.api.auth_routes.router`; a plain `APIRouter` does **not** inherit it.
 - The guard test in `tests/test_api_keys.py` walks every registered `/api` route (`unscoped_api_routes(main.app)`) and fails CI if one has no declared scope. It also reports mounted sub-apps and raw Starlette/WebSocket routes under `/api/`: those bypass FastAPI dependencies, so they must enforce scopes themselves and say so with `setattr(app_or_endpoint, SCOPE_MARKER, "<scope>")` from `src/api/auth.py`.
 - Fail-closed default: independent of route dependencies, the middleware refuses non-read methods to keys below `write` (403), so a forgotten dependency never lets a `read` key mutate. It cannot infer `admin`, so admin routes must declare it.
@@ -106,6 +106,7 @@ nested folders as `Tournament/2026`). Every file and folder name is checked agai
 | Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**) |
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
+| Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
 | History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`) |
 
 Every change is recorded in the history with the calling key as actor. Conflicts give `409`
@@ -153,6 +154,41 @@ curl -s -H "Authorization: Bearer $KEY" \
 
 # Identify an agent's calls as MCP in the history log
 curl -s -H "Authorization: Bearer $KEY" -H "X-OpenYuGi-Source: mcp" $OPENYUGI/api/v1/collections
+```
+
+## Catalog (card database) routes
+
+Changes need `admin`; reads need `read`. All take `?language=en` (two letters, default `en`).
+Every change is kept in the catalog overlay so it survives database refreshes (see
+`docs/Catalog.md`) and is written to the history.
+
+| Method and path | Does |
+| --- | --- |
+| `GET /api/v1/db/overlay`, `GET /api/v1/db/overlay/summary` | The overlay document (for export/backups) and counts of local edits |
+| `PUT /api/v1/db/overlay` | Validate, replace and apply the overlay (e.g. from a backup) |
+| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`) |
+| `GET /api/v1/db/overlay/migration/report` (admin) | What the migration kept, with items to review |
+| `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |
+| `POST /api/v1/db/overlay/migration/possible-deletions` | Apply, dismiss or undo possible deletions from the report (`{"action": "apply", "ids": ["c:123"]}`) |
+| `DELETE /api/v1/db/cards/{id}/edits?part=fields` | Forget kept edits of a card (`fields`, `variants` or `all`; `variant_id=` for one variant); the next refresh restores upstream. `400` for custom cards |
+| `POST /api/v1/db/refresh` | Download the card database again (`{"language": "en"}`); local edits are re-applied; `409` if the overlay file is damaged |
+| `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
+| `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...) |
+| `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |
+| `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`) |
+| `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`); `409` if it would duplicate another printing |
+| `DELETE /api/v1/db/cards/{id}/variants/{variant_id}` | Delete a variant |
+| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings |
+| `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
+| `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
+| `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`) |
+| `GET /api/v1/banlists`, `GET /api/v1/banlists/{name}` | Banlist names and one banlist |
+| `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`) |
+| `POST /api/v1/banlists/refresh` | Download the TCG, OCG, Goat and Genesys banlists again |
+
+```bash
+curl -s -X PATCH -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: application/json" \
+  -d '{"desc": "Corrected text"}' $OPENYUGI/api/v1/db/cards/46986414
 ```
 
 The full list of routes, request bodies and responses is in `/api/docs`.

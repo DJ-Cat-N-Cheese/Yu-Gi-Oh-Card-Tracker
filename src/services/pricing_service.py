@@ -794,14 +794,9 @@ class PricingService:
 
     async def _update_cardmarket_url(self, card_id: str, variant_id: str, url: str, ygo_service):
         try:
-            cards = await ygo_service.load_card_database("en")
-            card = next((c for c in cards if str(c.id) == card_id), None)
-            if card:
-                variant = next((v for v in card.card_sets if v.variant_id == variant_id), None)
-                if variant:
-                    variant.cardmarket_url = url
-                    await ygo_service.save_card_database(cards, "en")
-                    logger.info(f"Updated cardmarket_url for variant {variant_id} of card {card_id}")
+            # Under the catalog write lock, so a concurrent refresh is never reverted.
+            if await ygo_service.set_variant_cardmarket_url(int(card_id), variant_id, url, "en"):
+                logger.info(f"Updated cardmarket_url for variant {variant_id} of card {card_id}")
         except Exception as e:
             logger.error(f"Failed to update cardmarket_url: {e}")
 
