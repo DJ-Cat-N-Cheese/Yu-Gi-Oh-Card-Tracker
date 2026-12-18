@@ -1,0 +1,120 @@
+# REST API (`/api/v1`)
+
+OpenYuGi exposes a JSON API under `/api/v1` for scripts, agents and the MCP server. Interactive OpenAPI docs live at **`/api/docs`** (schema: `/api/openapi.json`); both need a signed-in browser session or any valid API key.
+
+## Authentication
+
+Every `/api/` request is authenticated in one of two ways:
+
+| Method | How | Scope |
+| --- | --- | --- |
+| Browser session | Sign in through the UI; the session cookie is sent automatically | `admin` (the single local owner) |
+| API key | `Authorization: Bearer oyk_<id>_<secret>` | The key's scope |
+
+UI pages and static files (`/`, `/settings`, `/images/...`) accept **only** the browser session; a bearer key there redirects to `/login`. If a request carries both a session cookie and a bearer key, the key is used.
+
+### Creating keys
+
+- **Settings → API keys**: enter a name, pick a scope and an optional expiry, click **Create key**. The key is shown **once** in a dialog with a copy button; afterwards only its prefix (`oyk_<id>_…`) is shown. Revoke a key from the same table.
+- **CLI** (headless servers; run from the OpenYuGi root directory):
+
+  ```bash
+  python -m src.cli api-key create --name mac-agent --scope write --expires-days 90   # prints the key once on stdout
+  python -m src.cli api-key list
+  python -m src.cli api-key revoke <key-id>
+  ```
+
+  `create` prints only the key on stdout (messages go to stderr), so `KEY=$(python -m src.cli api-key create ...)` works. Changes made with the CLI apply to a running server immediately.
+- **API** (admin scope): `GET /api/v1/keys`, `POST /api/v1/keys` (`{"name", "scope", "expires_in_days"?}`; the response contains `key` once), `DELETE /api/v1/keys/{id}` (revoke).
+
+### Storage and secrecy
+
+- Keys live in `data/api_keys.json` (`schema_version: 1`, file mode `0600`). Only a per-key random salt and `HMAC-SHA256(salt, key)` are stored — never the key. Verification uses a constant-time comparison.
+- Key values are never logged, stored, or shown again after creation. Log lines refer to keys by id and name only.
+- Revoked keys stay in the file with `revoked_at` set so history entries can still name them.
+- `data/api_keys.json` holds credential material: exclude it, and its lock file `data/.api_keys.json.lock`, from backups and exports, like `config.json` and `data/.storage_secret`.
+- OpenYuGi does not terminate TLS. Send keys over the network only through an HTTPS reverse proxy.
+
+## Scopes
+
+Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
+
+| Scope | Allows |
+| --- | --- |
+| `read` | All `GET` requests, `/api/docs`, `/api/openapi.json` |
+| `write` | `read` + mutations of user data (create collections, add/change/remove cards) |
+| `admin` | `write` + deleting whole collections, catalog changes (card/set database, imports), backup/restore, settings, API keys |
+
+### Declaring the scope of a route (for contributors)
+
+`src/api/auth.py` provides the dependencies; the middleware has already authenticated the caller and stored a `Principal` on `request.state`.
+
+- **Every `/api` route must declare a scope.** Give each new router `dependencies=[Depends(require_method_scope)]` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`). Routes added to `src.api.routes.router` or `src.api.auth_routes.router` already have it; a new `APIRouter` does **not** inherit it.
+- The guard test in `tests/test_api_keys.py` walks every registered `/api` route (`unscoped_api_routes(main.app)`) and fails CI if one has no declared scope. It also reports mounted sub-apps and raw Starlette/WebSocket routes under `/api/`: those bypass FastAPI dependencies, so they must enforce scopes themselves and say so with `setattr(app_or_endpoint, SCOPE_MARKER, "<scope>")` from `src/api/auth.py`.
+- Fail-closed default: independent of route dependencies, the middleware refuses non-read methods to keys below `write` (403), so a forgotten dependency never lets a `read` key mutate. It cannot infer `admin`, so admin routes must declare it.
+- Admin routes add `dependencies=[Depends(require_scope("admin"))]` (in `routes.py`: `dependencies=ADMIN`). Use it for catalog, backup, settings and key routes, **including admin `GET`s** that expose sensitive data.
+- A handler that needs the caller can take `principal: Principal = Depends(get_principal)`.
+- Tests of an isolated router can set `app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")` (see `tests/test_api_routes.py`).
+
+## Actor context
+
+The middleware sets a request-scoped actor (`src/core/actor_context.py`) that services read with `get_current_actor()`, e.g. for the history log:
+
+| Caller | `Actor` |
+| --- | --- |
+| Browser session, UI page | `kind="user"`, `name=<username>`, `source="ui"` |
+| Browser session, `/api/` | `kind="user"`, `name=<username>`, `source="api"` |
+| API key | `kind="api_key"`, `name=<key name>`, `key_id=<id>`, `source="api"` |
+| API key with header `X-OpenYuGi-Source: mcp` | as above with `source="mcp"` |
+| No HTTP request (UI events over the websocket, CLI, background jobs) | default `kind="user"`, `name="local-user"`, `source="ui"` unless wrapped in `acting_as(...)`. The owner's name is the configured username everywhere; `local-user` is only the fallback, so readers (history log, #569) should show the default UI actor as the configured username. |
+
+`nicegui.run.io_bound` does **not** carry context variables into its worker thread. Use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`** instead: it runs `func` in a worker thread inside `contextvars.copy_context()`, so the request's actor is visible there. API routes (`_io_bound` in `src/api/routes.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
+
+## Errors
+
+All authentication errors are JSON `{"detail": "..."}`:
+
+| Status | When | `detail` |
+| --- | --- | --- |
+| 401 | No session and no bearer key (header `WWW-Authenticate: Bearer`) | `Not authenticated` |
+| 401 | Unknown, malformed, revoked or expired key | `Invalid API key` |
+| 403 | Valid caller, insufficient scope | `Insufficient scope: requires '<scope>'` |
+| 429 | An invalid key from a client with 10 failed key attempts within 5 minutes; header `Retry-After` | `Too many failed authentication attempts` |
+| 503 | The key store `data/api_keys.json` exists but cannot be read (keys fail closed; nothing is counted against the client, and key creation/revocation is refused until it is fixed or removed) | `API key store unavailable` |
+
+### Rate limiting
+
+- **API keys**: only failed attempts are throttled. A valid key always authenticates, even from a throttled address, so nobody can lock a key holder out by sending bad keys. Guessing is prevented by the key itself (a 256-bit random secret), not by the throttle, which only limits noise and log volume.
+- **Sign-in page**: 10 failed attempts per client within 5 minutes block further sign-ins from that client until the window passes, even with the right password (passwords can be weak). The block is per address, so someone on the same network can delay the owner's sign-in for that time.
+- Limits are kept in memory per client address and reset on restart.
+- **Client address behind a proxy**: uvicorn rewrites the client address from `X-Forwarded-For` when the connection comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). With a reverse proxy on the same host that *appends* the real client address, limits are per real client. A proxy that passes a client-supplied `X-Forwarded-For` through unchanged lets clients choose their own address and evade the limit; configure the proxy to overwrite it. A proxy on another host is not trusted by default, so all its clients share one address. See #580.
+
+## Examples
+
+```bash
+export OPENYUGI=http://127.0.0.1:8080
+export KEY=oyk_...   # from Settings → API keys or the CLI
+
+# Who am I?
+curl -s -H "Authorization: Bearer $KEY" $OPENYUGI/api/v1/auth/me
+
+# Read (read scope)
+curl -s -H "Authorization: Bearer $KEY" $OPENYUGI/api/v1/collections
+curl -s -H "Authorization: Bearer $KEY" "$OPENYUGI/api/v1/db/cards?name=Blue-Eyes"
+
+# Create a collection and add a card (write scope)
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"name": "Binder"}' $OPENYUGI/api/v1/collections
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"card_id": 89631139, "set_code": "LOB-EN001", "rarity": "Ultra Rare", "quantity": 1}' \
+  $OPENYUGI/api/v1/collections/Binder.json/cards
+
+# Import a card from Yugipedia (admin scope)
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"url": "https://yugipedia.com/wiki/Blue-Eyes_White_Dragon"}' $OPENYUGI/api/v1/db/import/card
+
+# Identify an agent's calls as MCP in the history log
+curl -s -H "Authorization: Bearer $KEY" -H "X-OpenYuGi-Source: mcp" $OPENYUGI/api/v1/collections
+```
+
+The full list of routes, request bodies and responses is in `/api/docs`.

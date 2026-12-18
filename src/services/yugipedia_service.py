@@ -3,7 +3,7 @@ import re
 import logging
 from typing import List, Dict, Optional, Any, Tuple
 from dataclasses import dataclass
-from nicegui import run
+from src.services.async_utils import io_bound
 import asyncio
 from datetime import datetime
 
@@ -61,10 +61,7 @@ class YugipediaService:
                 "format": "json"
             }
             try:
-                if hasattr(run, 'io_bound'):
-                    response = await run.io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
-                else:
-                    response = await asyncio.to_thread(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+                response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
 
                 if response.status_code == 200:
                     data = response.json()
@@ -119,10 +116,7 @@ class YugipediaService:
         }
 
         try:
-            if hasattr(run, 'io_bound'):
-                response = await run.io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
-            else:
-                response = await asyncio.to_thread(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
 
             if response.status_code == 200:
                 data = response.json()
@@ -168,10 +162,7 @@ class YugipediaService:
         }
 
         try:
-            if hasattr(run, 'io_bound'):
-                response = await run.io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
-            else:
-                response = await asyncio.to_thread(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
 
             if response.status_code != 200:
                 return {'main': [], 'bonus': []}
@@ -212,10 +203,7 @@ class YugipediaService:
         }
 
         try:
-            if hasattr(run, 'io_bound'):
-                res = await run.io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
-            else:
-                res = await asyncio.to_thread(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            res = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
 
             results = res.json().get("query", {}).get("search", [])
 
@@ -240,10 +228,7 @@ class YugipediaService:
                     "rvprop": "content",
                     "format": "json"
                 }
-                if hasattr(run, 'io_bound'):
-                    res = await run.io_bound(requests.get, self.API_URL, params=p_params, headers=self.HEADERS)
-                else:
-                    res = await asyncio.to_thread(requests.get, self.API_URL, params=p_params, headers=self.HEADERS)
+                res = await io_bound(requests.get, self.API_URL, params=p_params, headers=self.HEADERS)
 
                 pages = res.json().get("query", {}).get("pages", {})
                 for pid, page in pages.items():
@@ -659,10 +644,7 @@ class YugipediaService:
         }
 
         try:
-            if hasattr(run, 'io_bound'):
-                response = await run.io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
-            else:
-                response = await asyncio.to_thread(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
 
             if response.status_code == 200:
                 data = response.json()
@@ -763,10 +745,7 @@ class YugipediaService:
         }
 
         try:
-            if hasattr(run, 'io_bound'):
-                response = await run.io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
-            else:
-                response = await asyncio.to_thread(requests.get, self.API_URL, params=params, headers=self.HEADERS)
+            response = await io_bound(requests.get, self.API_URL, params=params, headers=self.HEADERS)
 
             if response.status_code == 200:
                 data = response.json()

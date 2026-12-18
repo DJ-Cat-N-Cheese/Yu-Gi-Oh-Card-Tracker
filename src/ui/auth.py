@@ -7,6 +7,7 @@ from urllib.parse import urlencode
 
 from nicegui import app, run, ui
 
+from src.services.api_key_service import login_limiter
 from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY, auth_service
 from src.ui.theme import apply_theme
 
@@ -86,6 +87,29 @@ async def complete_login_callback(token: str | None, next_path: str | None) -> s
     return _safe_next_path(next_path)
 
 
+def authenticate_with_rate_limit(client: str, username: str, password: str) -> tuple[bool, int]:
+    """Check credentials unless ``client`` is blocked by too many failures.
+
+    Returns ``(authenticated, retry_after_seconds)``; ``retry_after_seconds`` is
+    non-zero only when the attempt was refused without checking credentials.
+    """
+    retry_after = login_limiter.retry_after(client)
+    if retry_after:
+        return False, retry_after
+    if auth_service.authenticate(username, password):
+        login_limiter.reset(client)
+        return True, 0
+    login_limiter.record_failure(client)
+    return False, 0
+
+
+def _client_ip() -> str:
+    try:
+        return ui.context.client.ip or 'unknown'
+    except RuntimeError:
+        return 'unknown'
+
+
 def login_page(next_path: str | None = None) -> None:
     """Render the only page available without an authenticated session."""
     apply_theme()
@@ -97,7 +121,14 @@ def login_page(next_path: str | None = None) -> None:
     async def login() -> None:
         submit.props('loading disable')
         try:
-            authenticated = await run.io_bound(auth_service.authenticate, username.value, password.value)
+            authenticated, retry_after = await run.io_bound(
+                authenticate_with_rate_limit, _client_ip(), username.value, password.value
+            )
+            if retry_after:
+                logger.warning('Login blocked after repeated failed attempts.')
+                password.set_value('')
+                ui.notify(f'Too many failed sign-in attempts. Try again in {retry_after} seconds.', type='negative')
+                return
             if authenticated:
                 token = str(uuid.uuid4())
                 app.storage.user[TEMP_AUTH_TOKEN_KEY] = token
