@@ -26,10 +26,14 @@ from src.ui.auth import complete_login_callback, login_page
 from src.ui.settings import settings_page
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
+from src.api.auth_routes import router as api_auth_router
+from src.api.docs import build_docs_router
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.auth_service import get_storage_secret
 
 app.include_router(api_router)
+app.include_router(api_auth_router)
+app.include_router(build_docs_router([api_router, api_auth_router]))
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
 

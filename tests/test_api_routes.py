@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from src.api import routes
+from src.api.auth import Principal, get_principal
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection
 from src.core.persistence import PersistenceManager
 
@@ -59,6 +60,8 @@ def api_client(tmp_path, monkeypatch):
     # boundary is covered separately in test_auth.py.
     test_app = FastAPI()
     test_app.include_router(routes.router)
+    # Scope enforcement is covered in test_api_keys.py; act as the session owner here.
+    test_app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")
     return TestClient(test_app)
 
 

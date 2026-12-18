@@ -2,9 +2,10 @@ import asyncio
 import os
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from nicegui import run
 
+from src.api.auth import require_method_scope, require_scope
 from src.api.models import (
     CardAddRequest,
     CardSetQuantityRequest,
@@ -24,7 +25,10 @@ from src.services.collection_editor import CollectionEditor
 from src.services.ygo_api import ygo_service
 from src.services.yugipedia_service import yugipedia_service
 
-router = APIRouter(prefix="/api/v1", tags=["api"])
+# Every route needs ``read`` for GET and ``write`` for mutations; admin routes
+# (catalog, backup, settings, keys) add ``dependencies=[Depends(require_scope("admin"))]``.
+router = APIRouter(prefix="/api/v1", tags=["api"], dependencies=[Depends(require_method_scope)])
+ADMIN = [Depends(require_scope("admin"))]
 
 T = TypeVar("T")
 
@@ -345,7 +349,7 @@ async def get_set(set_code: str) -> SetDetailResponse:
     return SetDetailResponse(set=set_info, cards=cards)
 
 
-@router.post("/db/import/set", response_model=ImportResponse)
+@router.post("/db/import/set", response_model=ImportResponse, dependencies=ADMIN)
 async def import_set_from_yugipedia(request: ImportUrlRequest) -> ImportResponse:
     set_data = await yugipedia_service.get_set_details(request.url)
     if not set_data:
@@ -356,7 +360,7 @@ async def import_set_from_yugipedia(request: ImportUrlRequest) -> ImportResponse
     return ImportResponse(success=success, message=message)
 
 
-@router.post("/db/import/card", response_model=ImportResponse)
+@router.post("/db/import/card", response_model=ImportResponse, dependencies=ADMIN)
 async def import_card_from_yugipedia(request: ImportUrlRequest) -> ImportResponse:
     card_data = await yugipedia_service.get_card_details(request.url)
     if not card_data:
