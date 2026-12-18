@@ -79,7 +79,7 @@ class _SharedScannerState:
         self.art_lock = threading.Lock()
         self.art_build_thread: Optional[threading.Thread] = None
         self.art_progress: Tuple[int, int] = (0, 0)
-        self.art_checked_at = 0.0
+        self.art_checked_at = float("-inf")  # never checked
 
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
@@ -606,7 +606,7 @@ class ScannerManager:
         with shared.art_lock:
             if shared.art_index is index:
                 shared.art_index = None
-        shared.art_checked_at = 0.0
+        shared.art_checked_at = float("-inf")
         self.rebuild_art_index(force=False)
 
     def search_art_index(self, query_vec: Any, top_k: int = 5) -> List[Dict[str, Any]]:
