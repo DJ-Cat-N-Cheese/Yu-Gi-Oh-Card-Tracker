@@ -990,6 +990,38 @@ def test_undo_and_its_compensating_save_share_a_correlation_id(tmp_path, pm):
     assert compensating["metadata"]["quantity_delta"] == -2
 
 
+def test_background_retry_drains_the_spool_without_a_new_write(audit_dir, monkeypatch):
+    """R2-02: once the disk recovers, the status turns healthy with no further change."""
+    import time
+
+    real_append = AuditLog._append_line
+    broken = {"on": True}
+
+    def flaky(self, path, entry):
+        if broken["on"] and not path.endswith("pending.jsonl"):
+            raise OSError("disk full")
+        return real_append(self, path, entry)
+
+    monkeypatch.setattr(AuditLog, "_append_line", flaky)
+    audit.record("deck", "a", "create", after={"main": [1]})
+    assert audit.status()["pending"] == 1
+
+    worker = audit.start_retry_worker(interval=0.02)
+    try:
+        assert audit.start_retry_worker(interval=0.02) is worker  # only one worker
+        time.sleep(0.1)
+        assert audit.status()["pending"] == 1  # still broken: kept, retried again later
+        broken["on"] = False
+        deadline = time.monotonic() + 2
+        while audit.status()["pending"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        assert audit.status()["healthy"] is True
+        assert [e["entity_id"] for e in _all_entries()] == ["a"]
+    finally:
+        audit.stop_retry_worker()
+    assert not worker.is_alive()
+
+
 @pytest.mark.parametrize("operation", ["rename_deck", "move_deck", "duplicate_deck", "rename_folder", "delete_folder"])
 def test_deck_rename_move_and_folder_operations_wait_for_the_deck_file_lock(pm, operation):
     """R2-04: a rename/move/folder change cannot slip between a save's before-snapshot

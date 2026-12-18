@@ -244,6 +244,8 @@ class AuditLog:
         self._lock = threading.RLock()
         self._listeners: List[Callable[[Dict[str, Any]], None]] = []
         self._pending: List[Dict[str, Any]] = []
+        self._retry_thread: Optional[threading.Thread] = None
+        self._retry_stop: Optional[threading.Event] = None
         self._spool_loaded_for: Optional[str] = None
         self._failures = 0
         self._last_error: Optional[str] = None
@@ -387,6 +389,38 @@ class AuditLog:
             self._load_spool_locked()
             self._drain_locked()
         return self.status()
+
+    def start_retry_worker(self, interval: float = 60.0) -> threading.Thread:
+        """Retry spooled entries every ``interval`` seconds in a background thread,
+        so the log becomes healthy again without waiting for the next change."""
+        with self._lock:
+            worker = self._retry_thread
+            if worker is not None and worker.is_alive():
+                return worker
+            stop = self._retry_stop = threading.Event()
+            worker = self._retry_thread = threading.Thread(
+                target=self._retry_loop, args=(stop, interval), name="audit-spool-retry", daemon=True)
+        worker.start()
+        return worker
+
+    def stop_retry_worker(self, timeout: float = 5.0) -> None:
+        with self._lock:
+            worker, stop = self._retry_thread, self._retry_stop
+            self._retry_thread = None
+        if stop is not None:
+            stop.set()
+        if worker is not None and worker is not threading.current_thread():
+            worker.join(timeout)
+
+    def _retry_loop(self, stop: threading.Event, interval: float) -> None:
+        while not stop.wait(interval):
+            try:
+                with self._lock:
+                    if not self._pending:  # nothing waiting: no disk access
+                        continue
+                    self._drain_locked()
+            except Exception as exc:  # the worker must survive any failure
+                logger.error("Audit spool retry failed: %s", exc)
 
     def status(self) -> Dict[str, Any]:
         """Health of the log: pending (unwritten) entries and recent failures."""

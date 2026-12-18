@@ -38,6 +38,9 @@ app.include_router(api_auth_router)
 app.include_router(build_docs_router([api_router, api_auth_router]))
 # Write any history entries that were spooled because a previous write failed.
 app.on_startup(audit.recover)
+# Keep retrying them in the background (every 60 s while any are waiting).
+app.on_startup(audit.start_retry_worker)
+app.on_shutdown(audit.stop_retry_worker)
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
 
