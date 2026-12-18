@@ -107,7 +107,7 @@ class TestScannerArtMatch(unittest.TestCase):
             reloaded = ScannerManager()
             reloaded.debug_dir = debug_dir
             reloaded.scanner = MagicMock()
-            with patch.object(scanner_manager_module, "ART_INDEX_RECHECK_SECONDS", float("inf")):
+            with patch.object(reloaded, "rebuild_art_index"):  # no background update in this test
                 self.assertIsNotNone(reloaded.ensure_art_index())
             reloaded.scanner.extract_yolo_features.assert_not_called()
             self.assertEqual(reloaded.art_index.filenames, ['img1.jpg', 'img2.png'])
