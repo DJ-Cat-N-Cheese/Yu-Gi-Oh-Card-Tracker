@@ -3249,13 +3249,16 @@ def scan_page():
                     page.render_status_controls()
 
                 # RIGHT PANEL: Live Session Stats & Recent Scans Gallery
-                with ui.column().classes('w-full lg:w-1/2 h-full bg-dark border-l border-gray-800 flex flex-col overflow-hidden'):
+                # #625: the row only has a min-height, so "h-full" resolves to nothing. The panel
+                # stretches to the row instead, and the list box gets a floor and an absolutely
+                # filled scroll area (a q-scroll-area has no height of its own: "h-full" made it 0px).
+                with ui.column().classes('w-full lg:w-1/2 h-full self-stretch bg-dark border-l border-gray-800 flex flex-col overflow-hidden'):
                     with ui.column().classes('w-full p-2 border-b border-gray-800'):
                         page.render_session_stats()
                     page.render_recent_scans_header()
 
-                    with ui.column().classes('w-full flex-grow relative bg-black/20 overflow-hidden'):
-                        with ui.scroll_area().classes('w-full h-full'):
+                    with ui.column().classes('w-full flex-grow min-h-[20rem] relative bg-black/20 overflow-hidden'):
+                        with ui.scroll_area().classes('absolute inset-0').props('id="scan-recent-scroll"'):
                             page.render_live_list()
 
         # --- TAB 2: REVIEW QUEUE (Non-Blocking) ---
