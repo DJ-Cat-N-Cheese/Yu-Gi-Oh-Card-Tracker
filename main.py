@@ -68,8 +68,14 @@ def sets():
     create_layout(browse_sets_page)
 
 @ui.page('/decks')
-def decks():
-    create_layout(deck_builder_page)
+def decks(request: Request):
+    create_layout(
+        lambda: deck_builder_page(
+            initial_deck=request.query_params.get('deck'),
+            initial_group=request.query_params.get('group') or request.query_params.get('folder'),
+            initial_view=request.query_params.get('view'),
+        )
+    )
 
 @ui.page('/playtest')
 def playtest(request: Request):
