@@ -55,8 +55,11 @@ class PurchaseItem(BaseModel):
     condition: Optional[str] = None
     language: Optional[str] = None
     first_edition: Optional[bool] = None
-    # Link to the collection entry this item went into (None: not linked).
+    # Link to the collection entry this item belongs to (None: not linked).
     collection: Optional[str] = None
+    # False when the order was linked to cards already in the collection (backfill):
+    # deleting the order with its cards never removes those.
+    added_to_collection: bool = True
     storage_location: Optional[str] = None
     source_line: Optional[str] = None
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from nicegui import ui
+from nicegui import background_tasks, ui
 
 from src.core.audit import audit
 from src.core.persistence import persistence
@@ -39,14 +39,15 @@ def purchases_page() -> None:
         ui.link("Import a Cardmarket order", "/import").classes("text-sm ml-auto")
 
     async def confirm_delete(order) -> None:
-        linked = sum(i.quantity for i in order.items if i.collection)
+        linked = sum(i.quantity for i in order.items if i.collection and i.added_to_collection)
         with ui.dialog() as dialog, ui.card().classes("p-5 max-w-lg"):
             ui.label(f"Delete order {order.external_order_id or order.id}?").classes("text-lg font-bold")
             if linked:
                 ui.label(f"This order added {linked} card(s) to your collection. Keep them or remove them too?"
                          ).classes("text-sm")
             else:
-                ui.label("No collection cards are linked to this order; only the order record is removed.").classes("text-sm")
+                ui.label("This order did not add cards to a collection (or they were already there); only the "
+                         "order record is removed and your cards stay.").classes("text-sm")
 
             async def do_delete(remove_cards: bool) -> None:
                 dialog.close()
@@ -73,8 +74,24 @@ def purchases_page() -> None:
                     ui.button("Delete order and remove cards", on_click=lambda: do_delete(True)).props("color=negative")
         dialog.open()
 
-    @ui.refreshable
-    async def render_orders() -> None:
+    container = ui.column().classes("w-full gap-0").props('data-testid="purchase-orders"')
+
+    class _Render:
+        @staticmethod
+        def refresh() -> None:
+            background_tasks.create(load_orders(), name="purchases-reload")
+
+    render_orders = _Render
+
+    async def load_orders() -> None:
+        try:
+            await _render_into()
+        except Exception as exc:  # pragma: no cover - surfaced to the user
+            container.clear()
+            with container:
+                ui.label(f"Could not load purchases: {exc}").classes("text-sm text-red-300")
+
+    async def _render_into() -> None:
         orders = await io_bound(purchases_service.list_orders, platform=filters["platform"], query=filters["q"] or None,
                                 since=filters["since"] or None, until=filters["until"] or None)
         summary = await io_bound(purchases_service.spend_summary, platform=filters["platform"],
@@ -89,6 +106,11 @@ def purchases_page() -> None:
                 bucket["total"] = round(bucket["total"] + order.public()["total"], 2)
             summary = {"orders": len(orders), "per_currency": per_currency}
 
+        container.clear()
+        with container:
+            _render(orders, summary)
+
+    def _render(orders, summary) -> None:
         with ui.row().classes("w-full gap-4 flex-wrap mt-4").props('data-testid="purchase-totals"'):
             with ui.card().classes("oy-metric-card p-4 min-w-[160px]"):
                 ui.label("Orders").classes("oy-label")
@@ -134,7 +156,7 @@ def purchases_page() -> None:
                     ui.button("Delete…", icon="delete", on_click=lambda o=order: confirm_delete(o)
                               ).props("flat dense color=negative").classes("ml-auto")
 
-    render_orders()
+    ui.timer(0.05, load_orders, once=True)
 
 
 __all__ = ["purchases_page", "PLATFORMS"]

@@ -434,10 +434,10 @@ class UnifiedImportController:
         """New-cards mode records the order only when cards are added (ADD mode)."""
         return self.is_purchase_import and (self.purchase_mode == "backfill" or self.import_mode == "ADD")
 
-    def _order_for(self, items: List[Any], linked: Optional[set] = None):
+    def _order_for(self, items: List[Any], linked: Optional[set] = None, added: bool = True):
         return purchase_import.build_order(
             self.order_meta or OrderMeta(), items, self.selected_collection,
-            linked=linked, filename=self.last_uploaded_filename,
+            linked=linked, added=added, filename=self.last_uploaded_filename,
         )
 
     def _refresh_purchase_preview(self) -> None:
@@ -460,8 +460,8 @@ class UnifiedImportController:
         await self.refresh_dry_run()
         self.trigger_refresh()
 
-    def _record_order(self, items: List[Any], linked: Optional[set]) -> PurchaseOrder:
-        data, fingerprint = self._order_for(items, linked)
+    def _record_order(self, items: List[Any], linked: Optional[set], added: bool = True) -> PurchaseOrder:
+        data, fingerprint = self._order_for(items, linked, added)
         order = purchases_service.create_order(data, source="cardmarket-import", import_fingerprint=fingerprint)
         points = purchase_import.price_points(order)
         if points:
@@ -492,7 +492,7 @@ class UnifiedImportController:
                 changed = purchase_import.apply_backfill(target_col, matched, order_date)
                 if changed:
                     persistence.save_collection(target_col, self.selected_collection)
-                return self._record_order(items, set(plan.matched_items))
+                return self._record_order(items, set(plan.matched_items), added=False)
 
         try:
             order = await audit_io_bound(run_backfill)
@@ -1140,7 +1140,7 @@ def import_tools_page() -> None:
                                 purchase_import.MODES,
                                 value=controller.purchase_mode,
                                 on_change=lambda e: controller.set_purchase_mode(e.value),
-                            ).props("dense no-caps color=purple").classes("mt-2")
+                            ).props("dense no-caps toggle-color=purple").classes("mt-2")
                             if controller.duplicate_order is not None:
                                 dup = controller.duplicate_order
                                 ui.label(

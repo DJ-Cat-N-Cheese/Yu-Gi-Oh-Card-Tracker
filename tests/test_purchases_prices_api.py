@@ -184,9 +184,12 @@ def test_backfill_changes_only_price_and_date(stores):
     assert {e.purchase_price for e in entries} == {9.95} and {e.purchase_date for e in entries} == {"2026-11-03"}
     assert [e.storage_location for e in entries] == ["Box A", "Binder"]
 
-    data, fp = build_order(parse_order_meta(ORDER_TEXT), items, "main.json", linked=set(plan.matched_items))
+    data, fp = build_order(parse_order_meta(ORDER_TEXT), items, "main.json", linked=set(plan.matched_items), added=False)
     order = stores.purchases.create_order(data, source="cardmarket-import", import_fingerprint=fp)
     assert [i.collection for i in order.items] == ["main.json", None]
+    # The backfilled cards were already owned: deleting the order "with its cards" keeps them.
+    assert remove_order_cards(col, order, "main.json") == 0
+    assert [e.quantity for e in col.cards[0].variants[0].entries] == [3, 1]
     assert len(price_points(order)) == 2
     with pytest.raises(DuplicateOrderError):
         stores.purchases.create_order(data, import_fingerprint=fp)

@@ -55,7 +55,7 @@ def _entry_matches(entry: CollectionEntry, item: ResolvedImportItem) -> bool:
 
 
 def _purchase_items(items: List[ResolvedImportItem], collection_filename: Optional[str],
-                    linked: Optional[set] = None) -> List[PurchaseItem]:
+                    linked: Optional[set] = None, added: bool = True) -> List[PurchaseItem]:
     out = []
     for index, item in enumerate(items):
         out.append(PurchaseItem(
@@ -65,13 +65,17 @@ def _purchase_items(items: List[ResolvedImportItem], collection_filename: Option
             first_edition=item.first_edition,
             collection=collection_filename if (linked is None or index in linked) else None,
             storage_location=item.storage_location, source_line=item.source_line or None,
+            added_to_collection=added and (linked is None or index in linked),
         ))
     return out
 
 
 def build_order(meta: OrderMeta, items: List[ResolvedImportItem], collection_filename: Optional[str],
-                *, linked: Optional[set] = None, filename: str = "") -> Tuple[PurchaseOrderInput, str]:
-    purchase_items = _purchase_items(items, collection_filename, linked)
+                *, linked: Optional[set] = None, added: bool = True,
+                filename: str = "") -> Tuple[PurchaseOrderInput, str]:
+    """``linked``: indexes of items linked to the collection (None: all). ``added``: whether
+    the import added those cards (new cards) or they were already there (backfill)."""
+    purchase_items = _purchase_items(items, collection_filename, linked, added)
     data = PurchaseOrderInput(
         platform="cardmarket", external_order_id=meta.order_id, seller=meta.seller, order_date=meta.order_date,
         currency=meta.currency or "EUR", items=purchase_items, shipping=meta.shipping or 0.0,
@@ -166,7 +170,7 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
     removed = 0
     by_card = {card.card_id: card for card in collection.cards}
     for item in order.items:
-        if item.kind != "card" or item.collection != collection_filename:
+        if item.kind != "card" or item.collection != collection_filename or not item.added_to_collection:
             continue
         card = by_card.get(item.card_id)
         variant = next((v for v in card.variants if v.variant_id == item.variant_id), None) if card else None
@@ -200,7 +204,7 @@ def delete_order_with_cards(service: PurchasesService, persistence: Any, order_i
     order = service.get_order(order_id)
     removed: Dict[str, int] = {}
     if remove_cards:
-        for filename in sorted({i.collection for i in order.items if i.collection}):
+        for filename in sorted({i.collection for i in order.items if i.collection and i.added_to_collection}):
             try:
                 collection = persistence.load_collection(filename)
             except Exception:
