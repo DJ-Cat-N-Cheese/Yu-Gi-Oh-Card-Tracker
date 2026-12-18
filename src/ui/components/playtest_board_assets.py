@@ -38,6 +38,10 @@ PLAYTEST_BOARD_CSS = """
     grid-template-areas: "table preview" "table side";
     grid-template-rows: auto 1fr;
   }
+  /* Preview and controls share the right column: no sticky preview here, or it would
+     slide over the LP panels while the column scrolls. */
+  .oy-vp-preview { position: static; }
+  .oy-vp-side { max-height: none; }
   .oy-vp-preview .oy-vp-pv-card { grid-template-columns: 96px minmax(0, 1fr); }
   .oy-vp-preview .oy-vp-pv-art { width: 96px; }
   .oy-vp-preview .oy-vp-pv-desc { max-height: 150px; }
@@ -470,9 +474,12 @@ PLAYTEST_BOARD_CSS = """
 
 /* ---------- Pending zone choice / target banner ---------- */
 .oy-vp-banner {
+  /* Sits over your own hand (never a zone-choice target) so the opponent's hand and
+     every field zone stay visible while choosing. */
   position: absolute;
-  left: 50%; top: 2px;
+  left: 50%; bottom: 6px;
   transform: translateX(-50%);
+  max-width: calc(100% - 8px);
   z-index: 60;
   display: flex; gap: 6px; align-items: center;
   padding: 6px 10px;
@@ -483,6 +490,20 @@ PLAYTEST_BOARD_CSS = """
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
   white-space: nowrap;
 }
+.oy-vp-banner > span { overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- In-app confirm dialog ---------- */
+.oy-vp-confirm {
+  width: min(360px, 92vw);
+  padding: 14px;
+  border-radius: 14px;
+  background: #0f1222;
+  border: 1px solid rgba(244, 63, 94, 0.5);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+.oy-vp-confirm-title { font-size: 14px; font-weight: 800; color: #f8fafc; margin-bottom: 6px; }
+.oy-vp-confirm-text { font-size: 12px; color: #cbd5e1; line-height: 1.45; margin-bottom: 12px; }
+.oy-vp-confirm-btns { display: flex; justify-content: flex-end; gap: 6px; }
 
 /* ---------- Pile viewer (modal) ---------- */
 .oy-vp-modal-backdrop {
@@ -855,7 +876,7 @@ PLAYTEST_BOARD_JS = r"""
     if (!p) return '';
     const extra = p.mode === 'attack' ? '<button type="button" class="oy-vp-btn primary" data-ui="direct-attack">Direct attack</button>' : '';
     return (
-      '<div class="oy-vp-banner" role="status">' + escapeHtml(p.label) + extra +
+      '<div class="oy-vp-banner" role="status"><span>' + escapeHtml(p.label) + '</span>' + extra +
         '<button type="button" class="oy-vp-btn" data-ui="cancel-pending">Cancel (Esc)</button>' +
       '</div>'
     );
@@ -1052,6 +1073,7 @@ PLAYTEST_BOARD_JS = r"""
         add('Set', { verb: 'set_monster', place: ['MMZ'] });
         add('Special Summon ATK', { verb: 'special_summon_atk', place: ['MMZ', 'EMZ'] });
         add('Special Summon DEF', { verb: 'special_summon_def', place: ['MMZ', 'EMZ'] });
+        if (!pend && kind !== 'token') add('Activate', { verb: 'activate' });
         if (pend) add('Activate as Pendulum Scale', { verb: 'activate', place: ['STZ'], pendulum: true });
       }
       if (kind === 'spell' || kind === 'field_spell') {
@@ -1080,7 +1102,7 @@ PLAYTEST_BOARD_JS = r"""
         add('Attack', { special: 'attack' });
         add('Set face-down', { verb: 'flip_face_down' });
       }
-      add(card.is_def ? 'Change to ATK Position' : 'Change to DEF Position', { verb: 'change_position' });
+      if (!fd) add(card.is_def ? 'Change to ATK Position' : 'Change to DEF Position', { verb: 'change_position' });
       add('Move to another zone', { verb: 'move_zone', place: ['MMZ', 'EMZ'], exclude: card.id });
       if (!card.is_token) add('Attach as Xyz material…', { special: 'attach' });
       if (card.xyz_count > 0) add('Detach 1 material', { act: 'detach_last' });
@@ -1233,13 +1255,13 @@ PLAYTEST_BOARD_JS = r"""
       const targets = [];
       (st.players[opp].mmz || []).forEach(function (c) { if (c) targets.push(c.id); });
       (st.emz || []).forEach(function (c) { if (c && c.controller === opp) targets.push(c.id); });
-      beginPending({ mode: 'attack', cardId: card.id, targets: targets, label: 'Choose an attack target for ' + view(card).name });
+      beginPending({ mode: 'attack', cardId: card.id, targets: targets, zone: card.zone, slot: card.slot_index, label: 'Choose an attack target for ' + view(card).name });
     } else if (it.special === 'attach') {
       const targets = [];
       ['p1', 'p2'].forEach(function (pid) { (st.players[pid].mmz || []).forEach(function (c) { if (c && c.id !== card.id && !c.is_token) targets.push(c.id); }); });
       (st.emz || []).forEach(function (c) { if (c && c.id !== card.id && !c.is_token) targets.push(c.id); });
       if (!targets.length) { toast('No monster on the field to attach to.'); }
-      else beginPending({ mode: 'attach', cardId: card.id, targets: targets, label: 'Choose the Xyz Monster to attach ' + (view(card).name || 'the card') + ' to' });
+      else beginPending({ mode: 'attach', cardId: card.id, targets: targets, zone: card.zone, slot: card.slot_index, label: 'Choose the Xyz Monster to attach ' + (view(card).name || 'the card') + ' to' });
     } else if (it.act === 'counter') {
       dispatchAction({ action: 'adjust_counters', instance_id: card.id, delta: it.delta });
     } else if (it.act === 'remove_token') {
@@ -1268,6 +1290,30 @@ PLAYTEST_BOARD_JS = r"""
     if (S.resumeViewer) { S.viewer = S.resumeViewer; S.resumeViewer = null; }
   }
 
+  // Re-validate a pending zone choice / target choice against a freshly rendered state.
+  function refreshPending(st) {
+    const p = S.pending;
+    if (!p) return;
+    const card = findCard(st, p.cardId);
+    if (!card || card.zone !== p.zone || card.slot_index !== p.slot) { endPending(); return; }
+    if (p.mode === 'place') {
+      let free = [];
+      p.zones.forEach(function (z) { free = free.concat(freeSlots(st, p.side, z)); });
+      p.targets = p.targets.filter(function (t) {
+        return free.some(function (f) { return f.zone === t.zone && f.slot === t.slot && f.player === t.player; });
+      });
+    } else {
+      p.targets = p.targets.filter(function (id) {
+        const c = findCard(st, id);
+        return c && (c.zone === 'MMZ' || c.zone === 'EMZ');
+      });
+    }
+    if (!p.targets.length && p.mode !== 'attack') {
+      endPending();
+      toast('No free zone left for that action.');
+    }
+  }
+
   function startPlacement(st, card, it) {
     const side = sideOf(card);
     let targets = [];
@@ -1284,7 +1330,9 @@ PLAYTEST_BOARD_JS = r"""
       renderAll();
       return;
     }
-    beginPending({ mode: 'place', cardId: card.id, verb: it.verb, targets: targets, label: it.label + ': choose a zone for ' + (view(card).name || 'the card') });
+    beginPending({ mode: 'place', cardId: card.id, verb: it.verb, targets: targets, zones: it.place, side: side,
+      zone: card.zone, slot: card.slot_index,
+      label: it.label + ': choose a zone for ' + (view(card).name || 'the card') });
     renderAll();
   }
 
@@ -1400,7 +1448,8 @@ PLAYTEST_BOARD_JS = r"""
         renderSide(st) +
       '</div>' +
       renderViewer(st) +
-      renderMenu(st);
+      renderMenu(st) +
+      renderConfirm();
 
     fitBoard();
     const newLog = document.getElementById('oy-vp-log-list');
@@ -1412,6 +1461,22 @@ PLAYTEST_BOARD_JS = r"""
         try { if (caret !== null && el.type === 'text') el.setSelectionRange(caret, caret); } catch (err) { /* number inputs */ }
       }
     }
+  }
+
+  function renderConfirm() {
+    if (S.confirm !== 'reset') return '';
+    return (
+      '<div class="oy-vp-modal-backdrop">' +
+        '<div class="oy-vp-confirm" role="alertdialog" aria-modal="true" aria-labelledby="oy-vp-confirm-title">' +
+          '<div class="oy-vp-confirm-title" id="oy-vp-confirm-title">Reset the duel?</div>' +
+          '<div class="oy-vp-confirm-text">Both players start over with shuffled Decks and fresh 5-card hands at 8000 LP. You can undo this.</div>' +
+          '<div class="oy-vp-confirm-btns">' +
+            '<button type="button" class="oy-vp-btn" data-act="cancel_confirm">Cancel</button>' +
+            '<button type="button" class="oy-vp-btn danger" data-act="confirm_reset" id="oy-vp-confirm-ok">Reset duel</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
   }
 
   function updatePreviewOnly() {
@@ -1507,9 +1572,10 @@ PLAYTEST_BOARD_JS = r"""
         else if (act === 'spawn_token') dispatchAction({ action: 'spawn_token', player: pl });
         else if (act === 'lp_half') dispatchAction({ action: 'adjust_lp', player: pl, delta: 0, mode: 'halve' });
         else if (act === 'set_phase') dispatchAction({ action: 'set_phase', phase: btn.getAttribute('data-phase') });
-        else if (act === 'reset_duel') {
-          if (window.confirm('Reset the duel? Both players get fresh 5-card hands (you can undo).')) dispatchAction({ action: 'reset_duel' });
-        } else dispatchAction({ action: act });
+        else if (act === 'reset_duel') { S.confirm = 'reset'; renderAll(); }
+        else if (act === 'confirm_reset') { S.confirm = null; dispatchAction({ action: 'reset_duel' }); renderAll(); }
+        else if (act === 'cancel_confirm') { S.confirm = null; renderAll(); }
+        else dispatchAction({ action: act });
         return;
       }
 
@@ -1569,7 +1635,9 @@ PLAYTEST_BOARD_JS = r"""
         S.pending = null;
         S.selectedId = cid;
         S.pinnedId = cid;
-        S.menu = { kind: 'card', cardId: cid, x: e.clientX + 6, y: e.clientY + 6 };
+        const opened = findCard(st, cid);
+        S.menu = { kind: 'card', cardId: cid, x: e.clientX + 6, y: e.clientY + 6,
+          zone: opened ? opened.zone : null, slot: opened ? opened.slot_index : null };
         dispatchAction({ action: 'select_card', instance_id: cid });
         renderAll();
         return;
@@ -1591,8 +1659,9 @@ PLAYTEST_BOARD_JS = r"""
         S.lpInput[pl] = '';
         return;
       }
-      if (e.key === 'Escape' && (S.menu || S.viewer || S.pending)) {
-        if (S.menu) S.menu = null;
+      if (e.key === 'Escape' && (S.menu || S.viewer || S.pending || S.confirm)) {
+        if (S.confirm) S.confirm = null;
+        else if (S.menu) S.menu = null;
         else if (S.pending) endPending();
         else S.viewer = null;
         renderAll();
@@ -1668,8 +1737,12 @@ PLAYTEST_BOARD_JS = r"""
       }
       S.state = next;
       // Drop UI references to cards that no longer exist / moved
-      if (S.pending && !findCard(next, S.pending.cardId)) endPending();
-      if (S.menu && S.menu.kind === 'card' && !findCard(next, S.menu.cardId)) S.menu = null;
+      refreshPending(next);
+      if (S.menu && S.menu.kind === 'card') {
+        const mc = findCard(next, S.menu.cardId);
+        // Close a menu whose card is gone or moved: it would be anchored over another card.
+        if (!mc || mc.zone !== S.menu.zone || mc.slot_index !== S.menu.slot) S.menu = null;
+      }
       if (S.selectedId && !findCard(next, S.selectedId)) S.selectedId = null;
       renderAll();
     },

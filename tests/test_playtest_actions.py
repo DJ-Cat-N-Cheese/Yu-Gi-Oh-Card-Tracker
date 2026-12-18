@@ -551,3 +551,32 @@ def test_r1_05_engine_validates_destinations_like_the_menus():
     engine.play(mon.instance_id, "set_monster", target_slot=0)
     with pytest.raises(ValueError):
         engine.declare_attack(mon.instance_id)
+
+
+def test_r1_02_r1_07_r1_09_layout_banner_and_confirm_assets():
+    from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS
+
+    two_col = PLAYTEST_BOARD_CSS.split("@media (max-width: 1500px)")[1].split("@media")[0]
+    assert ".oy-vp-preview { position: static; }" in two_col  # R1-02: no sticky overlap
+    banner = PLAYTEST_BOARD_CSS.split(".oy-vp-banner {")[1].split("}")[0]
+    assert "bottom: 6px" in banner and "top:" not in banner  # R1-07: over own hand
+    assert "window.confirm" not in PLAYTEST_BOARD_JS  # R1-09: in-app dialog
+    assert "oy-vp-confirm" in PLAYTEST_BOARD_JS and "confirm_reset" in PLAYTEST_BOARD_JS
+
+
+def test_r1_03_r1_04_r1_06_menu_and_refresh_rules_in_js():
+    assert "if (!fd) add(card.is_def ? 'Change to ATK Position'" in PLAYTEST_BOARD_JS
+    assert "add('Activate', { verb: 'activate' });" in PLAYTEST_BOARD_JS
+    assert "function refreshPending(" in PLAYTEST_BOARD_JS
+    assert "mc.zone !== S.menu.zone" in PLAYTEST_BOARD_JS
+
+
+def test_shortcut_p_does_not_create_face_down_attack_position():
+    page = _page()
+    card = _hand(page.engine, 100)
+    page.engine.play(card.instance_id, "set_monster", target_slot=0)
+    page.selected_id = card.instance_id
+    with patch("src.ui.playtest.ui.notify") as notify:
+        page.handle_shortcut("p")
+    assert card.position == Position.FACE_DOWN_DEF
+    assert notify.called

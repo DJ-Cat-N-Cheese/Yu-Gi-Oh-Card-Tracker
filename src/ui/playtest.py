@@ -601,7 +601,7 @@ class PlaytestPage:
             if key == "f":
                 self._safe_action(self.engine.toggle_face_down, self.selected_id)
             elif key == "p":
-                self._safe_action(self.engine.toggle_battle_position, self.selected_id)
+                self._safe_action(self.engine.play, self.selected_id, "change_position")
             elif verb:
                 cid = self.selected_id
                 if key != "h":
