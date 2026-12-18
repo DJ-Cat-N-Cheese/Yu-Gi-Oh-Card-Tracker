@@ -98,7 +98,7 @@ def empty_language() -> Dict[str, Any]:
 _CARD_STUB = {"id": 1, "name": "x", "type": "x", "frameType": "x", "desc": ""}
 _VARIANT_STUB = {"set_name": "x", "set_code": "x", "set_rarity": "x"}
 _CARD_ENTRY_KEYS = frozenset({"fields", "card", "deleted", "variants"})
-_MIGRATION_STATES = ("pending", "deferred", "done")
+_MIGRATION_STATES = ("pending", "deferred", "done", "failed")
 
 
 def validate_overlay(doc: Any) -> Dict[str, Any]:
@@ -198,23 +198,26 @@ def _validate_variant_op(cid: str, vid: Any, op: Any) -> None:
         if not isinstance(data, Mapping):
             raise OverlayError(f"{where}: 'data' must be an object")
         _check_model(ApiCardSet, data, data, f"{where}: invalid 'data'")
-        if not _nonempty_str(data.get("set_code")) or not _nonempty_str(data.get("set_rarity")):
-            raise OverlayError(f"{where}: 'data' needs set_code and set_rarity")
+        if not _printing_named(data) or not _nonempty_str(data.get("set_rarity")):
+            raise OverlayError(f"{where}: 'data' needs set_rarity and a set_code (or, for a "
+                               "printing without a code, a set_name)")
         return
     if op["op"] == "edit":
         if not isinstance(data, Mapping) or any(k not in EDITABLE_VARIANT_FIELDS for k in data):
             raise OverlayError(f"{where}: invalid edit fields")
         _check_model(ApiCardSet, {**_VARIANT_STUB, **data}, data, f"{where}: invalid edit fields")
-        for key in ("set_code", "set_rarity"):
-            if key in data and not _nonempty_str(data[key]):
-                raise OverlayError(f"{where}: '{key}' must be a non-empty string")
+        if "set_rarity" in data and not _nonempty_str(data["set_rarity"]):
+            raise OverlayError(f"{where}: 'set_rarity' must be a non-empty string")
+        if "set_code" in data and not isinstance(data["set_code"], str):
+            raise OverlayError(f"{where}: 'set_code' must be a string")
     match = op.get("match")
     if match is None and op["op"] == "edit":
         return
     if not isinstance(match, Mapping):
         raise OverlayError(f"{where}: 'match' must be an object")
-    if not _nonempty_str(match.get("set_code")) or not isinstance(match.get("set_rarity"), str):
-        raise OverlayError(f"{where}: 'match' needs set_code and set_rarity")
+    if not _printing_named(match) or not isinstance(match.get("set_rarity"), str):
+        raise OverlayError(f"{where}: 'match' needs set_rarity and a set_code (or, for a "
+                           "printing without a code, a set_name)")
     image_id = match.get("card_image_id", match.get("image_id"))
     if image_id is not None and type(image_id) is not int:
         raise OverlayError(f"{where}: 'match.card_image_id' must be an integer or null")
@@ -239,6 +242,14 @@ def _prefix_str(value: Any) -> bool:
 
 def _nonempty_str(value: Any) -> bool:
     return isinstance(value, str) and bool(value.strip())
+
+
+def _printing_named(data: Mapping[str, Any]) -> bool:
+    """A set code, or for printings without one (e.g. Stainless Steel promos) a set name."""
+    code = data.get("set_code")
+    if _nonempty_str(code):
+        return True
+    return isinstance(code, str) and _nonempty_str(data.get("set_name"))
 
 
 # --------------------------------------------------------------------------- store
@@ -386,7 +397,10 @@ def _prune_language(lang_doc: Dict[str, Any]) -> None:
 
 
 def variant_identity(variant: ApiCardSet) -> Dict[str, Any]:
-    return {"set_code": variant.set_code, "set_rarity": variant.set_rarity, "card_image_id": variant.image_id}
+    identity = {"set_code": variant.set_code, "set_rarity": variant.set_rarity, "card_image_id": variant.image_id}
+    if not (variant.set_code or "").strip():
+        identity["set_name"] = variant.set_name  # no code: the set name tells printings apart
+    return identity
 
 
 def variant_dump(variant: ApiCardSet) -> Dict[str, Any]:
@@ -544,16 +558,21 @@ class _RuleMapper:
         return code if mapped == prefix else _with_prefix(code, mapped)
 
 
-def _identity_key(code: Any, rarity: Any, image_id: Any) -> Tuple[str, str, str]:
+def _identity_key(code: Any, rarity: Any, image_id: Any, set_name: Any = None) -> Tuple[str, str, str]:
+    """One printing of a card: set code, rarity and artwork. A printing without a code is
+    keyed by its set name instead (``#`` never starts a code, so the two never meet)."""
+    code = str(code or "").strip().upper()
+    if not code:
+        code = "#" + str(set_name or "").strip().upper()
     return (
-        str(code or "").strip().upper(),
+        code,
         str(rarity or "").strip().lower(),
         "" if image_id is None else str(image_id),
     )
 
 
 def _variant_key(variant: ApiCardSet) -> Tuple[str, str, str]:
-    return _identity_key(variant.set_code, variant.set_rarity, variant.image_id)
+    return _identity_key(variant.set_code, variant.set_rarity, variant.image_id, variant.set_name)
 
 
 def _match_keys(match: Optional[Mapping[str, Any]], rules: _RuleMapper) -> Set[Tuple[str, str, str]]:
@@ -562,7 +581,7 @@ def _match_keys(match: Optional[Mapping[str, Any]], rules: _RuleMapper) -> Set[T
     code = match.get("set_code")
     rarity = match.get("set_rarity")
     image_id = match.get("card_image_id", match.get("image_id"))
-    keys = {_identity_key(code, rarity, image_id)}
+    keys = {_identity_key(code, rarity, image_id, match.get("set_name"))}
     mapped = rules.code(code)
     if mapped:
         keys.add(_identity_key(mapped, rarity, image_id))

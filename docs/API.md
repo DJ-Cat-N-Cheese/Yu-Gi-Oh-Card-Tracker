@@ -133,8 +133,15 @@ Identify a card from one photo with the same pipeline as the Scan page (card det
 set id and passcode, YOLO art match), then add the chosen printing.
 
 - `GET /scan/status` (read): `{"available", "missing", "message"}`. The scanner's dependencies
-  (OpenCV, EasyOCR, docTR, Ultralytics, langdetect) are optional; without them every `POST /scan`
-  answers `503` with this object instead of failing.
+  (OpenCV, PyTorch, EasyOCR, docTR, Ultralytics, langdetect) are optional; without them every `POST /scan`
+  answers `503` with this object instead of failing. When available it also reports `models_loaded`
+  and `art_index` (`ready`, `items`, `building`, `progress`). The status never loads the models: they
+  load on the first scan and unload after `OPENYUGI_SCANNER_IDLE_UNLOAD_SECONDS` (default 600) without
+  one. The art index is built in the background on the first scan and updated with new or changed
+  images (by file and mtime) at most every 10 minutes; until it is ready, scans still work from OCR,
+  without the art match, and each scan response says so in `art_index` (`ready`, `building`). An
+  artwork match alone proposes a card only when it is strong (similarity 0.60 or more); weaker
+  matches only support a card that the name, set code or passcode already found.
 - `POST /scan?rotation=0|90|180|270&max_candidates=5` (write): the photo as the multipart field
   `file`, the raw body (`Content-Type: image/jpeg`), or JSON `{"image_base64": "..."}` (a `data:` URL
   prefix is accepted). JPEG, PNG or WebP, at most 10 MB (`413`; as base64 the request body is capped,
@@ -216,7 +223,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | --- | --- |
 | `GET /api/v1/db/overlay`, `GET /api/v1/db/overlay/summary` | The overlay document (for export/backups) and counts of local edits |
 | `PUT /api/v1/db/overlay` | Validate, replace and apply the overlay (e.g. from a backup) |
-| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`) |
+| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`, `failed`) |
 | `GET /api/v1/db/overlay/migration/report` (admin) | What the migration kept, with items to review |
 | `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |
 | `POST /api/v1/db/overlay/migration/possible-deletions` | Apply, dismiss or undo possible deletions from the report (`{"action": "apply", "ids": ["c:123"]}`) |

@@ -273,7 +273,7 @@ def test_parse_image_id_from_filename_handles_suffixes():
     assert parse_image_id_from_filename("") is None
 
 
-def test_vectorized_numpy_art_nn_accuracy_and_latency():
+def test_vectorized_numpy_art_nn_accuracy_and_latency(tmp_path):
     scanner_manager_module.np = np
     manager = ScannerManager()
     rng = np.random.default_rng(42)
@@ -281,8 +281,10 @@ def test_vectorized_numpy_art_nn_accuracy_and_latency():
     n_cards = 5000
     dim = 128
     vecs = rng.standard_normal((n_cards, dim)).astype(np.float32)
-    manager.art_index = {f"{100000 + i}_high.jpg": vecs[i] for i in range(n_cards)}
-    manager._rebuild_art_matrix()
+    from src.services.scanner import art_index as art_store
+
+    index_dir = str(tmp_path)
+    manager.art_index = art_store.write_index(index_dir, ((f"{100000 + i}_high.jpg", vecs[i]) for i in range(n_cards)))
 
     target_idx = 3456
     query = vecs[target_idx] + rng.normal(0, 0.01, size=dim).astype(np.float32)

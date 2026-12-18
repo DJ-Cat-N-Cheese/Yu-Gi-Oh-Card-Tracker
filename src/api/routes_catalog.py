@@ -249,6 +249,9 @@ async def run_migration(language: str = Depends(_language)) -> Dict[str, Any]:
                             detail=f"Upstream database unavailable, migration deferred: {exc}") from exc
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
+    except Exception as exc:  # recorded as status "failed" with the error
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                            detail=f"Overlay migration failed: {exc}") from exc
 
 
 @router.put("/db/overlay", response_model=Dict[str, Any], dependencies=ADMIN)

@@ -102,7 +102,7 @@ Before writing anything it keeps a one-time copy of the database in
 `data/db/pre_overlay/migration_report_<lang>.json` with every derived entry grouped by
 kind. The DB Editor shows a notice with a **View report** button;
 `GET /api/v1/db/overlay/migration/report` (admin) returns the report and
-`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, counts, and
+`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, `failed`, counts, and
 `needs_review` / `review`: what is still undecided, counted against the current overlay).
 To undo a kept text edit that was really an errata, use **Use upstream text** in the report
 or `DELETE /api/v1/db/cards/{id}/edits` (the next refresh restores the upstream text).
@@ -128,6 +128,12 @@ Real deletions stay listed until decided, and the pre-migration copy keeps the o
 If the upstream database cannot be downloaded the migration is **deferred**: the copy is
 kept, the status records the error, no overlay entry is written, and it retries every
 15 minutes while the app runs. Running it again after it is done changes nothing.
+
+Each language stands alone: if one fails, its status becomes `failed` with `last_error`, the
+other languages still migrate, and it runs again at the next start or with the POST above.
+Printings without a set code (e.g. Stainless Steel promos, `"set_code": ""`) are matched
+by variant id, then by set name, rarity and artwork; coded printings keep matching by code,
+rarity and artwork.
 
 Languages migrate one after another (one upstream download in memory at a time). Each one
 needs roughly 400 MB above the app's normal memory while it runs (the English, German,

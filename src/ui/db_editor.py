@@ -1511,6 +1511,9 @@ class DbEditorPage:
                 if status['status'] == 'deferred':
                     text += f" (last error: {status.get('last_error')}). Retrying automatically."
                 ui.label(text).classes('text-amber-4 text-sm').props('data-testid="migration-pending"')
+            elif status['status'] == 'failed' and status.get('has_database'):
+                ui.label(f"Saving your earlier catalog edits failed: {status.get('last_error')}. It runs again at "
+                         "the next start.").classes('text-red-4 text-sm').props('data-testid="migration-failed"')
             elif status['status'] == 'done' and status.get('report_available'):
                 count = status.get('needs_review') or 0
                 if not count:
@@ -1531,6 +1534,7 @@ class DbEditorPage:
         labels = {
             'field_edits': 'Text and field differences (may be upstream errata; kept as local edits)',
             'custom_cards': 'Custom cards', 'variant_adds': 'Added variants', 'variant_edits': 'Edited variants',
+            'missing_locally': 'Fields empty locally (not kept: they follow upstream)',
             # Reports from before decision D2 (never written by this version).
             'variant_deletes': 'Printings missing locally (kept deleted)',
             'card_deletes': 'Cards missing locally (kept deleted)',
