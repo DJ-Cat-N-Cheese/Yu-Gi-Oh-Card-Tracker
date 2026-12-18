@@ -49,12 +49,13 @@ Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
 
 `src/api/auth.py` provides the dependencies; the middleware has already authenticated the caller and stored a `Principal` on `request.state`.
 
-- **Every `/api` route must declare a scope.** Give each new router `dependencies=[Depends(require_method_scope)]` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`). Routes added to `src.api.routes.router` or `src.api.auth_routes.router` already have it; a new `APIRouter` does **not** inherit it.
+- **Routes live in one module per area** (`src/api/routes_collections.py`, `routes_decks.py`, `routes_storage.py`, `routes_settings.py`, `routes_db.py`, `routes_history.py`, ...). Create an area router with `make_router("<tag>")` from `src/api/common.py` and register it in `AREA_ROUTERS` in `src/api/routes.py`, the single registration point; `main.py` and `/api/docs` pick it up from there.
+- **Every `/api` route must declare a scope.** `make_router` applies `require_method_scope` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`), as does `src.api.auth_routes.router`; a plain `APIRouter` does **not** inherit it.
 - The guard test in `tests/test_api_keys.py` walks every registered `/api` route (`unscoped_api_routes(main.app)`) and fails CI if one has no declared scope. It also reports mounted sub-apps and raw Starlette/WebSocket routes under `/api/`: those bypass FastAPI dependencies, so they must enforce scopes themselves and say so with `setattr(app_or_endpoint, SCOPE_MARKER, "<scope>")` from `src/api/auth.py`.
 - Fail-closed default: independent of route dependencies, the middleware refuses non-read methods to keys below `write` (403), so a forgotten dependency never lets a `read` key mutate. It cannot infer `admin`, so admin routes must declare it.
-- Admin routes add `dependencies=[Depends(require_scope("admin"))]` (in `routes.py`: `dependencies=ADMIN`). Use it for catalog, backup, settings and key routes, **including admin `GET`s** that expose sensitive data.
+- Admin routes add `dependencies=[Depends(require_scope("admin"))]` (`dependencies=ADMIN` from `src/api/common.py`). Use it for catalog, backup, settings and key routes, **including admin `GET`s** that expose sensitive data.
 - A handler that needs the caller can take `principal: Principal = Depends(get_principal)`.
-- Tests of an isolated router can set `app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")` (see `tests/test_api_routes.py`).
+- Tests of an isolated router can set `app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")` (see `tests/test_api_routes.py`). Area modules reach services through `src/api/common.py`, so tests swap them in one place, e.g. `monkeypatch.setattr(common, "persistence", PersistenceManager(...))`.
 
 ## Actor context
 
@@ -68,7 +69,7 @@ The middleware sets a request-scoped actor (`src/core/actor_context.py`) that se
 | API key with header `X-OpenYuGi-Source: mcp` | as above with `source="mcp"` |
 | No HTTP request (UI events over the websocket, CLI, background jobs) | default `kind="user"`, `name="local-user"`, `source="ui"` unless wrapped in `acting_as(...)`. The owner's name is the configured username everywhere; `local-user` is only the fallback, so readers (history log, #569) should show the default UI actor as the configured username. |
 
-`nicegui.run.io_bound` does **not** carry context variables into its worker thread. Use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`** instead: it runs `func` in a worker thread inside `contextvars.copy_context()`, so the request's actor is visible there. API routes (`_io_bound` in `src/api/routes.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
+`nicegui.run.io_bound` does **not** carry context variables into its worker thread. Use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`** instead: it runs `func` in a worker thread inside `contextvars.copy_context()`, so the request's actor is visible there. API routes (`_io_bound` in `src/api/common.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
 
 ## Errors
 

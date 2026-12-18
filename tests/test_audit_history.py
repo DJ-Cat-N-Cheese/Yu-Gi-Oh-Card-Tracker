@@ -13,7 +13,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from src.api import routes
+from src.api import common, routes, routes_collections
 from src.core import audit as audit_module
 from src.core.actor_context import Actor, acting_as
 from src.core.audit import AuditLog, audit
@@ -631,13 +631,13 @@ def test_history_page_query_mapping():
 
 @pytest.fixture
 def api_client(tmp_path, pm, monkeypatch):
-    monkeypatch.setattr(routes, "persistence", pm)
-    monkeypatch.setattr(routes.changelog_manager, "data_dir", str(tmp_path / "changelogs"))
+    monkeypatch.setattr(common, "persistence", pm)
+    monkeypatch.setattr(common.changelog_manager, "data_dir", str(tmp_path / "changelogs"))
 
     async def load_card_database(language: str = "en"):
         return [_card()]
 
-    monkeypatch.setattr(routes.ygo_service, "load_card_database", load_card_database)
+    monkeypatch.setattr(common.ygo_service, "load_card_database", load_card_database)
 
     async def thread_without_context(func, *args, **kwargs):
         # Like NiceGUI's run.io_bound: a worker thread that does not copy context.
@@ -881,7 +881,7 @@ def test_concurrent_api_adds_lose_nothing_and_history_matches_disk(api_client, p
 
     async def scenario():
         request = CardAddRequest(card_id=1, set_code="LOB-001", rarity="Ultra Rare", quantity=1)
-        await asyncio.gather(*(routes.add_collection_card("Race.json", request) for _ in range(20)))
+        await asyncio.gather(*(routes_collections.add_collection_card("Race.json", request) for _ in range(20)))
 
     asyncio.run(scenario())
     final = pm.load_collection("Race.json")
@@ -889,7 +889,7 @@ def test_concurrent_api_adds_lose_nothing_and_history_matches_disk(api_client, p
     updates = [e for e in _all_entries() if e["entity_id"] == "Race.json" and e["action"] == "update"]
     assert len(updates) == 20
     assert sum(e["metadata"]["quantity_delta"] for e in updates) == 20
-    assert len(routes.changelog_manager.load_history("Race.json")) == 20
+    assert len(common.changelog_manager.load_history("Race.json")) == 20
 
 
 def test_concurrent_stale_saves_are_recorded_exactly_as_written(pm, monkeypatch):

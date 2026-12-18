@@ -14,7 +14,7 @@ import main
 from nicegui import run as nicegui_run
 
 from src import cli
-from src.api import auth_routes, routes
+from src.api import auth_routes, common
 from src.core.actor_context import (
     DEFAULT_ACTOR,
     Actor,
@@ -223,7 +223,7 @@ def api(tmp_path, monkeypatch):
     collections_dir = tmp_path / 'collections'
     collections_dir.mkdir()
     test_persistence = PersistenceManager(data_dir=str(collections_dir), decks_dir=str(tmp_path / 'decks'))
-    monkeypatch.setattr(routes, 'persistence', test_persistence)
+    monkeypatch.setattr(common, "persistence", test_persistence)
     test_persistence.save_collection(Collection(name='Main'), 'main.json')
 
     seen_actors = []
