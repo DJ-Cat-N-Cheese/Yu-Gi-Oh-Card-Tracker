@@ -201,6 +201,8 @@ def _scenarios(tmp_path, pm: PersistenceManager, monkeypatch) -> Dict[str, Calla
         "save_collection:storage_update": storage_update,
         "save_collection:storage_delete": storage_delete,
         "save_collection:storage_move": storage_move,
+        "rename_collection": lambda: (pm.save_collection(Collection(name="R"), "r.json"),
+                                      pm.rename_collection("r.json", "r2.json", "R2")),
         "delete_collection": lambda: (pm.save_collection(Collection(name="X"), "x.json"),
                                       pm.delete_collection("x.json")),
         # PersistenceManager deck methods
@@ -239,6 +241,7 @@ EXPECTED = {
     "save_collection:storage_delete": ("storage", "delete"),
     "save_collection:storage_move": ("collection", "move"),
     "delete_collection": ("collection", "delete"),
+    "rename_collection": ("collection", "rename"),
     "save_deck:create": ("deck", "create"),
     "save_deck:update": ("deck", "update"),
     "save_deck_content": ("deck", "import"),
