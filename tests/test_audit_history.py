@@ -457,12 +457,96 @@ def test_concurrent_writers_never_interleave_lines(audit_dir):
 
 
 def test_audit_write_failure_does_not_break_the_users_change(pm, monkeypatch):
-    def boom(entry):
+    def boom(path, entry):
         raise OSError("disk full")
 
-    monkeypatch.setattr(audit, "_append", boom)
+    monkeypatch.setattr(audit, "_append_line", boom)
     pm.save_collection(Collection(name="Kept"), "kept.json")
     assert pm.load_collection("kept.json").name == "Kept"
+
+
+def test_failed_write_is_spooled_reported_and_recovered_in_order(pm, audit_dir, monkeypatch):
+    """R1-02 / D1: nothing is lost silently."""
+    real_append = AuditLog._append_line
+    broken = {"on": True}
+
+    def flaky(self, path, entry):
+        if broken["on"] and not path.endswith("pending.jsonl"):
+            raise PermissionError("read-only audit file")
+        return real_append(self, path, entry)
+
+    monkeypatch.setattr(AuditLog, "_append_line", flaky)
+    col = Collection(name="Main")
+    _add(col, 2)
+    pm.save_collection(col, "main.json")
+    col = pm.load_collection("main.json")
+    _add(col, 1)
+    pm.save_collection(col, "main.json")
+
+    status = audit.status()
+    assert status["healthy"] is False and status["pending"] == 2 and status["failures"] >= 2
+    assert "read-only" in status["last_error"]
+    assert (audit_dir / "pending.jsonl").exists()
+    assert audit.query()["total"] == 0
+
+    # Restart while still broken: the spool is reloaded from disk.
+    audit.set_directory(str(audit_dir))
+    assert audit.status()["pending"] == 2
+
+    broken["on"] = False
+    assert audit.recover()["healthy"] is True
+    entries = _all_entries()
+    assert [(e["action"], e["metadata"].get("quantity_delta")) for e in entries] == [("create", None), ("update", 1)]
+    assert entries[0]["timestamp"] <= entries[1]["timestamp"]
+    assert (audit_dir / "pending.jsonl").read_text() == ""
+
+    # A later write drains first and never duplicates already-written entries.
+    audit.record("deck", "x", "update", before={}, after={"a": 1})
+    assert len(_all_entries()) == 3
+
+
+def test_spooled_entry_already_written_before_a_crash_is_not_duplicated(audit_dir):
+    entry = audit.record("deck", "a", "create", after={"main": [1]})
+    spool = audit_dir / "pending.jsonl"
+    spool.write_text(json.dumps({k: v for k, v in entry.items()}) + "\n")
+    audit.set_directory(str(audit_dir))
+    audit.recover()
+    assert [e["id"] for e in _all_entries()] == [entry["id"]]
+
+
+def test_io_bound_runs_a_raising_function_once():
+    """R1-03: a RuntimeError raised by the function is not retried."""
+    calls = []
+
+    def fails():
+        calls.append(1)
+        raise RuntimeError("boom")
+
+    async def scenario():
+        with pytest.raises(RuntimeError):
+            await audit_module.io_bound(fails)
+
+    asyncio.run(scenario())
+    assert len(calls) == 1
+
+
+def test_api_key_record_and_key_shaped_text_are_redacted(audit_dir):
+    """R1-04: #581's ApiKeyRecord stores the HMAC in ``hash``."""
+    record = {"id": "ab12", "name": "mcp", "scope": "read", "salt": "00ff", "hash": "deadbeef",
+              "created_at": "2026-12-18T00:00:00+00:00", "expires_at": None, "last_used_at": None,
+              "revoked_at": None}
+    key = "oyk_ab12_" + "S" * 43
+    entry = audit.record("api_key", "ab12", "create", after=record,
+                         summary=f"Created key {key}", reason=f"Authorization: Bearer {key}",
+                         metadata={"note": f"token {key}", "private_key": "x", "Cookie": "c",
+                                   "credentials": "c", "passwd": "p", "digest": "d"})
+    raw = "".join(p.read_text() for p in audit_dir.glob("*.jsonl"))
+    for secret in ("deadbeef", "00ff", "S" * 43):
+        assert secret not in raw
+    assert entry["after"]["hash"] == "[redacted]" and entry["after"]["salt"] == "[redacted]"
+    assert entry["after"]["name"] == "mcp"
+    assert "[redacted]" in entry["summary"] and "[redacted]" in entry["reason"]
+    assert all(entry["metadata"][k] == "[redacted]" for k in ("private_key", "Cookie", "credentials", "passwd", "digest"))
 
 
 # --------------------------------------------------------------------------- query
@@ -644,3 +728,52 @@ def test_default_actor_falls_back_to_local_user(audit_dir, monkeypatch, lookup):
 
     monkeypatch.setattr(config_manager, "get_auth_username", lookup)
     assert audit.record("deck", "a", "update", before={}, after={"x": 1})["actor"]["name"] == "local-user"
+
+
+def test_import_through_mcp_keeps_its_channel_in_via(audit_dir):
+    """R1-10."""
+    with acting_as(Actor(kind="api_key", name="agent", key_id="k1", source="mcp")):
+        with audit.batch("Yugipedia set import", source="import"):
+            entry = audit.record("card", "1", "update", before={"a": 1}, after={"a": 2})
+    assert entry["source"] == "import" and entry["via"] == "mcp"
+    assert audit.query(via="mcp")["total"] == 1
+    assert audit.query(source="import", via="ui")["total"] == 0
+
+
+def test_query_streams_and_stops_early_on_large_logs(audit_dir, monkeypatch):
+    """R1-09: the first page reads only the end of the newest file."""
+    month = audit_dir / "2026-12.jsonl"
+    older = audit_dir / "2026-11.jsonl"
+    audit_dir.mkdir(parents=True, exist_ok=True)
+    line = lambda i, m: json.dumps({"id": f"{i:013x}-0", "timestamp": f"{m}-01T00:00:00.000Z",
+                                    "entity_type": "deck", "entity_id": str(i), "action": "update",
+                                    "source": "ui", "actor": {"name": "x"}}, separators=(",", ":"))
+    older.write_text("\n".join(line(i, "2026-11") for i in range(5000)) + "\n")
+    month.write_text("\n".join(line(i, "2026-12") for i in range(5000, 10000)) + "\n")
+
+    opened = []
+    real = audit_module._iter_lines_reverse
+    monkeypatch.setattr(audit_module, "_iter_lines_reverse", lambda p: (opened.append(p), real(p))[1])
+    page = audit.query(limit=50)
+    assert [e["entity_id"] for e in page["items"]][:2] == ["9999", "9998"]
+    assert page["has_more"] and page["total"] == 10000  # unfiltered: lines counted, not parsed
+    assert opened == [str(month)]
+
+    filtered = audit.query(entity_type="deck", limit=10)
+    assert filtered["has_more"] and filtered["total"] is None
+    assert audit.query(entity_type="deck", limit=10, with_total=True)["total"] == 10000
+    assert audit.get("0000000000064-0")["entity_id"] == "100"
+
+
+def test_query_edge_cases(audit_dir):
+    """R1-11 / R1-12."""
+    audit.record("collection", "main.json", "update", before={"q": 1}, after={"q": 2}, summary="Blue-Eyes")
+    audit.record("storage", "main.json/Box", "create", after={"name": "Box"})
+    with pytest.raises(ValueError):
+        audit.query(source="bogus")
+    assert audit.query(text="summary")["total"] == 0  # keys are not searched
+    assert audit.query(text="blue-eyes")["total"] == 1
+    assert audit.query(entity_id="main.json/")["total"] == 2  # trailing slash ignored
+    ts = audit.query(entity_type="storage")["items"][0]["timestamp"]
+    assert audit.query(until=ts[:19] + "Z", entity_type="storage")["total"] == 1  # whole second included
+    assert audit.query(until=ts[:16], entity_type="storage")["total"] == 1  # whole minute included
