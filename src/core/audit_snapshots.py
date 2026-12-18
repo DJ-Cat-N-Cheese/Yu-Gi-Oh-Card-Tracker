@@ -443,3 +443,34 @@ def record_catalog_change(language: str, before_raw: Any, after_raw: Any) -> Lis
         if entry:
             written.append(entry)
     return written
+
+
+def record_set_list_change(before: Any, after: Any) -> List[Dict[str, Any]]:
+    """Record ``sets.json`` changes: per set for small edits, one entry otherwise."""
+    before_map = before if isinstance(before, Mapping) else {}
+    after_map = after if isinstance(after, Mapping) else {}
+    codes = sorted(c for c in set(before_map) | set(after_map) if before_map.get(c) != after_map.get(c))
+    if not codes:
+        return []
+    written: List[Dict[str, Any]] = []
+    with audit.batch():
+        if len(codes) <= PER_CARD_ENTRY_LIMIT:
+            for code in codes:
+                old, new = before_map.get(code), after_map.get(code)
+                name = (new or old or {}).get("name") if isinstance(new or old, Mapping) else None
+                entry = record_document_change(
+                    "catalog_set", code, old, new, depth=1,
+                    summary=f"{'Added' if old is None else 'Removed' if new is None else 'Updated'} set {code}"
+                            + (f" ({name})" if name else ""),
+                )
+                if entry:
+                    written.append(entry)
+        else:
+            entry = record_document_change(
+                "catalog_sets", "sets", before_map if before is not None else None, after_map, depth=1,
+                summary=f"Set list: {len(codes)} sets changed",
+                action="bulk_update" if before is not None else "create",
+            )
+            if entry:
+                written.append(entry)
+    return written

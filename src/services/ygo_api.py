@@ -696,6 +696,16 @@ class YugiohService:
             with open(filepath, 'r', encoding='utf-8') as f:
                 return json.load(f)
 
+    def _save_sets_file(self, data: Dict[str, Any]) -> None:
+        """Save ``sets.json`` (set names, dates, images) and record what changed."""
+        with lock_for(SETS_FILE):
+            before = audit_snapshots.read_json_document(SETS_FILE)
+            self._save_json_file(SETS_FILE, data)
+            try:
+                audit_snapshots.record_set_list_change(before, data)
+            except Exception as exc:  # auditing must never fail a completed save
+                logger.error(f"Failed to audit set list save: {exc}")
+
     def _save_json_file(self, filepath: str, data: Any):
         """Atomically saves a JSON file using orjson if available, otherwise json. Blocks."""
         abs_path = os.path.abspath(filepath)
@@ -948,7 +958,7 @@ class YugiohService:
             # Save to disk
             try:
                 if not os.path.exists(DB_DIR): os.makedirs(DB_DIR)
-                await self._run_off_loop(self._save_json_file, SETS_FILE, self._sets_cache)
+                await self._run_off_loop(self._save_sets_file, dict(self._sets_cache))
             except Exception as e:
                 logger.error(f"Error saving sets file: {e}")
         else:
@@ -1487,7 +1497,7 @@ class YugiohService:
 
                 if cache_updated:
                     try:
-                        await self._run_off_loop(self._save_json_file, SETS_FILE, self._sets_cache)
+                        await self._run_off_loop(self._save_sets_file, dict(self._sets_cache))
                     except Exception as e:
                         logger.error(f"Error saving sets file: {e}")
 

@@ -924,3 +924,21 @@ def test_full_change_endpoint_returns_the_blob(api_client):
     full = api_client.get(f"/api/v1/history/{entry['id']}/full").json()
     (row,) = full["before"]["cards"].values()
     assert row["quantity"] == 3 and full["after"] is None
+
+
+def test_set_list_writes_are_recorded(tmp_path, monkeypatch, audit_dir):
+    """R1-07: data/db/sets.json changes (set import name/date) are in the history."""
+    import src.services.ygo_api as ygo_api
+
+    monkeypatch.setattr(ygo_api, "SETS_FILE", str(tmp_path / "sets.json"))
+    service = ygo_api.YugiohService.__new__(ygo_api.YugiohService)
+    service._save_sets_file({"LOB": {"name": "Unknown Set", "date": None, "count": 1}})
+    service._save_sets_file({"LOB": {"name": "Legend of Blue Eyes", "date": "2002-03-08", "count": 1}})
+    entry = audit.query(entity_type="catalog_set")["items"][0]
+    assert entry["entity_id"] == "LOB" and entry["action"] == "update"
+    assert entry["before"] == {"name": "Unknown Set", "date": None}
+    assert entry["after"] == {"name": "Legend of Blue Eyes", "date": "2002-03-08"}
+
+    service._save_sets_file({f"S{i:03d}": {"name": f"Set {i}"} for i in range(50)})
+    bulk = audit.query(entity_type="catalog_sets")["items"][0]
+    assert bulk["metadata"]["stats"]["added"] == 50
