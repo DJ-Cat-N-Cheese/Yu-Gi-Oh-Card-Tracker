@@ -233,7 +233,9 @@ def create_layout(content_function):
             ui.label(text)
         return row
 
-    with ui.left_drawer(value=True, bordered=False).props(
+    # value=None lets Quasar decide by width: pinned open on desktop (show-if-above),
+    # closed on phones so the overlay drawer does not cover every page on load.
+    with ui.left_drawer(value=None, bordered=False).props(
         'breakpoint=1023 :width="234" show-if-above'
     ) as left_drawer:
         with ui.column().classes('h-full w-full gap-5 px-2 py-5'):
