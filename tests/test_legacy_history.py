@@ -72,7 +72,8 @@ def test_legacy_changelogs_convert_once_with_every_line_accounted_for(instance, 
     original = (instance / "changelogs" / "Main.json.log").read_bytes()
     report = convert_legacy_history(str(instance), audit_log=log)
     assert report["ok"]
-    assert report["totals"] == {"files": 2, "lines": 7, "converted": 5, "already_present": 0, "blank": 1, "invalid": 1}
+    assert report["totals"] == {"files": 2, "lines": 7, "converted": 5, "already_present": 0, "superseded": 0,
+                                "blank": 1, "invalid": 1}
     main = next(f for f in report["files"] if f["entity_id"] == "Main.json")
     assert main["invalid"] == [{"line": 6, "reason": main["invalid"][0]["reason"]}]
 
@@ -100,3 +101,153 @@ def test_legacy_dry_run_writes_nothing(instance, tmp_path):
     report = convert_legacy_history(str(instance), audit_log=log, dry_run=True)
     assert report["totals"]["converted"] == 5 and report["dry_run"]
     assert not (tmp_path / "audit").exists() or not os.listdir(tmp_path / "audit")
+
+
+# --------------------------------------------------------------------------- VPS-shaped logs
+
+
+T0 = 1760000000.0
+
+
+def _vps_card(i, early):
+    card = {"card_id": 4731783 + i, "name": f"Card {i}", "set_code": f"LOB-{'DE' if i % 5 == 0 else 'EN'}{i % 100:03d}",
+            "rarity": "Common", "language": "DE" if i % 5 == 0 else "EN", "condition": "Near Mint",
+            "first_edition": False, "variant_id": None if i % 3 == 0 else f"v{i}",
+            "image_id": 970559819 if i % 7 == 0 else 4731783 + i}
+    if not early:  # older lines have no storage_location at all
+        card["storage_location"] = None if i % 2 else "Big Bulk Box #4 (Ocean)"
+    return card
+
+
+def _vps_main_log():
+    """Main.json.log in the VPS shape: 1,230 lines (BATCH 1025 incl. UPDATE, ADD 99, REMOVE 103,
+    SET 3 with quantity 0); the last 6 ids are counter ids around 3.5e15."""
+    import random
+
+    rng = random.Random(7)
+    actions = ["BATCH"] * 1025 + ["ADD"] * 99 + ["REMOVE"] * 103 + ["SET"] * 3
+    rng.shuffle(actions)
+    lines = []
+    for n, action in enumerate(actions, 1):
+        legacy_id = n if n <= 1224 else 3524813260775281 + n
+        ts = T0 + n * 37.5
+        if action == "BATCH":
+            changes = []
+            for k in range(rng.randint(1, 4)):
+                kind = rng.choice(["ADD", "REMOVE", "UPDATE"])
+                change = {"action": kind, "quantity": rng.randint(1, 3), "card_data": _vps_card(n * 10 + k, n < 300)}
+                if kind == "UPDATE":
+                    change["old_data"] = {**change["card_data"], "condition": "Played", "storage_location": None}
+                changes.append(change)
+            lines.append({"action": "BATCH", "description": "Bulk Updated 97 stacks", "changes": changes,
+                          "type": "batch", "id": legacy_id, "timestamp": ts})
+        else:
+            lines.append({"action": action, "quantity": 0 if action == "SET" else rng.randint(1, 3),
+                          "card_data": _vps_card(n, n < 300), "type": "single", "id": legacy_id, "timestamp": ts})
+    return lines
+
+
+def _vps_scan_log():
+    import random
+
+    rng = random.Random(8)
+    actions = ["ADD"] * 7982 + ["REMOVE"] * 325 + ["BATCH"] * 53
+    rng.shuffle(actions)
+    out = []
+    for n, action in enumerate(actions, 1):
+        ts = T0 + 200000 + n * 3.1
+        if action == "BATCH":
+            out.append({"action": "BATCH", "description": "Add scanned cards", "type": "batch", "id": n, "timestamp": ts,
+                        "changes": [{"action": "ADD", "quantity": 1, "card_data": _vps_card(n, False)}]})
+        else:
+            out.append({"action": action, "quantity": 1, "card_data": _vps_card(n, False), "type": "single",
+                        "id": n, "timestamp": ts})
+    return out
+
+
+def _vps_deck_log(count, start=1770864948.15):
+    lines = []
+    for n in range(1, count + 1):
+        action = ("ADD", "REMOVE", "MOVE")[n % 3]
+        card = {"card_id": 35726888 + n, "target_zone": ("main", "extra", "side")[n % 3]}
+        if action == "MOVE":
+            card["from_zone"] = "main"
+        lines.append({"action": action, "quantity": 1, "card_data": card, "type": "single", "id": n,
+                      "timestamp": start + n})
+    return lines
+
+
+def _write_log(path, lines):
+    _write(path, "".join(json.dumps(line) + "\n" for line in lines))
+
+
+def _iso(ts):
+    from datetime import datetime, timezone
+
+    return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _native(entity_type, entity_id, ts, n):
+    return {"schema_version": 1, "id": f"{int(ts * 1000):013x}-native{n:08d}", "timestamp": _iso(ts),
+            "actor": {"kind": "user", "name": "admin", "key_id": None}, "source": "ui", "via": "ui",
+            "entity_type": entity_type, "entity_id": entity_id, "action": "update", "summary": "native",
+            "reason": None, "operation": None, "correlation_id": None, "before": None, "after": None}
+
+
+@pytest.fixture
+def vps(tmp_path):
+    data = tmp_path / "data"
+    logs = data / "changelogs"
+    _write_log(str(logs / "Main.json.log"), _vps_main_log())
+    _write_log(str(logs / "scan_temp.log"), _vps_scan_log())
+    _write_log(str(logs / "decks" / "Ojama (theonlyrealTrex).log"), _vps_deck_log(40))
+    _write_log(str(logs / "decks" / "main_Blue (x).ydk.log"), _vps_deck_log(7))
+    _write(str(logs / "decks" / "main_my Unchained Yubel V1.log"), "")
+    return data
+
+
+def test_vps_shaped_logs_convert_completely_and_idempotently(vps, tmp_path):
+    log = AuditLog(str(tmp_path / "audit"))
+    report = convert_legacy_history(str(vps), audit_log=log)
+    assert report["ok"]
+    assert report["totals"] == {"files": 5, "lines": 1230 + 8360 + 40 + 7, "converted": 9637, "already_present": 0,
+                                "superseded": 0, "blank": 0, "invalid": 0}
+    entries = list(log.iter_entries(newest_first=False))
+    assert len({e["id"] for e in entries}) == 9637
+    huge = [e for e in entries if (e["metadata"]["legacy"]["id"] or 0) > 10 ** 15]
+    assert len(huge) == 6
+    again = convert_legacy_history(str(vps), audit_log=log)
+    assert again["totals"]["already_present"] == 9637 and again["totals"]["converted"] == 0
+
+
+def test_changes_already_in_native_history_are_superseded_not_doubled(vps, tmp_path):
+    """The VPS after its update to the audit version: the changelog keeps being written
+    next to the audit log, so lines from then on are already native history (D1)."""
+    log = AuditLog(str(tmp_path / "audit"))
+    main = _vps_main_log()
+    cutoff = main[999]["timestamp"]  # the audit version went live at line 1000
+    adds = [{"action": "ADD", "quantity": 1, "card_data": _vps_card(90000 + k, False), "type": "single",
+             "id": 4000000000000000 + k, "timestamp": main[-1]["timestamp"] + 60 * (k + 1)} for k in range(3)]
+    _write_log(str(vps / "changelogs" / "Main.json.log"), main + adds)
+    deck = _vps_deck_log(7)
+    natives = [_native("collection", "Main.json", cutoff, 0)]
+    natives += [_native("collection", "Main.json", add["timestamp"], k + 1) for k, add in enumerate(adds)]
+    natives.append(_native("deck", "main/Blue (x).ydk", deck[4]["timestamp"], 9))
+    log.import_entries(natives)
+
+    report = convert_legacy_history(str(vps), audit_log=log)
+    assert report["ok"]
+    files = {f["entity_id"]: f for f in report["files"]}
+    assert files["Main.json"]["converted"] == 999 and files["Main.json"]["superseded"] == 231 + 3
+    assert files["main_Blue (x).ydk"]["converted"] == 4 and files["main_Blue (x).ydk"]["superseded"] == 3
+    assert files["scan_temp"]["superseded"] == 0 and files["scan_temp"]["converted"] == 8360  # no native history
+    assert files["Ojama (theonlyrealTrex)"]["converted"] == 40
+
+    entries = list(log.iter_entries(newest_first=False))
+    for add in adds:
+        same = [e for e in entries if e["entity_id"] == "Main.json" and e["timestamp"] == _iso(add["timestamp"])]
+        assert len(same) == 1 and same[0]["source"] == "ui"
+    assert not [e for e in entries if e["source"] == "legacy" and e["entity_id"] == "Main.json"
+                and e["timestamp"] >= _iso(cutoff)]
+    again = convert_legacy_history(str(vps), audit_log=log)
+    assert again["totals"]["converted"] == 0 and again["ok"]

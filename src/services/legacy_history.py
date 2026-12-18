@@ -11,8 +11,13 @@ deck ``data/changelogs/decks/<deck>.ydk.log``: one JSON object per line, written
 
 ``convert_legacy_history`` turns every line into an audit entry with source ``legacy``,
 the line's own timestamp, a deterministic id (so running it again writes nothing new)
-and one correlation id per legacy file. The originals are never modified. The report
-accounts for every line: ``lines == converted + already_present + blank + invalid``.
+and one correlation id per legacy file. The originals are never modified.
+
+The changelogs are still written next to the audit log (Undo uses them), so a change
+made since the audit log exists is in both. Per file, lines at or after the first
+native (non-legacy) audit entry of that collection or deck are ``superseded`` and not
+imported. The report accounts for every line:
+``lines == converted + already_present + superseded + blank + invalid``.
 """
 
 from __future__ import annotations
@@ -118,21 +123,50 @@ def _entity_id(entity_type: str, path: str, changelogs_dir: str) -> str:
     return relative[:-4] if relative.endswith(".log") else relative
 
 
+def native_cutoffs(log: AuditLog) -> Dict[Tuple[str, str], str]:
+    """Earliest native audit timestamp per legacy changelog key.
+
+    Collections log as ``<file>.log``; decks as ``<group with / as __>_<file>.log``
+    (older versions: ``<file>.log``), while the audit log names a deck ``<group>/<file>``.
+    """
+    cutoffs: Dict[Tuple[str, str], str] = {}
+
+    def keep(key: Tuple[str, str], timestamp: str) -> None:
+        if key not in cutoffs or timestamp < cutoffs[key]:
+            cutoffs[key] = timestamp
+
+    for entry in log.iter_entries(newest_first=False):
+        if entry.get("source") == "legacy" or not isinstance(entry.get("timestamp"), str):
+            continue
+        kind, entity_id = entry.get("entity_type"), str(entry.get("entity_id") or "")
+        if kind == "collection":
+            keep(("collection", entity_id), entry["timestamp"])
+        elif kind == "deck":
+            group, _, filename = entity_id.rpartition("/")
+            keep(("deck", filename), entry["timestamp"])
+            if group:
+                keep(("deck", f"{group.replace('/', '__')}_{filename}"), entry["timestamp"])
+    return cutoffs
+
+
 def _iter_lines(path: str) -> Iterator[Tuple[int, str]]:
     with open(path, "rb") as handle:
         for number, raw in enumerate(handle, start=1):
             yield number, raw.decode("utf-8", errors="replace")
 
 
-def build_entries(entity_type: str, path: str, changelogs_dir: str, actor_name: str
-                  ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
-    """Audit entries for one legacy file plus that file's line accounting."""
+def build_entries(entity_type: str, path: str, changelogs_dir: str, actor_name: str,
+                  cutoff: Optional[str] = None) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Audit entries for one legacy file plus that file's line accounting.
+
+    Lines timestamped at or after ``cutoff`` (ISO, from :func:`native_cutoffs`) are
+    already native history and only counted as ``superseded``."""
     rel = os.path.relpath(path, os.path.dirname(changelogs_dir)).replace(os.sep, "/")
     entity_id = _entity_id(entity_type, path, changelogs_dir)
     correlation_id = "legacy-" + hashlib.sha256(rel.encode("utf-8")).hexdigest()[:24]
     stats: Dict[str, Any] = {"file": rel, "entity_type": entity_type, "entity_id": entity_id,
                              "correlation_id": correlation_id, "lines": 0, "blank": 0, "invalid": [],
-                             "entries": 0}
+                             "superseded": 0, "native_since": cutoff, "entries": 0}
     entries: List[Dict[str, Any]] = []
     by_legacy_id: Dict[Any, Dict[str, Any]] = {}
     last_time: Optional[datetime] = None
@@ -158,8 +192,12 @@ def build_entries(entity_type: str, path: str, changelogs_dir: str, actor_name: 
                 continue
             when, inferred = last_time, True  # keep file order: borrow the previous line's time
         last_time = when
-        action, summary, meta = _describe(line)
         millis = int(when.timestamp() * 1000)
+        iso = when.isoformat(timespec="milliseconds").replace("+00:00", "Z")
+        if cutoff is not None and iso >= cutoff:
+            stats["superseded"] += 1
+            continue
+        action, summary, meta = _describe(line)
         digest = hashlib.sha256(f"{rel}\0{number}\0{stripped}".encode("utf-8")).hexdigest()
         metadata = {"legacy": {"file": rel, "line": number, "id": line.get("id"),
                                **({"timestamp_inferred": True} if inferred else {})}, **meta}
@@ -174,7 +212,7 @@ def build_entries(entity_type: str, path: str, changelogs_dir: str, actor_name: 
         entries.append({
             "schema_version": SCHEMA_VERSION,
             "id": f"{millis:013x}-{digest[:14]}",
-            "timestamp": when.isoformat(timespec="milliseconds").replace("+00:00", "Z"),
+            "timestamp": iso,
             "actor": {"kind": "user", "name": actor_name, "key_id": None},
             "source": "legacy",
             "via": "legacy",
@@ -204,9 +242,12 @@ def convert_legacy_history(data_dir: str = "data", audit_log: Optional[AuditLog]
     changelogs_dir = os.path.join(data_dir, "changelogs")
     actor_name = _resolve_actor_name(Actor(kind="user", name="local-user", source="system"))
     files: List[Dict[str, Any]] = []
-    totals = {"files": 0, "lines": 0, "converted": 0, "already_present": 0, "blank": 0, "invalid": 0}
+    totals = {"files": 0, "lines": 0, "converted": 0, "already_present": 0, "superseded": 0, "blank": 0,
+              "invalid": 0}
+    cutoffs = native_cutoffs(log)
     for entity_type, path in legacy_files(changelogs_dir):
-        entries, stats = build_entries(entity_type, path, changelogs_dir, actor_name)
+        key = (entity_type, _entity_id(entity_type, path, changelogs_dir))
+        entries, stats = build_entries(entity_type, path, changelogs_dir, actor_name, cutoffs.get(key))
         if dry_run:
             existing = set()
             for month in {e["timestamp"][:7] for e in entries}:
@@ -217,11 +258,11 @@ def convert_legacy_history(data_dir: str = "data", audit_log: Optional[AuditLog]
             result = log.import_entries(entries)
         stats["converted"] = result["written"]
         stats["already_present"] = result["already_present"]
-        stats["accounted"] = (stats["converted"] + stats["already_present"] + stats["blank"]
-                              + len(stats["invalid"])) == stats["lines"]
+        stats["accounted"] = (stats["converted"] + stats["already_present"] + stats["superseded"]
+                              + stats["blank"] + len(stats["invalid"])) == stats["lines"]
         totals["files"] += 1
-        for key in ("lines", "converted", "already_present", "blank"):
-            totals[key] += stats[key]
+        for name in ("lines", "converted", "already_present", "superseded", "blank"):
+            totals[name] += stats[name]
         totals["invalid"] += len(stats["invalid"])
         files.append(stats)
     report = {

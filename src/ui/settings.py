@@ -521,7 +521,8 @@ def backup_card() -> None:
             totals = report['totals']
             legacy_result.text = (
                 f'{totals["files"]} files, {totals["lines"]} lines: {totals["converted"]} converted, '
-                f'{totals["already_present"]} already in History, {totals["blank"]} blank, '
+                f'{totals["already_present"]} already in History, {totals["superseded"]} already recorded natively, '
+                f'{totals["blank"]} blank, '
                 f'{totals["invalid"]} unreadable.' + ('' if report['ok'] else ' Some lines are unaccounted for.')
             )
 

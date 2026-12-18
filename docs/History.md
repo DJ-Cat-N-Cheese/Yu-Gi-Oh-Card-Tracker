@@ -88,8 +88,11 @@ copies them into the history; a restore does it automatically. Every line become
 source `legacy`, the line's original timestamp, one correlation id per file and
 `metadata.legacy` (file, line, original id). Single changes carry `quantity_delta`; an undo
 marker's `before` is the change it undid. Ids are derived from file, line and content, so running
-it again adds nothing. `data/audit/legacy_import_report.json` accounts for every line
-(converted, already present, blank, unreadable with reason). The original files stay.
+it again adds nothing. The changelogs are still written next to the audit log (Undo uses them),
+so per file, lines at or after the first native history entry of that collection or deck are
+counted as `superseded` and not imported; a file without native history is imported in full.
+`data/audit/legacy_import_report.json` accounts for every line (converted, already present,
+superseded, blank, unreadable with reason). The original files stay.
 
 ## Reading the history
 
