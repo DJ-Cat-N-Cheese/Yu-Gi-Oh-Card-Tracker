@@ -21,7 +21,8 @@ from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
 from src.core.persistence import persistence
-from src.core.audit import audited
+from src.core.audit import audit, audited
+from src.core.actor_context import Actor, acting_as
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
 from src.core.utils import (
@@ -30,6 +31,15 @@ from src.core.utils import (
     normalize_card_name,
 )
 from src.core.constants import RARITY_RANKING, RARITY_ABBREVIATIONS
+from src.services import catalog_migration, catalog_overlay
+from src.services.catalog_overlay import OverlayStore
+import contextlib
+import contextvars
+import copy
+import functools
+import inspect
+import random
+import weakref
 from nicegui import run  # noqa: F401  (tests patch ygo_api.run.io_bound)
 from src.services.async_utils import io_bound
 
@@ -40,6 +50,43 @@ DB_DIR = os.path.join(DATA_DIR, "db")
 SETS_FILE = os.path.join(DB_DIR, "sets.json")
 
 logger = logging.getLogger(__name__)
+
+# True while the current task holds the catalog write lock (so nested service
+# calls such as ensure_card_variant -> add_card_variant do not deadlock).
+_HOLDS_CATALOG_LOCK: contextvars.ContextVar[bool] = contextvars.ContextVar("openyugi_catalog_lock", default=False)
+
+
+class CatalogMigrationDeferred(RuntimeError):
+    """The overlay migration needs the upstream database, which is unreachable."""
+
+
+class VariantConflict(ValueError):
+    """A variant change would make two variants the same printing."""
+
+    def __init__(self, message: str, conflicts: List[Dict[str, Any]]):
+        super().__init__(message)
+        self.conflicts = conflicts
+
+
+def _catalog_mutation(func):
+    """Run a catalog-changing service method under the per-language write lock."""
+    signature = inspect.signature(func)
+
+    @functools.wraps(func)
+    async def wrapper(self, *args, **kwargs):
+        bound = signature.bind(self, *args, **kwargs)
+        bound.apply_defaults()
+        language = bound.arguments.get("language") or "en"
+        async with self._catalog_write(language):
+            return await func(self, *args, **kwargs)
+
+    return wrapper
+
+
+def overlay_path() -> str:
+    """Path of the catalog overlay (``data/db/overlay.json``), see ``catalog_overlay``."""
+    return os.path.join(DB_DIR, catalog_overlay.OVERLAY_FILENAME)
+
 
 def parse_cards_data(data: List[dict]) -> List[ApiCard]:
     return [ApiCard(**c) for c in data]
@@ -70,7 +117,116 @@ class YugiohService:
         self._set_card_counts: Dict[str, Dict[str, int]] = {}
         self._filter_metadata: Dict[str, Dict[str, List[str]]] = {}
         self._sets_cache: Dict[str, Dict[str, Any]] = {} # set_code_prefix -> {name, code, image, date, count}
+        self._write_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Lock]]" = (
+            weakref.WeakKeyDictionary()
+        )
+        self.overlay = OverlayStore(overlay_path)
+        self.overlay_error: Optional[str] = None
+        self._migration_tasks: Dict[str, "asyncio.Task[Any]"] = {}
         self._migrate_old_db_files()
+
+    # ------------------------------------------------------------------ catalog writes
+
+    @contextlib.asynccontextmanager
+    async def _catalog_write(self, language: str = "en"):
+        """Serialize catalog changes per language (re-entrant within one task)."""
+        if _HOLDS_CATALOG_LOCK.get():
+            yield
+            return
+        loop = asyncio.get_running_loop()
+        locks = self._write_locks.setdefault(loop, {})
+        lock = locks.setdefault(language, asyncio.Lock())
+        async with lock:
+            token = _HOLDS_CATALOG_LOCK.set(True)
+            try:
+                yield
+            finally:
+                _HOLDS_CATALOG_LOCK.reset(token)
+
+    async def _record_overlay(self, language: str, mutate: Callable[[Dict[str, Any]], None],
+                              summary: Optional[str] = None) -> None:
+        """Record a local catalog change in the overlay (before the database save)."""
+        await self._run_off_loop(self.overlay.update, language, mutate, summary=summary)
+
+    def _apply_overlay_sync(self, language: str, cards: List[ApiCard],
+                            preferred_ids: Optional[set] = None,
+                            local_objects: Optional[set] = None) -> Dict[str, int]:
+        """Apply the overlay on load. A damaged ``overlay.json`` falls back to the last
+        good copy and is reported (``overlay_error``); loading never fails because of it."""
+        if not self.overlay.exists() and not os.path.exists(self.overlay.last_good_path):
+            self.overlay_error = None
+            return {}
+        doc, error = self.overlay.load_with_fallback()
+        self.overlay_error = error
+        if error:
+            logger.error(f"Catalog overlay could not be read ({error}); using the last good copy.")
+        lang_doc = doc["languages"].get(language)
+        try:
+            _, stats = catalog_overlay.apply_overlay(
+                cards, lang_doc, preferred_ids=preferred_ids, local_objects=local_objects)
+        except Exception as exc:  # loading the catalog must never fail because of the overlay
+            self.overlay_error = f"Overlay could not be applied: {exc}"
+            logger.error(self.overlay_error)
+            return {"errors": 1}
+        if stats.get("errors"):
+            logger.error(f"{stats['errors']} catalog overlay entries could not be applied ({language}).")
+        return stats
+
+    def _strict_overlay(self) -> Dict[str, Any]:
+        """The overlay for a refresh: raises ``OverlayError`` if ``overlay.json`` is damaged,
+        so a refresh never silently drops local edits."""
+        if not self.overlay.exists():
+            return catalog_overlay.empty_overlay()
+        try:
+            return self.overlay.load()
+        except Exception as exc:
+            raise catalog_overlay.OverlayError(
+                f"The catalog overlay (data/db/overlay.json) cannot be read: {exc}. "
+                "Fix or restore it before refreshing, or local edits would be lost."
+            ) from exc
+
+    def get_overlay(self) -> Dict[str, Any]:
+        """The whole overlay document (all languages), e.g. for backups."""
+        return self.overlay.load()
+
+    async def import_overlay(self, doc: Dict[str, Any]) -> Dict[str, Any]:
+        """Replace the overlay (e.g. from a backup) and apply it to every loaded language.
+
+        The document is validated and applied to copies of the loaded databases
+        first; ``overlay.json`` is replaced only if that succeeds.
+        """
+        normalized = catalog_overlay.validate_overlay(doc)
+        languages = set(normalized["languages"]) | set(self._cards_cache)
+        async with contextlib.AsyncExitStack() as stack:
+            for lang in sorted(languages):
+                await stack.enter_async_context(self._catalog_write(lang))
+
+            def _dry_run() -> None:
+                for lang, lang_doc in normalized["languages"].items():
+                    base = [c.model_copy(deep=True) for c in self._cards_cache.get(lang, [])]
+                    try:
+                        _, stats = catalog_overlay.apply_overlay(base, copy.deepcopy(lang_doc))
+                    except Exception as exc:
+                        raise catalog_overlay.OverlayError(f"Overlay cannot be applied: {exc}") from exc
+                    if stats.get("errors"):
+                        raise catalog_overlay.OverlayError(
+                            f"{stats['errors']} card entries of language {lang!r} cannot be applied")
+
+            await self._run_off_loop(_dry_run)
+
+            def _replace() -> None:
+                with self.overlay.lock():
+                    self.overlay.save(copy.deepcopy(normalized), summary="Catalog overlay imported", action="import")
+
+            await self._run_off_loop(_replace)
+            self.overlay_error = None
+            for lang in sorted(languages):
+                if lang in self._cards_cache:
+                    cards = self._cards_cache[lang]
+                    stats = await self._run_off_loop(self._apply_overlay_sync, lang, cards)
+                    if any(stats.values()):
+                        await self.save_card_database(cards, lang)
+        return catalog_overlay.summarize(normalized)
 
     def _rebuild_card_lookups(self, language: str, cards: List[ApiCard]) -> None:
         """Build O(1) lookup indexes referencing the cached card objects."""
@@ -214,7 +370,22 @@ class YugiohService:
 
     @audited("Card database refresh")
     async def fetch_card_database(self, language: str = "en") -> int:
-        """Downloads the full database from the API and merges it with local data."""
+        """Downloads the full database from the API, merges it with local data and
+        applies the catalog overlay, so local edits survive the refresh.
+
+        Raises ``OverlayError`` (and changes nothing) if the overlay is damaged."""
+        async with self._catalog_write(language):
+            try:
+                return await self._fetch_card_database_locked(language)
+            except catalog_overlay.OverlayError as exc:
+                audit.record("catalog", f"card_db/{language}", "refresh_failed", before=None, after=None,
+                             summary=f"Card database refresh ({language}) stopped: {exc}",
+                             metadata={"language": language, "error": str(exc)})
+                raise
+
+    async def _fetch_card_database_locked(self, language: str = "en") -> int:
+        # A damaged overlay stops the refresh before anything changes.
+        await self._run_off_loop(self._strict_overlay)
         logger.info(f"Fetching card database for language: {language}")
         params = {}
         if language != "en":
@@ -243,8 +414,35 @@ class YugiohService:
             except (FileNotFoundError, json.JSONDecodeError):
                 logger.info("No valid local database found, starting fresh.")
 
+            # Variant ids collections may already use, and the local objects (which keep
+            # fields such as cardmarket_url): preferred when two copies of a printing meet.
+            preferred_ids = {s.variant_id for c in local_cards for s in c.card_sets if s.variant_id}
+            local_objects = {id(s) for c in local_cards for s in c.card_sets}
+
+            # One-time: move edits made before overlays existed into the overlay.
+            if not await self._run_off_loop(self._is_migrated, language):
+                set_dates = await self._set_dates()
+                await self._run_off_loop(self._migrate_language_sync, language, local_cards, api_cards, set_dates)
+
+            lang_doc = (await self._run_off_loop(self._strict_overlay))["languages"].get(language)
+
             # Merge
             merged_cards = await self._run_off_loop(self._merge_database_data, local_cards, api_cards)
+
+            # Re-apply local edits: field edits, deletions, renames, custom cards and variants.
+            def apply() -> Dict[str, int]:
+                _, result = catalog_overlay.apply_overlay(
+                    merged_cards, lang_doc, preferred_ids=preferred_ids, local_objects=local_objects)
+                return result
+
+            try:
+                stats = await self._run_off_loop(apply)
+            except Exception as exc:
+                raise catalog_overlay.OverlayError(f"Overlay could not be applied: {exc}") from exc
+            if stats.get("errors"):
+                raise catalog_overlay.OverlayError(f"{stats['errors']} overlay entries could not be applied")
+            if any(stats.values()):
+                logger.info(f"Applied catalog overlay after refresh: {stats}")
 
             # Save merged data
             await self.save_card_database(merged_cards, language)
@@ -253,6 +451,157 @@ class YugiohService:
         else:
             logger.error(f"API Error: {response.status_code}")
             raise Exception(f"API Error: {response.status_code}")
+
+    # ------------------------------------------------------------------ overlay migration
+
+    MIGRATION_RETRY_SECONDS = 900
+
+    def _is_migrated(self, language: str) -> bool:
+        lang_doc = self._strict_overlay()["languages"].get(language) or {}
+        return bool(lang_doc.get("migrated_at"))
+
+    async def _set_dates(self) -> Dict[str, Optional[str]]:
+        """Release date per set prefix (for telling deletions from new printings)."""
+        try:
+            await self.fetch_all_sets()
+        except Exception as exc:
+            logger.warning(f"Set list unavailable for the overlay migration: {exc}")
+        return {code: (info or {}).get("date") for code, info in self._sets_cache.items()
+                if isinstance(info, dict)}
+
+    def _migrate_language_sync(self, language: str, local_cards: List[ApiCard],
+                               upstream_cards: List[ApiCard], set_dates: Dict[str, Optional[str]]) -> Dict[str, Any]:
+        """Derive the overlay from the local file (see ``catalog_migration``), keep a copy
+        of the file and a report, and mark the language migrated. All or nothing."""
+        with self.overlay.lock():
+            doc = self._strict_overlay()
+            existing = doc["languages"].get(language) or catalog_overlay.empty_language()
+            if existing.get("migrated_at"):
+                return self.migration_status(language)
+            now = catalog_overlay.utc_now()
+            migration: Dict[str, Any] = {"status": "done", "at": now, "attempts": (existing.get("migration") or {}).get("attempts", 0) + 1}
+            derived = None
+            if local_cards:
+                copy_path = catalog_migration.keep_pre_migration_copy(self._get_db_file(language), DB_DIR)
+                derived, items = catalog_migration.derive(local_cards, upstream_cards, set_dates, existing)
+                trial = copy.deepcopy(existing)
+                merged_ops = catalog_overlay.merge_derived(trial, derived)
+                report = catalog_migration.build_report(
+                    language, items, local_count=len(local_cards), upstream_count=len(upstream_cards),
+                    copy_path=copy_path, db_dir=DB_DIR, merged_ops=merged_ops)
+                catalog_migration.write_report(catalog_migration.report_path(DB_DIR, language), report)
+                migration.update({"report": f"db/{catalog_migration.PRE_OVERLAY_DIRNAME}/migration_report_{language}.json",
+                                  "counts": report["counts"], "needs_review": report["needs_review"],
+                                  "operations_added": merged_ops})
+
+            def mutate(lang_doc: Dict[str, Any]) -> None:
+                if derived:
+                    catalog_overlay.merge_derived(lang_doc, derived)
+                lang_doc["migrated_at"] = now
+                lang_doc["migration"] = migration
+
+            self.overlay.update(language, mutate,
+                                summary=f"Catalog overlay ({language}) derived from the local database")
+            logger.info(f"Catalog overlay migration for {language}: {migration.get('operations_added', 0)} operations.")
+            return self.migration_status(language)
+
+    def _record_migration_deferred(self, language: str, error: str) -> None:
+        def mutate(lang_doc: Dict[str, Any]) -> None:
+            previous = lang_doc.get("migration") or {}
+            lang_doc["migration"] = {"status": "deferred", "attempts": previous.get("attempts", 0) + 1,
+                                     "last_error": error[:300], "last_attempt_at": catalog_overlay.utc_now()}
+
+        self.overlay.update(language, mutate, summary=f"Catalog overlay migration ({language}) deferred: upstream unavailable")
+
+    async def migrate_language(self, language: str = "en") -> Dict[str, Any]:
+        """Run the one-time overlay migration for ``language`` now (downloads the upstream
+        database). Raises ``CatalogMigrationDeferred`` when offline; nothing is written
+        except the deferred status."""
+        async with self._catalog_write(language):
+            if await self._run_off_loop(self._is_migrated, language):
+                return await self._run_off_loop(self.migration_status, language)
+            db_file = self._get_db_file(language)
+            if not os.path.exists(db_file):
+                return await self._run_off_loop(self._migrate_language_sync, language, [], [], {})
+            # Keep the pre-migration copy even if the download fails below.
+            await self._run_off_loop(catalog_migration.keep_pre_migration_copy, db_file, DB_DIR)
+            params = {"language": language} if language != "en" else {}
+            try:
+                response = await self._run_off_loop(requests.get, API_URL, params=params, timeout=120)
+                if response.status_code != 200:
+                    raise RuntimeError(f"API Error: {response.status_code}")
+                upstream = await self._run_off_loop(parse_cards_data, response.json().get("data", []))
+            except Exception as exc:
+                await self._run_off_loop(self._record_migration_deferred, language, str(exc))
+                raise CatalogMigrationDeferred(str(exc)) from exc
+            upstream = [c for c in upstream if c.card_sets]
+            local_raw = await self._read_db_file_async(language)
+            local_cards = await self._run_off_loop(parse_cards_data, local_raw or [])
+            set_dates = await self._set_dates()
+            return await self._run_off_loop(self._migrate_language_sync, language, local_cards, upstream, set_dates)
+
+    def migration_status(self, language: str = "en") -> Dict[str, Any]:
+        doc, error = self.overlay.load_with_fallback()
+        lang_doc = doc["languages"].get(language) or {}
+        migration = dict(lang_doc.get("migration") or {})
+        status = migration.pop("status", None) or ("done" if lang_doc.get("migrated_at") else "pending")
+        has_db = os.path.exists(self._get_db_file(language))
+        path = catalog_migration.report_path(DB_DIR, language)
+        available = os.path.exists(path)
+        if available:
+            # Counted against the current overlay and report, so resolved items drop out.
+            try:
+                pending = catalog_migration.pending_review(catalog_migration.read_report(path), lang_doc)
+                migration["needs_review"] = pending["total"]
+                migration["review"] = pending
+            except (OSError, ValueError) as exc:
+                logger.warning(f"Migration report unreadable: {exc}")
+        return {"language": language, "status": status, "migrated_at": lang_doc.get("migrated_at"),
+                "has_database": has_db, "overlay_error": error or self.overlay_error,
+                "report_available": available, **migration}
+
+    def migration_report(self, language: str = "en") -> Optional[Dict[str, Any]]:
+        return catalog_migration.read_report(catalog_migration.report_path(DB_DIR, language))
+
+    def database_languages(self) -> List[str]:
+        if not os.path.isdir(DB_DIR):
+            return []
+        out = []
+        for name in sorted(os.listdir(DB_DIR)):
+            if name == "card_db.json":
+                out.append("en")
+            elif name.startswith("card_db_") and name.endswith(".json"):
+                out.append(name[len("card_db_"):-len(".json")])
+        return out
+
+    async def start_overlay_migration(self) -> None:
+        """At startup: migrate every language whose database predates the overlay, in the
+        background, retrying every 15 minutes while upstream is unreachable."""
+        for language in self.database_languages():
+            try:
+                migrated = await self._run_off_loop(self._is_migrated, language)
+            except catalog_overlay.OverlayError as exc:
+                logger.error(f"Overlay migration not started: {exc}")
+                return
+            if not migrated and language not in self._migration_tasks:
+                # The task copies the context here, so its history entries show the system actor.
+                with acting_as(Actor(kind="system", name="overlay-migration", source="system")):
+                    self._migration_tasks[language] = asyncio.create_task(self._migration_worker(language))
+
+    async def _migration_worker(self, language: str) -> None:
+        try:
+            while True:
+                try:
+                    await self.migrate_language(language)
+                    return
+                except CatalogMigrationDeferred as exc:
+                    logger.warning(f"Overlay migration ({language}) deferred, retrying later: {exc}")
+                except catalog_overlay.OverlayError as exc:
+                    logger.error(f"Overlay migration ({language}) stopped: {exc}")
+                    return
+                await asyncio.sleep(self.MIGRATION_RETRY_SECONDS)
+        finally:
+            self._migration_tasks.pop(language, None)
 
     def _merge_database_data(self, local_cards: List[ApiCard], api_cards: List[ApiCard]) -> List[ApiCard]:
         """Merges API data into local data, preserving custom variants and IDs."""
@@ -377,6 +726,7 @@ class YugiohService:
             except Exception as exc:  # auditing must never fail a completed save
                 logger.error(f"Failed to audit card database save: {exc}")
 
+    @_catalog_mutation
     async def ensure_card_variant(self, card_id: int, set_code: str, set_rarity: str, image_id: Optional[int] = None, language: str = "en") -> bool:
         """
         Ensures a variant exists in the database. If not, adds it.
@@ -409,6 +759,7 @@ class YugiohService:
         return False
 
     @audited("Add missing card variants")
+    @_catalog_mutation
     async def ensure_card_variants(self, variants: List[Dict[str, Any]], language: str = "en") -> int:
         """
         Batch ensures variants exist.
@@ -420,6 +771,7 @@ class YugiohService:
         card_map = {c.id: c for c in cards}
         added_count = 0
         modified = False
+        added: List[Tuple[int, ApiCardSet]] = []
 
         for v in variants:
             card_id = v.get('card_id')
@@ -462,16 +814,22 @@ class YugiohService:
                 )
 
                 card.card_sets.append(new_set)
+                added.append((card_id, new_set))
                 added_count += 1
                 modified = True
                 logger.info(f"Batch ensure: Added variant {set_code} to card {card_id}")
 
         if modified:
-             await self.save_card_database(cards, language)
+            def record(doc):
+                for cid, variant in added:
+                    catalog_overlay.record_variant_add(doc, cid, variant)
+            await self._record_overlay(language, record, summary=f"Added {added_count} missing card variants")
+            await self.save_card_database(cards, language)
 
         return added_count
 
     @audited("Add card variant")
+    @_catalog_mutation
     async def add_card_variant(self, card_id: int, set_name: str, set_code: str, set_rarity: str,
                                set_rarity_code: Optional[str] = None, set_price: Optional[str] = None,
                                image_id: Optional[int] = None, language: str = "en") -> Optional[ApiCardSet]:
@@ -511,6 +869,10 @@ class YugiohService:
             image_id=image_id
         )
 
+        await self._record_overlay(
+            language, lambda doc: catalog_overlay.record_variant_add(doc, card_id, new_set),
+            summary=f"Added variant {set_code} ({set_rarity}) to card {card.name}",
+        )
         card.card_sets.append(new_set)
 
         # Save updated database
@@ -520,11 +882,14 @@ class YugiohService:
         return new_set
 
     @audited("Edit card variant")
+    @_catalog_mutation
     async def update_card_variant(self, card_id: int, variant_id: str,
                                   set_code: str, set_rarity: str, image_id: int,
                                   language: str = "en", cardmarket_url: Optional[str] = None) -> bool:
         """
         Updates an existing card variant in the database.
+        Raises ``VariantConflict`` if the result would be the same printing (set code,
+        rarity, artwork) as another variant of the card.
         """
         cards = await self.load_card_database(language)
         card = next((c for c in cards if c.id == card_id), None)
@@ -534,6 +899,13 @@ class YugiohService:
             return False
 
         variant = next((v for v in card.card_sets if v.variant_id == variant_id), None)
+        new_key = catalog_overlay._identity_key(set_code, set_rarity, image_id)
+        clashes = [v for v in card.card_sets
+                   if v.variant_id != variant_id and catalog_overlay._variant_key(v) == new_key]
+        if clashes:
+            raise VariantConflict(
+                f"{card.name} already has {set_code} ({set_rarity}) with this artwork",
+                [catalog_overlay.variant_dump(v) for v in clashes])
         if not variant:
             # If variant not found, assume we are creating a new one (e.g. from "No Set" state)
             logger.info(f"Variant {variant_id} not found for card {card_id}. Creating new variant.")
@@ -562,35 +934,49 @@ class YugiohService:
                 image_id=image_id,
                 cardmarket_url=cardmarket_url
             )
+            await self._record_overlay(
+                language, lambda doc: catalog_overlay.record_variant_add(doc, card_id, new_set),
+                summary=f"Added variant {set_code} ({set_rarity}) to card {card.name}",
+            )
             card.card_sets.append(new_set)
 
             await self.save_card_database(cards, language)
             logger.info(f"Added new variant {new_id} to card {card_id} (update fallback)")
             return True
 
-        # Update fields
-        variant.set_code = set_code
-        variant.set_rarity = set_rarity
-        variant.image_id = image_id
+        # Update fields (on a copy first, so the overlay is written before the database)
+        original = variant.model_copy()
+        updated = variant.model_copy()
+        updated.set_code = set_code
+        updated.set_rarity = set_rarity
+        updated.image_id = image_id
         if cardmarket_url is not None:
-            variant.cardmarket_url = cardmarket_url
+            updated.cardmarket_url = cardmarket_url
 
         # Update rarity code
         abbr = RARITY_ABBREVIATIONS.get(set_rarity)
         if abbr:
-            variant.set_rarity_code = f"({abbr})"
+            updated.set_rarity_code = f"({abbr})"
 
         # Attempt to refresh set_name from global sets if code changed
         prefix = set_code.split('-')[0]
         set_info = await self.get_set_info(prefix)
         if set_info:
-            variant.set_name = set_info.get('name', variant.set_name)
+            updated.set_name = set_info.get('name', updated.set_name)
+
+        await self._record_overlay(
+            language, lambda doc: catalog_overlay.record_variant_edit(doc, card_id, original, updated),
+            summary=f"Edited variant {original.set_code} of card {card.name}",
+        )
+        for field_name in ("set_code", "set_rarity", "image_id", "cardmarket_url", "set_rarity_code", "set_name"):
+            setattr(variant, field_name, getattr(updated, field_name))
 
         await self.save_card_database(cards, language)
         logger.info(f"Updated variant {variant_id} for card {card_id}")
         return True
 
     @audited("Delete card variant")
+    @_catalog_mutation
     async def delete_card_variant(self, card_id: int, variant_id: str, language: str = "en") -> bool:
         """
         Deletes a specific variant from a card in the database.
@@ -604,13 +990,22 @@ class YugiohService:
             return False
 
         # Find and remove the variant
-        original_count = len(card.card_sets)
-        card.card_sets = [v for v in card.card_sets if v.variant_id != variant_id]
-        new_count = len(card.card_sets)
-
-        if new_count == original_count:
+        removed = [v for v in card.card_sets if v.variant_id == variant_id]
+        if not removed:
             logger.warning(f"Variant {variant_id} not found in card {card_id}.")
             return False
+        remaining = [v for v in card.card_sets if v.variant_id != variant_id]
+        new_count = len(remaining)
+
+        def record(doc):
+            catalog_overlay.record_variant_delete(doc, card_id, removed[0])
+            if new_count == 0:
+                catalog_overlay.forget_local_card(doc, card_id)
+
+        await self._record_overlay(
+            language, record, summary=f"Deleted variant {removed[0].set_code} of card {card.name}",
+        )
+        card.card_sets = remaining
 
         # If no variants left, remove the card entirely to prevent "NO SET" entries
         if new_count == 0:
@@ -619,6 +1014,240 @@ class YugiohService:
 
         await self.save_card_database(cards, language)
         logger.info(f"Deleted variant {variant_id} from card {card_id}")
+        return True
+
+    @_catalog_mutation
+    async def set_variant_cardmarket_url(self, card_id: int, variant_id: str, url: str,
+                                         language: str = "en") -> bool:
+        """Store a variant's Cardmarket URL found by the price tools (derived data, not an
+        overlay edit; the refresh keeps it on the local variant)."""
+        cards = await self.load_card_database(language)
+        card = next((c for c in cards if c.id == card_id), None)
+        variant = next((v for v in card.card_sets if v.variant_id == variant_id), None) if card else None
+        if variant is None or variant.cardmarket_url == url:
+            return False
+        variant.cardmarket_url = url
+        await self.save_card_database(cards, language)
+        return True
+
+    @audited("Forget local card edits")
+    @_catalog_mutation
+    async def forget_card_edits(self, card_id: int, part: str = "fields", language: str = "en",
+                                variant_id: Optional[str] = None) -> bool:
+        """Drop the overlay's ``fields`` (text edits), ``variants`` or ``all`` for a card,
+        or with ``variant_id`` only that variant's add, edit or deletion. The current
+        database keeps its values until the next refresh restores upstream.
+        Custom cards are refused (``ValueError``): their record *is* the overlay entry,
+        and dropping it would leave them out of backups; edit or delete them instead."""
+        if part not in ("fields", "variants", "all"):
+            raise ValueError("part must be fields, variants or all")
+        found = {}
+
+        def mutate(doc: Dict[str, Any]) -> None:
+            cards = doc.get("cards") or {}
+            entry = cards.get(str(card_id))
+            if not entry:
+                return
+            if entry.get("card") is not None:
+                raise ValueError("This is a custom card: its local record is the card itself. "
+                                 "Edit its details or delete the card instead.")
+            if variant_id is not None:
+                if (entry.get("variants") or {}).pop(variant_id, None) is not None:
+                    found["variant"] = True
+                return
+            keys = ["fields", "variants", "deleted"] if part == "all" else [part]
+            for key in keys:
+                if key in entry:
+                    found[key] = True
+                    entry.pop(key)
+
+        what = f"variant {variant_id}" if variant_id else part
+        await self._record_overlay(language, mutate, summary=f"Forgot local {what} edits of card {card_id}")
+        return bool(found)
+
+    @audited("Resolve possible deletions")
+    @_catalog_mutation
+    async def resolve_possible_deletions(self, ids: Optional[List[str]], action: str,
+                                         language: str = "en") -> Dict[str, Any]:
+        """Act on the migration report's possible deletions (decision D2).
+
+        ``apply`` hides the printings (overlay tombstones, removed from the database),
+        ``dismiss`` keeps them and marks the row reviewed, ``undo`` reverts an applied row
+        (tombstones dropped, printings put back at once) or reopens a dismissed one.
+        ``ids`` are report row ids; ``None`` means every row the action applies to.
+        """
+        if action not in ("apply", "dismiss", "undo"):
+            raise ValueError("action must be apply, dismiss or undo")
+        path = catalog_migration.report_path(DB_DIR, language)
+        report = await self._run_off_loop(catalog_migration.read_report, path)
+        rows = catalog_migration.possible_deletions(report)
+        if not rows:
+            raise KeyError("No possible deletions in the migration report")
+        by_id = {row["id"]: row for row in rows}
+        unknown = sorted(set(ids or []) - set(by_id))
+        if unknown:
+            raise KeyError(f"Unknown possible deletion ids: {', '.join(unknown[:5])}")
+        eligible = {"apply": ("pending", "dismissed"), "dismiss": ("pending",), "undo": ("applied", "dismissed")}[action]
+        chosen = [by_id[i] for i in ids] if ids is not None else rows
+        chosen = [row for row in chosen if row.get("state", "pending") in eligible]
+        if not chosen:
+            return {"action": action, "changed": 0, "ids": []}
+
+        def printings(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+            return row["printings"] if row["kind"] == "card" else [row]
+
+        undo_applied = [row for row in chosen if action == "undo" and row.get("state") == "applied"]
+        if action == "apply" or undo_applied:
+            targets = chosen if action == "apply" else undo_applied
+
+            def mutate(lang_doc: Dict[str, Any]) -> None:
+                for row in targets:
+                    for printing in printings(row):
+                        if action == "apply":
+                            catalog_overlay.record_variant_delete(
+                                lang_doc, row["card_id"], catalog_migration.printing_variant(printing))
+                        else:
+                            entry = (lang_doc.get("cards") or {}).get(str(row["card_id"])) or {}
+                            op = (entry.get("variants") or {}).get(printing["variant_id"])
+                            if op and op.get("op") == "delete":
+                                del entry["variants"][printing["variant_id"]]
+
+            verb = "Applied" if action == "apply" else "Undid"
+            await self._record_overlay(language, mutate,
+                                       summary=f"{verb} {len(targets)} possible deletions from the migration report")
+            cards = await self.load_card_database(language)
+            by_card = {c.id: c for c in cards}
+            for row in targets:
+                card = by_card.get(row["card_id"])
+                if action == "apply":
+                    if card is None:
+                        continue
+                    gone = {p["variant_id"] for p in printings(row)}
+                    keys = {catalog_overlay._identity_key(p["set_code"], p["set_rarity"], p.get("card_image_id"))
+                            for p in printings(row)}
+                    card.card_sets = [v for v in card.card_sets
+                                      if v.variant_id not in gone and catalog_overlay._variant_key(v) not in keys]
+                    if not card.card_sets:
+                        cards.remove(card)
+                        by_card.pop(card.id, None)
+                    continue
+                if card is None and row["kind"] == "card" and row.get("card"):
+                    card = ApiCard.model_validate({**row["card"], "card_sets": []})
+                    cards.append(card)
+                    by_card[card.id] = card
+                if card is None:
+                    continue  # the next refresh brings it back
+                present = {v.variant_id for v in card.card_sets} | {catalog_overlay._variant_key(v) for v in card.card_sets}
+                for printing in printings(row):
+                    variant = catalog_migration.printing_variant(printing)
+                    if variant.variant_id not in present and catalog_overlay._variant_key(variant) not in present:
+                        card.card_sets.append(variant)
+            await self.save_card_database(cards, language)
+
+        state = {"apply": "applied", "dismiss": "dismissed", "undo": "pending"}[action]
+        now = catalog_overlay.utc_now()
+        before_states = {row["id"]: row.get("state", "pending") for row in chosen}
+        for row in chosen:
+            row["state"] = state
+            row["resolved_at"] = now if state != "pending" else None
+        await self._run_off_loop(catalog_migration.write_report, path, report)
+        # Apply and undo of applied rows change the overlay (recorded there); a dismissal or
+        # reopening only changes the report, so it gets its own history entry.
+        review_only = [row["id"] for row in chosen if row not in undo_applied] if action != "apply" else []
+        if review_only:
+            verb = "Dismissed" if action == "dismiss" else "Reopened"
+            audit.record("catalog_overlay", language, f"possible_deletions_{action}",
+                         before={i: before_states[i] for i in review_only[:200]},
+                         after={i: state for i in review_only[:200]},
+                         summary=f"{verb} {len(review_only)} possible deletions in the migration report",
+                         metadata={"language": language, "action": action, "count": len(review_only),
+                                   "ids": review_only[:200]})
+        return {"action": action, "changed": len(chosen), "ids": [row["id"] for row in chosen]}
+
+    @audited("Edit card")
+    @_catalog_mutation
+    async def update_card_fields(self, card_id: int, fields: Dict[str, Any], language: str = "en") -> ApiCard:
+        """Edit card fields (name, text, stats, ...). Kept in the overlay, so the edit
+        survives refreshes. Raises ``KeyError`` for an unknown card and ``ValueError``
+        for fields that cannot be edited or values that do not validate."""
+        unknown = sorted(set(fields) - set(catalog_overlay.EDITABLE_CARD_FIELDS))
+        if unknown:
+            raise ValueError(f"Fields cannot be edited: {', '.join(unknown)}")
+        cards = await self.load_card_database(language)
+        card = next((c for c in cards if c.id == card_id), None)
+        if card is None:
+            raise KeyError(card_id)
+        current = card.model_dump(mode="json", by_alias=True)
+        try:
+            validated = ApiCard(**{**current, **fields})
+        except Exception as exc:
+            raise ValueError(f"Invalid card fields: {exc}") from None
+        new_values = validated.model_dump(mode="json", by_alias=True)
+        changed = {k: new_values.get(k) for k in fields if current.get(k) != new_values.get(k)}
+        if not changed:
+            return card
+        await self._record_overlay(
+            language, lambda doc: catalog_overlay.record_card_fields(doc, card_id, changed),
+            summary=f"Edited card {card.name}: {', '.join(sorted(changed))}",
+        )
+        for key, value in changed.items():
+            setattr(card, "def_" if key == "def" else key, getattr(validated, "def_" if key == "def" else key))
+        await self.save_card_database(cards, language)
+        logger.info(f"Edited card {card_id}: {sorted(changed)}")
+        return card
+
+    @audited("Add custom card")
+    @_catalog_mutation
+    async def create_custom_card(self, data: Dict[str, Any], language: str = "en") -> ApiCard:
+        """Add a card that is not in the downloaded database. Without ``id`` a free id
+        in the 900000000-999999999 range is used. Raises ``ValueError`` for invalid
+        data or an id that is already taken."""
+        cards = await self.load_card_database(language)
+        payload = dict(data)
+        payload.pop("card_sets", None)
+        card_id = payload.get("id")
+        existing_ids = {c.id for c in cards}
+        if card_id is None:
+            card_id = random.randint(900000000, 999999999)
+            while card_id in existing_ids:
+                card_id = random.randint(900000000, 999999999)
+            payload["id"] = card_id
+        elif card_id in existing_ids:
+            raise ValueError(f"Card id {card_id} already exists")
+        payload.setdefault("frameType", "normal")
+        payload.setdefault("desc", "")
+        try:
+            card = ApiCard(**payload, card_sets=[])
+        except Exception as exc:
+            raise ValueError(f"Invalid card: {exc}") from None
+        await self._record_overlay(
+            language, lambda doc: catalog_overlay.record_custom_card(doc, card),
+            summary=f"Added custom card {card.name}",
+        )
+        cards.append(card)
+        await self.save_card_database(cards, language)
+        logger.info(f"Added custom card {card.id} ({card.name})")
+        return card
+
+    @audited("Delete card")
+    @_catalog_mutation
+    async def delete_card(self, card_id: int, language: str = "en") -> bool:
+        """Remove a card and all its printings; it stays removed after refreshes."""
+        cards = await self.load_card_database(language)
+        card = next((c for c in cards if c.id == card_id), None)
+        if card is None:
+            return False
+
+        def record(doc):
+            entry = (doc.get("cards") or {}).get(str(card_id)) or {}
+            if entry.get("card") is not None:
+                catalog_overlay.forget_local_card(doc, card_id)
+            else:
+                catalog_overlay.record_card_delete(doc, card_id)
+
+        await self._record_overlay(language, record, summary=f"Deleted card {card.name}")
+        await self.save_card_database([c for c in cards if c.id != card_id], language)
+        logger.info(f"Deleted card {card_id}")
         return True
 
     async def get_database_counts(self, language: str = "en") -> Tuple[int, int]:
@@ -656,6 +1285,10 @@ class YugiohService:
              # Read asynchronously and parse off the event loop
              data = await self._read_db_file_async(language)
              parsed_cards = await self._run_off_loop(parse_cards_data, data)
+             # Local edits win over the file (e.g. a database restored from an old copy).
+             stats = await self._run_off_loop(self._apply_overlay_sync, language, parsed_cards)
+             if stats and any(stats.values()):
+                 logger.info(f"Applied catalog overlay on load: {stats}")
 
              self._cards_cache[language] = parsed_cards
              self._rebuild_card_lookups(language, parsed_cards)
@@ -1135,6 +1768,7 @@ class YugiohService:
         return self._set_card_counts[language]
 
     @audited("Rename set prefix")
+    @_catalog_mutation
     async def bulk_update_set_prefix(self, old_prefix: str, new_prefix: str, language: str = "en") -> int:
         """
         Updates the set prefix for all cards in the specified set.
@@ -1148,31 +1782,55 @@ class YugiohService:
         old_p = old_prefix.strip()
         new_p = new_prefix.strip()
 
-        if old_p == new_p:
+        if old_p == new_p or not old_p or not new_p:
             return 0
 
-        for card in cards:
-            if not card.card_sets:
-                continue
+        affected = [
+            card for card in cards
+            if any(s.set_code.split('-')[0] == old_p for s in card.card_sets or [])
+        ]
+        if not affected:
+            logger.info(f"Bulk updated prefix from {old_p} to {new_p}. Updated 0 variants.")
+            return 0
 
-            card_updated = False
+        conflicts = []
+        for card in affected:
+            keys = {catalog_overlay._variant_key(s): s for s in card.card_sets if s.set_code.split('-')[0] != old_p}
+            for s in card.card_sets:
+                parts = s.set_code.split('-')
+                if parts[0] != old_p:
+                    continue
+                parts[0] = new_p
+                other = keys.get(catalog_overlay._identity_key("-".join(parts), s.set_rarity, s.image_id))
+                if other is not None:
+                    conflicts.append({"card_id": card.id, "name": card.name, "variant_id": s.variant_id,
+                                      "set_code": s.set_code, "conflicts_with": other.variant_id,
+                                      "existing_set_code": other.set_code, "set_rarity": s.set_rarity})
+        if conflicts:
+            raise VariantConflict(
+                f"Renaming {old_p} to {new_p} would duplicate {len(conflicts)} existing printings", conflicts)
+
+        # The rule also renames printings a later refresh brings back with the old prefix.
+        await self._record_overlay(
+            language, lambda doc: catalog_overlay.record_prefix_rename(doc, old_p, new_p),
+            summary=f"Renamed set prefix {old_p} to {new_p}",
+        )
+        for card in affected:
             for s in card.card_sets:
                 parts = s.set_code.split('-')
                 if parts and parts[0] == old_p:
                     # Construct new code
                     parts[0] = new_p
-                    new_code = "-".join(parts)
-                    s.set_code = new_code
+                    s.set_code = "-".join(parts)
                     updated_count += 1
-                    card_updated = True
 
-        if updated_count > 0:
-            await self.save_card_database(cards, language)
+        await self.save_card_database(cards, language)
 
         logger.info(f"Bulk updated prefix from {old_p} to {new_p}. Updated {updated_count} variants.")
         return updated_count
 
     @audited("Add rarity to set")
+    @_catalog_mutation
     async def bulk_add_rarity_to_set(self, set_prefix: str, rarity: str, language: str = "en") -> int:
         """
         Adds a new variant with the specified rarity to all cards belonging to the set.
@@ -1186,6 +1844,7 @@ class YugiohService:
         abbr = RARITY_ABBREVIATIONS.get(rarity)
         if abbr:
             rarity_code = f"({abbr})"
+        added: List[Tuple[ApiCard, ApiCardSet]] = []
 
         for card in cards:
             if not card.card_sets:
@@ -1229,16 +1888,23 @@ class YugiohService:
                         set_price="0.00",
                         image_id=ref_img_id
                     )
-                    card.card_sets.append(new_set)
+                    added.append((card, new_set))
                     added_count += 1
 
         if added_count > 0:
+            def record(doc):
+                for card, variant in added:
+                    catalog_overlay.record_variant_add(doc, card.id, variant)
+            await self._record_overlay(language, record, summary=f"Added rarity {rarity} to set {target_prefix}")
+            for card, variant in added:
+                card.card_sets.append(variant)
             await self.save_card_database(cards, language)
 
         logger.info(f"Bulk added rarity {rarity} to set {target_prefix}. Added {added_count} variants.")
         return added_count
 
     @audited("Delete set")
+    @_catalog_mutation
     async def bulk_delete_set(self, set_prefix: str, language: str = "en") -> int:
         """
         Deletes all variants belonging to the specified set prefix.
@@ -1246,8 +1912,24 @@ class YugiohService:
         cards = await self.load_card_database(language)
         deleted_count = 0
         target_prefix = set_prefix.strip()
+        if not target_prefix:
+            return 0
 
-        cards_to_remove = []
+        cards_to_remove = [
+            card.id for card in cards
+            if card.card_sets and all(s.set_code.split('-')[0] == target_prefix for s in card.card_sets)
+        ]
+        if not any(s.set_code.split('-')[0] == target_prefix for c in cards for s in c.card_sets or []):
+            logger.info(f"Bulk deleted set {target_prefix}. Removed 0 variants.")
+            return 0
+
+        # A rule, so printings a later refresh brings back stay deleted.
+        def record(doc):
+            catalog_overlay.record_prefix_delete(doc, target_prefix)
+            for cid in cards_to_remove:
+                catalog_overlay.forget_local_card(doc, cid)
+
+        await self._record_overlay(language, record, summary=f"Deleted set {target_prefix}")
 
         for card in cards:
             if not card.card_sets:
@@ -1256,20 +1938,14 @@ class YugiohService:
             original_len = len(card.card_sets)
             # Keep variants that DO NOT match the prefix
             card.card_sets = [s for s in card.card_sets if s.set_code.split('-')[0] != target_prefix]
+            deleted_count += original_len - len(card.card_sets)
 
-            removed = original_len - len(card.card_sets)
-            deleted_count += removed
-
-            if len(card.card_sets) == 0:
-                cards_to_remove.append(card.id)
-
-        if deleted_count > 0:
-            if cards_to_remove:
-                remove_set = set(cards_to_remove)
-                new_cards = [c for c in cards if c.id not in remove_set]
-                await self.save_card_database(new_cards, language)
-            else:
-                await self.save_card_database(cards, language)
+        if cards_to_remove:
+            remove_set = set(cards_to_remove)
+            new_cards = [c for c in cards if c.id not in remove_set]
+            await self.save_card_database(new_cards, language)
+        else:
+            await self.save_card_database(cards, language)
 
         logger.info(f"Bulk deleted set {target_prefix}. Removed {deleted_count} variants.")
         return deleted_count
@@ -1326,6 +2002,7 @@ class YugiohService:
         return new_card
 
     @audited("Yugipedia set import", source="import")
+    @_catalog_mutation
     async def import_set_from_yugipedia(self, set_data: Dict[str, Any], language: str = "en") -> Tuple[bool, str]:
         """
         Imports a set and its cards from Yugipedia data.
@@ -1353,6 +2030,8 @@ class YugiohService:
             updated_count = 0
             created_count = 0
             skipped_count = 0
+            created_cards: List[ApiCard] = []
+            added_variants: List[Tuple[int, ApiCardSet]] = []
 
             # Map cards by name for faster lookup
             name_map = {c.name.lower(): c for c in cards}
@@ -1388,6 +2067,7 @@ class YugiohService:
                         # Create card
                         new_card = self._create_card_from_yugipedia_data(card_data, cards)
                         cards.append(new_card)
+                        created_cards.append(new_card)
                         name_map[new_card.name.lower()] = new_card
                         created_count += 1
 
@@ -1452,6 +2132,7 @@ class YugiohService:
                             image_id=img_id
                         )
                         target_card.card_sets.append(new_set)
+                        added_variants.append((target_card.id, new_set))
                         updated_count += 1
                 else:
                     skipped_count += 1
@@ -1495,6 +2176,14 @@ class YugiohService:
                         logger.error(f"Error saving sets file: {e}")
 
             if updated_count > 0 or created_count > 0:
+                def record(doc):
+                    for new_card in created_cards:
+                        catalog_overlay.record_custom_card(doc, new_card)
+                    for cid, variant in added_variants:
+                        catalog_overlay.record_variant_add(doc, cid, variant)
+                await self._record_overlay(
+                    language, record, summary=f"Imported set {set_name} from Yugipedia",
+                )
                 await self.save_card_database(cards, language)
                 msg = f"Imported {updated_count} variants."
                 if created_count > 0:
@@ -1512,6 +2201,7 @@ class YugiohService:
             return False, str(e)
 
     @audited("Yugipedia card import", source="import")
+    @_catalog_mutation
     async def import_from_yugipedia(self, card_data: Dict[str, Any], selected_sets: List[Dict[str, str]], language: str = "en") -> Tuple[bool, str]:
         """
         Imports card data scraped from Yugipedia.
@@ -1532,6 +2222,7 @@ class YugiohService:
                  target_card = next((c for c in cards if c.name.lower() == card_data["name"].lower()), None)
 
             is_new = False
+            filled_fields: Dict[str, Any] = {}
 
             if not target_card:
                 # Create New Card
@@ -1551,6 +2242,7 @@ class YugiohService:
             else:
                 # Update Existing Card
                 logger.info(f"Updating existing card: {target_card.name}")
+                filled_before = target_card.model_dump(mode="json", by_alias=True)
                 if not target_card.desc and card_data.get("desc"): target_card.desc = card_data["desc"]
                 if target_card.atk is None and card_data.get("atk") is not None: target_card.atk = card_data["atk"]
                 if getattr(target_card, 'def_', None) is None and card_data.get("def") is not None:
@@ -1560,9 +2252,15 @@ class YugiohService:
                 if not target_card.race and card_data.get("race"): target_card.race = card_data["race"]
                 if target_card.linkval is None and card_data.get("linkval") is not None: target_card.linkval = card_data["linkval"]
                 if not target_card.linkmarkers and card_data.get("linkmarkers"): target_card.linkmarkers = card_data["linkmarkers"]
+                filled_after = target_card.model_dump(mode="json", by_alias=True)
+                filled_fields = {
+                    k: filled_after.get(k) for k in catalog_overlay.EDITABLE_CARD_FIELDS
+                    if filled_before.get(k) != filled_after.get(k)
+                }
 
             # 2. Add Selected Sets
             added_sets = 0
+            added_variants: List[ApiCardSet] = []
 
             # Default Image ID
             image_id = target_card.card_images[0].id if target_card.card_images else None
@@ -1596,8 +2294,18 @@ class YugiohService:
                          image_id=image_id
                      )
                      target_card.card_sets.append(new_set)
+                     added_variants.append(new_set)
                      added_sets += 1
 
+            def record(doc):
+                if is_new:
+                    catalog_overlay.record_custom_card(doc, target_card)
+                elif filled_fields:
+                    catalog_overlay.record_card_fields(doc, target_card.id, filled_fields)
+                for variant in added_variants:
+                    catalog_overlay.record_variant_add(doc, target_card.id, variant)
+
+            await self._record_overlay(language, record, summary=f"Imported card {target_card.name} from Yugipedia")
             # Save
             await self.save_card_database(cards, language)
 

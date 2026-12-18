@@ -618,6 +618,8 @@ def test_r1_03_main_deck_mutations_invalidate_stale_test_hand_state():
         page.refresh_deck_area = MagicMock()
         page.refresh_search_results = MagicMock()
         page.deck_changelog_manager = MagicMock()
+        page.pending_log = MagicMock(has_pending=MagicMock(return_value=False))  # saves are mocked (#600)
+        page.flush_pending_save = AsyncMock()
 
         # 1. Add to main clears test_hand_state
         page.new_test_hand(seed=11)
@@ -654,7 +656,8 @@ def test_r1_03_main_deck_mutations_invalidate_stale_test_hand_state():
         # 4. Undo touching main clears test_hand_state
         page.new_test_hand(seed=13)
         assert page.state["test_hand_state"] is not None
-        page.deck_changelog_manager.undo_last_change.return_value = {
+        page._save_deck_copy = AsyncMock()  # the undo is marked only after its save (#600)
+        page.deck_changelog_manager.get_last_change.return_value = {
             "action": "ADD",
             "card_data": {"card_id": 89631139, "target_zone": "main"},
             "quantity": 1,

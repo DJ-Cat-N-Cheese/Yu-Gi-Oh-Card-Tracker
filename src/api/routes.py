@@ -11,20 +11,24 @@ area, create ``src/api/routes_<area>.py`` and append its router to
 from fastapi import APIRouter
 
 from src.api import (
+    routes_catalog,
     routes_collections,
     routes_db,
     routes_decks,
     routes_history,
+    routes_scan,
     routes_settings,
     routes_storage,
 )
 from src.api.common import ADMIN, _io_bound  # noqa: F401  (re-exported for older imports)
 
 AREA_ROUTERS = [
+    routes_catalog.router,
     routes_collections.router,
     routes_db.router,
     routes_decks.router,
     routes_history.router,
+    routes_scan.router,
     routes_settings.router,
     routes_storage.router,
 ]

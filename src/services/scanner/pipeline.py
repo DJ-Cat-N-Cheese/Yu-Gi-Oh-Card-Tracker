@@ -1,3 +1,4 @@
+import difflib
 import logging
 import re
 import os
@@ -868,19 +869,42 @@ class CardScanner:
 
         return raw_text_list, confidences, raw_result
 
+    FUZZY_NAME_CUTOFF = 0.88
+
     def _match_card_name_texts(self, texts: List[str]) -> Optional[str]:
         """Matches extracted name-ROI text lines against normalized DB card names."""
+        return self._match_card_name_detail(texts)[0]
+
+    def _match_card_name_detail(self, texts: List[str]) -> Tuple[Optional[str], bool, List[str]]:
+        """``(name, fuzzy, alternatives)`` for the name-ROI text lines.
+
+        An exact normalized match wins. Otherwise a fuzzy fallback catches one or two
+        misread letters ("loyous" for "Joyous"): only long names and a strict ratio, so
+        short noise never turns into a card name. A fuzzy match is reported as such, with
+        every other real name within the same threshold as ``alternatives`` (e.g.
+        "Cosmo Neos" / "Chaos Neos"), so callers can score it lower and flag it ambiguous.
+        """
         self.ensure_validation_data()
         if not texts:
-            return None
+            return None, False, []
         candidates = [" ".join(texts).strip()] + [t.strip() for t in texts if t and t.strip()]
         for cand in candidates:
             if len(cand) < 3:
                 continue
             norm = self._normalize_card_name(cand)
             if norm in self.valid_card_names_norm:
-                return self.valid_card_names_norm[norm]
-        return None
+                return self.valid_card_names_norm[norm], False, []
+        for cand in candidates:
+            norm = self._normalize_card_name(cand)
+            if len(norm) < 8:
+                continue
+            close = difflib.get_close_matches(norm, self.valid_card_names_norm.keys(), n=4,
+                                              cutoff=self.FUZZY_NAME_CUTOFF)
+            if close:
+                names = [self.valid_card_names_norm[c] for c in close]
+                others = [n for n in dict.fromkeys(names[1:]) if n != names[0]]
+                return names[0], True, others
+        return None, False, []
 
     def ocr_scan_rois(
         self,
@@ -937,10 +961,11 @@ class CardScanner:
             )
 
         card_name = None
+        name_fuzzy, name_alternatives = False, []
         if engine == 'doctr' and name_raw is not None:
             card_name = self._parse_card_name(name_raw, engine='doctr', scope='roi')
         if not card_name:
-            card_name = self._match_card_name_texts(name_texts)
+            card_name, name_fuzzy, name_alternatives = self._match_card_name_detail(name_texts)
 
         atk, def_val = self._extract_stats(full_text)
         card_type = self._detect_card_type(full_text)
@@ -960,6 +985,8 @@ class CardScanner:
             card_type=card_type,
             roi_1st_ed_text=roi_1st_ed_text,
             roi_desc_text=roi_desc_text,
+            card_name_fuzzy=name_fuzzy,
+            card_name_alternatives=name_alternatives,
         )
 
     def ocr_scan_tier2(

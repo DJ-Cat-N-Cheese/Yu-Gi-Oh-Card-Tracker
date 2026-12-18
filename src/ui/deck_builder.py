@@ -6,7 +6,8 @@ from src.core.models import Deck, Collection
 from src.services.ygo_api import ygo_service, ApiCard
 from src.services.deck_import_service import fetch_ygoprodeck_deck
 from src.core.save_merge import SaveConflictError, rebase_live_deck
-from src.ui.save_conflict import ask_deck_reload
+from src.ui.save_conflict import ask_deck_reload, error_text
+from src.services.pending_changelog import PendingChangelog
 from src.services.banlist_service import banlist_service
 from src.services.image_manager import image_manager
 from src.services.search_service import SearchService, search_service
@@ -253,6 +254,8 @@ class DeckBuilderPage:
         self.empty_deck_banner = None
 
         self.deck_changelog_manager = ChangelogManager(os.path.join("data", "changelogs", "decks"), entity_type="deck")
+        # Undo entries are written only after the change is saved (#600).
+        self.pending_log = PendingChangelog(self.deck_changelog_manager)
 
         # Performance caches & debounced non-blocking save state
         self._owned_map_cache: Dict[int, int] = {}
@@ -268,8 +271,13 @@ class DeckBuilderPage:
     def _changelog_deck_key(self) -> Optional[str]:
         if not self.state.get('current_deck_name'):
             return None
-        safe_group = str(self.state.get('current_deck_group', 'main')).replace('/', '__')
-        return f"{safe_group}_{self.state['current_deck_name']}.ydk"
+        return self._changelog_key_for(f"{self.state['current_deck_name']}.ydk",
+                                       self.state.get('current_deck_group', 'main'))
+
+    @staticmethod
+    def _changelog_key_for(filename: str, group: Optional[str]) -> str:
+        safe_group = str(group or 'main').replace('/', '__')
+        return f"{safe_group}_{filename}"
 
     def _invalidate_owned_map_cache(self) -> None:
         self._owned_map_cache = {}
@@ -800,16 +808,21 @@ class DeckBuilderPage:
             pass  # the dialog already explains it
         except Exception as e:
             logger.error(f"Error saving deck {filename}: {e}")
-            ui.notify(f"Error saving deck: {e}", type='negative')
+            ui.notify(f"Error saving deck: {error_text(e)}", type='negative')
 
     async def _save_deck_copy(self, deck_copy: Deck, filename: str, group: str) -> None:
         """Save a copy of the edited deck; changes made elsewhere since it was
         loaded (e.g. through the API) are merged, not overwritten (#585), and
         then shown in the editor."""
         sent = {"main": list(deck_copy.main), "extra": list(deck_copy.extra), "side": list(deck_copy.side)}
+        log_key = self._changelog_key_for(filename, group)
+        entries = self.pending_log.take(log_key)
         try:
             await run.io_bound(in_current_context(persistence.save_deck), deck_copy, filename, group)
-        except SaveConflictError as exc:
+        except BaseException as exc:
+            self.pending_log.restore(entries)  # unsaved: no undo entry (#600)
+            if not isinstance(exc, SaveConflictError):
+                raise
             logger.warning(str(exc))
             client = getattr(self, '_save_client', None)
             try:
@@ -821,6 +834,9 @@ class DeckBuilderPage:
             except RuntimeError:  # page closed meanwhile
                 pass
             raise
+        self.pending_log.commit(entries)
+        if entries:
+            self._refresh_undo_button()
         live = self.state.get('current_deck')
         same_deck = (live is not None and f"{self.state.get('current_deck_name')}.ydk" == filename
                      and self.state.get('current_deck_group') == group)
@@ -875,7 +891,7 @@ class DeckBuilderPage:
             pass  # the dialog already explains it
         except Exception as e:
             logger.error(f"Error saving deck: {e}")
-            ui.notify(f"Error saving deck: {e}", type='negative')
+            ui.notify(f"Error saving deck: {error_text(e)}", type='negative')
 
     def _is_duplicate_deck(self, name: str) -> bool:
         filename = f"{name}.ydk"
@@ -977,8 +993,7 @@ class DeckBuilderPage:
         if from_zone:
             card_data['from_zone'] = from_zone
 
-        self.deck_changelog_manager.log_change(filename, action, card_data, quantity)
-        self.render_header.refresh() # Update Undo button state
+        self.pending_log.log_change(filename, action, card_data, quantity)  # written once saved (#600)
 
     def _refresh_downstream_zones(self, changed_zone: str):
         """Refresh lower-priority zones so hierarchical ownership shading stays accurate."""
@@ -1634,7 +1649,7 @@ class DeckBuilderPage:
                             ui.notify(f"Saved deck as: {name}", type='positive')
                         except Exception as e:
                             logger.error(f"Error saving deck: {e}")
-                            ui.notify(f"Error saving: {e}", type='negative')
+                            ui.notify(f"Error saving: {error_text(e)}", type='negative')
 
                     ui.button('Save', on_click=save).props('color=secondary')
                 d.open()
@@ -2661,13 +2676,28 @@ class DeckBuilderPage:
 
         d.open()
 
+    def _refresh_undo_button(self) -> None:
+        client = getattr(self, '_save_client', None)
+        try:
+            if client is not None:
+                with client:
+                    self.render_header.refresh()
+            else:
+                self.render_header.refresh()
+        except RuntimeError:  # page closed meanwhile
+            pass
+
     @audited("Undo last change")
     async def undo_last_action(self):
         filename = self._changelog_deck_key()
         if not filename:
             return
+        await self.flush_pending_save()  # a change waiting for its save first, so it can be undone
+        if self.pending_log.has_pending(filename):
+            ui.notify("Resolve the unsaved change first; nothing was undone.", type='warning')
+            return
 
-        last_change = self.deck_changelog_manager.undo_last_change(filename)
+        last_change = self.deck_changelog_manager.get_last_change(filename)
         if not last_change:
             ui.notify("Nothing to undo.", type='warning')
             return
@@ -2675,74 +2705,55 @@ class DeckBuilderPage:
         action = last_change['action']
         data = last_change['card_data']
         quantity = last_change['quantity']
+        card_id = data['card_id']
+        to_zone = data['target_zone']
+        from_zone = data.get('from_zone')
 
-        deck = self.state['current_deck']
+        # Revert on a copy, save it, and only then mark the change undone (#600):
+        # a refused save leaves the editor and the changelog as they were.
+        work = copy.deepcopy(self.state['current_deck'])
+        touched: List[str] = []
+        if action == 'ADD' and hasattr(work, to_zone):
+            target_list = getattr(work, to_zone)
+            for _ in range(quantity):
+                if card_id in target_list:
+                    target_list.remove(card_id)
+            touched = [to_zone]
+        elif action == 'REMOVE' and hasattr(work, to_zone):
+            getattr(work, to_zone).extend([card_id] * quantity)
+            touched = [to_zone]
+        elif action == 'MOVE' and from_zone and hasattr(work, to_zone) and hasattr(work, from_zone):
+            if card_id not in getattr(work, to_zone):
+                ui.notify("Undo Failed: Card not found in target zone.", type='negative')
+                return
+            getattr(work, to_zone).remove(card_id)
+            getattr(work, from_zone).append(card_id)
+            touched = [to_zone, from_zone]
 
         try:
-            if action == 'ADD':
-                # Revert: Remove cards
-                card_id = data['card_id']
-                zone = data['target_zone']
-                if hasattr(deck, zone):
-                    target_list = getattr(deck, zone)
-                    removed_count = 0
-                    for _ in range(quantity):
-                        if card_id in target_list:
-                            target_list.remove(card_id)
-                            removed_count += 1
-
-                    if zone == 'main':
-                        self.state['test_hand_state'] = None
-                    ui.notify(f"Undid Add.", type='positive')
-                    self.refresh_zone(zone)
-                    self._refresh_downstream_zones(zone)
-
-            elif action == 'REMOVE':
-                # Revert: Add cards back
-                card_id = data['card_id']
-                zone = data['target_zone']
-                if hasattr(deck, zone):
-                    target_list = getattr(deck, zone)
-                    for _ in range(quantity):
-                        target_list.append(card_id)
-
-                    if zone == 'main':
-                        self.state['test_hand_state'] = None
-                    ui.notify(f"Undid Remove.", type='positive')
-                    self.refresh_zone(zone)
-                    self._refresh_downstream_zones(zone)
-
-            elif action == 'MOVE':
-                # Revert: Move back from target to source
-                card_id = data['card_id']
-                to_zone = data['target_zone']
-                from_zone = data.get('from_zone')
-
-                if from_zone and hasattr(deck, to_zone) and hasattr(deck, from_zone):
-                    to_list = getattr(deck, to_zone)
-                    from_list = getattr(deck, from_zone)
-
-                    if card_id in to_list:
-                        to_list.remove(card_id)
-                        from_list.append(card_id)
-
-                        if 'main' in (to_zone, from_zone):
-                            self.state['test_hand_state'] = None
-                        ui.notify(f"Undid Move.", type='positive')
-                        self.refresh_zone(to_zone)
-                        self.refresh_zone(from_zone)
-                        self._refresh_downstream_zones(from_zone)
-                        self._refresh_downstream_zones(to_zone)
-                    else:
-                        ui.notify("Undo Failed: Card not found in target zone.", type='negative')
-
-            self.schedule_deck_save()
-            self.update_zone_headers()
-            self.render_header.refresh() # Update Undo button availability
-
+            self.cancel_pending_save()
+            await self._save_deck_copy(work, f"{self.state['current_deck_name']}.ydk",
+                                       self.state['current_deck_group'])
+        except SaveConflictError:
+            return  # the dialog explains it; Undo can be retried
         except Exception as e:
             logger.error(f"Undo failed: {e}", exc_info=True)
-            ui.notify(f"Undo failed: {e}", type='negative')
+            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
+            return
+        self.deck_changelog_manager.undo_last_change(filename)
+
+        try:
+            self.state['current_deck'] = work
+            if 'main' in touched:
+                self.state['test_hand_state'] = None
+            ui.notify(f"Undid {action.capitalize()}.", type='positive')
+            for zone in touched:
+                self.refresh_zone(zone)
+                self._refresh_downstream_zones(zone)
+            self.update_zone_headers()
+            self.render_header.refresh() # Update Undo button availability
+        except Exception as e:
+            logger.error(f"Undo refresh failed: {e}", exc_info=True)
 
     def open_pull_list_dialog(self):
         """Opens the Physical Storage Pull-List grouped by storage_location and storage_position."""

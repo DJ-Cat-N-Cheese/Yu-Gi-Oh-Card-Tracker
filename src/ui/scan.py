@@ -1018,10 +1018,10 @@ class ScanPage:
                  ui.label('DEFAULTS').classes('oy-label mr-2')
                  ui.select(['EN', 'DE', 'FR', 'IT', 'ES', 'PT', 'JP', 'KR'], label='Lang',
                            value=self.default_language,
-                           on_change=lambda e: [setattr(self, 'default_language', e.value), persistence.save_ui_state({'scan_default_lang': e.value})]).props('dense options-dense borderless').classes('w-16')
+                           on_change=lambda e: [setattr(self, 'default_language', e.value), persistence.save_ui_state({'scan_default_lang': e.value})]).props('dense options-dense borderless').classes('w-20')  # w-16 cut the value to "E"
                  ui.select(CARD_CONDITIONS, label='Cond',
                            value=self.default_condition,
-                           on_change=lambda e: [setattr(self, 'default_condition', e.value), persistence.save_ui_state({'scan_default_cond': e.value})]).props('dense options-dense borderless').classes('w-28')
+                           on_change=lambda e: [setattr(self, 'default_condition', e.value), persistence.save_ui_state({'scan_default_cond': e.value})]).props('dense options-dense borderless').classes('w-36')  # fits "Near Mint"
 
                  # Ensure value is in options to prevent ValueError on render
                  if self.default_storage not in self.target_storage_options:
@@ -1358,10 +1358,11 @@ class ScanPage:
 
     @ui.refreshable
     def render_recent_scans_header(self):
-        with ui.row().classes('w-full p-2 bg-white/[.03] border-b border-white/10 items-center justify-between gap-2 flex-nowrap overflow-x-auto'):
+        # Wraps onto a second line when narrow (it was cramped at 1024 px).
+        with ui.row().classes('w-full p-2 bg-white/[.03] border-b border-white/10 items-center justify-between gap-2 flex-wrap'):
             ui.label('Recent Scans').classes('oy-display text-base font-semibold text-white whitespace-nowrap px-2')
 
-            with ui.row().classes('items-center gap-1 flex-nowrap'):
+            with ui.row().classes('items-center gap-1 flex-wrap'):
                 # Undo
                 ui.button(icon='undo', on_click=self.undo_last_action).props('flat dense color=white').tooltip("Undo last action")
 
@@ -1377,7 +1378,7 @@ class ScanPage:
                     ui.checkbox('Storage', value=self.update_apply_storage,
                                 on_change=lambda e: [setattr(self, 'update_apply_storage', e.value), persistence.save_ui_state({'scan_update_apply_storage': e.value})]).props('dense size=xs').classes('text-[10px]')
 
-                ui.button("REMOVE ALL", on_click=self.on_remove_all_click).props('flat dense color=negative size=sm').classes('font-bold')
+                ui.button("REMOVE ALL", on_click=self.on_remove_all_click).props('flat dense color=negative size=sm').classes('font-bold whitespace-nowrap')
 
                 ui.separator().props('vertical')
 
@@ -1889,16 +1890,14 @@ class ScanPage:
             self.check_undo_add_all_availability()
             return
 
-        # Perform Undo
-        last_change = changelog_manager.undo_last_change(self.target_collection_file)
-
         try:
             target_collection = await run.io_bound(persistence.load_collection, self.target_collection_file)
 
-            # Revert on Target (Remove cards)
+            # Revert on Target (Remove cards); mark it undone only once saved (#600)
             UndoService.apply_inverse(target_collection, last_change)
             with audit.batch("Undo add from scan", source="scan"):
                 await save_collection_from_ui(target_collection, self.target_collection_file)
+            changelog_manager.undo_last_change(self.target_collection_file)
 
             # Add cards back to Recent Scans
             changes = last_change.get('changes', [])
@@ -2557,15 +2556,15 @@ class ScanPage:
                         })
                         count += entry.quantity
 
-            # Log Batch to Target
+            with audit.batch("Add scanned cards", source="scan"):
+                await save_collection_from_ui(target_collection, self.target_collection_file)
+
+            # Log Batch to Target, only once it is saved (#600)
             changelog_manager.log_batch_change(
                 self.target_collection_file,
                 "Batch Add from Scan",
                 batch_changes
             )
-
-            with audit.batch("Add scanned cards", source="scan"):
-                await save_collection_from_ui(target_collection, self.target_collection_file)
 
             ui.notify(f"Added {count} cards to {target_collection.name}", type='positive')
             if self.pending_review_count > 0:

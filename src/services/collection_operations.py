@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, get_args
 
 from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant
+from src.services.undo_service import as_logged_change
 from src.services.collection_editor import CollectionEditor, _normalize_storage_position
 
 IDENTITY_FIELDS = ("condition", "language", "first_edition", "storage_location", "storage_position")
@@ -252,6 +253,10 @@ def apply_quantity_change(
     """
     if quantity > 0:
         require_storage(collection, storage_location)
+    previous = CollectionEditor.get_quantity(
+        collection, api_card.id, variant_id, set_code, rarity, image_id, language, condition, first_edition,
+        storage_location=storage_location, storage_position=storage_position,
+    )
     modified = CollectionEditor.apply_change(
         collection=collection, api_card=api_card, set_code=set_code, rarity=rarity, language=language,
         quantity=quantity, condition=condition, first_edition=first_edition, image_id=image_id,
@@ -267,4 +272,5 @@ def apply_quantity_change(
     }
     if not modified:
         return OperationResult()
-    return OperationResult(changed=True, changelog=[(mode, data, quantity)])
+    logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
+    return OperationResult(changed=True, changelog=[(logged[0], data, logged[1])] if logged else [])

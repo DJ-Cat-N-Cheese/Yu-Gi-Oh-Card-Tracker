@@ -1241,7 +1241,8 @@ class SingleCardView:
         on_save_callback: Callable[[str, str, int, str], Any],
         on_delete_callback: Callable[[], Any] = None,
         on_add_callback: Callable[[str, str, int], Any] = None,
-        known_variants: List[Any] = None
+        known_variants: List[Any] = None,
+        on_save_card_callback: Callable[[Dict[str, Any]], Any] = None,
     ):
         try:
             # find variant to get its cardmarket_url
@@ -1299,6 +1300,9 @@ class SingleCardView:
                             ui.label(f"Edit Database Entry: {card.name}").classes('oy-single-card-title text-2xl sm:text-3xl')
                             ui.label(f"Card ID: {card.id}").classes('oy-single-card-meta')
                             ui.label(f"Variant ID: {variant_id}").classes('oy-single-card-meta')
+
+                        if on_save_card_callback:
+                            self._render_card_fields_form(card, on_save_card_callback)
 
                         # Form
                         with ui.card().classes('oy-single-card-panel w-full p-5 sm:p-6 gap-5'):
@@ -1420,6 +1424,51 @@ class SingleCardView:
 
         except Exception as e:
             logger.error(f"Error opening db edit view: {e}", exc_info=True)
+
+    def _render_card_fields_form(self, card: ApiCard, on_save: Callable[[Dict[str, Any]], Any]) -> None:
+        """Card text and stats; saved edits are kept across database refreshes."""
+        original = {
+            'name': card.name, 'desc': card.desc or '', 'archetype': card.archetype or '',
+            'atk': card.atk, 'def': card.def_, 'level': card.level,
+        }
+        values = dict(original)
+        with ui.expansion('Edit Card Details', icon='edit_note').classes('oy-single-card-panel w-full') \
+                .props('data-testid="db-card-details"'):
+            with ui.column().classes('w-full gap-3 p-2'):
+                ui.input('Name', value=values['name'],
+                         on_change=lambda e: values.update({'name': e.value})).classes('w-full').props('dark')
+                ui.textarea('Card Text', value=values['desc'],
+                            on_change=lambda e: values.update({'desc': e.value})).classes('w-full').props('dark autogrow')
+                ui.input('Archetype', value=values['archetype'],
+                         on_change=lambda e: values.update({'archetype': e.value})).classes('w-full').props('dark')
+                stats_row = ui.row().classes('w-full gap-3 no-wrap')
+                stats_row.set_visibility('Monster' in (card.type or '') or card.type == 'Token')  # none for Spells/Traps
+                with stats_row:
+                    for key, label in (('atk', 'ATK'), ('def', 'DEF'), ('level', 'Level/Rank')):
+                        ui.number(label, value=values[key], format='%d',
+                                  on_change=lambda e, k=key: values.update({k: None if e.value is None else int(e.value)})) \
+                            .classes('flex-1').props('dark clearable')
+
+                async def save_card():
+                    def norm(key, value):
+                        return None if key == 'archetype' and value == '' else value
+                    changed = {
+                        key: norm(key, value) for key, value in values.items()
+                        if norm(key, value) != norm(key, original[key])
+                    }
+                    if not changed:
+                        ui.notify('No card changes to save.', type='info')
+                        return
+                    if not (values['name'] or '').strip():
+                        ui.notify('Name must not be empty.', type='warning')
+                        return
+                    if await on_save(changed):
+                        original.update(values)
+                        ui.notify('Card details saved; they are kept when the database is refreshed.', type='positive')
+                    else:
+                        ui.notify('Failed to save card details.', type='negative')
+
+                ui.button('Save Card Details', on_click=save_card).props('color=positive icon=save outline')
 
     async def open_db_consolidated_view(
         self,
