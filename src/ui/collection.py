@@ -477,10 +477,19 @@ class CollectionPage:
         if self.save_task:
             self.save_task.cancel()
 
+        try:
+            client = ui.context.client
+        except RuntimeError:
+            client = None
+
         async def delayed_save():
             try:
                 await asyncio.sleep(2.0) # 2 seconds debounce
-                await self._perform_save()
+                if client is not None:  # keep the page so a conflict dialog can be shown
+                    with client:
+                        await self._perform_save()
+                else:
+                    await self._perform_save()
             except asyncio.CancelledError:
                 pass
 

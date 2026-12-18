@@ -181,3 +181,32 @@ def test_import_save_failure_drops_the_import_undo_snapshot():
         run(controller.commit_import())
     controller.session.undo_last_commit.assert_called_once_with()
     log.log_batch_change.assert_not_called()
+
+
+@pytest.mark.parametrize("module, cls, method", [
+    (bulk_add, "BulkAddPage", "_schedule_save"),
+    (collection, "CollectionPage", "_schedule_save"),
+    (storage, "StoragePage", "schedule_save"),
+])
+def test_debounced_save_runs_in_the_page_context(module, cls, method):
+    """Found in the browser check: the conflict dialog of a debounced save had no page to show on."""
+    page = getattr(module, cls).__new__(getattr(module, cls))
+    page.save_task = None
+    entered = []
+    client = MagicMock()
+    client.__enter__ = MagicMock(side_effect=lambda *a: entered.append("in"))
+
+    async def perform():
+        assert entered == ["in"]
+        entered.append("saved")
+
+    page._perform_save = perform
+
+    async def scenario():
+        with patch.object(module, "ui", MagicMock(context=MagicMock(client=client))), \
+                patch.object(module.asyncio, "sleep", AsyncMock()):
+            getattr(page, method)()
+            await page.save_task
+
+    run(scenario())
+    assert entered == ["in", "saved"]
