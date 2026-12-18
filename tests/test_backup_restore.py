@@ -314,3 +314,32 @@ def test_api_legacy_import_is_idempotent(api):
     first = api.post("/api/v1/history/legacy-import").json()
     second = api.post("/api/v1/history/legacy-import").json()
     assert first["totals"]["converted"] == 5 and second["totals"]["already_present"] == 5 and second["ok"]
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def test_cli_export_verify_dry_run_and_restore(instance, tmp_path, capsys, monkeypatch):
+    from src import cli
+    from src.core.audit import AuditLog
+
+    monkeypatch.setattr(bs, "overlay_migration_problems", lambda *a, **k: [])
+    monkeypatch.setattr("src.core.audit.audit", AuditLog(str(instance / "audit")))
+    bundle = tmp_path / "cli.zip"
+    assert cli.main(["backup", "export", "--output", str(bundle), "--data-dir", str(instance)]) == 0
+    assert json.loads(capsys.readouterr().out)["counts"]["decks"] == 1
+    assert cli.main(["backup", "verify", str(bundle)]) == 0
+    capsys.readouterr()
+
+    target = tmp_path / "new" / "data"
+    assert cli.main(["backup", "restore", str(bundle), "--data-dir", str(target)]) == 0
+    assert not target.exists()  # dry run
+    capsys.readouterr()
+    assert cli.main(["backup", "restore", str(bundle), "--data-dir", str(target), "--yes"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["verified"] and report["legacy_history"]["converted"] == 5
+    assert cli.main(["history", "import-legacy", "--data-dir", str(target)]) == 0
+    assert json.loads(capsys.readouterr().out)["totals"]["already_present"] == 5
+
+    bundle.write_bytes(bundle.read_bytes()[:-200])
+    assert cli.main(["backup", "verify", str(bundle)]) == 1
