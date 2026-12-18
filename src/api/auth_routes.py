@@ -10,7 +10,7 @@ from src.api.auth import Principal, get_principal, require_method_scope, require
 from src.api.models import ApiKeyCreatedResponse, ApiKeyCreateRequest, ApiKeyInfo, WhoAmIResponse
 from src.api.routes import _io_bound
 from src.core.actor_context import get_current_actor
-from src.services.api_key_service import api_key_service
+from src.services.api_key_service import ApiKeyStoreUnavailable, api_key_service
 
 router = APIRouter(prefix="/api/v1", tags=["auth"], dependencies=[Depends(require_method_scope)])
 ADMIN = [Depends(require_scope("admin"))]
@@ -41,6 +41,8 @@ async def create_api_key(request: ApiKeyCreateRequest) -> ApiKeyCreatedResponse:
         created = await _io_bound(api_key_service.create_key, request.name, request.scope, request.expires_in_days)
     except ValueError as error:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(error)) from error
+    except ApiKeyStoreUnavailable:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="API key store unavailable") from None
     return ApiKeyCreatedResponse(**created.record.public_dict(), key=created.key)
 
 
@@ -50,4 +52,6 @@ async def revoke_api_key(key_id: str) -> ApiKeyInfo:
         record = await _io_bound(api_key_service.revoke_key, key_id)
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found") from None
+    except ApiKeyStoreUnavailable:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="API key store unavailable") from None
     return ApiKeyInfo(**record.public_dict())

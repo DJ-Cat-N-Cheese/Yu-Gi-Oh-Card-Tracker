@@ -26,10 +26,16 @@ import stat
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
+
+try:  # POSIX advisory locks serialise writes between the server and the CLI.
+    import fcntl
+except ImportError:  # pragma: no cover - Windows: in-process lock only
+    fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +44,7 @@ SCHEMA_VERSION = 1
 KEY_PREFIX = "oyk"
 SCOPES: tuple[str, ...] = ("read", "write", "admin")
 MAX_KEY_NAME_LENGTH = 64
+MAX_EXPIRY_DAYS = 3650
 # Persist ``last_used_at`` at most this often per key to avoid a disk write per request.
 LAST_USED_PERSIST_INTERVAL_SECONDS = 60
 
@@ -125,6 +132,10 @@ class CreatedApiKey:
     key: str = field(repr=False)
 
 
+class ApiKeyStoreUnavailable(RuntimeError):
+    """The key file exists but cannot be read; management writes are refused."""
+
+
 class ApiKeyService:
     """Create, list, revoke and verify API keys stored in a private JSON file."""
 
@@ -134,6 +145,14 @@ class ApiKeyService:
         self._records: list[ApiKeyRecord] = []
         self._file_signature: tuple[int, int] | None = None
         self._last_persisted_use: dict[str, float] = {}
+        self._load_error = False
+
+    @property
+    def store_available(self) -> bool:
+        """False while the key file exists but cannot be parsed (all keys fail closed)."""
+        with self._lock:
+            self._reload_if_changed()
+            return not self._load_error
 
     # ----------------------------------------------------------------- storage
     def _signature(self) -> tuple[int, int] | None:
@@ -149,6 +168,7 @@ class ApiKeyService:
         if signature == self._file_signature and (signature is not None or not self._records):
             return
         records: list[ApiKeyRecord] = []
+        self._load_error = False
         if signature is not None:
             try:
                 payload = json.loads(self.path.read_text(encoding="utf-8"))
@@ -158,6 +178,7 @@ class ApiKeyService:
                 # Fail closed: an unreadable key file authenticates nobody.
                 logger.error("Unable to read API key store %s: %s", self.path, type(error).__name__)
                 records = []
+                self._load_error = True
         self._records = records
         self._file_signature = signature
 
@@ -168,12 +189,40 @@ class ApiKeyService:
         try:
             with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
                 json.dump(payload, handle, indent=2)
+                handle.flush()
+                os.fsync(handle.fileno())
             os.chmod(temporary_path, stat.S_IRUSR | stat.S_IWUSR)
             os.replace(temporary_path, self.path)
         finally:
             if os.path.exists(temporary_path):
                 os.remove(temporary_path)
         self._file_signature = self._signature()
+
+    @contextmanager
+    def _write_transaction(self) -> Iterator[None]:
+        """Reload, then let the caller mutate and save, under in-process and file locks.
+
+        Refuses to write while the file is unreadable so a corrupt store is never
+        overwritten with an empty key list.
+        """
+        with self._lock:
+            lock_handle = None
+            if fcntl is not None:
+                self.path.parent.mkdir(parents=True, exist_ok=True)
+                lock_path = self.path.with_name(f".{self.path.name}.lock")
+                lock_handle = open(lock_path, "a", encoding="utf-8")  # noqa: SIM115
+                fcntl.flock(lock_handle, fcntl.LOCK_EX)
+            try:
+                self._reload_if_changed()
+                if self._load_error:
+                    raise ApiKeyStoreUnavailable(
+                        f"API key store {self.path} is unreadable; fix or remove it before managing keys."
+                    )
+                yield
+            finally:
+                if lock_handle is not None:
+                    fcntl.flock(lock_handle, fcntl.LOCK_UN)
+                    lock_handle.close()
 
     # ------------------------------------------------------------- management
     @staticmethod
@@ -192,11 +241,12 @@ class ApiKeyService:
         normalized_name = self.validate_name(name)
         if scope not in SCOPES:
             raise ValueError(f"Scope must be one of: {', '.join(SCOPES)}.")
-        if expires_in_days is not None and (not isinstance(expires_in_days, int) or expires_in_days < 1):
-            raise ValueError("Expiry must be a positive number of days.")
+        if expires_in_days is not None and (
+            not isinstance(expires_in_days, int) or not 1 <= expires_in_days <= MAX_EXPIRY_DAYS
+        ):
+            raise ValueError(f"Expiry must be between 1 and {MAX_EXPIRY_DAYS} days.")
 
-        with self._lock:
-            self._reload_if_changed()
+        with self._write_transaction():
             existing_ids = {record.id for record in self._records}
             key_id = secrets.token_hex(4)
             while key_id in existing_ids:
@@ -230,8 +280,7 @@ class ApiKeyService:
 
     def revoke_key(self, key_id: str) -> ApiKeyRecord:
         """Revoke a key; the record is kept (status ``revoked``) for audit purposes."""
-        with self._lock:
-            self._reload_if_changed()
+        with self._write_transaction():
             record = next((item for item in self._records if item.id == key_id), None)
             if record is None:
                 raise KeyError(key_id)
@@ -273,14 +322,21 @@ class ApiKeyService:
 
     def _touch(self, record: ApiKeyRecord) -> None:
         now = time.monotonic()
-        record.last_used_at = _iso(_utcnow())
+        used_at = _iso(_utcnow())
+        record.last_used_at = used_at
         last = self._last_persisted_use.get(record.id)
-        if last is None or now - last >= LAST_USED_PERSIST_INTERVAL_SECONDS:
-            self._last_persisted_use[record.id] = now
-            try:
-                self._save()
-            except OSError as error:
-                logger.warning("Could not persist API key last-used time: %s", type(error).__name__)
+        if last is not None and now - last < LAST_USED_PERSIST_INTERVAL_SECONDS:
+            return
+        self._last_persisted_use[record.id] = now
+        try:
+            # Re-read under the file lock so a concurrent CLI revoke is never overwritten.
+            with self._write_transaction():
+                current = next((item for item in self._records if item.id == record.id), None)
+                if current is not None:
+                    current.last_used_at = used_at
+                    self._save()
+        except (OSError, ApiKeyStoreUnavailable) as error:
+            logger.warning("Could not persist API key last-used time: %s", type(error).__name__)
 
 
 class FailedAttemptLimiter:

@@ -13,7 +13,7 @@ import argparse
 import sys
 from typing import Sequence
 
-from src.services.api_key_service import SCOPES, ApiKeyService, api_key_service
+from src.services.api_key_service import SCOPES, ApiKeyService, ApiKeyStoreUnavailable, api_key_service
 
 
 def _cmd_create(service: ApiKeyService, args: argparse.Namespace) -> int:
@@ -22,6 +22,9 @@ def _cmd_create(service: ApiKeyService, args: argparse.Namespace) -> int:
     except ValueError as error:
         print(f"error: {error}", file=sys.stderr)
         return 2
+    except ApiKeyStoreUnavailable as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     record = created.record
     print(f"Created API key {record.prefix} (id {record.id}, name {record.name!r}, scope {record.scope}).", file=sys.stderr)
     if record.expires_at:
@@ -62,6 +65,9 @@ def _cmd_revoke(service: ApiKeyService, args: argparse.Namespace) -> int:
     except KeyError:
         print(f"error: no API key with id {args.key_id!r}", file=sys.stderr)
         return 1
+    except ApiKeyStoreUnavailable as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
     print(f"Revoked API key {record.id} ({record.name!r}).")
     return 0
 
@@ -76,7 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     create = actions.add_parser("create", help="Create a key and print it once")
     create.add_argument("--name", required=True, help="Descriptive name, e.g. the agent or script using it")
     create.add_argument("--scope", required=True, choices=SCOPES, help="read < write < admin")
-    create.add_argument("--expires-days", type=int, default=None, help="Expire after N days (default: never)")
+    create.add_argument("--expires-days", type=int, default=None, help="Expire after 1-3650 days (default: never)")
     create.set_defaults(handler=_cmd_create)
 
     list_parser = actions.add_parser("list", help="List keys (never shows key values)")
