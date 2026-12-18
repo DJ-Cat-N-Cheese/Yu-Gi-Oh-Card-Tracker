@@ -32,7 +32,7 @@ same operation. Entries are never edited or deleted. An undo is recorded as a ne
 | `id` | Unique id, sortable in write order |
 | `timestamp` | UTC, ISO 8601 with milliseconds (`...Z`) |
 | `actor` | `{kind, name, key_id}`: `user`/`api_key`/`system`; the owner appears under the configured username (`local-user` only if none is known) |
-| `source` | `ui`, `api`, `mcp`, `import`, `scan` or `system` (an operation label such as an import can override the channel) |
+| `source` | `ui`, `api`, `mcp`, `import`, `scan`, `system` or `legacy` (an operation label such as an import can override the channel) |
 | `via` | The channel the actor used (`ui`, `api`, `system`, ...), kept even when `source` is an operation |
 | `entity_type`, `entity_id` | What changed, see the table below |
 | `action` | `create`, `update`, `delete`, `rename`, `move`, `import`, `undo`, `bulk_update`, ... |
@@ -78,6 +78,18 @@ entry, and the audit log gets an `undo` entry whose `before` is the original cha
 whose `after` is its inverse. The save that applies the inverse is recorded as a normal
 `update`. Both share one correlation id (operation "Undo last change"). So the history
 always shows the original change, the undo, and the compensating change.
+
+## Legacy changelogs
+
+Changes made before the audit log exist only in `data/changelogs/*.log` and
+`data/changelogs/decks/*.log`. **Settings → Backup & restore → Import legacy changelogs**,
+`POST /api/v1/history/legacy-import` (admin) or `python -m src.cli history import-legacy`
+copies them into the history; a restore does it automatically. Every line becomes an entry with
+source `legacy`, the line's original timestamp, one correlation id per file and
+`metadata.legacy` (file, line, original id). Single changes carry `quantity_delta`; an undo
+marker's `before` is the change it undid. Ids are derived from file, line and content, so running
+it again adds nothing. `data/audit/legacy_import_report.json` accounts for every line
+(converted, already present, blank, unreadable with reason). The original files stay.
 
 ## Reading the history
 
