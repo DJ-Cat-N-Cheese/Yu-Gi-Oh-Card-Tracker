@@ -17,6 +17,8 @@ import threading
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from src.core import audit_snapshots
+from src.core.file_locks import lock_for
 from src.core.persistence import (
     MAX_DECK_FOLDER_DEPTH,
     PersistenceManager,
@@ -189,6 +191,49 @@ def _normalize_tags(tags: Sequence[str]) -> List[str]:
     return cleaned
 
 
+_AUDITED_DECK_FIELDS = tuple(_default_deck_meta().keys())
+
+
+def _user_facing_metadata(raw: Any) -> Dict[str, Dict[str, Any]]:
+    """Project the sidecar onto what users edit (drops the derived index cache)."""
+    raw = raw if isinstance(raw, dict) else {}
+    folders = raw.get("folders") if isinstance(raw.get("folders"), dict) else {}
+    decks = raw.get("decks") if isinstance(raw.get("decks"), dict) else {}
+    return {
+        "folders": {k: copy.deepcopy(v) for k, v in folders.items()},
+        "decks": {
+            k: {f: copy.deepcopy(v.get(f)) for f in _AUDITED_DECK_FIELDS if f in v}
+            for k, v in decks.items()
+            if isinstance(v, dict)
+        },
+    }
+
+
+def _record_metadata_changes(before: Dict[str, Dict[str, Any]], after: Dict[str, Dict[str, Any]]) -> None:
+    """Audit edits to deck details and folder styles.
+
+    Keys that disappear belong to deleted/renamed decks or folders, which the
+    persistence layer already records; new keys are only recorded when they
+    carry non-default values.
+    """
+    defaults = _default_deck_meta()
+    for section, entity_type in (("decks", "deck"), ("folders", "deck_folder")):
+        old_map, new_map = before[section], after[section]
+        for key in sorted(new_map):
+            new_value = new_map[key]
+            old_value = old_map.get(key)
+            if old_value is None:
+                # A new key starts from the defaults, so only real edits show up.
+                old_value = ({f: defaults.get(f) for f in new_value} if section == "decks"
+                             else {f: None for f in new_value})
+            if old_value == new_value:
+                continue
+            audit_snapshots.record_document_change(
+                entity_type, key, old_value, new_value, depth=1, action="update",
+                summary=f"Updated {'deck details' if section == 'decks' else 'folder style'} of {key}",
+            )
+
+
 class DeckLibraryService:
     """Indexed deck catalog, nested folder tree, and atomic metadata manager."""
 
@@ -240,10 +285,13 @@ class DeckLibraryService:
     def _save_metadata(self, data: Dict[str, Any]) -> None:
         """Atomically persist ``.deck_library.json`` via temp file + ``os.replace``."""
         path = self.sidecar_path
-        self.persistence._atomic_write_text(
-            path,
-            lambda f: json.dump(data, f, separators=(",", ":"), ensure_ascii=False),
-        )
+        with lock_for(path):
+            before = _user_facing_metadata(audit_snapshots.read_json_document(path))
+            self.persistence._atomic_write_text(
+                path,
+                lambda f: json.dump(data, f, separators=(",", ":"), ensure_ascii=False),
+            )
+            _record_metadata_changes(before, _user_facing_metadata(data))
         try:
             st = os.stat(path)
             self._meta_stat = (st.st_mtime_ns, st.st_size)

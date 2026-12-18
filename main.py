@@ -24,6 +24,8 @@ from src.ui.db_editor import db_editor_page
 from src.ui.storage import storage_page
 from src.ui.auth import complete_login_callback, login_page
 from src.ui.settings import settings_page
+from src.ui.history import history_page
+from src.core.audit import audit
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
 from src.api.auth_routes import router as api_auth_router
@@ -34,6 +36,11 @@ from src.services.auth_service import get_storage_secret
 app.include_router(api_router)
 app.include_router(api_auth_router)
 app.include_router(build_docs_router([api_router, api_auth_router]))
+# Write any history entries that were spooled because a previous write failed.
+app.on_startup(audit.recover)
+# Keep retrying them in the background (every 60 s while any are waiting).
+app.on_startup(audit.start_retry_worker)
+app.on_shutdown(audit.stop_retry_worker)
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
 
@@ -111,6 +118,10 @@ def db_editor():
 @ui.page('/settings')
 def settings():
     create_layout(settings_page)
+
+@ui.page('/history')
+def history(request: Request):
+    create_layout(lambda: history_page(dict(request.query_params)))
 
 # Serve images
 os.makedirs('data/images', exist_ok=True)

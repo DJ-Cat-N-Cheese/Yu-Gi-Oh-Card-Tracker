@@ -1,9 +1,9 @@
 import os
 import json
-import tempfile
 import time
 from itertools import count
 import logging
+from src.core.audit import audit
 from typing import Dict, Any, Optional, List, Union
 
 logger = logging.getLogger(__name__)
@@ -16,8 +16,10 @@ class ChangelogManager:
     # files before appending.
     _entry_ids = count(time.monotonic_ns())
 
-    def __init__(self, data_dir: str = CHANGELOGS_DIR):
+    def __init__(self, data_dir: str = CHANGELOGS_DIR, entity_type: str = "collection"):
         self.data_dir = data_dir
+        # Audit entity type of the files this changelog belongs to.
+        self.entity_type = entity_type
         os.makedirs(self.data_dir, exist_ok=True)
 
     def _get_filepath(self, collection_name: str) -> str:
@@ -51,15 +53,18 @@ class ChangelogManager:
             "type": "batch"
         })
 
-    def _write_entry(self, collection_name: str, entry_data: Dict[str, Any]):
+    def _write_entry(self, collection_name: str, entry_data: Dict[str, Any], raise_errors: bool = False):
         filepath = self._get_filepath(collection_name)
         timestamp_ns = time.time_ns()
         entry_data['id'] = next(self._entry_ids)
         entry_data['timestamp'] = timestamp_ns / 1_000_000_000
 
         try:
+            os.makedirs(self.data_dir, exist_ok=True)
             with open(filepath, 'a', encoding='utf-8') as f:
                 f.write(json.dumps(entry_data) + "\n")
+                f.flush()
+                os.fsync(f.fileno())
 
             if entry_data.get('type') == 'batch':
                 logger.info(f"Logged batch change for {collection_name}: {entry_data.get('description')}")
@@ -67,15 +72,18 @@ class ChangelogManager:
                 logger.info(f"Logged change for {collection_name}: {entry_data.get('action')} {entry_data.get('quantity')}x")
         except Exception as e:
             logger.error(f"Failed to log change for {collection_name}: {e}")
+            if raise_errors:
+                raise
 
     def get_last_change(self, collection_name: str) -> Optional[Dict[str, Any]]:
-        """Returns the last change for a collection, or None if empty."""
+        """Returns the last change that has not been undone, or None."""
         history = self.load_history(collection_name)
         if history:
             return history[-1]
         return None
 
-    def load_history(self, collection_name: str) -> List[Dict[str, Any]]:
+    def load_raw_history(self, collection_name: str) -> List[Dict[str, Any]]:
+        """Every line of the changelog, including undo markers (append-only)."""
         filepath = self._get_filepath(collection_name)
         if not os.path.exists(filepath):
             return []
@@ -98,38 +106,75 @@ class ChangelogManager:
 
         return history
 
-    def undo_last_change(self, collection_name: str) -> Optional[Dict[str, Any]]:
+    def load_history(self, collection_name: str) -> List[Dict[str, Any]]:
+        """The effective changes: every logged change that has not been undone.
+
+        Undo never deletes a line; it appends an ``undo`` marker naming the
+        undone entry's id, so the raw log keeps both.
         """
-        Removes the last entry from the log and returns it.
+        effective: List[Dict[str, Any]] = []
+        for entry in self.load_raw_history(collection_name):
+            if entry.get('type') == 'undo':
+                target = entry.get('undoes')
+                for index in range(len(effective) - 1, -1, -1):
+                    if effective[index].get('id') == target:
+                        del effective[index]
+                        break
+                continue
+            effective.append(entry)
+        return effective
+
+    def undo_last_change(self, collection_name: str) -> Optional[Dict[str, Any]]:
+        """Mark the last effective change as undone and return it.
+
+        Appends a compensating ``undo`` line (the original stays in the file)
+        and records an ``undo`` entry in the audit history. The caller applies
+        the inverse change and saves, which the audit log records as well.
         """
         history = self.load_history(collection_name)
         if not history:
             return None
 
-        last_item = history.pop()
-
-        # Atomically rewrite file so a write failure never truncates history
-        filepath = self._get_filepath(collection_name)
-        abs_path = os.path.abspath(filepath)
-        directory = os.path.dirname(abs_path)
-        os.makedirs(directory, exist_ok=True)
-        fd, temp_filepath = tempfile.mkstemp(prefix=".openyugi-changelog-", suffix=".tmp", dir=directory)
+        last_item = history[-1]
+        marker = {
+            "action": "UNDO",
+            "type": "undo",
+            "undoes": last_item.get('id'),
+        }
         try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                for item in history:
-                    f.write(json.dumps(item) + "\n")
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(temp_filepath, abs_path)
+            self._write_entry(collection_name, marker, raise_errors=True)
         except Exception as e:
-            logger.error(f"Error rewriting history for {collection_name}: {e}")
-            if os.path.exists(temp_filepath):
-                try:
-                    os.remove(temp_filepath)
-                except OSError as cleanup_err:
-                    logger.warning(f"Failed to remove temporary changelog file {temp_filepath}: {cleanup_err}")
+            logger.error(f"Error recording undo for {collection_name}: {e}")
             return None
 
+        audit.record(
+            self.entity_type,
+            os.path.basename(collection_name),
+            "undo",
+            before=last_item,
+            after=_inverse_change(last_item),
+            summary=f"Undid {_describe_change(last_item)} in {os.path.basename(collection_name)}",
+            metadata={"undoes_changelog_id": last_item.get('id')},
+        )
         return last_item
+
+
+def _inverse_change(change: Dict[str, Any]) -> Dict[str, Any]:
+    def _invert(single: Dict[str, Any]) -> Dict[str, Any]:
+        action = single.get('action')
+        inverse = {'ADD': 'REMOVE', 'REMOVE': 'ADD'}.get(action, action)
+        return {"action": inverse, "quantity": single.get('quantity'), "card_data": single.get('card_data')}
+
+    if change.get('type') == 'batch':
+        return {"type": "batch", "changes": [_invert(c) for c in reversed(change.get('changes', []))]}
+    return {"type": "single", **_invert(change)}
+
+
+def _describe_change(change: Dict[str, Any]) -> str:
+    if change.get('type') == 'batch':
+        return f"batch '{change.get('description') or 'changes'}' ({len(change.get('changes', []))} changes)"
+    card = change.get('card_data') or {}
+    return f"{change.get('action')} {change.get('quantity')}x {card.get('name') or card.get('card_id')}"
+
 
 changelog_manager = ChangelogManager()

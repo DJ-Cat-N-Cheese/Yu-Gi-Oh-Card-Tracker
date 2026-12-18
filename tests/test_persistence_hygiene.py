@@ -104,9 +104,9 @@ def test_changelog_skips_malformed_line_and_atomic_undo_cleans_temp_on_failure(t
     assert [entry["action"] for entry in history] == ["ADD", "REMOVE"]
     assert any("Skipping malformed changelog entry" in rec.message for rec in caplog.records)
 
-    # Atomic undo failure must preserve existing file and leave no .tmp files
+    # A failed undo append must leave the file untouched (undo is append-only)
     before_undo = log_path.read_text(encoding="utf-8")
-    with patch("src.core.changelog_manager.os.replace", side_effect=OSError("io failure")):
+    with patch("src.core.changelog_manager.open", side_effect=OSError("io failure"), create=True):
         assert manager.undo_last_change("cards.json") is None
 
     assert log_path.read_text(encoding="utf-8") == before_undo
@@ -119,4 +119,6 @@ def test_changelog_skips_malformed_line_and_atomic_undo_cleans_temp_on_failure(t
     remaining = manager.load_history("cards.json")
     assert len(remaining) == 1
     assert remaining[0]["action"] == "ADD"
-    assert json.loads(log_path.read_text(encoding="utf-8").strip())["action"] == "ADD"
+    # The undone entry stays in the file, followed by an undo marker
+    raw_lines = [line for line in log_path.read_text(encoding="utf-8").splitlines() if line.startswith('{"')]
+    assert [json.loads(line)["action"] for line in raw_lines] == ["ADD", "REMOVE", "UNDO"]

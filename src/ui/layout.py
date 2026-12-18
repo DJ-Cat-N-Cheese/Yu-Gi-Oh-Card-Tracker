@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 
 from nicegui import app, ui
 
+from src.core.audit import audit
 from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY
 from src.services.search_service import search_service
 from src.ui.theme import apply_theme
@@ -18,6 +19,7 @@ NAV_ITEMS: List[Tuple[str, str]] = [
     ('Scan Cards', '/scan'),
     ('Import Tools', '/import'),
     ('Edit Card DB', '/db_editor'),
+    ('History', '/history'),
 ]
 
 PALETTE_ROUTES: List[Tuple[str, str, str]] = [
@@ -31,6 +33,7 @@ PALETTE_ROUTES: List[Tuple[str, str, str]] = [
     ('Scan Cards', '/scan', 'Camera card recognition'),
     ('Import Tools', '/import', 'CSV, YDK, and collection imports'),
     ('Edit Card DB', '/db_editor', 'Inspect and edit local card database'),
+    ('History', '/history', 'Audit log of every change: who, when, before and after'),
     ('Configuration', '/settings', 'App settings, language, and preferences'),
 ]
 
@@ -261,4 +264,24 @@ def create_layout(content_function):
     ).classes('lg:hidden fixed top-2 left-2 z-50 bg-black/40 text-white min-w-[44px] min-h-[44px]')
 
     with ui.column().classes('w-full items-start px-4 py-5 lg:px-8 lg:py-7'):
+        _history_health_banner()
         content_function()
+
+
+def _history_health_banner() -> None:
+    """Warn on every page while history entries are waiting to be written."""
+    try:
+        health = audit.status()
+    except Exception:  # pragma: no cover - never block a page on this
+        return
+    if health.get('healthy', True):
+        return
+    with ui.row().classes('w-full items-center gap-2 q-pa-sm rounded-lg bg-red-10').props(
+        'data-testid="history-health-banner" role="alert"'
+    ):
+        ui.icon('warning')
+        ui.label(
+            f"{health['pending']} history entries are waiting to be written. Changes are saved; "
+            'see History for details.'
+        ).classes('text-sm')
+        ui.link('Open History', '/history').classes('text-sm')

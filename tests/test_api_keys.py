@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import stat
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -595,3 +596,73 @@ def test_scope_guard_audit_reports_mounted_apps_and_raw_routes():
     assert 'ROUTE /api/v1/nested-raw' in missing
     assert not any('/api/scoped' in item or 'not-api' in item for item in missing)
     assert unscoped_api_routes(main.app) == []
+
+
+# --------------------------------------------------------------------------- history (#569)
+
+
+@pytest.fixture
+def key_history(tmp_path):
+    from src.core.audit import audit
+
+    audit.set_directory(str(tmp_path / 'audit'))
+    yield audit
+    audit.set_directory(None)
+
+
+def _key_entries(audit_log):
+    return [e for e in audit_log.iter_entries(newest_first=False) if e['entity_type'] == 'api_key']
+
+
+def _assert_no_secret_material(audit_log, *secrets_):
+    raw = ''.join(p.read_text() for p in Path(audit_log.directory).glob('*.jsonl'))
+    for secret in secrets_:
+        assert secret not in raw
+
+
+def test_ui_key_create_and_revoke_are_in_the_history(service, key_history):
+    """Settings page path: the service is called from a UI handler (default actor)."""
+    created = service.create_key('laptop', 'write')
+    service.revoke_key(created.record.id)
+    service.revoke_key(created.record.id)  # already revoked: no second entry
+    create, revoke = _key_entries(key_history)
+    assert (create['action'], revoke['action']) == ('create', 'revoke')
+    assert create['entity_id'] == created.record.id and create['source'] == 'ui'
+    assert create['after']['name'] == 'laptop' and create['after']['scope'] == 'write'
+    assert revoke['before']['status'] == 'active' and revoke['after']['status'] == 'revoked'
+    assert set(create['after']) == set(created.record.public_dict())
+    _assert_no_secret_material(key_history, created.key, created.record.hash, created.record.salt)
+
+
+def test_cli_key_create_and_revoke_are_in_the_history(service, key_history, capsys):
+    assert cli.main(['api-key', 'create', '--name', 'headless', '--scope', 'read'], service=service) == 0
+    key_id = service.list_keys()[0].id
+    assert cli.main(['api-key', 'revoke', key_id], service=service) == 0
+    entries = _key_entries(key_history)
+    assert [e['action'] for e in entries] == ['create', 'revoke']
+    assert all(e['source'] == 'system' and e['actor']['kind'] == 'user' for e in entries)
+    printed_key = next(word for word in capsys.readouterr().out.split() if word.startswith('oyk_'))
+    record = service.get_key(key_id)
+    _assert_no_secret_material(key_history, printed_key, record.hash, record.salt)
+
+
+def test_api_key_create_and_revoke_are_in_the_history_with_the_admin_key_actor(api, key_history):
+    headers = bearer(api.keys['admin'])
+    admin_id = api.service.parse_key_id(api.keys['admin'])
+    created = api.client.post('/api/v1/keys', headers=headers, json={'name': 'agent', 'scope': 'read'})
+    assert created.status_code == 201
+    assert api.client.delete(f"/api/v1/keys/{created.json()['id']}", headers=headers).status_code == 200
+    entries = _key_entries(key_history)
+    assert [e['action'] for e in entries] == ['create', 'revoke']
+    for entry in entries:
+        assert entry['actor'] == {'kind': 'api_key', 'name': 'admin-key', 'key_id': admin_id}
+        assert entry['source'] == 'api'
+    record = api.service.get_key(created.json()['id'])
+    _assert_no_secret_material(key_history, created.json()['key'], record.hash, record.salt)
+
+    # History is readable with a read key (D2) and not without credentials.
+    listing = api.client.get('/api/v1/history', headers=bearer(api.keys['read']),
+                             params={'entity_type': 'api_key'})
+    assert listing.status_code == 200 and listing.json()['total'] == 2
+    assert api.client.get('/api/v1/history/status', headers=bearer(api.keys['read'])).status_code == 200
+    assert api.client.get('/api/v1/history').status_code == 401

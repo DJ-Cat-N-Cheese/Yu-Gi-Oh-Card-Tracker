@@ -22,6 +22,9 @@ try:
 except ImportError:
     aiohttp = None  # type: ignore[assignment]
 
+from src.core import audit_snapshots
+from src.core.file_locks import lock_for
+from src.core.audit import audited
 from src.core.utils import generate_variant_id
 from src.services.importers.models import ImportRecord, ResolvedImportItem, parse_price
 from src.services.importers.resolver import VariantResolver
@@ -117,6 +120,11 @@ class PricingService:
         return {}
 
     def _save_json(self, path: str, data: Dict):
+        with lock_for(path):
+            self._save_json_locked(path, data)
+
+    def _save_json_locked(self, path: str, data: Dict):
+        before = audit_snapshots.read_json_document(path)
         abs_path = os.path.abspath(path)
         directory = os.path.dirname(abs_path) or "."
         tmp_path: Optional[str] = None
@@ -129,6 +137,9 @@ class PricingService:
                 os.fsync(f.fileno())
             os.replace(tmp_path, abs_path)
             tmp_path = None
+            audit_snapshots.record_document_change(
+                "price", os.path.splitext(os.path.basename(path))[0], before, data, depth=3,
+            )
         except Exception as e:
             logger.error(f"Error saving {path}: {e}")
             if tmp_path and os.path.exists(tmp_path):
@@ -394,6 +405,7 @@ class PricingService:
                     continue
         return by_product_id
 
+    @audited("Cardmarket price guide import", source="import")
     def import_cardmarket_price_guide(
         self,
         source: Union[str, bytes, Dict[str, Any], List[Dict[str, Any]]],
@@ -582,6 +594,7 @@ class PricingService:
             "source": source_label,
         }
 
+    @audited("Local price file import", source="import")
     def import_local_pricing_file(
         self,
         file_content: bytes,
@@ -645,6 +658,7 @@ class PricingService:
             "source": filename,
         }
 
+    @audited("Price refresh from YGOPRODeck")
     def refresh_prices_from_ygoprodeck(
         self,
         ygo_service: Any,
@@ -717,6 +731,7 @@ class PricingService:
             "source": "ygoprodeck",
         }
 
+    @audited("Cardmarket price capture")
     def save_pricing_data(
         self,
         card_id: str,

@@ -13,6 +13,7 @@ import argparse
 import sys
 from typing import Sequence
 
+from src.core.actor_context import Actor, acting_as
 from src.services.api_key_service import SCOPES, ApiKeyService, ApiKeyStoreUnavailable, api_key_service
 
 
@@ -96,7 +97,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None, service: ApiKeyService = api_key_service) -> int:
     args = build_parser().parse_args(argv)
-    return args.handler(service, args)
+    # Changes made from the command line are the owner's, through the "system" channel.
+    with acting_as(Actor(kind="user", name="local-user", source="system")):
+        return args.handler(service, args)
 
 
 if __name__ == "__main__":

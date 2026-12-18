@@ -37,6 +37,8 @@ try:  # POSIX advisory locks serialise writes between the server and the CLI.
 except ImportError:  # pragma: no cover - Windows: in-process lock only
     fcntl = None  # type: ignore[assignment]
 
+from src.core.audit import audit
+
 logger = logging.getLogger(__name__)
 
 API_KEYS_PATH = Path("data/api_keys.json")
@@ -265,6 +267,9 @@ class ApiKeyService:
             )
             self._records.append(record)
             self._save()
+            # History gets the public metadata only: never the key, salt or hash.
+            audit.record("api_key", record.id, "create", before=None, after=record.public_dict(),
+                         summary=f"Created API key {record.name} ({record.scope})")
         logger.info("Created API key id=%s name=%r scope=%s", record.id, record.name, record.scope)
         return CreatedApiKey(record=record, key=key)
 
@@ -285,8 +290,11 @@ class ApiKeyService:
             if record is None:
                 raise KeyError(key_id)
             if not record.revoked_at:
+                before = record.public_dict()
                 record.revoked_at = _iso(_utcnow())
                 self._save()
+                audit.record("api_key", record.id, "revoke", before=before, after=record.public_dict(),
+                             summary=f"Revoked API key {record.name}")
         logger.info("Revoked API key id=%s name=%r", record.id, record.name)
         return record
 

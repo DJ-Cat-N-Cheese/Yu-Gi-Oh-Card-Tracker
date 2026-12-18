@@ -484,6 +484,7 @@ The README is the front door; these guides are the rooms. 🚪
 | [Database Editor](docs/DBEditor.md) | Local metadata and custom card/set maintenance |
 | [Card Scanning](docs/CardScanning.md) | Scanner workflow, Debug Lab, and pipeline details |
 | [Settings](docs/Settings.md) | Preferences and data downloads |
+| [History](docs/History.md) | Audit log of every change, its filters and API |
 | [FAQ and troubleshooting](docs/FAQ_Troubleshooting.md) | Additional operating and scanner help |
 | [Cross-platform beginner tutorial](docs/Cross%E2%80%91Platform%20Beginner%20Tutorial%20to%20Run%20Yu%E2%80%91Gi%E2%80%91Oh%E2%80%91Card%E2%80%91Tracker%20on%20Windows%2C%20macOS%2C%20and%20Ubuntu%20Using%20Conda.md) | Detailed Conda setup on Windows, macOS, and Ubuntu |
 

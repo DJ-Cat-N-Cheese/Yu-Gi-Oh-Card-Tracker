@@ -3,6 +3,8 @@ import os
 import logging
 from typing import Dict, Any
 
+from src.core import audit_snapshots
+
 logger = logging.getLogger(__name__)
 
 CONFIG_PATH = "data/scanner_config.json"
@@ -34,7 +36,9 @@ def load_config() -> Dict[str, Any]:
 def save_config(config: Dict[str, Any]):
     try:
         os.makedirs(os.path.dirname(CONFIG_PATH), exist_ok=True)
+        before = audit_snapshots.read_json_document(CONFIG_PATH)
         with open(CONFIG_PATH, 'w') as f:
             json.dump(config, f, indent=4)
+        audit_snapshots.record_document_change("settings", "scanner_config", before, config, depth=2)
     except Exception as e:
         logger.error(f"Failed to save config: {e}")
