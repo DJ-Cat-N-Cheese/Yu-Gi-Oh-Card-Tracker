@@ -194,10 +194,11 @@ async def get_overlay() -> Dict[str, Any]:
 
 @router.get("/db/overlay/summary", response_model=Dict[str, Any])
 async def get_overlay_summary() -> Dict[str, Any]:
-    """Counts of local edits per language."""
-    doc = await get_overlay()
+    """Counts of local edits per language. If ``overlay.json`` is damaged, the counts are
+    of the last good copy and ``overlay_error`` says what is wrong."""
+    doc, error = await _io(ygo_service.overlay.load_with_fallback)
     return {"schema_version": doc.get("schema_version"), "updated_at": doc.get("updated_at"),
-            "overlay_error": ygo_service.overlay_error,
+            "overlay_error": error or ygo_service.overlay_error,
             "languages": catalog_overlay.summarize(doc)}
 
 

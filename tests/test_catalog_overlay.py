@@ -467,6 +467,8 @@ def test_refresh_api_reports_a_damaged_overlay(api, tmp_path):
     with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
         response = api.client.post("/api/v1/db/refresh", headers=_h(api.keys["admin"]), json={})
     assert response.status_code == 409 and "overlay" in response.json()["detail"]
+    summary = api.client.get("/api/v1/db/overlay/summary", headers=_h(api.keys["read"]))
+    assert summary.status_code == 200 and summary.json()["overlay_error"]
 
 
 def test_variant_conflicts_are_409_in_the_api(api):

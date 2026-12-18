@@ -1516,7 +1516,7 @@ class DbEditorPage:
                     ui.label(f"Earlier catalog edits were kept ({status.get('operations_added', 0)} entries); "
                              f"{status['needs_review']} items to review.").classes('text-sm')
                     ui.button('View report', icon='fact_check',
-                              on_click=lambda: self.show_migration_report(lang)).props('flat dense')
+                              on_click=lambda: self.show_migration_report(lang)).props('flat dense color=primary')
 
     async def show_migration_report(self, lang: str):
         report = await run.io_bound(ygo_service.migration_report, lang)
@@ -1546,7 +1546,7 @@ class DbEditorPage:
                             ui.label(f"{row.get('name')} ({row.get('card_id')}) {detail or ''}").classes('text-sm')
                         if len(rows) > 500:
                             ui.label(f"... and {len(rows) - 500} more (see the report file)").classes('text-xs')
-            ui.button('Close', on_click=dialog.close).props('flat')
+            ui.button('Close', on_click=dialog.close).props('flat color=primary')
         dialog.open()
 
     def build_ui(self):
