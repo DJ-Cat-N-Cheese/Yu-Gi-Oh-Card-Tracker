@@ -139,12 +139,25 @@ def _resolve_actor_name(actor: Any) -> str:
     if actor.kind != "user" or actor.name != FALLBACK_USER_NAME:
         return actor.name
     try:
-        from src.core.config import config_manager  # lazy: config imports this module
-
-        username = config_manager.get_auth_username()
+        config_module = sys.modules.get("src.core.config")
+        if config_module is not None:
+            username = config_module.config_manager.get_auth_username()
+        else:
+            # Outside the app (CLI): read the username only, without creating
+            # or migrating config.json as importing the config manager would.
+            username = os.environ.get("OPENYUGI_ADMIN_USERNAME") or _username_from_config_file()
     except Exception:
         return actor.name
     return username.strip() if isinstance(username, str) and username.strip() else actor.name
+
+
+def _username_from_config_file(path: str = "config.json") -> Optional[str]:
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            value = json.load(handle).get("auth_username")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if isinstance(value, str) else None
 
 
 # --------------------------------------------------------------------------- diffs
@@ -900,28 +913,14 @@ def in_current_context(func: Callable[..., T]) -> Callable[..., T]:
 
 
 async def io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-    """Run blocking ``func`` off the event loop *with* the caller's context.
+    """Run blocking ``func`` off the event loop with the caller's context.
 
-    NiceGUI's ``run.io_bound`` does not copy context variables into the worker
-    thread, so the actor and audit batch would be lost. A ``RuntimeError``
-    raised by ``func`` itself is never retried.
+    The one shared helper is :func:`src.services.async_utils.io_bound`; this
+    name delegates to it so audit callers have a single import.
     """
-    ctx = contextvars.copy_context()
-    started = False
+    from src.services.async_utils import io_bound as shared_io_bound  # lazy: keeps src.core import-light
 
-    def call() -> T:
-        nonlocal started
-        started = True
-        return func(*args, **kwargs)
-
-    try:
-        from nicegui import run  # local import keeps src.core free of UI imports at load time
-
-        return await run.io_bound(ctx.run, call)
-    except RuntimeError:
-        if started:
-            raise
-    return await asyncio.to_thread(func, *args, **kwargs)
+    return await shared_io_bound(func, *args, **kwargs)
 
 
 audit = AuditLog()

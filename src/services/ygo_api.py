@@ -7,7 +7,6 @@ except ImportError:
     HAS_ORJSON = False
 import os
 import asyncio
-import contextvars
 import tempfile
 import uuid
 import logging
@@ -31,7 +30,8 @@ from src.core.utils import (
     normalize_card_name,
 )
 from src.core.constants import RARITY_RANKING, RARITY_ABBREVIATIONS
-from nicegui import run
+from nicegui import run  # noqa: F401  (tests patch ygo_api.run.io_bound)
+from src.services.async_utils import io_bound
 
 API_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php"
 SETS_API_URL = "https://db.ygoprodeck.com/api/v7/cardsets.php"
@@ -209,15 +209,8 @@ class YugiohService:
         return os.path.join(DB_DIR, filename)
 
     async def _run_off_loop(self, func: Callable, *args, **kwargs):
-        """Runs a blocking/CPU callable via NiceGUI io_bound with asyncio.to_thread fallback."""
-        # Copy context variables (request actor, audit batch) into the worker thread.
-        ctx = contextvars.copy_context()
-        try:
-            if hasattr(run, 'io_bound'):
-                return await run.io_bound(ctx.run, func, *args, **kwargs)
-        except RuntimeError:
-            pass
-        return await asyncio.to_thread(ctx.run, func, *args, **kwargs)
+        """Runs a blocking callable in a worker thread, keeping the request's actor context."""
+        return await io_bound(func, *args, **kwargs)
 
     @audited("Card database refresh")
     async def fetch_card_database(self, language: str = "en") -> int:

@@ -70,3 +70,33 @@ class ImportResponse(BaseModel):
 
 
 ChangeAction = Literal["ADD", "REMOVE", "SET"]
+
+
+class ApiKeyCreateRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=64)
+    scope: Literal["read", "write", "admin"]
+    expires_in_days: Optional[int] = Field(None, ge=1, le=3650)
+
+
+class ApiKeyInfo(BaseModel):
+    id: str
+    name: str
+    prefix: str
+    scope: str
+    created_at: str
+    expires_at: Optional[str] = None
+    last_used_at: Optional[str] = None
+    revoked_at: Optional[str] = None
+    status: str
+
+
+class ApiKeyCreatedResponse(ApiKeyInfo):
+    key: str = Field(..., description="The API key value. Shown only once; store it securely.")
+
+
+class WhoAmIResponse(BaseModel):
+    kind: str
+    name: str
+    scope: str
+    key_id: Optional[str] = None
+    source: str

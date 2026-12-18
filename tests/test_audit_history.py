@@ -169,7 +169,9 @@ def _scenarios(tmp_path, pm: PersistenceManager, monkeypatch) -> Dict[str, Calla
         async def immediate(func, *args, **kwargs):
             return func(*args, **kwargs)
 
-        monkeypatch.setattr(banlist_module.run, "io_bound", immediate)
+        import src.services.async_utils as async_utils
+
+        monkeypatch.setattr(async_utils.run, "io_bound", immediate, raising=False)
         service = banlist_module.BanlistService.__new__(banlist_module.BanlistService)
         asyncio.run(service.save_banlist("Custom", {"1": "Banned"}))
         asyncio.run(service.save_banlist("Custom", {"1": "Limited"}))
@@ -522,7 +524,9 @@ def test_io_bound_runs_a_raising_function_once(monkeypatch):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
 
-    monkeypatch.setattr(sys.modules["nicegui"].run, "io_bound", executor, raising=False)
+    import src.services.async_utils as async_utils
+
+    monkeypatch.setattr(async_utils.run, "io_bound", executor, raising=False)
     calls = []
 
     def fails():
@@ -640,7 +644,10 @@ def api_client(tmp_path, pm, monkeypatch):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
 
-    monkeypatch.setattr(routes.run, "io_bound", thread_without_context)
+    import src.services.async_utils as async_utils
+    from src.api.auth import Principal, get_principal
+
+    monkeypatch.setattr(async_utils.run, "io_bound", thread_without_context, raising=False)
 
     app = FastAPI()
 
@@ -654,6 +661,8 @@ def api_client(tmp_path, pm, monkeypatch):
             return await call_next(request)
 
     app.include_router(routes.router)
+    # Scope checks are covered by test_api_keys.py; here the request acts with admin scope.
+    app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")
     return TestClient(app)
 
 
@@ -701,8 +710,9 @@ def test_actor_survives_the_thread_hop_of_io_bound(audit_dir, monkeypatch):
 
     import sys
 
-    monkeypatch.setattr(sys.modules["nicegui"].run, "io_bound", executor_without_context, raising=False)
-    monkeypatch.setattr(ygo_api.run, "io_bound", executor_without_context)
+    import src.services.async_utils as async_utils
+
+    monkeypatch.setattr(async_utils.run, "io_bound", executor_without_context, raising=False)
     actor = Actor(kind="api_key", name="agent", key_id="k2", source="mcp")
 
     async def scenario():

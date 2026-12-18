@@ -314,11 +314,12 @@ This structure is what lets OpenYuGi keep alternate artworks distinct for collec
 
 ## 🔒 Configuration and security
 
-OpenYuGi uses a single local account and session-based authentication. UI pages, API routes, debug routes, and application data routes are all protected by the authentication middleware.
+OpenYuGi uses a single local account and session-based authentication. UI pages, API routes, debug routes, and application data routes are all protected by the authentication middleware. Scripts and agents can call the `/api/v1` API with named, scoped API keys (`read`, `write`, `admin`) created in **Settings → API keys** or with `python -m src.cli api-key create`; see **[REST API](docs/API.md)**.
 
 - Default credentials are `admin` / `admin` — **change them first thing.**
 - Passwords are stored as salted scrypt hashes in `config.json`, never as plaintext.
 - Changing credentials invalidates existing authenticated sessions.
+- API keys are stored only as salted hashes in `data/api_keys.json` and shown once at creation; repeated failed sign-ins or key attempts are rate-limited.
 - `data/.storage_secret` signs sessions and is created with restrictive file permissions where the platform supports them.
 - OpenYuGi does not configure TLS. If you expose it beyond localhost, place it behind a correctly configured HTTPS reverse proxy and restrict network access.
 
@@ -471,6 +472,7 @@ The README is the front door; these guides are the rooms. 🚪
 | Guide | Scope |
 | --- | --- |
 | [Documentation home](docs/Home.md) | Short index of feature documentation |
+| [REST API](docs/API.md) | API keys, scopes, actor context, errors, and curl examples for `/api/v1` |
 | [Architecture & Data Model](docs/Architecture.md) | Stack, implementation rules, transaction flow, API, and the on-disk data model |
 | [Dashboard](docs/Dashboard.md) | Metrics, charts, collection selection, and navigation |
 | [Collection](docs/Collection.md) | Inventory views, filtering, values, and entry editing |

@@ -53,7 +53,7 @@ Bulk Add and Storage use SortableJS in the browser. A frontend `onAdd` handler d
 
 ## Authenticated API
 
-The application includes authenticated `/api/v1` endpoints for collection listing and mutation, card and set reference data, imports, and changelog access. The browser session authentication also protects these routes; unauthenticated API requests receive HTTP 401. Inspect `src/api/routes.py` and its Pydantic request models before integrating an external client.
+The application includes authenticated `/api/v1` endpoints for collection listing and mutation, card and set reference data, imports, changelog access, and API key management. Routes accept the browser session or `Authorization: Bearer <api key>`; keys carry a hierarchical scope (`read` ⊂ `write` ⊂ `admin`) enforced per route by the dependencies in `src/api/auth.py`. The middleware also sets the request-scoped actor (`src/core/actor_context.py`) that services read to attribute changes. Unauthenticated API requests receive HTTP 401 and insufficient scope HTTP 403. OpenAPI docs are served at `/api/docs`. See [REST API](API.md) for keys, scopes, errors and examples.
 
 ## Scanner threading model
 
