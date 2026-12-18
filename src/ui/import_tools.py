@@ -7,7 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from nicegui import events, run, ui
-from src.core.audit import audit
+from src.core.audit import audit, io_bound as audit_io_bound
 
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
