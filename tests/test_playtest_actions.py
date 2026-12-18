@@ -452,3 +452,24 @@ def test_board_js_has_context_menus_zone_choice_and_controls():
         "oy-vp-lp-input-", "oy-vp-target", "oy-vp-preview",
     ):
         assert needle in PLAYTEST_BOARD_JS, needle
+
+
+def test_alternate_art_passcode_keeps_metadata_and_its_own_artwork():
+    from src.core.models import ApiCard, ApiCardImage
+
+    base = ApiCard(
+        id=14558127, name="Ash Blossom & Joyous Spring", type="Effect Monster", frameType="effect",
+        desc="Hand trap.", race="Zombie", atk=0, def_=1800, level=3, attribute="FIRE",
+        card_images=[
+            ApiCardImage(id=14558127, image_url="https://img.example/a.jpg", image_url_small="https://img.example/a_s.jpg"),
+            ApiCardImage(id=14558128, image_url="https://img.example/b.jpg", image_url_small="https://img.example/b_s.jpg"),
+        ],
+    )
+    lookup = {14558127: base, 14558128: base}  # what ygo_service.get_card_index() provides
+    engine = PlaytestEngine()
+    engine.start_duel(_deck([14558128] * 3, extra=()), seed=1, opening_hand=1, card_metadata=lookup)
+    card = engine.state.players["p1"].hand[0]
+    assert card.name == "Ash Blossom & Joyous Spring"
+    assert card.image_id == 14558128
+    got = collect_missing_card_images([14558128, 14558127], lookup, image_exists=lambda _i: False)
+    assert got == {14558128: "https://img.example/b_s.jpg", 14558127: "https://img.example/a_s.jpg"}

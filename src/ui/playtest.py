@@ -125,8 +125,8 @@ def collect_missing_card_images(
 ) -> Dict[int, str]:
     """Return ``{image_id: small_image_url}`` for deck cards whose artwork is not cached yet.
 
-    Uses the same image id as the engine (first ``card_images`` entry) so the board finds
-    the file under ``/images/{image_id}.jpg`` once it is downloaded.
+    Uses the same image id as the engine (the alt-art image matching the passcode, else the
+    first ``card_images`` entry) so the board finds ``/images/{image_id}.jpg`` once downloaded.
     """
     url_map: Dict[int, str] = {}
     for cid in card_ids:
@@ -134,9 +134,10 @@ def collect_missing_card_images(
         images = getattr(meta, "card_images", None) if meta is not None else None
         if not images:
             continue
-        first = images[0]
-        img_id = getattr(first, "id", None)
-        url = getattr(first, "image_url_small", None)
+        # Alternate-artwork passcodes keep their own artwork; otherwise use the first image.
+        chosen = next((img for img in images if getattr(img, "id", None) == cid), images[0])
+        img_id = getattr(chosen, "id", None)
+        url = getattr(chosen, "image_url_small", None)
         if img_id and url and img_id not in url_map and not image_exists(img_id):
             url_map[int(img_id)] = str(url)
     return url_map
@@ -198,7 +199,10 @@ class PlaytestPage:
 
         try:
             cards = await ygo_service.load_card_database()
-            self.api_card_map = {c.id: c for c in (cards or [])}
+            # The shared ID index also maps alternate-artwork passcodes to their card,
+            # so decks using alt-art IDs show the real name, stats and text.
+            index = ygo_service.get_card_index() if cards else {}
+            self.api_card_map = dict(index) if index else {c.id: c for c in (cards or [])}
         except Exception as exc:
             logger.warning("Playtest board could not load card DB metadata: %s", exc)
             self.api_card_map = {}

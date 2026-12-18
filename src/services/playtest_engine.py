@@ -368,6 +368,9 @@ def _extract_card_meta(card_id: int, card_metadata: Optional[Dict[int, Any]]) ->
     def_ = getattr(meta, "def_", None)
     get_img = getattr(meta, "get_best_image_id", None)
     image_id = get_img() if callable(get_img) else card_id
+    # Alternate-artwork passcodes resolve to their base card: keep the deck's artwork.
+    if any(getattr(img, "id", None) == card_id for img in (getattr(meta, "card_images", None) or [])):
+        image_id = card_id
     return {
         "name": name,
         "card_type": card_type,
