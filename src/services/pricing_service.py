@@ -23,6 +23,7 @@ except ImportError:
     aiohttp = None  # type: ignore[assignment]
 
 from src.core import audit_snapshots
+from src.core.file_locks import lock_for
 from src.core.audit import audited
 from src.core.utils import generate_variant_id
 from src.services.importers.models import ImportRecord, ResolvedImportItem, parse_price
@@ -119,6 +120,10 @@ class PricingService:
         return {}
 
     def _save_json(self, path: str, data: Dict):
+        with lock_for(path):
+            self._save_json_locked(path, data)
+
+    def _save_json_locked(self, path: str, data: Dict):
         before = audit_snapshots.read_json_document(path)
         abs_path = os.path.abspath(path)
         directory = os.path.dirname(abs_path) or "."

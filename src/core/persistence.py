@@ -7,10 +7,12 @@ import time
 import logging
 import unicodedata
 from urllib.parse import unquote
-from typing import Any, Callable, List, Optional, Tuple
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator, List, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
+from src.core.file_locks import lock_for
 
 DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
@@ -205,15 +207,40 @@ class PersistenceManager:
             else:
                 yaml.safe_dump(data, f)
 
-        before = self._collection_snapshot_on_disk(filename, filepath)
-        try:
-            self._atomic_write_text(filepath, _write)
-        except Exception as e:
-            logger.error(f"Error saving collection {filename}: {e}")
-            raise
-        after = audit_snapshots.collection_snapshot(collection)
-        self._remember_collection_snapshot(filepath, after)
-        audit_snapshots.record_collection_change(filename, before, after)
+        # One writer per file from "before" to the history entry, so the
+        # recorded change is exactly what this write did to the file on disk.
+        with lock_for(filepath):
+            before = self._collection_snapshot_on_disk(filename, filepath)
+            try:
+                self._atomic_write_text(filepath, _write)
+            except Exception as e:
+                logger.error(f"Error saving collection {filename}: {e}")
+                raise
+            after = audit_snapshots.collection_snapshot(collection)
+            self._remember_collection_snapshot(filepath, after)
+            audit_snapshots.record_collection_change(filename, before, after)
+
+    @contextmanager
+    def collection_lock(self, filename: str) -> Iterator[None]:
+        """Hold the collection file's lock across a load -> change -> save."""
+        filename = sanitize_collection_filename(filename)
+        with lock_for(os.path.join(self.data_dir, filename)):
+            yield
+
+    def update_collection(self, filename: str, mutate: Callable[[Collection], Any]) -> Tuple[Collection, Any]:
+        """Load, change and save a collection as one locked step.
+
+        ``mutate(collection)`` changes the collection in place and returns a
+        truthy value when it changed something (the collection is then saved).
+        Returns ``(collection, result)``. Concurrent updates of the same file
+        are applied one after the other, so none is lost.
+        """
+        with self.collection_lock(filename):
+            collection = self.load_collection(filename)
+            result = mutate(collection)
+            if result:
+                self.save_collection(collection, filename)
+            return collection, result
 
     def delete_collection(self, filename: str) -> None:
         """Delete a collection file and record it in the audit history."""
@@ -221,10 +248,11 @@ class PersistenceManager:
         filepath = os.path.join(self.data_dir, filename)
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"Collection file {filename} not found.")
-        before = self._collection_snapshot_on_disk(filename, filepath)
-        os.remove(filepath)
-        self._remember_collection_snapshot(filepath, None)
-        audit_snapshots.record_collection_change(filename, before, None)
+        with lock_for(filepath):
+            before = self._collection_snapshot_on_disk(filename, filepath)
+            os.remove(filepath)
+            self._remember_collection_snapshot(filepath, None)
+            audit_snapshots.record_collection_change(filename, before, None)
 
     # --- Deck Management ---
 
@@ -580,45 +608,49 @@ class PersistenceManager:
             for card_id in deck.side:
                 f.write(f"{card_id}\n")
 
-        before = audit_snapshots.read_ydk_sections(filepath)
-        try:
-            self._atomic_write_text(filepath, _write)
-        except Exception as e:
-            logger.error(f"Error saving deck {filename}: {e}")
-            raise
-        audit_snapshots.record_deck_save(
-            audit_snapshots.deck_entity_id(clean_group, filename), before, audit_snapshots.deck_sections(deck)
-        )
+        with lock_for(filepath):
+            before = audit_snapshots.read_ydk_sections(filepath)
+            try:
+                self._atomic_write_text(filepath, _write)
+            except Exception as e:
+                logger.error(f"Error saving deck {filename}: {e}")
+                raise
+            audit_snapshots.record_deck_save(
+                audit_snapshots.deck_entity_id(clean_group, filename), before, audit_snapshots.deck_sections(deck)
+            )
 
     def save_deck_content(self, content: str, filename: str, group: str = 'main'):
         """Atomically saves raw .ydk content to a deck file in a specific group."""
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
         logger.info(f"Saving imported deck content: {filename} to group {clean_group}")
 
-        before = audit_snapshots.read_ydk_sections(filepath)
-        try:
-            self._atomic_write_text(filepath, lambda f: f.write(content))
-        except Exception as e:
-            logger.error(f"Error saving deck content {filename}: {e}")
-            raise
-        after = audit_snapshots.read_ydk_sections(filepath) or {"main": [], "extra": [], "side": []}
-        audit_snapshots.record_deck_save(
-            audit_snapshots.deck_entity_id(clean_group, filename), before, after, action="import"
-        )
+        with lock_for(filepath):
+            before = audit_snapshots.read_ydk_sections(filepath)
+            try:
+                self._atomic_write_text(filepath, lambda f: f.write(content))
+            except Exception as e:
+                logger.error(f"Error saving deck content {filename}: {e}")
+                raise
+            after = audit_snapshots.read_ydk_sections(filepath) or {"main": [], "extra": [], "side": []}
+            audit_snapshots.record_deck_save(
+                audit_snapshots.deck_entity_id(clean_group, filename), before, after, action="import"
+            )
 
     def delete_deck(self, filename: str, group: str = 'main'):
         """Deletes a deck file in a specific group."""
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
         logger.info(f"Deleting deck: {filename} from group {clean_group}")
         if os.path.exists(filepath):
-            before = audit_snapshots.read_ydk_sections(filepath)
-            try:
-                os.remove(filepath)
-            except Exception as e:
-                logger.error(f"Error deleting deck {filename}: {e}")
-                raise
-            deck_id = audit_snapshots.deck_entity_id(clean_group, filename)
-            audit.record("deck", deck_id, "delete", before=before, after=None, summary=f"Deleted deck {deck_id}")
+            with lock_for(filepath):
+                before = audit_snapshots.read_ydk_sections(filepath)
+                try:
+                    os.remove(filepath)
+                except Exception as e:
+                    logger.error(f"Error deleting deck {filename}: {e}")
+                    raise
+                deck_id = audit_snapshots.deck_entity_id(clean_group, filename)
+                audit.record("deck", deck_id, "delete", before=before, after=None,
+                             summary=f"Deleted deck {deck_id}")
         else:
             logger.warning(f"Deck file {filename} not found for deletion.")
 

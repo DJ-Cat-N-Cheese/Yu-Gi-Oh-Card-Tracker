@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from src.core import audit_snapshots
+from src.core.file_locks import lock_for
 from src.core.persistence import (
     MAX_DECK_FOLDER_DEPTH,
     PersistenceManager,
@@ -284,12 +285,13 @@ class DeckLibraryService:
     def _save_metadata(self, data: Dict[str, Any]) -> None:
         """Atomically persist ``.deck_library.json`` via temp file + ``os.replace``."""
         path = self.sidecar_path
-        before = _user_facing_metadata(audit_snapshots.read_json_document(path))
-        self.persistence._atomic_write_text(
-            path,
-            lambda f: json.dump(data, f, separators=(",", ":"), ensure_ascii=False),
-        )
-        _record_metadata_changes(before, _user_facing_metadata(data))
+        with lock_for(path):
+            before = _user_facing_metadata(audit_snapshots.read_json_document(path))
+            self.persistence._atomic_write_text(
+                path,
+                lambda f: json.dump(data, f, separators=(",", ":"), ensure_ascii=False),
+            )
+            _record_metadata_changes(before, _user_facing_metadata(data))
         try:
             st = os.stat(path)
             self._meta_stat = (st.st_mtime_ns, st.st_size)

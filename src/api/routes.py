@@ -1,7 +1,7 @@
 import asyncio
 import contextvars
 import os
-from typing import Any, Callable, Dict, List, Optional, TypeVar
+from typing import Any, Callable, Dict, List, Optional, Tuple, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, status
 from nicegui import run
@@ -104,14 +104,39 @@ def _mutation_card_data(
     }
 
 
-async def _apply_and_persist(
-    filename: str,
+ChangelogRecord = Tuple[str, Dict[str, Any], int]
+
+
+def _locked_update(filename: str, mutate: Callable[[Collection], List[ChangelogRecord]]) -> Collection:
+    """Load, change, save and log a collection while holding its file lock.
+
+    Concurrent API changes to one collection run one after the other, so none
+    is lost and the history matches the file (one entry per change).
+    """
+    safe_name = _safe_filename(filename)
+    with persistence.collection_lock(safe_name):
+        try:
+            collection = persistence.load_collection(safe_name)
+        except FileNotFoundError:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        records = mutate(collection)
+        if not records:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
+        persistence.save_collection(collection, safe_name)
+        for action, card_data, quantity in records:
+            changelog_manager.log_change(safe_name, action, card_data, quantity)
+        return collection
+
+
+def _apply_request(
     collection: Collection,
     api_card: ApiCard,
     request: CardAddRequest | CardSetQuantityRequest,
     mode: str,
     action: str,
-) -> MutationResponse:
+) -> List[ChangelogRecord]:
     modified = CollectionEditor.apply_change(
         collection=collection,
         api_card=api_card,
@@ -127,17 +152,8 @@ async def _apply_and_persist(
         storage_location=request.storage_location,
     )
     if not modified:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-
-    await _save_collection(collection, filename)
-    await _io_bound(
-        changelog_manager.log_change,
-        _safe_filename(filename),
-        action,
-        _mutation_card_data(request, api_card),
-        request.quantity,
-    )
-    return MutationResponse(modified=True, collection=collection)
+        return []
+    return [(action, _mutation_card_data(request, api_card), request.quantity)]
 
 
 @router.get("/collections", response_model=CollectionListResponse)
@@ -206,9 +222,12 @@ async def get_collection_card(filename: str, card_id: int) -> CollectionCard:
 
 @router.post("/collections/{filename}/cards", response_model=MutationResponse, status_code=status.HTTP_201_CREATED)
 async def add_collection_card(filename: str, request: CardAddRequest) -> MutationResponse:
-    collection = await _load_collection(filename)
+    _safe_filename(filename)
     api_card = await _resolve_api_card(request.card_id)
-    return await _apply_and_persist(filename, collection, api_card, request, mode="ADD", action="ADD")
+    collection = await _io_bound(
+        _locked_update, filename, lambda col: _apply_request(col, api_card, request, mode="ADD", action="ADD")
+    )
+    return MutationResponse(modified=True, collection=collection)
 
 
 @router.patch("/collections/{filename}/cards/{card_id}", response_model=MutationResponse)
@@ -219,9 +238,12 @@ async def set_collection_card_quantity(
 ) -> MutationResponse:
     if request.card_id != card_id:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Path card_id and body card_id differ")
-    collection = await _load_collection(filename)
+    _safe_filename(filename)
     api_card = await _resolve_api_card(card_id)
-    return await _apply_and_persist(filename, collection, api_card, request, mode="SET", action="SET")
+    collection = await _io_bound(
+        _locked_update, filename, lambda col: _apply_request(col, api_card, request, mode="SET", action="SET")
+    )
+    return MutationResponse(modified=True, collection=collection)
 
 
 @router.delete("/collections/{filename}/cards/{card_id}", response_model=MutationResponse)
@@ -236,72 +258,65 @@ async def delete_collection_card(
     first_edition: Optional[bool] = None,
     storage_location: Optional[str] = None,
 ) -> MutationResponse:
-    collection = await _load_collection(filename)
-    collection_card = _find_collection_card(collection, card_id)
+    _safe_filename(filename)
     api_card = await _resolve_api_card(card_id)
 
-    removals: List[CardSetQuantityRequest] = []
-    for variant in list(collection_card.variants):
-        if variant_id and variant.variant_id != variant_id:
-            continue
-        if not _matches(variant.set_code, set_code) or not _matches(variant.rarity, rarity):
-            continue
-        for entry in list(variant.entries):
-            if not _matches(entry.language, language):
+    def remove_matching(collection: Collection) -> List[ChangelogRecord]:
+        collection_card = _find_collection_card(collection, card_id)
+        removals: List[CardSetQuantityRequest] = []
+        for variant in list(collection_card.variants):
+            if variant_id and variant.variant_id != variant_id:
                 continue
-            if not _matches(entry.condition, condition):
+            if not _matches(variant.set_code, set_code) or not _matches(variant.rarity, rarity):
                 continue
-            if first_edition is not None and entry.first_edition != first_edition:
-                continue
-            if not _matches(entry.storage_location, storage_location):
-                continue
-            removals.append(
-                CardSetQuantityRequest(
-                    card_id=card_id,
-                    set_code=variant.set_code,
-                    rarity=variant.rarity,
-                    quantity=0,
-                    language=entry.language,
-                    condition=entry.condition,
-                    first_edition=entry.first_edition,
-                    storage_location=entry.storage_location,
-                    image_id=variant.image_id,
-                    variant_id=variant.variant_id,
+            for entry in list(variant.entries):
+                if not _matches(entry.language, language):
+                    continue
+                if not _matches(entry.condition, condition):
+                    continue
+                if first_edition is not None and entry.first_edition != first_edition:
+                    continue
+                if not _matches(entry.storage_location, storage_location):
+                    continue
+                removals.append(
+                    CardSetQuantityRequest(
+                        card_id=card_id,
+                        set_code=variant.set_code,
+                        rarity=variant.rarity,
+                        quantity=0,
+                        language=entry.language,
+                        condition=entry.condition,
+                        first_edition=entry.first_edition,
+                        storage_location=entry.storage_location,
+                        image_id=variant.image_id,
+                        variant_id=variant.variant_id,
+                    )
                 )
-            )
 
-    if not removals:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Matching card entry not found")
+        if not removals:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Matching card entry not found")
 
-    modified = False
-    for removal in removals:
-        modified = CollectionEditor.apply_change(
-            collection=collection,
-            api_card=api_card,
-            set_code=removal.set_code,
-            rarity=removal.rarity,
-            language=removal.language,
-            quantity=0,
-            condition=removal.condition,
-            first_edition=removal.first_edition,
-            image_id=removal.image_id,
-            variant_id=removal.variant_id,
-            mode="SET",
-            storage_location=removal.storage_location,
-        ) or modified
+        modified = False
+        for removal in removals:
+            modified = CollectionEditor.apply_change(
+                collection=collection,
+                api_card=api_card,
+                set_code=removal.set_code,
+                rarity=removal.rarity,
+                language=removal.language,
+                quantity=0,
+                condition=removal.condition,
+                first_edition=removal.first_edition,
+                image_id=removal.image_id,
+                variant_id=removal.variant_id,
+                mode="SET",
+                storage_location=removal.storage_location,
+            ) or modified
+        if not modified:
+            return []
+        return [("REMOVE", _mutation_card_data(removal, api_card), 0) for removal in removals]
 
-    if not modified:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-
-    await _save_collection(collection, filename)
-    for removal in removals:
-        await _io_bound(
-            changelog_manager.log_change,
-            _safe_filename(filename),
-            "REMOVE",
-            _mutation_card_data(removal, api_card),
-            0,
-        )
+    collection = await _io_bound(_locked_update, filename, remove_matching)
     return MutationResponse(modified=True, collection=collection)
 
 

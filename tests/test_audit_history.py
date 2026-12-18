@@ -854,3 +854,73 @@ def test_catalog_bulk_change_keeps_every_changed_card(tmp_path, monkeypatch, aud
     full = audit.load_blob(entry)
     assert len(full["after"]) == 100 and full["after"]["57"]["name"] == "Card 57 (edited)"
     assert full["before"]["57"]["name"] == "Card 57"
+
+
+def test_concurrent_api_adds_lose_nothing_and_history_matches_disk(api_client, pm):
+    """R1-01 / D4: 20 concurrent adds give +20, and 20 entries summing to +20."""
+    from src.api.models import CardAddRequest
+
+    assert api_client.post("/api/v1/collections", json={"name": "Race"}).status_code == 201
+
+    async def scenario():
+        request = CardAddRequest(card_id=1, set_code="LOB-001", rarity="Ultra Rare", quantity=1)
+        await asyncio.gather(*(routes.add_collection_card("Race.json", request) for _ in range(20)))
+
+    asyncio.run(scenario())
+    final = pm.load_collection("Race.json")
+    assert final.cards[0].variants[0].entries[0].quantity == 20
+    updates = [e for e in _all_entries() if e["entity_id"] == "Race.json" and e["action"] == "update"]
+    assert len(updates) == 20
+    assert sum(e["metadata"]["quantity_delta"] for e in updates) == 20
+    assert len(routes.changelog_manager.load_history("Race.json")) == 20
+
+
+def test_concurrent_stale_saves_are_recorded_exactly_as_written(pm, monkeypatch):
+    """R1-01: replaying the recorded before/after in log order gives the file on disk."""
+    import time
+
+    from src.core.audit_snapshots import collection_snapshot
+
+    real_write = pm._atomic_write_text
+
+    def slow_write(path, writer):  # widen the window between "before" and the write
+        time.sleep(0.002)
+        return real_write(path, writer)
+
+    monkeypatch.setattr(pm, "_atomic_write_text", slow_write)
+
+    pm.save_collection(Collection(name="S"), "s.json")
+    barrier = threading.Barrier(8)
+
+    def writer(n: int):
+        col = Collection(name="S")
+        _add(col, n + 1, storage=f"Box {n % 3}")
+        barrier.wait()
+        for _ in range(5):
+            pm.save_collection(col, "s.json")
+
+    threads = [threading.Thread(target=writer, args=(n,)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    state: Dict[str, Any] = {}
+    for entry in _all_entries():
+        if entry["entity_type"] != "collection" or entry["action"] not in ("update", "move"):
+            continue
+        for key in (entry["before"] or {}).get("cards", {}):
+            state.pop(key, None)
+        state.update((entry["after"] or {}).get("cards", {}))
+    assert state == collection_snapshot(pm.load_collection("s.json"))["entries"]
+
+
+def test_full_change_endpoint_returns_the_blob(api_client):
+    assert api_client.post("/api/v1/collections", json={"name": "Gone"}).status_code == 201
+    body = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 3}
+    api_client.post("/api/v1/collections/Gone.json/cards", json=body)
+    api_client.delete("/api/v1/collections/Gone.json")
+    entry = api_client.get("/api/v1/history", params={"action": "delete"}).json()["items"][0]
+    full = api_client.get(f"/api/v1/history/{entry['id']}/full").json()
+    (row,) = full["before"]["cards"].values()
+    assert row["quantity"] == 3 and full["after"] is None

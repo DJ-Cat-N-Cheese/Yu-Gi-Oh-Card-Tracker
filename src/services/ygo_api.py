@@ -24,6 +24,7 @@ from src.services.yugipedia_service import yugipedia_service
 from src.core.persistence import persistence
 from src.core.audit import audited
 from src.core import audit_snapshots
+from src.core.file_locks import lock_for
 from src.core.utils import (
     generate_variant_id,
     normalize_set_code_format_safe,
@@ -375,12 +376,13 @@ class YugiohService:
             os.makedirs(DB_DIR)
 
         filepath = self._get_db_file(language)
-        before = audit_snapshots.read_json_document(filepath)
-        self._save_json_file(filepath, data)
-        try:
-            audit_snapshots.record_catalog_change(language, before, data)
-        except Exception as exc:  # auditing must never fail a completed save
-            logger.error(f"Failed to audit card database save: {exc}")
+        with lock_for(filepath):
+            before = audit_snapshots.read_json_document(filepath)
+            self._save_json_file(filepath, data)
+            try:
+                audit_snapshots.record_catalog_change(language, before, data)
+            except Exception as exc:  # auditing must never fail a completed save
+                logger.error(f"Failed to audit card database save: {exc}")
 
     async def ensure_card_variant(self, card_id: int, set_code: str, set_rarity: str, image_id: Optional[int] = None, language: str = "en") -> bool:
         """
