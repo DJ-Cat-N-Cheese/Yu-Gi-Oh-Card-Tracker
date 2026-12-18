@@ -7,6 +7,7 @@ except ImportError:
     HAS_ORJSON = False
 import os
 import asyncio
+import contextvars
 import tempfile
 import uuid
 import logging
@@ -21,6 +22,8 @@ from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
 from src.core.persistence import persistence
+from src.core.audit import audited
+from src.core import audit_snapshots
 from src.core.utils import (
     generate_variant_id,
     normalize_set_code_format_safe,
@@ -206,13 +209,16 @@ class YugiohService:
 
     async def _run_off_loop(self, func: Callable, *args, **kwargs):
         """Runs a blocking/CPU callable via NiceGUI io_bound with asyncio.to_thread fallback."""
+        # Copy context variables (request actor, audit batch) into the worker thread.
+        ctx = contextvars.copy_context()
         try:
             if hasattr(run, 'io_bound'):
-                return await run.io_bound(func, *args, **kwargs)
+                return await run.io_bound(ctx.run, func, *args, **kwargs)
         except RuntimeError:
             pass
-        return await asyncio.to_thread(func, *args, **kwargs)
+        return await asyncio.to_thread(ctx.run, func, *args, **kwargs)
 
+    @audited("Card database refresh")
     async def fetch_card_database(self, language: str = "en") -> int:
         """Downloads the full database from the API and merges it with local data."""
         logger.info(f"Fetching card database for language: {language}")
@@ -369,7 +375,12 @@ class YugiohService:
             os.makedirs(DB_DIR)
 
         filepath = self._get_db_file(language)
+        before = audit_snapshots.read_json_document(filepath)
         self._save_json_file(filepath, data)
+        try:
+            audit_snapshots.record_catalog_change(language, before, data)
+        except Exception as exc:  # auditing must never fail a completed save
+            logger.error(f"Failed to audit card database save: {exc}")
 
     async def ensure_card_variant(self, card_id: int, set_code: str, set_rarity: str, image_id: Optional[int] = None, language: str = "en") -> bool:
         """
@@ -402,6 +413,7 @@ class YugiohService:
             return True
         return False
 
+    @audited("Add missing card variants")
     async def ensure_card_variants(self, variants: List[Dict[str, Any]], language: str = "en") -> int:
         """
         Batch ensures variants exist.
@@ -464,6 +476,7 @@ class YugiohService:
 
         return added_count
 
+    @audited("DB editor: add variant")
     async def add_card_variant(self, card_id: int, set_name: str, set_code: str, set_rarity: str,
                                set_rarity_code: Optional[str] = None, set_price: Optional[str] = None,
                                image_id: Optional[int] = None, language: str = "en") -> Optional[ApiCardSet]:
@@ -511,6 +524,7 @@ class YugiohService:
 
         return new_set
 
+    @audited("DB editor: edit variant")
     async def update_card_variant(self, card_id: int, variant_id: str,
                                   set_code: str, set_rarity: str, image_id: int,
                                   language: str = "en", cardmarket_url: Optional[str] = None) -> bool:
@@ -581,6 +595,7 @@ class YugiohService:
         logger.info(f"Updated variant {variant_id} for card {card_id}")
         return True
 
+    @audited("DB editor: delete variant")
     async def delete_card_variant(self, card_id: int, variant_id: str, language: str = "en") -> bool:
         """
         Deletes a specific variant from a card in the database.
@@ -1114,6 +1129,7 @@ class YugiohService:
             self._rebuild_card_metadata(language, cards)
         return self._set_card_counts[language]
 
+    @audited("DB editor: rename set prefix")
     async def bulk_update_set_prefix(self, old_prefix: str, new_prefix: str, language: str = "en") -> int:
         """
         Updates the set prefix for all cards in the specified set.
@@ -1151,6 +1167,7 @@ class YugiohService:
         logger.info(f"Bulk updated prefix from {old_p} to {new_p}. Updated {updated_count} variants.")
         return updated_count
 
+    @audited("DB editor: add rarity to set")
     async def bulk_add_rarity_to_set(self, set_prefix: str, rarity: str, language: str = "en") -> int:
         """
         Adds a new variant with the specified rarity to all cards belonging to the set.
@@ -1216,6 +1233,7 @@ class YugiohService:
         logger.info(f"Bulk added rarity {rarity} to set {target_prefix}. Added {added_count} variants.")
         return added_count
 
+    @audited("DB editor: delete set")
     async def bulk_delete_set(self, set_prefix: str, language: str = "en") -> int:
         """
         Deletes all variants belonging to the specified set prefix.
@@ -1302,6 +1320,7 @@ class YugiohService:
 
         return new_card
 
+    @audited("Yugipedia set import", source="import")
     async def import_set_from_yugipedia(self, set_data: Dict[str, Any], language: str = "en") -> Tuple[bool, str]:
         """
         Imports a set and its cards from Yugipedia data.
@@ -1487,6 +1506,7 @@ class YugiohService:
             logger.error(f"Set import failed: {e}", exc_info=True)
             return False, str(e)
 
+    @audited("Yugipedia card import", source="import")
     async def import_from_yugipedia(self, card_data: Dict[str, Any], selected_sets: List[Dict[str, str]], language: str = "en") -> Tuple[bool, str]:
         """
         Imports card data scraped from Yugipedia.

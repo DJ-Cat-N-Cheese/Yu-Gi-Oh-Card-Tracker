@@ -2,6 +2,7 @@ import os
 import json
 import requests
 import logging
+from src.core import audit_snapshots
 from nicegui import run
 from typing import Dict, List, Optional
 from datetime import datetime
@@ -287,8 +288,14 @@ class BanlistService:
         await run.io_bound(self._write_json, filepath, content)
 
     def _write_json(self, filepath, content):
+        before = audit_snapshots.read_json_document(filepath)
         with open(filepath, 'w', encoding='utf-8') as f:
             json.dump(content, f, indent=2)
+        name = os.path.splitext(os.path.basename(filepath))[0]
+        audit_snapshots.record_document_change(
+            "banlist", name, before, content, depth=2,
+            summary=f"{'Saved' if before is not None else 'Created'} banlist {name}",
+        )
 
     async def load_banlist(self, name: str) -> Dict:
         """

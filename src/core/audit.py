@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import functools
 import json
 import logging
 import os
@@ -496,6 +497,28 @@ def _fsync_directory(directory: str) -> None:
         pass
     finally:
         os.close(fd)
+
+
+def audited(operation: str, *, source: Optional[str] = None) -> Callable[[Callable[..., T]], Callable[..., T]]:
+    """Decorator: run a (sync or async) service method inside ``audit.batch``."""
+
+    def decorate(func: Callable[..., T]) -> Callable[..., T]:
+        if asyncio.iscoroutinefunction(func):
+            @functools.wraps(func)
+            async def async_wrapper(*args: Any, **kwargs: Any):
+                with audit.batch(operation, source=source):
+                    return await func(*args, **kwargs)
+
+            return async_wrapper  # type: ignore[return-value]
+
+        @functools.wraps(func)
+        def sync_wrapper(*args: Any, **kwargs: Any):
+            with audit.batch(operation, source=source):
+                return func(*args, **kwargs)
+
+        return sync_wrapper
+
+    return decorate
 
 
 async def io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
