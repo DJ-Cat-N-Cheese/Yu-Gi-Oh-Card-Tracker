@@ -109,23 +109,46 @@ def declared_scopes(dependant: Any) -> set[str]:
 
 
 def iter_routes(routes: Any) -> Iterator[Any]:
-    """Yield every endpoint route, expanding FastAPI's lazily included routers."""
+    """Yield every route (endpoints, mounts, raw routes), expanding FastAPI's lazily included routers."""
     for route in routes:
         effective = getattr(route, "effective_route_contexts", None)
         if callable(effective):
             yield from effective()
-        elif hasattr(route, "dependant"):
+        else:
             yield route
-        elif hasattr(route, "routes"):
-            yield from iter_routes(route.routes)
+
+
+def _is_api_path(path: str) -> bool:
+    return path == "/api" or path.startswith("/api/")
 
 
 def unscoped_api_routes(app: Any) -> list[str]:
-    """``"METHOD /path"`` for every ``/api/`` route without a declared scope."""
-    missing = []
-    for route in iter_routes(app.router.routes):
-        path = getattr(route, "path", "")
-        if path.startswith("/api/") and not declared_scopes(route.dependant):
-            for method in sorted(getattr(route, "methods", None) or {"*"}):
-                missing.append(f"{method} {path}")
+    """Every route under ``/api`` without a declared scope, as ``"METHOD /path"``.
+
+    Covers FastAPI routes (including included routers), raw Starlette routes and
+    WebSocket routes (``"ROUTE /path"`` / ``"WEBSOCKET /path"``), and mounted
+    sub-apps (``"MOUNT /path"``). A mount or raw route counts as scoped only if
+    its app/endpoint carries the ``openyugi_scope`` marker, i.e. it enforces
+    scopes itself.
+    """
+    missing: list[str] = []
+
+    def visit(routes: Any, prefix: str) -> None:
+        for route in iter_routes(routes):
+            path = prefix + getattr(route, "path", "")
+            if hasattr(route, "dependant"):
+                if _is_api_path(path) and not declared_scopes(route.dependant):
+                    methods = getattr(route, "methods", None) or {"WEBSOCKET"}
+                    missing.extend(f"{method} {path}" for method in sorted(methods))
+                continue
+            sub_routes = getattr(route, "routes", None)
+            target = getattr(route, "app", None) if sub_routes is not None else getattr(route, "endpoint", None)
+            marked = getattr(target, SCOPE_MARKER, None) is not None
+            if sub_routes is not None and not _is_api_path(path):
+                visit(sub_routes, path)  # e.g. a mount at "/" that serves /api paths
+            elif _is_api_path(path) and not marked:
+                kind = "MOUNT" if sub_routes is not None else type(route).__name__.replace("Route", "").upper() or "ROUTE"
+                missing.append(f"{kind} {path}")
+
+    visit(app.router.routes, "")
     return missing

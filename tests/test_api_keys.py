@@ -554,3 +554,44 @@ def test_copy_script_falls_back_when_clipboard_api_is_unavailable():
     assert 'input.select()' in script
     assert "element.tagName === 'INPUT'" in script  # NiceGUI puts the id on the <input> itself
     assert 'if (!input) return false;' in script
+
+
+def test_scope_guard_audit_reports_mounted_apps_and_raw_routes():
+    from fastapi import FastAPI
+    from starlette.responses import PlainTextResponse
+    from starlette.routing import Mount, Route, WebSocketRoute
+
+    from src.api.auth import SCOPE_MARKER, unscoped_api_routes
+
+    async def raw(request):
+        return PlainTextResponse('raw')
+
+    async def ws(websocket):
+        await websocket.close()
+
+    sub_app = FastAPI()
+
+    @sub_app.post('/tool')
+    async def tool():
+        return {}
+
+    scoped_sub_app = FastAPI()
+    setattr(scoped_sub_app, SCOPE_MARKER, 'admin')  # declares it enforces scopes itself
+
+    test_app = _app_with_unguarded_router()
+    test_app.router.routes.extend([
+        Route('/api/v1/raw', raw),
+        WebSocketRoute('/api/v1/socket', ws),
+        Mount('/api/mcp', app=sub_app),
+        Mount('/api/scoped', app=scoped_sub_app),
+        Mount('/static', routes=[Route('/api/not-api', raw)]),
+        Mount('', routes=[Route('/api/v1/nested-raw', raw)]),
+    ])
+
+    missing = unscoped_api_routes(test_app)
+    assert 'ROUTE /api/v1/raw' in missing
+    assert 'WEBSOCKET /api/v1/socket' in missing
+    assert 'MOUNT /api/mcp' in missing
+    assert 'ROUTE /api/v1/nested-raw' in missing
+    assert not any('/api/scoped' in item or 'not-api' in item for item in missing)
+    assert unscoped_api_routes(main.app) == []
