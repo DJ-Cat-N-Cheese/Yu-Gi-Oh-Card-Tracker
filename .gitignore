@@ -25,3 +25,7 @@ build/
 /dashboard_mobile_error.png
 /failed_test.png
 /verification/*.png
+
+# Scanner model weights (downloaded by Ultralytics) and the art-index cache
+*.pt
+debug/scans/

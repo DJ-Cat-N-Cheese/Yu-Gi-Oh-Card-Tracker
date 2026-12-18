@@ -775,3 +775,33 @@ def test_worker_fast_path_populates_cached_image_path():
 
         assert result.image_path == cached_high
 
+
+
+def test_fuzzy_name_scores_lower_and_never_auto_accepts_alone():
+    """#575 R1-03: an approximate name read counts less than an exact one and routes to review."""
+    service = YugiohService()
+    card = _make_card(53129443, "Dark Hole", sets=[("LOB-EN052", "Super Rare", 53129443)],
+                      image_ids=[53129443], card_type="Spell Card")
+    service._cards_cache["en"] = [card]
+    service._rebuild_card_lookups("en", service._cards_cache["en"])
+    manager = ScannerManager()
+    manager.scanner = MagicMock()
+    manager.scanner._normalize_card_name = normalize_card_name
+
+    def match(art=None, **fuzzy):
+        ocr = OCRResult(engine="easyocr", scope="roi", raw_text="LOB-EN052 | Dark Hole", set_id="LOB-EN052",
+                        card_name="Dark Hole", set_id_conf=95.0, **fuzzy)
+        with patch.object(scanner_manager_module, "ygo_service", service):
+            return manager.find_best_match_sync(ocr, art, sharpness=200.0)
+
+    exact = match()
+    fuzzy = match(card_name_fuzzy=True)
+    close = match(card_name_fuzzy=True, card_name_alternatives=["Dark Hale"])
+    assert fuzzy["candidates"][0]["score"] < exact["candidates"][0]["score"]
+    assert fuzzy["ambiguity"] is True and fuzzy["auto_accept"] is False
+    assert exact["auto_accept"] is True and exact["review_reason"] is None
+    assert fuzzy["review_reason"] == "fuzzy_name"
+    assert close["ambiguity"] is True and close["auto_accept"] is False and close["review_reason"] == "fuzzy_name"
+    # Even with the artwork confirmed, another equally close real name keeps it in review.
+    art = {"filename": "53129443_cropped.jpg", "score": 0.92}
+    assert match(art, card_name_fuzzy=True, card_name_alternatives=["Dark Hale"])["review_reason"] == "fuzzy_name"

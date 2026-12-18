@@ -15,6 +15,10 @@ class OCRResult(BaseModel):
     card_type: Optional[str] = None # "Spell", "Trap", "Monster" (inferred)
     roi_1st_ed_text: Optional[str] = None
     roi_desc_text: Optional[str] = None
+    # The name was matched approximately (OCR slip), not exactly; other real card names
+    # within the same fuzzy threshold are listed, so the match is flagged ambiguous (#575).
+    card_name_fuzzy: bool = False
+    card_name_alternatives: List[str] = Field(default_factory=list)
 
 class ScanStep(BaseModel):
     name: str
