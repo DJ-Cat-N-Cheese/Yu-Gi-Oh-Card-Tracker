@@ -1297,11 +1297,11 @@ PLAYTEST_BOARD_JS = r"""
     const card = findCard(st, p.cardId);
     if (!card || card.zone !== p.zone || card.slot_index !== p.slot) { endPending(); return; }
     if (p.mode === 'place') {
+      // Recompute from the new state: occupied zones drop out, freed zones come back.
       let free = [];
       p.zones.forEach(function (z) { free = free.concat(freeSlots(st, p.side, z)); });
-      p.targets = p.targets.filter(function (t) {
-        return free.some(function (f) { return f.zone === t.zone && f.slot === t.slot && f.player === t.player; });
-      });
+      if (p.pendulum) free = free.filter(function (t) { return t.slot === 0 || t.slot === 4; });
+      p.targets = free;
     } else {
       p.targets = p.targets.filter(function (id) {
         const c = findCard(st, id);
@@ -1330,7 +1330,7 @@ PLAYTEST_BOARD_JS = r"""
       renderAll();
       return;
     }
-    beginPending({ mode: 'place', cardId: card.id, verb: it.verb, targets: targets, zones: it.place, side: side,
+    beginPending({ mode: 'place', cardId: card.id, verb: it.verb, targets: targets, zones: it.place, side: side, pendulum: !!it.pendulum,
       zone: card.zone, slot: card.slot_index,
       label: it.label + ': choose a zone for ' + (view(card).name || 'the card') });
     renderAll();

@@ -677,3 +677,9 @@ def test_r2_02_counter_type_is_plain_text_and_invalid_types_are_rejected():
             "action": "adjust_counters", "instance_id": card.instance_id, "counter_type": "x{", "delta": 1,
         }) is False
     assert notify.called and card.counters == {}
+
+
+def test_r2_03_zone_choice_targets_are_recomputed_from_the_new_state():
+    body = PLAYTEST_BOARD_JS.split("function refreshPending(")[1].split("function startPlacement(")[0]
+    assert "p.targets = free;" in body  # freed zones come back, not only filtered out
+    assert "p.pendulum" in body and "pendulum: !!it.pendulum" in PLAYTEST_BOARD_JS
