@@ -1,5 +1,6 @@
 import asyncio
 import re
+from collections import OrderedDict
 from urllib.parse import quote
 
 from nicegui import app
@@ -22,6 +23,28 @@ SOURCE_HEADER = 'x-openyugi-source'
 # header (a client such as the MCP server may propose one) so the caller can find its entries.
 CORRELATION_HEADER = 'x-openyugi-correlation-id'
 _CORRELATION_ID = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
+# Which key used a correlation id (newest 10000 ids): a key may reuse its own id (a retry)
+# but never join another key's history batch.
+_CORRELATION_OWNERS: 'OrderedDict[str, str]' = OrderedDict()
+_CORRELATION_OWNERS_MAX = 10000
+
+
+def claim_correlation_id(proposed: str, key_id: str) -> str | None:
+    """Return ``proposed`` if it is well formed and unused or already this key's; else ``None``."""
+    if not _CORRELATION_ID.match(proposed):
+        return None
+    owner = _CORRELATION_OWNERS.get(proposed)
+    if owner is not None and owner != key_id:
+        return None
+    _remember_correlation(proposed, key_id)
+    return proposed
+
+
+def _remember_correlation(correlation_id: str, key_id: str) -> None:
+    _CORRELATION_OWNERS[correlation_id] = key_id
+    _CORRELATION_OWNERS.move_to_end(correlation_id)
+    while len(_CORRELATION_OWNERS) > _CORRELATION_OWNERS_MAX:
+        _CORRELATION_OWNERS.popitem(last=False)
 
 
 def is_public_path(path: str) -> bool:
@@ -113,8 +136,9 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
         actor = Actor(kind='api_key', name=record.name, key_id=record.id, source=source)
         if request.method.upper() in READ_METHODS:
             return await self._call_as(actor, request, call_next)
-        proposed = request.headers.get(CORRELATION_HEADER, '').strip()
-        with audit.batch(correlation_id=proposed if _CORRELATION_ID.match(proposed) else None) as correlation_id:
+        proposed = claim_correlation_id(request.headers.get(CORRELATION_HEADER, '').strip(), record.id)
+        with audit.batch(correlation_id=proposed) as correlation_id:
+            _remember_correlation(correlation_id, record.id)
             response = await self._call_as(actor, request, call_next)
         response.headers['X-OpenYuGi-Correlation-Id'] = correlation_id
         return response

@@ -14,6 +14,7 @@ Setup for Claude Code and Claude Desktop is in the README section "Agents (MCP s
 | --- | --- |
 | `OPENYUGI_URL` | Base URL of the OpenYuGi server (default `http://127.0.0.1:8080`) |
 | `OPENYUGI_API_KEY` | An API key (`oyk_...`). Required. Never logged or returned by a tool |
+| `OPENYUGI_MCP_OUTPUT_DIR` | Optional. The only folder a tool may write to (`backup_export`). Unset: no tool writes files |
 
 ```bash
 python -m src.mcp                                             # stdio (what MCP clients launch)
@@ -22,7 +23,7 @@ python -m src.mcp --transport streamable-http --port 8765     # HTTP on 127.0.0.
 
 The streamable HTTP transport has no authentication of its own: anyone who can reach the port acts with the configured key. It only listens on `127.0.0.1`.
 
-The server only needs the `mcp` package and the OpenYuGi source tree (it imports `src.mcp`, nothing else from OpenYuGi). It can run on another machine than OpenYuGi; use HTTPS (a reverse proxy) when the key crosses a network.
+Install the optional dependency with `pip install -r requirements-mcp.txt`. The server only needs the `mcp` package and the OpenYuGi source tree (it imports `src.mcp`, nothing else from OpenYuGi). It can run on another machine than OpenYuGi; use HTTPS (a reverse proxy) when the key crosses a network.
 
 ## Tools
 
@@ -41,9 +42,11 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Prices | `prices_record` (cite the source and `source_url`), `prices_query` | write / read |
 | Purchases | `purchases_record`, `purchases_list` | write / read |
 | Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |
-| Backup | `backup_export` (saves the backup to a new local file) | admin |
+| Backup | `backup_export`: without `OPENYUGI_MCP_OUTPUT_DIR`, returns how to download the backup (URL, header, curl) and downloads nothing; with it, saves the zip in that folder (plain file name only, no overwrite unless `overwrite=true`) and returns size and SHA-256 | admin |
 
 Catalog admin, prices, purchases, scan and backup tools are **feature-detected**. Before calling, they check that the server's `/api/openapi.json` lists the route. On an older server they return a clear "this OpenYuGi server has no ... route" error instead of failing. `info_whoami` lists which of these features the server offers.
+
+Every name or id a tool puts in a URL path (collection, deck, set code, variant, history entry, scan id, ...) is percent-encoded as one path segment, so `../keys?` or `a/b` can never reach another route. `.`, `..` and empty values are refused.
 
 Tools that take a free-form object (`collection_batch`, `prices_record`, `purchases_record`, `scan_commit`) accept the API's request body. `info_describe_route` returns that body's schema.
 
@@ -57,7 +60,7 @@ Results are one JSON object, kept small; collections are summarised as `{name, d
  "correlation_id": "4f1c…", "history": "history_query(correlation_id='4f1c…') lists the recorded entries"}
 ```
 
-The correlation id comes from the API. Every mutating request made with an API key runs in one history batch. The client may propose its id in `X-OpenYuGi-Correlation-Id` (8–64 letters, digits, `-` or `_`); otherwise the server generates one. The id is returned in the response header of the same name. API errors become tool errors with the status, a hint (for example "The API key's scope does not allow this.") and the API's detail, never the key.
+The correlation id comes from the API. Every mutating request made with an API key runs in one history batch. The client may propose its id in `X-OpenYuGi-Correlation-Id` (8–64 letters, digits, `-` or `_`); otherwise the server generates one. A proposed id is only accepted if no other key used it, so a key cannot add entries to another key's batch. The id is returned in the response header of the same name. API errors become tool errors with the status, a hint (for example "The API key's scope does not allow this.") and the API's detail, never the key. When OpenYuGi cannot be reached the error names the URL and says to check that the app is running.
 
 ## Tests
 

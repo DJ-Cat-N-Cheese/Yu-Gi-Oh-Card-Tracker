@@ -17,14 +17,15 @@ import base64
 import binascii
 import functools
 import os
-from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Optional
+import tempfile
+from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Optional, Union
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp_types import ToolAnnotations
 from pydantic import Field
 
-from src.mcp.client import ApiError, FeatureUnavailable, OpenYuGiApi, Result
+from src.mcp.client import ApiError, FeatureUnavailable, OpenYuGiApi, Result, Unreachable, seg
 
 INSTRUCTIONS = """\
 OpenYuGi is a Yu-Gi-Oh! collection manager. These tools act through its API with an API key;
@@ -68,7 +69,14 @@ def _changed(result: Result, what: str, /, **details: Any) -> Dict[str, Any]:
     return out
 
 
-def build_server(api: OpenYuGiApi) -> MCPServer:
+OUTPUT_DIR_ENV = "OPENYUGI_MCP_OUTPUT_DIR"
+
+
+def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPServer:
+    """``output_dir`` (default: ``$OPENYUGI_MCP_OUTPUT_DIR``) is the only folder a tool may write
+    to (``backup_export``); without it, no tool writes files."""
+    if output_dir is None:
+        output_dir = os.environ.get(OUTPUT_DIR_ENV) or None
     server = MCPServer("openyugi", instructions=INSTRUCTIONS)
 
     def tool(*, read_only: bool = False, destructive: bool = False, idempotent: bool = False,
@@ -82,7 +90,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
                     if needs:
                         await api.require(*needs)
                     result = await func(*args, **kwargs)
-                except (ApiError, FeatureUnavailable) as exc:
+                except (ApiError, FeatureUnavailable, Unreachable, ValueError) as exc:
                     raise ToolError(str(exc)) from None
                 # One structured JSON object per call (a bare list would become many content blocks).
                 return result if isinstance(result, dict) else {"items": result}
@@ -145,7 +153,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True)
     async def catalog_get_card(card_id: CARD_ID) -> Dict[str, Any]:
         """One catalog card with its text and every printing (set_code, set_rarity, variant_id, image id)."""
-        return (await call("GET", f"/db/cards/{card_id}")).data
+        return (await call("GET", f"/db/cards/{seg(card_id)}")).data
 
     @tool(read_only=True)
     async def catalog_list_sets(
@@ -162,7 +170,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True)
     async def catalog_get_set(set_code: Annotated[str, Field(description="Set code or prefix, e.g. LOB")]) -> Dict[str, Any]:
         """A set with the cards printed in it."""
-        return (await call("GET", f"/db/sets/{set_code}")).data
+        return (await call("GET", f"/db/sets/{seg(set_code)}")).data
 
     # ------------------------------------------------------------------ catalog (admin)
 
@@ -173,7 +181,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     ) -> Dict[str, Any]:
         """Import a card or a whole set from Yugipedia into the catalog (admin key). Use for cards the
         downloaded database does not have yet."""
-        r = await call("POST", f"/db/import/{kind}", json={"url": url})
+        r = await call("POST", f"/db/import/{seg(kind)}", json={"url": url})
         return _changed(r, f"Imported {kind} from Yugipedia", result=r.data)
 
     CATALOG = "catalog administration (catalog overlay)"
@@ -187,7 +195,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         language: LANGUAGE = "en",
     ) -> Dict[str, Any]:
         """Edit catalog card details (admin key). Kept as a local edit that survives database refreshes."""
-        r = await call("PATCH", f"/db/cards/{card_id}", json=fields, params={"language": language})
+        r = await call("PATCH", f"/db/cards/{seg(card_id)}", json=fields, params={"language": language})
         return _changed(r, f"Edited card {card_id}: {', '.join(sorted(fields))}", card=_card_brief(r.data))
 
     @tool(needs=("POST", "/db/cards", CATALOG))
@@ -207,7 +215,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     async def catalog_delete_card(card_id: CARD_ID, language: LANGUAGE = "en") -> Dict[str, Any]:
         """DESTRUCTIVE: remove a card from the catalog (admin key; stays removed after refreshes).
         Ask the user first."""
-        r = await call("DELETE", f"/db/cards/{card_id}", params={"language": language})
+        r = await call("DELETE", f"/db/cards/{seg(card_id)}", params={"language": language})
         return _changed(r, f"Deleted card {card_id}", message=r.data.get("message"))
 
     @tool(needs=("POST", "/db/cards/{card_id}/variants", CATALOG))
@@ -221,7 +229,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     ) -> Dict[str, Any]:
         """Add a printing (set code + rarity + artwork) to a catalog card (admin key)."""
         body = {"set_code": set_code, "set_rarity": set_rarity, "image_id": image_id, "set_name": set_name}
-        r = await call("POST", f"/db/cards/{card_id}/variants",
+        r = await call("POST", f"/db/cards/{seg(card_id)}/variants",
                        json={k: v for k, v in body.items() if v is not None}, params={"language": language})
         return _changed(r, f"Added {set_code} {set_rarity} to card {card_id}", variant=r.data)
 
@@ -241,13 +249,13 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         body = {k: v for k, v in body.items() if v is not None}
         if not body:
             raise ToolError("Nothing to change")
-        r = await call("PATCH", f"/db/cards/{card_id}/variants/{variant_id}", json=body, params={"language": language})
+        r = await call("PATCH", f"/db/cards/{seg(card_id)}/variants/{seg(variant_id)}", json=body, params={"language": language})
         return _changed(r, f"Edited variant {variant_id} of card {card_id}", variant=r.data)
 
     @tool(destructive=True, needs=("DELETE", "/db/cards/{card_id}/variants/{variant_id}", CATALOG))
     async def catalog_delete_variant(card_id: CARD_ID, variant_id: str, language: LANGUAGE = "en") -> Dict[str, Any]:
         """DESTRUCTIVE: remove one printing from a catalog card (admin key). Ask the user first."""
-        r = await call("DELETE", f"/db/cards/{card_id}/variants/{variant_id}", params={"language": language})
+        r = await call("DELETE", f"/db/cards/{seg(card_id)}/variants/{seg(variant_id)}", params={"language": language})
         return _changed(r, f"Deleted variant {variant_id} of card {card_id}")
 
     @tool(needs=("POST", "/db/sets/{prefix}/rename", CATALOG))
@@ -258,24 +266,25 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     ) -> Dict[str, Any]:
         """Rename a set prefix on every printing (admin key), e.g. WC08 -> WC8X. Also applies to printings a
         later refresh brings back. Ask the user first: it changes many printings."""
-        r = await call("POST", f"/db/sets/{prefix}/rename", json={"new_prefix": new_prefix}, params={"language": language})
+        r = await call("POST", f"/db/sets/{seg(prefix)}/rename", json={"new_prefix": new_prefix}, params={"language": language})
         return _changed(r, f"Renamed {prefix} to {new_prefix}", count=r.data.get("count"))
 
     @tool(needs=("POST", "/db/sets/{prefix}/rarities", CATALOG))
     async def catalog_add_set_rarity(prefix: str, rarity: str, language: LANGUAGE = "en") -> Dict[str, Any]:
         """Add a rarity to every card of a set (admin key), e.g. a reprint in Quarter Century Secret Rare."""
-        r = await call("POST", f"/db/sets/{prefix}/rarities", json={"rarity": rarity}, params={"language": language})
+        r = await call("POST", f"/db/sets/{seg(prefix)}/rarities", json={"rarity": rarity}, params={"language": language})
         return _changed(r, f"Added {rarity} to set {prefix}", count=r.data.get("count"))
 
     @tool(destructive=True, needs=("DELETE", "/db/sets/{prefix}", CATALOG))
     async def catalog_delete_set(prefix: str, language: LANGUAGE = "en") -> Dict[str, Any]:
         """DESTRUCTIVE: remove every printing of a set from the catalog (admin key). Ask the user first."""
-        r = await call("DELETE", f"/db/sets/{prefix}", params={"language": language})
+        r = await call("DELETE", f"/db/sets/{seg(prefix)}", params={"language": language})
         return _changed(r, f"Deleted set {prefix}", count=r.data.get("count"))
 
-    @tool(needs=("POST", "/db/refresh", CATALOG))
+    @tool(destructive=True, needs=("POST", "/db/refresh", CATALOG))
     async def catalog_refresh_database(language: LANGUAGE = "en") -> Dict[str, Any]:
-        """Download the card database again (admin key). Local catalog edits are re-applied."""
+        """DESTRUCTIVE: replace the card database with a fresh download (admin key). Local catalog edits are
+        re-applied, but upstream changes (texts, removed printings) overwrite the current data. Ask the user first."""
         r = await call("POST", "/db/refresh", json={"language": language})
         return _changed(r, "Card database refreshed", result=r.data)
 
@@ -313,8 +322,8 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         ids: Annotated[Optional[List[str]], Field(description="Row ids from catalog_migration_report; omit for all eligible rows")] = None,
         language: LANGUAGE = "en",
     ) -> Dict[str, Any]:
-        """Decide possible deletions from the migration report (admin key). DESTRUCTIVE for action='apply':
-        it hides those printings; confirm with the user. 'dismiss' keeps them, 'undo' restores applied ones."""
+        """DESTRUCTIVE (action='apply' hides printings): decide possible deletions from the migration report
+        (admin key); confirm with the user. 'dismiss' keeps them, 'undo' restores applied ones."""
         body: Dict[str, Any] = {"action": action}
         if ids is not None:
             body["ids"] = ids
@@ -324,7 +333,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True, needs=("GET", "/banlists", CATALOG))
     async def catalog_banlists(name: Annotated[Optional[str], Field(description="Banlist name; omit to list them")] = None) -> Dict[str, Any]:
         """List banlists, or get one (card id -> status)."""
-        return (await call("GET", f"/banlists/{name}" if name else "/banlists")).data
+        return (await call("GET", f"/banlists/{seg(name)}" if name else "/banlists")).data
 
     # ------------------------------------------------------------------ collections
 
@@ -343,14 +352,14 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     ) -> Dict[str, Any]:
         """Cards in a collection with their printings and entries (quantity, condition, language, edition,
         storage). Filter to keep results small."""
-        cards = (await call("GET", f"/collections/{collection}/cards",
+        cards = (await call("GET", f"/collections/{seg(collection)}/cards",
                             params={"name": name, "card_id": card_id, "archetype": archetype})).data["cards"]
         return {"total": len(cards), "cards": cards[:limit]}
 
     @tool(read_only=True)
     async def collection_summary(collection: COLLECTION) -> Dict[str, Any]:
         """Name, description and counts of a collection."""
-        data = (await call("GET", f"/collections/{collection}")).data
+        data = (await call("GET", f"/collections/{seg(collection)}")).data
         return {**_collection_summary(data), "description": data.get("description")}
 
     @tool()
@@ -373,11 +382,12 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         image_id: Optional[int] = None,
         variant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Add copies of a card printing to a collection. Look up set_code/rarity with catalog_get_card."""
+        """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card: the API
+        does not reject printings the catalog does not list."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
                 "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id}
-        r = await call("POST", f"/collections/{collection}/cards", json={k: v for k, v in body.items() if v is not None})
+        r = await call("POST", f"/collections/{seg(collection)}/cards", json={k: v for k, v in body.items() if v is not None})
         return _changed(r, f"Added {quantity}x {card_id} {set_code} {rarity} to {collection}",
                         collection=_collection_summary(r.data["collection"]))
 
@@ -394,12 +404,12 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         storage_location: Optional[str] = None,
         variant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Set the quantity of one entry (printing + condition + language + edition + storage). Lowering it
-        removes copies: DESTRUCTIVE when it goes down, confirm with the user."""
+        """DESTRUCTIVE when lowering: set the quantity of one entry (printing + condition + language + edition +
+        storage); lowering it removes copies, so confirm with the user."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
                 "storage_location": storage_location, "variant_id": variant_id}
-        r = await call("PATCH", f"/collections/{collection}/cards/{card_id}",
+        r = await call("PATCH", f"/collections/{seg(collection)}/cards/{seg(card_id)}",
                        json={k: v for k, v in body.items() if v is not None})
         return _changed(r, f"Set {card_id} {set_code} {rarity} to {quantity} in {collection}",
                         collection=_collection_summary(r.data["collection"]))
@@ -419,11 +429,11 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         filters, every copy of the card). Confirm with the user first."""
         params = {"variant_id": variant_id, "set_code": set_code, "rarity": rarity, "language": language,
                   "condition": condition, "first_edition": first_edition}
-        r = await call("DELETE", f"/collections/{collection}/cards/{card_id}", params=params)
+        r = await call("DELETE", f"/collections/{seg(collection)}/cards/{seg(card_id)}", params=params)
         return _changed(r, f"Removed card {card_id} copies from {collection}",
                         collection=_collection_summary(r.data["collection"]))
 
-    @tool()
+    @tool(destructive=True)
     async def collection_edit_entry(
         collection: COLLECTION,
         entry: Annotated[Dict[str, Any], Field(description=(
@@ -433,8 +443,9 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
             "Fields to change: condition, language, first_edition, storage_location, storage_position, "
             "quantity (0 removes), purchase_price, market_value, purchase_date (YYYY-MM-DD)"))],
     ) -> Dict[str, Any]:
-        """Change one entry's condition, language, edition, storage, quantity or purchase details."""
-        r = await call("PATCH", f"/collections/{collection}/entries", json={"entry": entry, "changes": changes})
+        """DESTRUCTIVE (quantity 0 removes the entry; values are overwritten): change one entry's condition,
+        language, edition, storage, quantity or purchase details."""
+        r = await call("PATCH", f"/collections/{seg(collection)}/entries", json={"entry": entry, "changes": changes})
         return _changed(r, f"Edited an entry of card {entry.get('card_id')} in {collection}",
                         fields=sorted(changes), collection=_collection_summary(r.data))
 
@@ -448,7 +459,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     ) -> Dict[str, Any]:
         """Move copies of an entry to another storage location (box, binder, ...)."""
         body = {"entry": entry, "to_storage": to_storage, "to_position": to_position, "quantity": quantity}
-        r = await call("POST", f"/collections/{collection}/entries/move", json=body)
+        r = await call("POST", f"/collections/{seg(collection)}/entries/move", json=body)
         return _changed(r, f"Moved {quantity} copies to {to_storage or 'unassigned'}",
                         collection=_collection_summary(r.data))
 
@@ -460,12 +471,12 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
             "fields (see info_describe_route('POST', '/collections/{filename}/batch')). All or nothing."))],
         description: Annotated[Optional[str], Field(description="Shown in the undo log")] = None,
     ) -> Dict[str, Any]:
-        """Apply many collection changes at once, all or nothing, as one history operation. May remove
-        copies (set/remove): confirm bulk changes with the user."""
+        """DESTRUCTIVE (set/remove operations remove copies): apply many collection changes at once, all or
+        nothing, as one history operation. Confirm bulk changes with the user."""
         body: Dict[str, Any] = {"operations": operations}
         if description:
             body["description"] = description
-        r = await call("POST", f"/collections/{collection}/batch", json=body)
+        r = await call("POST", f"/collections/{seg(collection)}/batch", json=body)
         return _changed(r, f"Applied {r.data.get('applied')} operations to {collection}",
                         collection=_collection_summary(r.data["collection"]))
 
@@ -474,7 +485,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True)
     async def storage_list(collection: COLLECTION) -> Dict[str, Any]:
         """Storage locations (boxes, binders, ...) of a collection with card counts."""
-        return (await call("GET", f"/collections/{collection}/storage")).data
+        return (await call("GET", f"/collections/{seg(collection)}/storage")).data
 
     @tool()
     async def storage_create(
@@ -485,7 +496,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     ) -> Dict[str, Any]:
         """Create a storage location in a collection."""
         body = {k: v for k, v in {"name": name, "type": type, "description": description}.items() if v is not None}
-        r = await call("POST", f"/collections/{collection}/storage", json=body)
+        r = await call("POST", f"/collections/{seg(collection)}/storage", json=body)
         return _changed(r, f"Created storage {name}", storage=r.data)
 
     # ------------------------------------------------------------------ decks
@@ -502,7 +513,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True)
     async def deck_get(name: str, folder: FOLDER = "main") -> Dict[str, Any]:
         """A deck's main, extra and side card ids."""
-        return (await call("GET", f"/decks/{name}", params={"folder": folder})).data
+        return (await call("GET", f"/decks/{seg(name)}", params={"folder": folder})).data
 
     @tool()
     async def deck_create(
@@ -519,12 +530,12 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(destructive=True)
     async def deck_save(name: str, main: List[int], extra: List[int] = [], side: List[int] = [],
                         folder: FOLDER = "main") -> Dict[str, Any]:
-        """Replace a deck's cards with exactly these lists (cards not listed are removed from the deck)."""
-        r = await call("PUT", f"/decks/{name}", json={"main": main, "extra": extra, "side": side},
+        """DESTRUCTIVE: replace a deck's cards with exactly these lists (cards not listed are removed)."""
+        r = await call("PUT", f"/decks/{seg(name)}", json={"main": main, "extra": extra, "side": side},
                        params={"folder": folder})
         return _changed(r, f"Saved deck {name}", deck=r.data)
 
-    @tool()
+    @tool(destructive=True)
     async def deck_import(
         url: Annotated[Optional[str], Field(description="https://ygoprodeck.com/deck/... link")] = None,
         ydk: Annotated[Optional[str], Field(description="YDK file content")] = None,
@@ -532,7 +543,8 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         folder: FOLDER = "main",
         overwrite: Annotated[bool, Field(description="Replace an existing deck of the same name (destructive)")] = False,
     ) -> Dict[str, Any]:
-        """Import a deck from a YGOPRODeck link or YDK text."""
+        """DESTRUCTIVE with overwrite=true (replaces a deck of the same name): import a deck from a YGOPRODeck
+        link or YDK text."""
         if not (url or ydk):
             raise ToolError("Give url or ydk")
         body = {"url": url, "ydk": ydk, "name": name, "folder": folder, "overwrite": overwrite}
@@ -542,7 +554,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True)
     async def deck_ownership(name: str, collection: COLLECTION, folder: FOLDER = "main") -> Dict[str, Any]:
         """Which cards of a deck the collection owns and which are missing."""
-        return (await call("GET", f"/decks/{name}/ownership", params={"collection": collection, "folder": folder})).data
+        return (await call("GET", f"/decks/{seg(name)}/ownership", params={"collection": collection, "folder": folder})).data
 
     # ------------------------------------------------------------------ history
 
@@ -569,7 +581,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True)
     async def history_get_entry(entry_id: str, full: Annotated[bool, Field(description="Include the full stored diff")] = False) -> Dict[str, Any]:
         """One history entry; with full=True also its complete before/after diff."""
-        return (await call("GET", f"/history/{entry_id}/full" if full else f"/history/{entry_id}")).data
+        return (await call("GET", f"/history/{seg(entry_id)}/full" if full else f"/history/{seg(entry_id)}")).data
 
     @tool(read_only=True)
     async def history_status() -> Dict[str, Any]:
@@ -583,13 +595,13 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         """App and scanner settings (admin key). Secrets are never returned."""
         return (await call("GET", "/settings")).data
 
-    @tool()
+    @tool(destructive=True)
     async def settings_update(
         area: Literal["app", "scanner"],
         changes: Annotated[Dict[str, Any], Field(description="Settings to change (see settings_get for names)")],
     ) -> Dict[str, Any]:
-        """Change app or scanner settings (admin key). Ask the user first."""
-        r = await call("PATCH", f"/settings/{area}", json=changes)
+        """DESTRUCTIVE (overwrites settings): change app or scanner settings (admin key). Ask the user first."""
+        r = await call("PATCH", f"/settings/{seg(area)}", json=changes)
         return _changed(r, f"Updated {area} settings: {', '.join(sorted(changes))}")
 
     @tool(read_only=True)
@@ -609,6 +621,10 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
             "price_type (trend, low, ...), source_url}. See info_describe_route('POST', '/prices/points')."))],
     ) -> Dict[str, Any]:
         """Record observed prices. Always give the real source and source_url of each price."""
+        for point in points:  # the API takes card ids as strings; agents often pass the integer
+            subject = point.get("subject")
+            if isinstance(subject, dict) and isinstance(subject.get("card_id"), int):
+                subject["card_id"] = str(subject["card_id"])
         if len(points) == 1:
             r = await call("POST", "/prices/points", json=points[0])
         else:
@@ -619,7 +635,7 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
     @tool(read_only=True, needs=("GET", "/prices/history", PRICES))
     async def prices_query(
         latest: Annotated[bool, Field(description="Only the newest point of each series")] = True,
-        card_id: Optional[str] = None,
+        card_id: Annotated[Optional[Union[int, str]], Field(description="Card (passcode) id")] = None,
         variant_id: Optional[str] = None,
         set_code: Optional[str] = None,
         source: Optional[str] = None,
@@ -627,8 +643,8 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
         since: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Price history (or latest prices) of a card, printing or set."""
-        params = {"card_id": card_id, "variant_id": variant_id, "set_code": set_code, "source": source,
-                  "currency": currency}
+        params = {"card_id": None if card_id is None else str(card_id), "variant_id": variant_id,
+                  "set_code": set_code, "source": source, "currency": currency}
         if latest:
             await api.require("GET", "/prices/latest", PRICES)
             return (await call("GET", "/prices/latest", params=params)).data
@@ -679,23 +695,49 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
             "see info_describe_route('POST', '/scan/{scan_id}/commit')"))],
     ) -> Dict[str, Any]:
         """Add the chosen candidate of a scan to a collection."""
-        r = await call("POST", f"/scan/{scan_id}/commit", json=choice)
+        r = await call("POST", f"/scan/{seg(scan_id)}/commit", json=choice)
         collection = r.data.get("collection") if isinstance(r.data, dict) else None
         return _changed(r, "Added the scanned card", collection=_collection_summary(collection) if collection else None)
 
     # ------------------------------------------------------------------ backup (feature-detected, #602)
 
-    @tool(needs=("GET", "/backup/export", "backup"))
+    @tool(destructive=True, needs=("GET", "/backup/export", "backup"))
     async def backup_export(
-        save_to: Annotated[str, Field(description="Where to write the backup .zip on this machine (must not exist)")],
+        images: Annotated[bool, Field(description="Include the card image cache (large)")] = True,
+        filename: Annotated[Optional[str], Field(description=(
+            "File name inside the MCP output folder; default: the server's name for the backup"))] = None,
+        overwrite: Annotated[bool, Field(description="Replace an existing file of that name (destructive)")] = False,
     ) -> Dict[str, Any]:
-        """Download a full backup (admin key) and save it to a new local file."""
-        path = os.path.abspath(os.path.expanduser(save_to))
-        if os.path.exists(path):
-            raise ToolError("save_to already exists; choose a new file name")
-        r = await call("GET", "/backup/export", raw=True)
-        with open(path, "xb") as handle:
-            handle.write(r.data)
-        return {"ok": True, "saved_to": path, "bytes": len(r.data)}
+        """DESTRUCTIVE with overwrite=true: back up the whole OpenYuGi instance (admin key). Without an MCP output
+        folder (OPENYUGI_MCP_OUTPUT_DIR) nothing is downloaded: the result says how to download the backup with
+        the API key. With it, the backup is saved in that folder only."""
+        params = {"images": str(images).lower()}
+        url = f"{api.base_url}/api/v1/backup/export?images={params['images']}"
+        if not output_dir:
+            return {"saved": False, "format": "application/zip",
+                    "download": {"method": "GET", "url": url, "header": "Authorization: Bearer <admin API key>"},
+                    "curl": f'curl -fOJ -H "Authorization: Bearer $OPENYUGI_API_KEY" "{url}"',
+                    "note": f"Set {OUTPUT_DIR_ENV} for the MCP server to let backup_export save the file itself."}
+        folder = os.path.realpath(os.path.expanduser(output_dir))
+        if not os.path.isdir(folder):
+            raise ToolError(f"{OUTPUT_DIR_ENV} is not an existing folder")
+        if filename is not None and (os.path.basename(filename) != filename or filename in ("", ".", "..")):
+            raise ToolError("filename must be a plain file name, without folders")
+        fd, temp = tempfile.mkstemp(prefix=".openyugi-backup-", suffix=".part", dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                info = await api.download("/backup/export", handle, params=params)
+            name = filename or os.path.basename(info.get("suggested_name") or "") or "openyugi-backup.zip"
+            target = os.path.realpath(os.path.join(folder, name))
+            if os.path.dirname(target) != folder:
+                raise ToolError("The backup file must stay inside the MCP output folder")
+            if os.path.exists(target) and not overwrite:
+                raise ToolError(f"{name} already exists in the output folder; pass overwrite=true to replace it")
+            os.replace(temp, target)
+        except BaseException:
+            if os.path.exists(temp):
+                os.remove(temp)
+            raise
+        return {"saved": True, "saved_to": target, "bytes": info["bytes"], "sha256": info["sha256"]}
 
     return server

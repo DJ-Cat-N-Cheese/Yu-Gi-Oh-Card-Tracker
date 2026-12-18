@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import os
 import re
+from urllib.parse import quote
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -47,8 +48,22 @@ class ApiError(Exception):
         super().__init__(f"{method} {path} failed with {status}. {hint} Detail: {detail}".replace("  ", " "))
 
 
+def seg(value: Any) -> str:
+    """One URL path segment from a tool argument, percent-encoded so it can never change the
+    route (``/``, ``?``, ``#`` and ``%`` are encoded). ``.``, ``..`` and empty values are refused:
+    HTTP clients and servers remove dot segments, which would move the request elsewhere."""
+    text = str(value)
+    if text.strip() in ("", ".", ".."):
+        raise ValueError(f"Invalid name or id: {text!r}")
+    return quote(text, safe="")
+
+
 class FeatureUnavailable(Exception):
     """The connected OpenYuGi server does not offer this route (older version or PR not merged)."""
+
+
+class Unreachable(Exception):
+    """The OpenYuGi server could not be reached (message names the URL, never the key)."""
 
 
 @dataclass
@@ -89,9 +104,16 @@ class OpenYuGiApi:
         if content_type:
             headers["Content-Type"] = content_type
         clean = {k: v for k, v in (params or {}).items() if v is not None}
-        async with self._client() as client:
-            response = await client.request(method, url, params=clean, json=json, content=content,
-                                            headers=headers)
+        try:
+            async with self._client() as client:
+                response = await client.request(method, url, params=clean, json=json, content=content,
+                                                headers=headers)
+        except httpx.TimeoutException:
+            raise Unreachable(f"OpenYuGi at {self.base_url} did not answer in time ({method} {url}). "
+                              "Check that the app is running and not busy.") from None
+        except httpx.HTTPError as exc:
+            raise Unreachable(f"OpenYuGi at {self.base_url} is not reachable ({type(exc).__name__}). "
+                              f"Check that the app is running and that {URL_ENV} is right.") from None
         if response.status_code in (301, 302, 303, 307, 308):
             raise ApiError(response.status_code, "redirected (is the URL an OpenYuGi server?)", method, url)
         if response.status_code >= 400:
@@ -103,8 +125,41 @@ class OpenYuGiApi:
         correlation = response.headers.get("x-openyugi-correlation-id")
         if raw:
             return Result(response.content, response.status_code, correlation)
-        data = response.json() if response.content else None
+        try:
+            data = response.json() if response.content else None
+        except ValueError:
+            raise ApiError(response.status_code, "the response is not JSON (is OPENYUGI_URL an OpenYuGi server?)",
+                           method, url) from None
         return Result(data, response.status_code, correlation)
+
+    async def download(self, path: str, target, *, params: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+        """Stream a GET response body into the open binary file ``target``. Returns the byte
+        count, SHA-256 and the server's suggested file name."""
+        import hashlib
+
+        url = path if path.startswith("/api/") else API_PREFIX + path
+        digest, size = hashlib.sha256(), 0
+        try:
+            async with self._client() as client:
+                async with client.stream("GET", url, params={k: v for k, v in (params or {}).items()
+                                                              if v is not None}) as response:
+                    if response.status_code >= 400:
+                        body = await response.aread()
+                        try:
+                            detail = httpx.Response(response.status_code, content=body).json().get("detail")
+                        except ValueError:
+                            detail = body[:500].decode("utf-8", "replace")
+                        raise ApiError(response.status_code, detail, "GET", url)
+                    async for chunk in response.aiter_bytes():
+                        target.write(chunk)
+                        digest.update(chunk)
+                        size += len(chunk)
+                    disposition = response.headers.get("content-disposition", "")
+        except httpx.HTTPError as exc:
+            raise Unreachable(f"OpenYuGi at {self.base_url} is not reachable ({type(exc).__name__}). "
+                              f"Check that the app is running and that {URL_ENV} is right.") from None
+        match = re.search(r'filename="?([^";]+)"?', disposition)
+        return {"bytes": size, "sha256": digest.hexdigest(), "suggested_name": match.group(1) if match else None}
 
     # -- feature detection ----------------------------------------------------
 

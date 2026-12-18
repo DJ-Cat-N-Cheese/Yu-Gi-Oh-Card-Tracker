@@ -317,8 +317,9 @@ This structure is what lets OpenYuGi keep alternate artworks distinct for collec
 
 OpenYuGi ships an [MCP](https://modelcontextprotocol.io) server so AI agents such as Claude Code and Claude Desktop can search the catalog, manage collections, storage and decks, and query the history. It calls the REST API with an API key, so the key's scope applies and every change appears in **History** under the key's name with source `mcp`. Full tool list and details: **[MCP server](docs/MCP.md)**.
 
-1. Create a key in **Settings → API keys**: scope `write` for collections and decks, `admin` for catalog changes and settings.
-2. Connect a client. The server runs from your OpenYuGi folder with its Python environment.
+1. Install the MCP package into OpenYuGi's environment: `pip install -r requirements-mcp.txt`. It is optional, so app builds stay lean.
+2. Create a key in **Settings → API keys**: scope `write` for collections and decks, `admin` for catalog changes, settings and backups.
+3. Connect a client. The server runs from your OpenYuGi folder with its Python environment.
 
 **Claude Code**:
 
@@ -346,6 +347,8 @@ claude mcp add openyugi --env PYTHONPATH=/path/to/OpenYuGi --env OPENYUGI_URL=ht
 ```
 
 Replace the placeholder key. The config file holds the key, so keep it private, and revoke the key in Settings if it leaks.
+
+The MCP server writes no files by default. To let `backup_export` save backups itself, set `OPENYUGI_MCP_OUTPUT_DIR` to an existing folder in the same `env` block. It writes only inside that folder and never overwrites a file unless asked.
 
 ## 🔒 Configuration and security
 

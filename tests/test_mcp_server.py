@@ -65,7 +65,8 @@ def app_env(tmp_path, monkeypatch):
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
     monkeypatch.setattr(nicegui_run, "io_bound", io_bound, raising=False)
     env.keys = {scope: keys_service.create_key(f"agent-{scope}", scope).key for scope in ("read", "write", "admin")}
-    transport = httpx.ASGITransport(app=main.app)
+    # Like a real server: an app error is a 500 response, not an exception in the client.
+    transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)
 
     def api(scope: str) -> OpenYuGiApi:
         return OpenYuGiApi(base_url="http://testserver", api_key=env.keys[scope], transport=transport)
@@ -75,14 +76,14 @@ def app_env(tmp_path, monkeypatch):
     audit.set_directory(None)
 
 
-async def _call(api: OpenYuGiApi, name: str, args: Dict[str, Any] | None = None):
-    async with Client(build_server(api)) as client:
+async def _call(api: OpenYuGiApi, name: str, args: Dict[str, Any] | None = None, output_dir: str = ""):
+    async with Client(build_server(api, output_dir=output_dir)) as client:
         return await client.call_tool(name, args or {})
 
 
-async def _calls(api: OpenYuGiApi, *calls):
+async def _calls(api: OpenYuGiApi, *calls, output_dir: str = ""):
     out = []
-    async with Client(build_server(api)) as client:
+    async with Client(build_server(api, output_dir=output_dir)) as client:
         for name, args in calls:
             out.append(await client.call_tool(name, args))
     return out
@@ -105,7 +106,14 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
         assert t.input_schema["type"] == "object", name
         if "DESTRUCTIVE" in t.description:
             assert t.annotations.destructive_hint, name
-    for name in ("catalog_delete_card", "catalog_delete_variant", "catalog_delete_set", "collection_remove_card"):
+    # R1-06: every tool that can delete or overwrite says so, in the hint and the description.
+    can_delete_or_overwrite = {
+        "catalog_delete_card", "catalog_delete_variant", "catalog_delete_set", "catalog_refresh_database",
+        "catalog_resolve_possible_deletions", "collection_remove_card", "collection_set_quantity",
+        "collection_edit_entry", "collection_batch", "deck_save", "deck_import", "settings_update", "backup_export",
+    }
+    assert {name for name, t in tools.items() if t.annotations.destructive_hint} == can_delete_or_overwrite
+    for name in can_delete_or_overwrite:
         assert tools[name].description.startswith("DESTRUCTIVE"), name
     assert tools["history_query"].annotations.read_only_hint
     assert not tools["collection_add_card"].annotations.read_only_hint
@@ -357,8 +365,7 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
     point = {"subject": {"kind": "variant", "card_id": "1", "variant_id": "v"}, "source": "cardmarket-priceguide",
              "currency": "EUR", "price": 1.5, "observed_at": "2026-12-01", "source_url": "https://example.test/p"}
     photo = base64.b64encode(b"\xff\xd8fakejpeg").decode()
-    target = tmp_path / "backup.zip"
-    one, many, latest, history, order, orders, scan, commit, backup = run(_calls(
+    one, many, latest, history, order, orders, scan, commit = run(_calls(
         api,
         ("prices_record", {"points": [point]}),
         ("prices_record", {"points": [point, point]}),
@@ -368,7 +375,6 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
         ("purchases_list", {"params": {"seller": "S"}}),
         ("scan_photo", {"image_base64": photo}),
         ("scan_commit", {"scan_id": "s1", "choice": {"rank": 0, "collection": "main.json"}}),
-        ("backup_export", {"save_to": str(target)}),
     ))
     assert _data(one)["result"]["accepted"] == 1
     assert _sent(seen, "POST", "/api/v1/prices/points")[0] == point
@@ -380,8 +386,8 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
     assert _data(scan)["scan_id"] == "s1"
     assert _sent(seen, "POST", "/api/v1/scan")[0] == {"image_base64": photo}
     assert _data(commit)["collection"]["copies"] == 1
-    assert _data(backup)["bytes"] == 7 and target.read_bytes() == b"PK\x03\x04zip"
-    assert "already exists" in _error(run(_call(api, "backup_export", {"save_to": str(target)})))
+    assert _data(run(_call(api, "prices_query", {"card_id": 1})))  # R1-07: an integer id works too
+    assert _sent(seen, "GET", "/api/v1/prices/latest")[1] == {"card_id": "1"}
     assert "not valid base64" in _error(run(_call(api, "scan_photo", {"image_base64": "***"})))
 
 
@@ -391,7 +397,7 @@ def test_optional_tools_say_when_the_server_lacks_the_feature():
 
     api = OpenYuGiApi("http://old", "oyk_test_key", transport=httpx.MockTransport(handler))
     for name, args in (("prices_query", {"card_id": "1"}), ("purchases_list", {}), ("scan_photo", {"image_base64": "aGk="}),
-                       ("backup_export", {"save_to": "/nonexistent/x.zip"}), ("catalog_delete_set", {"prefix": "X"})):
+                       ("backup_export", {}), ("catalog_delete_set", {"prefix": "X"})):
         assert "has no" in _error(run(_call(api, name, args))), name
 
 
@@ -421,3 +427,96 @@ def test_key_mutations_get_one_correlation_id_in_a_response_header(app_env):
     generated = bogus.headers["x-openyugi-correlation-id"]
     assert generated != "bad id!" and len(generated) == 32
     assert audit.query(correlation_id=generated)["items"]
+
+
+def test_backup_export_writes_nothing_without_an_output_folder(fake, tmp_path):
+    """D1: no file writes by default; only inside OPENYUGI_MCP_OUTPUT_DIR, no overwrite unless asked."""
+    api, seen = fake
+    info = _data(run(_call(api, "backup_export", {"images": False})))
+    assert info["saved"] is False and info["download"]["url"] == "http://fake/api/v1/backup/export?images=false"
+    assert "oyk_test_key" not in json.dumps(info) and "$OPENYUGI_API_KEY" in info["curl"]
+    assert not [r for r in seen if r.url.path == "/api/v1/backup/export"]
+
+    folder = tmp_path / "out"
+    folder.mkdir()
+    first = _data(run(_call(api, "backup_export", {"filename": "b.zip"}, output_dir=str(folder))))
+    assert first["saved"] and first["bytes"] == 7 and (folder / "b.zip").read_bytes() == b"PK\x03\x04zip"
+    assert "already exists" in _error(run(_call(api, "backup_export", {"filename": "b.zip"}, output_dir=str(folder))))
+    assert _data(run(_call(api, "backup_export", {"filename": "b.zip", "overwrite": True}, output_dir=str(folder))))
+    for bad in ("../b.zip", "sub/b.zip", "..", "/tmp/b.zip"):
+        assert "plain file name" in _error(run(_call(api, "backup_export", {"filename": bad}, output_dir=str(folder))))
+    assert sorted(p.name for p in folder.iterdir()) == ["b.zip"]  # no leftovers
+    assert "not an existing folder" in _error(run(_call(api, "backup_export", {}, output_dir=str(tmp_path / "nope"))))
+
+
+PATH_ATTACKS = ["../keys?", "a/b", "x#y", "x%2Fy", "x?scope=admin"]
+
+
+@pytest.mark.parametrize("value", PATH_ATTACKS)
+def test_path_parameters_are_encoded_and_stay_in_their_route(fake, value):
+    """R1-02: an argument is always one path segment of the tool's own route."""
+    api, seen = fake
+    calls = [
+        ("storage_list", {"collection": value}, "GET", "/api/v1/collections/{}/storage"),
+        ("collection_remove_card", {"collection": value, "card_id": 1}, "DELETE", "/api/v1/collections/{}/cards/1"),
+        ("deck_get", {"name": value}, "GET", "/api/v1/decks/{}"),
+        ("catalog_get_set", {"set_code": value}, "GET", "/api/v1/db/sets/{}"),
+        ("catalog_delete_variant", {"card_id": 7, "variant_id": value}, "DELETE", "/api/v1/db/cards/7/variants/{}"),
+        ("catalog_delete_set", {"prefix": value}, "DELETE", "/api/v1/db/sets/{}"),
+        ("catalog_banlists", {"name": value}, "GET", "/api/v1/banlists/{}"),
+        ("history_get_entry", {"entry_id": value}, "GET", "/api/v1/history/{}"),
+        ("scan_commit", {"scan_id": value, "choice": {}}, "POST", "/api/v1/scan/{}/commit"),
+    ]
+    from urllib.parse import quote
+
+    for name, args, method, template in calls:
+        seen.clear()
+        run(_call(api, name, args))
+        sent = [r for r in seen if r.url.path != "/api/openapi.json"]
+        assert len(sent) == 1, name
+        request = sent[0]
+        assert request.method == method, name
+        assert request.url.raw_path.decode().split("?")[0] == template.format(quote(value, safe="")), name
+        assert not request.url.query or "scope" not in request.url.query.decode(), name
+
+
+@pytest.mark.parametrize("value", [".", "..", " "])
+def test_dot_segments_are_refused(fake, value):
+    api, seen = fake
+    assert "Invalid name or id" in _error(run(_call(api, "storage_list", {"collection": value})))
+    assert not [r for r in seen if r.url.path != "/api/openapi.json"]
+
+
+def test_traversal_through_a_tool_cannot_reach_other_routes(app_env):
+    """R1-02 on the real app: an admin key's storage_list cannot be turned into a key listing."""
+    message = _error(run(_call(app_env.api("admin"), "storage_list", {"collection": "../keys?"})))
+    assert "failed with" in message and "/api/v1/collections/..%2Fkeys%3F/storage" in message
+    assert "agent-read" not in message and "oyk_" not in message
+
+
+def test_unreachable_server_gives_a_clear_error_without_the_key():
+    """R1-05"""
+    def handler(request):
+        raise httpx.ConnectError("connection refused", request=request)
+
+    api = OpenYuGiApi("http://127.0.0.1:9", "oyk_test_secretvalue", transport=httpx.MockTransport(handler))
+    message = _error(run(_call(api, "collection_list")))
+    assert "http://127.0.0.1:9 is not reachable" in message and "running" in message
+    assert "secretvalue" not in message
+
+
+def test_a_key_cannot_join_another_keys_correlation_id(app_env):
+    """R1-03: a proposed id is accepted only if unused or already this key's."""
+    async def post(scope, name, correlation):
+        headers = {"Authorization": f"Bearer {app_env.keys[scope]}", "X-OpenYuGi-Correlation-Id": correlation}
+        async with httpx.AsyncClient(transport=app_env.api(scope).transport, base_url="http://testserver") as http:
+            return await http.post("/api/v1/collections", json={"name": name}, headers=headers)
+
+    first = run(post("write", "One", "shared-id-123"))
+    assert first.headers["x-openyugi-correlation-id"] == "shared-id-123"
+    retry = run(post("write", "Two", "shared-id-123"))
+    assert retry.headers["x-openyugi-correlation-id"] == "shared-id-123"  # same key may reuse
+    other = run(post("admin", "Three", "shared-id-123"))
+    assert other.headers["x-openyugi-correlation-id"] != "shared-id-123"
+    actors = {e["actor"]["name"] for e in audit.query(correlation_id="shared-id-123")["items"]}
+    assert actors == {"agent-write"}
