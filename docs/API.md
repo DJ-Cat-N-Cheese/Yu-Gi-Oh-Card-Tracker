@@ -101,17 +101,25 @@ nested folders as `Tournament/2026`). Every file and folder name is checked agai
 | --- | --- |
 | Collections | `GET/POST /collections`, `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |
 | Cards and entries | `GET/POST /collections/{f}/cards`, `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`, `PATCH /collections/{f}/entries` (`{entry, changes}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack), `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`), `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation) |
-| Storage | `GET/POST /collections/{f}/storage`, `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`), `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP, max 10 MB, stored under a generated name) |
-| Decks | `GET /decks` (filters, `collection` for ownership), `GET /decks/tree`, `POST /decks`, `POST /decks/import` (`ydk` text or a `url` on ygoprodeck.com), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
+| Storage | `GET/POST /collections/{f}/storage`, `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`), `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted) |
+| Decks | `GET /decks` (filters, `collection` for ownership), `GET /decks/tree`, `POST /decks`, `POST /decks/import` (`ydk` text or an `https://ygoprodeck.com/deck/...` `url`; redirects only within ygoprodeck.com, page max 2 MB), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
 | Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**) |
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
 | History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`) |
 
 Every change is recorded in the history with the calling key as actor. Conflicts give `409`
-(name taken, nothing changed), missing things `404`. A deck's `PUT` replaces its cards as sent;
-a page that has the same collection or deck open merges that change into its next save
-(see `docs/History.md`, "Concurrent edits").
+(name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the
+UI knows (`EN`, `DE`, `FR`, `IT`, `ES`, `PT`, `JP`, `KR`, ...), `purchase_date` an ISO date
+(`2026-12-01`) or date-time, and copies can only be added to a storage location that exists;
+otherwise `422` with the reason (for a batch, prefixed by the operation's index).
+
+CSV exports guard against spreadsheet formula injection: a card name that starts with `=`, `+`, `-`
+or `@` gets a leading `'` (so `=HYPERLINK(...)` becomes `'=HYPERLINK(...)`). Strip it if you parse the CSV yourself;
+the JSON export is unchanged.
+
+A deck's `PUT` replaces its cards as sent; a page that has the same collection or deck open
+merges that change into its next save (see `docs/History.md`, "Concurrent edits").
 
 ## Examples
 

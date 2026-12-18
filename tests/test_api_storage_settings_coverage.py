@@ -193,6 +193,19 @@ def keyed(tmp_path, monkeypatch, images, settings_files):
     audit.set_directory(None)
 
 
+PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
+    ("GET", "/api/v1/collections"), ("GET", "/api/v1/collections/{filename}"), ("POST", "/api/v1/collections"),
+    ("DELETE", "/api/v1/collections/{filename}"), ("GET", "/api/v1/collections/{filename}/cards"),
+    ("GET", "/api/v1/collections/{filename}/cards/{card_id}"), ("POST", "/api/v1/collections/{filename}/cards"),
+    ("PATCH", "/api/v1/collections/{filename}/cards/{card_id}"),
+    ("DELETE", "/api/v1/collections/{filename}/cards/{card_id}"),
+    ("GET", "/api/v1/db/cards"), ("GET", "/api/v1/db/cards/{card_id}"), ("GET", "/api/v1/db/sets"),
+    ("GET", "/api/v1/db/sets/{set_code}"), ("POST", "/api/v1/db/import/set"), ("POST", "/api/v1/db/import/card"),
+    ("GET", "/api/v1/collections/{filename}/changelog"), ("GET", "/api/v1/history"),
+    ("GET", "/api/v1/history/status"), ("GET", "/api/v1/history/{entry_id}/full"),
+    ("GET", "/api/v1/history/{entry_id}"),
+}
+
 ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/collections/main.json/export", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
@@ -249,7 +262,6 @@ def test_every_new_route_enforces_its_scope(keyed):
 
 def test_all_new_routes_are_listed_in_the_scope_table():
     """Every route of the new area modules appears in ROUTES, so none skips the scope test."""
-    import main
     from src.api.auth import iter_routes
 
     def to_template(path: str) -> str:
@@ -258,17 +270,15 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}
-    new_modules = {"src.api.routes_decks", "src.api.routes_storage", "src.api.routes_settings"}
-    new_collection_routes = {
-        ("GET", "/api/v1/collections/{filename}/export"), ("PATCH", "/api/v1/collections/{filename}"),
-        ("POST", "/api/v1/collections/{filename}/rename"), ("PATCH", "/api/v1/collections/{filename}/entries"),
-        ("POST", "/api/v1/collections/{filename}/entries/move"), ("POST", "/api/v1/collections/{filename}/batch"),
+    # R1-07: every area router route except those that existed before #571.
+    from src.api.routes import AREA_ROUTERS
+
+    present = {
+        (method, route.path)
+        for area in AREA_ROUTERS
+        for route in iter_routes(area.routes)
+        for method in getattr(route, "methods", None) or ()
     }
-    present = set()
-    for route in iter_routes(main.app.router.routes):
-        module = getattr(getattr(route, "endpoint", None), "__module__", "")
-        for method in getattr(route, "methods", None) or ():
-            if module in new_modules or (method, route.path) in new_collection_routes:
-                present.add((method, route.path))
-    assert present - listed == set()
-    assert new_collection_routes <= present
+    assert present, "no area routes found"
+    assert present - PRE_571_ROUTES - listed == set()
+    assert listed - present == set(), "ROUTES names a route that does not exist"
