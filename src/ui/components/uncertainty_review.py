@@ -301,6 +301,8 @@ class UncertaintyReviewPanel:
         # Manual override form state for focused item
         self.manual_query: str = ""
         self.manual_results: List[Dict[str, Any]] = []
+        # The body is rebuilt on every refresh (search, pick): remember whether the picker is open (#625).
+        self.manual_expanded: bool = False
         self.override_card_id: Optional[int] = None
         self.override_name: str = ""
         self.override_set_code: str = ""
@@ -996,9 +998,12 @@ class UncertaintyReviewPanel:
                         self._render_candidate_card(item, cand, idx)
 
         # Manual Search & Override Picker
-        with ui.expansion("Manual Search / Override Picker", icon="search").classes(
-            "w-full mt-3 bg-gray-800/60 rounded border border-gray-700"
-        ):
+        with ui.expansion(
+            "Manual Search / Override Picker",
+            icon="search",
+            value=self.manual_expanded,
+            on_value_change=lambda e: setattr(self, "manual_expanded", bool(e.value)),
+        ).classes("w-full mt-3 bg-gray-800/60 rounded border border-gray-700"):
             with ui.column().classes("w-full gap-2 p-2"):
                 with ui.row().classes("w-full items-center gap-2"):
                     ui.input(
@@ -1083,6 +1088,7 @@ class UncertaintyReviewPanel:
             ).props("dense color=positive").classes("oy-review-touch px-3 font-bold")
 
     async def _run_manual_search(self) -> None:
+        self.manual_expanded = True  # searching happens inside the picker: keep it open
         query = self.manual_query.strip()
         if not query:
             self.manual_results = []
@@ -1092,6 +1098,7 @@ class UncertaintyReviewPanel:
         self.render_body.refresh()
 
     def _select_manual_hit(self, hit: Dict[str, Any]) -> None:
+        self.manual_expanded = True
         self.override_card_id = hit.get("card_id")
         self.override_name = str(hit.get("name") or "")
         self.override_set_code = str(hit.get("set_code") or "")

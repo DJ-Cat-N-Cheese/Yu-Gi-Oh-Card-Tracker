@@ -995,3 +995,44 @@ def test_r1_04_multi_panel_js_scoping_and_queue_pagination(tmp_path):
     moved = panel.move_focus(1)
     assert moved is not None and moved.id == visible[50].id
     assert panel.current_page == 2
+
+
+def test_manual_override_picker_stays_open_across_search_and_pick(tmp_path):
+    """#625: a manual search or pick rebuilds the panel body; the picker must not collapse."""
+    from unittest.mock import MagicMock
+
+    q = ReviewQueueService(storage_path=str(tmp_path / "rq.json"))
+    item = q.enqueue(source="scan", reason=REASON_LOW_CONFIDENCE, card_id=14558127,
+                     name="Ash Blossom & Joyous Spring", set_code="RA01-EN008",
+                     candidates=_sample_candidates(), overall_confidence=0.5)
+    hit = {"card_id": 14558127, "name": "Ash Blossom & Joyous Spring", "set_code": "MP23-EN234",
+           "rarity": "Prismatic Secret Rare", "image_id": 14558127, "variant_id": "v1"}
+    panel = UncertaintyReviewPanel(q, panel_id="override-test", card_search_fn=lambda query: [hit])
+
+    def built_expansion():
+        fake_ui = MagicMock()
+        with patch("src.ui.components.uncertainty_review.ui", fake_ui):
+            panel._render_focused_inspector(item)
+        calls = [c for c in fake_ui.expansion.call_args_list if c.args and "Override" in c.args[0]]
+        assert len(calls) == 1
+        return calls[0].kwargs
+
+    first = built_expansion()
+    assert first["value"] is False  # closed until the user opens it
+    first["on_value_change"](MagicMock(value=True))  # the user opens it
+    assert built_expansion()["value"] is True  # a plain refresh keeps it open
+
+    async def _io_bound(fn, *args):
+        return fn(*args)
+
+    panel.manual_query = "ash"
+    with patch.object(UncertaintyReviewPanel, "render_body"), \
+         patch("src.ui.components.uncertainty_review.run.io_bound", side_effect=_io_bound):
+        asyncio.run(panel._run_manual_search())
+        assert panel.manual_results == [hit] and built_expansion()["value"] is True
+        panel._select_manual_hit(hit)
+    assert panel.override_set_code == "MP23-EN234" and built_expansion()["value"] is True
+    assert panel.manual_query == "ash"  # the search text survives the rebuild
+
+    built_expansion()["on_value_change"](MagicMock(value=False))  # closing it is remembered too
+    assert built_expansion()["value"] is False
