@@ -1560,7 +1560,8 @@ class DbEditorPage:
                       else 'No kept edit left for this card.', type='info')
             await self.render_migration_banner()
 
-        with ui.dialog() as dialog, ui.card().classes('w-[60rem] max-w-full'):
+        self.report_host.clear()
+        with self.report_host, ui.dialog() as dialog, ui.card().classes('w-[60rem] max-w-full'):
             ui.label('Catalog migration report').classes('text-h6')
             ui.label(f"Copy of the database before migration: data/{report.get('pre_migration_copy') or '-'}; "
                      f"report file: data/db/pre_overlay/migration_report_{lang}.json.").classes('text-xs text-grey')
@@ -1628,6 +1629,7 @@ class DbEditorPage:
 
         self.render_header()
         self.migration_banner = ui.column().classes('w-full px-4 gap-0')
+        self.report_host = ui.element('div')  # report dialogs live here, not inside the banner
         ui.timer(0.1, self.render_migration_banner, once=True)
 
         # Pagination
