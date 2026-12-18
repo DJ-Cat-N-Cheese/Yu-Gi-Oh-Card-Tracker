@@ -11,6 +11,18 @@ OpenYuGi requires a login before any collection, API, image, debug, or settings 
 
 Passwords are stored as salted scrypt hashes, never plaintext. The credential hash and generated session secret are local files, so deployments should use HTTPS and restrict filesystem access to the OpenYuGi service account. Production deployments should inject a strong `OPENYUGI_STORAGE_SECRET` environment variable and set `OPENYUGI_SECURE_COOKIES=true` when served over HTTPS.
 
+## API Keys
+
+Create named keys that let scripts, agents and the MCP server call the `/api/v1` API without a browser session.
+
+- **Key name**: Describes who uses the key (for example `mac-agent`).
+- **Scope**: `read` (GET only), `write` (read + change collections and decks) or `admin` (write + catalog, backup, settings and keys).
+- **Expires**: Never, 30 days, 90 days or 1 year.
+- **Create key**: Shows the key **once** with a copy button. Only its prefix (`oyk_<id>_…`) is shown afterwards.
+- **Revoke**: Rejects the key immediately; the entry stays in the list as `revoked`.
+
+The table shows each key's prefix, scope, creation, last-used and expiry times. Headless servers can use `python -m src.cli api-key create|list|revoke`. See [REST API](API.md) for details.
+
 ## Application
 
 - **Language**: Change the card database language (English, German, French, Italian, Portuguese).
