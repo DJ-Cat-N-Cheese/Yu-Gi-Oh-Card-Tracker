@@ -177,7 +177,7 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
   $OPENYUGI/api/v1/prices/points
 ```
 
-The value screens (collection value, card view, dashboard) show the newest **EUR market** value per printing from any market source: Cardmarket price guide and chart, `manual`, `agent:*` points, YGOPRODeck's Cardmarket price (recorded for every printing of the card), the legacy daily prices and, on days without another value, the lowest Cardmarket offer. Purchase prices and non-EUR prices never feed them. Hovering a card's Cardmarket price shows its source and date.
+The value screens (collection value, card view, dashboard) show the newest **EUR market** value per printing from any market source: Cardmarket price guide and chart, `manual`, `agent:*` points, the legacy daily prices and, on days without another value, the lowest Cardmarket offer. YGOPRODeck's Cardmarket price is card-level: it is stored on the card, never on its printings, and is shown for a printing only when that printing has no EUR market price of its own (the tooltip then says "card-level"). Purchase prices and non-EUR prices never feed them. Hovering a card's Cardmarket price shows its source and date.
 
 Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` and `cardmarket_offers_pricing.json` are imported into it on start (as sources `legacy-daily` and `cardmarket-offer`, EUR) and left on disk unchanged. Each file's hash is kept in `migrated_from`: a legacy file that appears or changes later (for example after copying data from another machine) is imported again, adding only points that are not stored yet. A broken legacy file is logged and skipped.
 

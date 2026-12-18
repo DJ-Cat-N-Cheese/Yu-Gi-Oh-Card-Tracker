@@ -809,18 +809,13 @@ class SingleCardView:
                                 matched_variant_id = generate_variant_id(card.id, final_code, input_state['rarity'], input_state['image_id'])
 
                             has_cm_daily = False
-                            if matched_variant_id and c_id_str in pricing_service.daily_pricing:
-                                var_prices = pricing_service.daily_pricing[c_id_str].get(matched_variant_id, {})
-                                cm_prices = var_prices.get('cardmarket', {})
-                                if cm_prices:
-                                    # Get the most recent date
-                                    latest_date = sorted(cm_prices.keys())[-1]
-                                    latest_price = cm_prices[latest_date]
-                                    lbl_cm.text = f"€{float(latest_price):.2f}"
-                                    has_cm_daily = True
-                                    source_text = pricing_service.describe_market_source(
-                                        pricing_service.market_price_info(c_id_str, matched_variant_id))
-                                    lbl_cm.props(f'title="{source_text}"' if source_text else 'title=""')
+                            # The printing's newest EUR market value, else the card-level one (D4).
+                            info = pricing_service.market_price_info(c_id_str, matched_variant_id)
+                            if info is not None and info.get("price") is not None:
+                                lbl_cm.text = f"€{float(info['price']):.2f}"
+                                has_cm_daily = True
+                                source_text = pricing_service.describe_market_source(info)
+                                lbl_cm.props(f'title="{source_text}"' if source_text else 'title=""')
 
                             if not has_cm_daily:
                                 # Fallback to default cardmarket price

@@ -605,10 +605,11 @@ class PriceHistoryStore:
     def market_view(self) -> Tuple[Dict[str, Dict[str, Dict[str, Dict[str, float]]]], Dict[Tuple[str, str], Dict[str, Any]]]:
         """The legacy-shaped EUR market view plus, per printing, the date and source of its newest value.
 
-        D1: every EUR market price of a printing feeds the existing screens:
-        legacy daily values, Cardmarket chart and price guide, YGOPRODeck's
-        Cardmarket price, manual and agent (``agent:*``) points, and the lowest
-        Cardmarket offer of a day (only where no other source has that day).
+        D1: every printing-level EUR market price feeds the existing screens:
+        legacy daily values, Cardmarket chart and price guide, manual and agent
+        (``agent:*``) points, and the lowest Cardmarket offer of a day (only where
+        no other source has that day). Card-level prices (YGOPRODeck's Cardmarket
+        price) are not part of it; see :meth:`card_market_view` (D4 fallback).
         Purchase prices and non-EUR prices never do. Same date: the higher
         ranked source in :data:`MARKET_VIEW_SOURCES` wins. Migrated legacy
         buckets other than "cardmarket" keep their own bucket name.
@@ -660,6 +661,31 @@ class PriceHistoryStore:
                             meta[(card_id, variant_id)] = {"date": day, "source": series["source"], "rank": rank,
                                                            "price": price}
         return view, meta
+
+    def card_market_view(self) -> Dict[str, Dict[str, Any]]:
+        """Per card id, the newest card-level EUR market point (D4 fallback for printings).
+
+        ``{card_id: {"date", "source", "price", "card_level": True}}``. Same sources and
+        rules as :meth:`market_view` (never purchase prices, never non-EUR).
+        """
+        out: Dict[str, Dict[str, Any]] = {}
+        with self._lock:
+            for series in self._load()["series"].values():
+                subject = series["subject"]
+                if subject["kind"] != "card" or series["currency"] != "EUR" or series["price_type"] == "offer":
+                    continue
+                rank = self._market_rank(series["source"], series["price_type"])
+                if rank is None:
+                    continue
+                for point in series["points"]:
+                    if point.get("p") is None:
+                        continue
+                    day = point["t"][:10]
+                    current = out.get(subject["card_id"])
+                    if current is None or day > current["date"] or (day == current["date"] and rank >= current["rank"]):
+                        out[subject["card_id"]] = {"date": day, "source": series["source"], "rank": rank,
+                                                   "price": point["p"], "card_level": True}
+        return out
 
     def legacy_daily_view(self) -> Dict[str, Dict[str, Dict[str, Dict[str, float]]]]:
         """``{card_id: {variant_id: {"cardmarket": {date: price}}}}`` for the existing UI (see :meth:`market_view`)."""

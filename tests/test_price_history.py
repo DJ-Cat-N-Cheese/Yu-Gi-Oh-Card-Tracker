@@ -211,3 +211,39 @@ def test_outlier_is_judged_against_the_nearest_earlier_point(tmp_path):
     assert result["outliers"] == []
     result = store.add_points([{**base, "price": 30.0, "observed_at": "2020-07-01"}])
     assert result["outliers"] == [0]
+
+
+def test_card_level_price_is_only_a_fallback_and_never_written_onto_printings(tmp_path):
+    """D4 / R2-01: a 0.20 card-level YGOPRODeck price never replaces a printing's own 50.00."""
+    from types import SimpleNamespace
+
+    from src.core.utils import generate_variant_id
+
+    prices = tmp_path / "prices"
+    svc = PricingService(str(prices / "daily_card_pricing.json"), str(prices / "cardmarket_offers_pricing.json"))
+    secret = generate_variant_id(14558127, "RA01-EN008", "Secret Rare", 14558127)
+    common = generate_variant_id(14558127, "MACR-EN036", "Common", 14558127)
+    svc.history.add_points([{"subject": {"kind": "variant", "card_id": "14558127", "variant_id": secret},
+                             "source": "cardmarket-chart", "currency": "EUR", "price": 50.0,
+                             "observed_at": "2026-12-17", "price_type": "avg"}])
+    card = SimpleNamespace(
+        id=14558127, card_images=[SimpleNamespace(id=14558127)],
+        card_prices=[SimpleNamespace(cardmarket_price="0.20", tcgplayer_price=None)],
+        card_sets=[SimpleNamespace(set_code="RA01-EN008", set_rarity="Secret Rare", image_id=None, variant_id=None,
+                                   set_price="0"),
+                   SimpleNamespace(set_code="MACR-EN036", set_rarity="Common", image_id=None, variant_id=None,
+                                   set_price="0")],
+    )
+    svc.refresh_prices_from_ygoprodeck(SimpleNamespace(load_card_database_sync=lambda *a, **k: [card],
+                                                       get_all_cards=lambda *a, **k: [card],
+                                                       _cards_cache={"en": [card]}),
+                                       language="en", snapshot_date="2026-12-18")
+
+    # Stored once, on the card; no printing series gets a YGOPRODeck Cardmarket point.
+    assert [s["subject"]["kind"] for s in svc.history.query(card_id="14558127", source="ygoprodeck-cardmarket")] == ["card"]
+    assert svc.market_price("14558127", secret) == 50.0
+    assert svc.market_price("14558127", common) == 0.2
+    info = svc.market_price_info("14558127", common)
+    assert info["card_level"] and "card-level" in svc.describe_market_source(info)
+    assert "card-level" not in svc.describe_market_source(svc.market_price_info("14558127", secret))
+    assert common not in svc.daily_pricing.get("14558127", {})

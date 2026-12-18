@@ -151,18 +151,13 @@ def get_display_price_for_variant(card: ApiCard, variant_id: Optional[str] = Non
     if not matched_variant_id and set_code and rarity:
         matched_variant_id = generate_variant_id(card.id, set_code, rarity, effective_image_id)
 
-    # 1. Try daily pricing
-    if matched_variant_id:
-        try:
-            c_id_str = str(card.id)
-            v_id_str = str(matched_variant_id)
-            if c_id_str in pricing_service.daily_pricing and v_id_str in pricing_service.daily_pricing[c_id_str]:
-                cm_data = pricing_service.daily_pricing[c_id_str][v_id_str].get('cardmarket', {})
-                if cm_data:
-                    latest_date = max(cm_data.keys())
-                    return float(cm_data[latest_date])
-        except Exception:
-            pass
+    # 1. Price history: the printing's newest EUR market value, else the card-level one (D4)
+    try:
+        stored = pricing_service.market_price(card.id, matched_variant_id)
+        if stored is not None:
+            return stored
+    except Exception:
+        pass
 
     # 2. Fallback to set_price from matching set
     if matched_set and matched_set.set_price:

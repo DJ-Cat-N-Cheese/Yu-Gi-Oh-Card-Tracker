@@ -839,11 +839,12 @@ def test_pricing_service_cardmarket_price_guide_json_and_ygoprodeck_fallback(tmp
     )
     assert ygo_summary["updated_variants"] == 6
     sdy_vid = generate_variant_id(46986414, "SDY-006", "Ultra Rare", 46986414)
-    # SDY-006 had set_price="0.00": no printing price, only the card-level Cardmarket price ("4.25"),
-    # which (D1) is also recorded per printing so the existing screens show it.
-    assert [s["source"] for s in svc.history.query(variant_id=sdy_vid, since="2026-12-17")] == ["ygoprodeck-cardmarket"]
-    assert svc.daily_pricing["46986414"][sdy_vid]["cardmarket"]["2026-12-17"] == 4.25
-    assert svc.describe_market_source(svc.market_price_info("46986414", sdy_vid)) == "YGOPRODeck (Cardmarket price), 2026-12-17"
+    # SDY-006 had set_price="0.00": no printing price, only the card-level Cardmarket price ("4.25").
+    # D4: it stays on the card and is the printing's fallback value, marked card-level.
+    assert not svc.history.query(variant_id=sdy_vid, since="2026-12-17")
+    assert svc.market_price("46986414", sdy_vid) == 4.25
+    assert svc.describe_market_source(svc.market_price_info("46986414", sdy_vid)) == (
+        "YGOPRODeck (Cardmarket price), card-level (no price for this printing), 2026-12-17")
     card_level = svc.history.latest(card_id="46986414", kind="card", source="ygoprodeck-cardmarket")
     assert card_level[0]["currency"] == "EUR" and card_level[0]["point"]["p"] == 4.25
     set_price = svc.history.latest(variant_id=be_vid, source="ygoprodeck-setprice")

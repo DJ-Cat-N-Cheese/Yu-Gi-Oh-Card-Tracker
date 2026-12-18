@@ -80,12 +80,10 @@ async def load_dashboard_data(filename=None):
 
                         price = 0.02 # Fallback
                         try:
-                            if card_id_str in pricing_service.daily_pricing:
-                                if var_id_str in pricing_service.daily_pricing[card_id_str]:
-                                    cm_data = pricing_service.daily_pricing[card_id_str][var_id_str].get('cardmarket', {})
-                                    if cm_data:
-                                        latest_date = max(cm_data.keys())
-                                        price = float(cm_data[latest_date])
+                            # Printing's newest EUR market value, else the card-level one (D4).
+                            stored = pricing_service.market_price(card_id_str, var_id_str)
+                            if stored is not None:
+                                price = stored
                         except Exception as e:
                             logger.error(f"Error resolving price for {card_id_str} / {var_id_str}: {e}")
 
