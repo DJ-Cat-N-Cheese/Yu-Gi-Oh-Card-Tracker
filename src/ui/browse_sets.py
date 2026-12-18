@@ -1000,9 +1000,9 @@ class BrowseSetsPage:
     @ui.refreshable
     def render_filter_row(self):
         # Filter Row: Sliders
-        with ui.row().classes('w-full items-start gap-8'):
+        with ui.row().classes('w-full items-start gap-4 md:gap-8'):
             # Date Slider
-            with ui.column().classes('gap-1 flex-grow'):
+            with ui.column().classes('gap-1 flex-grow min-w-[240px]'):
                 ui.label('Release Date').classes('text-xs text-gray-400')
                 with ui.row().classes('w-full items-center gap-2'):
                     date_min_input = ui.input(placeholder='YYYY-MM').classes('w-28').props('dense borderless dark')
@@ -1066,8 +1066,8 @@ class BrowseSetsPage:
                     date_min_input.on('change', on_date_input_change)
                     date_max_input.on('change', on_date_input_change)
 
-            # Count Slider
-            with ui.column().classes('gap-1 w-1/3'):
+            # Count Slider (full width on phones, where a third left no room for the slider)
+            with ui.column().classes('gap-1 w-full md:w-1/3'):
                 ui.label('Card Count').classes('text-xs text-gray-400')
                 with ui.row().classes('w-full items-center gap-2'):
                     count_min_input = ui.number().classes('w-16').props('dense borderless dark')

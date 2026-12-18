@@ -1017,10 +1017,10 @@ class ScanPage:
                  ui.label('DEFAULTS').classes('oy-label mr-2')
                  ui.select(['EN', 'DE', 'FR', 'IT', 'ES', 'PT', 'JP', 'KR'], label='Lang',
                            value=self.default_language,
-                           on_change=lambda e: [setattr(self, 'default_language', e.value), persistence.save_ui_state({'scan_default_lang': e.value})]).props('dense options-dense borderless').classes('w-16')
+                           on_change=lambda e: [setattr(self, 'default_language', e.value), persistence.save_ui_state({'scan_default_lang': e.value})]).props('dense options-dense borderless').classes('w-20')  # w-16 cut the value to "E"
                  ui.select(CARD_CONDITIONS, label='Cond',
                            value=self.default_condition,
-                           on_change=lambda e: [setattr(self, 'default_condition', e.value), persistence.save_ui_state({'scan_default_cond': e.value})]).props('dense options-dense borderless').classes('w-28')
+                           on_change=lambda e: [setattr(self, 'default_condition', e.value), persistence.save_ui_state({'scan_default_cond': e.value})]).props('dense options-dense borderless').classes('w-36')  # fits "Near Mint"
 
                  # Ensure value is in options to prevent ValueError on render
                  if self.default_storage not in self.target_storage_options:
