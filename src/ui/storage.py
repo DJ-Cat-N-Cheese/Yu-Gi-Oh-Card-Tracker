@@ -1,5 +1,5 @@
 from nicegui import ui, run
-from src.core.audit import audited, in_current_context
+from src.core.audit import audited
 from src.services.storage import (
     storage_service,
     parse_binder_position,
@@ -11,6 +11,7 @@ from src.services.ygo_api import ygo_service, ApiCard
 from src.services.image_manager import image_manager
 from src.services.collection_editor import CollectionEditor
 from src.core.persistence import persistence
+from src.ui.save_conflict import save_collection_from_ui
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
 from src.ui.components.filter_pane import FilterPane
@@ -412,7 +413,7 @@ class StoragePage:
         """Internal method to perform the save with locking."""
         if self.state['current_collection'] and self.state['selected_collection_file']:
             async with self.save_lock:
-                await run.io_bound(in_current_context(persistence.save_collection), self.state['current_collection'], self.state['selected_collection_file'])
+                await save_collection_from_ui(self.state['current_collection'], self.state['selected_collection_file'])
                 logger.info(f"Saved collection {self.state['selected_collection_file']}")
 
     def schedule_save(self):

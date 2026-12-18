@@ -50,6 +50,10 @@ class TestBulkAddRemove(unittest.IsolatedAsyncioTestCase):
         self.run_mock = self.run_patcher.start()
         self.run_mock.io_bound = AsyncMock()
         self.addCleanup(self.run_patcher.stop)
+        # UI collection saves go through the merge-or-ask helper (#585).
+        self.save_patcher = patch.object(bulk_add_module, 'save_collection_from_ui', AsyncMock())
+        self.save_mock = self.save_patcher.start()
+        self.addCleanup(self.save_patcher.stop)
 
         self.config_mock = config_module_mock.config_manager
         self.config_mock.get_language.return_value = 'EN'

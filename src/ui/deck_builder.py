@@ -5,6 +5,7 @@ from src.core.changelog_manager import changelog_manager, ChangelogManager
 from src.core.models import Deck, Collection
 from src.services.ygo_api import ygo_service, ApiCard
 from src.services.deck_import_service import fetch_ygoprodeck_deck
+from src.core.save_merge import rebase_live_deck
 from src.services.banlist_service import banlist_service
 from src.services.image_manager import image_manager
 from src.services.search_service import SearchService, search_service
@@ -789,10 +790,23 @@ class DeckBuilderPage:
             return
         deck_copy, filename, group = payload
         try:
-            await run.io_bound(in_current_context(persistence.save_deck), deck_copy, filename, group)
+            await self._save_deck_copy(deck_copy, filename, group)
         except Exception as e:
             logger.error(f"Error saving deck {filename}: {e}")
             ui.notify(f"Error saving deck: {e}", type='negative')
+
+    async def _save_deck_copy(self, deck_copy: Deck, filename: str, group: str) -> None:
+        """Save a copy of the edited deck; changes made elsewhere since it was
+        loaded (e.g. through the API) are merged, not overwritten (#585), and
+        then shown in the editor."""
+        sent = {"main": list(deck_copy.main), "extra": list(deck_copy.extra), "side": list(deck_copy.side)}
+        await run.io_bound(in_current_context(persistence.save_deck), deck_copy, filename, group)
+        live = self.state.get('current_deck')
+        same_deck = (live is not None and f"{self.state.get('current_deck_name')}.ydk" == filename
+                     and self.state.get('current_deck_group') == group)
+        if same_deck and rebase_live_deck(live, sent, deck_copy):
+            ui.notify('Merged changes made elsewhere into this deck.', type='info')
+            self.refresh_deck_area()
 
     def cancel_pending_save(self) -> None:
         """Cancel any pending debounced save without writing to disk (e.g., before deleting a deck)."""
@@ -823,7 +837,7 @@ class DeckBuilderPage:
 
             filename = f"{self.state['current_deck_name']}.ydk"
             group = self.state['current_deck_group']
-            await run.io_bound(in_current_context(persistence.save_deck), copy.deepcopy(self.state['current_deck']), filename, group)
+            await self._save_deck_copy(copy.deepcopy(self.state['current_deck']), filename, group)
             if notify:
                 ui.notify('Deck saved.', type='positive')
                 self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)

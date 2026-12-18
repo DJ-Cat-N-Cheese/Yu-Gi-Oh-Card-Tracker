@@ -13,6 +13,7 @@ from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
 from src.core.file_locks import deck_files_under, lock_for, locks_for
+from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
 
 DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
@@ -144,7 +145,9 @@ class PersistenceManager:
             logger.error(f"Error loading collection {filename}: {e}")
             raise
         try:
-            self._remember_collection_snapshot(filepath, audit_snapshots.collection_snapshot(collection))
+            snapshot = audit_snapshots.collection_snapshot(collection)
+            self._remember_collection_snapshot(filepath, snapshot)
+            collection._base_snapshot = snapshot
         except Exception as exc:  # pragma: no cover - auditing must never block loading
             logger.warning(f"Could not snapshot collection {filename}: {exc}")
         return collection
@@ -191,26 +194,37 @@ class PersistenceManager:
                     logger.warning(f"Failed to remove temporary file {temp_filepath}: {cleanup_err}")
             raise
 
-    def save_collection(self, collection: Collection, filename: str):
-        """Saves a collection to a file."""
+    def save_collection(self, collection: Collection, filename: str, *, force: bool = False):
+        """Saves a collection to a file.
+
+        If the file changed since ``collection`` was loaded (or last saved), the
+        other changes are merged into it instead of being overwritten, and
+        ``collection`` is updated in place to the merged state. Changes that
+        cannot be combined raise :class:`SaveConflictError` and nothing is
+        written; ``force=True`` overwrites anyway (after the user confirmed).
+        """
         filename = sanitize_collection_filename(filename)
         if not filename.endswith(('.json', '.yaml', '.yml')):
             raise ValueError("Unsupported file format")
 
         logger.info(f"Saving collection: {filename}")
         filepath = os.path.join(self.data_dir, filename)
-        data = collection.model_dump(mode='json')
-
-        def _write(f):
-            if filename.endswith('.json'):
-                json.dump(data, f, indent=2)
-            else:
-                yaml.safe_dump(data, f)
 
         # One writer per file from "before" to the history entry, so the
         # recorded change is exactly what this write did to the file on disk.
         with lock_for(filepath):
             before = self._collection_snapshot_on_disk(filename, filepath)
+            base = collection._base_snapshot
+            if not force and base is not None and before is not None and before is not base and before != base:
+                self._merge_into_collection(collection, base, before, filename)
+            data = collection.model_dump(mode='json')
+
+            def _write(f):
+                if filename.endswith('.json'):
+                    json.dump(data, f, indent=2)
+                else:
+                    yaml.safe_dump(data, f)
+
             try:
                 self._atomic_write_text(filepath, _write)
             except Exception as e:
@@ -218,7 +232,25 @@ class PersistenceManager:
                 raise
             after = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, after)
+            collection._base_snapshot = after
             audit_snapshots.record_collection_change(filename, before, after)
+
+    @staticmethod
+    def _merge_into_collection(collection: Collection, base: dict, theirs: dict, filename: str) -> None:
+        """Replace ``collection``'s content by base -> theirs plus base -> collection (#585)."""
+        mine = audit_snapshots.collection_snapshot(collection)
+        if mine == base:
+            merged = theirs
+        else:
+            merged = merge_collection_snapshots(base, mine, theirs, f"Collection {filename}")
+        rebuilt = audit_snapshots.collection_from_full(
+            {"meta": merged["meta"], "cards": merged["entries"], "storage": merged["storage"]}
+        )
+        collection.name = merged["meta"].get("name") or collection.name
+        collection.description = merged["meta"].get("description")
+        collection.cards = rebuilt.cards
+        collection.storage_definitions = rebuilt.storage_definitions
+        logger.info(f"Merged changes made elsewhere into {filename} before saving")
 
     @contextmanager
     def collection_lock(self, filename: str) -> Iterator[None]:
@@ -676,13 +708,20 @@ class PersistenceManager:
                     elif current_section == 'side':
                         deck.side.append(card_id)
 
+            deck._base_sections = audit_snapshots.deck_sections(deck)
             return deck
         except Exception as e:
             logger.error(f"Error loading deck {filename}: {e}")
             raise
 
-    def save_deck(self, deck: Deck, filename: str, group: str = 'main'):
-        """Atomically saves a deck to a .ydk file in a specific group."""
+    def save_deck(self, deck: Deck, filename: str, group: str = 'main', *, force: bool = False) -> Deck:
+        """Atomically saves a deck to a .ydk file in a specific group.
+
+        If the file changed since ``deck`` was loaded (or last saved), the other
+        side's additions and removals are merged into ``deck`` (in place) before
+        writing, so they are not lost (#585). ``force=True`` overwrites.
+        Returns ``deck``.
+        """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
         logger.info(f"Saving deck: {filename} to group {clean_group}")
 
@@ -702,14 +741,22 @@ class PersistenceManager:
 
         with lock_for(filepath):
             before = audit_snapshots.read_ydk_sections(filepath)
+            base = deck._base_sections
+            if not force and base is not None and before is not None and before != base:
+                merged = merge_deck_sections(base, audit_snapshots.deck_sections(deck), before)
+                deck.main, deck.extra, deck.side = merged["main"], merged["extra"], merged["side"]
+                logger.info(f"Merged changes made elsewhere into deck {filename} before saving")
             try:
                 self._atomic_write_text(filepath, _write)
             except Exception as e:
                 logger.error(f"Error saving deck {filename}: {e}")
                 raise
+            after = audit_snapshots.deck_sections(deck)
+            deck._base_sections = {k: list(v) for k, v in after.items()}
             audit_snapshots.record_deck_save(
-                audit_snapshots.deck_entity_id(clean_group, filename), before, audit_snapshots.deck_sections(deck)
+                audit_snapshots.deck_entity_id(clean_group, filename), before, after
             )
+        return deck
 
     def save_deck_content(self, content: str, filename: str, group: str = 'main'):
         """Atomically saves raw .ydk content to a deck file in a specific group."""
