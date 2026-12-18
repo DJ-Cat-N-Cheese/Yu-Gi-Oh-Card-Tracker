@@ -210,7 +210,7 @@ _GENERATED_IMAGE = re.compile(r"^[A-Za-z0-9_-]+-[0-9a-f]{12}\.(jpg|png|gif|webp)
 
 
 def _too_large() -> HTTPException:
-    return HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Image is larger than 10 MB")
+    return HTTPException(status_code=413, detail="Image is larger than 10 MB")
 
 
 async def _read_limited(request: Request) -> bytes:
