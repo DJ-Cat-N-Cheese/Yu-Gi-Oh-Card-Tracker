@@ -1,13 +1,17 @@
 """Collection routes (``/api/v1/collections``): collections and their cards."""
 
+from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 from fastapi import HTTPException, Query, status
+from fastapi.responses import JSONResponse
 
 from src.api import common
 from src.api.common import (
     ADMIN,
     _io_bound,
+    display_name_for,
     filename_for_collection_name as _filename_for_collection_name,
     load_collection as _load_collection,
     make_router,
@@ -15,16 +19,29 @@ from src.api.common import (
     safe_collection_filename as _safe_filename,
 )
 from src.api.models import (
+    BatchAdd,
+    BatchEdit,
+    BatchRemove,
+    BatchRequest,
+    BatchResponse,
+    BatchSet,
     CardAddRequest,
     CardSetQuantityRequest,
     CardsListResponse,
     CollectionCreateRequest,
+    CollectionExport,
     CollectionListResponse,
+    CollectionRenameRequest,
+    CollectionUpdateRequest,
+    EntryEditRequest,
+    EntryMoveRequest,
+    EntryRefModel,
     MessageResponse,
     MutationResponse,
 )
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
+from src.services import collection_operations as ops
 from src.services.collection_editor import CollectionEditor
 from src.services.ygo_api import ygo_service
 
@@ -289,3 +306,211 @@ async def get_collection_changelog(filename: str, limit: Optional[int] = Query(N
     return history
 
 
+
+
+# --------------------------------------------------------------------------- details, rename, export
+
+
+def _locked_apply(
+    filename: str,
+    mutate: Callable[[Collection], ops.OperationResult],
+    description: Optional[str] = None,
+) -> Collection:
+    """Load, change, save and log a collection under its file lock (all or nothing).
+
+    ``mutate`` raises :class:`OperationError` (mapped to its HTTP status) and
+    leaves the file untouched; the save is recorded in the history as one
+    correlated change.
+    """
+    safe_name = _safe_filename(filename)
+    pm = common.persistence_manager()
+    with pm.collection_lock(safe_name):
+        try:
+            collection = pm.load_collection(safe_name)
+        except FileNotFoundError:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        try:
+            result = mutate(collection)
+        except ops.OperationError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        if not result.changed:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
+        pm.save_collection(collection, safe_name)
+        if len(result.changelog) > 1:
+            changelog_manager.log_batch_change(safe_name, description or "API change", [
+                {"action": action, "quantity": quantity, "card_data": data}
+                for action, data, quantity in result.changelog
+            ])
+        elif result.changelog:
+            action, data, quantity = result.changelog[0]
+            changelog_manager.log_change(safe_name, action, data, quantity)
+        return collection
+
+
+def _entry_ref(model: EntryRefModel) -> ops.EntryRef:
+    return ops.EntryRef(**model.model_dump())
+
+
+def _stand_in_api_card(collection: Collection, card_id: int) -> ApiCard:
+    """The editor needs an ApiCard only for id and name; use the collection's own card."""
+    card = next((c for c in collection.cards if c.card_id == card_id), None)
+    if card is None:
+        raise ops.OperationError(f"Card {card_id} is not in the collection", status=404)
+    return ApiCard(id=card.card_id, name=card.name, type="", frameType="", desc="")
+
+
+def _edit(collection: Collection, request: EntryEditRequest) -> ops.OperationResult:
+    try:
+        changes = request.changes.provided()
+    except ValueError as exc:
+        raise ops.OperationError(str(exc)) from exc
+    if not changes:
+        raise ops.OperationError("No changes given")
+    return ops.edit_entry(collection, _entry_ref(request.entry), changes)
+
+
+def _move(collection: Collection, request: EntryMoveRequest) -> ops.OperationResult:
+    ref = _entry_ref(request.entry)
+    return ops.move_entry(collection, _stand_in_api_card(collection, ref.card_id), ref,
+                          request.to_storage, request.quantity, request.to_position)
+
+
+@router.patch("/collections/{filename}", response_model=Collection)
+async def update_collection_details(filename: str, request: CollectionUpdateRequest) -> Collection:
+    """Change the display name or description (the file name stays; use ``/rename`` for that)."""
+    if request.name is None and request.description is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No changes given")
+
+    def mutate(collection: Collection) -> ops.OperationResult:
+        changed = False
+        if request.name is not None and request.name.strip() and collection.name != request.name.strip():
+            collection.name = request.name.strip()
+            changed = True
+        if request.description is not None and collection.description != request.description:
+            collection.description = request.description
+            changed = True
+        return ops.OperationResult(changed=changed)
+
+    return await _io_bound(_locked_apply, filename, mutate)
+
+
+UI_STATE_COLLECTION_KEYS = ("collection_selected_file", "bulk_selected_collection",
+                            "deck_builder_last_collection", "last_collection")
+
+
+@router.post("/collections/{filename}/rename", response_model=Collection)
+async def rename_collection(filename: str, request: CollectionRenameRequest) -> Collection:
+    """Rename the collection file; the history and undo log stay linked to it."""
+    old_name = _safe_filename(filename)
+    new_name = _filename_for_collection_name(request.new_name)
+    display = request.display_name.strip() if request.display_name else display_name_for(new_name)
+    pm = common.persistence_manager()
+    try:
+        collection = await _io_bound(pm.rename_collection, old_name, new_name, display)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
+    except FileExistsError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A collection with that name already exists") from None
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if old_name != new_name:
+        state = await _io_bound(pm.load_ui_state)
+        updates = {key: new_name for key in UI_STATE_COLLECTION_KEYS if state.get(key) == old_name}
+        if updates:
+            await _io_bound(pm.save_ui_state, updates)
+    return collection
+
+
+@router.get("/collections/{filename}/export", response_model=CollectionExport)
+async def export_collection(filename: str, download: bool = False) -> Any:
+    """The complete collection as JSON (``schema_version`` 1); ``download=true`` adds a file name."""
+    safe_name = _safe_filename(filename)
+    collection = await _load_collection(safe_name)
+    export = CollectionExport(
+        exported_at=datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z"),
+        filename=safe_name,
+        collection=collection,
+    )
+    if not download:
+        return export
+    stem = display_name_for(safe_name)
+    return JSONResponse(
+        export.model_dump(mode="json"),
+        headers={"Content-Disposition": f'attachment; filename="{quote(stem)}.export.json"'},
+    )
+
+
+# --------------------------------------------------------------------------- entries, moves, batches
+
+
+@router.patch("/collections/{filename}/entries", response_model=Collection)
+async def edit_collection_entry(filename: str, request: EntryEditRequest) -> Collection:
+    """Edit one entry: condition, language, edition, storage, purchase fields or quantity.
+
+    An entry whose new identity matches another entry is merged into it.
+    """
+    return await _io_bound(_locked_apply, filename, lambda col: _edit(col, request), "API entry edit")
+
+
+@router.post("/collections/{filename}/entries/move", response_model=Collection)
+async def move_collection_entry(filename: str, request: EntryMoveRequest) -> Collection:
+    """Move copies of an entry to another storage location (``null`` = unassigned)."""
+    return await _io_bound(_locked_apply, filename, lambda col: _move(col, request), "API storage move")
+
+
+@router.post("/collections/{filename}/batch", response_model=BatchResponse)
+async def batch_collection_operations(filename: str, request: BatchRequest) -> BatchResponse:
+    """Apply several operations as one change: all succeed or none is saved.
+
+    Operations: ``add``/``set`` (like ``POST``/``PATCH .../cards``), ``remove``
+    (an entry, or ``quantity`` copies of it), ``edit`` and ``move`` (like
+    ``/entries`` and ``/entries/move``). An error names the failing operation's index.
+    """
+    _safe_filename(filename)
+    needed = {op.card_id for op in request.operations if isinstance(op, (BatchAdd, BatchSet))}
+    api_cards: Dict[int, ApiCard] = {}
+    if needed:
+        database = await common.card_database()
+        api_cards = {card.id: card for card in database if card.id in needed}
+        missing = sorted(needed - set(api_cards))
+        if missing:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND,
+                                detail=f"Cards not found in database: {', '.join(map(str, missing))}")
+
+    def mutate(collection: Collection) -> ops.OperationResult:
+        total = ops.OperationResult()
+        for index, op in enumerate(request.operations):
+            try:
+                result = _apply_batch_op(collection, op, api_cards)
+            except ops.OperationError as exc:
+                raise ops.OperationError(f"Operation {index} ({op.op}): {exc}", status=exc.status) from exc
+            total.changed = total.changed or result.changed
+            total.changelog.extend(result.changelog)
+        return total
+
+    description = request.description or f"API batch ({len(request.operations)} operations)"
+    collection = await _io_bound(_locked_apply, filename, mutate, description)
+    return BatchResponse(applied=len(request.operations), collection=collection)
+
+
+def _apply_batch_op(collection: Collection, op: Any, api_cards: Dict[int, ApiCard]) -> ops.OperationResult:
+    if isinstance(op, (BatchAdd, BatchSet)):
+        return ops.apply_quantity_change(
+            collection, api_cards[op.card_id], mode="ADD" if op.op == "add" else "SET",
+            set_code=op.set_code, rarity=op.rarity, quantity=op.quantity, language=op.language,
+            condition=op.condition, first_edition=op.first_edition, storage_location=op.storage_location,
+            storage_position=op.storage_position, image_id=op.image_id, variant_id=op.variant_id,
+            purchase_price=op.purchase_price, market_value=op.market_value, purchase_date=op.purchase_date,
+        )
+    if isinstance(op, BatchRemove):
+        ref = _entry_ref(op.entry)
+        _card, _variant, entry = ops.find_entry(collection, ref)
+        remaining = 0 if op.quantity is None else entry.quantity - op.quantity
+        if remaining < 0:
+            raise ops.OperationError(f"Only {entry.quantity} copies to remove")
+        return ops.edit_entry(collection, ref, {"quantity": remaining})
+    if isinstance(op, BatchEdit):
+        return _edit(collection, op)
+    return _move(collection, op)

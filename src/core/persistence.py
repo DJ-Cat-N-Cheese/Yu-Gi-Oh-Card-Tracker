@@ -254,6 +254,83 @@ class PersistenceManager:
             self._remember_collection_snapshot(filepath, None)
             audit_snapshots.record_collection_change(filename, before, None)
 
+    def rename_collection(self, old_filename: str, new_filename: str, new_name: Optional[str] = None) -> Collection:
+        """Rename a collection file (and optionally its display name) as one locked step.
+
+        The undo changelog moves with the file, and the history records the rename
+        under both the old and the new filename (one correlation id), so either
+        timeline leads to the other.
+        """
+        old_filename = sanitize_collection_filename(old_filename)
+        new_filename = sanitize_collection_filename(new_filename)
+        if not new_filename.endswith(('.json', '.yaml', '.yml')):
+            raise ValueError("Unsupported file format")
+        old_path = os.path.join(self.data_dir, old_filename)
+        new_path = os.path.join(self.data_dir, new_filename)
+        with locks_for([old_path, new_path]):
+            if not os.path.exists(old_path):
+                raise FileNotFoundError(f"Collection file {old_filename} not found.")
+            same_file = old_filename.lower() == new_filename.lower()
+            if not same_file and any(f.lower() == new_filename.lower() for f in os.listdir(self.data_dir)):
+                raise FileExistsError(f"Collection file {new_filename} already exists.")
+            if (same_file and old_filename != new_filename and os.path.exists(new_path)
+                    and not os.path.samefile(old_path, new_path)):
+                raise FileExistsError(f"Collection file {new_filename} already exists.")
+            collection = self._read_collection_file(old_filename, old_path)
+            old_name = collection.name
+            if new_name is not None:
+                collection.name = new_name
+            if old_filename == new_filename and collection.name == old_name:
+                return collection
+            data = collection.model_dump(mode='json')
+
+            def _write(f):
+                if new_filename.endswith('.json'):
+                    json.dump(data, f, indent=2)
+                else:
+                    yaml.safe_dump(data, f)
+
+            if same_file and old_filename != new_filename:
+                # Case-only rename on a case-insensitive file system: go via a temp name.
+                tmp_path = old_path + ".renaming"
+                os.replace(old_path, tmp_path)
+                try:
+                    self._atomic_write_text(new_path, _write)
+                except Exception:
+                    os.replace(tmp_path, old_path)
+                    raise
+                os.remove(tmp_path)
+            else:
+                self._atomic_write_text(new_path, _write)
+                if old_filename != new_filename:
+                    os.remove(old_path)
+            self._remember_collection_snapshot(old_path, None)
+            self._remember_collection_snapshot(new_path, audit_snapshots.collection_snapshot(collection))
+            self._move_changelog(old_filename, new_filename)
+            before = {"filename": old_filename, "name": old_name}
+            after = {"filename": new_filename, "name": collection.name}
+            summary = f"Renamed collection {old_filename} ({old_name}) to {new_filename} ({collection.name})"
+            with audit.batch("Rename collection"):
+                audit.record("collection", new_filename, "rename", before=before, after=after, summary=summary,
+                             metadata={"renamed_from": old_filename})
+                if old_filename != new_filename:
+                    audit.record("collection", old_filename, "rename", before=before, after=after, summary=summary,
+                                 metadata={"renamed_to": new_filename})
+        return collection
+
+    @staticmethod
+    def _move_changelog(old_filename: str, new_filename: str) -> None:
+        if old_filename == new_filename:
+            return
+        from src.core.changelog_manager import changelog_manager
+        old_log = changelog_manager._get_filepath(old_filename)
+        new_log = changelog_manager._get_filepath(new_filename)
+        try:
+            if os.path.exists(old_log) and not os.path.exists(new_log):
+                os.replace(old_log, new_log)
+        except OSError as exc:
+            logger.warning(f"Could not move the undo changelog of {old_filename}: {exc}")
+
     # --- Deck Management ---
 
     def _resolve_safe_deck_path(self, *parts: str) -> str:
