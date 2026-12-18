@@ -25,6 +25,7 @@ from src.ui.storage import storage_page
 from src.ui.auth import complete_login_callback, login_page
 from src.ui.settings import settings_page
 from src.ui.history import history_page
+from src.ui.purchases import purchases_page
 from src.core.audit import audit
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
@@ -122,6 +123,10 @@ def db_editor():
 @ui.page('/settings')
 def settings():
     create_layout(settings_page)
+
+@ui.page('/purchases')
+def purchases():
+    create_layout(purchases_page)
 
 @ui.page('/history')
 def history(request: Request):

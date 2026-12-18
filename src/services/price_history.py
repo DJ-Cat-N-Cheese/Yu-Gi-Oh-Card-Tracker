@@ -219,6 +219,7 @@ class PriceHistoryStore:
         self.legacy_offers_path = legacy_offers_path
         self._lock = threading.RLock()
         self._doc: Optional[Dict[str, Any]] = None
+        self._mtime: Optional[int] = None
         self._listeners: List[Any] = []
 
     # ------------------------------------------------------------------ storage
@@ -233,9 +234,19 @@ class PriceHistoryStore:
             except Exception as exc:  # pragma: no cover - defensive
                 logger.warning("Price history listener failed: %s", exc)
 
+    def _file_mtime(self) -> Optional[int]:
+        try:
+            return os.stat(self.path).st_mtime_ns
+        except OSError:
+            return None
+
     def _load(self) -> Dict[str, Any]:
         if self._doc is not None:
-            return self._doc
+            if self._mtime == self._file_mtime():
+                return self._doc
+            # Another process (CLI, second server) changed the file: re-read it.
+            self._doc = None
+            self._notify()
         with lock_for(self.path):
             doc: Optional[Dict[str, Any]] = None
             if os.path.exists(self.path):
@@ -243,6 +254,8 @@ class PriceHistoryStore:
                     doc = json.load(handle)
                 if not isinstance(doc, dict) or not isinstance(doc.get("series"), dict):
                     raise ValueError(f"{self.path} is not a price history file")
+                if doc.get("schema_version", 0) > SCHEMA_VERSION:
+                    raise ValueError(f"{self.path} has a newer schema_version than this OpenYuGi supports")
             else:
                 doc = {"schema_version": SCHEMA_VERSION, "migrated_from": {}, "series": {}}
                 migrated = self._migrate_legacy(doc)
@@ -255,6 +268,7 @@ class PriceHistoryStore:
                         source="system",
                     )
             self._doc = doc
+            self._mtime = self._file_mtime()
         return doc
 
     def _write(self, doc: Dict[str, Any]) -> None:
@@ -267,6 +281,7 @@ class PriceHistoryStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp, self.path)
+            self._mtime = self._file_mtime()
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)

@@ -205,3 +205,41 @@ def test_remove_order_cards_only_takes_what_the_order_added(stores):
     order = stores.purchases.create_order(data)
     assert remove_order_cards(col, order, "main.json") == 2
     assert col.cards[0].variants[0].entries[0].quantity == 3
+
+
+def fictional_order_pdf(text: str) -> bytes:
+    """A minimal one-page PDF whose text layer holds ``text`` line by line (fictional order)."""
+    lines = [l.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for l in text.strip().splitlines()]
+    ops = ["BT", "/F1 9 Tf", "11 TL", "40 800 Td"] + [f"({l}) Tj T*" for l in lines] + ["ET"]
+    stream = "\n".join(ops).encode("latin-1")
+    objects = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objects) + 1, xref)
+    return bytes(out)
+
+
+def test_cardmarket_order_pdf_parses_rows_and_order_data():
+    from src.services.cardmarket_parser import CardmarketParser
+    from src.services.purchase_import import is_cardmarket_order, order_meta_from_upload
+
+    pdf = fictional_order_pdf(ORDER_TEXT)
+    assert is_cardmarket_order(pdf, "order.pdf")
+    rows, failed = CardmarketParser.parse_file_with_failures(pdf, "order.pdf")
+    assert failed == [] and [(r.quantity, r.name, r.purchase_price) for r in rows] == [
+        (2, "Blue-Eyes White Dragon", 9.95), (1, "Dark Magician", 1.5)]
+    meta = order_meta_from_upload(pdf, "order.pdf")
+    assert (meta.order_id, meta.seller, meta.order_date, meta.shipping, meta.fees, meta.total) == (
+        "9100001", "FictionalCardShop", "2026-11-03", 1.4, 0.1, 22.9)

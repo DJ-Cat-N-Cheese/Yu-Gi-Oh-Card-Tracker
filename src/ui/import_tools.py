@@ -27,6 +27,10 @@ from src.services.importers import (
     StorageConflictPolicy,
 )
 from src.services.review_queue import ReviewQueueService, ReviewResolution
+from src.services import purchase_import
+from src.services.cardmarket_parser import OrderMeta
+from src.services.pricing_service import pricing_service
+from src.services.purchases_service import DuplicateOrderError, PurchaseOrder, purchases_service
 from src.services.ygo_api import ygo_service
 from src.ui.components.uncertainty_review import UncertaintyReviewPanel
 from src.ui.theme import page_header
@@ -125,6 +129,13 @@ class UnifiedImportController:
         self.stage_summary: Optional[ImportStageSummary] = None
         self.dry_run_preview: Optional[ImportDryRunPreview] = None
         self.last_commit_result: Optional[ImportCommitResult] = None
+
+        # Cardmarket purchase exports (#573): "new_cards" or "backfill"
+        self.purchase_mode: str = "new_cards"
+        self.order_meta: Optional[OrderMeta] = None
+        self.duplicate_order: Optional[PurchaseOrder] = None
+        self.backfill_plan: Optional[purchase_import.BackfillPlan] = None
+        self.last_order: Optional[PurchaseOrder] = None
 
         # Backwards-compatible pending_changes mirror (used by test_import_logic.py)
         self.pending_changes: List[PendingChange] = []
@@ -344,6 +355,14 @@ class UnifiedImportController:
             )
         )
         self.stage_summary = summary
+        self.last_order = None
+        self.order_meta = None
+        if summary.source_format == "cardmarket" and purchase_import.is_cardmarket_order(content, filename):
+            try:
+                self.order_meta = await run.io_bound(purchase_import.order_meta_from_upload, content, filename)
+            except Exception as exc:  # the rows were parsed; order data is best effort
+                logger.warning("Could not read Cardmarket order data: %s", exc)
+                self.order_meta = OrderMeta()
         self._sync_pending_changes_mirror()
         await self.refresh_dry_run()
 
@@ -403,7 +422,98 @@ class UnifiedImportController:
             )
         )
         self.dry_run_preview = preview
+        self._refresh_purchase_preview()
         return preview
+
+    @property
+    def is_purchase_import(self) -> bool:
+        return self.order_meta is not None
+
+    @property
+    def records_order(self) -> bool:
+        """New-cards mode records the order only when cards are added (ADD mode)."""
+        return self.is_purchase_import and (self.purchase_mode == "backfill" or self.import_mode == "ADD")
+
+    def _order_for(self, items: List[Any], linked: Optional[set] = None):
+        return purchase_import.build_order(
+            self.order_meta or OrderMeta(), items, self.selected_collection,
+            linked=linked, filename=self.last_uploaded_filename,
+        )
+
+    def _refresh_purchase_preview(self) -> None:
+        self.duplicate_order = None
+        self.backfill_plan = None
+        if not self.is_purchase_import:
+            return
+        items = self.session.get_committable_items()
+        data, fingerprint = self._order_for(items)
+        self.duplicate_order = purchases_service.find_duplicate("cardmarket", data.external_order_id, fingerprint)
+        if self.purchase_mode == "backfill" and self.target_collection_obj is not None:
+            self.backfill_plan = purchase_import.plan_backfill(
+                self.target_collection_obj, items, self.order_meta.order_date if self.order_meta else None,
+            )
+
+    async def set_purchase_mode(self, mode: str) -> None:
+        if mode not in purchase_import.MODES:
+            return
+        self.purchase_mode = mode
+        await self.refresh_dry_run()
+        self.trigger_refresh()
+
+    def _record_order(self, items: List[Any], linked: Optional[set]) -> PurchaseOrder:
+        data, fingerprint = self._order_for(items, linked)
+        order = purchases_service.create_order(data, source="cardmarket-import", import_fingerprint=fingerprint)
+        points = purchase_import.price_points(order)
+        if points:
+            pricing_service.history.add_points(points, summary=f"Purchase prices from order {order.external_order_id or order.id}")
+        return order
+
+    async def commit_backfill(self) -> None:
+        """Backfill mode: fill purchase price/date on existing entries, record the order and price points."""
+        if not self.selected_collection:
+            ui.notify("Please select a target collection first.", type="warning")
+            return
+        target_col = await run.io_bound(persistence.load_collection, self.selected_collection)
+        self.target_collection_obj = target_col
+        self._refresh_purchase_preview()
+        if self.duplicate_order is not None:
+            ui.notify("This order was already imported.", type="warning")
+            return
+        items = list(self.session.get_committable_items())
+        plan = self.backfill_plan
+        if plan is None or not plan.matched_items:
+            ui.notify("None of the order's cards are in this collection.", type="warning")
+            return
+        order_date = self.order_meta.order_date if self.order_meta else None
+        matched = [items[i] for i in plan.matched_items]
+
+        def run_backfill() -> PurchaseOrder:
+            with audit.batch("Cardmarket purchase backfill", source="import"):
+                changed = purchase_import.apply_backfill(target_col, matched, order_date)
+                if changed:
+                    persistence.save_collection(target_col, self.selected_collection)
+                return self._record_order(items, set(plan.matched_items))
+
+        try:
+            order = await audit_io_bound(run_backfill)
+        except DuplicateOrderError:
+            ui.notify("This order was already imported.", type="warning")
+            return
+        except ValueError as exc:
+            ui.notify(f"Could not save: {exc}", type="negative")
+            return
+        self.last_order = order
+        self.session.auto_matched = []
+        self.session.resolved_from_review = {}
+        self._sync_pending_changes_mirror()
+        await self.load_target_collection()
+        await self.refresh_dry_run()
+        ui.notify(
+            f"Backfilled purchase data on {plan.entries_changed} entr{'y' if plan.entries_changed == 1 else 'ies'}; "
+            f"{plan.skipped} item(s) not in the collection were skipped. Order recorded.",
+            type="positive",
+        )
+        self.trigger_refresh()
 
     async def handle_review_resolved(self, resolutions: List[ReviewResolution]) -> None:
         self.session.on_review_resolved(resolutions)
@@ -418,9 +528,21 @@ class UnifiedImportController:
         self.trigger_refresh()
 
     async def commit_import(self) -> None:
+        if self.is_purchase_import and self.purchase_mode == "backfill":
+            await self.commit_backfill()
+            return
         if not self.selected_collection:
             ui.notify("Please select a target collection first.", type="warning")
             return
+        if self.records_order:
+            self._refresh_purchase_preview()
+            if self.duplicate_order is not None:
+                ui.notify("This order was already imported; nothing was added.", type="warning")
+                return
+            order_date = self.order_meta.order_date if self.order_meta else None
+            for item in self.session.get_committable_items():
+                if order_date and not item.purchase_date:
+                    item.purchase_date = order_date
 
         target_col = await run.io_bound(persistence.load_collection, self.selected_collection)
         self.target_collection_obj = target_col
@@ -445,9 +567,16 @@ class UnifiedImportController:
             self.trigger_refresh()
             return
 
+        records_order = self.records_order
+        operation = "Cardmarket purchase import" if records_order else "Collection import"
         try:
-            with audit.batch("Collection import", source="import"):
+            with audit.batch(operation, source="import"):
                 await audit_io_bound(persistence.save_collection, target_col, self.selected_collection)
+                if records_order:
+                    try:
+                        self.last_order = await audit_io_bound(self._record_order, committable_before, None)
+                    except DuplicateOrderError:
+                        ui.notify("Cards added; the order itself was already recorded.", type="warning")
         except ValueError as exc:
             logger.error("Import save rejected for %r: %s", self.selected_collection, exc)
             ui.notify(f"Could not save collection: {exc}", type="negative")
@@ -914,8 +1043,12 @@ def import_tools_page() -> None:
                     def render_step3_commit() -> None:
                         preview = controller.dry_run_preview
                         pending_cnt = len(controller.session.get_pending_review_items())
+                        backfill = controller.is_purchase_import and controller.purchase_mode == "backfill"
 
-                        if preview is not None:
+                        if controller.is_purchase_import:
+                            render_purchase_panel()
+
+                        if preview is not None and not backfill:
                             with ui.row().classes("w-full gap-4 flex-wrap mb-3"):
                                 with ui.card().classes("p-3 bg-gray-950 border border-gray-700"):
                                     ui.label("Mode").classes("text-xs text-gray-400")
@@ -973,13 +1106,88 @@ def import_tools_page() -> None:
                                 and preview.items_to_commit > 0
                                 and (pending_cnt == 0 or controller.acknowledge_unresolved)
                             )
+                            label = f"Commit Import ({preview.items_to_commit if preview else 0} items)"
+                            if controller.records_order and controller.duplicate_order is not None:
+                                can_click_commit = False
+                            if backfill:
+                                plan = controller.backfill_plan
+                                changed = plan.entries_changed if plan else 0
+                                can_click_commit = bool(plan and plan.matched_items) and controller.duplicate_order is None
+                                label = f"Backfill Prices ({changed} entr{'y' if changed == 1 else 'ies'})"
                             commit_btn = ui.button(
-                                f"Commit Import ({preview.items_to_commit if preview else 0} items)",
+                                label,
                                 icon="check_circle",
                                 on_click=controller.commit_import,
                             ).props("color=positive unelevated").classes("px-6 font-bold")
                             if not can_click_commit:
                                 commit_btn.disable()
+
+                    def render_purchase_panel() -> None:
+                        meta = controller.order_meta
+                        items = controller.session.get_committable_items()
+                        with ui.card().classes("w-full p-3 mb-3 bg-gray-950 border border-purple-700/60").props(
+                            'data-testid="purchase-import-panel"'
+                        ):
+                            ui.label("Cardmarket purchase export").classes("text-sm font-bold text-white")
+                            facts = [
+                                f"Order {meta.order_id}" if meta.order_id else "No order number found",
+                                f"Seller {meta.seller}" if meta.seller else None,
+                                f"Date {meta.order_date}" if meta.order_date else "No order date found",
+                                f"Total {meta.total:.2f} {meta.currency}" if meta.total is not None else None,
+                            ]
+                            ui.label(" · ".join(f for f in facts if f)).classes("text-xs text-gray-300")
+                            ui.toggle(
+                                purchase_import.MODES,
+                                value=controller.purchase_mode,
+                                on_change=lambda e: controller.set_purchase_mode(e.value),
+                            ).props("dense no-caps color=purple").classes("mt-2")
+                            if controller.duplicate_order is not None:
+                                dup = controller.duplicate_order
+                                ui.label(
+                                    f"Already imported: this order was recorded on {dup.created_at[:10]}. "
+                                    "Importing it again is blocked; open Purchases to review it."
+                                ).classes("text-xs font-bold text-amber-300 mt-2").props('role="alert"')
+                            if controller.purchase_mode == "new_cards":
+                                note = (
+                                    f"Adds the {len(items)} card line(s) to the collection as usual, records one purchase "
+                                    "order linked to them, sets the purchase date to the order date and records each "
+                                    "card's price as a 'cardmarket-purchase' price point."
+                                )
+                                if controller.import_mode != "ADD":
+                                    note = "The order is only recorded in Add mode; with this mode only the collection changes."
+                                ui.label(note).classes("text-xs text-gray-400 mt-2")
+                                return
+                            ui.label(
+                                "Only purchase price, purchase date and the order record change. Quantities, storage and "
+                                "every other field stay as they are; cards not in the collection are skipped."
+                            ).classes("text-xs text-gray-400 mt-2")
+                            plan = controller.backfill_plan
+                            if plan is None:
+                                ui.label("Select a target collection to see the changes.").classes("text-xs text-amber-200")
+                                return
+                            rows = []
+                            for row in plan.rows:
+                                if not row["matched"]:
+                                    rows.append({"card": row["card"], "printing": f"{row['set_code']} · {row['condition']}",
+                                                 "price": "—", "date": "—", "status": "Not in collection: skipped"})
+                                    continue
+                                for change in row["entries"]:
+                                    old_p = change["old_price"] or 0
+                                    rows.append({
+                                        "card": row["card"],
+                                        "printing": f"{row['set_code']} · {row['condition']} · {change['storage'] or 'No storage'} · x{change['quantity']}",
+                                        "price": f"{old_p:.2f} → {change['new_price'] or 0:.2f}",
+                                        "date": f"{change['old_date'] or '—'} → {change['new_date'] or '—'}",
+                                        "status": "Updates" if change["changes"] else "Already up to date",
+                                    })
+                            cols = [{"name": k, "label": lbl, "field": k, "align": "left"} for k, lbl in (
+                                ("card", "Card"), ("printing", "Printing / entry"), ("price", "Purchase price"),
+                                ("date", "Purchase date"), ("status", "Change"))]
+                            ui.table(columns=cols, rows=rows).props("dark dense flat").classes("w-full mt-2")
+                            ui.label(
+                                f"{plan.entries_changed} entr{'y' if plan.entries_changed == 1 else 'ies'} change · "
+                                f"{len(plan.matched_items)} order line(s) matched · {plan.skipped} skipped"
+                            ).classes("text-xs text-green-300 mt-1")
 
                     render_step3_commit()
                     controller.register_refresh(render_step3_commit.refresh)

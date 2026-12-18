@@ -1,8 +1,10 @@
-from nicegui import ui, run
+from nicegui import background_tasks, ui, run
 from src.core.models import ApiCardSet
 from src.services.ygo_api import ApiCard, ygo_service
 from src.services.image_manager import image_manager
 from src.services.pricing_service import pricing_service
+from src.services.purchases_service import purchases_service
+from src.services.async_utils import io_bound
 from src.core.utils import transform_set_code, generate_variant_id, normalize_set_code, extract_language_code, LANGUAGE_COUNTRY_MAP
 from src.core.constants import CARD_CONDITIONS
 from typing import List, Optional, Dict, Set, Callable, Any
@@ -841,6 +843,30 @@ class SingleCardView:
                             render_chart()
 
                         chart_container = ui.element('div').classes('oy-single-card-chart w-full mb-5')
+                        purchases_container = ui.element('div').classes('w-full mb-5').props('data-testid="variant-purchases"')
+
+                        async def render_purchases(var_id: str) -> None:
+                            try:
+                                rows = await io_bound(purchases_service.purchases_for_variant, card.id, var_id)
+                                basis = await io_bound(purchases_service.cost_basis, card.id, var_id)
+                            except Exception as exc:
+                                logger.warning("Could not load purchases for %s: %s", var_id, exc)
+                                return
+                            if purchases_container.is_deleted:
+                                return
+                            purchases_container.clear()
+                            if not rows:
+                                return
+                            with purchases_container:
+                                ui.label('Purchase History').classes('text-sm font-bold text-gray-300 mb-1')
+                                for cur, b in sorted(basis.items()):
+                                    ui.label(f"Cost basis: {b['quantity']} bought, average {b['average']:.2f} {cur}"
+                                             ).classes('text-xs text-gray-400')
+                                for r in rows[:20]:
+                                    parts = [r['order_date'] or 'No date', r['seller'] or r['platform'],
+                                             f"{r['quantity']}× {r['unit_price']:.2f} {r['currency']}",
+                                             r['condition'] or '', r['language'] or '']
+                                    ui.link(' · '.join(p for p in parts if p), '/purchases').classes('text-xs block')
 
                         def calculate_daily_averages(card_id: str, var_id: str) -> List[Dict[str, float]]:
                             if not card_id or not var_id:
@@ -896,6 +922,7 @@ class SingleCardView:
                                 matched_variant_id = generate_variant_id(card.id, final_code, input_state['rarity'], input_state['image_id'])
 
                             daily_averages = calculate_daily_averages(card.id, matched_variant_id)
+                            background_tasks.create(render_purchases(matched_variant_id), name='variant-purchases')
 
                             with chart_container:
                                 if daily_averages:
