@@ -557,7 +557,7 @@ def test_r1_02_r1_07_r1_09_layout_banner_and_confirm_assets():
     from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS
 
     two_col = PLAYTEST_BOARD_CSS.split("@media (max-width: 1500px)")[1].split("@media")[0]
-    assert ".oy-vp-preview { position: static; }" in two_col  # R1-02: no sticky overlap
+    assert ".oy-vp-shell .oy-vp-preview { position: static; }" in two_col  # R1-02: no sticky overlap (selector must out-rank the base rule)
     banner = PLAYTEST_BOARD_CSS.split(".oy-vp-banner {")[1].split("}")[0]
     assert "bottom: 6px" in banner and "top:" not in banner  # R1-07: over own hand
     assert "window.confirm" not in PLAYTEST_BOARD_JS  # R1-09: in-app dialog

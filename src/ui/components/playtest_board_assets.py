@@ -40,8 +40,8 @@ PLAYTEST_BOARD_CSS = """
   }
   /* Preview and controls share the right column: no sticky preview here, or it would
      slide over the LP panels while the column scrolls. */
-  .oy-vp-preview { position: static; }
-  .oy-vp-side { max-height: none; }
+  .oy-vp-shell .oy-vp-preview { position: static; }
+  .oy-vp-shell .oy-vp-side { max-height: none; }
   .oy-vp-preview .oy-vp-pv-card { grid-template-columns: 96px minmax(0, 1fr); }
   .oy-vp-preview .oy-vp-pv-art { width: 96px; }
   .oy-vp-preview .oy-vp-pv-desc { max-height: 150px; }
