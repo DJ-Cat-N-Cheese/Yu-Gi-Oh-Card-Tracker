@@ -1,7 +1,8 @@
 from nicegui import ui, run
 from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
-from src.ui.save_conflict import save_collection_from_ui
+from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui
+from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, Card, CardMetadata
@@ -1228,70 +1229,53 @@ class CollectionPage:
             ui.notify('Resolve the unsaved change first; nothing was undone.', type='warning')
             return
 
-        last_change = changelog_manager.undo_last_change(col_name)
-        if last_change:
-            # Batch Undo
-            if last_change.get('type') == 'batch':
-                changes = last_change.get('changes', [])
-                count = 0
-                if self.state['current_collection']:
-                    col = self.state['current_collection']
-                    for c in changes:
-                        action = c['action']
-                        qty = c['quantity']
-                        data = c['card_data']
-                        revert_qty = -qty if action == 'ADD' else qty
+        col = self.state['current_collection']
+        if not col:
+            return
 
-                        api_card = self.api_card_map.get(data['card_id'])
-                        if api_card:
-                             CollectionEditor.apply_change(
-                                 collection=col,
-                                 api_card=api_card,
-                                 set_code=data.get('set_code', ''),
-                                 rarity=data.get('rarity', ''),
-                                 language=data['language'],
-                                 quantity=revert_qty,
-                                 condition=data['condition'],
-                                 first_edition=data['first_edition'],
-                                 image_id=data.get('image_id'),
-                                 variant_id=data.get('variant_id'),
-                                 mode='ADD'
-                             )
-                             count += 1
+        def revert(work, change):
+            entries = change.get('changes', []) if change.get('type') == 'batch' else [change]
+            for c in entries:
+                data = c['card_data']
+                revert_qty = -c['quantity'] if c['action'] == 'ADD' else c['quantity']
+                api_card = self.api_card_map.get(data['card_id'])
+                if not api_card:
+                    raise ValueError("Card data not found for undo.")
+                CollectionEditor.apply_change(
+                    collection=work,
+                    api_card=api_card,
+                    set_code=data.get('set_code', ''),
+                    rarity=data.get('rarity', ''),
+                    language=data['language'],
+                    quantity=revert_qty,
+                    condition=data['condition'],
+                    first_edition=data['first_edition'],
+                    image_id=data.get('image_id'),
+                    variant_id=data.get('variant_id'),
+                    mode='ADD'
+                )
 
-                    await save_collection_from_ui(col, col_name)
-                    ui.notify(f"Undid batch: {last_change.get('description')}", type='positive')
-                    await self.load_data(keep_page=True)
-                    self.render_header.refresh()
-                return
-
-            # Single Undo
-            action = last_change['action']
-            qty = last_change['quantity']
-            data = last_change['card_data']
-            revert_qty = -qty if action == 'ADD' else qty
-
-            api_card = self.api_card_map.get(data['card_id'])
-            if api_card:
-                 await self.save_card_change(
-                     api_card=api_card,
-                     set_code=data.get('set_code', ''),
-                     rarity=data.get('rarity', ''),
-                     language=data['language'],
-                     quantity=revert_qty,
-                     condition=data['condition'],
-                     first_edition=data['first_edition'],
-                     image_id=data.get('image_id'),
-                     variant_id=data.get('variant_id'),
-                     mode='ADD',
-                     skip_log=True
-                 )
-                 ui.notify(f"Undid: {action}", type='positive')
-                 self.render_header.refresh()
-            else:
-                ui.notify("Error: Card data not found for undo.", type='negative')
-        else:
+        # Revert on a copy, save it, and only then mark the change undone (#600):
+        # a refused save leaves the page and the changelog as they were.
+        try:
+            undone = await undo_collection_from_ui(col, col_name, changelog_manager, revert)
+        except SaveConflictError:
+            return  # the dialog explains it; Undo can be retried
+        except Exception as e:
+            logger.error(f"Undo failed: {e}")
+            ui.notify(f"Undo failed: {e}", type='negative')
+            return
+        if not undone:
             ui.notify("Nothing to undo.", type='warning')
+            return
+        last_change, saved = undone
+        self.state['current_collection'] = saved
+        if last_change.get('type') == 'batch':
+            ui.notify(f"Undid batch: {last_change.get('description')}", type='positive')
+        else:
+            ui.notify(f"Undid: {last_change['action']}", type='positive')
+        await self.load_data(keep_page=True)
+        self.render_header.refresh()
 
     async def save_card_change(self, api_card: ApiCard, set_code, rarity, language, quantity, condition, first_edition, image_id: Optional[int] = None, variant_id: Optional[str] = None, mode: str = 'SET', skip_log: bool = False, storage_location: Optional[str] = None, **kwargs):
         if not self.state['current_collection']:

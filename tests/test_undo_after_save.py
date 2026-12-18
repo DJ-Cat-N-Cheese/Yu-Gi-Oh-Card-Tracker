@@ -210,3 +210,104 @@ def test_debounced_save_runs_in_the_page_context(module, cls, method):
 
     run(scenario())
     assert entered == ["in", "saved"]
+
+
+# --------------------------------------------------------------------------- Undo Last itself
+
+
+def _api_card():
+    from src.core.models import ApiCard
+    return ApiCard(id=99, name="Card", type="Spell Card", frameType="spell", desc="")
+
+
+def _collection_with_card():
+    from src.services.collection_editor import CollectionEditor
+    col = Collection(name="c")
+    CollectionEditor.apply_change(collection=col, api_card=_api_card(), set_code="LOB-001", rarity="Common",
+                                  language="EN", quantity=1, condition="Near Mint", first_edition=False, mode="ADD")
+    return col
+
+
+def _qty(col):
+    return sum(e.quantity for c in col.cards for v in c.variants for e in v.entries)
+
+
+def test_collection_undo_marks_undone_only_after_its_save(cm, conflict):
+    page = collection.CollectionPage.__new__(collection.CollectionPage)
+    col = _collection_with_card()
+    page.state = {"current_collection": col, "selected_file": "c.json"}
+    page.save_task = None
+    page.pending_log = PendingChangelog(cm)
+    page.api_card_map = {99: _api_card()}
+    page.load_data = AsyncMock()
+    page.render_header = MagicMock()
+    refused = save_conflict.io_bound
+    with patch.object(collection, "ui"), patch.object(collection, "changelog_manager", cm):
+        run(page.undo_last_action())  # refused
+        assert refused.await_count == 1
+        assert _ids(cm) == [99] and page.state["current_collection"] is col and _qty(col) == 1
+        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)) as save:
+            run(page.undo_last_action())  # retry works
+    assert _ids(cm) == []
+    assert _qty(save.call_args.args[1]) == 0
+
+
+def test_storage_undo_marks_undone_only_after_its_save(cm, conflict):
+    page = storage.StoragePage.__new__(storage.StoragePage)
+    col = _collection_with_card()
+    page.state = {"current_collection": col, "selected_collection_file": "c.json", "current_storage": None,
+                  "in_storage_only": False}
+    page.save_lock = asyncio.Lock()
+    page.save_task = None
+    page.pending_log = PendingChangelog(cm)
+    page._update_view_model = AsyncMock()
+    page.render_undo_button = MagicMock()
+    cache = MagicMock(_cards_cache={"en": [_api_card()]})
+    refused = save_conflict.io_bound
+    with patch.object(storage, "ui"), patch.object(storage, "ygo_service", cache), \
+            patch.object(storage, "changelog_manager", cm), \
+            patch.object(storage, "config_manager", MagicMock(get_language=MagicMock(return_value="en"))):
+        run(page.undo_last_action())
+        assert refused.await_count == 1
+        assert _ids(cm) == [99] and page.state["current_collection"] is col and _qty(col) == 1
+        page.save_lock = asyncio.Lock()
+        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+            run(page.undo_last_action())
+    assert _ids(cm) == [] and _qty(page.state["current_collection"]) == 0
+
+
+def test_deck_undo_marks_undone_only_after_its_save(tmp_path):
+    cm = ChangelogManager(str(tmp_path / "decks"), entity_type="deck")
+    cm.log_change("main_D.ydk", "ADD", {"card_id": 7, "target_zone": "main"}, 1)
+    page = deck_builder.DeckBuilderPage.__new__(deck_builder.DeckBuilderPage)
+    deck = Deck(main=[1, 7])
+    page.state = {"current_deck": deck, "current_deck_name": "D", "current_deck_group": "main"}
+    page.deck_changelog_manager = cm
+    page.pending_log = PendingChangelog(cm)
+    page._save_client = None
+    page._save_debounce_task = None
+    page._pending_save_payload = None
+    for name in ("refresh_zone", "_refresh_downstream_zones", "update_zone_headers", "render_header"):
+        setattr(page, name, MagicMock())
+    refused = AsyncMock(side_effect=SaveConflictError("Deck main/D.ydk", ["x"]))
+    with patch.object(deck_builder, "ui"), patch.object(deck_builder, "ask_deck_reload"), \
+            patch.object(deck_builder, "run", MagicMock(io_bound=refused)):
+        run(page.undo_last_action())
+    assert len(cm.load_history("main_D.ydk")) == 1 and page.state["current_deck"].main == [1, 7]
+    with patch.object(deck_builder, "ui"), patch.object(deck_builder, "run", MagicMock(io_bound=AsyncMock())):
+        run(page.undo_last_action())
+    assert cm.load_history("main_D.ydk") == [] and page.state["current_deck"].main == [1]
+
+
+def test_import_undo_is_kept_when_its_save_fails():
+    from src.services.import_session import ImportSession
+
+    session = ImportSession.__new__(ImportSession)
+    snapshot = MagicMock(collection_data={"name": "c"}, committed_auto_matched=[], committed_resolved_from_review={},
+                         detached_review_item_ids=[], snapshot_id="s", filename="c.json", description="d")
+    session._undo_stack = [snapshot]
+    session.auto_matched, session.resolved_from_review, session.review_item_ids = [], {}, []
+    assert session.undo_last_commit().undone
+    assert not session.can_undo()
+    assert session.cancel_last_undo()
+    assert session.can_undo() and session._undo_stack == [snapshot]

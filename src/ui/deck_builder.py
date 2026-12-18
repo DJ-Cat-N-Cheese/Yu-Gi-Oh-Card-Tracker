@@ -2697,7 +2697,7 @@ class DeckBuilderPage:
             ui.notify("Resolve the unsaved change first; nothing was undone.", type='warning')
             return
 
-        last_change = self.deck_changelog_manager.undo_last_change(filename)
+        last_change = self.deck_changelog_manager.get_last_change(filename)
         if not last_change:
             ui.notify("Nothing to undo.", type='warning')
             return
@@ -2705,74 +2705,55 @@ class DeckBuilderPage:
         action = last_change['action']
         data = last_change['card_data']
         quantity = last_change['quantity']
+        card_id = data['card_id']
+        to_zone = data['target_zone']
+        from_zone = data.get('from_zone')
 
-        deck = self.state['current_deck']
+        # Revert on a copy, save it, and only then mark the change undone (#600):
+        # a refused save leaves the editor and the changelog as they were.
+        work = copy.deepcopy(self.state['current_deck'])
+        touched: List[str] = []
+        if action == 'ADD' and hasattr(work, to_zone):
+            target_list = getattr(work, to_zone)
+            for _ in range(quantity):
+                if card_id in target_list:
+                    target_list.remove(card_id)
+            touched = [to_zone]
+        elif action == 'REMOVE' and hasattr(work, to_zone):
+            getattr(work, to_zone).extend([card_id] * quantity)
+            touched = [to_zone]
+        elif action == 'MOVE' and from_zone and hasattr(work, to_zone) and hasattr(work, from_zone):
+            if card_id not in getattr(work, to_zone):
+                ui.notify("Undo Failed: Card not found in target zone.", type='negative')
+                return
+            getattr(work, to_zone).remove(card_id)
+            getattr(work, from_zone).append(card_id)
+            touched = [to_zone, from_zone]
 
         try:
-            if action == 'ADD':
-                # Revert: Remove cards
-                card_id = data['card_id']
-                zone = data['target_zone']
-                if hasattr(deck, zone):
-                    target_list = getattr(deck, zone)
-                    removed_count = 0
-                    for _ in range(quantity):
-                        if card_id in target_list:
-                            target_list.remove(card_id)
-                            removed_count += 1
-
-                    if zone == 'main':
-                        self.state['test_hand_state'] = None
-                    ui.notify(f"Undid Add.", type='positive')
-                    self.refresh_zone(zone)
-                    self._refresh_downstream_zones(zone)
-
-            elif action == 'REMOVE':
-                # Revert: Add cards back
-                card_id = data['card_id']
-                zone = data['target_zone']
-                if hasattr(deck, zone):
-                    target_list = getattr(deck, zone)
-                    for _ in range(quantity):
-                        target_list.append(card_id)
-
-                    if zone == 'main':
-                        self.state['test_hand_state'] = None
-                    ui.notify(f"Undid Remove.", type='positive')
-                    self.refresh_zone(zone)
-                    self._refresh_downstream_zones(zone)
-
-            elif action == 'MOVE':
-                # Revert: Move back from target to source
-                card_id = data['card_id']
-                to_zone = data['target_zone']
-                from_zone = data.get('from_zone')
-
-                if from_zone and hasattr(deck, to_zone) and hasattr(deck, from_zone):
-                    to_list = getattr(deck, to_zone)
-                    from_list = getattr(deck, from_zone)
-
-                    if card_id in to_list:
-                        to_list.remove(card_id)
-                        from_list.append(card_id)
-
-                        if 'main' in (to_zone, from_zone):
-                            self.state['test_hand_state'] = None
-                        ui.notify(f"Undid Move.", type='positive')
-                        self.refresh_zone(to_zone)
-                        self.refresh_zone(from_zone)
-                        self._refresh_downstream_zones(from_zone)
-                        self._refresh_downstream_zones(to_zone)
-                    else:
-                        ui.notify("Undo Failed: Card not found in target zone.", type='negative')
-
-            self.schedule_deck_save()
-            self.update_zone_headers()
-            self.render_header.refresh() # Update Undo button availability
-
+            self.cancel_pending_save()
+            await self._save_deck_copy(work, f"{self.state['current_deck_name']}.ydk",
+                                       self.state['current_deck_group'])
+        except SaveConflictError:
+            return  # the dialog explains it; Undo can be retried
         except Exception as e:
             logger.error(f"Undo failed: {e}", exc_info=True)
             ui.notify(f"Undo failed: {e}", type='negative')
+            return
+        self.deck_changelog_manager.undo_last_change(filename)
+
+        try:
+            self.state['current_deck'] = work
+            if 'main' in touched:
+                self.state['test_hand_state'] = None
+            ui.notify(f"Undid {action.capitalize()}.", type='positive')
+            for zone in touched:
+                self.refresh_zone(zone)
+                self._refresh_downstream_zones(zone)
+            self.update_zone_headers()
+            self.render_header.refresh() # Update Undo button availability
+        except Exception as e:
+            logger.error(f"Undo refresh failed: {e}", exc_info=True)
 
     def open_pull_list_dialog(self):
         """Opens the Physical Storage Pull-List grouped by storage_location and storage_position."""

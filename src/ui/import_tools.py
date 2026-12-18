@@ -520,6 +520,8 @@ class UnifiedImportController:
             await self.refresh_dry_run()
             ui.notify(undo_res.message, type="positive")
         except Exception as exc:
+            # Not saved: keep the import undoable and the staging area as it was (#600).
+            self.session.cancel_last_undo()
             logger.error("Undo save failed: %s", exc)
             ui.notify(f"Undo failed: {exc}", type="negative")
         self.trigger_refresh()
