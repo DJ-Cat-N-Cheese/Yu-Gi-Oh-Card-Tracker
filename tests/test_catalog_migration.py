@@ -202,6 +202,8 @@ def test_possible_deletion_actions_validate_ids_and_states(setup):
         asyncio.run(service.resolve_possible_deletions(None, "explode", "en"))
     assert asyncio.run(service.resolve_possible_deletions(None, "undo", "en"))["changed"] == 0  # nothing applied
     assert asyncio.run(service.resolve_possible_deletions(None, "dismiss", "en"))["changed"] == 4
+    dismissed = audit.query(entity_type="catalog_overlay", action="possible_deletions_dismiss")["items"]
+    assert dismissed and dismissed[0]["metadata"]["count"] == 4  # R3-01: a dismissal is in the history
     assert asyncio.run(service.resolve_possible_deletions(None, "apply", "en"))["changed"] == 4
     assert asyncio.run(service.resolve_possible_deletions(None, "undo", "en"))["changed"] == 4
 

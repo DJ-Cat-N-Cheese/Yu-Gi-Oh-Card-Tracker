@@ -11,17 +11,16 @@ from __future__ import annotations
 import re
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import Body, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from src.api.auth import require_method_scope, require_scope
+from src.api.common import ADMIN, _io_bound, make_router
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services import catalog_overlay
 from src.services.banlist_service import banlist_service
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
 
-router = APIRouter(prefix="/api/v1", tags=["catalog"], dependencies=[Depends(require_method_scope)])
-ADMIN = [Depends(require_scope("admin"))]
+router = make_router("catalog")
 
 LANGUAGE_PATTERN = r"^[a-z]{2}$"
 _BANLIST_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.\-]{0,99}$")
@@ -449,7 +448,4 @@ async def refresh_banlists() -> List[str]:
     return await _io(banlist_service.get_banlists)
 
 
-async def _io(func, *args, **kwargs):
-    from src.services.async_utils import io_bound
-
-    return await io_bound(func, *args, **kwargs)
+_io = _io_bound

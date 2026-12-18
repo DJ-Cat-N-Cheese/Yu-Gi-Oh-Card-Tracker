@@ -278,6 +278,20 @@ def test_write_key_can_mutate_collections_but_not_admin_routes(api):
         ('POST', '/api/v1/db/import/set', {'url': 'https://yugipedia.com/wiki/X'}),
         ('GET', '/api/v1/keys', None),
         ('POST', '/api/v1/keys', {'name': 'escalate', 'scope': 'admin'}),
+        # Catalog administration (routes_catalog, registered in AREA_ROUTERS)
+        ('PUT', '/api/v1/db/overlay', {'schema_version': 1, 'languages': {}}),
+        ('POST', '/api/v1/db/refresh', {}),
+        ('PATCH', '/api/v1/db/cards/1', {'desc': 'x'}),
+        ('DELETE', '/api/v1/db/cards/1', None),
+        ('POST', '/api/v1/db/cards/1/variants', {'set_code': 'A-1', 'set_rarity': 'Common'}),
+        ('POST', '/api/v1/db/sets/LOB/rename', {'new_prefix': 'LOB2'}),
+        ('DELETE', '/api/v1/db/sets/LOB', None),
+        ('PUT', '/api/v1/banlists/x', {'cards': {}}),
+        ('POST', '/api/v1/banlists/refresh', None),
+        ('POST', '/api/v1/db/overlay/migration', None),
+        ('POST', '/api/v1/db/overlay/migration/possible-deletions', {'action': 'apply'}),
+        ('GET', '/api/v1/db/overlay/migration/report', None),
+        ('DELETE', '/api/v1/db/cards/1/edits', None),
     ):
         response = api.client.request(method, path, headers=headers, json=body)
         assert response.status_code == 403, (method, path)
@@ -476,6 +490,7 @@ def test_every_registered_api_route_declares_a_scope():
 
     api_paths = {route.path for route in iter_routes(main.app.router.routes) if route.path.startswith('/api/')}
     assert {'/api/v1/collections', '/api/v1/keys', '/api/docs', '/api/openapi.json'} <= api_paths
+    assert {'/api/v1/db/overlay', '/api/v1/db/overlay/migration', '/api/v1/db/cards/{card_id}/variants'} <= api_paths
     assert unscoped_api_routes(main.app) == []
 
 

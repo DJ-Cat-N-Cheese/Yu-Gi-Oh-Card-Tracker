@@ -1146,10 +1146,22 @@ class YugiohService:
 
         state = {"apply": "applied", "dismiss": "dismissed", "undo": "pending"}[action]
         now = catalog_overlay.utc_now()
+        before_states = {row["id"]: row.get("state", "pending") for row in chosen}
         for row in chosen:
             row["state"] = state
             row["resolved_at"] = now if state != "pending" else None
         await self._run_off_loop(catalog_migration.write_report, path, report)
+        # Apply and undo of applied rows change the overlay (recorded there); a dismissal or
+        # reopening only changes the report, so it gets its own history entry.
+        review_only = [row["id"] for row in chosen if row not in undo_applied] if action != "apply" else []
+        if review_only:
+            verb = "Dismissed" if action == "dismiss" else "Reopened"
+            audit.record("catalog_overlay", language, f"possible_deletions_{action}",
+                         before={i: before_states[i] for i in review_only[:200]},
+                         after={i: state for i in review_only[:200]},
+                         summary=f"{verb} {len(review_only)} possible deletions in the migration report",
+                         metadata={"language": language, "action": action, "count": len(review_only),
+                                   "ids": review_only[:200]})
         return {"action": action, "changed": len(chosen), "ids": [row["id"] for row in chosen]}
 
     @audited("Edit card")

@@ -331,7 +331,44 @@ ADMIN_CALLS = [
     ("DELETE", "/api/v1/db/sets/LOB", None),
     ("PUT", "/api/v1/banlists/TCG", {"cards": {}}),
     ("POST", "/api/v1/banlists/refresh", None),
+    ("POST", "/api/v1/db/overlay/migration", None),
+    ("POST", "/api/v1/db/overlay/migration/possible-deletions", {"action": "apply"}),
+    ("GET", "/api/v1/db/overlay/migration/report", None),
+    ("DELETE", "/api/v1/db/cards/1/edits", None),
 ]
+READ_CALLS = [
+    ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/migration"),
+    ("GET", "/api/v1/banlists"), ("GET", "/api/v1/banlists/TCG"),
+]
+
+
+def _template(path: str) -> str:
+    for concrete, template in (("/cards/1", "/cards/{card_id}"), ("/variants/v", "/variants/{variant_id}"),
+                               ("/sets/LOB", "/sets/{prefix}"), ("/banlists/TCG", "/banlists/{name}")):
+        path = path.replace(concrete, template)
+    return path
+
+
+# Read by tests/test_api_storage_settings_coverage.py: the catalog area's scope table.
+CATALOG_SCOPE_TABLE = {(m, _template(p)): "admin" for m, p, _ in ADMIN_CALLS} | {
+    (m, _template(p)): "read" for m, p in READ_CALLS}
+
+
+def test_catalog_scope_table_names_every_catalog_route():
+    """R1-09: routes_catalog is an AREA_ROUTERS area; each of its routes is scope-tested here."""
+    from src.api import routes_catalog
+    from src.api.auth import iter_routes
+    from src.api.routes import AREA_ROUTERS
+
+    assert routes_catalog.router in AREA_ROUTERS
+    present = {(m, r.path) for r in iter_routes(routes_catalog.router.routes) for m in r.methods}
+    assert present == set(CATALOG_SCOPE_TABLE)
+
+
+def test_catalog_reads_need_only_read_scope(api):
+    for method, path in READ_CALLS:
+        assert api.client.request(method, path, headers=_h(api.keys["read"])).status_code in (200, 404), path
+        assert api.client.request(method, path).status_code == 401
 
 
 @pytest.mark.parametrize("scope", ["read", "write"])
