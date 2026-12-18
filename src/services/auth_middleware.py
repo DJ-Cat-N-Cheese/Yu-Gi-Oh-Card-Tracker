@@ -6,9 +6,9 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
-from src.api.auth import PRINCIPAL_STATE_ATTR, Principal
+from src.api.auth import PRINCIPAL_STATE_ATTR, READ_METHODS, Principal
 from src.core.actor_context import Actor, reset_current_actor, set_current_actor
-from src.services.api_key_service import api_key_auth_limiter, api_key_service
+from src.services.api_key_service import api_key_auth_limiter, api_key_service, scope_allows
 from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY, auth_service
 
 
@@ -88,6 +88,11 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
         if record is None:
             api_key_auth_limiter.record_failure(client)
             return json_error(401, 'Invalid API key', {'WWW-Authenticate': 'Bearer error="invalid_token"'})
+
+        # Fail closed: whatever the route declares, a key below ``write`` never
+        # reaches a mutating handler (protects routers that forget their scope).
+        if request.method.upper() not in READ_METHODS and not scope_allows(record.scope, 'write'):
+            return json_error(403, "Insufficient scope: requires 'write'")
 
         setattr(
             request.state,

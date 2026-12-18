@@ -8,13 +8,18 @@ the scope they need with FastAPI dependencies:
   (GET/HEAD/OPTIONS need ``read``, everything else needs ``write``);
 * admin routes add ``dependencies=[Depends(require_scope("admin"))]``.
 
+Fail-closed defaults: the middleware itself refuses non-read methods to keys
+below ``write`` (so a router that forgets its dependency is never writable by a
+``read`` key), and ``tests/test_api_keys.py`` fails if any ``/api`` route lacks
+a declared scope (:func:`unscoped_api_routes`).
+
 A browser session is the single local owner and therefore has ``admin``.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable
+from typing import Any, Callable, Iterator
 
 from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -22,6 +27,8 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from src.services.api_key_service import SCOPES, scope_allows
 
 PRINCIPAL_STATE_ATTR = "openyugi_principal"
+# Attribute set on scope dependencies so route guards can be audited.
+SCOPE_MARKER = "openyugi_scope"
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 # Declares the bearer scheme in the OpenAPI document (Swagger "Authorize").
@@ -70,6 +77,7 @@ def require_scope(scope: str) -> Callable[..., Principal]:
         return principal
 
     dependency.__name__ = f"require_scope_{scope}"
+    setattr(dependency, SCOPE_MARKER, scope)
     return dependency
 
 
@@ -82,3 +90,42 @@ def require_method_scope(request: Request, principal: Principal = Depends(get_pr
     if request.method.upper() in READ_METHODS:
         return _require_read(principal)
     return _require_write(principal)
+
+
+setattr(require_method_scope, SCOPE_MARKER, "method")
+
+
+def declared_scopes(dependant: Any) -> set[str]:
+    """Scopes declared by a route's dependency tree (``"method"`` for the method default)."""
+    found: set[str] = set()
+    stack = [dependant]
+    while stack:
+        current = stack.pop()
+        marker = getattr(getattr(current, "call", None), SCOPE_MARKER, None)
+        if marker:
+            found.add(marker)
+        stack.extend(getattr(current, "dependencies", []) or [])
+    return found
+
+
+def iter_routes(routes: Any) -> Iterator[Any]:
+    """Yield every endpoint route, expanding FastAPI's lazily included routers."""
+    for route in routes:
+        effective = getattr(route, "effective_route_contexts", None)
+        if callable(effective):
+            yield from effective()
+        elif hasattr(route, "dependant"):
+            yield route
+        elif hasattr(route, "routes"):
+            yield from iter_routes(route.routes)
+
+
+def unscoped_api_routes(app: Any) -> list[str]:
+    """``"METHOD /path"`` for every ``/api/`` route without a declared scope."""
+    missing = []
+    for route in iter_routes(app.router.routes):
+        path = getattr(route, "path", "")
+        if path.startswith("/api/") and not declared_scopes(route.dependant):
+            for method in sorted(getattr(route, "methods", None) or {"*"}):
+                missing.append(f"{method} {path}")
+    return missing

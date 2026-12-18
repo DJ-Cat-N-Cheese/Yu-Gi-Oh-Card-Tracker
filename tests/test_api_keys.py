@@ -416,3 +416,61 @@ def test_admin_key_catalog_import_sees_key_actor_in_service_worker_thread(api, m
     assert response.status_code == 200
     record = api.service.verify(api.keys['admin'])
     assert seen == [Actor(kind='api_key', name='admin-key', key_id=record.id, source='api')]
+
+
+# --------------------------------------------------------------------------- fail-closed scope guards (R1-01)
+
+
+def test_every_registered_api_route_declares_a_scope():
+    from src.api.auth import iter_routes, unscoped_api_routes
+
+    api_paths = {route.path for route in iter_routes(main.app.router.routes) if route.path.startswith('/api/')}
+    assert {'/api/v1/collections', '/api/v1/keys', '/api/docs', '/api/openapi.json'} <= api_paths
+    assert unscoped_api_routes(main.app) == []
+
+
+def _app_with_unguarded_router():
+    from fastapi import APIRouter, Depends, FastAPI
+
+    from src.api.auth import require_scope
+
+    unguarded = APIRouter(prefix='/api/v1')
+
+    @unguarded.post('/purchases')
+    async def add_purchase():
+        return {'ok': True}
+
+    @unguarded.get('/purchases')
+    async def list_purchases():
+        return []
+
+    guarded = APIRouter(prefix='/api/v1', dependencies=[Depends(require_scope('admin'))])
+
+    @guarded.post('/admin-thing')
+    async def admin_thing():
+        return {'ok': True}
+
+    test_app = FastAPI()
+    test_app.include_router(unguarded)
+    test_app.include_router(guarded)
+    test_app.add_middleware(auth_middleware.AuthenticationMiddleware)
+    return test_app
+
+
+def test_scope_guard_audit_reports_unguarded_router():
+    from src.api.auth import unscoped_api_routes
+
+    assert unscoped_api_routes(_app_with_unguarded_router()) == ['POST /api/v1/purchases', 'GET /api/v1/purchases']
+
+
+def test_read_key_cannot_mutate_through_a_router_without_declared_scope(api):
+    client = TestClient(_app_with_unguarded_router())
+    try:
+        response = client.post('/api/v1/purchases', headers=bearer(api.keys['read']))
+        assert response.status_code == 403
+        assert response.json() == {'detail': "Insufficient scope: requires 'write'"}
+        assert client.get('/api/v1/purchases', headers=bearer(api.keys['read'])).status_code == 200
+        assert client.post('/api/v1/purchases', headers=bearer(api.keys['write'])).status_code == 200
+        assert client.post('/api/v1/admin-thing', headers=bearer(api.keys['write'])).status_code == 403
+    finally:
+        client.close()

@@ -49,7 +49,9 @@ Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
 
 `src/api/auth.py` provides the dependencies; the middleware has already authenticated the caller and stored a `Principal` on `request.state`.
 
-- Routers include `dependencies=[Depends(require_method_scope)]`: `GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`. New routes on `src.api.routes.router` get this automatically.
+- **Every `/api` route must declare a scope.** Give each new router `dependencies=[Depends(require_method_scope)]` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`). Routes added to `src.api.routes.router` or `src.api.auth_routes.router` already have it; a new `APIRouter` does **not** inherit it.
+- The guard test in `tests/test_api_keys.py` walks every registered `/api` route (`unscoped_api_routes(main.app)`) and fails CI if one has no declared scope.
+- Fail-closed default: independent of route dependencies, the middleware refuses non-read methods to keys below `write` (403), so a forgotten dependency never lets a `read` key mutate. It cannot infer `admin`, so admin routes must declare it.
 - Admin routes add `dependencies=[Depends(require_scope("admin"))]` (in `routes.py`: `dependencies=ADMIN`). Use it for catalog, backup, settings and key routes, **including admin `GET`s** that expose sensitive data.
 - A handler that needs the caller can take `principal: Principal = Depends(get_principal)`.
 - Tests of an isolated router can set `app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")` (see `tests/test_api_routes.py`).
