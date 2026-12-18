@@ -106,7 +106,9 @@ def test_revocation_from_another_process_is_picked_up(service):
         ('x' * 65, 'read', None, '64 characters'),
         ('bad\nname', 'read', None, 'control characters'),
         ('ok', 'root', None, 'Scope must be one of'),
-        ('ok', 'read', 0, 'positive number of days'),
+        ('ok', 'read', 0, 'between 1 and 3650 days'),
+        ('ok', 'read', 3651, 'between 1 and 3650 days'),
+        ('ok', 'read', 99999999, 'between 1 and 3650 days'),
     ],
 )
 def test_create_validation(service, name, scope, days, message):
@@ -121,10 +123,44 @@ def test_scope_hierarchy():
     assert not scope_allows('bogus', 'read')
 
 
-def test_corrupt_key_file_fails_closed(service):
+def test_corrupt_key_file_fails_closed_and_is_never_overwritten(service):
+    from src.services.api_key_service import ApiKeyStoreUnavailable
+
     created = service.create_key('agent', 'admin')
     service.path.write_text('{not json', encoding='utf-8')
     assert service.verify(created.key) is None
+    assert not service.store_available
+    with pytest.raises(ApiKeyStoreUnavailable, match='unreadable'):
+        service.create_key('another', 'read')
+    with pytest.raises(ApiKeyStoreUnavailable):
+        service.revoke_key(created.record.id)
+    assert service.path.read_text(encoding='utf-8') == '{not json'
+    assert cli.main(['api-key', 'create', '--name', 'x', '--scope', 'read'], service) == 1
+    assert cli.main(['api-key', 'revoke', created.record.id], service) == 1
+
+
+def test_key_file_writes_are_fsynced_and_file_locked(service, monkeypatch):
+    import src.services.api_key_service as module
+
+    synced, locks = [], []
+    real_fsync, real_flock = module.os.fsync, module.fcntl.flock
+    monkeypatch.setattr(module.os, 'fsync', lambda fd: (synced.append(fd), real_fsync(fd)))
+    monkeypatch.setattr(module.fcntl, 'flock', lambda handle, op: (locks.append(op), real_flock(handle, op)))
+
+    created = service.create_key('agent', 'read')
+    assert synced and module.fcntl.LOCK_EX in locks
+    synced.clear()
+    service.revoke_key(created.record.id)
+    assert synced
+
+
+def test_last_used_update_does_not_undo_a_concurrent_revoke(service):
+    created = service.create_key('agent', 'read')
+    other_process = ApiKeyService(service.path)
+    record = service.get_key(created.record.id)
+    other_process.revoke_key(created.record.id)
+    service._touch(record)  # stale in-memory record from before the revoke
+    assert ApiKeyService(service.path).get_key(created.record.id).status == 'revoked'
 
 
 def test_failed_attempt_limiter_blocks_and_expires(monkeypatch):
@@ -279,13 +315,24 @@ def test_revoked_expired_and_invalid_keys_get_401(api):
         assert response.headers['www-authenticate'].startswith('Bearer')
 
 
-def test_repeated_failed_key_auth_is_rate_limited(api):
+def test_repeated_failed_key_auth_is_rate_limited_but_valid_keys_still_work(api):
     for _ in range(5):
         assert api.client.get('/api/v1/collections', headers=bearer('oyk_x_bad')).status_code == 401
-    blocked = api.client.get('/api/v1/collections', headers=bearer(api.keys['read']))
+    blocked = api.client.get('/api/v1/collections', headers=bearer('oyk_x_bad'))
     assert blocked.status_code == 429
     assert blocked.json() == {'detail': 'Too many failed authentication attempts'}
     assert int(blocked.headers['retry-after']) > 0
+    # D1: a valid key from the throttled address is never locked out.
+    assert api.client.get('/api/v1/collections', headers=bearer(api.keys['read'])).status_code == 200
+
+
+def test_unreadable_key_store_returns_503_without_counting_failures(api):
+    api.service.path.write_text('{not json', encoding='utf-8')
+    for _ in range(7):
+        response = api.client.get('/api/v1/collections', headers=bearer(api.keys['read']))
+        assert response.status_code == 503
+        assert response.json() == {'detail': 'API key store unavailable'}
+    assert auth_middleware.api_key_auth_limiter.retry_after('testclient') == 0
 
 
 def test_bearer_keys_do_not_open_ui_pages_or_static_files(api):

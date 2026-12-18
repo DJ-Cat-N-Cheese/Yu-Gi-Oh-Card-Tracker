@@ -80,12 +80,16 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
 
     async def _dispatch_api_key(self, request: Request, call_next: RequestResponseEndpoint, token: str) -> Response:
         client = client_identifier(request)
-        retry_after = api_key_auth_limiter.retry_after(client)
-        if retry_after:
-            return json_error(429, 'Too many failed authentication attempts', {'Retry-After': str(retry_after)})
-
+        # A valid key always authenticates, even from a throttled address, so
+        # nobody can lock a key holder out; only failed attempts are throttled.
         record = await asyncio.to_thread(api_key_service.verify, token)
         if record is None:
+            if not await asyncio.to_thread(lambda: api_key_service.store_available):
+                # Server-side problem, not a guess: don't count it against the client.
+                return json_error(503, 'API key store unavailable')
+            retry_after = api_key_auth_limiter.retry_after(client)
+            if retry_after:
+                return json_error(429, 'Too many failed authentication attempts', {'Retry-After': str(retry_after)})
             api_key_auth_limiter.record_failure(client)
             return json_error(401, 'Invalid API key', {'WWW-Authenticate': 'Bearer error="invalid_token"'})
 
