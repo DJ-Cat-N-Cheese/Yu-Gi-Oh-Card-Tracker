@@ -38,10 +38,14 @@ PLAYTEST_BOARD_CSS = """
 }
 /* Large screens: wider preview and controls columns (their content is zoomed to fit,
    see --pz). Keep the breakpoint in sync with LARGE_W/LARGE_H in fitBoard(). */
-@media (min-width: 1800px) and (min-height: 900px) {
+@media (min-width: 1600px) and (min-height: 760px) {
   .oy-vp-shell {
     grid-template-columns: clamp(290px, 22vw, 600px) minmax(0, 1fr) clamp(300px, 22vw, 600px);
   }
+  /* The zoomed preview must stay inside the viewport on shorter screens (e.g. 1920x880):
+     cap the artwork at half the viewport height and scroll the rest of the panel. */
+  .oy-vp-shell .oy-vp-preview { max-height: calc((100vh - 16px) / var(--pz)); overflow-y: auto; }
+  .oy-vp-shell .oy-vp-pv-art { max-width: calc(50vh / var(--pz) * 59 / 86); }
 }
 @media (max-width: 1500px) {
   .oy-vp-shell {
@@ -490,8 +494,10 @@ PLAYTEST_BOARD_CSS = """
      every field zone stay visible while choosing. */
   position: absolute;
   left: 50%; bottom: 6px;
-  transform: translateX(-50%);
-  max-width: calc(100% - 8px);
+  /* Scaled with the side panels; a transform keeps the left: 50% centring intact. */
+  transform: translateX(-50%) scale(var(--pz));
+  transform-origin: bottom center;
+  max-width: calc((100% - 8px) / var(--pz));
   z-index: 60;
   display: flex; gap: 6px; align-items: center;
   padding: 6px 10px;
@@ -506,7 +512,8 @@ PLAYTEST_BOARD_CSS = """
 
 /* ---------- In-app confirm dialog ---------- */
 .oy-vp-confirm {
-  width: min(360px, 92vw);
+  zoom: var(--pz);
+  width: min(360px, calc(92vw / var(--pz)));
   padding: 14px;
   border-radius: 14px;
   background: #0f1222;
@@ -525,8 +532,9 @@ PLAYTEST_BOARD_CSS = """
   padding: 16px;
 }
 .oy-vp-modal {
-  width: min(980px, 96vw);
-  max-height: 88vh;
+  zoom: var(--pz);
+  width: min(980px, calc(96vw / var(--pz)));
+  max-height: calc(88vh / var(--pz));
   display: flex; flex-direction: column;
   border-radius: 14px;
   background: #0f1222;
@@ -1420,8 +1428,8 @@ PLAYTEST_BOARD_JS = r"""
   // ------------------------------------------------------------------
   // Render & fit
   // ------------------------------------------------------------------
-  const LARGE_W = 1800;
-  const LARGE_H = 900;
+  const LARGE_W = 1600;
+  const LARGE_H = 760;
   function isLargeScreen() {
     return window.innerWidth >= LARGE_W && window.innerHeight >= LARGE_H;
   }
@@ -1434,7 +1442,7 @@ PLAYTEST_BOARD_JS = r"""
     const gap = 6;
     const large = isLargeScreen();
     // Large screens: the board fills the whole viewport height (the page scrolls past the
-    // setup row once, see renderAll) and your hand gets bigger cards.
+    // setup row when the layout switches into large mode, see the end of this function) and your hand gets bigger cards.
     const handScale = large ? 1.5 : 0.82;
     const rows = 5 + 0.62 + handScale;
     const shell = mount.querySelector('.oy-vp-shell');
@@ -1457,6 +1465,15 @@ PLAYTEST_BOARD_JS = r"""
     mount.style.setProperty('--cw', cw + 'px');
     const boardH = Math.round(cw * 1.4576 * rows + 4 * gap + 16 + 20 + 12 + 12);
     mount.style.setProperty('--board-h', Math.max(boardH, 520) + 'px');
+    // The board is sized to the full viewport on large screens: bring it into view on the
+    // first large render and whenever the viewport size changes while large (maximising,
+    // moving to another monitor). Ordinary re-renders keep the user's scroll position.
+    const vpKey = window.innerWidth + 'x' + window.innerHeight;
+    if (large && S.fitViewport !== vpKey) {
+      mount.style.scrollMarginTop = '6px';
+      mount.scrollIntoView({ block: 'start' });
+    }
+    S.fitViewport = vpKey;
   }
 
   function renderAll() {
@@ -1485,12 +1502,6 @@ PLAYTEST_BOARD_JS = r"""
       renderConfirm();
 
     fitBoard();
-    if (!S.scrolledToBoard && isLargeScreen() && window.scrollY < 5) {
-      // The board is sized to the full viewport on large screens: bring it into view once.
-      S.scrolledToBoard = true;
-      mount.style.scrollMarginTop = '6px';
-      mount.scrollIntoView({ block: 'start' });
-    }
     const newLog = document.getElementById('oy-vp-log-list');
     if (newLog) newLog.scrollTop = logScroll;
     if (keepId) {
