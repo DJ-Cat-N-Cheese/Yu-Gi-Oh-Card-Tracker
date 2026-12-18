@@ -261,3 +261,60 @@ def test_card_metadata_subtype_and_pendulum_flags():
     assert link.is_extra_deck_monster is True
     pend = next(c for c in engine.state.players["p1"].main_deck if c.card_id == 113)
     assert pend.is_pendulum is True
+
+
+# ---------------------------------------------------------------------------
+# View-model: action kinds, type line, phase labels, per-perspective log
+# ---------------------------------------------------------------------------
+
+from src.services.playtest_view_model import card_action_kind, serialize_playtest_state  # noqa: E402
+
+
+def test_card_action_kind_classification():
+    engine = _engine()
+    assert card_action_kind(_hand(engine, 100)) == "monster"
+    assert card_action_kind(_hand(engine, 110)) == "field_spell"
+    assert card_action_kind(_hand(engine, 111)) == "spell"
+    assert card_action_kind(engine.state.players["p1"].extra_deck[0]) == "extra_monster"
+    trap = next(c for c in engine.state.players["p1"].main_deck if c.card_id == 112)
+    assert card_action_kind(trap) == "trap"
+    tok = engine.spawn_token("p1")
+    assert card_action_kind(tok) == "token"
+
+
+def test_serializer_exposes_kind_typeline_and_phase_labels(tmp_path):
+    meta = _meta()
+    meta[100]["typeline"] = ["Warrior", "Effect"]
+    engine = PlaytestEngine()
+    engine.start_duel(_deck([100, 101, 102, 103, 104, 105]), seed=1, reshuffle=False, card_metadata=meta)
+    st = serialize_playtest_state(engine, card_lookup=meta, images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
+    first = st["players"]["p1"]["hand"][0]
+    assert first["kind"] == "monster"
+    assert first["typeline"] == ["Warrior", "Effect"]
+    assert st["phase_labels"]["MP1"] == "M1" and st["phase_labels"]["MP2"] == "M2"
+    assert st["phase_names"]["BP"] == "Battle Phase"
+
+
+def test_serializer_log_is_redacted_per_perspective(tmp_path):
+    meta = _meta()
+    engine = PlaytestEngine()
+    engine.start_duel(
+        _deck([100, 101, 102, 103, 104, 105]),
+        _deck([106, 107, 108, 109, 100, 101], name="Rival"),
+        seed=1,
+        reshuffle=False,
+        card_metadata=meta,
+    )
+    secret = engine.state.players["p2"].hand[0]
+    engine.play(secret.instance_id, "set_monster", target_slot=0)
+    kw = dict(card_lookup=meta, images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
+    as_p1 = serialize_playtest_state(engine, perspective="p1", **kw)
+    as_p2 = serialize_playtest_state(engine, perspective="p2", **kw)
+    both = serialize_playtest_state(engine, perspective="both", **kw)
+    assert as_p1["log"][0]["message"] == "Set a monster to M1."
+    assert secret.name not in str(as_p1["log"])
+    assert as_p2["log"][0]["message"] == f"Set {secret.name} to M1."
+    assert both["log"][0]["message"] == f"Set {secret.name} to M1."
+    assert as_p1["log"][0]["actor"] == "p2"
+    # Masked opponent card exposes no action kind either
+    assert as_p1["players"]["p2"]["mmz"][0]["kind"] == "hidden"

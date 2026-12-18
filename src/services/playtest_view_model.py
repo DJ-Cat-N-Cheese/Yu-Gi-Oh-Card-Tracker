@@ -12,7 +12,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.services.playtest_engine import (
     CardInstance,
+    PHASE_NAMES,
     PHASE_ORDER,
+    PHASE_SHORT,
     PlayerId,
     PlaytestEngine,
     Zone,
@@ -93,6 +95,22 @@ def resolve_card_image_urls(
     return primary, fallback
 
 
+def card_action_kind(card: CardInstance) -> str:
+    """Classify a card for the context-sensitive action menu.
+
+    One of ``monster``, ``extra_monster``, ``spell``, ``field_spell``, ``trap`` or ``token``.
+    """
+    if card.is_token or card.card_type == "token":
+        return "token"
+    if card.card_type == "spell":
+        return "field_spell" if card.is_field_spell else "spell"
+    if card.card_type == "trap":
+        return "trap"
+    if card.is_extra_deck_monster:
+        return "extra_monster"
+    return "monster"
+
+
 def card_accessible_label(card: CardInstance, hide_face: bool = False) -> str:
     """Return a non-leaking accessible title/aria-label for a card tile."""
     if card.face_down or hide_face:
@@ -113,6 +131,7 @@ def _extract_api_details(card: CardInstance, card_lookup: Optional[Dict[int, Any
             "level": None,
             "linkval": None,
             "scale": None,
+            "typeline": None,
             "desc": "Monster Token." if card.is_token else "",
         }
 
@@ -127,6 +146,7 @@ def _extract_api_details(card: CardInstance, card_lookup: Optional[Dict[int, Any
             "level": meta.get("level"),
             "linkval": meta.get("linkval"),
             "scale": meta.get("scale"),
+            "typeline": meta.get("typeline"),
             "desc": str(meta.get("desc") or ""),
         }
 
@@ -140,6 +160,7 @@ def _extract_api_details(card: CardInstance, card_lookup: Optional[Dict[int, Any
         "level": getattr(meta, "level", None),
         "linkval": getattr(meta, "linkval", None),
         "scale": getattr(meta, "scale", None),
+        "typeline": getattr(meta, "typeline", None),
         "desc": str(getattr(meta, "desc", "") or ""),
     }
 
@@ -194,6 +215,9 @@ def _serialize_card(
             "is_token": False,
             "frame": "back",
             "card_type": "hidden",
+            "kind": "hidden",
+            "is_pendulum": False,
+            "typeline": None,
             "api_type": "",
             "attribute": None,
             "race": None,
@@ -228,6 +252,9 @@ def _serialize_card(
             "level": details["level"],
             "linkval": details["linkval"],
             "scale": details["scale"],
+            "typeline": details["typeline"],
+            "kind": card_action_kind(card),
+            "is_pendulum": card.is_pendulum,
             "atk": card.atk,
             "def_": card.def_,
             "desc": details["desc"],
@@ -250,6 +277,9 @@ def _serialize_card(
             "is_token": card.is_token,
             "frame": "back",
             "card_type": card.card_type,
+            "kind": card_action_kind(card),
+            "is_pendulum": card.is_pendulum,
+            "typeline": None,
             "api_type": "",
             "attribute": None,
             "race": None,
@@ -284,6 +314,9 @@ def _serialize_card(
         "is_token": card.is_token,
         "frame": details["frame"],
         "card_type": card.card_type,
+        "kind": card_action_kind(card),
+        "is_pendulum": card.is_pendulum,
+        "typeline": details["typeline"],
         "api_type": details["api_type"],
         "attribute": details["attribute"],
         "race": details["race"],
@@ -421,6 +454,8 @@ def serialize_playtest_state(
         "active_player": st.active_player,
         "phase": st.phase.value,
         "phase_order": [ph.value for ph in PHASE_ORDER],
+        "phase_labels": {ph.value: PHASE_SHORT[ph] for ph in PHASE_ORDER},
+        "phase_names": {ph.value: PHASE_NAMES[ph] for ph in PHASE_ORDER},
         "is_solo": st.is_solo,
         "perspective": persp,
         "top_player": top_player,
@@ -436,9 +471,9 @@ def serialize_playtest_state(
         "log": [
             {
                 "turn_label": entry.turn_label,
-                "message": entry.message,
+                "message": entry.message_for(viewer),
                 "actor": entry.actor,
             }
-            for entry in st.log[:80]
+            for entry in st.log[:120]
         ],
     }
