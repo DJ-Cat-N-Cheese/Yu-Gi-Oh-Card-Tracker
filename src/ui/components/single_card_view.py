@@ -816,8 +816,11 @@ class SingleCardView:
                                     # Get the most recent date
                                     latest_date = sorted(cm_prices.keys())[-1]
                                     latest_price = cm_prices[latest_date]
-                                    lbl_cm.text = f"€{latest_price:.2f}"
+                                    lbl_cm.text = f"€{float(latest_price):.2f}"
                                     has_cm_daily = True
+                                    source_text = pricing_service.describe_market_source(
+                                        pricing_service.market_price_info(c_id_str, matched_variant_id))
+                                    lbl_cm.props(f'title="{source_text}"' if source_text else 'title=""')
 
                             if not has_cm_daily:
                                 # Fallback to default cardmarket price
@@ -825,6 +828,7 @@ class SingleCardView:
                                 if card.card_prices and card.card_prices[0].cardmarket_price:
                                     default_cm = f"€{card.card_prices[0].cardmarket_price}"
                                 lbl_cm.text = default_cm
+                                lbl_cm.props('title="YGOPRODeck card price"' if default_cm != '-' else 'title=""')
 
                             cur_owned, locations_text = get_ownership_text(
                                 input_state['set_base_code'],
@@ -865,8 +869,9 @@ class SingleCardView:
                                 for r in rows[:20]:
                                     parts = [r['order_date'] or 'No date', r['seller'] or r['platform'],
                                              f"{r['quantity']}× {r['unit_price']:.2f} {r['currency']}",
-                                             r['condition'] or '', r['language'] or '']
-                                    ui.link(' · '.join(p for p in parts if p), '/purchases').classes('text-xs block')
+                                             r['condition'] or '', r['language'] or '',
+                                             '1st Edition' if r.get('first_edition') else ('Unlimited' if r.get('first_edition') is False else '')]
+                                    ui.link(' · '.join(p for p in parts if p), f"/purchases?order={r['order_id']}").classes('text-xs block')
 
                         def calculate_daily_averages(card_id: str, var_id: str) -> List[Dict[str, float]]:
                             if not card_id or not var_id:

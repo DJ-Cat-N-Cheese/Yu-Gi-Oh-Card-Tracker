@@ -33,6 +33,12 @@ LEGACY_OFFERS = {
 }
 
 
+# D1: the market view is the legacy daily data plus, on days without another value, the
+# lowest Cardmarket offer of that day (2021-02-18: 24.5).
+DAILY_VIEW = json.loads(json.dumps(LEGACY_DAILY))
+DAILY_VIEW["89631139"]["v-lob"]["cardmarket"]["2021-02-18"] = 24.5
+
+
 @pytest.fixture(autouse=True)
 def isolated_audit(tmp_path):
     audit.set_directory(str(tmp_path / "audit"))
@@ -51,21 +57,22 @@ def legacy_dir(tmp_path):
 
 def test_legacy_files_migrate_losslessly_and_round_trip(legacy_dir):
     svc = PricingService(str(legacy_dir / "daily_card_pricing.json"), str(legacy_dir / "cardmarket_offers_pricing.json"))
-    assert svc.daily_pricing == LEGACY_DAILY
+    assert svc.daily_pricing == DAILY_VIEW
     assert svc.offers_pricing == LEGACY_OFFERS
 
     store_file = legacy_dir / "price_history.json"
     doc = json.loads(store_file.read_text())
     assert doc["schema_version"] == 1
-    assert doc["migrated_from"]["daily_card_pricing.json"] == {"points": 6}
-    assert doc["migrated_from"]["cardmarket_offers_pricing.json"] == {"offers": 2}
+    assert {k: doc["migrated_from"]["daily_card_pricing.json"][k] for k in ("points", "added")} == {"points": 6, "added": 6}
+    assert doc["migrated_from"]["cardmarket_offers_pricing.json"]["offers"] == 2
+    assert len(doc["migrated_from"]["daily_card_pricing.json"]["sha256"]) == 64
     # Legacy files are left untouched as a backup.
     assert json.loads((legacy_dir / "daily_card_pricing.json").read_text()) == LEGACY_DAILY
 
     # A fresh process reads the store (not the legacy files) and sees the same data.
     (legacy_dir / "daily_card_pricing.json").unlink()
     again = PricingService(str(legacy_dir / "daily_card_pricing.json"), str(legacy_dir / "cardmarket_offers_pricing.json"))
-    assert again.daily_pricing == LEGACY_DAILY
+    assert again.daily_pricing == DAILY_VIEW
     assert again.offers_pricing == LEGACY_OFFERS
 
     # Provenance: migrated values are labelled as legacy, offers keep every field.
@@ -130,3 +137,77 @@ def test_set_and_sealed_product_subjects():
     with pytest.raises(PriceValidationError):
         normalize_point({"subject": {"kind": "set"}, "source": "manual", "currency": "EUR",
                          "observed_at": "2026-12-01", "price": 1})
+
+
+def test_legacy_file_added_after_the_store_exists_is_imported_once(tmp_path):
+    """R1-05: a legacy file copied in later (VPS -> Mac move) is imported, idempotently, by hash."""
+    prices = tmp_path / "prices"
+    prices.mkdir()
+    daily, offers = prices / "daily_card_pricing.json", prices / "cardmarket_offers_pricing.json"
+    svc = PricingService(str(daily), str(offers))
+    svc.history.add_points([{"subject": {"kind": "variant", "card_id": "89631139", "variant_id": "v-lob"},
+                             "source": "manual", "currency": "EUR", "price": 20.0, "observed_at": "2025-08-27"}])
+    assert (prices / "price_history.json").exists()
+
+    daily.write_text(json.dumps(LEGACY_DAILY))
+    again = PricingService(str(daily), str(offers))
+    view = again.daily_pricing
+    assert view["46986414"]["v-sdy"]["tcgplayer"] == {"2025-09-01": 0.05}
+    # Manual outranks the legacy value on the same day; both are kept in history.
+    assert view["89631139"]["v-lob"]["cardmarket"]["2025-08-27"] == 20.0
+    legacy = again.history.query(variant_id="v-lob", source="legacy-daily")
+    assert len(legacy[0]["points"]) == 3
+    entries = [e for e in audit.iter_entries() if e["entity_type"] == "price" and e["entity_id"] == "price_history"]
+    assert len(entries) == 1 and entries[0]["action"] == "update"
+
+    # Re-running adds nothing; a changed file only adds its new points.
+    third = PricingService(str(daily), str(offers))
+    assert len(third.history.query(variant_id="v-lob", source="legacy-daily")[0]["points"]) == 3
+    changed = json.loads(json.dumps(LEGACY_DAILY))
+    changed["89631139"]["v-lob"]["cardmarket"]["2026-06-01"] = 18.0
+    daily.write_text(json.dumps(changed))
+    fourth = PricingService(str(daily), str(offers))
+    assert len(fourth.history.query(variant_id="v-lob", source="legacy-daily")[0]["points"]) == 4
+    doc = json.loads((prices / "price_history.json").read_text())
+    assert doc["migrated_from"]["daily_card_pricing.json"]["added"] == 1
+
+
+def test_broken_legacy_file_is_skipped_not_fatal(tmp_path, caplog):
+    prices = tmp_path / "prices"
+    prices.mkdir()
+    (prices / "daily_card_pricing.json").write_text("{not json")
+    (prices / "cardmarket_offers_pricing.json").write_text(json.dumps(LEGACY_OFFERS))
+    svc = PricingService(str(prices / "daily_card_pricing.json"), str(prices / "cardmarket_offers_pricing.json"))
+    assert svc.offers_pricing == LEGACY_OFFERS
+    assert "Skipping legacy price file" in caplog.text
+
+
+def test_agent_and_ygoprodeck_eur_points_feed_the_screens_but_purchases_and_usd_do_not(tmp_path):
+    """D1: newest EUR market point from any market source; never purchase or non-EUR points."""
+    prices = tmp_path / "prices"
+    svc = PricingService(str(prices / "daily_card_pricing.json"), str(prices / "cardmarket_offers_pricing.json"))
+    subject = {"kind": "variant", "card_id": "89631139", "variant_id": "v-lob"}
+    svc.history.add_points([
+        {"subject": subject, "source": "ygoprodeck-cardmarket", "currency": "EUR", "price": 21.0, "observed_at": "2026-12-01"},
+        {"subject": subject, "source": "agent:scout", "currency": "EUR", "price": 22.0, "observed_at": "2026-12-02",
+         "price_type": "low"},
+        {"subject": subject, "source": "cardmarket-purchase", "currency": "EUR", "price": 9.0, "observed_at": "2026-12-03",
+         "price_type": "purchase"},
+        {"subject": subject, "source": "ygoprodeck-setprice", "currency": "USD", "price": 30.0, "observed_at": "2026-12-04"},
+    ])
+    assert svc.daily_pricing["89631139"]["v-lob"]["cardmarket"] == {"2026-12-01": 21.0, "2026-12-02": 22.0}
+    assert svc.describe_market_source(svc.market_price_info("89631139", "v-lob")) == "agent scout, 2026-12-02"
+
+
+def test_outlier_is_judged_against_the_nearest_earlier_point(tmp_path):
+    """R1-10: a backfilled old point is compared with its neighbour in time, not the newest one."""
+    store = PriceHistoryStore(path=str(tmp_path / "h.json"), legacy_daily_path=str(tmp_path / "a"),
+                              legacy_offers_path=str(tmp_path / "b"))
+    subject = {"kind": "variant", "card_id": "1", "variant_id": "v"}
+    base = {"subject": subject, "source": "manual", "currency": "EUR"}
+    store.add_points([{**base, "price": 2.0, "observed_at": "2020-01-01"},
+                      {**base, "price": 100.0, "observed_at": "2026-01-01"}])
+    result = store.add_points([{**base, "price": 2.5, "observed_at": "2020-06-01"}])
+    assert result["outliers"] == []
+    result = store.add_points([{**base, "price": 30.0, "observed_at": "2020-07-01"}])
+    assert result["outliers"] == [0]

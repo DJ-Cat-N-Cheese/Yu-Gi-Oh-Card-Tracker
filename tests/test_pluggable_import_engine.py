@@ -839,14 +839,17 @@ def test_pricing_service_cardmarket_price_guide_json_and_ygoprodeck_fallback(tmp
     )
     assert ygo_summary["updated_variants"] == 6
     sdy_vid = generate_variant_id(46986414, "SDY-006", "Ultra Rare", 46986414)
-    # SDY-006 had set_price="0.00": no printing price, only the card-level Cardmarket price ("4.25")
-    assert not svc.history.query(variant_id=sdy_vid, since="2026-12-17")
+    # SDY-006 had set_price="0.00": no printing price, only the card-level Cardmarket price ("4.25"),
+    # which (D1) is also recorded per printing so the existing screens show it.
+    assert [s["source"] for s in svc.history.query(variant_id=sdy_vid, since="2026-12-17")] == ["ygoprodeck-cardmarket"]
+    assert svc.daily_pricing["46986414"][sdy_vid]["cardmarket"]["2026-12-17"] == 4.25
+    assert svc.describe_market_source(svc.market_price_info("46986414", sdy_vid)) == "YGOPRODeck (Cardmarket price), 2026-12-17"
     card_level = svc.history.latest(card_id="46986414", kind="card", source="ygoprodeck-cardmarket")
     assert card_level[0]["currency"] == "EUR" and card_level[0]["point"]["p"] == 4.25
     set_price = svc.history.latest(variant_id=be_vid, source="ygoprodeck-setprice")
     assert set_price[0]["currency"] == "USD" and set_price[0]["point"]["p"] == 25.5
     # USD set prices no longer show up as Euro Cardmarket prices in the UI view.
-    assert "2026-12-17" not in svc.daily_pricing["89631139"][be_vid]["cardmarket"]
+    assert svc.daily_pricing["89631139"][be_vid]["cardmarket"].get("2026-12-17") != 25.5
 
 
 # ----------------------------------------------------------------------

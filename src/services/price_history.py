@@ -25,6 +25,7 @@ rebuild their exact shape for the existing price UI.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -69,7 +70,11 @@ SUBJECT_KINDS = frozenset({"variant", "card", "set", "product"})
 MAX_PRICE = 1_000_000.0
 OUTLIER_FACTOR = 5.0
 # Sources whose EUR points feed the legacy "cardmarket" view used by the existing UI.
-MARKET_VIEW_SOURCES = (LEGACY_DAILY_SOURCE, "cardmarket-chart", "cardmarket-priceguide", "ygoprodeck-cardmarket", "manual")
+# Market sources for the existing value screens, lowest to highest priority on the same date
+# (offers rank below all of them). "agent:*" stands for every agent source.
+MARKET_VIEW_SOURCES = (LEGACY_DAILY_SOURCE, "ygoprodeck-cardmarket", "agent:*", "manual", "cardmarket-chart",
+                       "cardmarket-priceguide")
+PURCHASE_SOURCES = frozenset({"cardmarket-purchase", "purchase"})
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
@@ -249,24 +254,27 @@ class PriceHistoryStore:
             self._notify()
         with lock_for(self.path):
             doc: Optional[Dict[str, Any]] = None
-            if os.path.exists(self.path):
+            existed = os.path.exists(self.path)
+            if existed:
                 with open(self.path, "r", encoding="utf-8") as handle:
                     doc = json.load(handle)
                 if not isinstance(doc, dict) or not isinstance(doc.get("series"), dict):
                     raise ValueError(f"{self.path} is not a price history file")
                 if doc.get("schema_version", 0) > SCHEMA_VERSION:
                     raise ValueError(f"{self.path} has a newer schema_version than this OpenYuGi supports")
+                doc.setdefault("migrated_from", {})
             else:
                 doc = {"schema_version": SCHEMA_VERSION, "migrated_from": {}, "series": {}}
-                migrated = self._migrate_legacy(doc)
-                if migrated:
-                    self._write(doc)
-                    audit.record(
-                        "price", "price_history", "create",
-                        after={name: stats for name, stats in doc["migrated_from"].items()},
-                        summary="Imported legacy price files into price history",
-                        source="system",
-                    )
+            before = {k: dict(v) for k, v in doc["migrated_from"].items()}
+            if self._migrate_legacy(doc):
+                self._write(doc)
+                audit.record(
+                    "price", "price_history", "update" if existed else "create",
+                    before=before if existed else None,
+                    after={name: stats for name, stats in doc["migrated_from"].items()},
+                    summary="Imported legacy price files into price history",
+                    source="system",
+                )
             self._doc = doc
             self._mtime = self._file_mtime()
         return doc
@@ -303,54 +311,100 @@ class PriceHistoryStore:
             raise ValueError(f"Legacy price file {path} is not a JSON object")
         return data
 
-    def _migrate_legacy(self, doc: Dict[str, Any]) -> bool:
-        """Import the legacy files into ``doc`` without dropping any value."""
-        migrated = False
-        daily = self._read_legacy(self.legacy_daily_path)
-        if daily is not None:
-            count = 0
-            for card_id, variants in daily.items():
-                for variant_id, buckets in (variants or {}).items():
-                    subject = {"kind": "variant", "card_id": str(card_id), "variant_id": str(variant_id)}
-                    for bucket, dates in (buckets or {}).items():
-                        # Only "cardmarket" exists today; any other bucket keeps its name.
-                        source = LEGACY_DAILY_SOURCE if bucket == "cardmarket" else f"{LEGACY_DAILY_SOURCE}:{bucket}"
-                        key = series_key(subject, source, "EUR", "trend")
-                        series = self._ensure_series(doc, key, subject, source, "EUR", "trend")
-                        series["legacy_bucket"] = bucket
-                        for day, price in (dates or {}).items():
-                            series["points"].append({"t": str(day), "p": price})
+    @staticmethod
+    def _legacy_daily_series(daily: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
+        doc: Dict[str, Any] = {"series": {}}
+        count = 0
+        for card_id, variants in daily.items():
+            for variant_id, buckets in (variants or {}).items():
+                subject = {"kind": "variant", "card_id": str(card_id), "variant_id": str(variant_id)}
+                for bucket, dates in (buckets or {}).items():
+                    # Only "cardmarket" exists today; any other bucket keeps its name.
+                    source = LEGACY_DAILY_SOURCE if bucket == "cardmarket" else f"{LEGACY_DAILY_SOURCE}:{bucket}"
+                    key = series_key(subject, source, "EUR", "trend")
+                    series = PriceHistoryStore._ensure_series(doc, key, subject, source, "EUR", "trend")
+                    series["legacy_bucket"] = bucket
+                    for day, price in (dates or {}).items():
+                        series["points"].append({"t": str(day), "p": price})
+                        count += 1
+        return doc, count
+
+    @staticmethod
+    def _legacy_offer_series(offers: Dict[str, Any]) -> Tuple[Dict[str, Any], int]:
+        doc: Dict[str, Any] = {"series": {}}
+        count = 0
+        for card_id, variants in offers.items():
+            for variant_id, buckets in (variants or {}).items():
+                subject = {"kind": "variant", "card_id": str(card_id), "variant_id": str(variant_id)}
+                for bucket, dates in (buckets or {}).items():
+                    source = "cardmarket-offer" if bucket == "cardmarket" else f"cardmarket-offer:{bucket}"
+                    key = series_key(subject, source, "EUR", "offer")
+                    series = PriceHistoryStore._ensure_series(doc, key, subject, source, "EUR", "offer")
+                    series["legacy_bucket"] = bucket
+                    for day, snapshot in (dates or {}).items():
+                        offer_list = (snapshot or {}).get("offers", []) if isinstance(snapshot, dict) else []
+                        extra_keys = {k: v for k, v in (snapshot or {}).items() if k != "offers"} if isinstance(snapshot, dict) else {}
+                        if not offer_list:
+                            # Keep empty snapshots too, so the round trip is exact.
+                            series["points"].append({"t": str(day), "p": None, "x": {"empty_snapshot": True, **extra_keys}})
+                            continue
+                        for index, offer in enumerate(offer_list):
+                            point = {"t": str(day), "p": offer.get("price") if isinstance(offer, dict) else None,
+                                     "x": {"offer": offer, "i": index}}
+                            if extra_keys and index == 0:
+                                point["x"]["snapshot"] = extra_keys
+                            series["points"].append(point)
                             count += 1
-            doc["migrated_from"][os.path.basename(self.legacy_daily_path)] = {"points": count}
-            migrated = True
-        offers = self._read_legacy(self.legacy_offers_path)
-        if offers is not None:
-            count = 0
-            for card_id, variants in offers.items():
-                for variant_id, buckets in (variants or {}).items():
-                    subject = {"kind": "variant", "card_id": str(card_id), "variant_id": str(variant_id)}
-                    for bucket, dates in (buckets or {}).items():
-                        source = "cardmarket-offer" if bucket == "cardmarket" else f"cardmarket-offer:{bucket}"
-                        key = series_key(subject, source, "EUR", "offer")
-                        series = self._ensure_series(doc, key, subject, source, "EUR", "offer")
-                        series["legacy_bucket"] = bucket
-                        for day, snapshot in (dates or {}).items():
-                            offer_list = (snapshot or {}).get("offers", []) if isinstance(snapshot, dict) else []
-                            extra_keys = {k: v for k, v in (snapshot or {}).items() if k != "offers"} if isinstance(snapshot, dict) else {}
-                            if not offer_list:
-                                # Keep empty snapshots too, so the round trip is exact.
-                                series["points"].append({"t": str(day), "p": None, "x": {"empty_snapshot": True, **extra_keys}})
-                                continue
-                            for index, offer in enumerate(offer_list):
-                                point = {"t": str(day), "p": offer.get("price") if isinstance(offer, dict) else None,
-                                         "x": {"offer": offer, "i": index}}
-                                if extra_keys and index == 0:
-                                    point["x"]["snapshot"] = extra_keys
-                                series["points"].append(point)
-                                count += 1
-            doc["migrated_from"][os.path.basename(self.legacy_offers_path)] = {"offers": count}
-            migrated = True
-        return migrated
+        return doc, count
+
+    @staticmethod
+    def _point_identity(point: Dict[str, Any]) -> Tuple[Any, ...]:
+        extra = point.get("x") or {}
+        return (point.get("t"), extra.get("i"), bool(extra.get("empty_snapshot")))
+
+    def _migrate_legacy(self, doc: Dict[str, Any]) -> bool:
+        """Import legacy files that are new or changed since the last import (tracked by hash).
+
+        Idempotent: a point already in the store (same series and date, for offers
+        the same date and position) is left as it is, so re-running adds nothing
+        and values written since are never overwritten. A broken legacy file is
+        logged and skipped (and retried on the next start).
+        """
+        changed = False
+        for path, builder, unit in ((self.legacy_daily_path, self._legacy_daily_series, "points"),
+                                    (self.legacy_offers_path, self._legacy_offer_series, "offers")):
+            if not os.path.exists(path):
+                continue
+            name = os.path.basename(path)
+            try:
+                with open(path, "rb") as handle:
+                    raw = handle.read()
+                digest = hashlib.sha256(raw).hexdigest()
+                if (doc["migrated_from"].get(name) or {}).get("sha256") == digest:
+                    continue
+                data = json.loads(raw.decode("utf-8"))
+                if not isinstance(data, dict):
+                    raise ValueError("not a JSON object")
+                incoming, total = builder(data)
+            except (OSError, ValueError, AttributeError, TypeError) as exc:
+                logger.error("Skipping legacy price file %s: %s", path, exc)
+                continue
+            added = 0
+            for key, series in incoming["series"].items():
+                target = doc["series"].get(key)
+                if target is None:
+                    doc["series"][key] = series
+                    added += len(series["points"])
+                    continue
+                present = {self._point_identity(p) for p in target["points"]}
+                for point in series["points"]:
+                    if self._point_identity(point) not in present:
+                        target["points"].append(point)
+                        added += 1
+            doc["migrated_from"][name] = {unit: total, "added": added, "sha256": digest,
+                                          "imported_at": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+            changed = True
+        return changed
 
     @staticmethod
     def _ensure_series(doc: Dict[str, Any], key: str, subject: Dict[str, str], source: str, currency: str,
@@ -391,12 +445,10 @@ class PriceHistoryStore:
                 series = self._ensure_series(doc, key, item["subject"], item["source"], item["currency"],
                                              item["price_type"], item["condition"], item["language"], item["first_edition"])
                 point = item["point"]
-                previous = [p for p in series["points"] if p.get("p") and p.get("t") != point["t"]]
-                if previous:
-                    last = max(previous, key=lambda p: p["t"])["p"]
-                    if point["p"] > last * OUTLIER_FACTOR or point["p"] < last / OUTLIER_FACTOR:
-                        point["flag"] = "outlier"
-                        outliers.append(index)
+                reference = self._neighbour_price(series["points"], point["t"])
+                if reference and (point["p"] > reference * OUTLIER_FACTOR or point["p"] < reference / OUTLIER_FACTOR):
+                    point["flag"] = "outlier"
+                    outliers.append(index)
                 existing = next((i for i, p in enumerate(series["points"]) if p.get("t") == point["t"]), None)
                 change_key = f"{key}@{point['t']}"
                 if existing is not None:
@@ -429,6 +481,44 @@ class PriceHistoryStore:
         if accepted:
             self._notify()
         return {"accepted": accepted, "unchanged": unchanged, "rejected": rejected, "outliers": outliers}
+
+    @staticmethod
+    def _neighbour_price(points: List[Dict[str, Any]], t: str) -> Optional[float]:
+        """Price of the nearest earlier point (else the nearest later one), for the outlier check."""
+        earlier: Optional[Tuple[str, float]] = None
+        later: Optional[Tuple[str, float]] = None
+        for p in points:
+            try:
+                price = float(p.get("p"))
+            except (TypeError, ValueError):
+                continue
+            if price <= 0 or p.get("t") == t:
+                continue
+            if p["t"] < t and (earlier is None or p["t"] > earlier[0]):
+                earlier = (p["t"], price)
+            elif p["t"] > t and (later is None or p["t"] < later[0]):
+                later = (p["t"], price)
+        chosen = earlier or later
+        return chosen[1] if chosen else None
+
+    def remove_order_points(self, order_id: str, *, reason: str = "Order deleted") -> int:
+        """Remove the purchase price points recorded for one order (``extra.order_id``)."""
+        removed = 0
+        with self._lock, lock_for(self.path):
+            doc = self._load()
+            for series in doc["series"].values():
+                if series["price_type"] != "purchase":
+                    continue
+                keep = [p for p in series["points"] if (p.get("x") or {}).get("order_id") != order_id]
+                removed += len(series["points"]) - len(keep)
+                series["points"] = keep
+            if removed:
+                self._write(doc)
+                audit.record("price", f"order:{order_id}", "delete", before={"purchase_points": removed},
+                             after={"purchase_points": 0}, summary=f"{reason}: removed {removed} purchase price point(s)")
+        if removed:
+            self._notify()
+        return removed
 
     def set_offers(self, card_id: str, variant_id: str, observed: str, offers: List[Dict[str, Any]],
                    *, source: str = "cardmarket-offer", currency: str = "EUR") -> int:
@@ -499,36 +589,81 @@ class PriceHistoryStore:
                 for s in self.query(**filters)]
 
     # ------------------------------------------------------------- legacy views
-    def legacy_daily_view(self) -> Dict[str, Dict[str, Dict[str, Dict[str, float]]]]:
-        """``{card_id: {variant_id: {"cardmarket": {date: price}}}}`` for the existing UI.
+    @staticmethod
+    def _market_rank(source: str, price_type: str) -> Optional[int]:
+        """Rank of a series in the market view (higher wins on the same date); None: not a market price."""
+        if price_type == "purchase" or source in PURCHASE_SOURCES:
+            return None
+        if price_type == "offer":
+            return 0 if source.startswith("cardmarket-offer") else None
+        if source.startswith("agent:"):
+            return MARKET_VIEW_SOURCES.index("agent:*") + 1
+        if source in MARKET_VIEW_SOURCES:
+            return MARKET_VIEW_SOURCES.index(source) + 1
+        return None
 
-        Built from EUR market sources (legacy, Cardmarket chart/price guide,
-        YGOPRODeck's Cardmarket price, manual). When several sources have a value
-        for the same date, the later one in :data:`MARKET_VIEW_SOURCES` wins.
-        Migrated non-"cardmarket" legacy buckets keep their own bucket name.
+    def market_view(self) -> Tuple[Dict[str, Dict[str, Dict[str, Dict[str, float]]]], Dict[Tuple[str, str], Dict[str, Any]]]:
+        """The legacy-shaped EUR market view plus, per printing, the date and source of its newest value.
+
+        D1: every EUR market price of a printing feeds the existing screens:
+        legacy daily values, Cardmarket chart and price guide, YGOPRODeck's
+        Cardmarket price, manual and agent (``agent:*``) points, and the lowest
+        Cardmarket offer of a day (only where no other source has that day).
+        Purchase prices and non-EUR prices never do. Same date: the higher
+        ranked source in :data:`MARKET_VIEW_SOURCES` wins. Migrated legacy
+        buckets other than "cardmarket" keep their own bucket name.
         """
         view: Dict[str, Dict[str, Dict[str, Dict[str, float]]]] = {}
-        rank = {source: i for i, source in enumerate(MARKET_VIEW_SOURCES)}
+        winners: Dict[Tuple[str, str, str, str], int] = {}
+        meta: Dict[Tuple[str, str], Dict[str, Any]] = {}
         with self._lock:
             candidates = []
             for series in self._load()["series"].values():
                 subject = series["subject"]
-                if subject["kind"] != "variant" or series["currency"] != "EUR" or series["price_type"] == "offer":
-                    continue
-                if series["condition"] or series["language"] or series["first_edition"] is not None:
+                if subject["kind"] != "variant" or series["currency"] != "EUR":
                     continue
                 source = series["source"]
-                if source in rank:
-                    candidates.append((rank[source], series, "cardmarket"))
-                elif source.startswith(LEGACY_DAILY_SOURCE + ":"):
-                    candidates.append((-1, series, series.get("legacy_bucket") or source.split(":", 1)[1]))
-            for _, series, bucket in sorted(candidates, key=lambda c: c[0]):
+                if source.startswith(LEGACY_DAILY_SOURCE + ":"):
+                    candidates.append((1, series, series.get("legacy_bucket") or source.split(":", 1)[1]))
+                    continue
+                rank = self._market_rank(source, series["price_type"])
+                if rank is not None:
+                    candidates.append((rank, series, "cardmarket"))
+            for rank, series, bucket in candidates:
                 subject = series["subject"]
-                target = view.setdefault(subject["card_id"], {}).setdefault(subject["variant_id"], {}).setdefault(bucket, {})
+                card_id, variant_id = subject["card_id"], subject["variant_id"]
+                is_offer = series["price_type"] == "offer"
+                per_day: Dict[str, float] = {}
                 for point in series["points"]:
-                    if point.get("p") is not None:
-                        target[point["t"]] = point["p"]
-        return view
+                    price = point.get("p")
+                    if price is None:
+                        continue
+                    day = point["t"] if series["source"] == LEGACY_DAILY_SOURCE or "T" not in point["t"] else point["t"][:10]
+                    if is_offer:
+                        try:
+                            price = float(price)
+                        except (TypeError, ValueError):
+                            continue
+                        if day in per_day and per_day[day] <= price:
+                            continue
+                    per_day[day] = price
+                target = view.setdefault(card_id, {}).setdefault(variant_id, {}).setdefault(bucket, {})
+                for day, price in per_day.items():
+                    slot = (card_id, variant_id, bucket, day)
+                    if slot in winners and winners[slot] > rank:
+                        continue
+                    winners[slot] = rank
+                    target[day] = price
+                    if bucket == "cardmarket":
+                        current = meta.get((card_id, variant_id))
+                        if current is None or day > current["date"] or (day == current["date"] and rank >= current["rank"]):
+                            meta[(card_id, variant_id)] = {"date": day, "source": series["source"], "rank": rank,
+                                                           "price": price}
+        return view, meta
+
+    def legacy_daily_view(self) -> Dict[str, Dict[str, Dict[str, Dict[str, float]]]]:
+        """``{card_id: {variant_id: {"cardmarket": {date: price}}}}`` for the existing UI (see :meth:`market_view`)."""
+        return self.market_view()[0]
 
     def legacy_offers_view(self) -> Dict[str, Any]:
         """``{card_id: {variant_id: {"cardmarket": {date: {"offers": [...]}}}}}``."""

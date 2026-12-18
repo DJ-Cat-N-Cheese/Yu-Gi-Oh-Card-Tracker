@@ -113,6 +113,7 @@ class PricingService:
         )
         self._daily_view: Optional[Dict[str, Any]] = None
         self._offers_view: Optional[Dict[str, Any]] = None
+        self._view_meta: Optional[Dict[Any, Dict[str, Any]]] = None
         self.history.add_listener(self._invalidate_views)
 
         # Reusable VariantResolver cache keyed by ygo_service instance id
@@ -122,17 +123,36 @@ class PricingService:
     def _invalidate_views(self) -> None:
         self._daily_view = None
         self._offers_view = None
+        self._view_meta = None
 
     @property
     def daily_pricing(self) -> Dict[str, Any]:
         """``{card_id: {variant_id: {"cardmarket": {date: EUR price}}}}`` built from price history."""
         if self._daily_view is None:
-            self._daily_view = self.history.legacy_daily_view()
+            self._daily_view, self._view_meta = self.history.market_view()
         return self._daily_view
+
+    def market_price_info(self, card_id: Any, variant_id: Any) -> Optional[Dict[str, Any]]:
+        """Date, source and price of the newest market value the screens show for a printing."""
+        if getattr(self, "_view_meta", None) is None:
+            self._daily_view, self._view_meta = self.history.market_view()
+        return self._view_meta.get((str(card_id), str(variant_id)))
+
+    @staticmethod
+    def describe_market_source(info: Optional[Dict[str, Any]]) -> str:
+        if not info:
+            return ""
+        labels = {"legacy-daily": "price history (imported)", "cardmarket-chart": "Cardmarket chart",
+                  "cardmarket-priceguide": "Cardmarket price guide", "cardmarket-offer": "lowest Cardmarket offer",
+                  "ygoprodeck-cardmarket": "YGOPRODeck (Cardmarket price)", "manual": "manual entry"}
+        source = info["source"]
+        label = labels.get(source) or (f"agent {source.split(':', 1)[1]}" if source.startswith("agent:") else source)
+        return f"{label}, {info['date']}"
 
     @daily_pricing.setter
     def daily_pricing(self, value: Dict[str, Any]) -> None:  # tests substitute a fixed view
         self._daily_view = value
+        self._view_meta = {}
 
     @property
     def offers_pricing(self) -> Dict[str, Any]:
@@ -737,6 +757,7 @@ class PricingService:
         for card in card_list:
             card_id_str = str(card.id)
             has_card_price = False
+            card_cm_price: Optional[float] = None
             if getattr(card, "card_prices", None):
                 cp = card.card_prices[0]
                 for attr, source, currency in (
@@ -746,6 +767,8 @@ class PricingService:
                     p = parse_price(getattr(cp, attr, None))
                     if p is not None and p > 0:
                         has_card_price = True
+                        if source == "ygoprodeck-cardmarket":
+                            card_cm_price = round(p, 4)
                         points.append({
                             "subject": {"kind": "card", "card_id": card_id_str},
                             "source": source, "currency": currency, "price_type": "market",
@@ -756,17 +779,24 @@ class PricingService:
 
             for card_set in getattr(card, "card_sets", []):
                 set_price = parse_price(getattr(card_set, "set_price", None))
+                img_id = card_set.image_id if card_set.image_id is not None else default_img
+                var_id = card_set.variant_id or generate_variant_id(
+                    card.id, card_set.set_code, card_set.set_rarity, img_id
+                )
+                if card_cm_price is not None:
+                    # D1: YGOPRODeck's card-level Cardmarket price (EUR) feeds every printing's
+                    # market value on the existing screens, below Cardmarket's own data.
+                    points.append({
+                        "subject": {"kind": "variant", "card_id": card_id_str, "variant_id": var_id},
+                        "source": "ygoprodeck-cardmarket", "currency": "EUR", "price_type": "market",
+                        "observed_at": iso_date, "price": card_cm_price, "extra": {"card_level": True},
+                    })
                 if set_price is None or set_price <= 0:
                     if has_card_price:
                         updated += 1
                     else:
                         skipped += 1
                     continue
-
-                img_id = card_set.image_id if card_set.image_id is not None else default_img
-                var_id = card_set.variant_id or generate_variant_id(
-                    card.id, card_set.set_code, card_set.set_rarity, img_id
-                )
                 points.append({
                     "subject": {"kind": "variant", "card_id": card_id_str, "variant_id": var_id},
                     "source": "ygoprodeck-setprice", "currency": "USD", "price_type": "market",
