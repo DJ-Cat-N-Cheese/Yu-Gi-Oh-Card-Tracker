@@ -1,4 +1,5 @@
 from nicegui import ui, run
+from src.core.audit import audited, in_current_context
 from src.core.persistence import persistence
 from src.core.changelog_manager import changelog_manager, ChangelogManager
 from src.core.models import Deck, Collection
@@ -788,7 +789,7 @@ class DeckBuilderPage:
             return
         deck_copy, filename, group = payload
         try:
-            await run.io_bound(persistence.save_deck, deck_copy, filename, group)
+            await run.io_bound(in_current_context(persistence.save_deck), deck_copy, filename, group)
         except Exception as e:
             logger.error(f"Error saving deck {filename}: {e}")
             ui.notify(f"Error saving deck: {e}", type='negative')
@@ -822,7 +823,7 @@ class DeckBuilderPage:
 
             filename = f"{self.state['current_deck_name']}.ydk"
             group = self.state['current_deck_group']
-            await run.io_bound(persistence.save_deck, copy.deepcopy(self.state['current_deck']), filename, group)
+            await run.io_bound(in_current_context(persistence.save_deck), copy.deepcopy(self.state['current_deck']), filename, group)
             if notify:
                 ui.notify('Deck saved.', type='positive')
                 self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
@@ -1465,7 +1466,7 @@ class DeckBuilderPage:
 
                                  deck.name = name
                                  filename = f"{name}.ydk"
-                                 await run.io_bound(persistence.save_deck, deck, filename, group)
+                                 await run.io_bound(in_current_context(persistence.save_deck), deck, filename, group)
 
                                  # Refresh deck list and load
                                  self.state['available_decks'] = await run.io_bound(persistence.list_decks, group)
@@ -1571,7 +1572,7 @@ class DeckBuilderPage:
                             self.cancel_pending_save()
                             filename = f"{name}.ydk"
                             # Save current deck content to new file
-                            await run.io_bound(persistence.save_deck, self.state['current_deck'], filename, group)
+                            await run.io_bound(in_current_context(persistence.save_deck), self.state['current_deck'], filename, group)
 
                             # Switch to new deck
                             self.state['current_deck_group'] = group
@@ -2615,6 +2616,7 @@ class DeckBuilderPage:
 
         d.open()
 
+    @audited("Undo last change")
     async def undo_last_action(self):
         filename = self._changelog_deck_key()
         if not filename:

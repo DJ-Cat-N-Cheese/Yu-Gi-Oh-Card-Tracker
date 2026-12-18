@@ -1,4 +1,5 @@
 from nicegui import ui, run
+from src.core.audit import audited, in_current_context
 from src.services.storage import (
     storage_service,
     parse_binder_position,
@@ -411,7 +412,7 @@ class StoragePage:
         """Internal method to perform the save with locking."""
         if self.state['current_collection'] and self.state['selected_collection_file']:
             async with self.save_lock:
-                await run.io_bound(persistence.save_collection, self.state['current_collection'], self.state['selected_collection_file'])
+                await run.io_bound(in_current_context(persistence.save_collection), self.state['current_collection'], self.state['selected_collection_file'])
                 logger.info(f"Saved collection {self.state['selected_collection_file']}")
 
     def schedule_save(self):
@@ -1437,6 +1438,7 @@ class StoragePage:
         self.render_detail_grid.refresh()
         if hasattr(self, 'render_undo_button'): self.render_undo_button.refresh()
 
+    @audited("Undo last change")
     async def undo_last_action(self):
         col_name = self.state['selected_collection_file']
         if not col_name: return

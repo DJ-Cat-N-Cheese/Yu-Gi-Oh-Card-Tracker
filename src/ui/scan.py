@@ -1,5 +1,5 @@
 from nicegui import ui, app, run, events
-from src.core.audit import audit, io_bound as audit_io_bound
+from src.core.audit import audit, audited, io_bound as audit_io_bound
 import logging
 import os
 import shutil
@@ -1878,6 +1878,7 @@ class ScanPage:
         if self.undo_add_all_btn:
             self.undo_add_all_btn.visible = can_undo
 
+    @audited("Undo last change")
     async def undo_add_all(self):
         if not self.target_collection_file: return
 
@@ -2313,6 +2314,7 @@ class ScanPage:
         except Exception as e:
             logger.error(f"Error in event_consumer: {e}")
 
+    @audited("Undo last change")
     async def undo_recent_scan(self):
         last_change = changelog_manager.undo_last_change('scan_temp')
         if not last_change:

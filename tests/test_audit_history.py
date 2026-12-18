@@ -514,8 +514,15 @@ def test_spooled_entry_already_written_before_a_crash_is_not_duplicated(audit_di
     assert [e["id"] for e in _all_entries()] == [entry["id"]]
 
 
-def test_io_bound_runs_a_raising_function_once():
+def test_io_bound_runs_a_raising_function_once(monkeypatch):
     """R1-03: a RuntimeError raised by the function is not retried."""
+    import sys
+
+    async def executor(func, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
+    monkeypatch.setattr(sys.modules["nicegui"].run, "io_bound", executor, raising=False)
     calls = []
 
     def fails():
@@ -694,7 +701,7 @@ def test_actor_survives_the_thread_hop_of_io_bound(audit_dir, monkeypatch):
 
     import sys
 
-    monkeypatch.setattr(sys.modules["nicegui"].run, "io_bound", executor_without_context)
+    monkeypatch.setattr(sys.modules["nicegui"].run, "io_bound", executor_without_context, raising=False)
     monkeypatch.setattr(ygo_api.run, "io_bound", executor_without_context)
     actor = Actor(kind="api_key", name="agent", key_id="k2", source="mcp")
 
@@ -942,3 +949,32 @@ def test_set_list_writes_are_recorded(tmp_path, monkeypatch, audit_dir):
     service._save_sets_file({f"S{i:03d}": {"name": f"Set {i}"} for i in range(50)})
     bulk = audit.query(entity_type="catalog_sets")["items"][0]
     assert bulk["metadata"]["stats"]["added"] == 50
+
+
+def test_undo_and_its_compensating_save_share_a_correlation_id(tmp_path, pm):
+    """R1-08: the UI undo handlers run in one batch and hand the save to a
+    worker thread with ``in_current_context``."""
+    from src.core.audit import audited, in_current_context
+
+    manager = ChangelogManager(str(tmp_path / "changelogs"))
+    col = Collection(name="Main")
+    _add(col, 2)
+    pm.save_collection(col, "main.json")
+    manager.log_change("main.json", "ADD", {"card_id": 1, "name": "Blue-Eyes White Dragon"}, 2)
+
+    async def thread_without_context(func, *args):
+        return await asyncio.get_running_loop().run_in_executor(None, lambda: func(*args))
+
+    @audited("Undo last change")
+    async def undo_last_action():
+        last = manager.undo_last_change("main.json")
+        current = pm.load_collection("main.json")
+        _add(current, -last["quantity"])
+        await thread_without_context(in_current_context(pm.save_collection), current, "main.json")
+
+    asyncio.run(undo_last_action())
+    undo_entry, compensating = _all_entries()[-2:]
+    assert undo_entry["action"] == "undo" and compensating["action"] == "update"
+    assert undo_entry["correlation_id"] and undo_entry["correlation_id"] == compensating["correlation_id"]
+    assert compensating["operation"] == "Undo last change"
+    assert compensating["metadata"]["quantity_delta"] == -2

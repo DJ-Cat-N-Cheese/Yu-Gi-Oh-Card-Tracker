@@ -884,6 +884,21 @@ def audited(operation: str, *, source: Optional[str] = None) -> Callable[[Callab
     return decorate
 
 
+def in_current_context(func: Callable[..., T]) -> Callable[..., T]:
+    """Bind ``func`` to a copy of the current context (actor, audit batch).
+
+    For code that hands work to ``run.io_bound`` itself:
+    ``await run.io_bound(in_current_context(persistence.save_collection), col, name)``.
+    """
+    ctx = contextvars.copy_context()
+
+    @functools.wraps(func)
+    def bound(*args: Any, **kwargs: Any) -> T:
+        return ctx.copy().run(func, *args, **kwargs)  # a fresh copy per call: safe across threads
+
+    return bound
+
+
 async def io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """Run blocking ``func`` off the event loop *with* the caller's context.
 
