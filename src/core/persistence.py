@@ -12,7 +12,7 @@ from typing import Any, Callable, Iterator, List, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
-from src.core.file_locks import lock_for
+from src.core.file_locks import deck_files_under, lock_for, locks_for
 
 DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
@@ -440,6 +440,16 @@ class PersistenceManager:
                     raise FileExistsError(f"Deck group '{clean_new}' already exists")
 
         os.makedirs(new_parent, exist_ok=True)
+        old_files = deck_files_under(old_dir)
+        new_files = [os.path.join(new_dir, os.path.relpath(p, old_dir)) for p in old_files]
+        with locks_for(old_files + new_files):
+            self._rename_group_dir_locked(old_dir, new_dir, new_parent, case_only_rename)
+        audit.record("deck_folder", clean_old, "rename", before={"folder": clean_old},
+                     after={"folder": clean_new}, summary=f"Renamed deck folder {clean_old} to {clean_new}")
+        return clean_new
+
+    @staticmethod
+    def _rename_group_dir_locked(old_dir: str, new_dir: str, new_parent: str, case_only_rename: bool) -> None:
         if case_only_rename:
             tmp_dir = tempfile.mkdtemp(prefix=".openyugi-rename-", dir=new_parent)
             os.rmdir(tmp_dir)
@@ -451,10 +461,6 @@ class PersistenceManager:
                 raise
         else:
             os.rename(old_dir, new_dir)
-
-        audit.record("deck_folder", clean_old, "rename", before={"folder": clean_old},
-                     after={"folder": clean_new}, summary=f"Renamed deck folder {clean_old} to {clean_new}")
-        return clean_new
 
     def delete_deck_group(self, group: str, mode: str = "move_to_main") -> List[Tuple[str, str, str]]:
         """Delete a deck group folder.
@@ -483,6 +489,15 @@ class PersistenceManager:
         if target_real == root_real or not target_real.startswith(root_real + os.sep):
             raise ValueError("Refusing to delete path outside decks directory")
 
+        affected = deck_files_under(group_dir)
+        if mode == "move_to_main" and os.path.isdir(self.decks_dir):
+            affected += [os.path.join(self.decks_dir, f) for f in os.listdir(self.decks_dir)
+                         if f.lower().endswith('.ydk')]
+        with locks_for(affected):
+            return self._delete_deck_group_locked(clean_group, mode, group_dir, target_real)
+
+    def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str,
+                                  target_real: str) -> List[Tuple[str, str, str]]:
         deleted_decks: dict = {}
         if mode == "delete_contents":
             for dirpath, dirnames, filenames in os.walk(group_dir):
@@ -664,7 +679,12 @@ class PersistenceManager:
             raise FileNotFoundError(f"Deck file {clean_old} not found in group {clean_group}")
         if clean_old == clean_new:
             return clean_new
+        with locks_for([old_path, new_path]):
+            return self._rename_deck_locked(clean_group, clean_old, clean_new, old_path, new_path, group_dir)
 
+    def _rename_deck_locked(self, clean_group, clean_old, clean_new, old_path, new_path, group_dir) -> str:
+        if not os.path.exists(old_path):
+            raise FileNotFoundError(f"Deck file {clean_old} not found in group {clean_group}")
         case_only = clean_old.lower() == clean_new.lower()
         if not case_only:
             existing_lower = {f.lower() for f in os.listdir(group_dir)}
@@ -724,12 +744,18 @@ class PersistenceManager:
                 raise FileExistsError(f"Deck file {clean_dest} already exists in group {clean_target_group}")
 
         _, _, dest_path = self._resolve_safe_deck_file(clean_target_group, clean_dest, create_dir=True)
+        with locks_for([src_path, dest_path]):
+            with open(src_path, 'r', encoding='utf-8') as f:
+                content = f.read()  # re-read under the lock: a save may have landed meanwhile
+            self._write_duplicate_locked(dest_path, content, clean_group, clean_src, clean_target_group, clean_dest)
+        return clean_dest
+
+    def _write_duplicate_locked(self, dest_path, content, clean_group, clean_src, clean_target_group, clean_dest):
         self._atomic_write_text(dest_path, lambda f: f.write(content))
         source_id = audit_snapshots.deck_entity_id(clean_group, clean_src)
         dest_id = audit_snapshots.deck_entity_id(clean_target_group, clean_dest)
         audit.record("deck", dest_id, "create", before=None, after=audit_snapshots.read_ydk_sections(dest_path),
                      summary=f"Duplicated deck {source_id} as {dest_id}", metadata={"duplicated_from": source_id})
-        return clean_dest
 
     def move_deck(self, filename: str, source_group: str, destination_group: str):
         """Atomically move a deck between groups (including nested folders) without overwriting another deck."""
@@ -758,7 +784,15 @@ class PersistenceManager:
             clean_source,
             clean_dest,
         )
-        os.replace(source_path, destination_path)
+        with locks_for([source_path, destination_path]):
+            if not os.path.exists(source_path):
+                raise FileNotFoundError(f"Deck file {filename} not found in group {clean_source}")
+            if os.path.exists(destination_path):
+                raise FileExistsError(f"Deck file {filename} already exists in group {clean_dest}")
+            os.replace(source_path, destination_path)
+            self._record_deck_move(clean_source, clean_dest, filename)
+
+    def _record_deck_move(self, clean_source: str, clean_dest: str, filename: str) -> None:
         audit.record("deck", audit_snapshots.deck_entity_id(clean_source, filename), "move",
                      before={"deck": audit_snapshots.deck_entity_id(clean_source, filename)},
                      after={"deck": audit_snapshots.deck_entity_id(clean_dest, filename)},

@@ -988,3 +988,43 @@ def test_undo_and_its_compensating_save_share_a_correlation_id(tmp_path, pm):
     assert undo_entry["correlation_id"] and undo_entry["correlation_id"] == compensating["correlation_id"]
     assert compensating["operation"] == "Undo last change"
     assert compensating["metadata"]["quantity_delta"] == -2
+
+
+@pytest.mark.parametrize("operation", ["rename_deck", "move_deck", "duplicate_deck", "rename_folder", "delete_folder"])
+def test_deck_rename_move_and_folder_operations_wait_for_the_deck_file_lock(pm, operation):
+    """R2-04: a rename/move/folder change cannot slip between a save's before-snapshot
+    and its history entry; it waits for the deck file's lock."""
+    import threading
+    import time
+
+    from src.core.file_locks import lock_for
+
+    pm.create_deck_group("Old")
+    pm.save_deck(Deck(name="D", main=[1]), "D.ydk", "Old")
+    deck_path = os.path.join(pm.decks_dir, "Old", "D.ydk")
+    run_op = {
+        "rename_deck": lambda: pm.rename_deck("D.ydk", "E.ydk", "Old"),
+        "move_deck": lambda: pm.move_deck("D.ydk", "Old", "main"),
+        "duplicate_deck": lambda: pm.duplicate_deck("D.ydk", "Copy.ydk", "Old"),
+        "rename_folder": lambda: pm.rename_deck_group("Old", "New"),
+        "delete_folder": lambda: pm.delete_deck_group("Old", mode="move_to_main"),
+    }[operation]
+
+    lock = lock_for(deck_path)
+    lock.acquire()  # a save of Old/D.ydk is in progress
+    try:
+        worker = threading.Thread(target=run_op)
+        worker.start()
+        time.sleep(0.15)
+        assert worker.is_alive(), f"{operation} did not wait for the deck's lock"
+        assert os.path.exists(deck_path)
+        # The in-progress save finishes and records under the old id.
+        pm.save_deck(Deck(name="D", main=[1, 2]), "D.ydk", "Old")
+    finally:
+        lock.release()
+    worker.join(5)
+    assert not worker.is_alive()
+    # History order equals disk order: the save is recorded before the rename/move.
+    entries = _all_entries()
+    save_index = max(i for i, e in enumerate(entries) if e["entity_id"] == "Old/D.ydk" and e["action"] == "update")
+    assert save_index < len(entries) - 1
