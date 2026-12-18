@@ -20,6 +20,7 @@ import logging
 import os
 import shutil
 import subprocess
+import re
 import tempfile
 import unicodedata
 import zipfile
@@ -40,6 +41,8 @@ LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME})
 # Local safety copies of the catalog overlay (#591): rebuilt from overlay.json after a restore.
 LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json"})
 LOCAL_ONLY_TREES = ("db/pre_overlay/",)
+# ...except the migration reports kept there: the review list of possible deletions travels.
+MIGRATION_REPORT = re.compile(r"db/pre_overlay/migration_report_[a-z0-9]{1,8}\.json")
 IMAGE_CACHE_DIR = "images"
 # Moved from the old data/ into the restored one: secrets and local-only folders.
 CARRY_OVER = (".storage_secret", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
@@ -101,7 +104,9 @@ def is_excluded(rel: str, include_images: bool = True) -> bool:
         return True
     if parts[0] in LOCAL_ONLY_DIRS or any(part == ".nicegui" for part in parts):
         return True
-    if rel in LOCAL_ONLY_FILES or any(rel.startswith(tree) for tree in LOCAL_ONLY_TREES):
+    if rel in LOCAL_ONLY_FILES:
+        return True
+    if any(rel.startswith(tree) for tree in LOCAL_ONLY_TREES) and not MIGRATION_REPORT.fullmatch(rel):
         return True
     if parts[-1].endswith(".tmp") or parts[0].startswith(".restore-"):
         return True
@@ -116,7 +121,8 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
         dirs.sort()
         rel_root = os.path.relpath(root, data_dir).replace(os.sep, "/")
         rel_root = "" if rel_root == "." else rel_root + "/"
-        dirs[:] = [d for d in dirs if not is_excluded(rel_root + d + "/x", include_images)
+        dirs[:] = [d for d in dirs if (path_key(rel_root + d + "/") in LOCAL_ONLY_TREES
+                                       or not is_excluded(rel_root + d + "/x", include_images))
                    and not os.path.islink(os.path.join(root, d))]
         for name in sorted(files):
             path = os.path.join(root, name)
@@ -259,7 +265,8 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
                 "counts": entity_counts(files),
                 "total_bytes": sum(e["size"] for e in entries),
                 "files": entries,
-                "excluded": sorted(SECRET_NAMES | LOCAL_ONLY_DIRS | LOCAL_ONLY_FILES) + list(LOCAL_ONLY_TREES)
+                "excluded": sorted(SECRET_NAMES | LOCAL_ONLY_DIRS | LOCAL_ONLY_FILES)
+                + [tree + " (except migration_report_*.json)" for tree in LOCAL_ONLY_TREES]
                 + ([] if include_images else [IMAGE_CACHE_DIR + "/"]),
             }
             bundle.writestr(MANIFEST_NAME, json.dumps(manifest, indent=1), compress_type=zipfile.ZIP_DEFLATED)

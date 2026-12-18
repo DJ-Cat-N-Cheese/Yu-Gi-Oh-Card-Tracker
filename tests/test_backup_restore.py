@@ -39,14 +39,18 @@ LEGACY_MAIN = [
 
 
 @pytest.fixture
-def instance(tmp_path):
+def instance(tmp_path, monkeypatch):
+    from src.services import ygo_api
+
     data = tmp_path / "data"
+    # The catalog service reads this instance's overlay (its migration is done).
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(data / "db"))
     _write(str(data / "collections" / "Main.json"), _collection([(1, 2), (2, 5)]))
     _write(str(data / "collections" / "storage" / "box.jpg"), b"\xff\xd8photo", "wb")
     _write(str(data / "decks" / "Folder" / "Blue.ydk"), "#main\n1\n1\n")
     _write(str(data / "decks" / ".deck_library.json"), json.dumps({"decks": {"Folder/Blue.ydk": {"favorite": True}}}))
     _write(str(data / "db" / "card_db.json"), json.dumps([{"id": 1, "name": "Blue-Eyes"}]))
-    _write(str(data / "db" / "overlay.json"), json.dumps({"languages": {"en": {"migrated_at": "2026-12-01"}}}))
+    _write(str(data / "db" / "overlay.json"), _overlay("2026-12-01T00:00:00Z"))
     _write(str(data / "db" / "overlay.last-good.json"), "{}")
     _write(str(data / "db" / "pre_overlay" / "card_db.json"), "[]")
     _write(str(data / "prices" / "daily_card_pricing.json"), json.dumps({"1": {"v1": {"cardmarket": {"2026-12-01": 1.5}}}}))
@@ -405,3 +409,50 @@ def test_back_to_back_replace_restores_keep_separate_pre_restore_copies(instance
     assert second["pre_restore_backup"].endswith(".pre-restore-20261218-120000-000000")
     assert third["pre_restore_backup"].endswith(".pre-restore-20261218-120000-000000-1")
     assert third["verified"] and os.path.isdir(third["pre_restore_backup"])
+
+
+# --------------------------------------------------------------------------- catalog overlay (#591)
+
+
+def _overlay(migrated_at):
+    from src.services.catalog_overlay import SCHEMA_VERSION
+
+    return json.dumps({"schema_version": SCHEMA_VERSION, "updated_at": None,
+                       "languages": {"en": {"migrated_at": migrated_at, "set_rules": [], "cards": {}}}})
+
+
+def test_export_waits_for_the_real_overlay_migration(instance, tmp_path, monkeypatch):
+    """With #591 merged the check is live: the real catalog service reports the status."""
+    from src.services import ygo_api
+
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(instance / "db"))
+    _write(str(instance / "db" / "overlay.json"), _overlay(None))
+    _write(str(instance / "db" / "overlay.last-good.json"), _overlay(None))
+    assert callable(getattr(ygo_api.ygo_service, "migration_status", None))
+    with pytest.raises(bs.BackupError, match="en: catalog overlay migration is 'pending'"):
+        bs.export_bundle(str(tmp_path / "b.zip"), str(instance))
+    assert not (tmp_path / "b.zip").exists()
+
+    _write(str(instance / "db" / "overlay.json"), _overlay("2026-12-18T10:00:00Z"))
+    _write(str(instance / "db" / "overlay.last-good.json"), _overlay("2026-12-18T10:00:00Z"))
+    assert ygo_api.ygo_service.migration_status("en")["status"] == "done"
+    manifest = bs.export_bundle(str(tmp_path / "b.zip"), str(instance))
+    assert manifest["counts"]["card_databases"] == 1
+
+
+def test_bundle_carries_the_overlay_and_migration_report_but_not_the_safety_copies(instance, tmp_path):
+    _write(str(instance / "db" / "pre_overlay" / "migration_report_en.json"), '{"possible_deletions": []}')
+    _write(str(instance / "db" / "pre_overlay" / "migration_report_de.json"), '{"possible_deletions": []}')
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    names = set(zipfile.ZipFile(bundle).namelist())
+    assert {"data/db/overlay.json", "data/db/pre_overlay/migration_report_en.json",
+            "data/db/pre_overlay/migration_report_de.json"} <= names
+    assert "data/db/overlay.last-good.json" not in names and "data/db/pre_overlay/card_db.json" not in names
+
+    target = tmp_path / "t" / "data"
+    _write(str(target / "db" / "overlay.last-good.json"), "stale")
+    bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    assert not (target / "db" / "overlay.last-good.json").exists()  # rebuilt from the restored overlay
+    assert (target / "db" / "pre_overlay" / "migration_report_en.json").exists()
+    assert (target / "db" / "overlay.json").read_bytes() == (instance / "db" / "overlay.json").read_bytes()
