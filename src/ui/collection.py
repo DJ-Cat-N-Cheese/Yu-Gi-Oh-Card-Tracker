@@ -9,6 +9,7 @@ from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, Card, CardMetadata
 from src.services.ygo_api import ygo_service, ApiCard
 from src.services.image_manager import image_manager
+from src.services import image_sync
 from src.core.config import config_manager
 from src.core.utils import transform_set_code, generate_variant_id, normalize_set_code, LANGUAGE_COUNTRY_MAP, REGION_TO_LANGUAGE_MAP, is_set_code_compatible, extract_language_code
 from src.ui.components.filter_pane import FilterPane
@@ -1600,6 +1601,7 @@ class CollectionPage:
 
                 img_src = item.image_url
                 img_id = item.image_id if item.image_id else (item.api_card.card_images[0].id if item.api_card.card_images else item.api_card.id)
+                img_id = image_sync.display_image_id(item.api_card.id, item.set_code, item.rarity, img_id)
                 if image_manager.image_exists(img_id):
                     img_src = f"/images/{img_id}.jpg"
 
@@ -1649,6 +1651,7 @@ class CollectionPage:
 
                 img_src = item.image_url
                 img_id = item.image_id if item.image_id else (item.api_card.card_images[0].id if item.api_card.card_images else item.api_card.id)
+                img_id = image_sync.display_image_id(item.api_card.id, item.set_code, item.rarity, img_id)
                 if image_manager.image_exists(img_id):
                     img_src = f"/images/{img_id}.jpg"
 

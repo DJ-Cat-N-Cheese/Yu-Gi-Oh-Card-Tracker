@@ -1558,36 +1558,6 @@ class YugiohService:
         url = card.card_images[0].image_url if high_res else card.card_images[0].image_url_small
         return await image_manager.ensure_image(card_id, url, high_res=high_res)
 
-    async def download_all_images(self, progress_callback: Optional[Callable[[float], None]] = None, language: str = "en"):
-        """Downloads images for all cards and alternate artworks in the database."""
-        cards = await self.load_card_database(language)
-
-        url_map = {}
-        for card in cards:
-            if card.card_images:
-                for img in card.card_images:
-                    img_id = img.id if img.id is not None else card.id
-                    if img.image_url_small:
-                        url_map[img_id] = img.image_url_small
-
-        logger.info(f"Queueing download for {len(url_map)} images.")
-        await image_manager.download_batch(url_map, progress_callback=progress_callback)
-
-    async def download_all_images_high_res(self, progress_callback: Optional[Callable[[float], None]] = None, language: str = "en"):
-        """Downloads high-resolution images for all cards and alternate artworks in the database."""
-        cards = await self.load_card_database(language)
-
-        url_map = {}
-        for card in cards:
-            if card.card_images:
-                for img in card.card_images:
-                    img_id = img.id if img.id is not None else card.id
-                    if img.image_url:
-                        url_map[img_id] = img.image_url
-
-        logger.info(f"Queueing download for {len(url_map)} high-res images.")
-        await image_manager.download_batch(url_map, progress_callback=progress_callback, high_res=True)
-
     async def ensure_images_for_cards(self, cards: List[ApiCard]):
         """Ensures images exist for the specified list of cards (using default artwork)."""
         url_map = {}

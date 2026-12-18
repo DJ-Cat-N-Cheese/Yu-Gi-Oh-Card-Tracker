@@ -13,6 +13,7 @@ from src.services.sample_generator import generate_sample_collection
 from src.services.ygo_api import ygo_service
 from src.services import backup_service
 from src.services.legacy_history import convert_legacy_history
+from src.ui.image_sync_card import image_sync_card
 from src.ui.theme import page_header
 
 
@@ -208,28 +209,6 @@ def settings_page() -> None:
                 lambda _: 'Yugipedia set images downloaded.',
             )
 
-        async def download_low_resolution_images():
-            await run_progress_action(
-                'Downloading All Low-Resolution Images',
-                'This may take a while...',
-                lambda progress_callback: ygo_service.download_all_images(
-                    progress_callback=progress_callback,
-                    language=config_manager.get_language(),
-                ),
-                lambda _: 'All low resolution images downloaded.',
-            )
-
-        async def download_high_resolution_images():
-            await run_progress_action(
-                'Downloading All High-Resolution Images',
-                'This may take a while and use significant disk space...',
-                lambda progress_callback: ygo_service.download_all_images_high_res(
-                    progress_callback=progress_callback,
-                    language=config_manager.get_language(),
-                ),
-                lambda _: 'All high resolution images downloaded.',
-            )
-
         async def generate_sample():
             await run_action(
                 'Generating sample collection...',
@@ -242,11 +221,11 @@ def settings_page() -> None:
             ui.button('Update all languages', icon='cloud_sync', on_click=update_all_dbs).classes('w-full')
             ui.button('Download set info & images', icon='photo_library', on_click=download_set_info).classes('w-full')
             ui.button('Download Yugipedia set images', icon='image', on_click=download_yugipedia_images).classes('w-full')
-            ui.button('Download low-res card images', icon='download', on_click=download_low_resolution_images).classes('w-full')
-            ui.button('Download high-res card images', icon='high_quality', on_click=download_high_resolution_images).classes('w-full')
             ui.button('Generate sample collection', icon='playlist_add', on_click=generate_sample).props(
                 'color=positive'
             ).classes('w-full')
+
+    image_sync_card()
 
 
 SCOPE_DESCRIPTIONS = {

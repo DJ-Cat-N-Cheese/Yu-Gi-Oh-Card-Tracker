@@ -2,6 +2,7 @@ from nicegui import background_tasks, ui, run
 from src.core.models import ApiCardSet
 from src.services.ygo_api import ApiCard, ygo_service
 from src.services.image_manager import image_manager
+from src.services import image_sync
 from src.services.pricing_service import pricing_service
 from src.services.purchases_service import purchases_service
 from src.services.async_utils import io_bound
@@ -43,6 +44,10 @@ class SingleCardView:
         Prioritizes local high-res > remote high-res.
         If local high-res is missing but remote high-res is available, downloads it in background.
         """
+        try:
+            self._show_image_attribution(img_id, high_res_remote_url or low_res_url, image_element)
+        except Exception as exc:  # attribution must never break the detail view
+            logger.debug("Image attribution not shown: %s", exc)
         if not img_id:
                 image_element.source = high_res_remote_url or low_res_url
                 return
@@ -70,6 +75,20 @@ class SingleCardView:
 
                 # Run in background
                 asyncio.create_task(download_task())
+
+    @staticmethod
+    def _show_image_attribution(img_id: Optional[int], remote_url: Optional[str], image_element: ui.image) -> None:
+        """Source of the image shown (#621): from data/image_sources.json, else the catalog URL's host."""
+        info = image_sync.attribution_for(img_id, True, fallback_url=remote_url)
+        label = getattr(image_element, '_oy_attribution', None)
+        if label is None:
+            with image_element.parent_slot:
+                label = ui.label('').classes('oy-image-attribution absolute bottom-1 left-0 right-0 text-center '
+                                             'text-[10px] text-grey-6 select-none')
+            image_element._oy_attribution = label
+        text = info['attribution'] if info else ''
+        label.set_text(text)
+        label.set_visibility(bool(text))
 
     def _get_flag_url(self, set_code_key: str) -> Optional[str]:
         """Helper to extract language from set code key and return flag URL."""
