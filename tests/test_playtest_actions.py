@@ -339,7 +339,7 @@ import asyncio  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest.mock import AsyncMock, patch  # noqa: E402
 
-from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_JS  # noqa: E402
+from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS  # noqa: E402
 from src.ui.playtest import PlaytestPage, collect_missing_card_images  # noqa: E402
 
 
@@ -683,3 +683,29 @@ def test_r2_03_zone_choice_targets_are_recomputed_from_the_new_state():
     body = PLAYTEST_BOARD_JS.split("function refreshPending(")[1].split("function startPlacement(")[0]
     assert "p.targets = free;" in body  # freed zones come back, not only filtered out
     assert "p.pendulum" in body and "pendulum: !!it.pendulum" in PLAYTEST_BOARD_JS
+
+
+def test_issue_598_large_screens_scale_hand_preview_and_controls():
+    css, js = PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS
+    # Wider preview/controls columns on large screens, zoomed by --pz (set by fitBoard)
+    assert "@media (min-width: 1600px) and (min-height: 760px)" in css
+    assert "clamp(290px, 22vw, 600px)" in css and "clamp(300px, 22vw, 600px)" in css
+    assert ".oy-vp-preview { grid-area: preview; position: sticky; top: 8px; zoom: var(--pz); }" in css
+    assert "zoom: var(--pz);" in css.split("\n.oy-vp-side {")[1].split("}")[0]
+    assert "max-height: calc(var(--board-h) / var(--pz));" in css
+    # Bottom hand cards use --hand-scale instead of a fixed 0.82
+    assert "calc(var(--cw) * var(--hand-scale))" in css and "--hand-scale: 0.82;" in css
+    assert "calc(12px * var(--pz))" in css  # card menu text scales too
+    fit = js.split("function fitBoard()")[1].split("function renderAll()")[0]
+    assert "LARGE_W = 1600" in js and "LARGE_H = 760" in js
+    assert "large ? 1.5 : 0.82" in fit and "large ? 220 : 118" in fit
+    assert "(large ? 0 : Math.min(topOffset, 260))" in fit  # laptops keep the old fit
+    assert "240 * pz" in js  # menu clamp uses the scaled size
+    # R1-02: scroll to the board when the viewport size changes while large, not on every render
+    assert "S.fitViewport !== vpKey" in fit and "requestAnimationFrame" not in fit
+    # Short large screens (1920x880): the zoomed preview is capped to the viewport
+    assert ".oy-vp-shell .oy-vp-preview { max-height: calc((100vh - 16px) / var(--pz)); overflow-y: auto; }" in css
+    # R1-03: viewer, confirm dialog and zone prompt scale with the side panels
+    for sel in (".oy-vp-modal {", ".oy-vp-confirm {"):
+        assert "zoom: var(--pz);" in css.split("\n" + sel)[1].split("}")[0]
+    assert "transform: translateX(-50%) scale(var(--pz));" in css
