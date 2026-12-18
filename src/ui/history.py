@@ -1,0 +1,199 @@
+"""History page: browse and filter the append-only audit log."""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import Any, Dict, Mapping, Optional
+
+from nicegui import run, ui
+
+from src.core.audit import SOURCES, audit
+from src.ui.theme import page_header
+
+ENTITY_TYPES = [
+    "collection", "storage", "deck", "deck_folder", "card", "catalog",
+    "price", "banlist", "settings", "api_key", "backup",
+]
+ACTIONS = ["create", "update", "delete", "rename", "move", "import", "undo", "bulk_update"]
+PAGE_SIZE = 50
+FILTER_KEYS = ("entity_type", "entity_id", "actor", "source", "action", "since", "until", "q")
+
+
+def build_query(filters: Mapping[str, Any], offset: int = 0, limit: int = PAGE_SIZE) -> Dict[str, Any]:
+    """Map page filter values onto ``audit.query`` keyword arguments (blank → unset)."""
+    def clean(key: str) -> Optional[str]:
+        value = filters.get(key)
+        if value is None:
+            return None
+        value = str(value).strip()
+        return value or None
+
+    return {
+        "entity_type": clean("entity_type"),
+        "entity_id": clean("entity_id"),
+        "actor": clean("actor"),
+        "source": clean("source"),
+        "action": clean("action"),
+        "since": clean("since"),
+        "until": clean("until"),
+        "text": clean("q"),
+        "limit": limit,
+        "offset": max(0, offset),
+    }
+
+
+def format_timestamp(value: str) -> str:
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
+    except (ValueError, AttributeError):
+        return str(value)
+    return parsed.strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _actor_label(entry: Mapping[str, Any]) -> str:
+    actor = entry.get("actor") or {}
+    label = str(actor.get("name") or "unknown")
+    if actor.get("kind") == "api_key":
+        label += " (API key)"
+    return label
+
+
+def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
+    page_header(
+        "History",
+        "Every change to collections, decks, storage, the card database, prices and settings. "
+        "Entries are never edited or deleted; an undo is recorded as a new entry.",
+    ).classes("q-mb-md")
+
+    filters: Dict[str, Any] = {key: (initial_filters or {}).get(key) for key in FILTER_KEYS}
+    state = {"offset": 0}
+
+    with ui.card().classes("w-full q-pa-md"):
+        with ui.row().classes("w-full items-end gap-3 flex-wrap"):
+            ui.select(ENTITY_TYPES, label="Entity type", clearable=True).props(
+                'outlined dense data-testid="history-filter-entity-type"'
+            ).classes("min-w-[150px]").bind_value(filters, "entity_type")
+            ui.input("Entity id (prefix)").props(
+                'outlined dense clearable data-testid="history-filter-entity-id"'
+            ).classes("min-w-[180px]").bind_value(filters, "entity_id")
+            ui.input("Actor").props('outlined dense clearable data-testid="history-filter-actor"').classes(
+                "min-w-[130px]"
+            ).bind_value(filters, "actor")
+            ui.select(list(SOURCES), label="Source", clearable=True).props(
+                'outlined dense data-testid="history-filter-source"'
+            ).classes("min-w-[120px]").bind_value(filters, "source")
+            ui.select(ACTIONS, label="Action", clearable=True, new_value_mode="add-unique").props(
+                'outlined dense data-testid="history-filter-action"'
+            ).classes("min-w-[130px]").bind_value(filters, "action")
+            ui.input("From (YYYY-MM-DD)").props(
+                'outlined dense clearable type=date stack-label data-testid="history-filter-since"'
+            ).classes("min-w-[150px]").bind_value(filters, "since")
+            ui.input("To (YYYY-MM-DD)").props(
+                'outlined dense clearable type=date stack-label data-testid="history-filter-until"'
+            ).classes("min-w-[150px]").bind_value(filters, "until")
+            search = ui.input("Search text").props(
+                'outlined dense clearable data-testid="history-filter-text"'
+            ).classes("min-w-[200px] grow").bind_value(filters, "q")
+            search.on("keydown.enter", lambda: apply_filters())
+            ui.button("Apply", icon="filter_alt", on_click=lambda: apply_filters()).props(
+                'unelevated data-testid="history-apply"'
+            )
+            ui.button("Reset", icon="restart_alt", on_click=lambda: reset_filters()).props(
+                'flat data-testid="history-reset"'
+            )
+
+    status = ui.label("").classes("oy-sub q-mt-md").props('data-testid="history-status"')
+    results = ui.column().classes("w-full gap-2 q-mt-sm")
+    with ui.row().classes("w-full items-center justify-end gap-2 q-mt-sm"):
+        prev_button = ui.button("Newer", icon="chevron_left", on_click=lambda: change_page(-1)).props(
+            'flat data-testid="history-prev"'
+        )
+        next_button = ui.button("Older", icon="chevron_right", on_click=lambda: change_page(1)).props(
+            'flat icon-right=chevron_right data-testid="history-next"'
+        )
+
+    async def load() -> None:
+        try:
+            page = await run.io_bound(audit.query, **build_query(filters, state["offset"]))
+        except ValueError as exc:
+            ui.notify(f"Invalid filter: {exc}", type="negative")
+            return
+        if page is None:  # app shutting down
+            return
+        render(page)
+
+    def render(page: Dict[str, Any]) -> None:
+        results.clear()
+        total = page["total"]
+        start = page["offset"] + 1 if page["items"] else 0
+        end = page["offset"] + len(page["items"])
+        status.set_text(f"{start}–{end} of {total} entries" if total else "No history entries match these filters.")
+        prev_button.set_enabled(page["offset"] > 0)
+        next_button.set_enabled(page["has_more"])
+        with results:
+            for entry in page["items"]:
+                _render_entry(entry)
+
+    def _render_entry(entry: Dict[str, Any]) -> None:
+        title = (
+            f"{format_timestamp(entry.get('timestamp', ''))} · {entry.get('action')} · "
+            f"{entry.get('entity_type')} {entry.get('entity_id')}"
+        )
+        with ui.expansion().classes("w-full oy-card").props(
+            f'dense data-testid="history-entry" data-entry-id="{entry.get("id")}"'
+        ) as expansion:
+            with expansion.add_slot("header"):
+                with ui.column().classes("gap-0 w-full"):
+                    ui.label(title).classes("text-sm font-medium")
+                    with ui.row().classes("gap-2 items-center"):
+                        ui.badge(entry.get("source") or "?").props("outline")
+                        ui.label(_actor_label(entry)).classes("text-xs oy-text-muted")
+                        if entry.get("operation"):
+                            ui.label(entry["operation"]).classes("text-xs oy-text-muted")
+                    if entry.get("summary"):
+                        ui.label(entry["summary"]).classes("text-xs")
+            details = {
+                k: entry.get(k)
+                for k in ("id", "correlation_id", "reason", "metadata")
+                if entry.get(k) is not None
+            }
+            if details:
+                ui.code(json.dumps(details, indent=2, ensure_ascii=False), language="json").classes("w-full")
+            with ui.grid(columns=2).classes("w-full gap-2"):
+                with ui.column().classes("gap-1 min-w-0"):
+                    ui.label("Before").classes("oy-navlabel")
+                    ui.code(json.dumps(entry.get("before"), indent=2, ensure_ascii=False), language="json").classes(
+                        "w-full max-h-80 overflow-auto"
+                    )
+                with ui.column().classes("gap-1 min-w-0"):
+                    ui.label("After").classes("oy-navlabel")
+                    ui.code(json.dumps(entry.get("after"), indent=2, ensure_ascii=False), language="json").classes(
+                        "w-full max-h-80 overflow-auto"
+                    )
+            if entry.get("correlation_id"):
+                ui.button(
+                    "Show related changes",
+                    on_click=lambda cid=entry["correlation_id"]: show_related(cid),
+                ).props("flat dense no-caps")
+
+    async def show_related(correlation_id: str) -> None:
+        for key in FILTER_KEYS:
+            filters[key] = None
+        filters["q"] = correlation_id
+        await apply_filters()
+
+    async def apply_filters() -> None:
+        state["offset"] = 0
+        await load()
+
+    async def reset_filters() -> None:
+        for key in FILTER_KEYS:
+            filters[key] = None
+        await apply_filters()
+
+    async def change_page(direction: int) -> None:
+        state["offset"] = max(0, state["offset"] + direction * PAGE_SIZE)
+        await load()
+
+    ui.timer(0.05, load, once=True)

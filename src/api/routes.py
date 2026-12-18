@@ -15,7 +15,7 @@ from src.api.models import (
     MutationResponse,
     SetDetailResponse,
 )
-from src.core.audit import io_bound as audit_io_bound
+from src.core.audit import audit, io_bound as audit_io_bound
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import persistence
@@ -371,3 +371,45 @@ async def get_collection_changelog(filename: str, limit: Optional[int] = Query(N
     if limit is not None:
         return history[-limit:]
     return history
+
+
+@router.get("/history", response_model=Dict[str, Any])
+async def list_history(
+    entity_type: Optional[str] = None,
+    entity_id: Optional[str] = None,
+    actor: Optional[str] = None,
+    source: Optional[str] = None,
+    action: Optional[str] = None,
+    since: Optional[str] = Query(None, description="Inclusive ISO date or date-time (UTC if no offset)"),
+    until: Optional[str] = Query(None, description="Inclusive ISO date or date-time (UTC if no offset)"),
+    q: Optional[str] = Query(None, description="Case-insensitive text search over the whole entry"),
+    correlation_id: Optional[str] = None,
+    limit: int = Query(50, ge=1, le=500),
+    offset: int = Query(0, ge=0),
+) -> Dict[str, Any]:
+    """Newest-first audit history with filters and offset pagination."""
+    try:
+        return await _io_bound(
+            audit.query,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            actor=actor,
+            source=source,
+            action=action,
+            since=since,
+            until=until,
+            text=q,
+            correlation_id=correlation_id,
+            limit=limit,
+            offset=offset,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid filter: {exc}") from exc
+
+
+@router.get("/history/{entry_id}", response_model=Dict[str, Any])
+async def get_history_entry(entry_id: str) -> Dict[str, Any]:
+    entry = await _io_bound(audit.get, entry_id)
+    if entry is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="History entry not found")
+    return entry

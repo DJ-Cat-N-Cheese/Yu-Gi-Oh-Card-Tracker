@@ -24,6 +24,7 @@ from src.ui.db_editor import db_editor_page
 from src.ui.storage import storage_page
 from src.ui.auth import complete_login_callback, login_page
 from src.ui.settings import settings_page
+from src.ui.history import history_page
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
 from src.services.auth_middleware import AuthenticationMiddleware
@@ -107,6 +108,10 @@ def db_editor():
 @ui.page('/settings')
 def settings():
     create_layout(settings_page)
+
+@ui.page('/history')
+def history(request: Request):
+    create_layout(lambda: history_page(dict(request.query_params)))
 
 # Serve images
 os.makedirs('data/images', exist_ok=True)

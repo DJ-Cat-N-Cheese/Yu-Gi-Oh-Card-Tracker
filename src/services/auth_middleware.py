@@ -5,6 +5,7 @@ from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoin
 from starlette.requests import Request
 from starlette.responses import JSONResponse, RedirectResponse, Response
 
+from src.core.actor_context import Actor, acting_as
 from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY, auth_service
 
 
@@ -30,7 +31,11 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
             and session.get(AUTH_REVISION_KEY) == auth_service.revision()
         )
         if authenticated:
-            return await call_next(request)
+            # Signed-in session: the local user, via the API or the UI. API-key requests will
+            # set their own actor here.
+            source = 'api' if request.url.path.startswith('/api/') else 'ui'
+            with acting_as(Actor(kind='user', name='local-user', source=source)):
+                return await call_next(request)
 
         if request.url.path.startswith('/api/'):
             return JSONResponse({'detail': 'Not authenticated'}, status_code=401)
