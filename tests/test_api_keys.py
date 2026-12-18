@@ -1,0 +1,392 @@
+import asyncio
+import json
+import logging
+import stat
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from nicegui.storage import set_storage_secret
+
+import main
+from src import cli
+from src.api import auth_routes, routes
+from src.core.actor_context import (
+    DEFAULT_ACTOR,
+    Actor,
+    acting_as,
+    get_current_actor,
+    reset_current_actor,
+    set_current_actor,
+)
+from src.core.models import Collection
+from src.core.persistence import PersistenceManager
+from src.services import auth_middleware
+from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter, scope_allows
+from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY, auth_service
+from src.ui import auth as ui_auth
+
+
+# --------------------------------------------------------------------------- service
+
+
+@pytest.fixture
+def service(tmp_path):
+    return ApiKeyService(tmp_path / 'api_keys.json')
+
+
+def test_created_key_is_never_stored_and_file_is_private(service):
+    created = service.create_key('agent', 'write')
+
+    assert created.key.startswith(f'oyk_{created.record.id}_')
+    raw = service.path.read_text(encoding='utf-8')
+    assert created.key not in raw
+    assert created.key.split('_', 2)[2] not in raw
+    payload = json.loads(raw)
+    assert payload['schema_version'] == 1
+    stored = payload['keys'][0]
+    assert stored['hash'] != created.key and len(stored['salt']) == 32
+    assert stat.S_IMODE(service.path.stat().st_mode) == 0o600
+    assert 'key' not in created.record.public_dict()
+    assert 'hash' not in created.record.public_dict() and 'salt' not in created.record.public_dict()
+    assert created.key not in repr(created)
+
+
+def test_same_key_material_gets_distinct_salted_hashes(service):
+    first = service.create_key('a', 'read').record
+    second = service.create_key('b', 'read').record
+    assert first.salt != second.salt and first.hash != second.hash
+
+
+def test_verify_accepts_valid_and_rejects_tampered_unknown_revoked_and_expired(service):
+    created = service.create_key('agent', 'read')
+    key = created.key
+
+    assert service.verify(key).id == created.record.id
+    assert service.verify(key[:-1] + ('A' if key[-1] != 'A' else 'B')) is None
+    assert service.verify('oyk_deadbeef_whatever') is None
+    assert service.verify('not-a-key') is None
+    assert service.verify('') is None
+
+    service.revoke_key(created.record.id)
+    assert service.verify(key) is None
+    assert service.get_key(created.record.id).status == 'revoked'
+
+    expiring = service.create_key('temp', 'read', expires_in_days=1)
+    assert service.verify(expiring.key) is not None
+    expiring.record.expires_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+    assert service.verify(expiring.key) is None
+    assert expiring.record.status == 'expired'
+
+
+def test_verify_records_last_used(service):
+    created = service.create_key('agent', 'read')
+    assert created.record.last_used_at is None
+    service.verify(created.key)
+    reloaded = ApiKeyService(service.path).get_key(created.record.id)
+    assert reloaded.last_used_at is not None
+
+
+def test_revocation_from_another_process_is_picked_up(service):
+    created = service.create_key('agent', 'admin')
+    assert service.verify(created.key) is not None
+
+    ApiKeyService(service.path).revoke_key(created.record.id)  # e.g. the CLI
+
+    assert service.verify(created.key) is None
+
+
+@pytest.mark.parametrize(
+    ('name', 'scope', 'days', 'message'),
+    [
+        ('', 'read', None, 'name is required'),
+        ('x' * 65, 'read', None, '64 characters'),
+        ('bad\nname', 'read', None, 'control characters'),
+        ('ok', 'root', None, 'Scope must be one of'),
+        ('ok', 'read', 0, 'positive number of days'),
+    ],
+)
+def test_create_validation(service, name, scope, days, message):
+    with pytest.raises(ValueError, match=message):
+        service.create_key(name, scope, days)
+
+
+def test_scope_hierarchy():
+    assert scope_allows('admin', 'write') and scope_allows('admin', 'read')
+    assert scope_allows('write', 'read') and not scope_allows('write', 'admin')
+    assert not scope_allows('read', 'write')
+    assert not scope_allows('bogus', 'read')
+
+
+def test_corrupt_key_file_fails_closed(service):
+    created = service.create_key('agent', 'admin')
+    service.path.write_text('{not json', encoding='utf-8')
+    assert service.verify(created.key) is None
+
+
+def test_failed_attempt_limiter_blocks_and_expires(monkeypatch):
+    now = [1000.0]
+    monkeypatch.setattr('src.services.api_key_service.time.monotonic', lambda: now[0])
+    limiter = FailedAttemptLimiter(max_failures=3, window_seconds=60)
+
+    for _ in range(3):
+        assert limiter.retry_after('1.2.3.4') == 0
+        limiter.record_failure('1.2.3.4')
+    assert limiter.retry_after('1.2.3.4') > 0
+    assert limiter.retry_after('5.6.7.8') == 0
+
+    now[0] += 61
+    assert limiter.retry_after('1.2.3.4') == 0
+
+
+def test_login_rate_limit(monkeypatch):
+    limiter = FailedAttemptLimiter(max_failures=2, window_seconds=60)
+    monkeypatch.setattr(ui_auth, 'login_limiter', limiter)
+    monkeypatch.setattr(ui_auth.auth_service, 'authenticate', lambda user, password: password == 'right')
+
+    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'wrong') == (False, 0)
+    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'right') == (True, 0)  # success resets
+    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'wrong') == (False, 0)
+    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'wrong') == (False, 0)
+    authenticated, retry_after = ui_auth.authenticate_with_rate_limit('ip', 'admin', 'right')
+    assert not authenticated and retry_after > 0
+    assert ui_auth.authenticate_with_rate_limit('other-ip', 'admin', 'right') == (True, 0)
+
+
+# --------------------------------------------------------------------------- actor context
+
+
+def test_actor_context_defaults_and_restores():
+    assert get_current_actor() == DEFAULT_ACTOR == Actor(kind='user', name='local-user', source='ui')
+    actor = Actor(kind='api_key', name='agent', key_id='abc', source='mcp')
+    token = set_current_actor(actor)
+    assert get_current_actor() is actor
+    reset_current_actor(token)
+    assert get_current_actor() == DEFAULT_ACTOR
+    with acting_as(Actor(kind='system', name='importer', source='import')) as current:
+        assert get_current_actor() is current
+    assert get_current_actor() == DEFAULT_ACTOR
+
+
+# --------------------------------------------------------------------------- HTTP (main.app)
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    """main.app with isolated key store, collections and limiter."""
+    set_storage_secret('test-storage-secret-that-is-at-least-32-characters')
+    key_service = ApiKeyService(tmp_path / 'api_keys.json')
+    monkeypatch.setattr(auth_middleware, 'api_key_service', key_service)
+    monkeypatch.setattr(auth_routes, 'api_key_service', key_service)
+    monkeypatch.setattr(auth_middleware, 'api_key_auth_limiter', FailedAttemptLimiter(max_failures=5))
+
+    collections_dir = tmp_path / 'collections'
+    collections_dir.mkdir()
+    test_persistence = PersistenceManager(data_dir=str(collections_dir), decks_dir=str(tmp_path / 'decks'))
+    monkeypatch.setattr(routes, 'persistence', test_persistence)
+    test_persistence.save_collection(Collection(name='Main'), 'main.json')
+
+    seen_actors = []
+    original_list_collections = test_persistence.list_collections
+
+    def list_collections():
+        seen_actors.append(get_current_actor())
+        return original_list_collections()
+
+    monkeypatch.setattr(test_persistence, 'list_collections', list_collections)
+
+    async def threaded_io_bound(func, *args, **kwargs):
+        # Same mechanism as nicegui.run.io_bound: run_in_executor (no context copy).
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
+    monkeypatch.setattr(routes.run, 'io_bound', threaded_io_bound)
+
+    client = TestClient(main.app, follow_redirects=False)
+    keys = {scope: key_service.create_key(f'{scope}-key', scope).key for scope in ('read', 'write', 'admin')}
+    yield SimpleNamespace(client=client, keys=keys, service=key_service, seen_actors=seen_actors)
+    client.close()
+
+
+def bearer(key, **extra):
+    return {'Authorization': f'Bearer {key}', **extra}
+
+
+def test_read_key_can_get_but_not_mutate(api):
+    headers = bearer(api.keys['read'])
+    assert api.client.get('/api/v1/collections', headers=headers).status_code == 200
+    assert api.client.get('/api/v1/collections/main.json', headers=headers).status_code == 200
+
+    for method, path, body in (
+        ('POST', '/api/v1/collections', {'name': 'New'}),
+        ('PATCH', '/api/v1/collections/main.json/cards/1', {'quantity': 1, 'set_code': 'X', 'rarity': 'Common'}),
+        ('DELETE', '/api/v1/collections/main.json', None),
+    ):
+        response = api.client.request(method, path, headers=headers, json=body)
+        assert response.status_code == 403, (method, path)
+        assert response.json() == {'detail': "Insufficient scope: requires 'write'"}
+
+
+def test_write_key_can_mutate_collections_but_not_admin_routes(api):
+    headers = bearer(api.keys['write'])
+    response = api.client.post('/api/v1/collections', headers=headers, json={'name': 'New'})
+    assert response.status_code == 201
+    assert api.client.delete('/api/v1/collections/New.json', headers=headers).status_code == 200
+
+    for method, path, body in (
+        ('POST', '/api/v1/db/import/card', {'url': 'https://yugipedia.com/wiki/X'}),
+        ('POST', '/api/v1/db/import/set', {'url': 'https://yugipedia.com/wiki/X'}),
+        ('GET', '/api/v1/keys', None),
+        ('POST', '/api/v1/keys', {'name': 'escalate', 'scope': 'admin'}),
+    ):
+        response = api.client.request(method, path, headers=headers, json=body)
+        assert response.status_code == 403, (method, path)
+        assert response.json() == {'detail': "Insufficient scope: requires 'admin'"}
+
+
+def test_admin_key_manages_keys_and_new_key_value_is_returned_once(api):
+    headers = bearer(api.keys['admin'])
+    listing = api.client.get('/api/v1/keys', headers=headers)
+    assert listing.status_code == 200
+    assert {item['scope'] for item in listing.json()} == {'read', 'write', 'admin'}
+    assert all('key' not in item and 'hash' not in item for item in listing.json())
+
+    created = api.client.post('/api/v1/keys', headers=headers, json={'name': 'cli', 'scope': 'read'})
+    assert created.status_code == 201
+    new_key = created.json()['key']
+    assert api.client.get('/api/v1/collections', headers=bearer(new_key)).status_code == 200
+    assert new_key not in api.client.get('/api/v1/keys', headers=headers).text
+
+    revoked = api.client.delete(f"/api/v1/keys/{created.json()['id']}", headers=headers)
+    assert revoked.status_code == 200 and revoked.json()['status'] == 'revoked'
+    assert api.client.get('/api/v1/collections', headers=bearer(new_key)).status_code == 401
+    assert api.client.delete('/api/v1/keys/nope', headers=headers).status_code == 404
+
+
+def test_revoked_expired_and_invalid_keys_get_401(api):
+    record = api.service.verify(api.keys['read'])
+    api.service.revoke_key(record.id)
+    expiring = api.service.create_key('expiring', 'admin', expires_in_days=1)
+    expiring.record.expires_at = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
+
+    for key in (api.keys['read'], expiring.key, 'oyk_00000000_bogus', 'garbage'):
+        response = api.client.get('/api/v1/collections', headers=bearer(key))
+        assert response.status_code == 401
+        assert response.json() == {'detail': 'Invalid API key'}
+        assert response.headers['www-authenticate'].startswith('Bearer')
+
+
+def test_repeated_failed_key_auth_is_rate_limited(api):
+    for _ in range(5):
+        assert api.client.get('/api/v1/collections', headers=bearer('oyk_x_bad')).status_code == 401
+    blocked = api.client.get('/api/v1/collections', headers=bearer(api.keys['read']))
+    assert blocked.status_code == 429
+    assert blocked.json() == {'detail': 'Too many failed authentication attempts'}
+    assert int(blocked.headers['retry-after']) > 0
+
+
+def test_bearer_keys_do_not_open_ui_pages_or_static_files(api):
+    for path in ('/', '/settings', '/images/1.jpg'):
+        response = api.client.get(path, headers=bearer(api.keys['admin']))
+        assert response.status_code == 303
+        assert response.headers['location'].startswith('/login?next=')
+
+
+def test_missing_credentials_unchanged(api):
+    response = api.client.get('/api/v1/collections')
+    assert response.status_code == 401
+    assert response.json() == {'detail': 'Not authenticated'}
+    response = api.client.get('/api/v1/collections', headers={'Authorization': 'Basic Zm9vOmJhcg=='})
+    assert response.status_code == 401
+
+
+def test_api_docs_require_auth_and_list_routes_with_bearer_scheme(api):
+    assert api.client.get('/api/docs').status_code == 401
+    assert api.client.get('/api/openapi.json').status_code == 401
+
+    docs = api.client.get('/api/docs', headers=bearer(api.keys['read']))
+    assert docs.status_code == 200 and 'swagger' in docs.text.lower()
+    schema = api.client.get('/api/openapi.json', headers=bearer(api.keys['read'])).json()
+    assert '/api/v1/collections' in schema['paths'] and '/api/v1/keys' in schema['paths']
+    assert any(scheme['type'] == 'http' for scheme in schema['components']['securitySchemes'].values())
+
+
+def test_actor_context_for_api_key_requests(api):
+    me = api.client.get('/api/v1/auth/me', headers=bearer(api.keys['write']))
+    assert me.status_code == 200
+    record = api.service.verify(api.keys['write'])
+    assert me.json() == {'kind': 'api_key', 'name': 'write-key', 'scope': 'write', 'key_id': record.id, 'source': 'api'}
+
+    me = api.client.get('/api/v1/auth/me', headers=bearer(api.keys['write'], **{'X-OpenYuGi-Source': 'mcp'}))
+    assert me.json()['source'] == 'mcp'
+
+    # Services called through the route's io-bound helper (a worker thread) see the actor too.
+    api.client.get('/api/v1/collections', headers=bearer(api.keys['read'], **{'X-OpenYuGi-Source': 'MCP'}))
+    assert api.seen_actors[-1] == Actor(kind='api_key', name='read-key', key_id=api.service.verify(api.keys['read']).id, source='mcp')
+    assert get_current_actor() == DEFAULT_ACTOR  # reset after the request
+
+
+@pytest.fixture
+def session(monkeypatch):
+    """Pretend the browser holds an authenticated NiceGUI session."""
+    user = {AUTH_SESSION_KEY: True, AUTH_REVISION_KEY: auth_service.revision()}
+    monkeypatch.setattr(auth_middleware, 'app', SimpleNamespace(storage=SimpleNamespace(user=user)))
+    return user
+
+
+def test_session_auth_for_api_is_unchanged_and_has_admin_scope(api, session):
+    username = auth_service.config_manager.get_auth_username()
+    assert api.client.get('/api/v1/collections').status_code == 200
+    assert api.client.post('/api/v1/collections', json={'name': 'Session'}).status_code == 201
+    assert api.client.get('/api/v1/keys').status_code == 200
+    me = api.client.get('/api/v1/auth/me').json()
+    assert me == {'kind': 'user', 'name': username, 'scope': 'admin', 'key_id': None, 'source': 'api'}
+    assert api.seen_actors[-1] == Actor(kind='user', name=username, source='api')
+    assert api.client.get('/api/docs').status_code == 200
+
+
+def test_stale_session_revision_is_rejected(api, session):
+    session[AUTH_REVISION_KEY] = 'old-revision'
+    assert api.client.get('/api/v1/collections').status_code == 401
+    assert api.client.get('/settings').status_code == 303
+
+
+def test_explicit_bearer_takes_precedence_over_session(api, session):
+    response = api.client.post('/api/v1/collections', headers=bearer(api.keys['read']), json={'name': 'X'})
+    assert response.status_code == 403
+    assert api.client.get('/api/v1/collections', headers=bearer('oyk_x_bad')).status_code == 401
+
+
+def test_key_values_never_logged(api, caplog):
+    with caplog.at_level(logging.DEBUG):
+        created = api.client.post('/api/v1/keys', headers=bearer(api.keys['admin']), json={'name': 'logged?', 'scope': 'read'})
+        new_key = created.json()['key']
+        api.client.get('/api/v1/collections', headers=bearer(new_key))
+        api.client.get('/api/v1/collections', headers=bearer(new_key + 'x'))
+    for key in (*api.keys.values(), new_key):
+        assert key not in caplog.text
+        assert key.split('_', 2)[2] not in caplog.text
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def test_cli_create_list_revoke(service, capsys):
+    assert cli.main(['api-key', 'create', '--name', 'headless', '--scope', 'write', '--expires-days', '30'], service) == 0
+    out, err = capsys.readouterr()
+    key = out.strip()
+    assert key.startswith('oyk_') and key not in err
+    record = service.verify(key)
+    assert record.scope == 'write' and record.expires_at
+
+    assert cli.main(['api-key', 'list'], service) == 0
+    out, _ = capsys.readouterr()
+    assert record.id in out and 'headless' in out and key not in out and record.hash not in out
+
+    assert cli.main(['api-key', 'revoke', record.id], service) == 0
+    assert service.verify(key) is None
+    assert cli.main(['api-key', 'revoke', 'missing'], service) == 1
+    assert cli.main(['api-key', 'create', '--name', ' ', '--scope', 'read'], service) == 2
+    with pytest.raises(SystemExit):
+        cli.main(['api-key', 'create', '--name', 'x', '--scope', 'root'], service)
