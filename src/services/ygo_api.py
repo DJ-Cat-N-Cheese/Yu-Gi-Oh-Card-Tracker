@@ -22,6 +22,7 @@ from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
 from src.core.persistence import persistence
 from src.core.audit import audit, audited
+from src.core.actor_context import Actor, acting_as
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
 from src.core.utils import (
@@ -545,10 +546,19 @@ class YugiohService:
         migration = dict(lang_doc.get("migration") or {})
         status = migration.pop("status", None) or ("done" if lang_doc.get("migrated_at") else "pending")
         has_db = os.path.exists(self._get_db_file(language))
+        path = catalog_migration.report_path(DB_DIR, language)
+        available = os.path.exists(path)
+        if available:
+            # Counted against the current overlay and report, so resolved items drop out.
+            try:
+                pending = catalog_migration.pending_review(catalog_migration.read_report(path), lang_doc)
+                migration["needs_review"] = pending["total"]
+                migration["review"] = pending
+            except (OSError, ValueError) as exc:
+                logger.warning(f"Migration report unreadable: {exc}")
         return {"language": language, "status": status, "migrated_at": lang_doc.get("migrated_at"),
                 "has_database": has_db, "overlay_error": error or self.overlay_error,
-                "report_available": os.path.exists(catalog_migration.report_path(DB_DIR, language)),
-                **migration}
+                "report_available": available, **migration}
 
     def migration_report(self, language: str = "en") -> Optional[Dict[str, Any]]:
         return catalog_migration.read_report(catalog_migration.report_path(DB_DIR, language))
@@ -574,7 +584,9 @@ class YugiohService:
                 logger.error(f"Overlay migration not started: {exc}")
                 return
             if not migrated and language not in self._migration_tasks:
-                self._migration_tasks[language] = asyncio.create_task(self._migration_worker(language))
+                # The task copies the context here, so its history entries show the system actor.
+                with acting_as(Actor(kind="system", name="overlay-migration", source="system")):
+                    self._migration_tasks[language] = asyncio.create_task(self._migration_worker(language))
 
     async def _migration_worker(self, language: str) -> None:
         try:
@@ -1020,9 +1032,13 @@ class YugiohService:
 
     @audited("Forget local card edits")
     @_catalog_mutation
-    async def forget_card_edits(self, card_id: int, part: str = "fields", language: str = "en") -> bool:
-        """Drop the overlay's ``fields`` (text edits), ``variants`` or ``all`` for a card.
-        The current database keeps its values until the next refresh restores upstream."""
+    async def forget_card_edits(self, card_id: int, part: str = "fields", language: str = "en",
+                                variant_id: Optional[str] = None) -> bool:
+        """Drop the overlay's ``fields`` (text edits), ``variants`` or ``all`` for a card,
+        or with ``variant_id`` only that variant's add, edit or deletion. The current
+        database keeps its values until the next refresh restores upstream.
+        Custom cards are refused (``ValueError``): their record *is* the overlay entry,
+        and dropping it would leave them out of backups; edit or delete them instead."""
         if part not in ("fields", "variants", "all"):
             raise ValueError("part must be fields, variants or all")
         found = {}
@@ -1032,14 +1048,109 @@ class YugiohService:
             entry = cards.get(str(card_id))
             if not entry:
                 return
-            keys = ["fields", "variants", "card", "deleted"] if part == "all" else [part]
+            if entry.get("card") is not None:
+                raise ValueError("This is a custom card: its local record is the card itself. "
+                                 "Edit its details or delete the card instead.")
+            if variant_id is not None:
+                if (entry.get("variants") or {}).pop(variant_id, None) is not None:
+                    found["variant"] = True
+                return
+            keys = ["fields", "variants", "deleted"] if part == "all" else [part]
             for key in keys:
                 if key in entry:
                     found[key] = True
                     entry.pop(key)
 
-        await self._record_overlay(language, mutate, summary=f"Forgot local {part} edits of card {card_id}")
+        what = f"variant {variant_id}" if variant_id else part
+        await self._record_overlay(language, mutate, summary=f"Forgot local {what} edits of card {card_id}")
         return bool(found)
+
+    @audited("Resolve possible deletions")
+    @_catalog_mutation
+    async def resolve_possible_deletions(self, ids: Optional[List[str]], action: str,
+                                         language: str = "en") -> Dict[str, Any]:
+        """Act on the migration report's possible deletions (decision D2).
+
+        ``apply`` hides the printings (overlay tombstones, removed from the database),
+        ``dismiss`` keeps them and marks the row reviewed, ``undo`` reverts an applied row
+        (tombstones dropped, printings put back at once) or reopens a dismissed one.
+        ``ids`` are report row ids; ``None`` means every row the action applies to.
+        """
+        if action not in ("apply", "dismiss", "undo"):
+            raise ValueError("action must be apply, dismiss or undo")
+        path = catalog_migration.report_path(DB_DIR, language)
+        report = await self._run_off_loop(catalog_migration.read_report, path)
+        rows = catalog_migration.possible_deletions(report)
+        if not rows:
+            raise KeyError("No possible deletions in the migration report")
+        by_id = {row["id"]: row for row in rows}
+        unknown = sorted(set(ids or []) - set(by_id))
+        if unknown:
+            raise KeyError(f"Unknown possible deletion ids: {', '.join(unknown[:5])}")
+        eligible = {"apply": ("pending", "dismissed"), "dismiss": ("pending",), "undo": ("applied", "dismissed")}[action]
+        chosen = [by_id[i] for i in ids] if ids is not None else rows
+        chosen = [row for row in chosen if row.get("state", "pending") in eligible]
+        if not chosen:
+            return {"action": action, "changed": 0, "ids": []}
+
+        def printings(row: Dict[str, Any]) -> List[Dict[str, Any]]:
+            return row["printings"] if row["kind"] == "card" else [row]
+
+        undo_applied = [row for row in chosen if action == "undo" and row.get("state") == "applied"]
+        if action == "apply" or undo_applied:
+            targets = chosen if action == "apply" else undo_applied
+
+            def mutate(lang_doc: Dict[str, Any]) -> None:
+                for row in targets:
+                    for printing in printings(row):
+                        if action == "apply":
+                            catalog_overlay.record_variant_delete(
+                                lang_doc, row["card_id"], catalog_migration.printing_variant(printing))
+                        else:
+                            entry = (lang_doc.get("cards") or {}).get(str(row["card_id"])) or {}
+                            op = (entry.get("variants") or {}).get(printing["variant_id"])
+                            if op and op.get("op") == "delete":
+                                del entry["variants"][printing["variant_id"]]
+
+            verb = "Applied" if action == "apply" else "Undid"
+            await self._record_overlay(language, mutate,
+                                       summary=f"{verb} {len(targets)} possible deletions from the migration report")
+            cards = await self.load_card_database(language)
+            by_card = {c.id: c for c in cards}
+            for row in targets:
+                card = by_card.get(row["card_id"])
+                if action == "apply":
+                    if card is None:
+                        continue
+                    gone = {p["variant_id"] for p in printings(row)}
+                    keys = {catalog_overlay._identity_key(p["set_code"], p["set_rarity"], p.get("card_image_id"))
+                            for p in printings(row)}
+                    card.card_sets = [v for v in card.card_sets
+                                      if v.variant_id not in gone and catalog_overlay._variant_key(v) not in keys]
+                    if not card.card_sets:
+                        cards.remove(card)
+                        by_card.pop(card.id, None)
+                    continue
+                if card is None and row["kind"] == "card" and row.get("card"):
+                    card = ApiCard.model_validate({**row["card"], "card_sets": []})
+                    cards.append(card)
+                    by_card[card.id] = card
+                if card is None:
+                    continue  # the next refresh brings it back
+                present = {v.variant_id for v in card.card_sets} | {catalog_overlay._variant_key(v) for v in card.card_sets}
+                for printing in printings(row):
+                    variant = catalog_migration.printing_variant(printing)
+                    if variant.variant_id not in present and catalog_overlay._variant_key(variant) not in present:
+                        card.card_sets.append(variant)
+            await self.save_card_database(cards, language)
+
+        state = {"apply": "applied", "dismiss": "dismissed", "undo": "pending"}[action]
+        now = catalog_overlay.utc_now()
+        for row in chosen:
+            row["state"] = state
+            row["resolved_at"] = now if state != "pending" else None
+        await self._run_off_loop(catalog_migration.write_report, path, report)
+        return {"action": action, "changed": len(chosen), "ids": [row["id"] for row in chosen]}
 
     @audited("Edit card")
     @_catalog_mutation

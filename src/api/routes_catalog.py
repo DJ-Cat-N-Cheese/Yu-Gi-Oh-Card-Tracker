@@ -120,6 +120,14 @@ class CountResponse(BaseModel):
     message: str
 
 
+class PossibleDeletionsAction(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["apply", "dismiss", "undo"]
+    ids: Optional[List[str]] = Field(
+        None, description="Report row ids (`v:<card>:<variant>` or `c:<card>`); omit for every eligible row")
+
+
 class RefreshRequest(BaseModel):
     language: str = Field("en", pattern=LANGUAGE_PATTERN)
 
@@ -218,6 +226,20 @@ async def get_migration_report(language: str = Depends(_language)) -> Dict[str, 
     return report
 
 
+@router.post("/db/overlay/migration/possible-deletions", response_model=Dict[str, Any], dependencies=ADMIN)
+async def resolve_possible_deletions(request: PossibleDeletionsAction,
+                                     language: str = Depends(_language)) -> Dict[str, Any]:
+    """Apply, dismiss or undo possible deletions from the migration report. The migration
+    never hides anything itself; ``apply`` hides the chosen printings (audited), ``undo``
+    puts applied ones back and reopens dismissed ones."""
+    try:
+        return await ygo_service.resolve_possible_deletions(request.ids, request.action, language)
+    except KeyError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc).strip("'\"")) from exc
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+
+
 @router.post("/db/overlay/migration", response_model=Dict[str, Any], dependencies=ADMIN)
 async def run_migration(language: str = Depends(_language)) -> Dict[str, Any]:
     """Run the migration now (it also runs at startup and at the first refresh)."""
@@ -293,12 +315,19 @@ async def delete_card(card_id: int, language: str = Depends(_language)) -> Count
 
 @router.delete("/db/cards/{card_id}/edits", response_model=CountResponse, dependencies=ADMIN)
 async def forget_card_edits(card_id: int, part: Literal["fields", "variants", "all"] = "fields",
+                            variant_id: Optional[str] = Query(None, min_length=1),
                             language: str = Depends(_language)) -> CountResponse:
     """Drop local edits of a card from the overlay (e.g. a migrated text edit that was
-    really an upstream errata). The next refresh restores the upstream values."""
-    if not await ygo_service.forget_card_edits(card_id, part, language):
+    really an upstream errata), or with ``variant_id`` only that variant's add, edit or
+    deletion. The next refresh restores the upstream values. Custom cards: 400."""
+    try:
+        found = await ygo_service.forget_card_edits(card_id, part, language, variant_id=variant_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    if not found:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No local edits of this kind")
-    return CountResponse(count=1, message=f"Local {part} edits forgotten; a refresh restores upstream values")
+    what = f"variant {variant_id}" if variant_id else part
+    return CountResponse(count=1, message=f"Local {what} edits forgotten; a refresh restores upstream values")
 
 
 @router.post("/db/cards/{card_id}/variants", response_model=ApiCardSet,

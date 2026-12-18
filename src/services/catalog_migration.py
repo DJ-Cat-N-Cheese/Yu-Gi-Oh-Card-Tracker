@@ -11,9 +11,10 @@ and records every difference as an overlay operation:
 * variants with a random id -> added variants;
 * variants whose id is the derived id of an upstream printing but whose code,
   rarity or image differ -> variant edits (prefix renames look like this);
-* upstream printings missing locally -> deletions (marked for review), but only
-  when their set was released before the newest set in the local file. Newer
-  printings were simply not downloaded yet; they are listed as "not applied".
+* upstream printings or cards missing locally -> **possible deletions**, listed
+  in the report only (decision D2). A missing printing is usually just newer
+  than the local download, so nothing is hidden automatically; the owner
+  applies, dismisses or undoes them (``YugiohService.resolve_possible_deletions``).
 
 Before writing anything it keeps a one-time copy of the local file under
 ``data/db/pre_overlay/`` and writes a report there. See docs/Catalog.md.
@@ -30,7 +31,8 @@ from src.core.models import ApiCard, ApiCardSet
 from src.core.utils import generate_variant_id
 from src.services import catalog_overlay as co
 
-REPORT_SCHEMA_VERSION = 1
+REPORT_SCHEMA_VERSION = 2
+DELETION_STATES = ("pending", "applied", "dismissed")
 PRE_OVERLAY_DIRNAME = "pre_overlay"
 
 
@@ -79,6 +81,19 @@ def _variant_row(card: ApiCard, variant: ApiCardSet, **extra: Any) -> Dict[str, 
             "card_image_id": variant.image_id, **extra}
 
 
+def _printing(variant: ApiCardSet, set_dates: Mapping[str, Optional[str]]) -> Dict[str, Any]:
+    return {"variant_id": variant.variant_id, "set_name": variant.set_name, "set_code": variant.set_code,
+            "set_rarity": variant.set_rarity, "set_rarity_code": variant.set_rarity_code,
+            "card_image_id": variant.image_id, "set_date": _set_date(variant.set_code, set_dates)}
+
+
+def printing_variant(printing: Mapping[str, Any]) -> ApiCardSet:
+    """The ``ApiCardSet`` a possible-deletion row describes."""
+    return ApiCardSet(set_name=printing.get("set_name") or "", set_code=printing["set_code"],
+                      set_rarity=printing["set_rarity"], set_rarity_code=printing.get("set_rarity_code"),
+                      image_id=printing.get("card_image_id"), variant_id=printing["variant_id"])
+
+
 def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
            set_dates: Mapping[str, Optional[str]],
            existing: Optional[Mapping[str, Any]] = None) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -87,17 +102,12 @@ def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
     lang_doc = co.empty_language()
     items: Dict[str, List[Dict[str, Any]]] = {
         "custom_cards": [], "field_edits": [], "variant_adds": [], "variant_edits": [],
-        "variant_deletes": [], "card_deletes": [], "not_applied_possible_deletions": [],
+        "possible_deletions": [],
     }
-    local_prefix_dates = [
-        _set_date(s.set_code, set_dates) for c in local_cards for s in c.card_sets if s.set_code
-    ]
-    known = [d for d in local_prefix_dates if d]
+    known = [_set_date(s.set_code, set_dates) for c in local_cards for s in c.card_sets if s.set_code]
+    known = [d for d in known if d]
     local_latest = max(known) if known else None
-
-    def deletable(variant: ApiCardSet) -> Tuple[bool, Optional[str]]:
-        date = _set_date(variant.set_code, set_dates)
-        return bool(date and local_latest and date < local_latest), date
+    possible = items["possible_deletions"]
 
     upstream_by_id = {c.id: c for c in upstream_cards}
     local_ids = set()
@@ -157,29 +167,24 @@ def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
             mapped = rules.code(s.set_code)
             if mapped and co._identity_key(mapped, s.set_rarity, s.image_id) in local_keys:
                 continue
-            ok, date = deletable(s)
-            row = _variant_row(local, s, set_date=date, review=True)
-            if ok:
-                co.record_variant_delete(lang_doc, local.id, s)
-                items["variant_deletes"].append(row)
-            else:
-                items["not_applied_possible_deletions"].append(row)
+            possible.append({"id": f"v:{local.id}:{s.variant_id}", "kind": "variant", "card_id": local.id,
+                             "name": local.name, "state": "pending",
+                             "reason": "Printing in the upstream database but not in the local file",
+                             **_printing(s, set_dates)})
 
     for upstream in upstream_cards:
         if upstream.id in local_ids:
             continue
         normalized = _normalized_upstream(upstream)
-        verdicts = [deletable(s) for s in normalized]
-        if normalized and all(ok for ok, _ in verdicts):
-            # Deleted before the upgrade: tombstones for its printings (new printings bring it back).
-            for s in normalized:
-                co.record_variant_delete(lang_doc, upstream.id, s)
-            items["card_deletes"].append({"card_id": upstream.id, "name": upstream.name, "review": True,
-                                          "variants": len(normalized)})
-        else:
-            items["not_applied_possible_deletions"].append(
-                {"card_id": upstream.id, "name": upstream.name, "whole_card": True, "review": True,
-                 "set_dates": sorted({d for _, d in verdicts if d})})
+        if not normalized:
+            continue
+        printings = [_printing(s, set_dates) for s in normalized]
+        # The card record lets an undo put the card back at once.
+        possible.append({"id": f"c:{upstream.id}", "kind": "card", "card_id": upstream.id,
+                         "name": upstream.name, "state": "pending",
+                         "reason": "Card in the upstream database but not in the local file",
+                         "set_dates": sorted({p["set_date"] for p in printings if p["set_date"]}),
+                         "printings": printings, "card": co.card_dump_without_sets(upstream)})
     co._prune_language(lang_doc)
     return lang_doc, {"local_latest_set_date": local_latest, "items": items}
 
@@ -188,8 +193,7 @@ def build_report(language: str, derived_items: Mapping[str, Any], *, local_count
                  copy_path: Optional[str], db_dir: str, merged_ops: int) -> Dict[str, Any]:
     items = derived_items["items"]
     counts = {kind: len(rows) for kind, rows in items.items()}
-    review = (counts["field_edits"] + counts["variant_deletes"] + counts["card_deletes"]
-              + counts["not_applied_possible_deletions"])
+    review = counts["field_edits"] + counts["possible_deletions"]
     return {
         "schema_version": REPORT_SCHEMA_VERSION,
         "language": language,
@@ -220,3 +224,22 @@ def read_report(path: str) -> Optional[Dict[str, Any]]:
         return None
     with open(path, "r", encoding="utf-8") as handle:
         return json.load(handle)
+
+
+def possible_deletions(report: Optional[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    return list(((report or {}).get("items") or {}).get("possible_deletions") or [])
+
+
+def pending_review(report: Optional[Mapping[str, Any]], lang_doc: Mapping[str, Any]) -> Dict[str, int]:
+    """Items still to review: kept text edits that are still in the overlay, and possible
+    deletions neither applied nor dismissed."""
+    if not report:
+        return {"field_edits": 0, "possible_deletions": 0, "total": 0}
+    cards = lang_doc.get("cards") or {}
+    fields = 0
+    for row in (report.get("items") or {}).get("field_edits") or []:
+        kept = (cards.get(str(row.get("card_id"))) or {}).get("fields") or {}
+        if any(key in kept for key in row.get("fields") or {}):
+            fields += 1
+    deletions = sum(1 for row in possible_deletions(report) if row.get("state", "pending") == "pending")
+    return {"field_edits": fields, "possible_deletions": deletions, "total": fields + deletions}
