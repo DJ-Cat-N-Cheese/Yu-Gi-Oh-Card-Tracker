@@ -6,18 +6,17 @@ import os
 import tempfile
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
-from src.api.auth import require_method_scope, require_scope
+from src.api.common import ADMIN, make_router
 from src.core.audit import audit
 from src.services import backup_service
 from src.services.async_utils import io_bound
 from src.services.legacy_history import convert_legacy_history
 
-router = APIRouter(prefix="/api/v1", tags=["backup"], dependencies=[Depends(require_method_scope)])
-ADMIN = [Depends(require_scope("admin"))]
+router = make_router("backup")
 
 DATA_DIR = "data"
 MAX_UPLOAD_BYTES = 64 * 1024 ** 3
