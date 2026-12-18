@@ -1511,42 +1511,112 @@ class DbEditorPage:
                 if status['status'] == 'deferred':
                     text += f" (last error: {status.get('last_error')}). Retrying automatically."
                 ui.label(text).classes('text-amber-4 text-sm').props('data-testid="migration-pending"')
-            elif status['status'] == 'done' and status.get('needs_review'):
+            elif status['status'] == 'done' and status.get('report_available'):
+                count = status.get('needs_review') or 0
+                if not count:
+                    return
                 with ui.row().classes('items-center gap-3').props('data-testid="migration-review"'):
+                    noun = 'item' if count == 1 else 'items'
                     ui.label(f"Earlier catalog edits were kept ({status.get('operations_added', 0)} entries); "
-                             f"{status['needs_review']} items to review.").classes('text-sm')
+                             f"{count} {noun} to review.").classes('text-sm')
                     ui.button('View report', icon='fact_check',
-                              on_click=lambda: self.show_migration_report(lang)).props('flat dense color=primary')
+                              on_click=lambda: self.show_migration_report(lang)).props('outline dense color=grey-4')
 
     async def show_migration_report(self, lang: str):
         report = await run.io_bound(ygo_service.migration_report, lang)
         if not report:
             ui.notify('No migration report.', type='info')
             return
+        items = report.get('items') or {}
         labels = {
             'field_edits': 'Text and field differences (may be upstream errata; kept as local edits)',
+            'custom_cards': 'Custom cards', 'variant_adds': 'Added variants', 'variant_edits': 'Edited variants',
+            # Reports from before decision D2 (never written by this version).
             'variant_deletes': 'Printings missing locally (kept deleted)',
             'card_deletes': 'Cards missing locally (kept deleted)',
-            'not_applied_possible_deletions': 'Missing locally but newer than your database (not deleted)',
-            'custom_cards': 'Custom cards', 'variant_adds': 'Added variants', 'variant_edits': 'Edited variants',
         }
-        with ui.dialog() as dialog, ui.card().classes('w-[56rem] max-w-full'):
+        possible = items.get('possible_deletions') or []
+        selected: set = set()
+        LIMIT = 500
+
+        async def act(action: str, ids):
+            try:
+                result = await ygo_service.resolve_possible_deletions(ids, action, lang)
+            except (KeyError, ValueError) as exc:
+                ui.notify(str(exc), type='warning')
+                return
+            ui.notify(f"{action.capitalize()}: {result['changed']} possible deletions.", type='positive')
+            dialog.close()
+            await self.render_migration_banner()
+            await self.show_migration_report(lang)
+
+        async def forget(card_id: int):
+            try:
+                ok = await ygo_service.forget_card_edits(card_id, 'fields', lang)
+            except ValueError as exc:
+                ui.notify(str(exc), type='warning')
+                return
+            ui.notify('Local text edit dropped; the next refresh restores the upstream text.' if ok
+                      else 'No kept edit left for this card.', type='info')
+            await self.render_migration_banner()
+
+        with ui.dialog() as dialog, ui.card().classes('w-[60rem] max-w-full'):
             ui.label('Catalog migration report').classes('text-h6')
             ui.label(f"Copy of the database before migration: data/{report.get('pre_migration_copy') or '-'}; "
-                     f"report file: data/db/pre_overlay/migration_report_{lang}.json. "
-                     "Undo a kept text edit with DELETE /api/v1/db/cards/{id}/edits.").classes('text-xs text-grey')
+                     f"report file: data/db/pre_overlay/migration_report_{lang}.json.").classes('text-xs text-grey')
             with ui.scroll_area().classes('h-[60vh] w-full'):
+                if possible:
+                    states = {st: sum(1 for r in possible if r.get('state', 'pending') == st)
+                              for st in ('pending', 'applied', 'dismissed')}
+                    with ui.expansion(f"Possible deletions: {states['pending']} to decide, {states['applied']} applied, "
+                                      f"{states['dismissed']} dismissed", value=bool(states['pending'])).classes('w-full'):
+                        ui.label("In the card database but not in your old file. Usually they are just newer than your "
+                                 "last download, so nothing was hidden. Apply only what you deleted on purpose.") \
+                            .classes('text-xs text-grey')
+                        with ui.row().classes('gap-2 q-my-sm'):
+                            ui.button('Apply selected', icon='visibility_off',
+                                      on_click=lambda: act('apply', sorted(selected))).props('unelevated color=negative dense')
+                            ui.button('Dismiss selected', icon='done',
+                                      on_click=lambda: act('dismiss', sorted(selected))).props('unelevated color=secondary dense')
+                            ui.button('Undo selected', icon='undo',
+                                      on_click=lambda: act('undo', sorted(selected))).props('outline color=grey-4 dense')
+                            ui.button('Undo all applied', icon='restore',
+                                      on_click=lambda: act('undo', [r['id'] for r in possible
+                                                                    if r.get('state') == 'applied'])) \
+                                .props('outline color=grey-4 dense')
+                        for row in possible[:LIMIT]:
+                            if row['kind'] == 'card':
+                                detail = f"whole card, {len(row.get('printings') or [])} printings"
+                                date = ', '.join(row.get('set_dates') or []) or 'no date'
+                            else:
+                                detail = f"{row['set_code']} {row['set_rarity']}"
+                                date = row.get('set_date') or 'no date'
+                            with ui.row().classes('items-center gap-2 no-wrap'):
+                                ui.checkbox(on_change=lambda e, rid=row['id']: (
+                                    selected.add(rid) if e.value else selected.discard(rid))).props('dense')
+                                ui.label(f"{row['name']} ({row['card_id']}): {detail}, {date}").classes('text-sm')
+                                state = row.get('state', 'pending')
+                                color = {'applied': 'red-4', 'dismissed': 'grey-5'}.get(state, 'amber-4')
+                                ui.label(state).classes(f'text-xs text-{color}')
+                        if len(possible) > LIMIT:
+                            ui.label(f"... and {len(possible) - LIMIT} more: use POST "
+                                     "/api/v1/db/overlay/migration/possible-deletions").classes('text-xs')
                 for kind, label in labels.items():
-                    rows = report['items'].get(kind) or []
+                    rows = items.get(kind) or []
                     if not rows:
                         continue
                     with ui.expansion(f"{label}: {len(rows)}").classes('w-full'):
-                        for row in rows[:500]:
+                        for row in rows[:LIMIT]:
                             detail = row.get('set_code') or ', '.join(sorted(row.get('fields', {})))
-                            ui.label(f"{row.get('name')} ({row.get('card_id')}) {detail or ''}").classes('text-sm')
-                        if len(rows) > 500:
-                            ui.label(f"... and {len(rows) - 500} more (see the report file)").classes('text-xs')
-            ui.button('Close', on_click=dialog.close).props('flat color=primary')
+                            with ui.row().classes('items-center gap-2 no-wrap'):
+                                ui.label(f"{row.get('name')} ({row.get('card_id')}) {detail or ''}").classes('text-sm')
+                                if kind == 'field_edits':
+                                    ui.button('Use upstream text', on_click=lambda cid=row['card_id']: forget(cid)) \
+                                        .props('flat dense no-caps color=grey-4 size=sm')
+                        if len(rows) > LIMIT:
+                            ui.label(f"... and {len(rows) - LIMIT} more (see the report file)").classes('text-xs')
+            with ui.row().classes('w-full justify-end'):
+                ui.button('Close', on_click=dialog.close).props('outline color=grey-4')
         dialog.open()
 
     def build_ui(self):
