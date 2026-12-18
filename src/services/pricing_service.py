@@ -28,6 +28,7 @@ from src.core.audit import audited
 from src.core.utils import generate_variant_id
 from src.services.importers.models import ImportRecord, ResolvedImportItem, parse_price
 from src.services.importers.resolver import VariantResolver
+from src.services.price_history import PriceHistoryStore
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,13 @@ def _extract_snapshot_date(raw_date: Optional[str]) -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+def _history_path_for(daily_pricing_file: str) -> str:
+    directory = os.path.dirname(daily_pricing_file) or "."
+    stem = os.path.splitext(os.path.basename(daily_pricing_file))[0]
+    name = "price_history.json" if stem == "daily_card_pricing" else f"{stem}.price_history.json"
+    return os.path.join(directory, name)
+
+
 class PricingService:
     def __init__(
         self,
@@ -95,13 +103,46 @@ class PricingService:
         self.daily_pricing_file = daily_pricing_file
         self.offers_pricing_file = offers_pricing_file
 
-        # Load existing data (directories are created lazily on save in _save_json)
-        self.daily_pricing = self._load_json(self.daily_pricing_file)
-        self.offers_pricing = self._load_json(self.offers_pricing_file)
+        # Price history (#574) is the store of record. The legacy files are imported
+        # into it once and kept untouched as a backup; ``daily_pricing`` and
+        # ``offers_pricing`` are read-only views in the legacy shape for the UI.
+        self.history = PriceHistoryStore(
+            path=_history_path_for(daily_pricing_file),
+            legacy_daily_path=daily_pricing_file,
+            legacy_offers_path=offers_pricing_file,
+        )
+        self._daily_view: Optional[Dict[str, Any]] = None
+        self._offers_view: Optional[Dict[str, Any]] = None
+        self.history.add_listener(self._invalidate_views)
 
         # Reusable VariantResolver cache keyed by ygo_service instance id
         self._resolver_cache_id: Optional[int] = None
         self._resolver: Optional[VariantResolver] = None
+
+    def _invalidate_views(self) -> None:
+        self._daily_view = None
+        self._offers_view = None
+
+    @property
+    def daily_pricing(self) -> Dict[str, Any]:
+        """``{card_id: {variant_id: {"cardmarket": {date: EUR price}}}}`` built from price history."""
+        if self._daily_view is None:
+            self._daily_view = self.history.legacy_daily_view()
+        return self._daily_view
+
+    @daily_pricing.setter
+    def daily_pricing(self, value: Dict[str, Any]) -> None:  # tests substitute a fixed view
+        self._daily_view = value
+
+    @property
+    def offers_pricing(self) -> Dict[str, Any]:
+        if self._offers_view is None:
+            self._offers_view = self.history.legacy_offers_view()
+        return self._offers_view
+
+    @offers_pricing.setter
+    def offers_pricing(self, value: Dict[str, Any]) -> None:
+        self._offers_view = value
 
     def _get_resolver(self, ygo_service: Any) -> VariantResolver:
         svc_id = id(ygo_service)
@@ -508,6 +549,7 @@ class PricingService:
         unmatched = 0
         updated_variants = 0
         errors: List[str] = []
+        points: List[Dict[str, Any]] = []
 
         for idx, raw_entry in enumerate(entries):
             if not isinstance(raw_entry, dict):
@@ -576,14 +618,20 @@ class PricingService:
                     variant_id_str = outcome.variant_id
 
             if card_id_str and variant_id_str:
-                self.daily_pricing.setdefault(card_id_str, {}).setdefault(variant_id_str, {}).setdefault("cardmarket", {})[iso_date] = price_val
+                points.append({
+                    "subject": {"kind": "variant", "card_id": card_id_str, "variant_id": variant_id_str},
+                    "source": "cardmarket-priceguide", "currency": "EUR", "price_type": "trend",
+                    "observed_at": iso_date, "price": price_val,
+                })
                 matched += 1
                 updated_variants += 1
             else:
                 unmatched += 1
 
-        if updated_variants > 0:
-            self._save_json(self.daily_pricing_file, self.daily_pricing)
+        if points:
+            result = self.history.add_points(points, summary=f"Cardmarket price guide import ({len(points)} prices)")
+            for rejected in result["rejected"]:
+                errors.append(f"Rejected price: {rejected['error']}")
 
         return {
             "matched": matched,
@@ -668,8 +716,13 @@ class PricingService:
         overwrite: bool = True,
     ) -> Dict[str, Any]:
         """
-        Reliable non-403 fallback: populate daily_pricing from YGOPRODeck's
-        card_sets[].set_price and card_prices[].cardmarket_price / tcgplayer_price.
+        Reliable non-403 fallback: record YGOPRODeck prices with their real source.
+
+        ``card_sets[].set_price`` is a per-printing USD price (``ygoprodeck-setprice``);
+        ``card_prices[].cardmarket_price`` (EUR) and ``tcgplayer_price`` (USD) are
+        card-level prices (``ygoprodeck-cardmarket`` / ``ygoprodeck-tcgplayer``).
+        Before #574 all three were stored as "cardmarket" variant prices.
+        ``updated_variants`` still counts the printings that received a price.
         """
         iso_date = _extract_snapshot_date(snapshot_date)
         card_list = cards
@@ -679,50 +732,53 @@ class PricingService:
 
         updated = 0
         skipped = 0
+        points: List[Dict[str, Any]] = []
 
         for card in card_list:
             card_id_str = str(card.id)
-            fallback_price: Optional[float] = None
+            has_card_price = False
             if getattr(card, "card_prices", None):
-                for cp in card.card_prices:
-                    p = parse_price(getattr(cp, "cardmarket_price", None))
+                cp = card.card_prices[0]
+                for attr, source, currency in (
+                    ("cardmarket_price", "ygoprodeck-cardmarket", "EUR"),
+                    ("tcgplayer_price", "ygoprodeck-tcgplayer", "USD"),
+                ):
+                    p = parse_price(getattr(cp, attr, None))
                     if p is not None and p > 0:
-                        fallback_price = round(p, 4)
-                        break
-                    p_tcg = parse_price(getattr(cp, "tcgplayer_price", None))
-                    if p_tcg is not None and p_tcg > 0:
-                        fallback_price = round(p_tcg, 4)
-                        break
+                        has_card_price = True
+                        points.append({
+                            "subject": {"kind": "card", "card_id": card_id_str},
+                            "source": source, "currency": currency, "price_type": "market",
+                            "observed_at": iso_date, "price": round(p, 4),
+                        })
 
             default_img = card.card_images[0].id if getattr(card, "card_images", None) else card.id
 
             for card_set in getattr(card, "card_sets", []):
                 set_price = parse_price(getattr(card_set, "set_price", None))
-                chosen_price = round(set_price, 4) if (set_price is not None and set_price > 0) else fallback_price
-                if chosen_price is None or chosen_price <= 0:
-                    skipped += 1
+                if set_price is None or set_price <= 0:
+                    if has_card_price:
+                        updated += 1
+                    else:
+                        skipped += 1
                     continue
 
                 img_id = card_set.image_id if card_set.image_id is not None else default_img
                 var_id = card_set.variant_id or generate_variant_id(
                     card.id, card_set.set_code, card_set.set_rarity, img_id
                 )
-
-                cm_bucket = (
-                    self.daily_pricing
-                    .setdefault(card_id_str, {})
-                    .setdefault(var_id, {})
-                    .setdefault("cardmarket", {})
-                )
-                if not overwrite and iso_date in cm_bucket:
-                    skipped += 1
-                    continue
-
-                cm_bucket[iso_date] = chosen_price
+                points.append({
+                    "subject": {"kind": "variant", "card_id": card_id_str, "variant_id": var_id},
+                    "source": "ygoprodeck-setprice", "currency": "USD", "price_type": "market",
+                    "observed_at": iso_date, "price": round(set_price, 4),
+                })
                 updated += 1
 
-        if updated > 0:
-            self._save_json(self.daily_pricing_file, self.daily_pricing)
+        if points:
+            result = self.history.add_points(
+                points, summary=f"YGOPRODeck price refresh ({len(points)} prices)", replace_same_day=overwrite,
+            )
+            skipped += len(result["rejected"])
 
         return {
             "updated_variants": updated,
@@ -744,43 +800,26 @@ class PricingService:
     ):
         card_id = str(card_id)
 
+        source_url = (parsed_data.get('card_info') or {}).get('url')
         if save_daily and 'prices' in parsed_data and parsed_data['prices']:
-            if card_id not in self.daily_pricing:
-                self.daily_pricing[card_id] = {}
-            if variant_id not in self.daily_pricing[card_id]:
-                self.daily_pricing[card_id][variant_id] = {}
-            if 'cardmarket' not in self.daily_pricing[card_id][variant_id]:
-                self.daily_pricing[card_id][variant_id]['cardmarket'] = {}
-
+            points = []
             for date_str, price in parsed_data['prices']:
-                iso_date = date_str
-                try:
-                    parts = date_str.split('.')
-                    if len(parts) == 3:
-                        iso_date = f"{parts[2]}-{parts[1]}-{parts[0]}"
-                except Exception:
-                    pass
-                self.daily_pricing[card_id][variant_id]['cardmarket'][iso_date] = price
-
-            self._save_json(self.daily_pricing_file, self.daily_pricing)
+                point = {
+                    "subject": {"kind": "variant", "card_id": card_id, "variant_id": variant_id},
+                    "source": "cardmarket-chart", "currency": "EUR", "price_type": "avg",
+                    "observed_at": date_str, "price": price,
+                }
+                if source_url:
+                    point["source_url"] = source_url
+                points.append(point)
+            result = self.history.add_points(points, summary="Cardmarket price chart capture")
+            for rejected in result["rejected"]:
+                logger.warning("Rejected Cardmarket chart price for %s/%s: %s", card_id, variant_id, rejected["error"])
 
         if save_offers and 'offers' in parsed_data and parsed_data['offers']:
-            if card_id not in self.offers_pricing:
-                self.offers_pricing[card_id] = {}
-            if variant_id not in self.offers_pricing[card_id]:
-                self.offers_pricing[card_id][variant_id] = {}
-            if 'cardmarket' not in self.offers_pricing[card_id][variant_id]:
-                self.offers_pricing[card_id][variant_id]['cardmarket'] = {}
-
             if not html_date:
                 html_date = datetime.now().strftime("%Y-%m-%d")
-
-            if html_date not in self.offers_pricing[card_id][variant_id]['cardmarket']:
-                self.offers_pricing[card_id][variant_id]['cardmarket'][html_date] = {'offers': []}
-
-            self.offers_pricing[card_id][variant_id]['cardmarket'][html_date]['offers'] = parsed_data['offers']
-
-            self._save_json(self.offers_pricing_file, self.offers_pricing)
+            self.history.set_offers(card_id, variant_id, html_date, parsed_data['offers'])
 
         # Update cardmarket_url in the main card database (only when inside a running event loop)
         if ygo_service and variant_id:

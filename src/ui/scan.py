@@ -2116,14 +2116,8 @@ class ScanPage:
                     type="", frameType="", desc=""
                 )
 
-            # We need to inject the timestamp to ensure sorting works in recent list
-            # Since CollectionEntry doesn't have a dedicated timestamp, we misuse purchase_date or similar?
-            # User agreed to "Scan: Transform ... into a full fledged collection".
-            # I will reuse purchase_date as timestamp string
-
-            # Note: CollectionEditor doesn't let us pass purchase_date directly in apply_change easily without modifying it
-            # But CollectionEditor.apply_change returns True/False.
-            # I might need to find the entry and update it.
+            # The scan timestamp goes to CollectionEntry.scanned_at (#573); purchase_date
+            # is left for real purchase data. _update_entry_timestamp sets it after apply_change.
 
             first_ed = bool(result_dict.get('first_edition', False) or self.default_first_ed)
             cond = result_dict.get('condition') or self.default_condition
@@ -2364,7 +2358,7 @@ class ScanPage:
                              if (e.condition == match_criteria.get('condition') and
                                  e.language == match_criteria.get('language') and
                                  e.first_edition == match_criteria.get('first_edition')):
-                                 e.purchase_date = timestamp
+                                 e.scanned_at = timestamp
 
     async def _ensure_global_variant_exists(self, result_dict: Dict[str, Any]):
         """Checks if the scanned variant exists in the global DB, adds it if not."""

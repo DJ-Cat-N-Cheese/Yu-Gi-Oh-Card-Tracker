@@ -14,6 +14,7 @@ class CollectionEntry(BaseModel):
     purchase_price: Optional[float] = 0.0
     market_value: Optional[float] = 0.0
     purchase_date: Optional[str] = None
+    scanned_at: Optional[str] = Field(None, description="When the scanner last added this entry (ISO timestamp)")
 
 class StorageDefinition(BaseModel):
     name: str

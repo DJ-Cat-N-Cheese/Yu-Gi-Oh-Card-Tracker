@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 
 import ast
 import json
@@ -825,9 +826,12 @@ def test_pricing_service_cardmarket_price_guide_json_and_ygoprodeck_fallback(tmp
 
     be_vid = generate_variant_id(89631139, "LOB-EN001", "Ultra Rare", 89631139)
     assert svc.daily_pricing["89631139"][be_vid]["cardmarket"]["2026-12-16"] == 27.45
-    assert daily_file.exists()
+    # Price history is the store of record; the legacy file is never written again.
+    assert (tmp_path / "price_history.json").exists()
+    assert not daily_file.exists()
 
-    # YGOPRODeck fallback refresh populates both set_price variants and cardmarket_price fallback (SDY-006 has set_price=0.00)
+    # YGOPRODeck refresh records set prices per printing (USD) and card-level prices with
+    # their real source (#574: they used to be stored as "cardmarket" variant prices).
     ygo_summary = svc.refresh_prices_from_ygoprodeck(
         sample_ygo_service,
         language="en",
@@ -835,9 +839,14 @@ def test_pricing_service_cardmarket_price_guide_json_and_ygoprodeck_fallback(tmp
     )
     assert ygo_summary["updated_variants"] == 6
     sdy_vid = generate_variant_id(46986414, "SDY-006", "Ultra Rare", 46986414)
-    # SDY-006 had set_price="0.00", so it falls back to card_prices[0].cardmarket_price ("4.25")
-    assert svc.daily_pricing["46986414"][sdy_vid]["cardmarket"]["2026-12-17"] == 4.25
-    assert svc.daily_pricing["89631139"][be_vid]["cardmarket"]["2026-12-17"] == 25.5
+    # SDY-006 had set_price="0.00": no printing price, only the card-level Cardmarket price ("4.25")
+    assert not svc.history.query(variant_id=sdy_vid, since="2026-12-17")
+    card_level = svc.history.latest(card_id="46986414", kind="card", source="ygoprodeck-cardmarket")
+    assert card_level[0]["currency"] == "EUR" and card_level[0]["point"]["p"] == 4.25
+    set_price = svc.history.latest(variant_id=be_vid, source="ygoprodeck-setprice")
+    assert set_price[0]["currency"] == "USD" and set_price[0]["point"]["p"] == 25.5
+    # USD set prices no longer show up as Euro Cardmarket prices in the UI view.
+    assert "2026-12-17" not in svc.daily_pricing["89631139"][be_vid]["cardmarket"]
 
 
 # ----------------------------------------------------------------------
@@ -959,9 +968,10 @@ def test_r1_04_pricing_service_atomic_save_json_no_tmp_leftovers(tmp_path, sampl
     svc = PricingService(daily_pricing_file=str(daily_file), offers_pricing_file=str(offers_file))
 
     svc.refresh_prices_from_ygoprodeck(sample_ygo_service, snapshot_date="2026-12-17")
-    assert daily_file.exists()
+    assert svc.history.path and os.path.exists(svc.history.path)
     assert not list(tmp_path.glob("*.tmp"))
 
+    svc._save_json(str(daily_file), {"ok": True})
     original_content = daily_file.read_text(encoding="utf-8")
 
     # Simulate mid-write os.replace failure: target remains intact and temp file is cleaned up
