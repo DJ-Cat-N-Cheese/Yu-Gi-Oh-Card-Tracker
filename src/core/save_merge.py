@@ -28,11 +28,19 @@ _MISSING = object()
 
 
 class SaveConflictError(Exception):
-    """The file changed since it was loaded and the changes cannot be combined."""
+    """The file changed since it was loaded and the changes cannot be combined.
 
-    def __init__(self, target: str, conflicts: List[str]):
+    ``gone`` is True when the file was renamed or deleted elsewhere; saving
+    would recreate it under the old name, so the only safe choice is reload.
+    """
+
+    def __init__(self, target: str, conflicts: List[str], gone: bool = False):
         self.target = target
         self.conflicts = conflicts
+        self.gone = gone
+        if gone:
+            super().__init__(f"{target} was renamed or deleted elsewhere since it was opened")
+            return
         shown = "; ".join(conflicts[:3]) + (f"; and {len(conflicts) - 3} more" if len(conflicts) > 3 else "")
         super().__init__(f"{target} was changed elsewhere since it was opened, and the changes conflict: {shown}")
 
@@ -45,7 +53,8 @@ def _merge_value(base: Any, mine: Any, theirs: Any) -> Any:
     raise ValueError
 
 
-def _merge_mapping(base: Mapping, mine: Mapping, theirs: Mapping, label: str, conflicts: List[str]) -> Dict:
+def _merge_mapping(base: Mapping, mine: Mapping, theirs: Mapping, label: str, conflicts: List[str],
+                   prefer_mine: bool = False) -> Dict:
     """Per-key three-way merge of flat mappings (missing keys count as absent)."""
     result: Dict[str, Any] = {}
     for key in list(theirs) + [k for k in mine if k not in theirs]:
@@ -53,14 +62,16 @@ def _merge_mapping(base: Mapping, mine: Mapping, theirs: Mapping, label: str, co
             value = _merge_value(base.get(key, _MISSING), mine.get(key, _MISSING), theirs.get(key, _MISSING))
         except ValueError:
             conflicts.append(f"{label} {key!r} changed on both sides")
-            continue
+            if not prefer_mine:
+                continue
+            value = mine.get(key, _MISSING)
         if value is not _MISSING:
             result[key] = value
     return result
 
 
 def _merge_entry(key: str, base: Optional[Dict], mine: Optional[Dict], theirs: Optional[Dict],
-                 conflicts: List[str]) -> Optional[Dict]:
+                 conflicts: List[str], prefer_mine: bool = False) -> Optional[Dict]:
     if mine == base:
         return theirs
     if theirs == base or mine == theirs:
@@ -70,7 +81,7 @@ def _merge_entry(key: str, base: Optional[Dict], mine: Optional[Dict], theirs: O
     label = f"{template.get('name')} ({template.get('set_code')}, {template.get('storage_location') or 'unassigned'})"
     if quantity < 0:
         conflicts.append(f"{label}: both sides removed copies")
-        return None
+        return mine if prefer_mine else None
     if quantity == 0:
         return None
     row: Dict[str, Any] = {}
@@ -88,12 +99,18 @@ def _merge_entry(key: str, base: Optional[Dict], mine: Optional[Dict], theirs: O
             row[field] = _merge_value(b, m, t)
         except ValueError:
             conflicts.append(f"{label}: {field} changed on both sides")
+            row[field] = m
     row["quantity"] = quantity
     return row
 
 
-def merge_collection_snapshots(base: Mapping, mine: Mapping, theirs: Mapping, target: str) -> Dict[str, Any]:
-    """Merge ``audit_snapshots.collection_snapshot`` dicts; raise on conflicts."""
+def merge_collection_snapshots(base: Mapping, mine: Mapping, theirs: Mapping, target: str,
+                               prefer_mine: bool = False) -> Dict[str, Any]:
+    """Merge ``audit_snapshots.collection_snapshot`` dicts; raise on conflicts.
+
+    With ``prefer_mine`` (the user chose "Overwrite with mine") conflicts are
+    resolved in favour of ``mine`` and every other change is still merged.
+    """
     conflicts: List[str] = []
     entries: Dict[str, Any] = {}
     b_entries, m_entries, t_entries = base["entries"], mine["entries"], theirs["entries"]
@@ -101,7 +118,7 @@ def merge_collection_snapshots(base: Mapping, mine: Mapping, theirs: Mapping, ta
             k for k in b_entries if k not in t_entries and k not in m_entries]:
         if key in entries:
             continue
-        row = _merge_entry(key, b_entries.get(key), m_entries.get(key), t_entries.get(key), conflicts)
+        row = _merge_entry(key, b_entries.get(key), m_entries.get(key), t_entries.get(key), conflicts, prefer_mine)
         if row is not None:
             entries[key] = row
     storage: Dict[str, Any] = {}
@@ -112,16 +129,50 @@ def merge_collection_snapshots(base: Mapping, mine: Mapping, theirs: Mapping, ta
             value = _merge_value(b, m, t)
         except ValueError:
             if b is not None and m is not None and t is not None:
-                value = _merge_mapping(b, m, t, f"storage {name!r} field", conflicts)
+                value = _merge_mapping(b, m, t, f"storage {name!r} field", conflicts, prefer_mine)
             else:
                 conflicts.append(f"storage {name!r} was removed on one side and changed on the other")
-                continue
+                if not prefer_mine:
+                    continue
+                value = m
         if value is not None:
             storage[name] = value
-    meta = _merge_mapping(base["meta"], mine["meta"], theirs["meta"], "collection field", conflicts)
-    if conflicts:
+    meta = _merge_mapping(base["meta"], mine["meta"], theirs["meta"], "collection field", conflicts, prefer_mine)
+    _check_moves(b_entries, m_entries, t_entries, entries, conflicts)
+    if conflicts and not prefer_mine:
         raise SaveConflictError(target, conflicts)
     return {"meta": meta, "entries": entries, "storage": storage}
+
+
+def _identity(row: Mapping[str, Any]) -> tuple:
+    """An entry without its place: card, variant, condition, language, edition."""
+    return (row.get("card_id"), row.get("variant_id"), row.get("condition"), row.get("language"),
+            bool(row.get("first_edition")))
+
+
+def _totals(entries: Mapping[str, Mapping[str, Any]]) -> Counter:
+    totals: Counter = Counter()
+    for row in entries.values():
+        totals[_identity(row)] += row.get("quantity") or 0
+    return totals
+
+
+def _check_moves(base: Mapping, mine: Mapping, theirs: Mapping, result: Mapping, conflicts: List[str]) -> None:
+    """A move on my side (same copies, other place) must not bring back copies
+    that the other side removed meanwhile (R1-06): per card identity the result
+    must hold the other side's total when my side only moved copies."""
+    b_tot, m_tot, t_tot, r_tot = _totals(base), _totals(mine), _totals(theirs), _totals(result)
+    for ident in set(b_tot) | set(m_tot):
+        if m_tot[ident] != b_tot[ident] or t_tot[ident] == b_tot[ident]:
+            continue  # not a pure move on my side, or the other side kept the copies
+        moved = any(
+            _identity(row) == ident and (base.get(key) or {}).get("quantity") != row.get("quantity")
+            for key, row in mine.items()
+        ) or any(_identity(row) == ident and key not in mine for key, row in base.items())
+        if moved and r_tot[ident] != t_tot[ident]:
+            sample = next((row for row in list(mine.values()) + list(base.values()) if _identity(row) == ident), {})
+            conflicts.append(f"{sample.get('name')} ({sample.get('set_code')}): moved here while copies "
+                             f"were removed elsewhere")
 
 
 def merge_deck_sections(base: Mapping[str, List[int]], mine: Mapping[str, List[int]],
@@ -175,4 +226,5 @@ def rebase_live_deck(live: Any, sent: Mapping[str, List[int]], saved: Any) -> bo
                             changed = True
                             break
     live._base_sections = {k: list(v) for k, v in (saved._base_sections or {}).items()}
+    live._base_path = saved._base_path
     return changed

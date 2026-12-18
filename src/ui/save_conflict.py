@@ -34,30 +34,46 @@ async def save_collection_from_ui(collection: Collection, filename: str) -> None
 
 
 def _ask(collection: Collection, filename: str, exc: SaveConflictError) -> None:
-    with ui.dialog() as dialog, ui.card().classes('w-[520px]'):
-        ui.label('Collection changed elsewhere').classes('text-h6')
-        ui.label(
-            f'{filename} was changed since this page loaded it (for example through the API), '
-            'and your change conflicts with that change. Your change was not saved.'
-        ).classes('text-sm')
-        with ui.column().classes('gap-0 q-mt-sm'):
-            for line in exc.conflicts[:5]:
-                ui.label(f'• {line}').classes('text-xs text-grey-5')
-            if len(exc.conflicts) > 5:
-                ui.label(f'… and {len(exc.conflicts) - 5} more').classes('text-xs text-grey-5')
-        ui.label('Reload to see the current state (your unsaved change is discarded), '
-                 'or overwrite the other change with your version.').classes('text-sm q-mt-sm')
+    with ui.dialog().props('persistent') as dialog, ui.card().classes('w-[540px]'):
+        if exc.gone:
+            ui.label('Collection renamed or deleted elsewhere').classes('text-h6')
+            ui.label(
+                f'{filename} was renamed or deleted since this page loaded it (for example through the API). '
+                'Your change was not saved, so the old file is not recreated. Reload to continue.'
+            ).classes('text-sm')
+        else:
+            ui.label('Collection changed elsewhere').classes('text-h6')
+            ui.label(
+                f'{filename} was changed since this page loaded it (for example through the API), '
+                'and some of your changes conflict with it. Nothing was saved yet. Conflicts:'
+            ).classes('text-sm')
+            with ui.column().classes('gap-0 q-mt-sm'):
+                for line in exc.conflicts[:8]:
+                    ui.label(f'• {line}').classes('text-xs')
+                if len(exc.conflicts) > 8:
+                    ui.label(f'… and {len(exc.conflicts) - 8} more').classes('text-xs')
+            ui.label('Overwrite with mine: your version wins on these conflicts only; every other change '
+                     'made elsewhere is kept. Reload: discard your unsaved changes and show the current state.'
+                     ).classes('text-sm q-mt-sm')
 
         async def overwrite() -> None:
             dialog.close()
             try:
                 await io_bound(persistence.save_collection, collection, filename, force=True)
-                ui.notify('Saved your version over the other change.', type='warning')
             except Exception as error:  # pragma: no cover - surfaced to the user
                 ui.notify(f'Save failed: {error}', type='negative')
+                return
+            ui.notify('Saved: your version won on the conflicts, other changes were kept.', type='positive')
+            ui.navigate.reload()  # show the merged state and close any open edit dialog
+
+        def cancel() -> None:
+            dialog.close()
+            ui.notify('Your changes are not saved. Reload or save again to resolve the conflict.',
+                      type='warning', timeout=8000)
 
         with ui.row().classes('w-full justify-end q-mt-md gap-2'):
-            ui.button('Cancel', on_click=dialog.close).props('flat')
-            ui.button('Overwrite with mine', on_click=overwrite).props('flat color=negative')
+            ui.button('Cancel', on_click=cancel).props('flat color=white')
+            if not exc.gone:
+                ui.button('Overwrite with mine', on_click=overwrite).props('outline color=negative')
             ui.button('Reload', icon='refresh', on_click=ui.navigate.reload).props('color=primary')
     dialog.open()

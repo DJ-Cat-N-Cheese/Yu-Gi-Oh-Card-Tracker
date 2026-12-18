@@ -94,6 +94,10 @@ class PersistenceManager:
         self._collection_snapshots: dict = {}
 
     @staticmethod
+    def _path_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    @staticmethod
     def _stat_key(path: str) -> Optional[Tuple[int, int]]:
         try:
             st = os.stat(path)
@@ -148,6 +152,7 @@ class PersistenceManager:
             snapshot = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, snapshot)
             collection._base_snapshot = snapshot
+            collection._base_path = self._path_key(filepath)
         except Exception as exc:  # pragma: no cover - auditing must never block loading
             logger.warning(f"Could not snapshot collection {filename}: {exc}")
         return collection
@@ -214,9 +219,15 @@ class PersistenceManager:
         # recorded change is exactly what this write did to the file on disk.
         with lock_for(filepath):
             before = self._collection_snapshot_on_disk(filename, filepath)
-            base = collection._base_snapshot
-            if not force and base is not None and before is not None and before is not base and before != base:
-                self._merge_into_collection(collection, base, before, filename)
+            # Only a copy loaded from this very file can be stale; a copy saved
+            # under another name (save as, import) is written as given.
+            same_file = collection._base_path == self._path_key(filepath)
+            base = collection._base_snapshot if same_file else None
+            if base is not None and before is None:
+                if not force:
+                    raise SaveConflictError(f"Collection {filename}", [], gone=True)
+            elif base is not None and before is not base and before != base:
+                self._merge_into_collection(collection, base, before, filename, prefer_mine=force)
             data = collection.model_dump(mode='json')
 
             def _write(f):
@@ -233,16 +244,22 @@ class PersistenceManager:
             after = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, after)
             collection._base_snapshot = after
+            collection._base_path = self._path_key(filepath)
             audit_snapshots.record_collection_change(filename, before, after)
 
     @staticmethod
-    def _merge_into_collection(collection: Collection, base: dict, theirs: dict, filename: str) -> None:
-        """Replace ``collection``'s content by base -> theirs plus base -> collection (#585)."""
+    def _merge_into_collection(collection: Collection, base: dict, theirs: dict, filename: str,
+                               prefer_mine: bool = False) -> None:
+        """Replace ``collection``'s content by base -> theirs plus base -> collection (#585).
+
+        ``prefer_mine`` resolves conflicts in favour of ``collection`` and still
+        keeps every other change made elsewhere ("Overwrite with mine").
+        """
         mine = audit_snapshots.collection_snapshot(collection)
         if mine == base:
             merged = theirs
         else:
-            merged = merge_collection_snapshots(base, mine, theirs, f"Collection {filename}")
+            merged = merge_collection_snapshots(base, mine, theirs, f"Collection {filename}", prefer_mine=prefer_mine)
         rebuilt = audit_snapshots.collection_from_full(
             {"meta": merged["meta"], "cards": merged["entries"], "storage": merged["storage"]}
         )
@@ -709,6 +726,7 @@ class PersistenceManager:
                         deck.side.append(card_id)
 
             deck._base_sections = audit_snapshots.deck_sections(deck)
+            deck._base_path = self._path_key(filepath)
             return deck
         except Exception as e:
             logger.error(f"Error loading deck {filename}: {e}")
@@ -741,7 +759,9 @@ class PersistenceManager:
 
         with lock_for(filepath):
             before = audit_snapshots.read_ydk_sections(filepath)
-            base = deck._base_sections
+            base = deck._base_sections if deck._base_path == self._path_key(filepath) else None
+            if base is not None and before is None and not force:
+                raise SaveConflictError(f"Deck {clean_group}/{filename}", [], gone=True)
             if not force and base is not None and before is not None and before != base:
                 merged = merge_deck_sections(base, audit_snapshots.deck_sections(deck), before)
                 deck.main, deck.extra, deck.side = merged["main"], merged["extra"], merged["side"]
@@ -753,6 +773,7 @@ class PersistenceManager:
                 raise
             after = audit_snapshots.deck_sections(deck)
             deck._base_sections = {k: list(v) for k, v in after.items()}
+            deck._base_path = self._path_key(filepath)
             audit_snapshots.record_deck_save(
                 audit_snapshots.deck_entity_id(clean_group, filename), before, after
             )

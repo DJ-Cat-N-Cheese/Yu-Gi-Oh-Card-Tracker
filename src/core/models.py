@@ -56,6 +56,7 @@ class Collection(BaseModel):
     # PersistenceManager.save_collection uses it to merge changes made by others
     # since then instead of overwriting them (#585).
     _base_snapshot: Optional[dict] = PrivateAttr(default=None)
+    _base_path: Optional[str] = PrivateAttr(default=None)  # file the base belongs to
 
     @property
     def total_cards(self) -> int:
@@ -68,6 +69,7 @@ class Deck(BaseModel):
     side: List[int] = []
     # Sections of the file when this deck was loaded or last saved (see Collection).
     _base_sections: Optional[dict] = PrivateAttr(default=None)
+    _base_path: Optional[str] = PrivateAttr(default=None)
 
 # --- Legacy Models (Deprecated) ---
 # Keeping these temporarily to prevent immediate ImportErrors in other files during refactoring

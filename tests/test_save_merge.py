@@ -157,3 +157,82 @@ def test_issue_585_scenario_via_api(client, env):
     final = pm.load_collection("main.json")
     assert {c.card_id: c.total_quantity for c in final.cards} == {1: 1, 2: 2}
     assert final.cards[0].variants[0].entries[0].purchase_price == 3.5
+
+
+def test_overwrite_with_mine_keeps_other_non_conflicting_changes(env):
+    """R1-01 / D1: mine wins only on the conflicting field; the 3 API cards stay."""
+    pm = env.pm
+    pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="Box B"), StorageDefinition(name="Box D")]), "main.json")
+    page = pm.load_collection("main.json")
+    api = pm.load_collection("main.json")
+    api.storage_definitions[0].description = "A"
+    _add(api, qty=3, storage="Box D")
+    pm.save_collection(api, "main.json")
+    page.storage_definitions[0].description = "B"
+    with pytest.raises(SaveConflictError):
+        pm.save_collection(page, "main.json")
+    pm.save_collection(page, "main.json", force=True)
+    final = pm.load_collection("main.json")
+    assert {s.name: s.description for s in final.storage_definitions}["Box B"] == "B"
+    assert _qty(final) == {(1, "Box D"): 3}
+
+
+def test_renamed_or_deleted_collection_is_not_recreated(env):
+    """R1-02: a page whose collection was renamed elsewhere must not recreate the old file."""
+    pm = env.pm
+    pm.save_collection(Collection(name="Main"), "main.json")
+    page = pm.load_collection("main.json")
+    pm.rename_collection("main.json", "binder.json", "Binder")
+    _add(page)
+    with pytest.raises(SaveConflictError) as info:
+        pm.save_collection(page, "main.json")
+    assert info.value.gone
+    assert pm.list_collections() == ["binder.json"]
+    # Saving a loaded copy under another name is a plain write (save as).
+    pm.save_collection(pm.load_collection("binder.json"), "copy.json")
+    assert sorted(pm.list_collections()) == ["binder.json", "copy.json"]
+
+
+def test_moved_or_deleted_deck_is_not_recreated(env):
+    pm = env.pm
+    pm.save_deck(Deck(main=[1]), "d.ydk")
+    page = pm.load_deck("d.ydk")
+    pm.delete_deck("d.ydk")
+    page.main.append(2)
+    with pytest.raises(SaveConflictError) as info:
+        pm.save_deck(page, "d.ydk")
+    assert info.value.gone and pm.list_decks() == []
+
+
+def test_ui_move_does_not_bring_back_copies_removed_elsewhere(env):
+    """R1-06: the page moves a stack Box C -> Box A while the API removes it."""
+    pm = env.pm
+    pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="Box A"), StorageDefinition(name="Box C")]), "main.json")
+    seed = pm.load_collection("main.json")
+    _add(seed, qty=1, storage="Box C")
+    pm.save_collection(seed, "main.json")
+    page, api = pm.load_collection("main.json"), pm.load_collection("main.json")
+    _add(api, qty=-1, storage="Box C")
+    pm.save_collection(api, "main.json")
+    CollectionEditor.move_card(page, CARD, "LOB-001", "Ultra Rare", "EN", "Near Mint", False, "Box C", "Box A")
+    with pytest.raises(SaveConflictError) as info:
+        pm.save_collection(page, "main.json")
+    assert "removed elsewhere" in str(info.value)
+    assert _qty(pm.load_collection("main.json")) == {}
+
+
+def test_ui_move_merges_with_unrelated_api_change(env):
+    pm = env.pm
+    pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="Box A"), StorageDefinition(name="Box C")]), "main.json")
+    seed = pm.load_collection("main.json")
+    _add(seed, qty=2, storage="Box C")
+    pm.save_collection(seed, "main.json")
+    page, api = pm.load_collection("main.json"), pm.load_collection("main.json")
+    _add(api, CARD2, qty=1)
+    pm.save_collection(api, "main.json")
+    CollectionEditor.move_card(page, CARD, "LOB-001", "Ultra Rare", "EN", "Near Mint", False, "Box C", "Box A")
+    pm.save_collection(page, "main.json")
+    assert _qty(pm.load_collection("main.json")) == {(1, "Box C"): 1, (1, "Box A"): 1, (2, None): 1}
