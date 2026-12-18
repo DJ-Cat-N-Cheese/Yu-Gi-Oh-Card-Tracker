@@ -42,6 +42,9 @@ app.include_router(build_docs_router([api_router, api_auth_router, api_catalog_r
 app.on_startup(audit.recover)
 # Keep retrying them in the background (every 60 s while any are waiting).
 app.on_startup(audit.start_retry_worker)
+# One-time: move catalog edits made before the overlay existed into it (retries while offline).
+from src.services.ygo_api import ygo_service as _ygo_service
+app.on_startup(_ygo_service.start_overlay_migration)
 app.on_shutdown(audit.stop_retry_worker)
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
