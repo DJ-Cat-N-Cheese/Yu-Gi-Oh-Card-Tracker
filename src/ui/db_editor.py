@@ -1534,6 +1534,7 @@ class DbEditorPage:
         labels = {
             'field_edits': 'Text and field differences (may be upstream errata; kept as local edits)',
             'custom_cards': 'Custom cards', 'variant_adds': 'Added variants', 'variant_edits': 'Edited variants',
+            'missing_locally': 'Fields empty locally (not kept: they follow upstream)',
             # Reports from before decision D2 (never written by this version).
             'variant_deletes': 'Printings missing locally (kept deleted)',
             'card_deletes': 'Cards missing locally (kept deleted)',

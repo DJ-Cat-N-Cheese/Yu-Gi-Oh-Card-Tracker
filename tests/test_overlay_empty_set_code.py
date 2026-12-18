@@ -207,3 +207,32 @@ def test_status_is_honest_about_failures(make, monkeypatch):
     assert status["status"] == "failed" and "disk full" in status["last_error"]
     monkeypatch.setenv("OPENYUGI_OVERLAY_MIGRATION", "defer")
     assert service.migration_status("en")["status"] == "failed"
+
+
+# --------------------------------------------------------------------------- #620 round 2
+
+
+def test_whitespace_entities_and_old_link_marker_names_are_not_edits(make):
+    """R2-01: values equal after normalising follow upstream."""
+    up = {**_dmg(), "name": "The Fallen & The Virtuous", "desc": "Draw 1 card. Then discard 1.",
+          "linkmarkers": ["Top", "Bottom-Left", "Left"]}
+    local = _ids({**_dmg(), "name": "The Fallen &amp; The Virtuous", "desc": "Draw 1 card.\r\n  Then discard 1. ",
+                  "linkmarkers": ["Middle-Left", "Top-Center", "Bottom-Left"], "race": "Spellcaster"})
+    service = make([local])
+    _migrate(service, [{**up, "race": "Fiend"}])
+    fields = service.get_overlay()["languages"]["en"]["cards"][str(DMG)]["fields"]
+    assert fields == {"race": "Spellcaster"}  # a real difference is still kept
+    card = _refresh(service, [{**up, "race": "Fiend"}])[DMG]
+    assert (card.name, card.desc, card.linkmarkers) == (up["name"], up["desc"], up["linkmarkers"])
+
+
+def test_values_emptied_locally_are_listed_in_the_report(make):
+    """R2-02: an emptied value is not kept, but the report says so."""
+    up = {**_dmg(), "race": "Normal", "archetype": None}
+    service = make([_ids({**_dmg(), "race": "", "archetype": None})])
+    _migrate(service, [up])
+    report = service.migration_report("en")
+    assert report["items"]["missing_locally"] == [
+        {"card_id": DMG, "name": "Dark Magician Girl", "fields": {"race": {"local": "", "upstream": "Normal"}}}]
+    assert report["counts"]["missing_locally"] == 1 and report["needs_review"] == 0
+    assert str(DMG) not in service.get_overlay()["languages"]["en"]["cards"]
