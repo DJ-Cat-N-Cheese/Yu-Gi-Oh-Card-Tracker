@@ -552,4 +552,5 @@ def test_copy_script_falls_back_when_clipboard_api_is_unavailable():
     assert 'getHtmlElement(42)' in script
     assert 'window.isSecureContext' in script and "execCommand('copy')" in script
     assert 'input.select()' in script
-    assert 'return false' in script
+    assert "element.tagName === 'INPUT'" in script  # NiceGUI puts the id on the <input> itself
+    assert 'if (!input) return false;' in script

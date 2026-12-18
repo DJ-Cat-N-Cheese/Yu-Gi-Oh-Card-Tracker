@@ -270,7 +270,9 @@ def copy_input_script(element_id: int) -> str:
     user can copy manually if both fail.
     """
     return f"""
-const input = getHtmlElement({element_id}).querySelector('input');
+const element = getHtmlElement({element_id});
+const input = element && (element.tagName === 'INPUT' ? element : element.querySelector('input'));
+if (!input) return false;
 input.focus();
 input.select();
 if (navigator.clipboard && window.isSecureContext) {{
@@ -377,7 +379,10 @@ def api_keys_card() -> None:
                 key_field = ui.input('API key', value=key).props('outlined readonly').classes('w-full font-mono')
 
                 async def copy_key() -> None:
-                    copied = await ui.run_javascript(copy_input_script(key_field.id), timeout=5)
+                    try:
+                        copied = await ui.run_javascript(copy_input_script(key_field.id), timeout=5)
+                    except TimeoutError:
+                        copied = False
                     if copied:
                         ui.notify('API key copied to clipboard.', type='positive')
                     else:
