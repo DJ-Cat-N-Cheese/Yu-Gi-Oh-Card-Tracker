@@ -278,7 +278,7 @@ def api(tmp_path, monkeypatch, svc):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
 
-    monkeypatch.setattr(nicegui_run, "io_bound", threaded_io_bound)
+    monkeypatch.setattr(nicegui_run, "io_bound", threaded_io_bound, raising=False)
     client = TestClient(main.app, follow_redirects=False)
     keys = {scope: key_service.create_key(f"{scope}-key", scope).key for scope in ("read", "write", "admin")}
     yield SimpleNamespace(client=client, keys=keys, svc=svc)
