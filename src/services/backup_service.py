@@ -191,21 +191,21 @@ def entity_counts(files: Dict[str, str]) -> Dict[str, int]:
 # --------------------------------------------------------------------------- overlay check
 
 
-def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
-    """Languages whose catalog overlay migration (#591) is not ``done``.
+def overlay_migration_statuses(data_dir: str, service: Any = None) -> Dict[str, str]:
+    """Catalog overlay migration (#591) status per language with a ``card_db*.json``.
 
     Feature check: before #591 there is no overlay (``migration_status`` is missing), so
-    there is nothing to check and the list is empty.
+    there is nothing to report and the result is empty.
     """
     if service is None:
         try:
             from src.services.ygo_api import ygo_service as service  # noqa: PLC0415
         except Exception:  # pragma: no cover - the service always imports in the app
-            return []
+            return {}
     status_of = getattr(service, "migration_status", None)
     if not callable(status_of):
-        return []
-    problems = []
+        return {}
+    statuses: Dict[str, str] = {}
     db_dir = os.path.join(data_dir, "db")
     names = sorted(os.listdir(db_dir)) if os.path.isdir(db_dir) else []
     for name in names:
@@ -213,27 +213,38 @@ def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
             continue
         language = "en" if name == "card_db.json" else name[len("card_db_"):-len(".json")]
         try:
-            status = (status_of(language) or {}).get("status")
+            statuses[language] = str((status_of(language) or {}).get("status"))
         except Exception as exc:
-            status = f"unknown ({exc})"
-        if status != "done":
-            problems.append(f"{language}: catalog overlay migration is '{status}', not 'done'")
-    return problems
+            statuses[language] = f"unknown ({exc})"
+    return statuses
+
+
+def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
+    """Languages whose catalog overlay migration (#591) is not ``done``."""
+    return [f"{language}: catalog overlay migration is '{status}', not 'done'"
+            for language, status in overlay_migration_statuses(data_dir, service).items() if status != "done"]
 
 
 # --------------------------------------------------------------------------- export
 
 
 def export_bundle(output_path: str, data_dir: str = "data", include_images: bool = True,
-                  check_overlay: bool = True, overlay_service: Any = None) -> Dict[str, Any]:
-    """Write a bundle to ``output_path`` and return its manifest."""
+                  check_overlay: bool = True, overlay_service: Any = None,
+                  allow_pending_migration: bool = False) -> Dict[str, Any]:
+    """Write a bundle to ``output_path`` and return its manifest.
+
+    Refused while a language's overlay migration is not ``done``, unless
+    ``allow_pending_migration``: the bundle then carries the unmigrated ``card_db*.json``
+    as they are, and the instance it is restored on runs the migration (#612)."""
     if not os.path.isdir(data_dir):
         raise BackupError(f"No data folder at {data_dir}")
-    if check_overlay:
-        problems = overlay_migration_problems(data_dir, overlay_service)
-        if problems:
-            raise BackupError("Run the catalog overlay migration before exporting "
-                              "(POST /api/v1/db/overlay/migration): " + "; ".join(problems))
+    statuses = overlay_migration_statuses(data_dir, overlay_service) if check_overlay else {}
+    problems = [f"{language}: catalog overlay migration is '{status}', not 'done'"
+                for language, status in statuses.items() if status != "done"]
+    if problems and not allow_pending_migration:
+        raise BackupError("Run the catalog overlay migration before exporting "
+                          "(POST /api/v1/db/overlay/migration), or export with "
+                          "allow_pending_migration: " + "; ".join(problems))
     os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
     tmp = output_path + ".tmp"
     entries: List[Dict[str, Any]] = []
@@ -265,6 +276,8 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
                 "counts": entity_counts(files),
                 "total_bytes": sum(e["size"] for e in entries),
                 "files": entries,
+                # Languages not "done" migrate on the instance the bundle is restored on.
+                "overlay_migration": statuses,
                 "excluded": sorted(SECRET_NAMES | LOCAL_ONLY_DIRS | LOCAL_ONLY_FILES)
                 + [tree + " (except migration_report_*.json)" for tree in LOCAL_ONLY_TREES]
                 + ([] if include_images else [IMAGE_CACHE_DIR + "/"]),
