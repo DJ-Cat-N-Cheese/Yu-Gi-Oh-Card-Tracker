@@ -84,7 +84,8 @@ ALLIMAGES: Dict[str, List[Dict[str, str]]] = {
 
 
 FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "konami")
-KONAMI_IDS = {38033121: 4766, 43316238: 13978, 73580471: 7898, 50208444: 23350}
+KONAMI_IDS = {38033121: 4766, 43316238: 13978, 73580471: 7898, 50208444: 23350, 36494597: 15610,
+              46986414: 4041, 89631139: 4007}
 
 
 def konami_page(rows) -> str:
@@ -104,6 +105,8 @@ def konami_page(rows) -> str:
 
 KONAMI_PAGES = {
     13978: open(os.path.join(FIXTURES, "card_13978_excerpt.html"), encoding="utf-8").read(),
+    4041: open(os.path.join(FIXTURES, "card_4041_prints.html"), encoding="utf-8").read(),  # Dark Magician
+    4007: open(os.path.join(FIXTURES, "card_4007_prints.html"), encoding="utf-8").read(),  # Blue-Eyes
     7898: konami_page([(1, "LC5D-EN032", "Super Rare")]),  # no L5DD-ENS02 row: falls back to Yugipedia
     23350: konami_page([(1, "BETB-EN028", "Secret Rare"), (1, "BETB-EN028", "Ultra Rare")]),
     4766: konami_page([(1, "MVP1-EN056", "Ultra Rare"), (3, "RA03-EN123", "Platinum Secret Rare"),
@@ -117,6 +120,7 @@ MANIFEST = {"cards": {
     "23350": {"1": {"bestTCG": "//artworks-en-n.ygoresources.com/2/33/50_1.png"}},
     "4766": {"1": {"bestTCG": "//artworks-en-n.ygoresources.com/0/47/66_1.png"}},
     "666": {"1": {"bestTCG": "https://evil.example.com/x.png"}},
+    "4041": {str(a): {"bestTCG": f"//artworks-en-n.ygoresources.com/0/40/41_{a}.png"} for a in range(1, 18)},
 }}
 
 
@@ -241,9 +245,11 @@ def test_art_version_from_konami_and_ygoresources(folder):
     entry = json.load(open(folder.index))["images"]["253582947_high.jpg"]
     assert entry["source"] == "ygoresources" and entry["url"] == f"{ART}/1/39/78_2.png"
     assert entry["page"].endswith("cid=13978") and "Konami" in entry["attribution"]
-    printings = sync.index.data["printings"]
-    assert {(p["set_code"], p["art_id"], p["konami_id"], p["art_source"]) for p in printings.values()} == {
-        ("RA03-EN019", 2, 13978, "konami")}
+    printings = sync.index.data["printings"].values()
+    assert {(p["set_code"], p["art_id"], p["konami_id"], p["art_source"]) for p in printings
+            if p["image_id"] == 253582947} == {("RA03-EN019", 2, 13978, "konami")}
+    # The passcode variants of the same printings are art 1: one catalog variant per Konami art.
+    assert {(p["art_id"], p["status"]) for p in printings if p["image_id"] == 43316238} == {(1, "confirmed")}
     assert report["download"]["by_source"]["ygoresources"] == 2
 
 
@@ -253,8 +259,8 @@ def test_manual_art_override_is_used_and_kept(folder):
     index.save()
     sync, _ = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=True)
     assert json.load(open(folder.index))["art_overrides"] == {"253582947": 1}
-    assert {p["art_id"] for p in sync.index.data["printings"].values()} == {1}
-    assert {p["art_source"] for p in sync.index.data["printings"].values()} == {"manual override"}
+    overridden = [p for p in sync.index.data["printings"].values() if p["image_id"] == 253582947]
+    assert {(p["art_id"], p["art_source"]) for p in overridden} == {(1, "manual override")}
 
 
 def test_several_konami_arts_without_certainty_fall_back_and_are_never_guessed(folder):
@@ -419,7 +425,7 @@ def test_gives_up_after_retries_and_reports_the_failure(folder):
     _, report = run_sync(folder, {"en": [card(38033121, "Dark Magician Girl", ygo_images(38033121), [])]}, http,
                          dry_run=False)
     assert report["download"]["failed"] == 1 and report["failed"][0]["error"] == "HTTP 503"
-    assert len(http.calls) == 5 and not (folder.images / "38033121.jpg").exists()
+    assert [u for u, _ in http.calls].count(url) == 5 and not (folder.images / "38033121.jpg").exists()
 
 
 def test_minimum_interval_per_host_and_unknown_hosts_refused():
@@ -742,3 +748,165 @@ def test_real_client_reads_the_whole_body_and_caps_it():
 
     full, capped = asyncio.run(main())
     assert full.body == body and 10_000 < len(capped.body) < 300_000
+
+
+# --------------------------------------------------------------------------- art per printing (round 2)
+
+# Dark Magician as the real catalog has it: every printing below points to the passcode image.
+DM = card(46986414, "Dark Magician", ygo_images(46986414, 46986415), [
+    printing("SDY-006", "Ultra Rare", 46986414),
+    printing("LOB-EN005", "Ultra Rare", 46986414),
+    printing("RA04-EN001", "Quarter Century Secret Rare", 46986414),
+    printing("RA04-EN106", "Platinum Secret Rare", 46986414),
+    printing("DUSA-EN100", "Ultra Rare", 46986414),
+    printing("MVP1-ENGV3", "Gold Secret Rare", 46986414),
+    printing("LC01-EN005", "Ultra Rare", 46986415),
+    printing("NOPE-EN001", "Common", 46986414),
+])
+
+
+def test_konami_fixtures_give_the_art_per_printing():
+    dm = art_sources.parse_konami_card_page(KONAMI_PAGES[4041])
+    bewd = art_sources.parse_konami_card_page(KONAMI_PAGES[4007])
+    assert len(dm) == 79 and len(bewd) == 84
+    assert art_sources.arts_for_printing(dm, "LOB-EN005", "Ultra Rare") == {2}
+    assert art_sources.arts_for_printing(dm, "RA04-EN001", "Quarter Century Secret Rare") == {15}
+    assert art_sources.arts_for_printing(dm, "RA04-EN106", "Platinum Secret Rare") == {3, 6, 7, 8, 9}
+    assert art_sources.arts_for_printing(bewd, "LOB-EN001", "Ultra Rare") == {2}
+    assert art_sources.arts_for_printing(bewd, "SDK-001", "Ultra Rare") == {1}
+
+
+@pytest.mark.parametrize("code, catalog_rarity, konami, art", [
+    ("MVP1-ENGV3", "Gold Secret Rare", "alias:goldsecret", 7),
+    ("DUSA-EN100", "Ultra Rare", "alias:ultrarareduelistsagaversion", 1),
+])
+def test_rarity_names_are_normalised_to_konamis(code, catalog_rarity, konami, art):
+    rows = art_sources.parse_konami_card_page(KONAMI_PAGES[4041])
+    match = art_sources.match_printing(rows, code, catalog_rarity)
+    assert match.how == konami and match.arts == {art}
+    bewd = art_sources.parse_konami_card_page(KONAMI_PAGES[4007])
+    assert art_sources.match_printing(bewd, "GFP2-EN175", "Ghost/Gold Rare").arts == {1}
+    assert art_sources.match_printing(bewd, "MVP1-ENGV4", "Gold Secret Rare").arts == {8}
+
+
+def test_set_code_alone_when_all_its_rows_share_one_art():
+    rows = [art_sources.KonamiPrint(4, "LC01-EN005", "Ultra Rare"),
+            art_sources.KonamiPrint(4, "LC01-EN005", "Quarter Century Secret Rare")]
+    match = art_sources.match_printing(rows, "LC01-EN005", "Some Future Rare")
+    assert match.arts == {4} and match.how == "set code"
+    rows.append(art_sources.KonamiPrint(5, "LC01-EN005", "Secret Rare"))
+    unmatched = art_sources.match_printing(rows, "LC01-EN005", "Some Future Rare")
+    assert unmatched.arts == set() and unmatched.konami_rarities == (
+        "Quarter Century Secret Rare", "Secret Rare", "Ultra Rare")
+
+
+def test_multi_art_printings_count_as_resolved_only_when_their_art_is_confirmed(folder):
+    sync, report = run_sync(folder, {"en": [DM]}, FakeHttp(), dry_run=True)
+    p = report["printings"]
+    # SDY-006 (art 1) and DUSA-EN100 (alias, art 1) are confirmed; LOB-EN005 (art 2), RA04-EN001 (15),
+    # RA04-EN106 (3, 6-9: none of them the passcode image), MVP1-ENGV3 (7) and LC01-EN005 (an
+    # alternate id where Konami lists art 4: unknown which) are not.
+    assert p["by_source"]["ygoprodeck"] == 2
+    assert p["art_mismatch"] == 4 and p["unverified"] == 1 and p["unmatched"] == 1
+    mismatch = {m["set_code"]: m for m in report["printings_art_mismatch"]}
+    assert mismatch["LOB-EN005"]["arts"] == [2] and mismatch["RA04-EN001"]["arts"] == [15]
+    assert mismatch["LOB-EN005"]["art_images"] == {"2": f"{ART}/0/40/41_2.png"}
+    assert mismatch["RA04-EN106"]["arts"] == [3, 6, 7, 8, 9]
+    assert report["printings_unmatched"][0]["set_code"] == "NOPE-EN001"
+    assert report["art_check"]["unmatched_rarities"] == {"Common -> no row for the set code": 1}
+    stored = {v["set_code"]: v for v in sync.index.data["printings"].values()}
+    assert stored["LOB-EN005"]["art_id"] == 2 and stored["SDY-006"]["status"] == "confirmed"
+    assert stored["DUSA-EN100"]["matched_by"] == "alias:ultrarareduelistsagaversion"
+    total = sum(p["by_source"].values()) + sum(p[k] for k in ("missing", "ambiguous", "pending", "local_only",
+                                                              "art_mismatch", "unverified", "unmatched"))
+    assert total == report["catalog"]["printings"] == 8
+
+
+def test_alternate_id_where_konami_lists_only_art_1_is_a_mismatch(folder):
+    dm = card(46986414, "Dark Magician", ygo_images(46986414, 46986415), [printing("SDY-006", "Ultra Rare", 46986415)])
+    _, report = run_sync(folder, {"en": [dm]}, FakeHttp(), dry_run=True)
+    assert report["printings"]["art_mismatch"] == 1
+    assert "only art 1" in report["printings_art_mismatch"][0]["reason"]
+
+
+def test_art_check_without_the_konami_page_is_pending_not_resolved(folder):
+    _, report = run_sync(folder, {"en": [DM]}, FakeHttp(), dry_run=True, max_lookups=1)
+    assert report["printings"]["pending"] == 8 and sum(report["printings"]["by_source"].values()) == 0
+    assert report["art_check"]["pending"] == 1
+
+
+def test_many_passcodes_use_ygoprodecks_full_list_once(folder):
+    cards = [card(1000 + i, f"Card {i}", ygo_images(1000 + i), []) for i in range(250)] + [DM]
+    full = {"data": [{"id": 46986420, "card_images": [{"id": 46986414}, {"id": 46986420}],
+                      "misc_info": [{"konami_id": 4041}]}]}
+    http = FakeHttp({art_sources.YGOPRODECK_CARDINFO: HttpResponse(200, {}, json.dumps(full).encode())})
+    sync, _ = run_sync(folder, {"en": cards}, http, dry_run=True, yugipedia=False)
+    calls = [p for u, p in http.calls if u == art_sources.YGOPRODECK_CARDINFO]
+    assert calls == [{"misc": "yes"}]
+    ids = sync.index.data["konami_ids"]
+    assert ids["46986414"]["konami_id"] == 4041  # found through the card's image ids
+    assert ids["1000"] == {**ids["1000"], "konami_id": None, "ygoprodeck": False}
+
+
+def test_a_file_the_sync_wrote_from_another_art_is_replaced_with_a_backup(folder):
+    old = picture(color=(1, 1, 1))
+    (folder.images / "253582947.jpg").write_bytes(old)
+    index = SourceIndex(folder.index)
+    index.record("253582947.jpg", "yugipedia", "https://ms.yugipedia.com//1/1a/DangerBigfoot-RA03-EN-CR-1E.png", old)
+    index.save()
+    _, dry = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=True)
+    assert dry["images"]["replace"] == 1 and dry["would_replace"][0]["now"] == f"{ART}/1/39/78_2.png"
+    assert (folder.images / "253582947.jpg").read_bytes() == old
+    _, report = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
+    assert size_of(folder.images / "253582947.jpg")[1] == (image_sync.SMALL_WIDTH, 244)
+    backups = list((folder.images / image_sync.REPLACED_DIR).iterdir())
+    assert len(backups) == 1 and backups[0].read_bytes() == old and backups[0].name.startswith("253582947.jpg.")
+    assert json.load(open(folder.index))["images"]["253582947.jpg"]["source"] == "ygoresources"
+    assert report["replaced"][0]["file"] == "253582947.jpg"
+
+
+def test_files_not_written_by_the_sync_and_overrides_are_never_replaced(folder):
+    upload = picture(color=(2, 2, 2))
+    (folder.images / "253582947.jpg").write_bytes(upload)  # not in the index: unknown art, kept
+    _, report = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
+    assert (folder.images / "253582947.jpg").read_bytes() == upload and report["images"]["replace"] == 0
+    index = SourceIndex(folder.index)
+    index.record("253582947.jpg", "yugipedia", "https://ms.yugipedia.com//x.png", upload)
+    index.data["art_overrides"]["253582947"] = 2
+    index.save()
+    _, again = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
+    assert (folder.images / "253582947.jpg").read_bytes() == upload and again["images"]["replace"] == 0
+
+
+def test_views_on_demand_downloads_are_checked_and_polite(tmp_path, monkeypatch):
+    """R1-06: image_manager.download_batch goes through the sync's fetcher and write."""
+    from src.services.image_manager import ImageManager
+
+    http = FakeHttp({"https://example.org/broken.jpg": HttpResponse(200, {}, b"<html>error</html>")})
+    seen_agents = []
+
+    class Client:
+        def __init__(self, user_agent):
+            seen_agents.append(user_agent)
+
+        get = http.get
+
+        async def close(self):
+            pass
+
+    monkeypatch.setattr(image_sync, "AiohttpClient", Client)
+    manager = ImageManager(str(tmp_path))
+    keep = picture(color=(3, 3, 3))
+    (tmp_path / "1.jpg").write_bytes(keep)
+    (tmp_path / "2.jpg").write_bytes(b"")  # broken: fetched again
+    progress = []
+    asyncio.run(manager.download_batch({
+        1: f"{YGO}/cards_small/1.jpg", 2: f"{YGO}/cards_small/2.jpg",
+        3: "https://ms.yugipedia.com//a/x.png", 4: "https://example.org/broken.jpg"}, progress_callback=progress.append))
+    assert (tmp_path / "1.jpg").read_bytes() == keep
+    assert size_of(tmp_path / "2.jpg")[0] == "JPEG" and size_of(tmp_path / "3.jpg")[0] == "JPEG"  # PNG converted
+    assert not (tmp_path / "4.jpg").exists()  # an HTML body is never saved
+    assert seen_agents and seen_agents[0].startswith("OpenYuGi/") and progress[-1] == 1.0
+    assert f"{YGO}/cards_small/1.jpg" not in [u for u, _ in http.calls]
+    assert asyncio.run(manager.ensure_image(5, f"{YGO}/cards/5.jpg", high_res=True)) == str(tmp_path / "5_high.jpg")
+    assert asyncio.run(manager.ensure_image(6, "https://example.org/broken.jpg")) is None

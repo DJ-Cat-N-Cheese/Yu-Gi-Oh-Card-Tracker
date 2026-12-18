@@ -39,6 +39,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import tempfile
 import time
 from dataclasses import dataclass, field
@@ -152,7 +153,7 @@ class PoliteFetcher:
 
     def __init__(self, client: HttpClient, *, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  clock: Callable[[], float] = time.monotonic, host_limits: Optional[Dict[str, Tuple[int, float]]] = None,
-                 retries: int = 4, max_backoff: float = 60.0):
+                 retries: int = 4, max_backoff: float = 60.0, allow_other: bool = False):
         self.client = client
         self.sleep = sleep
         self.clock = clock
@@ -161,6 +162,7 @@ class PoliteFetcher:
                                            "ygoresources": (2, 0.5), "konami": (1, 6.0)}
         self.retries = retries
         self.max_backoff = max_backoff
+        self.allow_other = allow_other  # the views' on-demand downloads may use other hosts
         self._semaphores: Dict[str, asyncio.Semaphore] = {}
         self._last_start: Dict[str, float] = {}
         self._locks: Dict[str, asyncio.Lock] = {}
@@ -191,9 +193,9 @@ class PoliteFetcher:
     async def get(self, url: str, params: Optional[Mapping[str, Any]] = None,
                   max_bytes: int = MAX_IMAGE_BYTES) -> HttpResponse:
         group = self.group(url)
-        if group == "other":
+        if group == "other" and not self.allow_other:
             raise ValueError(f"Refusing to fetch from an unknown host: {urlsplit(url).hostname}")
-        concurrency, interval = self.host_limits.get(group, (1, 1.0))
+        concurrency, interval = self.host_limits.get(group, (2, 0.5))
         semaphore = self._semaphores.setdefault(group, asyncio.Semaphore(concurrency))
         attempt = 0
         async with semaphore:
@@ -281,6 +283,77 @@ def to_jpeg(data: bytes, width: Optional[int] = None) -> bytes:
         out = io.BytesIO()
         img.save(out, "JPEG", quality=90)
         return out.getvalue()
+
+
+REPLACED_DIR = ".replaced"  # inside the images folder: backups of files the sync replaced
+
+
+def write_image(images_dir: str, filename: str, data: bytes, replace: bool = False) -> bool:
+    """Write atomically. A valid existing file is kept, unless ``replace``: then it is first copied
+    to ``<images>/.replaced/<name>.<time>`` (a backup), and replaced. Returns whether it wrote."""
+    path = os.path.join(images_dir, filename)
+    os.makedirs(images_dir, exist_ok=True)
+    with lock_for(path):
+        if os.path.exists(path) and file_is_valid(path):
+            if not replace:
+                return False
+            backups = os.path.join(images_dir, REPLACED_DIR)
+            os.makedirs(backups, exist_ok=True)
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
+            shutil.copy2(path, os.path.join(backups, f"{filename}.{stamp}"))
+        fd, temp = tempfile.mkstemp(prefix=".sync-", suffix=".part", dir=images_dir)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(data)
+            os.chmod(temp, 0o644)  # like the other image files (mkstemp makes 0600)
+            os.replace(temp, path)
+        except BaseException:
+            if os.path.exists(temp):
+                os.remove(temp)
+            raise
+    return True
+
+
+# The views fetch a page of images while the user waits: higher limits for YGOPRODeck's CDN.
+VIEW_HOST_LIMITS = {"ygoprodeck": (8, 0.05), "yugipedia": (1, 1.0), "ygoresources": (2, 0.5), "konami": (1, 6.0),
+                    "other": (2, 0.5)}
+
+
+async def fetch_images(images_dir: str, url_map: Mapping[int, str], high: bool,
+                       progress: Optional[Callable[[float], None]] = None) -> Dict[int, bool]:
+    """On-demand downloads for the views (#621 R1-06): polite fetcher with the app's User-Agent,
+    complete-image check, JPEG on disk, atomic write that never replaces a valid file."""
+    from src.services.async_utils import io_bound
+
+    client = AiohttpClient(configured_user_agent())
+    fetcher = PoliteFetcher(client, host_limits=VIEW_HOST_LIMITS, retries=2, max_backoff=10.0, allow_other=True)
+    results: Dict[int, bool] = {}
+    done = 0
+
+    async def one(image_id: int, url: str) -> None:
+        nonlocal done
+        ok = False
+        try:
+            response = await fetcher.get(url)
+            info = image_info(response.body) if response.status == 200 and len(response.body) <= MAX_IMAGE_BYTES else None
+            if info is None:
+                logger.warning("Image %s from %s: HTTP %s, not a complete image", image_id, url, response.status)
+            else:
+                data = response.body if info[0] == "JPEG" else await io_bound(to_jpeg, response.body)
+                await io_bound(write_image, images_dir, image_filename(image_id, high), data)
+                ok = True
+        except Exception as exc:  # one bad image must not stop the page
+            logger.warning("Image %s from %s failed: %s", image_id, url, exc)
+        results[image_id] = ok
+        done += 1
+        if progress:
+            progress(done / max(1, len(url_map)))
+
+    try:
+        await asyncio.gather(*(one(int(i), u) for i, u in url_map.items() if u))
+    finally:
+        await client.close()
+    return results
 
 
 def image_filename(image_id: int, high: bool) -> str:
@@ -411,6 +484,7 @@ class Plan:
     printing_image: List[Tuple[Printing, Optional[int], Optional[int], Optional[str]]]  # (printing, image id, card id, name)
     cards: int
     languages: List[str]
+    artworks_of: Dict[int, Tuple[int, ...]] = field(default_factory=dict)  # card id -> catalog artwork ids
 
 
 def _host(url: Optional[str]) -> str:
@@ -493,7 +567,7 @@ def build_plan(catalog: Mapping[str, Sequence[Any]], collections: Mapping[str, A
                                                 origin=f"collection:{filename}", group_ids=group))
 
     return Plan(targets=targets, printings_total=len(printing_image), printing_image=printing_image,
-                cards=len(cards_seen), languages=languages)
+                cards=len(cards_seen), languages=languages, artworks_of=artworks_of)
 
 
 # --------------------------------------------------------------------------- index
@@ -631,6 +705,98 @@ class ImageSync:
 
     def _budget_left(self) -> bool:
         return self.max_lookups is None or self.art.lookups < self.max_lookups
+
+    def multi_art_cards(self, plan: Plan) -> List[int]:
+        """Cards with more than one artwork (catalog or YGOResources), catalog ones first."""
+        manifest = self.art._manifest or {}
+        konami = self.index.data["konami_ids"]
+        catalog_multi, manifest_multi = [], []
+        for card_id, artworks in sorted(plan.artworks_of.items()):
+            if len(artworks) > 1:
+                catalog_multi.append(card_id)
+                continue
+            konami_id = (konami.get(str(card_id)) or {}).get("konami_id")
+            if konami_id and len(manifest.get(str(konami_id)) or {}) > 1:
+                manifest_multi.append(card_id)
+        return catalog_multi + manifest_multi
+
+    async def check_printing_arts(self, plan: Plan, options: SyncOptions) -> Dict[int, Dict[str, Any]]:
+        """For every printing of a multi-art card that shows a catalog artwork: is it the art Konami
+        lists for that printing? Keyed by position in ``plan.printing_image``.
+
+        Konami art 1 is the passcode's image. A printing showing the passcode image is
+        ``confirmed`` when Konami lists only art 1 for it, ``art_mismatch`` when it lists other art(s)
+        only, ``ambiguous`` when several arts including art 1. A printing showing a YGOPRODeck
+        alternate id is ``art_mismatch`` when Konami lists only art 1, else ``unverified`` (no
+        source says which Konami art an alternate id is). ``pending``: page not fetched yet;
+        ``unmatched``: no Konami row for the set code and rarity."""
+        from src.services.art_sources import match_printing
+
+        await self.art.manifest(self.max_lookups)
+        by_card: Dict[int, List[int]] = {}
+        for position, (_, image_id, card_id, _) in enumerate(plan.printing_image):
+            if card_id is not None and image_id in plan.artworks_of.get(card_id, ()):
+                by_card.setdefault(card_id, []).append(position)
+        result: Dict[int, Dict[str, Any]] = {}
+        check = self._report_art_check = {"cards": 0, "checked": 0, "pending": 0, "confirmed": 0,
+                                          "unmatched_rarities": {}}
+        saved_at = self.art.lookups
+        for card_id in self.multi_art_cards(plan):
+            positions = by_card.get(card_id)
+            if not positions or self.cancelled:
+                continue
+            check["cards"] += 1
+            if self.art.lookups - saved_at >= 10:
+                self.index.save()
+                saved_at = self.art.lookups
+            konami_id = (self.index.data["konami_ids"].get(str(card_id)) or {}).get("konami_id")
+            rows = await self.art.konami_prints(konami_id, self.max_lookups) if konami_id else None
+            if rows is None:
+                check["pending"] += 1
+                why = ("no Konami id for this card" if not konami_id and str(card_id) in self.index.data["konami_ids"]
+                       else self.art.konami_blocked or "Konami page not fetched yet (lookup budget)")
+                status = "unverified" if not konami_id and str(card_id) in self.index.data["konami_ids"] else "pending"
+                for position in positions:
+                    result[position] = {"status": status, "detail": {"reason": why}}
+                continue
+            check["checked"] += 1
+            for position in positions:
+                printing, image_id, _, _ = plan.printing_image[position]
+                match = match_printing(rows, printing.set_code, printing.rarity)
+                arts = sorted(match.arts)
+                detail: Dict[str, Any] = {"konami_id": konami_id, "arts": arts, "matched_by": match.how}
+                if not arts:
+                    status = "unmatched"
+                    detail["konami_rarities"] = list(match.konami_rarities)
+                    key = f"{printing.rarity} -> {', '.join(match.konami_rarities) or 'no row for the set code'}"
+                    check["unmatched_rarities"][key] = check["unmatched_rarities"].get(key, 0) + 1
+                elif image_id == card_id:
+                    if arts == [1]:
+                        status = "confirmed"
+                    elif 1 in arts:
+                        # Several arts: confirmed when the catalog lists one variant per art for this
+                        # printing (the passcode image being art 1), else it is not known which.
+                        status = "confirmed" if len(printing.group_ids) == len(arts) else "ambiguous"
+                    else:
+                        status = "art_mismatch"
+                else:
+                    status = "art_mismatch" if arts == [1] else "unverified"
+                if status == "art_mismatch":
+                    urls = {a: (await self.art.art_url(konami_id, a, self.max_lookups)) for a in arts}
+                    detail["art_images"] = {str(a): u for a, u in urls.items() if u}
+                    detail["reason"] = (f"shows art 1 (the passcode image); Konami lists art {', '.join(map(str, arts))}"
+                                        if image_id == card_id else "shows an alternate art; Konami lists only art 1")
+                result[position] = {"status": status, "detail": detail}
+                if status == "confirmed":
+                    check["confirmed"] += 1
+                key = printing.variant_id or f"{card_id}|{printing.language}|{printing.set_code}|{printing.rarity}|{image_id}"
+                self.index.data["printings"][key] = {
+                    "card_id": card_id, "set_code": printing.set_code, "rarity": printing.rarity,
+                    "language": printing.language, "image_id": image_id, "konami_id": konami_id,
+                    "art_id": arts[0] if len(arts) == 1 else (1 if status == "confirmed" else None),
+                    "arts": arts, "status": status,
+                    "art_source": "konami", "matched_by": match.how}
+        return result
 
     async def resolve_art(self, target: Target, options: SyncOptions) -> Dict[str, Any]:
         """Printing-specific image id: Konami art id -> YGOResources, else Yugipedia, else YGOPRODeck."""
@@ -776,24 +942,8 @@ class ImageSync:
     def _path(self, filename: str) -> str:
         return os.path.join(self.images_dir, filename)
 
-    def _write(self, filename: str, data: bytes) -> bool:
-        """Write atomically; never replace a valid existing file."""
-        path = self._path(filename)
-        os.makedirs(self.images_dir, exist_ok=True)
-        with lock_for(path):
-            if os.path.exists(path) and file_is_valid(path):
-                return False
-            fd, temp = tempfile.mkstemp(prefix=".sync-", suffix=".part", dir=self.images_dir)
-            try:
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(data)
-                os.chmod(temp, 0o644)  # like the other image files (mkstemp makes 0600)
-                os.replace(temp, path)
-            except BaseException:
-                if os.path.exists(temp):
-                    os.remove(temp)
-                raise
-        return True
+    def _write(self, filename: str, data: bytes, replace: bool = False) -> bool:
+        return write_image(self.images_dir, filename, data, replace=replace)
 
     async def _download(self, url: str) -> bytes:
         response = await self.fetcher.get(url)
@@ -821,8 +971,9 @@ class ImageSync:
         unresolved: Dict[int, Dict[str, Any]] = {}
         self.max_lookups = options.max_lookups
         if options.konami:
-            # One batched YGOPRODeck call per 50 passcodes instead of one per card.
-            passcodes = {t.card_id for t in plan.targets.values() if t.source() == "lookup" and t.card_id}
+            # Konami ids for every card (the art check needs them): batched, or one full list.
+            passcodes = set(plan.artworks_of) | {t.card_id for t in plan.targets.values()
+                                                 if t.source() == "lookup" and t.card_id}
             await self.art.konami_ids(passcodes, self.max_lookups)
 
         # 1. resolve every image id
@@ -859,21 +1010,35 @@ class ImageSync:
             if self.cancelled:
                 break
 
+        # 1b. which art every printing of a multi-art card has (Konami), before counting it
+        art_status = await self.check_printing_arts(plan, options) if options.konami and not self.cancelled else {}
+
         # 2. local state
         known = set(plan.targets)
         present = to_fetch = 0
-        work: List[Tuple[int, str, bool]] = []
+        work: List[Tuple[int, str, bool, bool]] = []  # image id, file, large, replace
+        overrides = self.index.data["art_overrides"]
         for image_id, (source, info) in sorted(resolved.items()):
             report["images"]["by_source"][source] += 1
             for filename, high in self._needed(image_id, options.high_res):
                 path = self._path(filename)
                 if os.path.exists(path) and file_is_valid(path):
+                    recorded = self.index.get(filename)
+                    planned = _planned_url(source, info, high)
+                    if recorded and planned and recorded.get("url") != planned and str(image_id) not in overrides:
+                        # The sync wrote this file from another source or art than the one now
+                        # confirmed: replace it (the old file is kept under .replaced/).
+                        report["images"]["replace"] += 1
+                        _append(report["would_replace"] if options.dry_run else report["replaced"],
+                                {"file": filename, "was": recorded.get("url"), "now": planned})
+                        work.append((image_id, filename, high, True))
+                        continue
                     present += 1
                     continue
                 to_fetch += 1
                 if os.path.exists(path):
                     report["images"]["repair"] += 1
-                work.append((image_id, filename, high))
+                work.append((image_id, filename, high, False))
         for image_id, info in sorted(unresolved.items()):
             target = plan.targets[image_id]
             local = [n for n, _ in self._needed(image_id, options.high_res)
@@ -904,13 +1069,22 @@ class ImageSync:
 
         # 3. printings
         status_of: Dict[int, str] = {i: s for i, (s, _) in resolved.items()}
-        for printing, image_id, card_id, name in plan.printing_image:
+        for position, (printing, image_id, card_id, name) in enumerate(plan.printing_image):
             if image_id is None:
                 report["printings"]["missing"] += 1
                 report["printings"]["missing_reasons"][NO_IMAGE_ID] = \
                     report["printings"]["missing_reasons"].get(NO_IMAGE_ID, 0) + 1
                 _append(report["printings_missing"], {"card_id": card_id, "name": name, **printing.brief(),
                                                       "reason": NO_IMAGE_ID})
+                continue
+            checked = art_status.get(position)
+            if checked and checked["status"] != "confirmed":
+                # Multi-art card: the printing counts as resolved only once its art is confirmed.
+                kind = checked["status"]
+                report["printings"][kind] += 1
+                if kind in ("art_mismatch", "ambiguous", "unmatched"):
+                    _append(report["printings_" + kind], {"card_id": card_id, "name": name, **printing.brief(),
+                                                          "image_id": image_id, **checked["detail"]})
                 continue
             source = status_of.get(image_id)
             if source:
@@ -924,13 +1098,15 @@ class ImageSync:
                 reason = info.get("reason") or "unresolved"
                 reasons = report["printings"]["missing_reasons"]
                 reasons[_reason_key(reason)] = reasons.get(_reason_key(reason), 0) + 1
+                _append(report["printings_missing"], {"card_id": card_id, "name": name, **printing.brief(),
+                                                      "image_id": image_id, "reason": reason})
 
         # 4. download
         if not options.dry_run:
             budget = options.max_downloads
             done = 0
             yugipedia_cache: Dict[int, bytes] = {}
-            for image_id, filename, high in work:
+            for image_id, filename, high, replace in work:
                 if self.cancelled or (budget is not None and report["download"]["downloaded"] >= budget):
                     report["download"]["stopped_early"] = True
                     break
@@ -949,7 +1125,7 @@ class ImageSync:
                         original = yugipedia_cache[image_id]
                         data = to_jpeg(original, None if high else SMALL_WIDTH)
                         page = info.get("page")
-                    if self._write(filename, data):
+                    if self._write(filename, data, replace=replace):
                         self.index.record(filename, source, url, data, page)
                         report["download"]["downloaded"] += 1
                         report["download"]["by_source"][source] += 1
@@ -964,6 +1140,7 @@ class ImageSync:
                 if done % 50 == 0:
                     self.index.save()
         self.index.save()
+        report["art_check"] = getattr(self, "_report_art_check", report["art_check"])
         groups = [PoliteFetcher.group(u) for u in self.fetcher.requests]
         report["requests"] = {"total": len(groups), "lookups": self.art.lookups,
                               **{g: groups.count(g) for g in ("ygoprodeck", "konami", "ygoresources", "yugipedia")}}
@@ -973,6 +1150,13 @@ class ImageSync:
         report["finished_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
         report["cancelled"] = self.cancelled
         return report
+
+
+def _planned_url(source: str, info: Mapping[str, Any], high: bool) -> Optional[str]:
+    """The URL the sync would fetch this file from (as recorded in the index)."""
+    if source == "ygoprodeck":
+        return info.get("large") if high else info.get("small")
+    return info.get("large")
 
 
 def _reason_key(reason: str) -> str:
@@ -996,12 +1180,15 @@ def _new_report(plan: Plan, options: SyncOptions) -> Dict[str, Any]:
         "dry_run": options.dry_run, "high_res": options.high_res,
         "catalog": {"languages": plan.languages, "cards": plan.cards, "printings": plan.printings_total,
                     "image_ids": len(plan.targets)},
-        "images": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0,
+        "images": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0, "replace": 0,
                    "local_only_unreferenced": 0, "present_files": 0, "files_to_fetch": 0, "repair": 0},
         "printings": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0,
-                      "missing_reasons": {}},
+                      "art_mismatch": 0, "unverified": 0, "unmatched": 0, "missing_reasons": {}},
+        "art_check": {"cards": 0, "checked": 0, "pending": 0, "confirmed": 0, "unmatched_rarities": {}},
         "download": {"downloaded": 0, "by_source": zero(), "failed": 0, "skipped_existing": 0, "stopped_early": False},
         "missing": [], "ambiguous": [], "pending": [], "local_only": [], "printings_missing": [], "failed": [],
+        "printings_art_mismatch": [], "printings_ambiguous": [], "printings_unmatched": [],
+        "would_replace": [], "replaced": [],
         "attribution": ATTRIBUTION,
         "notes": [
             "Files are never deleted or overwritten when valid; unresolvable files are listed as local_only.",

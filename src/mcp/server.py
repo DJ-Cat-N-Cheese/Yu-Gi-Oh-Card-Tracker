@@ -708,9 +708,10 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         if not report:
             return None
         keys = ("dry_run", "high_res", "catalog", "images", "printings", "download", "requests", "seconds",
-                "konami_blocked", "attribution", "notes")
+                "konami_blocked", "art_check", "attribution", "notes")
         out = {k: report[k] for k in keys if k in report}
-        for key in ("missing", "ambiguous", "pending", "local_only", "failed"):
+        for key in ("missing", "ambiguous", "pending", "local_only", "failed", "printings_missing",
+                    "printings_art_mismatch", "printings_ambiguous", "printings_unmatched", "would_replace", "replaced"):
             items = report.get(key) or []
             out[key] = items[:DETAIL_LIMIT]
             if len(items) > DETAIL_LIMIT:
@@ -741,7 +742,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         data = (await call("GET", "/images/sync")).data or {}
         return {"running": data.get("running"), "status": data.get("status"), "report": _sync_summary(data.get("report"))}
 
-    @tool(read_only=True, needs=("GET", "/images/{filename}", IMAGES))
+    @tool(idempotent=True, needs=("GET", "/images/{filename}", IMAGES))  # writes into the output folder
     async def images_get(
         filename: Annotated[str, Field(description="Image file name, e.g. 89631139.jpg or 89631139_high.jpg",
                                        pattern=r"^[0-9]{1,12}(_high)?[.](jpg|png)$")],

@@ -20,6 +20,10 @@ def _count_rows(report: Dict[str, Any]) -> List[Dict[str, Any]]:
         {"what": "Yugipedia", "images": images["by_source"]["yugipedia"], "printings": printings["by_source"]["yugipedia"]},
         {"what": "Ambiguous", "images": images["ambiguous"], "printings": printings["ambiguous"]},
         {"what": "Not looked up yet", "images": images["pending"], "printings": printings["pending"]},
+        {"what": "Wrong art (Konami lists another)", "images": "", "printings": printings.get("art_mismatch", 0)},
+        {"what": "Art not verifiable (alternate id)", "images": "", "printings": printings.get("unverified", 0)},
+        {"what": "No Konami row (rarity/set code)", "images": "", "printings": printings.get("unmatched", 0)},
+        {"what": "Would replace (sync's own older file)", "images": images.get("replace", 0), "printings": ""},
         {"what": "Local only", "images": images["local_only"] + images["local_only_unreferenced"],
          "printings": printings["local_only"]},
         {"what": "Missing", "images": images["missing"], "printings": printings["missing"]},
@@ -97,6 +101,11 @@ def image_sync_card() -> None:
             _detail_list('Missing', report.get("missing") or [], 'help_outline')
             _detail_list('Ambiguous (several possible artworks)', report.get("ambiguous") or [], 'call_split')
             _detail_list('Not looked up yet (run the check again)', report.get("pending") or [], 'schedule')
+            _detail_list('Printings showing the wrong art', [
+                {**m, "printings": [m]} for m in report.get("printings_art_mismatch") or []], 'report')
+            _detail_list('Printings without a Konami row', [
+                {**m, "printings": [m], "reason": "Konami rarities: " + ", ".join(m.get("konami_rarities") or ["none"])}
+                for m in report.get("printings_unmatched") or []], 'help')
             _detail_list('Local only (kept, no source)', report.get("local_only") or [], 'folder')
             _detail_list('Failed downloads', [{"name": f["file"], "reason": f["error"]} for f in report.get("failed") or []], 'error')
             if report.get("konami_blocked"):

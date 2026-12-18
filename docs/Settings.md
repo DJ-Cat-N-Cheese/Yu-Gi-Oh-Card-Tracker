@@ -61,6 +61,33 @@ Sources, in this order:
 3. A **Yugipedia** file for the printing (`Name-SET-REGION-RARITY-EDITION[-AA].png`, MediaWiki API with
    `maxlag=5`), then the YGOPRODeck image by passcode for a card without artwork.
 
+**Art per printing.** For every card with more than one artwork (in the catalog or in YGOResources),
+each printing that shows a catalog artwork is checked against the art Konami lists for its set code
+and rarity (Konami art 1 is the passcode's image). A printing counts as resolved only when its art is
+confirmed. Otherwise it is reported as:
+
+- `art_mismatch`: Konami lists another art (with that art's YGOResources image);
+- `ambiguous`: several arts and no way to tell which one this variant is;
+- `unverified`: it shows a YGOPRODeck alternate id, and no source says which Konami art that is;
+- `unmatched`: no Konami row for the set code and rarity (unmapped rarities are counted in
+  `art_check.unmatched_rarities`);
+- `pending`: the card's Konami page has not been fetched yet.
+
+Rarity names are matched by name, then by Konami's spelling (for example `Gold Secret Rare` is
+`Gold Secret`, DUSA's `Ultra Rare` is `Ultra Rare (Duelist Saga Version)`, `Ghost/Gold Rare` is
+`Ghost Rare`), then by set code alone when all its rows have one art. The catalog's image ids are not
+changed: the art id per printing is recorded in `data/image_sources.json` (`printings`). The first full
+check fetches about 440 Konami pages for the real catalog (about 45 minutes, once; cached for 180 days).
+
+**Replacing.** When the index shows that the sync itself wrote a file from another source or art than
+the one now resolved, the file is replaced, and the old one is kept in `data/images/.replaced/`. The dry
+run lists these under `would_replace`. Files the sync did not write, and image ids with an
+`art_overrides` entry, are never replaced.
+
+The views' on-demand downloads (collection, deck builder, bulk add, browse sets and others) use the
+same fetcher and checks: User-Agent, per-host limits, complete-image check, JPEG on disk, and no
+overwriting of valid files.
+
 The report lists per source the image ids and printings, and `missing` (with the reason),
 `ambiguous`, `pending` (not looked up yet: run the check again) and `local_only` files: files no
 source has, such as uploaded artworks (kept; copy them from another install with

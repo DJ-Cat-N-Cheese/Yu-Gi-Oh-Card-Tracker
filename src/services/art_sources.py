@@ -41,6 +41,8 @@ MANIFEST_MAX_AGE = 30 * 24 * 3600
 KONAMI_MAX_AGE = 180 * 24 * 3600
 MANIFEST_MAX_BYTES = 64 * 1024 * 1024
 MISC_BATCH = 50
+FULL_LIST_FROM = 200  # more passcodes than this: fetch YGOPRODeck's whole list once
+MISC_ALL_MAX_BYTES = 80 * 1024 * 1024
 CUSTOM_ID_START = 100_000_000  # real passcodes have at most 8 digits
 
 ROW_RE = re.compile(r'<div class="t_row\s+pack_iid_(\d+)\s*">(.*?)<!--\s*\.icon\s*-->', re.S)
@@ -94,10 +96,59 @@ def rarity_key(rarity: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (rarity or "").lower())
 
 
+# Catalog (YGOPRODeck) rarity -> Konami's names for the same printings, tried in order when the
+# exact name has no row. From real mismatches (Dark Magician, Blue-Eyes White Dragon pages).
+RARITY_ALIASES: Dict[str, Tuple[str, ...]] = {
+    "goldsecretrare": ("goldsecret",),
+    "ultrarare": ("ultrarareduelistsagaversion",),  # DUSA
+    "extrasecretrare": ("platinumsecretrare", "extrasecret"),  # 2020/2021 tins
+    "prismaticsecretrare": ("secretrare",),  # DDS, PCY, PCK
+    "ghostgoldrare": ("ghostrare", "goldghostrare"),
+    "duelterminalnormalparallelrare": ("normalparallelrare", "common", "normal"),
+    "duelterminalrareparallelrare": ("rareparallelrare", "rare"),
+    "duelterminalsuperparallelrare": ("superparallelrare", "superrare"),
+    "duelterminalultraparallelrare": ("ultraparallelrare", "ultrarare"),
+    "shortprint": ("common",),
+    "supershortprint": ("common",),
+    "starfoilrare": ("starfoil",),
+    "shatterfoilrare": ("shatterfoil",),
+    "mosaicrare": ("mosaic",),
+}
+
+
+@dataclass
+class PrintingArts:
+    arts: Set[int]
+    how: str  # "rarity", "alias:<konami rarity>", "set code" or "none"
+    konami_rarities: Tuple[str, ...] = ()  # the Konami rarities of this set code (for unmatched reports)
+
+
+def match_printing(rows: Iterable[KonamiPrint], set_code: str, rarity: str) -> PrintingArts:
+    """Konami art ids of one printing: set code (region ignored), then rarity by name, alias, or
+    -- when every Konami row of the set code has the same single art -- the set code alone."""
+    code = code_key(set_code)
+    same_code = [row for row in rows if code_key(row.set_code) == code]
+    if not same_code:
+        return PrintingArts(set(), "none")
+    by_rarity: Dict[str, Set[int]] = {}
+    for row in same_code:
+        by_rarity.setdefault(rarity_key(row.rarity), set()).add(row.art_id)
+    wanted = rarity_key(rarity)
+    if wanted in by_rarity:
+        return PrintingArts(by_rarity[wanted], "rarity")
+    for alias in RARITY_ALIASES.get(wanted, ()):
+        if alias in by_rarity:
+            return PrintingArts(by_rarity[alias], f"alias:{alias}")
+    all_arts = {row.art_id for row in same_code}
+    rarities = tuple(sorted({row.rarity for row in same_code}))
+    if len(all_arts) == 1:
+        return PrintingArts(all_arts, "set code", rarities)
+    return PrintingArts(set(), "none", rarities)
+
+
 def arts_for_printing(rows: Iterable[KonamiPrint], set_code: str, rarity: str) -> Set[int]:
-    """Konami art ids of one printing (set code ignoring region, and rarity)."""
-    code, rar = code_key(set_code), rarity_key(rarity)
-    return {row.art_id for row in rows if code_key(row.set_code) == code and rarity_key(row.rarity) == rar}
+    """Konami art ids of one printing (see :func:`match_printing`)."""
+    return match_printing(list(rows), set_code, rarity).arts
 
 
 def choose_art(printing_arts: Set[int], image_id: int, group_ids: Sequence[int], passcode: Optional[int],
@@ -209,9 +260,41 @@ class ArtSources:
                                         "reason": "custom card id"}
             else:
                 wanted.append(passcode)
-        for start in range(0, len(wanted), MISC_BATCH):
-            await self._misc(wanted[start:start + MISC_BATCH], budget)
+        if len(wanted) > FULL_LIST_FROM:
+            await self._misc_all(wanted, budget)
+        else:
+            for start in range(0, len(wanted), MISC_BATCH):
+                await self._misc(wanted[start:start + MISC_BATCH], budget)
         return {int(p): (cache.get(str(int(p))) or {}).get("konami_id") for p in passcodes}
+
+    async def _misc_all(self, wanted: Sequence[int], budget: Optional[int]) -> None:
+        """Many passcodes: one request for YGOPRODeck's whole list (about 25 MB) instead of hundreds."""
+        if budget is not None and self.lookups >= budget:
+            return
+        self.lookups += 1
+        response = await self.fetcher.get(YGOPRODECK_CARDINFO, {"misc": "yes"}, max_bytes=MISC_ALL_MAX_BYTES)
+        if response.status != 200:
+            return
+        try:
+            cards = json.loads(response.body).get("data") or []
+        except ValueError:
+            return
+        cache = self.index.data["konami_ids"]
+        known: Dict[int, Optional[int]] = {}
+        for card in cards:
+            konami_id = ((card.get("misc_info") or [{}])[0] or {}).get("konami_id")
+            # A card's id can change at YGOPRODeck (Dark Magician is 46986420 there now, 46986414 in
+            # older catalogs): every image id of the card is a passcode of it.
+            for passcode in [card.get("id")] + [img.get("id") for img in card.get("card_images") or []]:
+                if isinstance(passcode, int):
+                    known.setdefault(passcode, konami_id)
+        stamp = _now()
+        for passcode in wanted:
+            if passcode in known:
+                cache[str(passcode)] = {"konami_id": known[passcode], "ygoprodeck": True, "checked_at": stamp}
+            else:
+                cache[str(passcode)] = {"konami_id": None, "ygoprodeck": False, "checked_at": stamp,
+                                        "reason": "unknown to YGOPRODeck"}
 
     async def _misc(self, batch: Sequence[int], budget: Optional[int]) -> None:
         if not batch or (budget is not None and self.lookups >= budget):
