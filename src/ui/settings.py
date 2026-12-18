@@ -280,7 +280,10 @@ def api_keys_card() -> None:
                 ui.label('No API keys yet.').classes('text-grey-5 q-mt-md')
                 return
             with ui.element('div').classes('w-full overflow-x-auto q-mt-md'):
-                with ui.grid(columns=8).classes('w-full gap-x-4 gap-y-2 items-center text-sm min-w-[56rem]'):
+                with ui.grid().classes('w-full gap-x-4 gap-y-2 items-center text-sm min-w-[56rem]').style(
+                    'grid-template-columns: minmax(8rem, 2fr) max-content max-content repeat(3, minmax(7rem, 1fr)) '
+                    'max-content max-content'
+                ):
                     for heading in ('Name', 'Prefix', 'Scope', 'Created', 'Last used', 'Expires', 'Status', ''):
                         ui.label(heading).classes('text-caption text-grey-5 uppercase')
                     for record in sorted(records, key=lambda item: item.created_at, reverse=True):
