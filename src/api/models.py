@@ -385,3 +385,69 @@ class OwnershipResponse(BaseModel):
     total_missing: int
     complete: bool
     cards: List[OwnershipLineModel]
+
+
+# --------------------------------------------------------------------------- settings (#571)
+
+
+class AppSettings(BaseModel):
+    """Non-secret application settings (``config.json``). Credentials are never exposed."""
+
+    language: Literal["en", "de", "fr", "it", "pt"] = "en"
+    theme: Optional[str] = None
+    deck_builder_page_size: int = Field(9, ge=1, le=100)
+    bulk_add_page_size: int = Field(50, ge=1, le=100)
+    collection_show_total_value: bool = True
+    collection_show_unique_cards: bool = True
+    collection_show_unique_variants: bool = True
+    collection_show_total_qty: bool = True
+    collection_show_rarity_breakdown: bool = True
+    collection_show_language_breakdown: bool = True
+    collection_show_price_preview: bool = False
+
+
+class AppSettingsUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    language: Optional[Literal["en", "de", "fr", "it", "pt"]] = None
+    theme: Optional[Literal["dark", "light"]] = None
+    deck_builder_page_size: Optional[int] = Field(None, ge=1, le=100)
+    bulk_add_page_size: Optional[int] = Field(None, ge=1, le=100)
+    collection_show_total_value: Optional[bool] = None
+    collection_show_unique_cards: Optional[bool] = None
+    collection_show_unique_variants: Optional[bool] = None
+    collection_show_total_qty: Optional[bool] = None
+    collection_show_rarity_breakdown: Optional[bool] = None
+    collection_show_language_breakdown: Optional[bool] = None
+    collection_show_price_preview: Optional[bool] = None
+
+
+class ScannerSettings(BaseModel):
+    ocr_tracks: List[Literal["easyocr", "doctr"]] = Field(default_factory=lambda: ["doctr"])
+    preprocessing_mode: Literal["classic", "classic_white_bg", "yolo", "yolo26"] = "classic"
+    art_match_yolo: bool = True
+    art_match_threshold: Optional[float] = None
+    ambiguity_threshold: float = 10.0
+    rotation: int = 0
+    scan_overlay_duration: int = 1000
+    save_raw_scan: Optional[bool] = None
+    save_warped_scan: Optional[bool] = None
+
+
+class ScannerSettingsUpdate(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    ocr_tracks: Optional[List[Literal["easyocr", "doctr"]]] = Field(None, min_length=1)
+    preprocessing_mode: Optional[Literal["classic", "classic_white_bg", "yolo", "yolo26"]] = None
+    art_match_yolo: Optional[bool] = None
+    art_match_threshold: Optional[float] = Field(None, ge=0, le=1)
+    ambiguity_threshold: Optional[float] = Field(None, ge=0, le=100)
+    rotation: Optional[Literal[0, 90, 180, 270]] = None
+    scan_overlay_duration: Optional[int] = Field(None, ge=0, le=60000)
+    save_raw_scan: Optional[bool] = None
+    save_warped_scan: Optional[bool] = None
+
+
+class SettingsResponse(BaseModel):
+    app: AppSettings
+    scanner: ScannerSettings
