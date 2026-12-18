@@ -3,7 +3,7 @@ import os
 import tempfile
 import time
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 
@@ -166,27 +166,6 @@ def test_ygo_api_o1_indexes_format_safe_alt_art_passcode_and_cross_language():
     assert service.lookup_by_normalized_name("Kanguru Champion", "en") is en_k
     assert service.lookup_by_normalized_name("Schwarzer Magier", "en", fallback_languages=True) is de_dm
     assert service.lookup_by_normalized_name("Schwarzer Magier", "en", fallback_languages=False) is None
-
-
-def test_ygo_api_download_all_images_includes_alt_arts():
-    service = YugiohService()
-    bewd = _make_card(
-        89631139,
-        "Blue-Eyes White Dragon",
-        sets=[("LOB-EN001", "Ultra Rare", 89631139)],
-        image_ids=[89631139, 89631140, 89631141],
-    )
-    service._cards_cache["en"] = [bewd]
-
-    with patch("src.services.ygo_api.image_manager.download_batch", new_callable=AsyncMock) as mock_batch:
-        asyncio.run(service.download_all_images(language="en"))
-        small_map = mock_batch.call_args.args[0]
-        assert set(small_map.keys()) == {89631139, 89631140, 89631141}
-
-        asyncio.run(service.download_all_images_high_res(language="en"))
-        high_map = mock_batch.call_args.args[0]
-        assert set(high_map.keys()) == {89631139, 89631140, 89631141}
-        assert mock_batch.call_args.kwargs.get("high_res") is True
 
 
 # ---------------------------------------------------------------------------

@@ -7,7 +7,7 @@ kept small and say what changed, with the history ``correlation_id`` of the call
 
 Tools are grouped by name prefix: ``info_``, ``catalog_``, ``collection_``,
 ``storage_``, ``deck_``, ``history_``, ``settings_`` and ``keys_``, plus the
-feature-detected ``prices_``, ``purchases_``, ``scan_`` and ``backup_`` tools,
+feature-detected ``prices_``, ``purchases_``, ``scan_``, ``backup_`` and ``images_`` tools,
 which only work on servers that offer those routes (they say so otherwise).
 """
 
@@ -119,6 +119,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
             "purchases": ("POST", "/api/v1/purchases") in routes,
             "scan": ("POST", "/api/v1/scan") in routes,
             "backup": ("GET", "/api/v1/backup/export") in routes,
+            "images": ("GET", "/api/v1/images/{filename}") in routes,
         }
         return {"me": me, "features": features}
 
@@ -698,6 +699,78 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         r = await call("POST", f"/scan/{seg(scan_id)}/commit", json=choice)
         collection = r.data.get("collection") if isinstance(r.data, dict) else None
         return _changed(r, "Added the scanned card", collection=_collection_summary(collection) if collection else None)
+
+    # ------------------------------------------------------------------ images (feature-detected, #621)
+
+    IMAGES = "card image sync"
+
+    def _sync_summary(report: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        if not report:
+            return None
+        keys = ("dry_run", "high_res", "catalog", "images", "printings", "download", "requests", "seconds",
+                "konami_blocked", "attribution", "notes")
+        out = {k: report[k] for k in keys if k in report}
+        for key in ("missing", "ambiguous", "pending", "local_only", "failed"):
+            items = report.get(key) or []
+            out[key] = items[:DETAIL_LIMIT]
+            if len(items) > DETAIL_LIMIT:
+                out[f"{key}_truncated"] = True
+        return out
+
+    @tool(needs=("POST", "/images/sync", IMAGES))
+    async def images_sync(
+        dry_run: Annotated[bool, Field(description="Only report sources, missing and local-only images (default)")] = True,
+        high_res: Annotated[bool, Field(description="Also fetch the large _high.jpg files")] = False,
+        max_downloads: Annotated[Optional[int], Field(description="Stop after this many files", ge=1)] = None,
+        max_lookups: Annotated[Optional[int], Field(
+            description="Network lookups for this run (Konami pages are slow); the rest stay pending", ge=1)] = None,
+        wait: Annotated[bool, Field(description="Wait for the report (a dry run takes seconds to a minute)")] = True,
+    ) -> Dict[str, Any]:
+        """Card image sync (admin key). By default a dry run: per image source (YGOPRODeck, YGOResources, Yugipedia) how many
+        images and printings resolve, which are missing (with the reason), ambiguous or local-only. With
+        dry_run=false it downloads missing files politely (ask the user first); it never deletes or overwrites
+        valid local files."""
+        body = {"dry_run": dry_run, "high_res": high_res, "max_downloads": max_downloads, "max_lookups": max_lookups,
+                "wait": wait}
+        data = (await call("POST", "/images/sync", json=body)).data or {}
+        return {"running": data.get("running"), "status": data.get("status"), "report": _sync_summary(data.get("report"))}
+
+    @tool(read_only=True, needs=("GET", "/images/sync", IMAGES))
+    async def images_sync_status() -> Dict[str, Any]:
+        """Whether an image sync is running, and the last sync report (admin key)."""
+        data = (await call("GET", "/images/sync")).data or {}
+        return {"running": data.get("running"), "status": data.get("status"), "report": _sync_summary(data.get("report"))}
+
+    @tool(read_only=True, needs=("GET", "/images/{filename}", IMAGES))
+    async def images_get(
+        filename: Annotated[str, Field(description="Image file name, e.g. 89631139.jpg or 89631139_high.jpg",
+                                       pattern=r"^[0-9]{1,12}(_high)?[.](jpg|png)$")],
+    ) -> Dict[str, Any]:
+        """Copy one card image file from OpenYuGi's data/images (read key), e.g. a local-only upload listed by
+        images_sync. With an MCP output folder (OPENYUGI_MCP_OUTPUT_DIR) it is saved there (never replacing a
+        file); otherwise the result says how to download it."""
+        url = f"{api.base_url}/api/v1/images/{filename}"
+        if not output_dir:
+            return {"saved": False, "download": {"method": "GET", "url": url,
+                                                 "header": "Authorization: Bearer <API key>"},
+                    "curl": f'curl -fO -H "Authorization: Bearer $OPENYUGI_API_KEY" "{url}"',
+                    "note": f"Set {OUTPUT_DIR_ENV} for the MCP server to let images_get save the file itself."}
+        folder = os.path.realpath(os.path.expanduser(output_dir))
+        if not os.path.isdir(folder):
+            raise ToolError(f"{OUTPUT_DIR_ENV} is not an existing folder")
+        target = os.path.join(folder, filename)
+        if os.path.exists(target):
+            raise ToolError(f"{filename} already exists in the output folder; nothing was replaced")
+        fd, temp = tempfile.mkstemp(prefix=".openyugi-image-", suffix=".part", dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                info = await api.download(f"/images/{seg(filename)}", handle)
+            os.replace(temp, target)
+        except BaseException:
+            if os.path.exists(temp):
+                os.remove(temp)
+            raise
+        return {"saved": True, "saved_to": target, "bytes": info["bytes"], "sha256": info["sha256"]}
 
     # ------------------------------------------------------------------ backup (feature-detected, #602)
 

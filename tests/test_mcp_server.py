@@ -100,7 +100,7 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
 
     tools = {t.name: t for t in run(listing())}
     prefixes = {"info", "catalog", "collection", "storage", "deck", "history", "settings", "keys", "prices",
-                "purchases", "scan", "backup"}
+                "purchases", "scan", "backup", "images"}
     assert {name.split("_")[0] for name in tools} == prefixes
     for name, t in tools.items():
         assert t.description and len(t.description) > 30, name
@@ -206,7 +206,7 @@ def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monke
     assert isinstance(_data(sets)["sets"], list)
     me = _data(whoami)
     assert me["me"]["name"] == "agent-admin" and me["me"]["scope"] == "admin"
-    assert set(me["features"]) == {"catalog_admin", "prices", "purchases", "scan", "backup"}
+    assert set(me["features"]) == {"catalog_admin", "prices", "purchases", "scan", "backup", "images"}
     assert not edit.is_error, edit.content[0].text  # the route exists now; the tool finds it
     assert "at least one filter" in _error(run(_call(api, "catalog_search_cards", {})))
     described = _data(run(_call(api, "info_describe_route", {"method": "POST", "path": "/collections/{filename}/cards"})))

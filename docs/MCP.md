@@ -14,7 +14,7 @@ Setup for Claude Code and Claude Desktop is in the README section "Agents (MCP s
 | --- | --- |
 | `OPENYUGI_URL` | Base URL of the OpenYuGi server (default `http://127.0.0.1:8080`) |
 | `OPENYUGI_API_KEY` | An API key (`oyk_...`). Required. Never logged or returned by a tool |
-| `OPENYUGI_MCP_OUTPUT_DIR` | Optional. The only folder a tool may write to (`backup_export`). Unset: no tool writes files |
+| `OPENYUGI_MCP_OUTPUT_DIR` | Optional. The only folder a tool may write to (`backup_export`, `images_get`). Unset: no tool writes files |
 
 ```bash
 python -m src.mcp                                             # stdio (what MCP clients launch)
@@ -42,6 +42,8 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Prices | `prices_record` (cite the source and `source_url`), `prices_query` | write / read |
 | Purchases | `purchases_record`, `purchases_list` | write / read |
 | Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |
+| Images | `images_sync` (dry run by default: images and printings per source, missing with reasons, ambiguous, local-only; `dry_run=false` downloads missing files, never overwriting), `images_sync_status` | admin |
+| Images | `images_get` (one file from `data/images`, e.g. a local-only upload; saved only into `OPENYUGI_MCP_OUTPUT_DIR`, never replacing a file; without it, returns how to download) | read |
 | Backup | `backup_export`: without `OPENYUGI_MCP_OUTPUT_DIR`, returns how to download the backup (URL, header, curl) and downloads nothing; with it, saves the zip in that folder (plain file name only, no overwrite unless `overwrite=true`) and returns size and SHA-256 | admin |
 
 Catalog admin, prices, purchases, scan and backup tools are **feature-detected**. Before calling, they check that the server's `/api/openapi.json` lists the route. On an older server they return a clear "this OpenYuGi server has no ... route" error instead of failing. `info_whoami` lists which of these features the server offers.

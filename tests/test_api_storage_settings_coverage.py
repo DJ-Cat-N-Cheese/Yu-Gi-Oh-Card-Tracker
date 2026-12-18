@@ -169,6 +169,21 @@ def test_settings_never_expose_secrets_and_updates_are_audited(client, env, sett
 # --------------------------------------------------------------------------- scopes on main.app
 
 
+class _StubSyncJob:
+    running = False
+    status = {"state": "idle"}
+    last_report = None
+
+    def start(self, options):
+        self.status = {"state": "started", "dry_run": options.dry_run}
+
+    async def run(self, options):
+        return {"dry_run": options.dry_run}
+
+    def cancel(self):
+        return False
+
+
 @pytest.fixture
 def keyed(tmp_path, monkeypatch, images, settings_files):
     import main
@@ -184,6 +199,11 @@ def keyed(tmp_path, monkeypatch, images, settings_files):
 
     monkeypatch.setattr(nicegui_run, "io_bound", immediate)
     _seed(env)
+    # #621: the image sync routes run against a stub job (no catalog scan, no network).
+    from src.services import image_sync
+
+    monkeypatch.setattr(image_sync, "sync_job", _StubSyncJob())
+    monkeypatch.setattr(image_sync, "IMAGES_DIR", str(tmp_path / "card_images"))
     keys = {scope: service.create_key(f"{scope}-key", scope).key for scope in ("read", "write", "admin")}
     client = TestClient(main.app, follow_redirects=False)
     yield SimpleNamespace(client=client, keys=keys, env=env)
@@ -255,6 +275,10 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/scan/status", "read"),
     ("POST", "/api/v1/scan", "write"),
     ("POST", "/api/v1/scan/X/commit", "write"),
+    ("GET", "/api/v1/images/89631139.jpg", "read"),
+    ("GET", "/api/v1/images/sync", "admin"),
+    ("POST", "/api/v1/images/sync", "admin"),
+    ("POST", "/api/v1/images/sync/cancel", "admin"),
 ]
 ORDER = ["read", "write", "admin"]
 
@@ -282,7 +306,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = re.sub(r"\?.*$", "", path)
         path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
-        path = path.replace("/scan/X/", "/scan/{scan_id}/")
+        path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}

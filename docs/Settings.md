@@ -33,10 +33,57 @@ The table shows each key's prefix, scope, creation, last-used and expiry times. 
 
 - **Update Card Database**: Fetches the latest card definitions from the online API (Yu-Gi-Oh! API).
 - **Update All Languages**: Updates databases for all supported languages in one go.
-- **Download Images**:
-  - **Low Res**: Essential for the Collection view and Scanner matching. Recommended to run this once.
-  - **High Res**: Downloads high-quality artwork. Warning: Uses significant disk space.
 - **Generate Sample Collection**: Creates a dummy collection with random cards for testing purposes.
+
+## Card images
+
+The **Card images** card replaces the old "Download low-res / high-res card images" buttons (#621).
+File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and
+`data/images/<image id>_high.jpg` (detail views, with **Also large images**).
+
+- **Check images (dry run)** reports, for every image id the catalog (all languages) and the
+  collections use, where its picture comes from and what is missing, without downloading images.
+- **Download missing images** fetches only missing or broken files (a file is kept when it is a
+  complete JPEG/PNG/WebP/GIF; empty, truncated or HTML files are replaced). Valid files are never
+  overwritten, and nothing is ever deleted.
+
+Sources, in this order:
+
+1. **YGOPRODeck** for every artwork in the catalog (`card_images`, alternate artworks by their own id;
+   small and large from `cards_small/` and `cards/`).
+2. For printing-specific art versions (image ids only printings or collection entries use, and cards
+   without any artwork): the passcode's Konami id (YGOPRODeck `misc=yes`), the printing's art id from
+   the official **Konami card database** card page (each print row's `pack_iid_N`, by set code and
+   rarity), and that art's picture from the **YGOResources** `manifest.json` (`bestTCG`, else
+   `bestArt`). The art id is used only when it is certain: the printing has one art, or the printing
+   lists the passcode's own image (Konami art 1) next to exactly one other id and Konami has exactly
+   two arts for it. Otherwise the image is listed as ambiguous, never guessed.
+3. A **Yugipedia** file for the printing (`Name-SET-REGION-RARITY-EDITION[-AA].png`, MediaWiki API with
+   `maxlag=5`), then the YGOPRODeck image by passcode for a card without artwork.
+
+The report lists per source the image ids and printings, and `missing` (with the reason),
+`ambiguous`, `pending` (not looked up yet: run the check again) and `local_only` files: files no
+source has, such as uploaded artworks (kept; copy them from another install with
+`GET /api/v1/images/{filename}` or the MCP tool `images_get`).
+
+`data/image_sources.json` records per file its source, URL, Yugipedia or Konami page and attribution
+(shown under the image in the card detail view), and caches the lookups: passcodes to Konami ids,
+Konami print rows per card (refreshed after 180 days), Yugipedia answers, and the art id per printing
+(`printings`). `art_overrides` (`{"<image id>": <Konami art id>}`) sets an art by hand; the sync uses
+it and never changes it. The YGOResources manifest is cached slimmed down in
+`data/image_cache/ygoresources_manifest.json` (refreshed after 30 days); image paths are only taken
+from it, and images are fetched one at a time when needed.
+
+Politeness: the User-Agent names OpenYuGi (set your own with `OPENYUGI_IMAGE_SYNC_USER_AGENT` or
+`image_sync_user_agent` in `config.json`; it always starts with `OpenYuGi`); per host at most 4
+parallel requests to YGOPRODeck, 2 to YGOResources, 1 to Yugipedia (one per second) and 1 to the
+Konami database (one card page every 6 seconds; if it answers without print rows, for example bot
+protection, it is not asked again in that run). `429`/`5xx` and MediaWiki `maxlag` are retried with
+backoff, honouring `Retry-After`. The sync is resumable: stop it any time; the next run skips
+finished files and cached lookups. `OPENYUGI_IMAGE_SYNC_MAX_LOOKUPS` limits the network lookups per
+run (`0`: cached answers only); the rest are reported as pending. API and MCP: `POST /api/v1/images/sync` (`dry_run`, `high_res`,
+`max_downloads`, `max_lookups`, `wait`), `GET /api/v1/images/sync`, `POST /api/v1/images/sync/cancel`
+(admin); MCP `images_sync`, `images_sync_status`, `images_get`.
 
 ## Backup & restore
 
