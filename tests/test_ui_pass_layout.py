@@ -42,3 +42,9 @@ def test_bulk_add_pane_headers_wrap_instead_of_scrolling_sideways():
     assert source.count('ui.row().classes(BULK_ADD_PANE_TOOLS_CLASSES)') == 2
     assert source.count('.classes(BULK_ADD_SEARCH_CLASSES)') == 2
 
+
+def test_scan_recent_scans_toolbar_wraps_and_remove_all_stays_on_one_line():
+    """R1-03: cramped at 1024 px with REMOVE ALL broken over two lines."""
+    source = inspect.getsource(scan.ScanPage.render_recent_scans_header.func) if hasattr(scan, 'ScanPage') else inspect.getsource(scan)
+    assert "border-b border-white/10 items-center justify-between gap-2 flex-wrap')" in source
+    assert ".classes('font-bold whitespace-nowrap')" in source
