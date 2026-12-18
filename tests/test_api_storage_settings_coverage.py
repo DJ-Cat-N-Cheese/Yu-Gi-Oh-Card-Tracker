@@ -92,9 +92,52 @@ def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images
     missing = client.post("/api/v1/collections/main.json/storage/Nope/image", files={"file": ("x.png", PNG, "image/png")})
     assert missing.status_code == 404
     assert len(list(images.iterdir())) == 1
-    # An existing uploaded image can be selected by name; traversal cannot.
+    # Replacing an image deletes the old generated file (R1-04).
+    r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
+                    content=PNG + b"2", headers={"Content-Type": "image/png"})  # raw body works too
+    assert r.status_code == 200, r.text
+    second = r.json()["image_path"]
+    assert second != name and [p.name for p in images.iterdir()] == [second]
+    # Clearing it removes the file as well.
     assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
-    assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": name}).json()["image_path"] == name
+    assert list(images.iterdir()) == []
+
+
+def test_image_still_used_by_another_storage_is_kept(client, env, images):
+    env.pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="Binder A"), StorageDefinition(name="Binder B")]), "main.json")
+    name = client.post("/api/v1/collections/main.json/storage/Binder A/image",
+                       files={"file": ("a.png", PNG, "image/png")}).json()["image_path"]
+    assert client.patch("/api/v1/collections/main.json/storage/Binder B", json={"image_path": name}).status_code == 200
+    client.post("/api/v1/collections/main.json/storage/Binder A/image", files={"file": ("b.png", PNG, "image/png")})
+    assert (images / name).exists()
+
+
+def test_oversized_upload_is_refused_before_the_body_is_read(client, env, images):
+    _seed(env)
+    from src.api import routes_storage
+
+    reads = []
+
+    def body():
+        for _ in range(4):
+            reads.append(1)
+            yield b"\0" * (1024 * 1024)
+
+    r = client.post("/api/v1/collections/main.json/storage/Binder A/image", content=body(),
+                    headers={"Content-Type": "image/png", "Content-Length": str(routes_storage.MAX_UPLOAD_BODY + 1)})
+    assert r.status_code == 413
+    assert reads == []  # refused on Content-Length, nothing streamed
+
+    def endless():
+        for _ in range(20):
+            reads.append(1)
+            yield b"\0" * (1024 * 1024)
+
+    r = client.post("/api/v1/collections/main.json/storage/Binder A/image", content=endless(),
+                    headers={"Content-Type": "image/png"})  # chunked, no length
+    assert r.status_code == 413
+    assert list(images.iterdir()) == [] if images.exists() else True
 
 
 # --------------------------------------------------------------------------- settings

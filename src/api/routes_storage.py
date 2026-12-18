@@ -14,7 +14,7 @@ import re
 import uuid
 from typing import List, Optional
 
-from fastapi import File, Query, UploadFile, status
+from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
 
 from src.api import common
@@ -155,7 +155,10 @@ async def update_storage(filename: str, name: str, request: StorageUpdateRequest
         moved = CollectionEditor.rename_storage_location(collection, name, new_name) if new_name != name else False
         return ops.OperationResult(changed=moved or _find(collection, new_name).model_dump() != before)
 
+    old_image = (await _result(filename, name)).image_path if "image_path" in fields else None
     await _io_bound(_locked_apply, filename, mutate)
+    if "image_path" in fields and old_image != image_path:
+        await _io_bound(_remove_unused_image, old_image)
     return await _result(filename, new_name)
 
 
@@ -202,24 +205,96 @@ def _write_image(data: bytes, ext: str, storage_name: str) -> str:
     return image_name
 
 
-@router.post("/collections/{filename}/storage/{name}/image", response_model=StorageWithCount)
-async def upload_storage_image(filename: str, name: str, file: UploadFile = File(...)) -> StorageWithCount:
+MAX_UPLOAD_BODY = MAX_IMAGE_BYTES + 64 * 1024  # image plus multipart headers
+_GENERATED_IMAGE = re.compile(r"^[A-Za-z0-9_-]+-[0-9a-f]{12}\.(jpg|png|gif|webp)$")
+
+
+def _too_large() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Image is larger than 10 MB")
+
+
+async def _read_limited(request: Request) -> bytes:
+    """Read the body while counting: stop at the limit instead of spooling it all."""
+    length = request.headers.get("content-length")
+    if length and length.isdigit() and int(length) > MAX_UPLOAD_BODY:
+        raise _too_large()
+    body = bytearray()
+    async for chunk in request.stream():
+        body += chunk
+        if len(body) > MAX_UPLOAD_BODY:
+            raise _too_large()
+    return bytes(body)
+
+
+async def _image_bytes(request: Request) -> bytes:
+    body = await _read_limited(request)
+    content_type = request.headers.get("content-type", "")
+    if not content_type.startswith("multipart/form-data"):
+        return body  # raw image body (Content-Type: image/png, ...)
+    sent = False
+
+    async def replay() -> dict:
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    form = await Request(request.scope, replay).form()
+    upload = form.get("file")
+    if upload is None or isinstance(upload, str):
+        raise bad_request("Send the image as the multipart field 'file' or as the raw request body")
+    return await upload.read()
+
+
+def _remove_unused_image(image_name: Optional[str]) -> None:
+    """Delete a replaced, server-generated image unless another storage still uses it."""
+    if not image_name or not _GENERATED_IMAGE.match(image_name):
+        return
+    pm = common.persistence_manager()
+    for collection_file in pm.list_collections():
+        try:
+            collection = pm.load_collection(collection_file)
+        except Exception:
+            return  # unsure: keep the file
+        if any(s.image_path == image_name for s in collection.storage_definitions):
+            return
+    path = os.path.join(storage_image_dir(), image_name)
+    with lock_for(path):
+        if os.path.isfile(path):
+            os.remove(path)
+            audit.record("storage_image", image_name, "delete", before={"file": image_name}, after=None,
+                         summary=f"Removed replaced storage image {image_name}")
+
+
+@router.post(
+    "/collections/{filename}/storage/{name}/image", response_model=StorageWithCount,
+    openapi_extra={"requestBody": {"required": True, "content": {
+        "multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}},
+        "image/*": {"schema": {"type": "string", "format": "binary"}},
+    }}},
+)
+async def upload_storage_image(filename: str, name: str, request: Request) -> StorageWithCount:
     """Upload a JPEG, PNG, GIF or WebP image (max 10 MB) and set it as the storage's image.
 
-    The file gets a generated name; the client's file name is never used as a path.
+    Send it as the multipart field ``file`` or as the raw body. The size limit is
+    enforced while reading. The file gets a generated name (the client's file
+    name is never used as a path); the image it replaces is deleted.
     """
     common.safe_collection_filename(filename)
-    data = await file.read(MAX_IMAGE_BYTES + 1)
+    await _result(filename, name)  # 404 before reading anything
+    data = await _image_bytes(request)
     if len(data) > MAX_IMAGE_BYTES:
-        raise bad_request("Image is larger than 10 MB")
+        raise _too_large()
     ext = _sniff(data)
     if ext is None:
         raise bad_request("Not a JPEG, PNG, GIF or WebP image")
-    await _result(filename, name)  # 404 before writing anything
     image_name = await _io_bound(_write_image, data, ext, name)
+    previous: List[Optional[str]] = [None]
 
     def mutate(collection: Collection) -> ops.OperationResult:
         current = _find(collection, name)
+        previous[0] = current.image_path
         current.image_path = image_name
         return ops.OperationResult(changed=True)
 
@@ -231,6 +306,8 @@ async def upload_storage_image(filename: str, name: str, file: UploadFile = File
     audit.record("storage_image", f"{common.safe_collection_filename(filename)}/{name}", "create", before=None,
                  after={"file": image_name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
                  summary=f"Uploaded image {image_name} for storage {name}")
+    if previous[0] != image_name:
+        await _io_bound(_remove_unused_image, previous[0])
     return await _result(filename, name)
 
 
