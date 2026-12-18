@@ -129,5 +129,20 @@ If the upstream database cannot be downloaded the migration is **deferred**: the
 kept, the status records the error, no overlay entry is written, and it retries every
 15 minutes while the app runs. Running it again after it is done changes nothing.
 
-**Backups and moves (#572):** export the overlay only from an instance whose migration
-status is `done` for every language (or run the migration first).
+Languages migrate one after another (one upstream download in memory at a time). Each one
+needs roughly 400 MB above the app's normal memory while it runs (the English, German,
+French, Italian and Portuguese databases of December 2026).
+
+**Small servers:** set `OPENYUGI_OVERLAY_MIGRATION=defer` to skip the migration at
+startup. The app then works on its old `card_db*.json` as before, builds no overlay, and
+the status reads `deferred` (with `deferred_by`). A refresh or
+`POST /api/v1/db/overlay/migration` still runs it.
+
+**Backups and moves (#572):** export from an instance whose migration status is `done` for
+every language, or run the migration first. To move an instance that cannot migrate (for
+example a small server), export with `allow_pending_migration` (API:
+`GET /api/v1/backup/export?allow_pending_migration=true`; CLI: `--allow-pending-migration`).
+The bundle carries the unmigrated databases unchanged, and its manifest lists each
+language's status under `overlay_migration`. The instance it is restored on sees the
+migration as `pending` and runs it (at startup or with the POST above). It keeps the same
+edits and lists the same possible deletions as a run on the old instance.
