@@ -1005,11 +1005,11 @@ class BrowseSetsPage:
             with ui.column().classes('gap-1 flex-grow min-w-[240px]'):
                 ui.label('Release Date').classes('text-xs text-gray-400')
                 with ui.row().classes('w-full items-center gap-2'):
-                    date_min_input = ui.input(placeholder='YYYY-MM').classes('w-28').props('dense borderless dark')
+                    date_min_input = ui.input(placeholder='YYYY-MM').classes('w-16 md:w-28').props('dense borderless dark')
                     date_slider = ui.range(min=self.state['slider_min_date'],
                                             max=self.state['slider_max_date'],
                                             step=1).classes('col-grow').props('label=false color=secondary')
-                    date_max_input = ui.input(placeholder='YYYY-MM').classes('w-28').props('dense borderless dark')
+                    date_max_input = ui.input(placeholder='YYYY-MM').classes('w-16 md:w-28').props('dense borderless dark')
 
                     # Init
                     date_min_input.value = self.int_to_date_str(self.state['filter_date_range']['min'])

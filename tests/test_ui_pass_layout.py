@@ -21,3 +21,11 @@ def test_scan_default_language_and_condition_are_wide_enough_to_read():
 def test_browse_sets_card_count_filter_is_full_width_on_phones():
     source = inspect.getsource(browse_sets)
     assert "ui.column().classes('gap-1 w-full md:w-1/3')" in source
+
+
+def test_browse_sets_release_date_slider_has_room_on_phones():
+    """R1-01: the two date inputs were w-28, leaving the slider 71 px at 375 px."""
+    source = inspect.getsource(browse_sets)
+    assert "date_min_input = ui.input(placeholder='YYYY-MM').classes('w-16 md:w-28')" in source
+    assert "date_max_input = ui.input(placeholder='YYYY-MM').classes('w-16 md:w-28')" in source
+
