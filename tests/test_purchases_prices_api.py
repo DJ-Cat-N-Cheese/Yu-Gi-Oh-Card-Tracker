@@ -1,0 +1,207 @@
+"""Purchases ledger + price history API and Cardmarket purchase import modes (#573, #574)."""
+
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from nicegui import run as nicegui_run
+from nicegui.storage import set_storage_secret
+
+import main
+from src.api import price_routes, purchase_routes
+from src.core.audit import audit
+from src.core.models import ApiCard, Collection
+from src.core.persistence import PersistenceManager
+from src.services import auth_middleware
+from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
+from src.services.cardmarket_parser import parse_order_meta
+from src.services.collection_editor import CollectionEditor
+from src.services.importers.models import ResolvedImportItem
+from src.services.price_history import PriceHistoryStore
+from src.services.purchase_import import (
+    apply_backfill,
+    build_order,
+    plan_backfill,
+    price_points,
+    remove_order_cards,
+)
+from src.services.purchases_service import DuplicateOrderError, PurchasesService
+
+ORDER_TEXT = """Order #9100001
+Seller: FictionalCardShop
+Paid on: 03.11.2026
+Yugioh Singles:
+2 Blue-Eyes White Dragon 001 EN NM LOB UR First Edition 9,95 EUR
+1 Dark Magician 006 EN EX SDY UR 1,50 EUR
+Article Value: 21,40 EUR
+Shipping: 1,40 EUR
+Trustee Service: 0,10 EUR
+Total: 22,90 EUR
+"""
+
+
+@pytest.fixture
+def stores(tmp_path, monkeypatch):
+    audit.set_directory(str(tmp_path / "audit"))
+    history = PriceHistoryStore(path=str(tmp_path / "prices" / "price_history.json"),
+                                legacy_daily_path=str(tmp_path / "none1"), legacy_offers_path=str(tmp_path / "none2"))
+    monkeypatch.setattr(price_routes.pricing_service, "history", history)
+    purchases = PurchasesService(str(tmp_path / "purchases"))
+    monkeypatch.setattr(purchase_routes, "purchases_service", purchases)
+    collections_dir = tmp_path / "collections"
+    collections_dir.mkdir()
+    pm = PersistenceManager(data_dir=str(collections_dir), decks_dir=str(tmp_path / "decks"))
+    monkeypatch.setattr(purchase_routes, "persistence", pm)
+    yield SimpleNamespace(history=history, purchases=purchases, pm=pm, audit_dir=tmp_path / "audit")
+    audit.set_directory(None)
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch, stores):
+    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
+    key_service = ApiKeyService(tmp_path / "api_keys.json")
+    monkeypatch.setattr(auth_middleware, "api_key_service", key_service)
+    monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
+
+    async def threaded_io_bound(func, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
+    monkeypatch.setattr(nicegui_run, "io_bound", threaded_io_bound)
+    client = TestClient(main.app, follow_redirects=False)
+    keys = {scope: key_service.create_key(f"{scope}-key", scope).key for scope in ("read", "write")}
+    yield SimpleNamespace(client=client, keys=keys, **vars(stores))
+    client.close()
+
+
+def auth(key):
+    return {"Authorization": f"Bearer {key}"}
+
+
+def _items():
+    return [
+        ResolvedImportItem(card_id=89631139, card_name="Blue-Eyes White Dragon", variant_id="v-lob", set_code="LOB-EN001",
+                           rarity="Ultra Rare", quantity=2, condition="Near Mint", language="EN", first_edition=True,
+                           purchase_price=9.95),
+        ResolvedImportItem(card_id=46986414, card_name="Dark Magician", variant_id="v-sdy", set_code="SDY-006",
+                           rarity="Ultra Rare", quantity=1, condition="Excellent", language="EN", first_edition=False,
+                           purchase_price=1.5),
+    ]
+
+
+def _add(col, item, qty, price=0.0, storage=None):
+    CollectionEditor.apply_change(col, ApiCard(id=item.card_id, name=item.card_name, type="", frameType="", desc=""),
+                                  item.set_code, item.rarity, item.language, qty, item.condition, item.first_edition,
+                                  variant_id=item.variant_id, mode="ADD", purchase_price=price, storage_location=storage)
+
+
+def test_agent_price_points_via_api_with_scopes_and_validation(api):
+    point = {"subject": {"kind": "variant", "card_id": "89631139", "variant_id": "v-lob"}, "source": "agent:scout",
+             "currency": "EUR", "price": 12.5, "observed_at": "2026-12-01", "price_type": "low", "condition": "Near Mint"}
+    assert api.client.post("/api/v1/prices/points", json=point, headers=auth(api.keys["read"])).status_code == 403
+    res = api.client.post("/api/v1/prices/points", json=point, headers=auth(api.keys["write"]))
+    assert res.status_code == 201 and res.json()["accepted"] == 1
+
+    bad = api.client.post("/api/v1/prices/points", json={**point, "price": -3}, headers=auth(api.keys["write"]))
+    assert bad.status_code == 422 and "positive" in bad.json()["detail"]
+    batch = api.client.post("/api/v1/prices/points/batch", headers=auth(api.keys["write"]), json={"points": [
+        {**point, "observed_at": "2026-12-02", "price": 13},
+        {**point, "currency": "DOGE"},
+        {**point, "subject": {"kind": "set", "set_code": "LOB", "product": "booster-box"}, "source": "manual", "price": 950},
+    ]})
+    assert batch.status_code == 200
+    body = batch.json()
+    assert body["accepted"] == 2 and [r["index"] for r in body["rejected"]] == [1]
+
+    hist = api.client.get("/api/v1/prices/history", params={"variant_id": "v-lob"}, headers=auth(api.keys["read"]))
+    assert hist.status_code == 200
+    [series] = hist.json()
+    assert series["source"] == "agent:scout" and [p["p"] for p in series["points"]] == [12.5, 13.0]
+    latest = api.client.get("/api/v1/prices/latest", params={"set_code": "lob"}, headers=auth(api.keys["read"])).json()
+    assert latest[0]["point"]["p"] == 950 and latest[0]["subject"]["product"] == "booster-box"
+    assert api.client.get("/api/v1/prices/history", headers=auth(api.keys["read"])).status_code == 400
+
+    entries = audit.query(entity_type="price")["items"]
+    assert entries and entries[0]["actor"]["name"] == "write-key"
+
+
+def test_purchase_crud_duplicate_and_delete_keep_or_remove_cards(api):
+    col = Collection(name="Main")
+    for item in _items():
+        _add(col, item, item.quantity, storage="Box A")
+    api.pm.save_collection(col, "main.json")
+
+    data, _ = build_order(parse_order_meta(ORDER_TEXT), _items(), "main.json")
+    payload = data.model_dump(mode="json")
+    w = auth(api.keys["write"])
+    assert api.client.post("/api/v1/purchases", json=payload, headers=auth(api.keys["read"])).status_code == 403
+    created = api.client.post("/api/v1/purchases", json=payload, headers=w)
+    assert created.status_code == 201
+    order = created.json()
+    assert order["total"] == 22.90 and order["items_total"] == 21.4 and order["item_count"] == 3
+    assert api.client.post("/api/v1/purchases", json=payload, headers=w).status_code == 409
+
+    listing = api.client.get("/api/v1/purchases", params={"seller": "fictional"}, headers=auth(api.keys["read"])).json()
+    assert len(listing["orders"]) == 1 and listing["summary"]["per_currency"]["EUR"]["total"] == 22.9
+    card = api.client.get("/api/v1/purchases/cards/89631139", headers=auth(api.keys["read"])).json()
+    assert card["cost_basis"]["EUR"] == {"quantity": 2, "cost": 19.9, "average": 9.95}
+    pts = api.history.latest(variant_id="v-lob", source="cardmarket-purchase")
+    assert pts[0]["point"]["t"] == "2026-11-03" and pts[0]["first_edition"] is True
+
+    assert api.client.delete(f"/api/v1/purchases/{order['id']}", headers=w).status_code == 422  # must choose
+    second = api.client.post("/api/v1/purchases", json=payload, params={"allow_duplicate": True}, headers=w).json()
+    kept = api.client.delete(f"/api/v1/purchases/{order['id']}", params={"remove_cards": False}, headers=w).json()
+    assert kept["kept_cards"] is True
+    assert sum(e.quantity for c in api.pm.load_collection("main.json").cards for v in c.variants for e in v.entries) == 3
+    removed = api.client.delete(f"/api/v1/purchases/{second['id']}", params={"remove_cards": True}, headers=w).json()
+    assert removed["cards_removed"] == {"main.json": 3}
+    assert api.pm.load_collection("main.json").cards == []
+    assert api.client.get(f"/api/v1/purchases/{second['id']}", headers=w).status_code == 404
+
+    deletes = [e for e in audit.iter_entries() if e["entity_type"] == "purchase" and e["action"] == "delete"]
+    assert len(deletes) == 2
+    ops = {e.get("operation") for e in audit.iter_entries() if e["entity_type"] in ("purchase", "collection")}
+    assert {"Delete purchase order, keep cards", "Delete purchase order and its cards"} <= ops
+
+
+def test_backfill_changes_only_price_and_date(stores):
+    col = Collection(name="Main")
+    items = _items()
+    _add(col, items[0], 3, price=5.0, storage="Box A")
+    _add(col, items[0], 1, price=0.0, storage="Binder")
+    before = col.model_dump()
+
+    plan = plan_backfill(col, items, "2026-11-03")
+    assert [r["matched"] for r in plan.rows] == [True, False]
+    assert plan.entries_changed == 2 and plan.skipped == 1
+    assert plan.rows[0]["entries"][0]["old_price"] == 5.0 and plan.rows[0]["entries"][0]["new_price"] == 9.95
+    assert col.model_dump() == before  # planning never mutates
+
+    assert apply_backfill(col, items, "2026-11-03") == 2
+    entries = col.cards[0].variants[0].entries
+    assert [e.quantity for e in entries] == [3, 1]
+    assert {e.purchase_price for e in entries} == {9.95} and {e.purchase_date for e in entries} == {"2026-11-03"}
+    assert [e.storage_location for e in entries] == ["Box A", "Binder"]
+
+    data, fp = build_order(parse_order_meta(ORDER_TEXT), items, "main.json", linked=set(plan.matched_items))
+    order = stores.purchases.create_order(data, source="cardmarket-import", import_fingerprint=fp)
+    assert [i.collection for i in order.items] == ["main.json", None]
+    assert len(price_points(order)) == 2
+    with pytest.raises(DuplicateOrderError):
+        stores.purchases.create_order(data, import_fingerprint=fp)
+    # Without an order id the content fingerprint still detects a re-import.
+    no_id = data.model_copy(update={"external_order_id": None})
+    stores.purchases.create_order(no_id.model_copy(update={"seller": "Other"}), import_fingerprint="x1")
+    with pytest.raises(DuplicateOrderError):
+        stores.purchases.create_order(no_id, import_fingerprint=fp)
+
+
+def test_remove_order_cards_only_takes_what_the_order_added(stores):
+    col = Collection(name="Main")
+    items = _items()
+    _add(col, items[0], 5, storage="Box A")
+    data, _ = build_order(parse_order_meta(ORDER_TEXT), items[:1], "main.json")
+    order = stores.purchases.create_order(data)
+    assert remove_order_cards(col, order, "main.json") == 2
+    assert col.cards[0].variants[0].entries[0].quantity == 3
