@@ -34,11 +34,10 @@ needs_scanner = pytest.mark.skipif(not have_images(ASH, CAT, ABAKI),
                                    reason="scanner dependencies or local card images (data/images) not available")
 
 
-@pytest.fixture
-def api(tmp_path, monkeypatch):
-    """main.app with an isolated key store, collections dir, audit log and the real card database."""
+def _app(tmp_path, monkeypatch, *, real_db):
     env = build_env(tmp_path, monkeypatch)
-    monkeypatch.setattr(common.ygo_service, "load_card_database", REAL_LOAD)
+    if real_db:
+        monkeypatch.setattr(common.ygo_service, "load_card_database", REAL_LOAD)
     set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     keys = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys)
@@ -48,9 +47,54 @@ def api(tmp_path, monkeypatch):
     client = TestClient(main.app)
     client.headers["Authorization"] = f"Bearer {write}"
     env.client, env.key = client, write
+    return env
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    """main.app with an isolated key store, collections dir, audit log and the real card database."""
+    env = _app(tmp_path, monkeypatch, real_db=True)
     yield env
-    client.close()
+    env.client.close()
     audit.set_directory(None)
+
+
+@pytest.fixture
+def fake_api(tmp_path, monkeypatch):
+    """Like ``api`` but with the helpers' three-card database (no data files, no ML)."""
+    env = _app(tmp_path, monkeypatch, real_db=False)
+    yield env
+    env.client.close()
+    audit.set_directory(None)
+
+
+def bomb_png(side=20000):
+    """A valid 1-bit PNG of side x side pixels: about 48 KB on the wire, gigabytes decoded."""
+    import struct
+    import zlib
+
+    def chunk(kind, payload):
+        return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", zlib.crc32(kind + payload))
+
+    row = b"\0" + b"\0" * ((side + 7) // 8)
+    packer = zlib.compressobj(9)
+    data = b"".join(packer.compress(row) for _ in range(side)) + packer.flush()
+    ihdr = struct.pack(">IIBBBBB", side, side, 1, 0, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", data) + chunk(b"IEND", b"")
+
+
+def fake_scan(card_id=1, set_code="LOB-001", rarity="Ultra Rare", name="Blue-Eyes White Dragon"):
+    """Remember a scan result without running the pipeline; returns its scan id."""
+    scan_id = "t" + os.urandom(6).hex()
+    scan_api._remember({"scan_id": scan_id, "created": time.time(), "language": "EN", "first_edition": False,
+                        "commit_lock": threading.Lock(), "committed": None,
+                        "candidates": [{"rank": 1, "card_id": card_id, "name": name, "set_code": set_code,
+                                        "rarity": rarity, "image_id": card_id, "variant_id": None}]})
+    return scan_id
+
+
+def quantity(pm, filename="main.json"):
+    return sum(e.quantity for c in pm.load_collection(filename).cards for v in c.variants for e in v.entries)
 
 
 def photo(card_id, *, mode="table", rotate_to=0):
@@ -89,6 +133,115 @@ def test_upload_validation(api):
         bad = c.post("/api/v1/scan", content=b"\xff\xd8\xff" + b"\0" * 64, headers={"Content-Type": "image/jpeg"})
         assert bad.status_code == 422
     assert c.post("/api/v1/scan/nope/commit", json={"collection": "main.json"}).status_code == 404
+
+
+def test_decompression_bomb_is_refused_from_the_header_without_decoding(fake_api, monkeypatch):
+    """R1-01: a ~48 KB PNG declaring 20000x20000 px -> 413, and nothing is ever decoded."""
+    data = bomb_png()
+    assert len(data) < 100_000
+
+    def no_decode(*args, **kwargs):
+        raise AssertionError("imdecode must not run for an oversized image")
+
+    import types
+
+    cv2_stub = types.SimpleNamespace(imdecode=no_decode, IMREAD_COLOR=1)
+    monkeypatch.setitem(__import__("sys").modules, "cv2", cv2_stub)
+    with pytest.raises(scan_api.ImageTooLarge):
+        scan_api.check_dimensions(data)
+    with pytest.raises(scan_api.ImageTooLarge):
+        scan_api._decode(data)
+    monkeypatch.setattr(scan_api, "SCANNER_AVAILABLE", True)
+    monkeypatch.setattr(scan_api, "status", lambda: {"available": True, "missing": [], "message": "ok"})
+    monkeypatch.setattr(scan_api, "_manager", lambda: pytest.fail("the scanner must not be reached"))
+    r = fake_api.client.post("/api/v1/scan", content=data, headers={"Content-Type": "image/png"})
+    assert r.status_code == 413 and "megapixels" in r.json()["detail"]
+    # Normal sizes still pass the header check.
+    assert scan_api.check_dimensions(bomb_png(side=300)) == (300, 300)
+
+
+def test_api_scans_share_the_scan_page_inference_lock(monkeypatch):
+    """R1-06: the API takes the same lock as the Scan page worker around inference."""
+    import types
+
+    held = []
+    lock = threading.Lock()
+    manager = types.SimpleNamespace(scanner=object(), inference_lock=lock)
+    monkeypatch.setattr(scan_api, "SCANNER_AVAILABLE", True)
+    monkeypatch.setattr(scan_api, "_manager", lambda: manager)
+    monkeypatch.setattr(scan_api, "check_dimensions", lambda data: (100, 100))
+    monkeypatch.setattr(scan_api, "_decode", lambda data: held.append(("decode", lock.locked())) or "frame")
+    monkeypatch.setattr(scan_api, "_run_pipeline", lambda m, f: held.append(("scan", lock.locked())) or
+                        {"no_card_detected": True})
+    monkeypatch.setattr(scan_api, "_with_border", lambda frame: frame)
+    scan_api.identify(b"x")
+    assert held[0] == ("decode", True) and all(locked for _, locked in held) and not lock.locked()
+    monkeypatch.setattr(scan_api, "QUEUE_TIMEOUT", 0.05)
+    with lock:  # the Scan page is busy: the API waits, then reports busy
+        with pytest.raises(scan_api.ScannerBusy):
+            scan_api.identify(b"x")
+
+
+def test_commit_rejects_bad_fields_with_422_and_changes_nothing(fake_api):
+    """R1-02."""
+    c = fake_api.client
+    scan_id = fake_scan()
+    r = c.post(f"/api/v1/scan/{scan_id}/commit", json={"collection": "main.json", "condition": "Pristine"})
+    assert r.status_code == 422 and "condition" in r.text
+    r = c.post(f"/api/v1/scan/{scan_id}/commit", json={"collection": "main.json", "language": "XX"})
+    assert r.status_code == 422 and "language" in r.text
+    assert quantity(fake_api.pm) == 0
+    assert scan_api.get_scan(scan_id)["committed"] is None
+
+
+def test_commit_is_idempotent_per_scan(fake_api):
+    """R1-05: a retried commit returns the first result and adds nothing; a different one is 409."""
+    c = fake_api.client
+    scan_id = fake_scan()
+    body = {"collection": "main.json", "rank": 1, "quantity": 2, "condition": "Excellent"}
+    first = c.post(f"/api/v1/scan/{scan_id}/commit", json=body)
+    assert first.status_code == 201 and first.json()["already_committed"] is False
+    assert quantity(fake_api.pm) == 2
+    again = c.post(f"/api/v1/scan/{scan_id}/commit", json=body)
+    assert again.status_code == 201 and again.json()["already_committed"] is True
+    assert again.json()["modified"] is False and again.json()["collection"] == first.json()["collection"]
+    assert quantity(fake_api.pm) == 2
+    other = c.post(f"/api/v1/scan/{scan_id}/commit", json={**body, "quantity": 3})
+    assert other.status_code == 409 and quantity(fake_api.pm) == 2
+    adds = [e for e in audit.query(entity_type="collection", limit=50)["items"] if e.get("source") == "scan"]
+    assert len(adds) == 1
+
+
+def test_fuzzy_name_is_labelled_and_alternatives_are_reported():
+    """R1-03: an OCR slip close to two real names is fuzzy with an alternative; a unique one is fuzzy alone."""
+    from src.services.scanner.pipeline import CardScanner
+
+    scanner = CardScanner.__new__(CardScanner)
+    scanner.ensure_validation_data = lambda: None
+    scanner.TRANS_TABLE = str.maketrans({})
+    names = ["Harvest Angel of Doom", "Harvest Angel of Wisdom", "Ash Blossom & Joyous Spring", "Dark Magician"]
+    scanner.valid_card_names_norm = {scanner._normalize_card_name(n): n for n in names}
+
+    assert scanner._match_card_name_detail(["Dark Magician"]) == ("Dark Magician", False, [])
+    name, fuzzy, others = scanner._match_card_name_detail(["Ash Blossom Joyous Sprinq"])
+    assert (name, fuzzy, others) == ("Ash Blossom & Joyous Spring", True, [])
+    name, fuzzy, others = scanner._match_card_name_detail(["Harvest Angel of Wdoom"])
+    assert (name, fuzzy, others) == ("Harvest Angel of Doom", True, ["Harvest Angel of Wisdom"])
+    assert scanner._match_card_name_texts(["Harvest Angel of Wdoom"]) == name
+
+    from src.services.scanner.models import OCRResult
+
+    ocr = OCRResult(engine="t", raw_text="", card_name=name, card_name_fuzzy=True, card_name_alternatives=others)
+    why = scan_api._why({"name": name, "card_id": 1}, {"best_ocr": ocr})
+    assert why[0].startswith("fuzzy name: read approximately as") and others[0] in why[0]
+
+
+def test_weak_art_similarity_is_not_called_a_match():
+    """R1-04."""
+    weak = scan_api._why({"name": "X", "image_id": 7}, {"art_match_yolo": {"image_id": 7, "score": 0.63, "method": "orb"}})
+    strong = scan_api._why({"name": "X", "image_id": 7}, {"art_match_yolo": {"image_id": 7, "score": 0.91}})
+    assert weak == ["weak art similarity (orb, score 0.63)"]
+    assert strong[0].startswith("artwork matches")
 
 
 def test_missing_scanner_dependencies_report_503(api, monkeypatch):

@@ -18,11 +18,11 @@ import json
 from typing import Any, Dict, Optional
 
 from fastapi import HTTPException, Query, Request, status
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.api import common, routes_collections
 from src.api.common import _io_bound, bad_request, make_router, not_found
-from src.api.models import CardAddRequest, MutationResponse, check_language
+from src.api.models import CardAddRequest, Condition, MutationResponse, check_language
 from src.api.routes_storage import MAX_IMAGE_BYTES, _read_limited, _sniff, _too_large
 from src.core.audit import audit
 from src.services import scan_api
@@ -35,7 +35,7 @@ class ScanCommitRequest(BaseModel):
     collection: str = Field(..., description="Collection file, e.g. main.json")
     rank: int = Field(1, ge=1, description="Which candidate of the scan to add (1 = best)")
     quantity: int = Field(1, gt=0, le=1000)
-    condition: str = "Near Mint"
+    condition: Condition = "Near Mint"
     language: Optional[str] = Field(None, description="Defaults to the language detected on the photo")
     first_edition: Optional[bool] = Field(None, description="Defaults to the edition detected on the photo")
     storage_location: Optional[str] = None
@@ -44,6 +44,16 @@ class ScanCommitRequest(BaseModel):
     @classmethod
     def _language(cls, value: Optional[str]) -> Optional[str]:
         return None if value is None else check_language(value)
+
+
+class ScanCommitResponse(MutationResponse):
+    already_committed: bool = Field(False, description="True when this scan was committed before: nothing changed")
+
+
+def _invalid(error: ValidationError) -> HTTPException:
+    """422 naming each failing field, instead of a 500 from deeper validation."""
+    problems = [f"{'.'.join(str(p) for p in e.get('loc', ())) or 'value'}: {e.get('msg')}" for e in error.errors()]
+    return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="; ".join(problems))
 
 
 async def _photo_bytes(request: Request) -> bytes:
@@ -69,10 +79,13 @@ async def _photo_bytes(request: Request) -> bytes:
             return {"type": "http.request", "body": body, "more_body": False}
 
         form = await Request(request.scope, replay).form()
-        upload = form.get("file")
-        if upload is None or isinstance(upload, str):
-            raise bad_request("Send the photo as the multipart field 'file', the raw body, or JSON image_base64")
-        data = await upload.read()
+        try:
+            upload = form.get("file")
+            if upload is None or isinstance(upload, str):
+                raise bad_request("Send the photo as the multipart field 'file', the raw body, or JSON image_base64")
+            data = await upload.read()
+        finally:
+            await form.close()  # Starlette may spool a large part to an anonymous temp file
     else:
         data = body
     if len(data) > MAX_IMAGE_BYTES:
@@ -119,6 +132,8 @@ async def scan_photo(request: Request, rotation: int = Query(0, description="Rot
             _io_bound(scan_api.identify, data, rotation=rotation, max_candidates=max_candidates),
             timeout=SCAN_TIMEOUT_SECONDS,
         )
+    except scan_api.ImageTooLarge as exc:
+        raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail=str(exc)) from None
     except scan_api.InvalidImage as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
     except scan_api.ScannerUnavailable as exc:
@@ -130,9 +145,14 @@ async def scan_photo(request: Request, rotation: int = Query(0, description="Rot
         raise HTTPException(status_code=status.HTTP_504_GATEWAY_TIMEOUT, detail="Scanning took too long") from None
 
 
-@router.post("/scan/{scan_id}/commit", response_model=MutationResponse, status_code=status.HTTP_201_CREATED)
-async def commit_scan(scan_id: str, request: ScanCommitRequest) -> MutationResponse:
-    """Add candidate ``rank`` of a scan to a collection (audited, source ``scan``)."""
+@router.post("/scan/{scan_id}/commit", response_model=ScanCommitResponse, status_code=status.HTTP_201_CREATED)
+async def commit_scan(scan_id: str, request: ScanCommitRequest) -> ScanCommitResponse:
+    """Add candidate ``rank`` of a scan to a collection (audited, source ``scan``).
+
+    Idempotent per scan: repeating the same commit (an agent retrying after a
+    timeout) returns the first result with ``already_committed: true`` and adds
+    nothing. A different commit for an already committed scan gets 409.
+    """
     entry = scan_api.get_scan(scan_id)
     if entry is None:
         raise not_found("Scan not found or expired; scan the photo again")
@@ -141,20 +161,39 @@ async def commit_scan(scan_id: str, request: ScanCommitRequest) -> MutationRespo
         raise bad_request(f"The scan has {len(candidates)} candidate(s)")
     chosen = candidates[request.rank - 1]
     filename = common.safe_collection_filename(request.collection)
-    add = CardAddRequest(
-        card_id=chosen["card_id"], set_code=chosen["set_code"], rarity=chosen["rarity"],
-        quantity=request.quantity, condition=request.condition,
-        language=request.language or entry["language"] or "EN",
-        first_edition=entry["first_edition"] if request.first_edition is None else request.first_edition,
-        storage_location=request.storage_location, image_id=chosen.get("image_id"),
-        variant_id=chosen.get("variant_id"),
-    )
+    try:
+        add = CardAddRequest(
+            card_id=chosen["card_id"], set_code=chosen["set_code"], rarity=chosen["rarity"],
+            quantity=request.quantity, condition=request.condition,
+            language=request.language or entry["language"] or "EN",
+            first_edition=entry["first_edition"] if request.first_edition is None else request.first_edition,
+            storage_location=request.storage_location, image_id=chosen.get("image_id"),
+            variant_id=chosen.get("variant_id"),
+        )
+    except ValidationError as error:
+        raise _invalid(error) from None
     api_card = await common.resolve_api_card(add.card_id)
+    fingerprint = {**request.model_dump(mode="json"), "collection": filename}
 
     def apply():
-        with audit.batch(f"Scan API: add {chosen['name']} {chosen['set_code']}", source="scan"):
-            return routes_collections._locked_update(
-                filename, lambda col: routes_collections._apply_request(col, api_card, add, mode="ADD", action="ADD"))
+        with entry["commit_lock"]:  # a retry racing the first commit waits for it
+            done = entry.get("committed")
+            if done is not None:
+                if done["request"] != fingerprint:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail={"message": "This scan was already committed with different values; scan again "
+                                           "to add another copy", "committed": done["request"]})
+                return done["collection"], True
+            with audit.batch(f"Scan API: add {chosen['name']} {chosen['set_code']}", source="scan"):
+                collection = routes_collections._locked_update(
+                    filename,
+                    lambda col: routes_collections._apply_request(col, api_card, add, mode="ADD", action="ADD"))
+            entry["committed"] = {"request": fingerprint, "collection": collection}
+            return collection, False
 
-    collection = await _io_bound(apply)
-    return MutationResponse(modified=True, collection=collection)
+    try:
+        collection, repeated = await _io_bound(apply)
+    except ValidationError as error:
+        raise _invalid(error) from None
+    return ScanCommitResponse(modified=not repeated, collection=collection, already_committed=repeated)
