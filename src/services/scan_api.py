@@ -143,6 +143,8 @@ def _with_border(frame):
 
 
 def _rotate(frame, rotation: int):
+    if rotation not in (90, 180, 270):
+        return frame
     import cv2
 
     codes = {90: cv2.ROTATE_90_CLOCKWISE, 180: cv2.ROTATE_180, 270: cv2.ROTATE_90_COUNTERCLOCKWISE}

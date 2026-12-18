@@ -120,8 +120,17 @@ def photo(card_id, *, mode="table", rotate_to=0):
 
 # --------------------------------------------------------------------------- no ML needed
 
-def test_upload_validation(api):
-    c = api.client
+def scanner_present(monkeypatch):
+    """Pretend the optional scanner stack is installed (CI has none of it); the tests that
+    use this never reach the models."""
+    monkeypatch.setattr(scan_api, "SCANNER_AVAILABLE", True)
+    monkeypatch.setattr(scan_api, "status", lambda: {"available": True, "missing": [], "message": "Scanner ready"})
+
+
+def test_upload_validation(fake_api, monkeypatch):
+    scanner_present(monkeypatch)
+    monkeypatch.setattr(scan_api, "_manager", lambda: pytest.fail("invalid uploads must not reach the scanner"))
+    c = fake_api.client
     assert c.post("/api/v1/scan", content=b"GIF89a" + b"\0" * 64, headers={"Content-Type": "image/gif"}).status_code == 415
     assert c.post("/api/v1/scan", content=b"").status_code == 400
     too_big = c.post("/api/v1/scan", content=b"\xff\xd8\xff" + b"\0" * 32,
@@ -129,9 +138,9 @@ def test_upload_validation(api):
     assert too_big.status_code == 413
     assert c.post("/api/v1/scan", json={"image_base64": "not base64!"}).status_code == 400
     assert c.post("/api/v1/scan?rotation=45", content=b"\xff\xd8\xff").status_code == 400
-    if scan_api.SCANNER_AVAILABLE:  # a JPEG header with nothing behind it cannot be decoded
-        bad = c.post("/api/v1/scan", content=b"\xff\xd8\xff" + b"\0" * 64, headers={"Content-Type": "image/jpeg"})
-        assert bad.status_code == 422
+    # A JPEG signature with nothing behind it has no readable header (Pillow, no decoding).
+    bad = c.post("/api/v1/scan", content=b"\xff\xd8\xff" + b"\0" * 64, headers={"Content-Type": "image/jpeg"})
+    assert bad.status_code == 422
     assert c.post("/api/v1/scan/nope/commit", json={"collection": "main.json"}).status_code == 404
 
 
@@ -255,8 +264,10 @@ def test_missing_scanner_dependencies_report_503(api, monkeypatch):
         scan_api.identify(b"\xff\xd8\xff")
 
 
-def test_scans_run_off_the_event_loop(api, monkeypatch):
+def test_scans_run_off_the_event_loop(fake_api, monkeypatch):
     """A slow scan must not block other requests (the UI shares the event loop)."""
+    scanner_present(monkeypatch)
+    api = fake_api
     def slow_identify(data, **kwargs):
         time.sleep(1.0)
         return {"scan_id": "x", "thread": threading.current_thread().name}
