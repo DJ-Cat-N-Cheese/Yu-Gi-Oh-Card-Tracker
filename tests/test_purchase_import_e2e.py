@@ -200,3 +200,38 @@ def test_backfill_needs_an_order_date(env):
         assert c.last_order is None
 
     asyncio.run(flow())
+
+
+def test_order_is_recorded_or_undone_only_after_a_successful_save(env, monkeypatch):
+    """#604 rule: a failed save records no order (New cards) and leaves the order active (Undo Import)."""
+    import src.ui.import_tools as import_tools
+
+    real_save = import_tools.save_collection_from_ui
+
+    async def failing_save(collection, filename):
+        raise ValueError("disk full (test)")
+
+    async def flow():
+        c = env.controller
+        await _stage(env)
+        monkeypatch.setattr(import_tools, "save_collection_from_ui", failing_save)
+        await c.commit_import()
+        assert c.last_order is None and env.purchases.list_orders() == []
+        assert _entries(env.pm) == {} and not c.session.can_undo()
+        assert c.session.get_committable_items()  # items are back in staging
+
+        monkeypatch.setattr(import_tools, "save_collection_from_ui", real_save)
+        await c.commit_import()
+        order = c.last_order
+        assert order is not None and _entries(env.pm)
+
+        monkeypatch.setattr(import_tools, "save_collection_from_ui", failing_save)
+        await c.undo_last_import()
+        assert env.purchases.get_order(order.id).status == "active" and c.session.can_undo()
+        assert _entries(env.pm)  # cards still there
+
+        monkeypatch.setattr(import_tools, "save_collection_from_ui", real_save)
+        await c.undo_last_import()
+        assert env.purchases.get_order(order.id).status == "undone" and _entries(env.pm) == {}
+
+    asyncio.run(flow())

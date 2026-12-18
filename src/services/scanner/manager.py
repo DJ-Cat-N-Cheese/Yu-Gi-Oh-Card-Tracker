@@ -84,6 +84,9 @@ class ScannerManager:
         self.scan_queue: List[ScanRequest] = []
         self.queue_lock = threading.Lock()
         self.max_queue_size: int = 128
+        # One scan at a time on the shared OCR/vision models and art index: taken by the
+        # Scan page worker and by the scan API (src/services/scan_api.py).
+        self.inference_lock = threading.Lock()
 
         self.lookup_queue = queue.Queue() # Best result -> DB Lookup
         self.result_queue = queue.Queue() # Finished results (ScanResult) -> UI
@@ -826,12 +829,13 @@ class ScannerManager:
                             self._emit("step_complete", {"step": step_name})
 
                         # Run Tiered Pipeline (including off-loop O(1) matching in worker thread)
-                        report = self._process_scan(
-                            frame,
-                            task.options,
-                            status_cb=update_step,
-                            extra_frames=extra_frames,
-                        )
+                        with self.inference_lock:
+                            report = self._process_scan(
+                                frame,
+                                task.options,
+                                status_cb=update_step,
+                                extra_frames=extra_frames,
+                            )
 
                         # Merge report into debug state
                         logger.info(f"Scan Report Merged: {list(report.keys())}")
@@ -1754,6 +1758,8 @@ class ScannerManager:
             return normalize_card_name(s)
 
         ocr_norm_name = norm(ocr_res.card_name)
+        name_fuzzy = bool(getattr(ocr_res, "card_name_fuzzy", False))
+        name_alternatives = list(getattr(ocr_res, "card_name_alternatives", None) or [])
 
         # Art Match ID & Score Check (handles _high/_cropped filenames safely)
         art_id: Optional[int] = None
@@ -1853,7 +1859,8 @@ class ScannerManager:
                 card_norm_name = norm(card.name)
                 name_matched = False
                 if ocr_norm_name and card_norm_name == ocr_norm_name:
-                    score += 50.0
+                    # An approximate (fuzzy) name read counts less than an exact one (#575).
+                    score += 35.0 if name_fuzzy else 50.0
                     name_matched = True
                 elif ocr_norm_name and ocr_norm_name in card_norm_name:
                     score += 25.0
@@ -2121,6 +2128,13 @@ class ScannerManager:
                 ambiguous = True
                 if review_reason is None:
                     review_reason = "close_candidates"
+
+        # Guard C2: a fuzzy name read is never enough on its own. Another real card name
+        # within the fuzzy threshold, or no artwork confirmation, routes to review (#575).
+        if name_fuzzy and (name_alternatives or art_id is None):
+            ambiguous = True
+            if review_reason is None:
+                review_reason = "fuzzy_name"
 
         # Guard D: Blur floor (includes sharpness == 0.0 for flat/fully blurred frames, R1-04)
         is_blurry = sharpness is not None and sharpness < 45.0

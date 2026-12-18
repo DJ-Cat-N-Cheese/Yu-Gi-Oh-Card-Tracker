@@ -1104,12 +1104,29 @@ class ImportSession:
             return None
         return self._undo_stack[-1].description
 
+    def cancel_last_undo(self) -> bool:
+        """The undone collection could not be saved: restore the undo snapshot
+        and the staging state as they were before ``undo_last_commit`` (#600)."""
+        rollback = getattr(self, "_undo_rollback", None)
+        if rollback is None:
+            return False
+        snapshot, auto_matched, resolved, review_ids = rollback
+        self._undo_stack.append(snapshot)
+        self.auto_matched = auto_matched
+        self.resolved_from_review = resolved
+        self.review_item_ids = review_ids
+        self._undo_rollback = None
+        return True
+
     def undo_last_commit(self, target_collection: Optional[Collection] = None) -> ImportUndoResult:
         """Restores the exact pre-commit Collection snapshot and staged items from the Undo stack."""
         if not self._undo_stack:
             return ImportUndoResult(undone=False, message="No committed import to undo.")
 
         snapshot = self._undo_stack.pop()
+        # Kept so the page can put everything back if saving the undo fails (#600).
+        self._undo_rollback = (snapshot, list(self.auto_matched), dict(self.resolved_from_review),
+                               list(self.review_item_ids))
         restored = Collection.model_validate(snapshot.collection_data)
         if target_collection is not None:
             target_collection.name = restored.name

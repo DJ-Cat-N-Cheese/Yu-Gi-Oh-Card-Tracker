@@ -1,7 +1,7 @@
 import asyncio
 import json
 import time
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -701,9 +701,13 @@ def test_storage_page_right_click_and_undo_preserves_storage_position(tmp_path):
         assert backend_binder_positions == ["P1-S1"]
         assert [r.storage_position for r in page.state["rows"]] == ["P1-S1"]
 
-        # Undo: must restore P2-S4 in both backend and UI rows
-        asyncio.run(page.undo_last_action())
+        # Undo: must restore P2-S4 in both backend and UI rows. The undo is
+        # saved before it is marked done (#600); the save is mocked here.
+        from src.ui import save_conflict
+        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+            asyncio.run(page.undo_last_action())
 
+        col = page.state["current_collection"]
         backend_binder_positions_after_undo = sorted(
             e.storage_position
             for e in col.cards[0].variants[0].entries

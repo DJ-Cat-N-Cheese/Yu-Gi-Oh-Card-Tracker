@@ -76,3 +76,23 @@ def test_navigation_covers_every_protected_route():
         '/', '/collection', '/storage', '/sets', '/decks', '/playtest', '/bulk_add',
         '/scan', '/import', '/purchases', '/db_editor', '/history', '/settings',
     }
+
+
+def test_nav_drawer_starts_closed_on_phones_and_pinned_on_desktop():
+    """#588: value=True opened the overlay drawer over the page on every load at 375 px."""
+    from src.ui import layout
+
+    fake_ui = MagicMock()
+    with patch.object(layout, 'ui', fake_ui), \
+         patch.object(layout, 'apply_theme'), \
+         patch.object(layout, '_build_command_palette', return_value=(None, lambda: None)), \
+         patch.object(layout, '_history_health_banner'):
+        layout.create_layout(lambda: None)
+
+    kwargs = fake_ui.left_drawer.call_args.kwargs
+    assert kwargs['value'] is None
+    props = fake_ui.left_drawer.return_value.props.call_args.args[0]
+    assert 'show-if-above' in props and 'breakpoint=1023' in props
+    # Content clears the floating menu button on phones (title was hidden under it).
+    content_classes = [c.args[0] for c in fake_ui.column.return_value.classes.call_args_list]
+    assert any('pt-16' in c and 'lg:py-7' in c for c in content_classes)

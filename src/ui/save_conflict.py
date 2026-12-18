@@ -8,7 +8,12 @@ nothing; this helper then asks the user to reload the page or overwrite.
 
 from __future__ import annotations
 
+import copy
+import inspect
 import logging
+import os
+import re
+from typing import Any, Callable, Dict, Optional, Tuple
 
 from nicegui import ui
 
@@ -16,24 +21,66 @@ from src.core.audit import io_bound
 from src.core.models import Collection
 from src.core.persistence import persistence
 from src.core.save_merge import SaveConflictError
+from src.services.pending_changelog import PendingChangelog
 
 logger = logging.getLogger(__name__)
 
 
-async def save_collection_from_ui(collection: Collection, filename: str) -> None:
-    """Save from a page; on a conflict ask the user (reload or overwrite), then re-raise."""
+async def save_collection_from_ui(collection: Collection, filename: str,
+                                  changelog: Optional[PendingChangelog] = None,
+                                  after_save: Optional[Callable[[], Any]] = None) -> None:
+    """Save from a page; on a conflict ask the user (reload or overwrite), then re-raise.
+
+    ``changelog`` holds the page's undo entries for changes not saved yet: they
+    are written only after the save succeeded and kept back if it fails (#600).
+    ``after_save`` runs once the collection is saved (also after "Overwrite with
+    mine"), e.g. to mark an undo as done.
+    """
+    entries = changelog.take(filename) if changelog is not None else []
     try:
         await io_bound(persistence.save_collection, collection, filename)
     except SaveConflictError as exc:
         logger.warning(str(exc))
+        if changelog is not None:
+            changelog.restore(entries)
         try:
-            _ask(collection, filename, exc)
+            _ask(collection, filename, exc, changelog, after_save)
         except RuntimeError:  # no page context (background task); the caller reports the error
             pass
         raise
+    except BaseException:
+        if changelog is not None:
+            changelog.restore(entries)
+        raise
+    if changelog is not None:
+        changelog.commit(entries)
+    if after_save is not None:
+        after_save()
 
 
-def _ask(collection: Collection, filename: str, exc: SaveConflictError) -> None:
+async def undo_collection_from_ui(collection: Collection, filename: str, manager,
+                                  revert: Callable[[Collection, Dict[str, Any]], Any]) -> Optional[Tuple[Dict[str, Any], Collection]]:
+    """Undo the last change: revert it on a copy, save the copy, and only then
+    mark the change as undone in the changelog (#600).
+
+    Returns ``(change, saved_copy)``, or ``None`` if there is nothing to undo.
+    If the save is refused or fails, the exception propagates and neither the
+    page's collection nor the changelog was changed, so Undo can be retried.
+    """
+    last = manager.get_last_change(filename)
+    if not last:
+        return None
+    work = copy.deepcopy(collection)
+    result = revert(work, last)
+    if inspect.isawaitable(result):
+        await result
+    await save_collection_from_ui(work, filename, after_save=lambda: manager.undo_last_change(filename))
+    return last, work
+
+
+def _ask(collection: Collection, filename: str, exc: SaveConflictError,
+         changelog: Optional[PendingChangelog] = None,
+         after_save: Optional[Callable[[], Any]] = None) -> None:
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-[540px]'):
         if exc.gone:
             ui.label('Collection renamed or deleted elsewhere').classes('text-h6')
@@ -58,11 +105,18 @@ def _ask(collection: Collection, filename: str, exc: SaveConflictError) -> None:
 
         async def overwrite() -> None:
             dialog.close()
+            entries = changelog.take(filename) if changelog is not None else []
             try:
                 await io_bound(persistence.save_collection, collection, filename, force=True)
             except Exception as error:  # pragma: no cover - surfaced to the user
+                if changelog is not None:
+                    changelog.restore(entries)
                 ui.notify(f'Save failed: {error}', type='negative')
                 return
+            if changelog is not None:
+                changelog.commit(entries)
+            if after_save is not None:
+                after_save()
             ui.notify('Saved: your version won on the conflicts, other changes were kept.', type='positive')
             ui.navigate.reload()  # show the merged state and close any open edit dialog
 
@@ -101,3 +155,15 @@ def ask_deck_reload(exc: SaveConflictError) -> None:
             ui.button('Cancel', on_click=cancel).props('flat color=white')
             ui.button('Reload', icon='refresh', on_click=ui.navigate.reload).props('color=primary')
     dialog.open()
+
+
+_ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\s'\"\\/]+[\\/])+([^\s'\"\\/]+)")
+
+
+def error_text(exc: BaseException) -> str:
+    """A short error for a toast: never an absolute path (log the details instead)."""
+    if isinstance(exc, OSError):
+        name = os.path.basename(exc.filename) if getattr(exc, "filename", None) else ""
+        reason = exc.strerror or type(exc).__name__
+        return f"{reason} ({name})" if name else reason
+    return _ABSOLUTE_PATH.sub(lambda m: m.group(1), str(exc))

@@ -1,0 +1,3 @@
+# Optional: the MCP server for agents (python -m src.mcp, see docs/MCP.md).
+# Not needed to run OpenYuGi itself, so app builds stay lean.
+mcp>=2.3,<3

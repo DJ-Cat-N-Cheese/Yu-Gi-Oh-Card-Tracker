@@ -252,6 +252,9 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/purchases", "write"),
     ("PUT", "/api/v1/purchases/PX", "write"),
     ("DELETE", "/api/v1/purchases/PX?remove_cards=false", "write"),
+    ("GET", "/api/v1/scan/status", "read"),
+    ("POST", "/api/v1/scan", "write"),
+    ("POST", "/api/v1/scan/X/commit", "write"),
 ]
 ORDER = ["read", "write", "admin"]
 
@@ -279,6 +282,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = re.sub(r"\?.*$", "", path)
         path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
+        path = path.replace("/scan/X/", "/scan/{scan_id}/")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}
@@ -292,5 +296,8 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         for method in getattr(route, "methods", None) or ()
     }
     assert present, "no area routes found"
-    assert present - PRE_571_ROUTES - listed == set()
+    # The catalog area (#591) keeps its own scope table, tested in tests/test_catalog_overlay.py.
+    from tests.test_catalog_overlay import CATALOG_SCOPE_TABLE
+
+    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) == set()
     assert listed - present == set(), "ROUTES names a route that does not exist"

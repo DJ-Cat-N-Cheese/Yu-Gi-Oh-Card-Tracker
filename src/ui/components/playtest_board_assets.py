@@ -20,6 +20,10 @@ PLAYTEST_BOARD_CSS = """
   --ch: calc(var(--cw) * 1.4576);
   --gap: 6px;
   --board-h: 760px;
+  /* Set by fitBoard(): bottom-hand card size relative to --cw, and the zoom of the
+     preview/controls panels (1 except on large screens, where their columns grow). */
+  --hand-scale: 0.82;
+  --pz: 1;
 }
 .oy-vp-shell {
   display: grid;
@@ -31,6 +35,17 @@ PLAYTEST_BOARD_CSS = """
   align-items: start;
   font-family: var(--oy-font-body);
   color: #e2e8f0;
+}
+/* Large screens: wider preview and controls columns (their content is zoomed to fit,
+   see --pz). Keep the breakpoint in sync with LARGE_W/LARGE_H in fitBoard(). */
+@media (min-width: 1600px) and (min-height: 760px) {
+  .oy-vp-shell {
+    grid-template-columns: clamp(290px, 22vw, 600px) minmax(0, 1fr) clamp(300px, 22vw, 600px);
+  }
+  /* The zoomed preview must stay inside the viewport on shorter screens (e.g. 1920x880):
+     cap the artwork at half the viewport height and scroll the rest of the panel. */
+  .oy-vp-shell .oy-vp-preview { max-height: calc((100vh - 16px) / var(--pz)); overflow-y: auto; }
+  .oy-vp-shell .oy-vp-pv-art { max-width: calc(50vh / var(--pz) * 59 / 86); }
 }
 @media (max-width: 1500px) {
   .oy-vp-shell {
@@ -73,7 +88,7 @@ PLAYTEST_BOARD_CSS = """
 }
 
 /* ---------- Card preview (left) ---------- */
-.oy-vp-preview { grid-area: preview; position: sticky; top: 8px; }
+.oy-vp-preview { grid-area: preview; position: sticky; top: 8px; zoom: var(--pz); }
 .oy-vp-pv-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 .oy-vp-pv-art {
   width: 100%;
@@ -292,7 +307,7 @@ PLAYTEST_BOARD_CSS = """
   position: relative;
 }
 .oy-vp-hand.top { min-height: calc(var(--ch) * 0.62 + 10px); }
-.oy-vp-hand.bottom { min-height: calc(var(--ch) * 0.82 + 10px); }
+.oy-vp-hand.bottom { min-height: calc(var(--ch) * var(--hand-scale) + 10px); }
 .oy-vp-hand-label {
   position: absolute;
   left: 8px; top: 3px;
@@ -310,7 +325,7 @@ PLAYTEST_BOARD_CSS = """
 }
 .oy-vp-hand-slot:first-child { margin-left: 0; }
 .oy-vp-hand.top .oy-vp-hand-slot .oy-vp-card { width: calc(var(--cw) * 0.62); height: calc(var(--ch) * 0.62); }
-.oy-vp-hand.bottom .oy-vp-hand-slot .oy-vp-card { width: calc(var(--cw) * 0.82); height: calc(var(--ch) * 0.82); }
+.oy-vp-hand.bottom .oy-vp-hand-slot .oy-vp-card { width: calc(var(--cw) * var(--hand-scale)); height: calc(var(--ch) * var(--hand-scale)); }
 .oy-vp-hand.bottom .oy-vp-hand-slot:hover { transform: translateY(-8px); z-index: 50; }
 
 /* ---------- Cards ---------- */
@@ -383,11 +398,12 @@ PLAYTEST_BOARD_CSS = """
 /* ---------- Side panel (right): LP, turn, controls, log ---------- */
 .oy-vp-side {
   grid-area: side;
+  zoom: var(--pz);
   display: flex;
   flex-direction: column;
   gap: 8px;
   min-width: 0;
-  max-height: var(--board-h);
+  max-height: calc(var(--board-h) / var(--pz));
 }
 .oy-vp-lp {
   display: grid;
@@ -453,8 +469,8 @@ PLAYTEST_BOARD_CSS = """
 .oy-vp-menu {
   position: fixed;
   z-index: 9100;
-  min-width: 190px;
-  max-width: 240px;
+  min-width: calc(190px * var(--pz));
+  max-width: calc(240px * var(--pz));
   max-height: calc(100vh - 16px);
   overflow-y: auto;
   padding: 4px;
@@ -463,11 +479,11 @@ PLAYTEST_BOARD_CSS = """
   border: 1px solid rgba(203, 166, 247, 0.45);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
 }
-.oy-vp-menu-title { font-size: 11px; font-weight: 800; color: #f5d0fe; padding: 4px 8px 5px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oy-vp-menu-title { font-size: calc(11px * var(--pz)); font-weight: 800; color: #f5d0fe; padding: 4px 8px 5px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .oy-vp-menu-item {
   display: block; width: 100%; text-align: left;
-  font-size: 12px; font-weight: 600; color: #e2e8f0;
-  padding: 5px 8px; border-radius: 6px; border: 0; background: transparent; cursor: pointer;
+  font-size: calc(12px * var(--pz)); font-weight: 600; color: #e2e8f0;
+  padding: calc(5px * var(--pz)) 8px; border-radius: 6px; border: 0; background: transparent; cursor: pointer;
 }
 .oy-vp-menu-item:hover, .oy-vp-menu-item:focus { background: rgba(167, 139, 250, 0.22); outline: none; }
 .oy-vp-menu-sep { height: 1px; background: rgba(255, 255, 255, 0.08); margin: 3px 4px; }
@@ -478,8 +494,10 @@ PLAYTEST_BOARD_CSS = """
      every field zone stay visible while choosing. */
   position: absolute;
   left: 50%; bottom: 6px;
-  transform: translateX(-50%);
-  max-width: calc(100% - 8px);
+  /* Scaled with the side panels; a transform keeps the left: 50% centring intact. */
+  transform: translateX(-50%) scale(var(--pz));
+  transform-origin: bottom center;
+  max-width: calc((100% - 8px) / var(--pz));
   z-index: 60;
   display: flex; gap: 6px; align-items: center;
   padding: 6px 10px;
@@ -494,7 +512,8 @@ PLAYTEST_BOARD_CSS = """
 
 /* ---------- In-app confirm dialog ---------- */
 .oy-vp-confirm {
-  width: min(360px, 92vw);
+  zoom: var(--pz);
+  width: min(360px, calc(92vw / var(--pz)));
   padding: 14px;
   border-radius: 14px;
   background: #0f1222;
@@ -513,8 +532,9 @@ PLAYTEST_BOARD_CSS = """
   padding: 16px;
 }
 .oy-vp-modal {
-  width: min(980px, 96vw);
-  max-height: 88vh;
+  zoom: var(--pz);
+  width: min(980px, calc(96vw / var(--pz)));
+  max-height: calc(88vh / var(--pz));
   display: flex; flex-direction: column;
   border-radius: 14px;
   background: #0f1222;
@@ -1211,8 +1231,10 @@ PLAYTEST_BOARD_JS = r"""
       if (it === 'sep') return '<div class="oy-vp-menu-sep"></div>';
       return '<button type="button" role="menuitem" class="oy-vp-menu-item" data-menu-idx="' + idx + '"' + (it.disabled ? ' disabled' : '') + '>' + escapeHtml(it.label) + '</button>';
     }).join('');
-    const w = 220;
-    const est = 30 + items.length * 27;
+    const mountEl = document.getElementById('oy-playtest-board-mount');
+    const pz = (mountEl && parseFloat(mountEl.style.getPropertyValue('--pz'))) || 1;
+    const w = 240 * pz;
+    const est = (30 + items.length * 27) * pz;
     const left = Math.max(8, Math.min(window.innerWidth - w - 8, m.x));
     const top = Math.max(8, Math.min(window.innerHeight - Math.min(est, window.innerHeight - 16) - 8, m.y));
     return (
@@ -1406,24 +1428,52 @@ PLAYTEST_BOARD_JS = r"""
   // ------------------------------------------------------------------
   // Render & fit
   // ------------------------------------------------------------------
+  const LARGE_W = 1600;
+  const LARGE_H = 760;
+  function isLargeScreen() {
+    return window.innerWidth >= LARGE_W && window.innerHeight >= LARGE_H;
+  }
+
   function fitBoard() {
     const mount = document.getElementById('oy-playtest-board-mount');
     if (!mount) return;
     const table = mount.querySelector('.oy-vp-table');
     if (!table) return;
     const gap = 6;
+    const large = isLargeScreen();
+    // Large screens: the board fills the whole viewport height (the page scrolls past the
+    // setup row when the layout switches into large mode, see the end of this function) and your hand gets bigger cards.
+    const handScale = large ? 1.5 : 0.82;
+    const rows = 5 + 0.62 + handScale;
+    const shell = mount.querySelector('.oy-vp-shell');
+    let pz = 1;
+    if (large && shell) {
+      const tracks = getComputedStyle(shell).gridTemplateColumns.split(' ').map(parseFloat);
+      if (tracks.length === 3) pz = Math.max(1, Math.min(2.1, tracks[0] / 280, tracks[2] / 300));
+    }
+    mount.style.setProperty('--pz', pz.toFixed(3));
+    mount.style.setProperty('--hand-scale', String(handScale));
     const availW = table.clientWidth - 16 - 6 * gap - 2;
     const cwW = availW / 7;
-    const topOffset = Math.max(0, mount.getBoundingClientRect().top + window.scrollY - (document.scrollingElement ? 0 : 0));
+    const topOffset = Math.max(0, mount.getBoundingClientRect().top + window.scrollY);
     const viewportH = window.innerHeight;
-    let availH = viewportH - Math.min(topOffset, 260) - 18;
+    let availH = viewportH - (large ? 0 : Math.min(topOffset, 260)) - 18;
     if (availH < 420) availH = 420;
-    // 5 mat rows + 0.62 (top hand) + 0.82 (bottom hand) card heights, plus padding and gaps
-    const cwH = (availH - 4 * gap - 16 - 2 * 10 - 2 * 6 - 12) / (6.44 * 1.4576);
-    const cw = Math.max(42, Math.min(118, Math.floor(Math.min(cwW, cwH))));
+    // 5 mat rows + 0.62 (top hand) + handScale (bottom hand) card heights, plus padding and gaps
+    const cwH = (availH - 4 * gap - 16 - 2 * 10 - 2 * 6 - 12) / (rows * 1.4576);
+    const cw = Math.max(42, Math.min(large ? 220 : 118, Math.floor(Math.min(cwW, cwH))));
     mount.style.setProperty('--cw', cw + 'px');
-    const boardH = Math.round(cw * 1.4576 * 6.44 + 4 * gap + 16 + 20 + 12 + 12);
+    const boardH = Math.round(cw * 1.4576 * rows + 4 * gap + 16 + 20 + 12 + 12);
     mount.style.setProperty('--board-h', Math.max(boardH, 520) + 'px');
+    // The board is sized to the full viewport on large screens: bring it into view on the
+    // first large render and whenever the viewport size changes while large (maximising,
+    // moving to another monitor). Ordinary re-renders keep the user's scroll position.
+    const vpKey = window.innerWidth + 'x' + window.innerHeight;
+    if (large && S.fitViewport !== vpKey) {
+      mount.style.scrollMarginTop = '6px';
+      mount.scrollIntoView({ block: 'start' });
+    }
+    S.fitViewport = vpKey;
   }
 
   function renderAll() {

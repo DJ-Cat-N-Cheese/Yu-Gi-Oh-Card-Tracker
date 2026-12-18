@@ -13,7 +13,7 @@ from src.core.audit import audit, io_bound as audit_io_bound
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import persistence, sanitize_collection_filename
-from src.ui.save_conflict import save_collection_from_ui
+from src.ui.save_conflict import save_collection_from_ui, error_text
 from src.core.save_merge import SaveConflictError
 from src.services.import_session import (
     CSV_MAPPABLE_FIELDS,
@@ -100,6 +100,14 @@ class UnifiedImportController:
     Delegates all parsing, matching, review-queue handoff, dry-run merge preview,
     metadata-preserving commit, and snapshot rollback to pure-Python `ImportSession`.
     """
+
+    # Purchase-import state (#573); class defaults keep a bare instance (tests use __new__) valid.
+    purchase_mode: str = "new_cards"
+    order_meta: Optional[OrderMeta] = None
+    duplicate_order: Optional[PurchaseOrder] = None
+    backfill_plan: Optional["purchase_import.BackfillPlan"] = None
+    last_order: Optional[PurchaseOrder] = None
+    backfill_overwrite: bool = False
 
     def __init__(self, review_queue: Optional[ReviewQueueService] = None) -> None:
         self.collections: List[str] = persistence.list_collections()
@@ -616,20 +624,33 @@ class UnifiedImportController:
 
         records_order = self.records_order
         operation = "Cardmarket purchase import" if records_order else "Collection import"
-        try:
-            with audit.batch(operation, source="import"):
+        with audit.batch(operation, source="import"):
+            try:
                 await save_collection_from_ui(target_col, self.selected_collection)
-                if records_order:
-                    try:
-                        self.last_order = await audit_io_bound(self._record_order, committable_before, None)
-                        if commit_res.snapshot_id:
-                            self._orders_by_snapshot[commit_res.snapshot_id] = self.last_order.id
-                    except DuplicateOrderError:
-                        ui.notify("Cards added; the order itself was already recorded.", type="warning")
-        except ValueError as exc:
-            logger.error("Import save rejected for %r: %s", self.selected_collection, exc)
-            ui.notify(f"Could not save collection: {exc}", type="negative")
-            return
+            except Exception as exc:
+                # Not saved: drop the commit's undo snapshot and put its items back
+                # in the staging area, so "Undo import" never rolls back a change
+                # that was not saved (#600). No order is recorded either.
+                self.session.undo_last_commit()
+                self.trigger_refresh()
+                if isinstance(exc, SaveConflictError):
+                    return  # the conflict dialog explains it
+                logger.error("Import save rejected for %r: %s", self.selected_collection, exc)
+                ui.notify(f"Could not save collection: {error_text(exc)}", type="negative")
+                return
+            # Saved: only now record the order (same audited operation). A failure here
+            # must not roll back the saved cards; the import stays undoable.
+            if records_order:
+                try:
+                    self.last_order = await audit_io_bound(self._record_order, committable_before, None)
+                    if commit_res.snapshot_id:
+                        self._orders_by_snapshot[commit_res.snapshot_id] = self.last_order.id
+                except DuplicateOrderError:
+                    ui.notify("Cards added; the order itself was already recorded.", type="warning")
+                except Exception as exc:
+                    logger.error("Recording purchase order failed after import: %s", exc)
+                    ui.notify(f"Cards added, but the order could not be recorded: {error_text(exc)}",
+                              type="warning")
 
         # Log batch change to ChangelogManager
         try:
@@ -682,22 +703,35 @@ class UnifiedImportController:
             ui.notify("No target collection file for undo.", type="negative")
             return
 
-        order_id = self._orders_by_snapshot.pop(undo_res.snapshot_id or "", None)
-        try:
-            with audit.batch("Undo collection import", source="import"):
+        orders_by_snapshot = getattr(self, "_orders_by_snapshot", {})
+        order_id = orders_by_snapshot.get(undo_res.snapshot_id or "")
+        with audit.batch("Undo collection import", source="import"):
+            try:
                 await save_collection_from_ui(undo_res.restored_collection, target_file)
-                if order_id:
-                    # D3: the order stays for the record but no longer owns cards, so deleting
-                    # it later can never remove cards twice; it can be imported again.
+            except Exception as exc:
+                # Not saved: keep the import undoable and the staging area as it was (#600);
+                # its order stays active.
+                self.session.cancel_last_undo()
+                logger.error("Undo save failed: %s", exc)
+                ui.notify(f"Undo failed: {error_text(exc)}", type="negative")
+                self.trigger_refresh()
+                return
+            # Saved: only now mark the order undone (D3) in the same audited operation. The
+            # order stays for the record but no longer owns cards, so deleting it later can
+            # never remove cards twice, and it can be imported again.
+            if order_id:
+                orders_by_snapshot.pop(undo_res.snapshot_id or "", None)
+                try:
                     await audit_io_bound(purchases_service.mark_undone, order_id)
                     await audit_io_bound(pricing_service.history.remove_order_points, order_id,
                                          reason="Import undone")
-            self.target_collection_obj = undo_res.restored_collection
-            await self.refresh_dry_run()
-            ui.notify(undo_res.message, type="positive")
-        except Exception as exc:
-            logger.error("Undo save failed: %s", exc)
-            ui.notify(f"Undo failed: {exc}", type="negative")
+                except Exception as exc:
+                    logger.error("Marking order %s undone failed: %s", order_id, exc)
+                    ui.notify(f"Import undone, but the order could not be marked undone: {error_text(exc)}. "
+                              "Open Purchases and delete it with 'keep cards'.", type="warning")
+        self.target_collection_obj = undo_res.restored_collection
+        await self.refresh_dry_run()
+        ui.notify(undo_res.message, type="positive")
         self.trigger_refresh()
 
     def download_unparsed_report(self) -> None:

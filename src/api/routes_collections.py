@@ -42,6 +42,7 @@ from src.api.models import (
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.services import collection_operations as ops
+from src.services.undo_service import as_logged_change
 from src.services.collection_editor import CollectionEditor
 from src.services.ygo_api import ygo_service
 
@@ -119,6 +120,10 @@ def _apply_request(
 ) -> List[ChangelogRecord]:
     if request.quantity > 0:
         ops.require_storage(collection, request.storage_location)
+    previous = CollectionEditor.get_quantity(
+        collection, api_card.id, request.variant_id, request.set_code, request.rarity, request.image_id,
+        request.language, request.condition, request.first_edition, storage_location=request.storage_location,
+    )
     modified = CollectionEditor.apply_change(
         collection=collection,
         api_card=api_card,
@@ -135,7 +140,10 @@ def _apply_request(
     )
     if not modified:
         return []
-    return [(action, _mutation_card_data(request, api_card), request.quantity)]
+    logged = as_logged_change(action, request.quantity, previous)  # SET -> ADD/REMOVE of the difference
+    if logged is None:
+        return []
+    return [(logged[0], _mutation_card_data(request, api_card), logged[1])]
 
 
 @router.get("/collections", response_model=CollectionListResponse)

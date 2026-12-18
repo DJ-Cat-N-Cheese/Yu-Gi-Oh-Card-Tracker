@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 from collections import Counter
-from typing import Any, Dict, Iterable, List, Mapping, Optional
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.audit import audit, diff_mappings, flatten_document
 
@@ -367,6 +367,7 @@ def record_document_change(
 PER_CARD_ENTRY_LIMIT = 20
 CATALOG_DETAIL_LIMIT = 50
 CATALOG_ID_LIMIT = 2000
+PRICE_ID_LIMIT = 200
 
 
 def _cards_by_id(raw_cards: Optional[Iterable[Mapping[str, Any]]]) -> Dict[str, Mapping[str, Any]]:
@@ -377,35 +378,143 @@ def _cards_by_id(raw_cards: Optional[Iterable[Mapping[str, Any]]]) -> Dict[str, 
     return out
 
 
+# Price fields change on every refresh; prices have their own history, so the
+# catalog history only counts these changes (and lists the card ids).
+CARD_PRICE_FIELDS = frozenset({"card_prices"})
+VARIANT_PRICE_FIELDS = frozenset({"set_price"})
+
+
+def _variant_map(card: Mapping[str, Any]) -> Dict[str, Mapping[str, Any]]:
+    out: Dict[str, Mapping[str, Any]] = {}
+    for index, variant in enumerate(card.get("card_sets") or []):
+        if not isinstance(variant, Mapping):
+            continue
+        key = variant.get("variant_id") or "|".join(
+            str(variant.get(k) or "") for k in ("set_code", "set_rarity", "card_image_id")
+        ) or f"#{index}"
+        out.setdefault(str(key), variant)
+    return out
+
+
+def _variant_label(variant: Mapping[str, Any]) -> Dict[str, Any]:
+    return {k: variant.get(k) for k in ("set_code", "set_rarity", "card_image_id")}
+
+
+def compact_card_diff(old: Mapping[str, Any], new: Mapping[str, Any]) -> Tuple[Dict[str, Any], Dict[str, Any], bool]:
+    """Field-level diff of one card record.
+
+    Returns ``(before, after, price_changed)``: changed card fields, and under
+    ``card_sets`` the added, removed and changed variants keyed by variant id
+    (changed variants list only their changed fields). Price fields are left
+    out and reported through ``price_changed``.
+    """
+    before: Dict[str, Any] = {}
+    after: Dict[str, Any] = {}
+    price_changed = False
+    for key in sorted(set(old) | set(new)):
+        if key == "card_sets":
+            continue
+        if old.get(key) == new.get(key) and (key in old) == (key in new):
+            continue
+        if key in CARD_PRICE_FIELDS:
+            price_changed = True
+            continue
+        if key in old:
+            before[key] = old.get(key)
+        if key in new:
+            after[key] = new.get(key)
+    old_v = _variant_map(old)
+    new_v = _variant_map(new)
+    vb: Dict[str, Any] = {}
+    va: Dict[str, Any] = {}
+    for vid in sorted(set(old_v) | set(new_v)):
+        ov, nv = old_v.get(vid), new_v.get(vid)
+        if ov == nv:
+            continue
+        if ov is None:
+            va[vid] = dict(nv)
+            continue
+        if nv is None:
+            vb[vid] = dict(ov)
+            continue
+        fb = {}
+        fa = {}
+        for key in sorted(set(ov) | set(nv)):
+            if ov.get(key) == nv.get(key):
+                continue
+            if key in VARIANT_PRICE_FIELDS:
+                price_changed = True
+                continue
+            fb[key] = ov.get(key)
+            fa[key] = nv.get(key)
+        if fb or fa:
+            vb[vid] = {**_variant_label(ov), **fb}
+            va[vid] = {**_variant_label(nv), **fa}
+    if vb or va:
+        before["card_sets"] = vb
+        after["card_sets"] = va
+    return before, after, price_changed
+
+
+def _without_prices(card: Mapping[str, Any]) -> Dict[str, Any]:
+    out = {k: v for k, v in card.items() if k not in CARD_PRICE_FIELDS}
+    if isinstance(out.get("card_sets"), list):
+        out["card_sets"] = [
+            {k: v for k, v in s.items() if k not in VARIANT_PRICE_FIELDS} if isinstance(s, Mapping) else s
+            for s in out["card_sets"]
+        ]
+    return out
+
+
 def record_catalog_change(language: str, before_raw: Any, after_raw: Any) -> List[Dict[str, Any]]:
     """Record catalog (card database) changes: one entry per card for small edits,
-    one summarising entry for bulk changes such as a database refresh."""
+    one summarising entry for bulk changes such as a database refresh.
+
+    Bulk entries keep a compact diff in their blob (changed fields, added,
+    removed and changed variants; removed cards in full) instead of whole card
+    records. Price-only changes are counted, not stored (see #574 for price history).
+    """
     before = _cards_by_id(before_raw)
     after = _cards_by_id(after_raw)
     added = [cid for cid in after if cid not in before]
     removed = [cid for cid in before if cid not in after]
-    changed = [cid for cid in after if cid in before and before[cid] != after[cid]]
-    total = len(added) + len(removed) + len(changed)
-    if not total:
-        return []
+    candidates = [cid for cid in after if cid in before and before[cid] != after[cid]]
 
-    def _field_diff(cid: str):
-        fb, fa, _ = diff_mappings(dict(before[cid]), dict(after[cid]))
-        return fb, fa
+    diffs: Dict[str, Tuple[Dict[str, Any], Dict[str, Any]]] = {}
+    price_only: List[str] = []
+    price_changed_ids: List[str] = []
+    for cid in candidates:
+        fb, fa, price_changed = compact_card_diff(before[cid], after[cid])
+        if price_changed:
+            price_changed_ids.append(cid)
+        if fb or fa:
+            diffs[cid] = (fb, fa)
+        else:
+            price_only.append(cid)
+    changed = list(diffs)
+    total = len(added) + len(removed) + len(changed)
+    if not total and not price_only:
+        return []
 
     written: List[Dict[str, Any]] = []
     with audit.batch():
-        if total <= PER_CARD_ENTRY_LIMIT:
+        if total <= PER_CARD_ENTRY_LIMIT and len(price_only) <= PER_CARD_ENTRY_LIMIT:
             for cid in changed:
-                fb, fa = _field_diff(cid)
+                fb, fa = diffs[cid]
                 name = after[cid].get("name")
                 entry = audit.record("card", cid, "update", before=fb, after=fa,
                                      summary=f"Edited card {name}: {', '.join(sorted(set(fb) | set(fa)))}",
                                      metadata={"language": language})
                 if entry:
                     written.append(entry)
+            for cid in price_only:
+                entry = audit.record("card", cid, "update", before=None, after=None,
+                                     summary=f"Updated prices of card {after[cid].get('name')}",
+                                     metadata={"language": language, "price_only": True})
+                if entry:
+                    written.append(entry)
             for cid in added:
-                entry = audit.record("card", cid, "create", before=None, after=dict(after[cid]),
+                entry = audit.record("card", cid, "create", before=None, after=_without_prices(after[cid]),
                                      summary=f"Added card {after[cid].get('name')}", metadata={"language": language})
                 if entry:
                     written.append(entry)
@@ -419,28 +528,44 @@ def record_catalog_change(language: str, before_raw: Any, after_raw: Any) -> Lis
         detail_before: Dict[str, Any] = {}
         detail_after: Dict[str, Any] = {}
         for cid in (changed + added + removed)[:CATALOG_DETAIL_LIMIT]:
-            if cid in changed:
-                fb, fa = _field_diff(cid)
-                detail_before[cid], detail_after[cid] = fb, fa
-            elif cid in added:
+            if cid in diffs:
+                detail_before[cid], detail_after[cid] = diffs[cid]
+            elif cid in after:
                 detail_after[cid] = {"name": after[cid].get("name")}
             else:
                 detail_before[cid] = {"name": before[cid].get("name")}
+        variant_counts = {"added": 0, "removed": 0, "changed": 0}
+        for fb, fa in diffs.values():
+            vb, va = fb.get("card_sets") or {}, fa.get("card_sets") or {}
+            variant_counts["added"] += len(set(va) - set(vb))
+            variant_counts["removed"] += len(set(vb) - set(va))
+            variant_counts["changed"] += len(set(va) & set(vb))
+        is_create = before_raw is None
+        full_diff = None
+        if not is_create:
+            # Removed cards are kept whole so they can be restored; added cards
+            # without prices; changed cards as field-level diffs.
+            full_before = {cid: diffs[cid][0] for cid in changed}
+            full_before.update({cid: dict(before[cid]) for cid in removed})
+            full_after = {cid: diffs[cid][1] for cid in changed}
+            full_after.update({cid: _without_prices(after[cid]) for cid in added})
+            full_diff = {"before": full_before or None, "after": full_after or None}
         entry = audit.record(
-            "catalog", f"card_db/{language}", "bulk_update" if before_raw is not None else "create",
+            "catalog", f"card_db/{language}", "create" if is_create else "bulk_update",
             before=detail_before, after=detail_after,
-            summary=f"Catalog ({language}): {len(changed)} changed, {len(added)} added, {len(removed)} removed",
+            summary=(f"Catalog ({language}): {len(changed)} changed, {len(added)} added, {len(removed)} removed"
+                     + (f", prices of {len(price_changed_ids)} cards updated" if price_changed_ids else "")),
             metadata={
                 "stats": {"changed": len(changed), "added": len(added), "removed": len(removed),
+                          "price_only": len(price_only), "price_changed": len(price_changed_ids),
+                          "variants": variant_counts,
                           "truncated": int(total > CATALOG_DETAIL_LIMIT)},
                 "changed_ids": changed[:CATALOG_ID_LIMIT],
                 "added_ids": added[:CATALOG_ID_LIMIT],
                 "removed_ids": removed[:CATALOG_ID_LIMIT],
+                "price_changed_ids": price_changed_ids[:PRICE_ID_LIMIT],
             },
-            full_diff={
-                "before": {cid: before[cid] for cid in changed + removed} or None,
-                "after": {cid: after[cid] for cid in changed + added} or None,
-            },
+            full_diff=full_diff,
         )
         if entry:
             written.append(entry)
