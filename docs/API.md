@@ -32,7 +32,7 @@ UI pages and static files (`/`, `/settings`, `/images/...`) accept **only** the 
 - Keys live in `data/api_keys.json` (`schema_version: 1`, file mode `0600`). Only a per-key random salt and `HMAC-SHA256(salt, key)` are stored — never the key. Verification uses a constant-time comparison.
 - Key values are never logged, stored, or shown again after creation. Log lines refer to keys by id and name only.
 - Revoked keys stay in the file with `revoked_at` set so history entries can still name them.
-- `data/api_keys.json` holds credential material: exclude it from backups and exports, like `config.json` and `data/.storage_secret`.
+- `data/api_keys.json` holds credential material: exclude it, and its lock file `data/.api_keys.json.lock`, from backups and exports, like `config.json` and `data/.storage_secret`.
 - OpenYuGi does not terminate TLS. Send keys over the network only through an HTTPS reverse proxy.
 
 ## Scopes
@@ -50,7 +50,7 @@ Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
 `src/api/auth.py` provides the dependencies; the middleware has already authenticated the caller and stored a `Principal` on `request.state`.
 
 - **Every `/api` route must declare a scope.** Give each new router `dependencies=[Depends(require_method_scope)]` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`). Routes added to `src.api.routes.router` or `src.api.auth_routes.router` already have it; a new `APIRouter` does **not** inherit it.
-- The guard test in `tests/test_api_keys.py` walks every registered `/api` route (`unscoped_api_routes(main.app)`) and fails CI if one has no declared scope.
+- The guard test in `tests/test_api_keys.py` walks every registered `/api` route (`unscoped_api_routes(main.app)`) and fails CI if one has no declared scope. It also reports mounted sub-apps and raw Starlette/WebSocket routes under `/api/`: those bypass FastAPI dependencies, so they must enforce scopes themselves and say so with `setattr(app_or_endpoint, SCOPE_MARKER, "<scope>")` from `src/api/auth.py`.
 - Fail-closed default: independent of route dependencies, the middleware refuses non-read methods to keys below `write` (403), so a forgotten dependency never lets a `read` key mutate. It cannot infer `admin`, so admin routes must declare it.
 - Admin routes add `dependencies=[Depends(require_scope("admin"))]` (in `routes.py`: `dependencies=ADMIN`). Use it for catalog, backup, settings and key routes, **including admin `GET`s** that expose sensitive data.
 - A handler that needs the caller can take `principal: Principal = Depends(get_principal)`.
@@ -84,7 +84,7 @@ All authentication errors are JSON `{"detail": "..."}`:
 
 ### Rate limiting
 
-- **API keys**: only failed attempts are throttled. A valid key always authenticates, even from a throttled address, so nobody can lock a key holder out by sending bad keys.
+- **API keys**: only failed attempts are throttled. A valid key always authenticates, even from a throttled address, so nobody can lock a key holder out by sending bad keys. Guessing is prevented by the key itself (a 256-bit random secret), not by the throttle, which only limits noise and log volume.
 - **Sign-in page**: 10 failed attempts per client within 5 minutes block further sign-ins from that client until the window passes, even with the right password (passwords can be weak). The block is per address, so someone on the same network can delay the owner's sign-in for that time.
 - Limits are kept in memory per client address and reset on restart.
 - **Client address behind a proxy**: uvicorn rewrites the client address from `X-Forwarded-For` when the connection comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). With a reverse proxy on the same host that *appends* the real client address, limits are per real client. A proxy that passes a client-supplied `X-Forwarded-For` through unchanged lets clients choose their own address and evade the limit; configure the proxy to overwrite it. A proxy on another host is not trusted by default, so all its clients share one address. See #580.
