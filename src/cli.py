@@ -5,11 +5,19 @@ Run from the OpenYuGi root directory (where ``data/`` lives)::
     python -m src.cli api-key create --name mac-agent --scope write [--expires-days 90]
     python -m src.cli api-key list
     python -m src.cli api-key revoke <key-id>
+    python -m src.cli backup export [--output FILE] [--no-images]
+    python -m src.cli backup verify FILE
+    python -m src.cli backup restore FILE [--mode replace|merge] [--yes]   (dry run without --yes)
+    python -m src.cli history import-legacy [--dry-run]
+
+Stop the server before ``backup restore --yes``; start it again afterwards.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import sys
 from typing import Sequence
 
@@ -73,6 +81,69 @@ def _cmd_revoke(service: ApiKeyService, args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_json(value) -> None:
+    print(json.dumps(value, indent=2, default=str))
+
+
+def _cmd_backup_export(_service, args: argparse.Namespace) -> int:
+    from src.core.audit import audit
+    from src.services import backup_service
+
+    output = args.output or backup_service.default_export_path(args.data_dir)
+    try:
+        manifest = backup_service.export_bundle(output, args.data_dir, include_images=not args.no_images)
+    except backup_service.BackupError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    audit.record("backup", "export", "export", after=manifest["counts"],
+                 summary=f"Exported a backup ({manifest['counts']['files']} files)",
+                 metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"]})
+    _print_json({"output": output, "bytes": manifest["total_bytes"], "counts": manifest["counts"]})
+    return 0
+
+
+def _cmd_backup_verify(_service, args: argparse.Namespace) -> int:
+    from src.services import backup_service
+
+    try:
+        result = backup_service.verify_bundle(args.file)
+    except backup_service.BackupError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    manifest = result["manifest"]
+    _print_json({"ok": True, "files": result["files"], "bytes": result["bytes"],
+                 "format_version": manifest["format_version"], "created_at": manifest.get("created_at"),
+                 "app_version": manifest.get("app_version"), "counts": manifest.get("counts")})
+    return 0
+
+
+def _cmd_backup_restore(_service, args: argparse.Namespace) -> int:
+    from src.services import backup_service
+
+    try:
+        if not args.yes:
+            plan = backup_service.plan_restore(args.file, args.data_dir, args.mode)
+            _print_json({"dry_run": True, **plan})
+            print("Dry run only: nothing changed. Stop the server and add --yes to restore.", file=sys.stderr)
+            return 0
+        report = backup_service.restore_bundle(args.file, args.data_dir, args.mode,
+                                               convert_legacy=not args.no_legacy)
+    except backup_service.BackupError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 1
+    _print_json({k: v for k, v in report.items() if k != "plan"})
+    return 0 if report["verified"] else 1
+
+
+def _cmd_import_legacy(_service, args: argparse.Namespace) -> int:
+    from src.core.audit import AuditLog
+    from src.services.legacy_history import convert_legacy_history
+
+    report = convert_legacy_history(args.data_dir, AuditLog(os.path.join(args.data_dir, "audit")), args.dry_run)
+    _print_json(report if args.verbose else {k: v for k, v in report.items() if k != "files"})
+    return 0 if report["ok"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.cli", description="OpenYuGi administration")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -92,6 +163,32 @@ def build_parser() -> argparse.ArgumentParser:
     revoke = actions.add_parser("revoke", help="Revoke a key by id")
     revoke.add_argument("key_id")
     revoke.set_defaults(handler=_cmd_revoke)
+
+    backup = commands.add_parser("backup", help="Export, verify and restore whole-instance backups")
+    backup_actions = backup.add_subparsers(dest="action", required=True)
+    export = backup_actions.add_parser("export", help="Write a backup bundle (default: data/backups/)")
+    export.add_argument("--output", help="Bundle path (.zip)")
+    export.add_argument("--no-images", action="store_true", help="Leave out the card image cache")
+    export.set_defaults(handler=_cmd_backup_export)
+    verify = backup_actions.add_parser("verify", help="Check a bundle's manifest and checksums")
+    verify.add_argument("file")
+    verify.set_defaults(handler=_cmd_backup_verify)
+    restore = backup_actions.add_parser("restore", help="Dry run (default) or restore a bundle")
+    restore.add_argument("file")
+    restore.add_argument("--mode", choices=("replace", "merge"), default="replace")
+    restore.add_argument("--yes", action="store_true", help="Really restore (stop the server first)")
+    restore.add_argument("--no-legacy", action="store_true", help="Skip the legacy changelog conversion")
+    restore.set_defaults(handler=_cmd_backup_restore)
+
+    history = commands.add_parser("history", help="Audit history maintenance")
+    history_actions = history.add_subparsers(dest="action", required=True)
+    legacy = history_actions.add_parser("import-legacy", help="Convert data/changelogs into history (idempotent)")
+    legacy.add_argument("--dry-run", action="store_true")
+    legacy.add_argument("--verbose", action="store_true", help="Include the per-file report")
+    legacy.set_defaults(handler=_cmd_import_legacy)
+
+    for sub in (export, verify, restore, legacy):
+        sub.add_argument("--data-dir", default="data", help=argparse.SUPPRESS)
     return parser
 
 
