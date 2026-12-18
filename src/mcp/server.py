@@ -1,0 +1,700 @@
+"""OpenYuGi MCP server: tools for agents, as a thin layer over the REST API.
+
+Every tool is one or a few calls to ``/api/v1`` with the configured API key (see
+``client.py``); nothing reads or writes OpenYuGi's files directly. Results are
+kept small and say what changed, with the history ``correlation_id`` of the call
+(look it up with ``history_query(correlation_id=...)``).
+
+Tools are grouped by name prefix: ``info_``, ``catalog_``, ``collection_``,
+``storage_``, ``deck_``, ``history_``, ``settings_`` and ``keys_``, plus the
+feature-detected ``prices_``, ``purchases_``, ``scan_`` and ``backup_`` tools,
+which only work on servers that offer those routes (they say so otherwise).
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import functools
+import os
+from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Optional
+
+from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp_types import ToolAnnotations
+from pydantic import Field
+
+from src.mcp.client import ApiError, FeatureUnavailable, OpenYuGiApi, Result
+
+INSTRUCTIONS = """\
+OpenYuGi is a Yu-Gi-Oh! collection manager. These tools act through its API with an API key;
+the key's scope (read < write < admin) decides what is allowed, and every change is recorded in
+the history with the key name and source "mcp".
+Guidelines: look things up before changing them (catalog_search_cards, collection_list_cards);
+identify printings by set_code and rarity (or variant_id); ask the user before any tool marked
+DESTRUCTIVE and before bulk changes; cite the source of every price you record; after a change,
+report what changed and its correlation_id. Tools that need a newer OpenYuGi say so clearly.
+"""
+
+COLLECTION = Annotated[str, Field(description="Collection file name, e.g. main.json (see collection_list)")]
+CARD_ID = Annotated[int, Field(description="Card (passcode) id from the catalog, e.g. 89631139")]
+LANGUAGE = Annotated[str, Field(description="Card database language code", pattern=r"^[a-z]{2}$")]
+FOLDER = Annotated[str, Field(description="Deck folder path; 'main' is the root, nested as 'Tournament/2026'")]
+DETAIL_LIMIT = 50
+
+
+def _collection_summary(collection: Dict[str, Any]) -> Dict[str, Any]:
+    cards = collection.get("cards") or []
+    copies = 0
+    for card in cards:
+        for variant in card.get("variants") or []:
+            copies += sum(int(e.get("quantity") or 0) for e in variant.get("entries") or [])
+    return {"name": collection.get("name"), "distinct_cards": len(cards), "copies": copies}
+
+
+def _card_brief(card: Dict[str, Any]) -> Dict[str, Any]:
+    keys = ("id", "name", "type", "attribute", "race", "level", "atk", "def", "archetype")
+    brief = {k: card.get(k) for k in keys if card.get(k) is not None}
+    brief["printings"] = len(card.get("card_sets") or [])
+    return brief
+
+
+def _changed(result: Result, what: str, /, **details: Any) -> Dict[str, Any]:
+    out: Dict[str, Any] = {"ok": True, "changed": what}
+    out.update({k: v for k, v in details.items() if v is not None})
+    if result.correlation_id:
+        out["correlation_id"] = result.correlation_id
+        out["history"] = f"history_query(correlation_id='{result.correlation_id}') lists the recorded entries"
+    return out
+
+
+def build_server(api: OpenYuGiApi) -> MCPServer:
+    server = MCPServer("openyugi", instructions=INSTRUCTIONS)
+
+    def tool(*, read_only: bool = False, destructive: bool = False, idempotent: bool = False,
+             needs: Optional[tuple] = None):
+        """Register a tool. ``needs=(method, path, feature)`` feature-detects an optional route."""
+
+        def decorate(func: Callable[..., Awaitable[Any]]):
+            @functools.wraps(func)
+            async def wrapper(*args: Any, **kwargs: Any) -> Dict[str, Any]:
+                try:
+                    if needs:
+                        await api.require(*needs)
+                    result = await func(*args, **kwargs)
+                except (ApiError, FeatureUnavailable) as exc:
+                    raise ToolError(str(exc)) from None
+                # One structured JSON object per call (a bare list would become many content blocks).
+                return result if isinstance(result, dict) else {"items": result}
+
+
+            annotations = ToolAnnotations(read_only_hint=read_only, destructive_hint=destructive,
+                                          idempotent_hint=idempotent or read_only, open_world_hint=False)
+            return server.tool(annotations=annotations)(wrapper)
+
+        return decorate
+
+    async def call(method: str, path: str, **kwargs: Any) -> Result:
+        return await api.request(method, path, **kwargs)
+
+    # ------------------------------------------------------------------ info
+
+    @tool(read_only=True)
+    async def info_whoami() -> Dict[str, Any]:
+        """Who the API key is (name, scope) and which optional OpenYuGi features this server offers."""
+        me = (await call("GET", "/auth/me")).data
+        routes = await api.routes()
+        features = {
+            "catalog_admin": ("PATCH", "/api/v1/db/cards/{card_id}") in routes,
+            "prices": ("POST", "/api/v1/prices/points") in routes,
+            "purchases": ("POST", "/api/v1/purchases") in routes,
+            "scan": ("POST", "/api/v1/scan") in routes,
+            "backup": ("GET", "/api/v1/backup/export") in routes,
+        }
+        return {"me": me, "features": features}
+
+    @tool(read_only=True)
+    async def info_describe_route(
+        method: Annotated[str, Field(description="HTTP method, e.g. POST")],
+        path: Annotated[str, Field(description="Route template, e.g. /prices/points or /api/v1/prices/points")],
+    ) -> Dict[str, Any]:
+        """The OpenAPI description (parameters, body schema) of one OpenYuGi API route. Use it to build
+        the `body` of tools that take a free-form body (prices, purchases)."""
+        return await api.describe(method, path)
+
+    # ------------------------------------------------------------------ catalog (read)
+
+    @tool(read_only=True)
+    async def catalog_search_cards(
+        name: Annotated[Optional[str], Field(description="Part of the card name")] = None,
+        archetype: Optional[str] = None,
+        type: Annotated[Optional[str], Field(description="e.g. 'Spell Card', 'Effect Monster'")] = None,
+        attribute: Optional[str] = None,
+        race: Optional[str] = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 20,
+    ) -> Dict[str, Any]:
+        """Search the card catalog (all cards OpenYuGi knows). Returns brief matches; use
+        catalog_get_card for printings (set codes, rarities, variant ids)."""
+        if not any((name, archetype, type, attribute, race)):
+            raise ToolError("Give at least one filter (name, archetype, type, attribute or race)")
+        cards = (await call("GET", "/db/cards", params={"name": name, "archetype": archetype, "type": type,
+                                                       "attribute": attribute, "race": race})).data
+        return {"total": len(cards), "cards": [_card_brief(c) for c in cards[:limit]]}
+
+    @tool(read_only=True)
+    async def catalog_get_card(card_id: CARD_ID) -> Dict[str, Any]:
+        """One catalog card with its text and every printing (set_code, set_rarity, variant_id, image id)."""
+        return (await call("GET", f"/db/cards/{card_id}")).data
+
+    @tool(read_only=True)
+    async def catalog_list_sets(
+        query: Annotated[Optional[str], Field(description="Filter by set name or code")] = None,
+        limit: Annotated[int, Field(ge=1, le=1000)] = 50,
+    ) -> Dict[str, Any]:
+        """Known sets (code, name, release date)."""
+        sets = (await call("GET", "/db/sets")).data
+        if query:
+            q = query.lower()
+            sets = [s for s in sets if q in str(s.get("name", "")).lower() or q in str(s.get("code", "")).lower()]
+        return {"total": len(sets), "sets": sets[:limit]}
+
+    @tool(read_only=True)
+    async def catalog_get_set(set_code: Annotated[str, Field(description="Set code or prefix, e.g. LOB")]) -> Dict[str, Any]:
+        """A set with the cards printed in it."""
+        return (await call("GET", f"/db/sets/{set_code}")).data
+
+    # ------------------------------------------------------------------ catalog (admin)
+
+    @tool()
+    async def catalog_import_from_yugipedia(
+        url: Annotated[str, Field(description="https://yugipedia.com/wiki/... page of a card or a set")],
+        kind: Literal["card", "set"] = "card",
+    ) -> Dict[str, Any]:
+        """Import a card or a whole set from Yugipedia into the catalog (admin key). Use for cards the
+        downloaded database does not have yet."""
+        r = await call("POST", f"/db/import/{kind}", json={"url": url})
+        return _changed(r, f"Imported {kind} from Yugipedia", result=r.data)
+
+    CATALOG = "catalog administration (catalog overlay)"
+
+    @tool(needs=("PATCH", "/db/cards/{card_id}", CATALOG))
+    async def catalog_edit_card(
+        card_id: CARD_ID,
+        fields: Annotated[Dict[str, Any], Field(description=(
+            "Fields to change: name, type, frameType, desc, typeline, race, atk, def, level, scale, "
+            "linkval, linkmarkers, attribute, archetype"))],
+        language: LANGUAGE = "en",
+    ) -> Dict[str, Any]:
+        """Edit catalog card details (admin key). Kept as a local edit that survives database refreshes."""
+        r = await call("PATCH", f"/db/cards/{card_id}", json=fields, params={"language": language})
+        return _changed(r, f"Edited card {card_id}: {', '.join(sorted(fields))}", card=_card_brief(r.data))
+
+    @tool(needs=("POST", "/db/cards", CATALOG))
+    async def catalog_create_custom_card(
+        name: str,
+        type: Annotated[str, Field(description="e.g. 'Effect Monster', 'Spell Card'")],
+        fields: Annotated[Optional[Dict[str, Any]], Field(description="Other card fields (desc, atk, ...), optional id")] = None,
+        language: LANGUAGE = "en",
+    ) -> Dict[str, Any]:
+        """Create a card that is not in the downloaded database (admin key). Add printings with
+        catalog_add_variant."""
+        body = {**(fields or {}), "name": name, "type": type}
+        r = await call("POST", "/db/cards", json=body, params={"language": language})
+        return _changed(r, f"Created custom card {r.data.get('id')}", card=_card_brief(r.data))
+
+    @tool(destructive=True, needs=("DELETE", "/db/cards/{card_id}", CATALOG))
+    async def catalog_delete_card(card_id: CARD_ID, language: LANGUAGE = "en") -> Dict[str, Any]:
+        """DESTRUCTIVE: remove a card from the catalog (admin key; stays removed after refreshes).
+        Ask the user first."""
+        r = await call("DELETE", f"/db/cards/{card_id}", params={"language": language})
+        return _changed(r, f"Deleted card {card_id}", message=r.data.get("message"))
+
+    @tool(needs=("POST", "/db/cards/{card_id}/variants", CATALOG))
+    async def catalog_add_variant(
+        card_id: CARD_ID,
+        set_code: Annotated[str, Field(description="e.g. LOB-EN001")],
+        set_rarity: Annotated[str, Field(description="e.g. Ultra Rare")],
+        image_id: Annotated[Optional[int], Field(description="Artwork id (card_images) if not the default")] = None,
+        set_name: Optional[str] = None,
+        language: LANGUAGE = "en",
+    ) -> Dict[str, Any]:
+        """Add a printing (set code + rarity + artwork) to a catalog card (admin key)."""
+        body = {"set_code": set_code, "set_rarity": set_rarity, "image_id": image_id, "set_name": set_name}
+        r = await call("POST", f"/db/cards/{card_id}/variants",
+                       json={k: v for k, v in body.items() if v is not None}, params={"language": language})
+        return _changed(r, f"Added {set_code} {set_rarity} to card {card_id}", variant=r.data)
+
+    @tool(needs=("PATCH", "/db/cards/{card_id}/variants/{variant_id}", CATALOG))
+    async def catalog_edit_variant(
+        card_id: CARD_ID,
+        variant_id: str,
+        set_code: Optional[str] = None,
+        set_rarity: Optional[str] = None,
+        image_id: Optional[int] = None,
+        cardmarket_url: Optional[str] = None,
+        language: LANGUAGE = "en",
+    ) -> Dict[str, Any]:
+        """Change a printing's set code, rarity, artwork or Cardmarket link (admin key). Refused (409)
+        if it would duplicate another printing of the card."""
+        body = {"set_code": set_code, "set_rarity": set_rarity, "image_id": image_id, "cardmarket_url": cardmarket_url}
+        body = {k: v for k, v in body.items() if v is not None}
+        if not body:
+            raise ToolError("Nothing to change")
+        r = await call("PATCH", f"/db/cards/{card_id}/variants/{variant_id}", json=body, params={"language": language})
+        return _changed(r, f"Edited variant {variant_id} of card {card_id}", variant=r.data)
+
+    @tool(destructive=True, needs=("DELETE", "/db/cards/{card_id}/variants/{variant_id}", CATALOG))
+    async def catalog_delete_variant(card_id: CARD_ID, variant_id: str, language: LANGUAGE = "en") -> Dict[str, Any]:
+        """DESTRUCTIVE: remove one printing from a catalog card (admin key). Ask the user first."""
+        r = await call("DELETE", f"/db/cards/{card_id}/variants/{variant_id}", params={"language": language})
+        return _changed(r, f"Deleted variant {variant_id} of card {card_id}")
+
+    @tool(needs=("POST", "/db/sets/{prefix}/rename", CATALOG))
+    async def catalog_rename_set_prefix(
+        prefix: Annotated[str, Field(description="Current set prefix, e.g. LOB")],
+        new_prefix: str,
+        language: LANGUAGE = "en",
+    ) -> Dict[str, Any]:
+        """Rename a set prefix on every printing (admin key), e.g. WC08 -> WC8X. Also applies to printings a
+        later refresh brings back. Ask the user first: it changes many printings."""
+        r = await call("POST", f"/db/sets/{prefix}/rename", json={"new_prefix": new_prefix}, params={"language": language})
+        return _changed(r, f"Renamed {prefix} to {new_prefix}", count=r.data.get("count"))
+
+    @tool(needs=("POST", "/db/sets/{prefix}/rarities", CATALOG))
+    async def catalog_add_set_rarity(prefix: str, rarity: str, language: LANGUAGE = "en") -> Dict[str, Any]:
+        """Add a rarity to every card of a set (admin key), e.g. a reprint in Quarter Century Secret Rare."""
+        r = await call("POST", f"/db/sets/{prefix}/rarities", json={"rarity": rarity}, params={"language": language})
+        return _changed(r, f"Added {rarity} to set {prefix}", count=r.data.get("count"))
+
+    @tool(destructive=True, needs=("DELETE", "/db/sets/{prefix}", CATALOG))
+    async def catalog_delete_set(prefix: str, language: LANGUAGE = "en") -> Dict[str, Any]:
+        """DESTRUCTIVE: remove every printing of a set from the catalog (admin key). Ask the user first."""
+        r = await call("DELETE", f"/db/sets/{prefix}", params={"language": language})
+        return _changed(r, f"Deleted set {prefix}", count=r.data.get("count"))
+
+    @tool(needs=("POST", "/db/refresh", CATALOG))
+    async def catalog_refresh_database(language: LANGUAGE = "en") -> Dict[str, Any]:
+        """Download the card database again (admin key). Local catalog edits are re-applied."""
+        r = await call("POST", "/db/refresh", json={"language": language})
+        return _changed(r, "Card database refreshed", result=r.data)
+
+    @tool(read_only=True, needs=("GET", "/db/overlay/summary", CATALOG))
+    async def catalog_local_edits_summary() -> Dict[str, Any]:
+        """Counts of local catalog edits (custom cards, edited cards, variants, set rules) and the
+        one-time migration status per language."""
+        return (await call("GET", "/db/overlay/summary")).data
+
+    @tool(read_only=True, needs=("GET", "/db/overlay/migration/report", CATALOG))
+    async def catalog_migration_report(
+        language: LANGUAGE = "en",
+        kind: Annotated[Optional[str], Field(description=(
+            "Only this section: possible_deletions, field_edits, custom_cards, variant_adds, variant_edits"))] = None,
+        state: Annotated[Optional[Literal["pending", "applied", "dismissed"]], Field(
+            description="For possible_deletions: only rows in this state")] = None,
+        limit: Annotated[int, Field(ge=1, le=1000)] = 100,
+    ) -> Dict[str, Any]:
+        """The one-time catalog migration report (admin key): what was kept from the old database and the
+        possible deletions to decide on."""
+        report = (await call("GET", "/db/overlay/migration/report", params={"language": language})).data
+        items = report.get("items") or {}
+        sections = [kind] if kind else list(items)
+        out = {k: v for k, v in report.items() if k != "items"}
+        for name in sections:
+            rows = items.get(name) or []
+            if state:
+                rows = [r for r in rows if r.get("state", "pending") == state]
+            out[name] = {"total": len(rows), "rows": [{k: v for k, v in r.items() if k != "card"} for r in rows[:limit]]}
+        return out
+
+    @tool(destructive=True, needs=("POST", "/db/overlay/migration/possible-deletions", CATALOG))
+    async def catalog_resolve_possible_deletions(
+        action: Literal["apply", "dismiss", "undo"],
+        ids: Annotated[Optional[List[str]], Field(description="Row ids from catalog_migration_report; omit for all eligible rows")] = None,
+        language: LANGUAGE = "en",
+    ) -> Dict[str, Any]:
+        """Decide possible deletions from the migration report (admin key). DESTRUCTIVE for action='apply':
+        it hides those printings; confirm with the user. 'dismiss' keeps them, 'undo' restores applied ones."""
+        body: Dict[str, Any] = {"action": action}
+        if ids is not None:
+            body["ids"] = ids
+        r = await call("POST", "/db/overlay/migration/possible-deletions", json=body, params={"language": language})
+        return _changed(r, f"{action}: {r.data.get('changed')} possible deletions", ids=r.data.get("ids"))
+
+    @tool(read_only=True, needs=("GET", "/banlists", CATALOG))
+    async def catalog_banlists(name: Annotated[Optional[str], Field(description="Banlist name; omit to list them")] = None) -> Dict[str, Any]:
+        """List banlists, or get one (card id -> status)."""
+        return (await call("GET", f"/banlists/{name}" if name else "/banlists")).data
+
+    # ------------------------------------------------------------------ collections
+
+    @tool(read_only=True)
+    async def collection_list() -> Dict[str, Any]:
+        """Collection files (use the file name, e.g. main.json, in the other tools)."""
+        return (await call("GET", "/collections")).data
+
+    @tool(read_only=True)
+    async def collection_list_cards(
+        collection: COLLECTION,
+        name: Annotated[Optional[str], Field(description="Part of the card name")] = None,
+        card_id: Optional[int] = None,
+        archetype: Optional[str] = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = DETAIL_LIMIT,
+    ) -> Dict[str, Any]:
+        """Cards in a collection with their printings and entries (quantity, condition, language, edition,
+        storage). Filter to keep results small."""
+        cards = (await call("GET", f"/collections/{collection}/cards",
+                            params={"name": name, "card_id": card_id, "archetype": archetype})).data["cards"]
+        return {"total": len(cards), "cards": cards[:limit]}
+
+    @tool(read_only=True)
+    async def collection_summary(collection: COLLECTION) -> Dict[str, Any]:
+        """Name, description and counts of a collection."""
+        data = (await call("GET", f"/collections/{collection}")).data
+        return {**_collection_summary(data), "description": data.get("description")}
+
+    @tool()
+    async def collection_create(name: str) -> Dict[str, Any]:
+        """Create an empty collection (returns its file name for the other tools)."""
+        r = await call("POST", "/collections", json={"name": name})
+        return _changed(r, f"Created collection {name}", collection=_collection_summary(r.data))
+
+    @tool()
+    async def collection_add_card(
+        collection: COLLECTION,
+        card_id: CARD_ID,
+        set_code: Annotated[str, Field(description="Printing's set code, e.g. LOB-EN001")],
+        rarity: Annotated[str, Field(description="Printing's rarity, e.g. Ultra Rare")],
+        quantity: Annotated[int, Field(gt=0)] = 1,
+        condition: Annotated[str, Field(description="Mint, Near Mint, Excellent, Good, Light Played, Played, Poor")] = "Near Mint",
+        language: Annotated[str, Field(description="Card language: EN, DE, FR, IT, ES, PT, JP, KR, ...")] = "EN",
+        first_edition: bool = False,
+        storage_location: Annotated[Optional[str], Field(description="Existing storage name; omit for unassigned")] = None,
+        image_id: Optional[int] = None,
+        variant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Add copies of a card printing to a collection. Look up set_code/rarity with catalog_get_card."""
+        body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
+                "condition": condition, "language": language, "first_edition": first_edition,
+                "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id}
+        r = await call("POST", f"/collections/{collection}/cards", json={k: v for k, v in body.items() if v is not None})
+        return _changed(r, f"Added {quantity}x {card_id} {set_code} {rarity} to {collection}",
+                        collection=_collection_summary(r.data["collection"]))
+
+    @tool(destructive=True)
+    async def collection_set_quantity(
+        collection: COLLECTION,
+        card_id: CARD_ID,
+        set_code: str,
+        rarity: str,
+        quantity: Annotated[int, Field(ge=0, description="New total for this entry; 0 removes it")],
+        condition: str = "Near Mint",
+        language: str = "EN",
+        first_edition: bool = False,
+        storage_location: Optional[str] = None,
+        variant_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Set the quantity of one entry (printing + condition + language + edition + storage). Lowering it
+        removes copies: DESTRUCTIVE when it goes down, confirm with the user."""
+        body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
+                "condition": condition, "language": language, "first_edition": first_edition,
+                "storage_location": storage_location, "variant_id": variant_id}
+        r = await call("PATCH", f"/collections/{collection}/cards/{card_id}",
+                       json={k: v for k, v in body.items() if v is not None})
+        return _changed(r, f"Set {card_id} {set_code} {rarity} to {quantity} in {collection}",
+                        collection=_collection_summary(r.data["collection"]))
+
+    @tool(destructive=True)
+    async def collection_remove_card(
+        collection: COLLECTION,
+        card_id: CARD_ID,
+        variant_id: Optional[str] = None,
+        set_code: Optional[str] = None,
+        rarity: Optional[str] = None,
+        language: Optional[str] = None,
+        condition: Optional[str] = None,
+        first_edition: Optional[bool] = None,
+    ) -> Dict[str, Any]:
+        """DESTRUCTIVE: remove copies of a card from a collection (all copies matching the filters; with no
+        filters, every copy of the card). Confirm with the user first."""
+        params = {"variant_id": variant_id, "set_code": set_code, "rarity": rarity, "language": language,
+                  "condition": condition, "first_edition": first_edition}
+        r = await call("DELETE", f"/collections/{collection}/cards/{card_id}", params=params)
+        return _changed(r, f"Removed card {card_id} copies from {collection}",
+                        collection=_collection_summary(r.data["collection"]))
+
+    @tool()
+    async def collection_edit_entry(
+        collection: COLLECTION,
+        entry: Annotated[Dict[str, Any], Field(description=(
+            "The entry to change: card_id, variant_id (or set_code + rarity), condition, language, "
+            "first_edition, storage_location, storage_position"))],
+        changes: Annotated[Dict[str, Any], Field(description=(
+            "Fields to change: condition, language, first_edition, storage_location, storage_position, "
+            "quantity (0 removes), purchase_price, market_value, purchase_date (YYYY-MM-DD)"))],
+    ) -> Dict[str, Any]:
+        """Change one entry's condition, language, edition, storage, quantity or purchase details."""
+        r = await call("PATCH", f"/collections/{collection}/entries", json={"entry": entry, "changes": changes})
+        return _changed(r, f"Edited an entry of card {entry.get('card_id')} in {collection}",
+                        fields=sorted(changes), collection=_collection_summary(r.data))
+
+    @tool()
+    async def collection_move_entry(
+        collection: COLLECTION,
+        entry: Annotated[Dict[str, Any], Field(description="The entry, as for collection_edit_entry")],
+        to_storage: Annotated[Optional[str], Field(description="Destination storage name; null = unassigned")],
+        quantity: Annotated[int, Field(ge=1)] = 1,
+        to_position: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Move copies of an entry to another storage location (box, binder, ...)."""
+        body = {"entry": entry, "to_storage": to_storage, "to_position": to_position, "quantity": quantity}
+        r = await call("POST", f"/collections/{collection}/entries/move", json=body)
+        return _changed(r, f"Moved {quantity} copies to {to_storage or 'unassigned'}",
+                        collection=_collection_summary(r.data))
+
+    @tool(destructive=True)
+    async def collection_batch(
+        collection: COLLECTION,
+        operations: Annotated[List[Dict[str, Any]], Field(description=(
+            "Up to 1000 operations, each with op = add | set | remove | edit | move and that operation's "
+            "fields (see info_describe_route('POST', '/collections/{filename}/batch')). All or nothing."))],
+        description: Annotated[Optional[str], Field(description="Shown in the undo log")] = None,
+    ) -> Dict[str, Any]:
+        """Apply many collection changes at once, all or nothing, as one history operation. May remove
+        copies (set/remove): confirm bulk changes with the user."""
+        body: Dict[str, Any] = {"operations": operations}
+        if description:
+            body["description"] = description
+        r = await call("POST", f"/collections/{collection}/batch", json=body)
+        return _changed(r, f"Applied {r.data.get('applied')} operations to {collection}",
+                        collection=_collection_summary(r.data["collection"]))
+
+    # ------------------------------------------------------------------ storage
+
+    @tool(read_only=True)
+    async def storage_list(collection: COLLECTION) -> Dict[str, Any]:
+        """Storage locations (boxes, binders, ...) of a collection with card counts."""
+        return (await call("GET", f"/collections/{collection}/storage")).data
+
+    @tool()
+    async def storage_create(
+        collection: COLLECTION,
+        name: str,
+        type: Annotated[Optional[str], Field(description="e.g. Box, Binder, Deck Box")] = None,
+        description: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create a storage location in a collection."""
+        body = {k: v for k, v in {"name": name, "type": type, "description": description}.items() if v is not None}
+        r = await call("POST", f"/collections/{collection}/storage", json=body)
+        return _changed(r, f"Created storage {name}", storage=r.data)
+
+    # ------------------------------------------------------------------ decks
+
+    @tool(read_only=True)
+    async def deck_list(
+        query: Annotated[str, Field(description="Text search over name, folder, notes, format, tags")] = "",
+        folder: Optional[str] = None,
+        collection: Annotated[Optional[str], Field(description="Compute ownership % against this collection")] = None,
+    ) -> Dict[str, Any]:
+        """Decks with folder, size, tags and (with a collection) ownership percentage."""
+        return (await call("GET", "/decks", params={"q": query or None, "folder": folder, "collection": collection})).data
+
+    @tool(read_only=True)
+    async def deck_get(name: str, folder: FOLDER = "main") -> Dict[str, Any]:
+        """A deck's main, extra and side card ids."""
+        return (await call("GET", f"/decks/{name}", params={"folder": folder})).data
+
+    @tool()
+    async def deck_create(
+        name: str,
+        main: List[int],
+        extra: List[int] = [],
+        side: List[int] = [],
+        folder: FOLDER = "main",
+    ) -> Dict[str, Any]:
+        """Create a deck from card ids (one id per copy)."""
+        r = await call("POST", "/decks", json={"name": name, "folder": folder, "main": main, "extra": extra, "side": side})
+        return _changed(r, f"Created deck {name}", deck=r.data)
+
+    @tool(destructive=True)
+    async def deck_save(name: str, main: List[int], extra: List[int] = [], side: List[int] = [],
+                        folder: FOLDER = "main") -> Dict[str, Any]:
+        """Replace a deck's cards with exactly these lists (cards not listed are removed from the deck)."""
+        r = await call("PUT", f"/decks/{name}", json={"main": main, "extra": extra, "side": side},
+                       params={"folder": folder})
+        return _changed(r, f"Saved deck {name}", deck=r.data)
+
+    @tool()
+    async def deck_import(
+        url: Annotated[Optional[str], Field(description="https://ygoprodeck.com/deck/... link")] = None,
+        ydk: Annotated[Optional[str], Field(description="YDK file content")] = None,
+        name: Optional[str] = None,
+        folder: FOLDER = "main",
+        overwrite: Annotated[bool, Field(description="Replace an existing deck of the same name (destructive)")] = False,
+    ) -> Dict[str, Any]:
+        """Import a deck from a YGOPRODeck link or YDK text."""
+        if not (url or ydk):
+            raise ToolError("Give url or ydk")
+        body = {"url": url, "ydk": ydk, "name": name, "folder": folder, "overwrite": overwrite}
+        r = await call("POST", "/decks/import", json={k: v for k, v in body.items() if v is not None})
+        return _changed(r, f"Imported deck {r.data.get('name')}", deck=r.data)
+
+    @tool(read_only=True)
+    async def deck_ownership(name: str, collection: COLLECTION, folder: FOLDER = "main") -> Dict[str, Any]:
+        """Which cards of a deck the collection owns and which are missing."""
+        return (await call("GET", f"/decks/{name}/ownership", params={"collection": collection, "folder": folder})).data
+
+    # ------------------------------------------------------------------ history
+
+    @tool(read_only=True)
+    async def history_query(
+        entity_type: Annotated[Optional[str], Field(description="e.g. collection, deck, catalog, catalog_overlay, price")] = None,
+        entity_id: Optional[str] = None,
+        actor: Annotated[Optional[str], Field(description="Key or user name")] = None,
+        source: Annotated[Optional[str], Field(description="ui, api, mcp, import, scan, system")] = None,
+        action: Optional[str] = None,
+        since: Annotated[Optional[str], Field(description="ISO date or date-time")] = None,
+        until: Optional[str] = None,
+        q: Annotated[Optional[str], Field(description="Text search over the whole entry")] = None,
+        correlation_id: Annotated[Optional[str], Field(description="Entries of one call (returned by changing tools)")] = None,
+        limit: Annotated[int, Field(ge=1, le=500)] = 20,
+        offset: Annotated[int, Field(ge=0)] = 0,
+    ) -> Dict[str, Any]:
+        """Search the audit history (newest first): who changed what, when, from where."""
+        params = {"entity_type": entity_type, "entity_id": entity_id, "actor": actor, "source": source,
+                  "action": action, "since": since, "until": until, "q": q, "correlation_id": correlation_id,
+                  "limit": limit, "offset": offset}
+        return (await call("GET", "/history", params=params)).data
+
+    @tool(read_only=True)
+    async def history_get_entry(entry_id: str, full: Annotated[bool, Field(description="Include the full stored diff")] = False) -> Dict[str, Any]:
+        """One history entry; with full=True also its complete before/after diff."""
+        return (await call("GET", f"/history/{entry_id}/full" if full else f"/history/{entry_id}")).data
+
+    @tool(read_only=True)
+    async def history_status() -> Dict[str, Any]:
+        """Health of the history log (pending writes, storage used)."""
+        return (await call("GET", "/history/status")).data
+
+    # ------------------------------------------------------------------ settings and keys (admin)
+
+    @tool(read_only=True)
+    async def settings_get() -> Dict[str, Any]:
+        """App and scanner settings (admin key). Secrets are never returned."""
+        return (await call("GET", "/settings")).data
+
+    @tool()
+    async def settings_update(
+        area: Literal["app", "scanner"],
+        changes: Annotated[Dict[str, Any], Field(description="Settings to change (see settings_get for names)")],
+    ) -> Dict[str, Any]:
+        """Change app or scanner settings (admin key). Ask the user first."""
+        r = await call("PATCH", f"/settings/{area}", json=changes)
+        return _changed(r, f"Updated {area} settings: {', '.join(sorted(changes))}")
+
+    @tool(read_only=True)
+    async def keys_list() -> Dict[str, Any]:
+        """API keys (admin key): name, scope, prefix, created, last used, expiry. Key values are never shown."""
+        return (await call("GET", "/keys")).data
+
+    # ------------------------------------------------------------------ prices (feature-detected, #603)
+
+    PRICES = "prices"
+
+    @tool(needs=("POST", "/prices/points", PRICES))
+    async def prices_record(
+        points: Annotated[List[Dict[str, Any]], Field(description=(
+            "Price points: {subject: {kind: variant|card|set|product, card_id, variant_id, set_code, ...}, "
+            "source (e.g. cardmarket-priceguide or agent:<name>), currency, price, observed_at (YYYY-MM-DD), "
+            "price_type (trend, low, ...), source_url}. See info_describe_route('POST', '/prices/points')."))],
+    ) -> Dict[str, Any]:
+        """Record observed prices. Always give the real source and source_url of each price."""
+        if len(points) == 1:
+            r = await call("POST", "/prices/points", json=points[0])
+        else:
+            await api.require("POST", "/prices/points/batch", PRICES)
+            r = await call("POST", "/prices/points/batch", json={"points": points})
+        return _changed(r, f"Recorded prices: {r.data.get('accepted')} accepted", result=r.data)
+
+    @tool(read_only=True, needs=("GET", "/prices/history", PRICES))
+    async def prices_query(
+        latest: Annotated[bool, Field(description="Only the newest point of each series")] = True,
+        card_id: Optional[str] = None,
+        variant_id: Optional[str] = None,
+        set_code: Optional[str] = None,
+        source: Optional[str] = None,
+        currency: Optional[str] = None,
+        since: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Price history (or latest prices) of a card, printing or set."""
+        params = {"card_id": card_id, "variant_id": variant_id, "set_code": set_code, "source": source,
+                  "currency": currency}
+        if latest:
+            await api.require("GET", "/prices/latest", PRICES)
+            return (await call("GET", "/prices/latest", params=params)).data
+        return (await call("GET", "/prices/history", params={**params, "since": since})).data
+
+    # ------------------------------------------------------------------ purchases (feature-detected, #603)
+
+    PURCHASES = "purchases"
+
+    @tool(needs=("POST", "/purchases", PURCHASES))
+    async def purchases_record(
+        order: Annotated[Dict[str, Any], Field(description=(
+            "The purchase (seller, date, items, totals, ...); see info_describe_route('POST', '/purchases')"))],
+    ) -> Dict[str, Any]:
+        """Record a purchase (e.g. a Cardmarket order)."""
+        r = await call("POST", "/purchases", json=order)
+        return _changed(r, "Recorded a purchase", purchase=r.data)
+
+    @tool(read_only=True, needs=("GET", "/purchases", PURCHASES))
+    async def purchases_list(params: Annotated[Optional[Dict[str, Any]], Field(description="Filters; see info_describe_route('GET', '/purchases')")] = None) -> Dict[str, Any]:
+        """List recorded purchases (orders with seller, date, items and totals)."""
+        return (await call("GET", "/purchases", params=params or {})).data
+
+    # ------------------------------------------------------------------ scan (feature-detected, #575)
+
+    SCAN = "photo scan"
+
+    @tool(read_only=True, needs=("POST", "/scan", SCAN))
+    async def scan_photo(
+        image_base64: Annotated[str, Field(description="The photo (JPEG/PNG), base64-encoded")],
+        rotation: Literal[0, 90, 180, 270] = 0,
+        max_candidates: Annotated[int, Field(ge=1, le=20)] = 5,
+    ) -> Dict[str, Any]:
+        """Identify the card on a photo. Returns ranked candidates and a scan_id; nothing is added. Confirm the
+        printing with the user when unsure, then call scan_commit."""
+        try:
+            base64.b64decode(image_base64, validate=True)
+        except (binascii.Error, ValueError):
+            raise ToolError("image_base64 is not valid base64") from None
+        return (await call("POST", "/scan", json={"image_base64": image_base64},
+                           params={"rotation": rotation, "max_candidates": max_candidates})).data
+
+    @tool(needs=("POST", "/scan/{scan_id}/commit", SCAN))
+    async def scan_commit(
+        scan_id: str,
+        choice: Annotated[Dict[str, Any], Field(description=(
+            "rank of the chosen candidate, collection, quantity, condition, language, ...; "
+            "see info_describe_route('POST', '/scan/{scan_id}/commit')"))],
+    ) -> Dict[str, Any]:
+        """Add the chosen candidate of a scan to a collection."""
+        r = await call("POST", f"/scan/{scan_id}/commit", json=choice)
+        collection = r.data.get("collection") if isinstance(r.data, dict) else None
+        return _changed(r, "Added the scanned card", collection=_collection_summary(collection) if collection else None)
+
+    # ------------------------------------------------------------------ backup (feature-detected, #602)
+
+    @tool(needs=("GET", "/backup/export", "backup"))
+    async def backup_export(
+        save_to: Annotated[str, Field(description="Where to write the backup .zip on this machine (must not exist)")],
+    ) -> Dict[str, Any]:
+        """Download a full backup (admin key) and save it to a new local file."""
+        path = os.path.abspath(os.path.expanduser(save_to))
+        if os.path.exists(path):
+            raise ToolError("save_to already exists; choose a new file name")
+        r = await call("GET", "/backup/export", raw=True)
+        with open(path, "xb") as handle:
+            handle.write(r.data)
+        return {"ok": True, "saved_to": path, "bytes": len(r.data)}
+
+    return server

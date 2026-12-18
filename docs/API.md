@@ -108,7 +108,7 @@ nested folders as `Tournament/2026`). Every file and folder name is checked agai
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
 | History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`) |
 
-Every change is recorded in the history with the calling key as actor. Conflicts give `409`
+Every change is recorded in the history with the calling key as actor. A key's mutating request is one history batch: its correlation id is returned in the `X-OpenYuGi-Correlation-Id` response header (a client may propose one in the request header of the same name, 8–64 letters, digits, `-`, `_`), so `GET /history?correlation_id=...` finds exactly that call's entries. Conflicts give `409`
 (name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the
 UI knows (`EN`, `DE`, `FR`, `IT`, `ES`, `PT`, `JP`, `KR`, ...), `purchase_date` an ISO date
 (`2026-12-01`) or date-time, and copies can only be added to a storage location that exists;

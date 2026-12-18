@@ -1,4 +1,5 @@
 import asyncio
+import re
 from urllib.parse import quote
 
 from nicegui import app
@@ -8,6 +9,7 @@ from starlette.responses import JSONResponse, RedirectResponse, Response
 
 from src.api.auth import PRINCIPAL_STATE_ATTR, READ_METHODS, Principal
 from src.core.actor_context import Actor, reset_current_actor, set_current_actor
+from src.core.audit import audit
 from src.services.api_key_service import api_key_auth_limiter, api_key_service, scope_allows
 from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY, auth_service
 
@@ -16,6 +18,10 @@ PUBLIC_PATHS = {'/login', '/login/callback', '/_nicegui_ws'}
 PUBLIC_PREFIXES = ('/_nicegui/', '/.well-known/')
 API_PREFIX = '/api/'
 SOURCE_HEADER = 'x-openyugi-source'
+# A key's mutating request runs in one history batch; its correlation id is returned in this
+# header (a client such as the MCP server may propose one) so the caller can find its entries.
+CORRELATION_HEADER = 'x-openyugi-correlation-id'
+_CORRELATION_ID = re.compile(r'^[A-Za-z0-9_-]{8,64}$')
 
 
 def is_public_path(path: str) -> bool:
@@ -105,7 +111,13 @@ class AuthenticationMiddleware(BaseHTTPMiddleware):
         )
         source = 'mcp' if request.headers.get(SOURCE_HEADER, '').strip().lower() == 'mcp' else 'api'
         actor = Actor(kind='api_key', name=record.name, key_id=record.id, source=source)
-        return await self._call_as(actor, request, call_next)
+        if request.method.upper() in READ_METHODS:
+            return await self._call_as(actor, request, call_next)
+        proposed = request.headers.get(CORRELATION_HEADER, '').strip()
+        with audit.batch(correlation_id=proposed if _CORRELATION_ID.match(proposed) else None) as correlation_id:
+            response = await self._call_as(actor, request, call_next)
+        response.headers['X-OpenYuGi-Correlation-Id'] = correlation_id
+        return response
 
     @staticmethod
     async def _call_as(actor: Actor, request: Request, call_next: RequestResponseEndpoint) -> Response:

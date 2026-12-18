@@ -1,0 +1,64 @@
+# MCP server (`src/mcp/`)
+
+The MCP server lets AI agents manage OpenYuGi through the [Model Context Protocol](https://modelcontextprotocol.io). It is a thin layer over the [REST API](API.md):
+
+- Every tool makes API calls with one API key. Nothing reads or writes OpenYuGi's files, so scopes, validation, conflicts (`409`) and the history log apply as for any API client.
+- Requests carry `X-OpenYuGi-Source: mcp`, so the history shows the key's name as actor with source `mcp`.
+- Each change gets its own history correlation id, returned by the tool (see below).
+
+Setup for Claude Code and Claude Desktop is in the README section "Agents (MCP server)".
+
+## Running
+
+| Variable | Meaning |
+| --- | --- |
+| `OPENYUGI_URL` | Base URL of the OpenYuGi server (default `http://127.0.0.1:8080`) |
+| `OPENYUGI_API_KEY` | An API key (`oyk_...`). Required. Never logged or returned by a tool |
+
+```bash
+python -m src.mcp                                             # stdio (what MCP clients launch)
+python -m src.mcp --transport streamable-http --port 8765     # HTTP on 127.0.0.1:8765/mcp
+```
+
+The streamable HTTP transport has no authentication of its own: anyone who can reach the port acts with the configured key. It only listens on `127.0.0.1`.
+
+The server only needs the `mcp` package and the OpenYuGi source tree (it imports `src.mcp`, nothing else from OpenYuGi). It can run on another machine than OpenYuGi; use HTTPS (a reverse proxy) when the key crosses a network.
+
+## Tools
+
+The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIVE` in their description and set the MCP `destructiveHint`; agents should confirm them with the user. Read-only tools set `readOnlyHint`.
+
+| Area | Tools | Scope |
+| --- | --- | --- |
+| Info | `info_whoami` (key name, scope, optional features of the server), `info_describe_route` (OpenAPI schema of a route) | read |
+| Catalog | `catalog_search_cards`, `catalog_get_card`, `catalog_list_sets`, `catalog_get_set` | read |
+| Catalog admin | `catalog_import_from_yugipedia`, `catalog_edit_card`, `catalog_create_custom_card`, `catalog_delete_card` (destructive), `catalog_add_variant`, `catalog_edit_variant`, `catalog_delete_variant` (destructive), `catalog_rename_set_prefix`, `catalog_add_set_rarity`, `catalog_delete_set` (destructive), `catalog_refresh_database`, `catalog_local_edits_summary`, `catalog_migration_report`, `catalog_resolve_possible_deletions` (destructive for `apply`), `catalog_banlists` | admin (summary and banlists: read) |
+| Collections | `collection_list`, `collection_summary`, `collection_list_cards`, `collection_create`, `collection_add_card`, `collection_set_quantity` (destructive when lowering), `collection_remove_card` (destructive), `collection_edit_entry`, `collection_move_entry`, `collection_batch` (destructive) | read / write |
+| Storage | `storage_list`, `storage_create` | read / write |
+| Decks | `deck_list`, `deck_get`, `deck_create`, `deck_save` (destructive: replaces the lists), `deck_import`, `deck_ownership` | read / write |
+| History | `history_query`, `history_get_entry`, `history_status` | read |
+| Settings and keys | `settings_get`, `settings_update`, `keys_list` (never shows key values) | admin |
+| Prices | `prices_record` (cite the source and `source_url`), `prices_query` | write / read |
+| Purchases | `purchases_record`, `purchases_list` | write / read |
+| Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |
+| Backup | `backup_export` (saves the backup to a new local file) | admin |
+
+Catalog admin, prices, purchases, scan and backup tools are **feature-detected**. Before calling, they check that the server's `/api/openapi.json` lists the route. On an older server they return a clear "this OpenYuGi server has no ... route" error instead of failing. `info_whoami` lists which of these features the server offers.
+
+Tools that take a free-form object (`collection_batch`, `prices_record`, `purchases_record`, `scan_commit`) accept the API's request body. `info_describe_route` returns that body's schema.
+
+## Results and the history
+
+Results are one JSON object, kept small; collections are summarised as `{name, distinct_cards, copies}`. A changing tool returns:
+
+```json
+{"ok": true, "changed": "Added 3x 89631139 LOB-EN001 Ultra Rare to main.json",
+ "collection": {"name": "Main", "distinct_cards": 120, "copies": 431},
+ "correlation_id": "4f1c…", "history": "history_query(correlation_id='4f1c…') lists the recorded entries"}
+```
+
+The correlation id comes from the API. Every mutating request made with an API key runs in one history batch. The client may propose its id in `X-OpenYuGi-Correlation-Id` (8–64 letters, digits, `-` or `_`); otherwise the server generates one. The id is returned in the response header of the same name. API errors become tool errors with the status, a hint (for example "The API key's scope does not allow this.") and the API's detail, never the key.
+
+## Tests
+
+`tests/test_mcp_server.py` drives every tool through an MCP client. Routes on main run against the real app in-process (auth middleware, scopes, history), using test keys. Routes from open PRs run against a fake API that records the requests.
