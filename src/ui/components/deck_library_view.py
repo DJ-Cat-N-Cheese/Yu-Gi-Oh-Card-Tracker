@@ -420,7 +420,7 @@ class DeckLibraryView:
         on_create_deck_in_folder: Optional[Callable[[str], Any]] = None,
         on_import_ydk_in_folder: Optional[Callable[[str], Any]] = None,
         on_playtest_deck: Optional[Callable[[str, str], Any]] = None,
-        on_before_deck_mutation: Optional[Callable[[Optional[Set[str]], bool], Awaitable[None]]] = None,
+        on_before_deck_mutation: Optional[Callable[..., Awaitable[None]]] = None,
         on_deck_mutated: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None,
         get_owned_map: Optional[Callable[[], Optional[Dict[int, int]]]] = None,
         get_alt_art_map: Optional[Callable[[], Dict[int, int]]] = None,
@@ -1078,9 +1078,17 @@ class DeckLibraryView:
         self,
         affected_keys: Optional[Set[str]] = None,
         is_delete: bool = False,
+        affected_folder: Optional[str] = None,
     ) -> None:
         if self.on_before_deck_mutation:
-            await self.on_before_deck_mutation(affected_keys, is_delete)
+            if affected_folder is not None:
+                await self.on_before_deck_mutation(
+                    affected_keys,
+                    is_delete,
+                    affected_folder=affected_folder,
+                )
+            else:
+                await self.on_before_deck_mutation(affected_keys, is_delete)
 
     async def _notify_mutated(self, event: str, payload: Dict[str, Any]) -> None:
         if self.on_deck_mutated:
@@ -1272,7 +1280,11 @@ class DeckLibraryView:
             async def confirm_delete() -> None:
                 mode = mode_radio.value or "move_to_main"
                 try:
-                    await self._notify_before_mutation(None, mode == "delete_contents")
+                    await self._notify_before_mutation(
+                        None,
+                        mode == "delete_contents",
+                        affected_folder=node.path,
+                    )
                     moved = await run.io_bound(self.controller.delete_folder, node.path, mode)
                     await self._notify_mutated(
                         "delete_folder",
@@ -1428,9 +1440,13 @@ class DeckLibraryView:
                     return
                 try:
                     affected = set(self.controller.selected_keys)
+                    source_items = list(self.controller.selected_items())
                     await self._notify_before_mutation(affected, False)
                     res = await run.io_bound(self.controller.bulk_move_selected, dst)
-                    await self._notify_mutated("bulk_move", {"destination": dst, "result": res})
+                    await self._notify_mutated(
+                        "bulk_move",
+                        {"destination": dst, "source_items": source_items, "result": res},
+                    )
                     await self.refresh_data()
                     d.close()
                     moved_n = len(res.get("moved") or [])

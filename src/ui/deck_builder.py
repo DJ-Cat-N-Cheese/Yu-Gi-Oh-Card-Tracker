@@ -3080,9 +3080,19 @@ class DeckBuilderPage:
         self,
         affected_keys: Optional[Set[str]],
         is_delete: bool,
+        affected_folder: Optional[str] = None,
     ) -> None:
         active_key = self._active_deck_key()
-        if is_delete and active_key and (affected_keys is None or active_key in affected_keys):
+        curr_group = self.state.get('current_deck_group', 'main')
+        in_deleted_folder = bool(
+            affected_folder
+            and (curr_group == affected_folder or curr_group.startswith(affected_folder + '/'))
+        )
+        if is_delete and active_key and (
+            (affected_keys is not None and active_key in affected_keys)
+            or in_deleted_folder
+            or (affected_keys is None and affected_folder is None)
+        ):
             self.cancel_pending_save()
         else:
             await self.flush_pending_save()
@@ -3113,8 +3123,25 @@ class DeckBuilderPage:
 
         elif event == 'bulk_move' and curr_file:
             dst = payload.get('destination')
-            moved = (payload.get('result') or {}).get('moved') or []
-            if dst and any(fname == curr_file for _f, fname in moved):
+            result = payload.get('result') or {}
+            moved = result.get('moved') or []
+            errors = result.get('errors') or []
+            source_items = payload.get('source_items') or []
+            failed_pairs = {
+                (str(e.get('folder', '')), str(e.get('filename', '')))
+                for e in errors
+                if isinstance(e, dict)
+            }
+            was_selected = any(
+                grp == curr_group and fname == curr_file
+                for grp, fname in source_items
+            )
+            if (
+                dst
+                and was_selected
+                and (curr_group, curr_file) not in failed_pairs
+                and any(fname == curr_file for _f, fname in moved)
+            ):
                 self.state['current_deck_group'] = dst
                 persistence.save_ui_state({'deck_builder_last_deck_group': dst})
 
@@ -3145,7 +3172,24 @@ class DeckBuilderPage:
             if del_f and (curr_group == del_f or curr_group.startswith(del_f + '/')):
                 if mode == 'move_to_main':
                     self.state['current_deck_group'] = 'main'
-                    persistence.save_ui_state({'deck_builder_last_deck_group': 'main'})
+                    ui_updates: Dict[str, Any] = {'deck_builder_last_deck_group': 'main'}
+                    if curr_file:
+                        moved = payload.get('moved') or []
+                        for entry in moved:
+                            if len(entry) >= 3:
+                                old_grp, old_fname, new_fname = entry[0], entry[1], entry[2]
+                                if old_grp == curr_group and old_fname == curr_file:
+                                    new_name = (
+                                        new_fname[:-4]
+                                        if new_fname.lower().endswith('.ydk')
+                                        else new_fname
+                                    )
+                                    self.state['current_deck_name'] = new_name
+                                    if self.state.get('current_deck') is not None:
+                                        self.state['current_deck'].name = new_name
+                                    ui_updates['deck_builder_last_deck'] = new_name
+                                    break
+                    persistence.save_ui_state(ui_updates)
                 else:
                     self.state['current_deck_group'] = 'main'
                     self.state['current_deck'] = None
