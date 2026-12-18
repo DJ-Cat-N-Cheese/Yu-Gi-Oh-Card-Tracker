@@ -90,7 +90,8 @@ def build_server(api: OpenYuGiApi) -> MCPServer:
 
             annotations = ToolAnnotations(read_only_hint=read_only, destructive_hint=destructive,
                                           idempotent_hint=idempotent or read_only, open_world_hint=False)
-            return server.tool(annotations=annotations)(wrapper)
+            # Plain JSON text: SDK-structured output would wrap every result in {"result": ...}.
+            return server.tool(annotations=annotations, structured_output=False)(wrapper)
 
         return decorate
 

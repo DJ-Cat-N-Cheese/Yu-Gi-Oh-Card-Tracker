@@ -37,11 +37,10 @@ from src.services.async_utils import io_bound
 
 def _data(result) -> Any:
     assert not result.is_error, result.content[0].text
-    data = result.structured_content
-    assert isinstance(data, dict), result.content
-    while isinstance(data, dict) and set(data) in ({"result"}, {"items"}):
-        data = data["result"] if "result" in data else data["items"]
-    return data
+    assert len(result.content) == 1, result.content
+    data = json.loads(result.content[0].text)
+    assert isinstance(data, dict), data
+    return data["items"] if set(data) == {"items"} else data
 
 
 def _error(result) -> str:
