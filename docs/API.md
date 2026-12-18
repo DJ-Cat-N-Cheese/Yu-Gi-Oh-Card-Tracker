@@ -66,9 +66,9 @@ The middleware sets a request-scoped actor (`src/core/actor_context.py`) that se
 | Browser session, `/api/` | `kind="user"`, `name=<username>`, `source="api"` |
 | API key | `kind="api_key"`, `name=<key name>`, `key_id=<id>`, `source="api"` |
 | API key with header `X-OpenYuGi-Source: mcp` | as above with `source="mcp"` |
-| No request (UI events over the websocket, CLI, background jobs) | default `kind="user"`, `name="local-user"`, `source="ui"` unless wrapped in `acting_as(...)` |
+| No HTTP request (UI events over the websocket, CLI, background jobs) | default `kind="user"`, `name="local-user"`, `source="ui"` unless wrapped in `acting_as(...)`. The owner's name is the configured username everywhere; `local-user` is only the fallback, so readers (history log, #569) should show the default UI actor as the configured username. |
 
-`nicegui.run.io_bound` does **not** carry context variables into its worker thread. API routes call services through `_io_bound` in `src/api/routes.py`, which runs the function inside `contextvars.copy_context()`; new code that offloads work to threads must do the same (or use `asyncio.to_thread`, which copies the context).
+`nicegui.run.io_bound` does **not** carry context variables into its worker thread. Use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`** instead: it runs `func` in a worker thread inside `contextvars.copy_context()`, so the request's actor is visible there. API routes (`_io_bound` in `src/api/routes.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
 
 ## Errors
 
