@@ -765,6 +765,10 @@ class DeckBuilderPage:
         filename = f"{self.state['current_deck_name']}.ydk"
         group = self.state['current_deck_group']
         self._pending_save_payload = (copy.deepcopy(self.state['current_deck']), filename, group)
+        try:  # the debounced save runs outside this UI event; keep its page for notifications
+            self._save_client = ui.context.client
+        except RuntimeError:
+            pass
 
         if self._save_debounce_task is not None and not self._save_debounce_task.done():
             self._save_debounce_task.cancel()
@@ -805,8 +809,17 @@ class DeckBuilderPage:
         same_deck = (live is not None and f"{self.state.get('current_deck_name')}.ydk" == filename
                      and self.state.get('current_deck_group') == group)
         if same_deck and rebase_live_deck(live, sent, deck_copy):
-            ui.notify('Merged changes made elsewhere into this deck.', type='info')
-            self.refresh_deck_area()
+            client = getattr(self, '_save_client', None)
+            try:
+                if client is not None:
+                    with client:
+                        ui.notify('Merged changes made elsewhere into this deck.', type='info')
+                        self.refresh_deck_area()
+                else:
+                    ui.notify('Merged changes made elsewhere into this deck.', type='info')
+                    self.refresh_deck_area()
+            except RuntimeError as exc:  # page closed meanwhile
+                logger.info(f"Deck merged but the page could not be refreshed: {exc}")
 
     def cancel_pending_save(self) -> None:
         """Cancel any pending debounced save without writing to disk (e.g., before deleting a deck)."""

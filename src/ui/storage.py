@@ -465,17 +465,17 @@ class StoragePage:
                 dividers=data.get('dividers'),
             )
             if success:
-                ui.notify('Storage updated', type='positive')
-
                 # Handle Rename: Update internal card references
+                modified = False
                 if original_name != data['name']:
                     logger.info(f"Storage renamed from {original_name} to {data['name']}. Updating collection entries...")
                     modified = CollectionEditor.rename_storage_location(col, original_name, data['name'])
-                    if modified:
-                        ui.notify(f"Updated card references for rename.", type='positive')
 
-                # Save Collection
+                # Save Collection (asks on a conflicting change made elsewhere, #585)
                 await self.save_immediately()
+                ui.notify('Storage updated', type='positive')
+                if modified:
+                    ui.notify("Updated card references for rename.", type='positive')
 
                 # Update current_storage reference
                 if self.state['current_storage'] and self.state['current_storage']['name'] == original_name:
