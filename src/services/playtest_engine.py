@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import random
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, Tuple, Union
@@ -380,6 +381,19 @@ def _extract_card_meta(card_id: int, card_metadata: Optional[Dict[int, Any]]) ->
         "subtype": getattr(meta, "race", None),
         "is_pendulum": "pendulum" in str(api_type or "").lower(),
     }
+
+
+def _carry_field_position(card: "CardInstance", target_zone: Zone) -> Tuple[Position, bool]:
+    """Position/face-down state a card keeps when it moves between field zones."""
+    if target_zone in (Zone.STZ, Zone.FIELD_ZONE):
+        return (Position.FACE_DOWN_ST if card.face_down else Position.ATK), card.face_down
+    # Monster zones (MMZ/EMZ)
+    if card.position == Position.FACE_DOWN_ST:
+        return Position.FACE_DOWN_DEF, True
+    return card.position, card.face_down
+
+
+COUNTER_TYPE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _\-]{0,23}")
 
 
 class PlaytestEngine:
@@ -813,7 +827,17 @@ class PlaytestEngine:
         face_down: Optional[bool] = None,
         deck_position: Literal["top", "bottom"] = "top",
     ) -> CardInstance:
-        """Move any card to any zone with slot occupancy validation and token/Xyz cleanup."""
+        """Move any card to any zone with slot occupancy validation and token/Xyz cleanup.
+
+        A field-to-field move with no explicit ``position``/``face_down`` (e.g. a drag that
+        rearranges zones) keeps the card's face-down state and battle position, so moving
+        a Set card never flips it face-up or reveals it in the log.
+        """
+        existing = self.find_card(instance_id)
+        if existing is not None and position is None and face_down is None and existing.zone in FIELD_ZONES:
+            tz_peek = normalize_zone(target_zone)
+            if tz_peek in FIELD_ZONES:
+                position, face_down = _carry_field_position(existing, tz_peek)
         card, info = self._relocate(
             instance_id,
             target_player,
@@ -1468,6 +1492,10 @@ class PlaytestEngine:
         if card is None:
             raise KeyError(f"Card instance not found: {instance_id!r}")
         ctype = (counter_type or "generic").strip() or "generic"
+        if not COUNTER_TYPE_RE.fullmatch(ctype):
+            raise ValueError(
+                "Counter type must be 1-24 letters, digits, spaces, '-' or '_' (starting with a letter or digit)"
+            )
 
         self._push_undo()
         new_val = max(0, card.counters.get(ctype, 0) + int(delta))
@@ -1477,17 +1505,16 @@ class PlaytestEngine:
             card.counters[ctype] = new_val
 
         sign = "+" if delta >= 0 else ""
-        text = f"Counters ({ctype}) on {{}}: {sign}{delta} → {new_val}."
+        change = f"{sign}{delta} → {new_val}"
+        public: Optional[str] = None
         if card.face_down or card.zone in PRIVATE_ZONES:
             where = (
                 f"a face-down card in {zone_label(card.zone, card.slot_index)}"
                 if card.zone in FIELD_ZONES
                 else f"a card in {zone_label(card.zone)}"
             )
-            public: Optional[str] = text.format(where)
-        else:
-            public = None
-        self._log(text.format(card.name), actor=card.controller, public=public)
+            public = f"Counters ({ctype}) on {where}: {change}."
+        self._log(f"Counters ({ctype}) on {card.name}: {change}.", actor=card.controller, public=public)
         return new_val
 
     # ------------------------------------------------------------------

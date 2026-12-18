@@ -580,3 +580,100 @@ def test_shortcut_p_does_not_create_face_down_attack_position():
         page.handle_shortcut("p")
     assert card.position == Position.FACE_DOWN_DEF
     assert notify.called
+
+
+# ---------------------------------------------------------------------------
+# Review round 2 regression tests
+# ---------------------------------------------------------------------------
+
+
+def _two_player_page():
+    page = _page()
+    return page, page.engine
+
+
+def test_r2_01_field_to_field_drag_keeps_face_down_state_and_redacts_log(tmp_path):
+    page, eng = _two_player_page()
+    st_card = next(c for c in eng.state.players["p2"].hand)
+    mon = eng.state.players["p2"].hand[1]
+    eng.play(st_card.instance_id, "set_monster", target_slot=0)  # face-down DEF monster
+    eng.move_card(mon.instance_id, "p2", "STZ", target_slot=0, face_down=True)  # Set S/T
+    with patch("src.ui.playtest.ui.notify"):
+        # Exactly what the drop handler sends: no position / face_down
+        assert page.handle_board_action({
+            "action": "move", "instance_id": st_card.instance_id,
+            "target_player": "p2", "target_zone": "MMZ", "target_slot": 3,
+        }) is True
+        assert page.handle_board_action({
+            "action": "move", "instance_id": mon.instance_id,
+            "target_player": "p2", "target_zone": "STZ", "target_slot": 2,
+        }) is True
+    assert eng.state.players["p2"].mmz[3] is st_card
+    assert st_card.face_down and st_card.position == Position.FACE_DOWN_DEF
+    assert eng.state.players["p2"].stz[2] is mon
+    assert mon.face_down and mon.position == Position.FACE_DOWN_ST
+    kw = dict(card_lookup=page.api_card_map, images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
+    as_p1 = serialize_playtest_state(eng, perspective="p1", **kw)
+    assert as_p1["log"][0]["message"] == "Moved a card from S1 to S3."
+    assert as_p1["log"][1]["message"] == "Moved a card from M1 to M4."
+    for name in (st_card.name, mon.name):
+        assert name not in str(as_p1["log"]) and name not in str(as_p1["players"]["p2"])
+    as_p2 = serialize_playtest_state(eng, perspective="p2", **kw)
+    assert as_p2["log"][0]["message"] == f"Moved {mon.name} from S1 to S3."
+
+
+def test_r2_01_field_drag_keeps_face_up_position_and_explicit_position_still_wins():
+    eng = _engine()
+    c = _hand(eng, 100)
+    eng.play(c.instance_id, "special_summon_def", target_slot=0)
+    eng.move_card(c.instance_id, "p1", "MMZ", target_slot=2)
+    assert c.position == Position.DEF and not c.face_down
+    eng.move_card(c.instance_id, "p1", "EMZ", target_slot=0, position="ATK")
+    assert c.position == Position.ATK
+    # Face-down Set monster dragged into the Spell & Trap Zone stays face-down (as a Set card)
+    eng.play(c.instance_id, "flip_face_down")
+    eng.move_card(c.instance_id, "p1", "STZ", target_slot=1)
+    assert c.face_down and c.position == Position.FACE_DOWN_ST
+
+
+def test_r2_01_other_drag_paths_never_name_hidden_cards_for_the_opponent(tmp_path):
+    page, eng = _two_player_page()
+    p2 = eng.state.players["p2"]
+    a, b, c = p2.hand[0], p2.hand[1], p2.hand[2]
+    deck_top = p2.main_deck[0]
+    eng.move_card(a.instance_id, "p2", "STZ", target_slot=0, face_down=True)  # Set
+    eng.move_card(a.instance_id, "p2", "HAND")  # face-down field -> hand
+    eng.move_card(deck_top.instance_id, "p2", "HAND")  # Deck -> hand
+    eng.move_card(b.instance_id, "p2", "MAIN_DECK")  # hand -> Deck
+    eng.move_card(c.instance_id, "p2", "BANISHED", face_down=True)  # hand -> banished face-down
+    eng.move_card(c.instance_id, "p2", "HAND")  # face-down banished -> hand
+    kw = dict(card_lookup=page.api_card_map, images_dir=str(tmp_path), alt_img_dir=str(tmp_path))
+    log = serialize_playtest_state(eng, perspective="p1", **kw)["log"]
+    text = " ".join(e["message"] for e in log[:6])
+    for card in (a, b, c, deck_top):
+        assert card.name not in text, card.name
+    # Playing a card face-up from hand legitimately reveals it
+    eng.move_card(b.instance_id, "p2", "MMZ", target_slot=4)
+    assert b.name in serialize_playtest_state(eng, perspective="p1", **kw)["log"][0]["message"]
+
+
+def test_r2_02_counter_type_is_plain_text_and_invalid_types_are_rejected():
+    eng = _engine()
+    c = _hand(eng, 100)
+    eng.play(c.instance_id, "normal_summon", target_slot=0)
+    depth = len(eng._undo_stack)
+    for bad in ("x{", "{0}", "{}", "a" * 25, "<b>", "-lead", "x\ny"):
+        with pytest.raises(ValueError):
+            eng.adjust_counters(c.instance_id, bad, 1)
+    assert c.counters == {} and len(eng._undo_stack) == depth
+    assert eng.adjust_counters(c.instance_id, "Spell Counter", 2) == 2
+    assert eng.state.log[0].message == "Counters (Spell Counter) on Monster 100: +2 → 2."
+
+    page = _page()
+    card = _hand(page.engine, 100)
+    page.engine.play(card.instance_id, "normal_summon", target_slot=0)
+    with patch("src.ui.playtest.ui.notify") as notify:
+        assert page.handle_board_action({
+            "action": "adjust_counters", "instance_id": card.instance_id, "counter_type": "x{", "delta": 1,
+        }) is False
+    assert notify.called and card.counters == {}
