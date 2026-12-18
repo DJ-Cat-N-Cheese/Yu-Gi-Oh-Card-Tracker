@@ -12,6 +12,7 @@ from src.services.image_manager import image_manager
 from src.services.collection_editor import CollectionEditor
 from src.core.persistence import persistence
 from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui
+from src.services.undo_service import revert_quantity
 from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
@@ -1482,7 +1483,7 @@ class StoragePage:
             return change.get('changes', []) if change.get('type') == 'batch' else [change]
 
         def revert_qty_of(change):
-            return -change['quantity'] if change['action'] == 'ADD' else change['quantity']
+            return revert_quantity(change)  # refuses legacy SET entries
 
         async def revert(work, last):
             for change in entries_of(last):

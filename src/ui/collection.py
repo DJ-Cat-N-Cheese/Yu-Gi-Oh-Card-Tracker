@@ -2,6 +2,7 @@ from nicegui import ui, run
 from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
 from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui
+from src.services.undo_service import as_logged_change, revert_quantity
 from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
@@ -1206,7 +1207,6 @@ class CollectionPage:
                      )
                      self.state['cards_collectors'].append(ph_row)
 
-    @audited("Undo last change")
     async def flush_pending_save(self) -> bool:
         """Save a scheduled change now; False if it could not be saved."""
         if self.save_task:
@@ -1222,6 +1222,7 @@ class CollectionPage:
             return False
         return True
 
+    @audited("Undo last change")
     async def undo_last_action(self):
         col_name = self.state['selected_file']
         if not col_name: return
@@ -1237,7 +1238,7 @@ class CollectionPage:
             entries = change.get('changes', []) if change.get('type') == 'batch' else [change]
             for c in entries:
                 data = c['card_data']
-                revert_qty = -c['quantity'] if c['action'] == 'ADD' else c['quantity']
+                revert_qty = revert_quantity(c)  # refuses legacy SET entries
                 api_card = self.api_card_map.get(data['card_id'])
                 if not api_card:
                     raise ValueError("Card data not found for undo.")
@@ -1348,6 +1349,10 @@ class CollectionPage:
                     language=config_manager.get_language().lower()
                 )
 
+                previous = CollectionEditor.get_quantity(
+                    col, api_card.id, variant_id, set_code, rarity, image_id, language, condition,
+                    first_edition, storage_location=storage_location,
+                )
                 modified = CollectionEditor.apply_change(
                     collection=col,
                     api_card=api_card,
@@ -1379,7 +1384,9 @@ class CollectionPage:
                         'variant_id': variant_id,
                         'storage_location': storage_location
                     }
-                    self.pending_log.log_change(self.state['selected_file'], mode, card_data, quantity)
+                    logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
+                    if logged:
+                        self.pending_log.log_change(self.state['selected_file'], logged[0], card_data, logged[1])
 
             if modified:
                 await self.apply_filters(reset_page=False)

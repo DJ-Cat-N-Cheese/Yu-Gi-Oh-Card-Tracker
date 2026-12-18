@@ -3,6 +3,7 @@ from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
 from src.ui.save_conflict import save_collection_from_ui
 from src.services.pending_changelog import PendingChangelog
+from src.services.undo_service import as_logged_change, revert_quantity
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
 from src.services.ygo_api import ygo_service, ApiCard
@@ -566,7 +567,7 @@ class BulkAddPage:
                         )
                     else:
                         # ADD or REMOVE
-                        revert_qty = -qty if action == 'ADD' else qty
+                        revert_qty = revert_quantity(c)  # refuses legacy SET entries
 
                         CollectionEditor.apply_change(
                             collection=self.current_collection_obj,
@@ -602,7 +603,12 @@ class BulkAddPage:
                 qty = last_change['quantity']
                 data = last_change['card_data']
 
-                revert_qty = -qty if action == 'ADD' else qty
+                try:
+                    revert_qty = revert_quantity(last_change)  # refuses legacy SET entries
+                except ValueError as e:
+                    try: ui.notify(str(e), type='warning')
+                    except RuntimeError: pass
+                    return
 
                 api_card = self.api_card_map.get(data['card_id'])
                 if not api_card:
@@ -1781,6 +1787,10 @@ class BulkAddPage:
 
     async def open_single_view_library(self, entry: LibraryEntry):
         async def on_save(card, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, storage_location=None, **kwargs):
+             previous = CollectionEditor.get_quantity(
+                 self.current_collection_obj, card.id, variant_id, set_code, rarity, image_id, language,
+                 condition, first_edition, storage_location=storage_location,
+             ) if self.current_collection_obj else 0
              success = await self._update_collection(
                  api_card=card,
                  set_code=set_code,
@@ -1808,14 +1818,9 @@ class BulkAddPage:
                     'variant_id': variant_id,
                     'storage_location': storage_location
                  }
-                 # For logging, if mode is SET, we might need to know delta.
-                 # But simplistic logging: just log the action.
-                 # Undo might be tricky for SET if we don't know previous state.
-                 # User said "undo functionality for the last couple actions! (adding or removing)".
-                 # SET implies manual inventory management. Undo support for complex SET is harder.
-                 # We'll log it as generic update or try to infer.
-                 # For "Add new versions", usually it's ADD.
-                 self.pending_log.log_change(self.state['selected_collection'], mode, card_data, quantity)
+                 logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
+                 if logged:
+                     self.pending_log.log_change(self.state['selected_collection'], logged[0], card_data, logged[1])
 
                  ui.notify('Collection updated.', type='positive')
 
@@ -1838,6 +1843,10 @@ class BulkAddPage:
 
     async def open_single_view_collection(self, entry: BulkCollectionEntry):
         async def on_save(card, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, storage_location=None, **kwargs):
+             previous = CollectionEditor.get_quantity(
+                 self.current_collection_obj, card.id, variant_id, set_code, rarity, image_id, language,
+                 condition, first_edition, storage_location=storage_location,
+             ) if self.current_collection_obj else 0
              success = await self._update_collection(
                  api_card=card,
                  set_code=set_code,
@@ -1865,7 +1874,9 @@ class BulkAddPage:
                     'variant_id': variant_id,
                     'storage_location': storage_location
                  }
-                 self.pending_log.log_change(self.state['selected_collection'], mode, card_data, quantity)
+                 logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
+                 if logged:
+                     self.pending_log.log_change(self.state['selected_collection'], logged[0], card_data, logged[1])
 
                  ui.notify('Collection updated.', type='positive')
 

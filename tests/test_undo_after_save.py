@@ -13,6 +13,7 @@ from src.core.changelog_manager import ChangelogManager
 from src.core.models import Collection, Deck
 from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
+from tests.api_coverage_helpers import client, env  # noqa: F401
 from src.ui import bulk_add, collection, deck_builder, import_tools, save_conflict, scan, storage
 
 CARD = {"card_id": 1, "name": "Card", "set_code": "LOB-001", "rarity": "Common", "language": "EN",
@@ -28,6 +29,18 @@ def cm(tmp_path):
     manager = ChangelogManager(str(tmp_path / "changelogs"))
     manager.log_change("c.json", "ADD", {**CARD, "card_id": 99}, 1)  # an earlier, saved change
     return manager
+
+
+@pytest.fixture
+def audit_dir(tmp_path):
+    from src.core.audit import audit
+    audit.set_directory(str(tmp_path / "audit"))
+    yield audit
+    audit.set_directory(None)
+
+
+def _undo_operations(audit):
+    return [e.get("operation") for e in audit.iter_entries() if e.get("action") == "undo"]
 
 
 def _ids(cm, target="c.json"):
@@ -232,7 +245,7 @@ def _qty(col):
     return sum(e.quantity for c in col.cards for v in c.variants for e in v.entries)
 
 
-def test_collection_undo_marks_undone_only_after_its_save(cm, conflict):
+def test_collection_undo_marks_undone_only_after_its_save(cm, conflict, audit_dir):
     page = collection.CollectionPage.__new__(collection.CollectionPage)
     col = _collection_with_card()
     page.state = {"current_collection": col, "selected_file": "c.json"}
@@ -250,6 +263,7 @@ def test_collection_undo_marks_undone_only_after_its_save(cm, conflict):
             run(page.undo_last_action())  # retry works
     assert _ids(cm) == []
     assert _qty(save.call_args.args[1]) == 0
+    assert _undo_operations(audit_dir) == ["Undo last change"]  # R1-01
 
 
 def test_storage_undo_marks_undone_only_after_its_save(cm, conflict):
@@ -276,7 +290,7 @@ def test_storage_undo_marks_undone_only_after_its_save(cm, conflict):
     assert _ids(cm) == [] and _qty(page.state["current_collection"]) == 0
 
 
-def test_deck_undo_marks_undone_only_after_its_save(tmp_path):
+def test_deck_undo_marks_undone_only_after_its_save(tmp_path, audit_dir):
     cm = ChangelogManager(str(tmp_path / "decks"), entity_type="deck")
     cm.log_change("main_D.ydk", "ADD", {"card_id": 7, "target_zone": "main"}, 1)
     page = deck_builder.DeckBuilderPage.__new__(deck_builder.DeckBuilderPage)
@@ -297,6 +311,7 @@ def test_deck_undo_marks_undone_only_after_its_save(tmp_path):
     with patch.object(deck_builder, "ui"), patch.object(deck_builder, "run", MagicMock(io_bound=AsyncMock())):
         run(page.undo_last_action())
     assert cm.load_history("main_D.ydk") == [] and page.state["current_deck"].main == [1]
+    assert _undo_operations(audit_dir) == ["Undo last change"]  # R1-01
 
 
 def test_import_undo_is_kept_when_its_save_fails():
@@ -311,3 +326,50 @@ def test_import_undo_is_kept_when_its_save_fails():
     assert not session.can_undo()
     assert session.cancel_last_undo()
     assert session.can_undo() and session._undo_stack == [snapshot]
+
+
+# --------------------------------------------------------------------------- R1-02: undoing a SET
+
+
+def test_set_is_logged_as_the_difference_so_undo_restores_the_previous_quantity(client, env):
+    """5 -> SET 10 -> undo -> 5: the API writes the SET as ADD 5, so its undo restores 5."""
+    from src.services.undo_service import UndoService
+
+    env.pm.save_collection(Collection(name="Main"), "main.json")
+    card = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare"}
+    assert client.post("/api/v1/collections/main.json/cards", json={**card, "quantity": 5}).status_code == 201
+    assert client.patch("/api/v1/collections/main.json/cards/1", json={**card, "quantity": 10}).status_code == 200
+    history = client.get("/api/v1/collections/main.json/changelog").json()
+    assert [(e["action"], e["quantity"]) for e in history][-1] == ("ADD", 5)
+    col = env.pm.load_collection("main.json")
+    assert _qty(col) == 10
+    UndoService.apply_inverse(col, history[-1])
+    assert _qty(col) == 5
+
+
+def test_set_to_lower_quantity_is_a_removal_and_legacy_set_is_refused():
+    from src.services.undo_service import LEGACY_SET_MESSAGE, as_logged_change, revert_quantity
+
+    assert as_logged_change("SET", 3, 5) == ("REMOVE", 2)
+    assert as_logged_change("SET", 5, 5) is None
+    assert as_logged_change("ADD", 2, 7) == ("ADD", 2)
+    assert revert_quantity({"action": "REMOVE", "quantity": 2}) == 2
+    with pytest.raises(ValueError, match="cannot be undone"):
+        revert_quantity({"action": "SET", "quantity": 10})
+    assert "previous" in LEGACY_SET_MESSAGE
+
+
+def test_collection_page_set_is_logged_as_the_difference(cm):
+    page = collection.CollectionPage.__new__(collection.CollectionPage)
+    col = _collection_with_card()  # 1 copy of card 99
+    page.state = {"current_collection": col, "selected_file": "c.json"}
+    page.pending_log = PendingChangelog(cm)
+    page._update_in_memory = MagicMock()
+    page.apply_filters = AsyncMock()
+    page._schedule_save = MagicMock()
+    page.render_header = MagicMock()
+    with patch.object(collection, "ui"), patch.object(collection, "ygo_service", MagicMock(ensure_card_variant=AsyncMock())), \
+            patch.object(collection, "config_manager", MagicMock()):
+        run(page.save_card_change(_api_card(), "LOB-001", "Common", "EN", 4, "Near Mint", False, mode="SET"))
+    entries = page.pending_log.take("c.json")
+    assert [(e[1], e[2][0], e[2][2]) for e in entries] == [("log_change", "ADD", 3)]

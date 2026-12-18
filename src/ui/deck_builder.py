@@ -2676,7 +2676,6 @@ class DeckBuilderPage:
 
         d.open()
 
-    @audited("Undo last change")
     def _refresh_undo_button(self) -> None:
         client = getattr(self, '_save_client', None)
         try:
@@ -2688,6 +2687,7 @@ class DeckBuilderPage:
         except RuntimeError:  # page closed meanwhile
             pass
 
+    @audited("Undo last change")
     async def undo_last_action(self):
         filename = self._changelog_deck_key()
         if not filename:
