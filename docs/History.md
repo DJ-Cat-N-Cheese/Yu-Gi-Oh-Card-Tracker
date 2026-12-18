@@ -94,6 +94,17 @@ whose `after` is its inverse. The save that applies the inverse is recorded as a
 `update`. Both share one correlation id (operation "Undo last change"). So the history
 always shows the original change, the undo, and the compensating change.
 
+Changelog entries are written only after the change they describe is saved, and the undo
+marker only after the undo's own save succeeded (#600). A refused save (see "Concurrent
+edits") leaves the changelog as it was, so Undo Last reverts the last change that really was
+saved, and a refused undo can be retried.
+
+Setting a quantity (API `PATCH .../cards/{id}`, batch `set`, the quantity fields in the UI) is
+written as the `ADD` or `REMOVE` of the difference to the previous quantity, so undoing it
+restores the previous quantity (5 -> set 10 -> undo -> 5). The changelog format is unchanged.
+Older `SET` entries do not record the previous quantity; Undo refuses them with a message
+instead of guessing.
+
 ## Reading the history
 
 - **UI:** the **History** page (`/history`) filters by entity type, entity id (prefix),

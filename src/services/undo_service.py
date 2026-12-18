@@ -1,10 +1,42 @@
 from src.core.models import Collection, ApiCard
 from src.services.collection_editor import CollectionEditor
 from src.services.ygo_api import ygo_service
-from typing import Dict, Any, List
+from typing import Any, Dict, List, Optional, Tuple
 import logging
 
 logger = logging.getLogger(__name__)
+
+LEGACY_SET_MESSAGE = ("This change set a quantity without recording the previous one (older changelog entry), "
+                      "so it cannot be undone automatically. Edit the quantity instead.")
+
+
+def as_logged_change(mode: str, quantity: int, previous: int) -> Optional[Tuple[str, int]]:
+    """How a change is written to the changelog (#600 R1-02).
+
+    A SET is written as the ADD or REMOVE of the difference to the previous
+    quantity, so its undo restores the previous quantity. The changelog format
+    is unchanged (ADD/REMOVE entries already exist). Returns None for a SET
+    that changes nothing.
+    """
+    if mode != 'SET':
+        return mode, quantity
+    delta = quantity - previous
+    if delta == 0:
+        return None
+    return ('ADD', delta) if delta > 0 else ('REMOVE', -delta)
+
+
+def revert_quantity(change: Dict[str, Any]) -> int:
+    """Quantity to add to revert an ADD or REMOVE entry; refuses anything else."""
+    action = change.get('action')
+    if action == 'ADD':
+        return -change['quantity']
+    if action == 'REMOVE':
+        return change['quantity']
+    if action == 'SET':
+        raise ValueError(LEGACY_SET_MESSAGE)
+    raise ValueError(f"Cannot undo a {action} entry.")
+
 
 class UndoService:
     @staticmethod

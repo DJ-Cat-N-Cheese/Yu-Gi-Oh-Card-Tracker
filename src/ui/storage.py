@@ -11,7 +11,10 @@ from src.services.ygo_api import ygo_service, ApiCard
 from src.services.image_manager import image_manager
 from src.services.collection_editor import CollectionEditor
 from src.core.persistence import persistence
-from src.ui.save_conflict import save_collection_from_ui
+from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui, error_text
+from src.services.undo_service import revert_quantity
+from src.core.save_merge import SaveConflictError
+from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
 from src.ui.components.filter_pane import FilterPane
@@ -357,6 +360,8 @@ class StoragePage:
         self.storage_dialog = StorageDialog(self.on_storage_save)
         self.save_lock = asyncio.Lock()
         self.save_task = None
+        # Undo entries are written only after the change is saved (#600).
+        self.pending_log = PendingChangelog(changelog_manager)
 
     async def load_data(self):
         if self.state['selected_collection_file']:
@@ -413,7 +418,8 @@ class StoragePage:
         """Internal method to perform the save with locking."""
         if self.state['current_collection'] and self.state['selected_collection_file']:
             async with self.save_lock:
-                await save_collection_from_ui(self.state['current_collection'], self.state['selected_collection_file'])
+                await save_collection_from_ui(self.state['current_collection'], self.state['selected_collection_file'],
+                                              self.pending_log)
                 logger.info(f"Saved collection {self.state['selected_collection_file']}")
 
     def schedule_save(self):
@@ -421,15 +427,24 @@ class StoragePage:
         if self.save_task:
             self.save_task.cancel()
 
+        try:
+            client = ui.context.client
+        except RuntimeError:
+            client = None
+
         async def delayed_save():
             try:
                 await asyncio.sleep(2.0)
-                await self._perform_save()
+                if client is not None:  # keep the page so a conflict dialog can be shown
+                    with client:
+                        await self._perform_save()
+                else:
+                    await self._perform_save()
             except asyncio.CancelledError:
                 pass
             except Exception as e:
                 logger.error(f"Error in debounced save: {e}")
-                ui.notify(f"Auto-save failed: {e}", type='negative')
+                ui.notify(f"Auto-save failed: {error_text(e)}", type='negative')
             finally:
                 self.save_task = None
 
@@ -1443,38 +1458,45 @@ class StoragePage:
     async def undo_last_action(self):
         col_name = self.state['selected_collection_file']
         if not col_name: return
+        if self.pending_log.has_pending(col_name) or self.save_task:
+            try:
+                await self.save_immediately()  # the scheduled change first, so it can be undone
+            except Exception as e:
+                logger.error(f"Save before undo failed: {e}")
+                ui.notify('Resolve the unsaved change first; nothing was undone.', type='warning')
+                return
 
-        last_change = changelog_manager.undo_last_change(col_name)
-        if last_change:
-            col = self.state['current_collection']
-            if not col: return
+        col = self.state['current_collection']
+        if not col: return
 
-            async def get_api_card(card_id):
-                lang = config_manager.get_language()
-                if not ygo_service._cards_cache.get(lang):
-                     await ygo_service.load_card_database(lang)
-                cards = ygo_service._cards_cache.get(lang, [])
-                for c in cards:
-                    if c.id == card_id:
-                        return c
-                return None
+        async def get_api_card(card_id):
+            lang = config_manager.get_language()
+            if not ygo_service._cards_cache.get(lang):
+                 await ygo_service.load_card_database(lang)
+            cards = ygo_service._cards_cache.get(lang, [])
+            for c in cards:
+                if c.id == card_id:
+                    return c
+            return None
 
-            async def apply_revert(change):
-                action = change['action']
-                qty = change['quantity']
+        def entries_of(change):
+            return change.get('changes', []) if change.get('type') == 'batch' else [change]
+
+        def revert_qty_of(change):
+            return revert_quantity(change)  # refuses legacy SET entries
+
+        async def revert(work, last):
+            for change in entries_of(last):
                 data = change['card_data']
-                revert_qty = -qty if action == 'ADD' else qty
-
-                # 1. Update Backend Collection
                 api_card = await get_api_card(data['card_id'])
                 if api_card:
                     CollectionEditor.apply_change(
-                        collection=col,
+                        collection=work,
                         api_card=api_card,
                         set_code=data.get('set_code', ''),
                         rarity=data.get('rarity', ''),
                         language=data['language'],
-                        quantity=revert_qty,
+                        quantity=revert_qty_of(change),
                         condition=data['condition'],
                         first_edition=data['first_edition'],
                         image_id=data.get('image_id'),
@@ -1484,39 +1506,47 @@ class StoragePage:
                         storage_position=data.get('storage_position'),
                     )
 
-                # 2. Update Frontend View Model
-                # Check if this change entry corresponds to the current view
-                view_loc = self.state['current_storage']['name'] if self.state['in_storage_only'] else None
-                change_loc = data.get('storage_location')
-
-                if change_loc == view_loc:
-                    await self._update_view_model(
-                        card_id=data['card_id'],
-                        variant_id=data.get('variant_id'),
-                        set_code=data.get('set_code', ''),
-                        rarity=data.get('rarity', ''),
-                        language=data['language'],
-                        condition=data['condition'],
-                        first_edition=data['first_edition'],
-                        image_id=data.get('image_id'),
-                        quantity_change=revert_qty,
-                        storage_location=change_loc,
-                        storage_position=data.get('storage_position'),
-                    )
-
-            if last_change.get('type') == 'batch':
-                changes = last_change.get('changes', [])
-                for c in changes:
-                    await apply_revert(c)
-                ui.notify(f"Undid: {last_change.get('description')}", type='positive')
-            else:
-                await apply_revert(last_change)
-                ui.notify(f"Undid: {last_change.get('action')}", type='positive')
-
-            # Schedule save instead of immediate blocking
-            self.schedule_save()
-        else:
+        # Revert on a copy, save it, and only then mark the change undone (#600):
+        # a refused save leaves the page and the changelog as they were.
+        try:
+            async with self.save_lock:
+                undone = await undo_collection_from_ui(col, col_name, changelog_manager, revert)
+        except SaveConflictError:
+            return  # the dialog explains it; Undo can be retried
+        except Exception as e:
+            logger.error(f"Undo failed: {e}")
+            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
+            return
+        if not undone:
             ui.notify("Nothing to undo.", type='warning')
+            return
+        last_change, saved = undone
+        self.state['current_collection'] = saved
+
+        # Update the view model of the storage shown
+        view_loc = None
+        if self.state.get('current_storage') and self.state['in_storage_only']:
+            view_loc = self.state['current_storage']['name']
+        for change in entries_of(last_change):
+            data = change['card_data']
+            change_loc = data.get('storage_location')
+            if change_loc == view_loc:
+                await self._update_view_model(
+                    card_id=data['card_id'],
+                    variant_id=data.get('variant_id'),
+                    set_code=data.get('set_code', ''),
+                    rarity=data.get('rarity', ''),
+                    language=data['language'],
+                    condition=data['condition'],
+                    first_edition=data['first_edition'],
+                    image_id=data.get('image_id'),
+                    quantity_change=revert_qty_of(change),
+                    storage_location=change_loc,
+                    storage_position=data.get('storage_position'),
+                )
+        label = last_change.get('description') if last_change.get('type') == 'batch' else last_change.get('action')
+        ui.notify(f"Undid: {label}", type='positive')
+        if hasattr(self, 'render_undo_button'): self.render_undo_button.refresh()
 
     async def handle_right_click(self, e, row: StorageRow):
         col = self.state['current_collection']
@@ -1576,7 +1606,7 @@ class StoragePage:
                     'storage_position': None,
                 }}
             ]
-            changelog_manager.log_batch_change(col_file, f"Moved {row.api_card.name}", changes)
+            self.pending_log.log_batch_change(col_file, f"Moved {row.api_card.name}", changes)
 
         else:
             msg = "Not enough copies available!" if not self.state['in_storage_only'] else "Not enough copies in storage!"
