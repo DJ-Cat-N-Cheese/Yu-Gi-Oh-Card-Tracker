@@ -3,6 +3,7 @@ from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
 from src.ui.save_conflict import save_collection_from_ui
 from src.services.pending_changelog import PendingChangelog
+from src.core.save_merge import SaveConflictError
 from src.services.undo_service import as_logged_change, revert_quantity
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
@@ -18,6 +19,7 @@ from src.ui.theme import page_header
 from src.core.models import ApiCardSet, Collection
 from dataclasses import dataclass
 from typing import Iterable, Iterator, List, Optional, Any, Dict, Tuple
+import copy
 import logging
 import asyncio
 import re
@@ -484,6 +486,21 @@ class BulkAddPage:
         # Refresh View (preserve page)
         await self.apply_collection_filters(reset_page=False)
 
+    async def _save_undo(self, work, col_name) -> bool:
+        """Save the reverted copy; only then mark the undo and adopt the copy."""
+        try:
+            await save_collection_from_ui(work, col_name,
+                                          after_save=lambda: changelog_manager.undo_last_change(col_name))
+        except SaveConflictError:
+            return False  # the dialog explains it; Undo can be retried
+        except Exception as e:
+            logger.error(f"Undo save failed: {e}")
+            try: ui.notify(f"Undo failed: {e}", type='negative')
+            except RuntimeError: pass
+            return False
+        self.current_collection_obj = work
+        return True
+
     @audited("Undo last change")
     async def undo_last_action(self):
         if getattr(self, 'undoing', False): return
@@ -513,6 +530,10 @@ class BulkAddPage:
                 except RuntimeError: pass
                 return
 
+            # Revert on a copy, save it, and only then mark the change undone (#600):
+            # a refused save leaves the page and the changelog as they were, so a
+            # retry reverts exactly once.
+            work = copy.deepcopy(self.current_collection_obj)
             if last_change.get('type') == 'batch':
                 changes = last_change.get('changes', [])
                 count = 0
@@ -530,7 +551,7 @@ class BulkAddPage:
 
                         # 1. Revert New State (Remove)
                         CollectionEditor.apply_change(
-                            collection=self.current_collection_obj,
+                            collection=work,
                             api_card=api_card,
                             set_code=data['set_code'],
                             rarity=data['rarity'],
@@ -552,7 +573,7 @@ class BulkAddPage:
                                 target_set_code = transform_set_code(data['set_code'], old_lang)
 
                         CollectionEditor.apply_change(
-                            collection=self.current_collection_obj,
+                            collection=work,
                             api_card=api_card,
                             set_code=target_set_code,
                             rarity=data['rarity'],
@@ -567,10 +588,15 @@ class BulkAddPage:
                         )
                     else:
                         # ADD or REMOVE
-                        revert_qty = revert_quantity(c)  # refuses legacy SET entries
+                        try:
+                            revert_qty = revert_quantity(c)  # refuses legacy SET entries
+                        except ValueError as e:
+                            try: ui.notify(str(e), type='warning')
+                            except RuntimeError: pass
+                            return
 
                         CollectionEditor.apply_change(
-                            collection=self.current_collection_obj,
+                            collection=work,
                             api_card=api_card,
                             set_code=data['set_code'],
                             rarity=data['rarity'],
@@ -587,8 +613,8 @@ class BulkAddPage:
                     count += 1
 
                 if count > 0:
-                    await save_collection_from_ui(self.current_collection_obj, self.state['selected_collection'], self.pending_log)
-                    changelog_manager.undo_last_change(col_name)
+                    if not await self._save_undo(work, col_name):
+                        return
 
                     try:
                         ui.notify(f"Undid batch: {last_change.get('description')} ({count} items)", type='positive')
@@ -617,7 +643,7 @@ class BulkAddPage:
                     return
 
                 modified = CollectionEditor.apply_change(
-                    collection=self.current_collection_obj,
+                    collection=work,
                     api_card=api_card,
                     set_code=data['set_code'],
                     rarity=data['rarity'],
@@ -632,8 +658,8 @@ class BulkAddPage:
                 )
 
                 if modified:
-                    await save_collection_from_ui(self.current_collection_obj, self.state['selected_collection'], self.pending_log)
-                    changelog_manager.undo_last_change(col_name)
+                    if not await self._save_undo(work, col_name):
+                        return
 
                     try: ui.notify(f"Undid: {action} {qty}x {data.get('name')}", type='positive')
                     except RuntimeError: pass

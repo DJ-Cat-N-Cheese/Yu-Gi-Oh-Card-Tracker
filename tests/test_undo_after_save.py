@@ -373,3 +373,35 @@ def test_collection_page_set_is_logged_as_the_difference(cm):
         run(page.save_card_change(_api_card(), "LOB-001", "Common", "EN", 4, "Near Mint", False, mode="SET"))
     entries = page.pending_log.take("c.json")
     assert [(e[1], e[2][0], e[2][2]) for e in entries] == [("log_change", "ADD", 3)]
+
+
+def test_bulk_add_undo_retried_after_a_refused_save_reverts_once(tmp_path, conflict, audit_dir):
+    """Round 3: the page and the log stay unchanged after a refused undo; the retry reverts exactly once."""
+    cm = ChangelogManager(str(tmp_path / "bulk"))
+    cm.log_change("c.json", "ADD", {**CARD, "card_id": 99, "image_id": None, "variant_id": None,
+                                    "storage_location": None}, 1)
+    page = bulk_add.BulkAddPage.__new__(bulk_add.BulkAddPage)
+    col = _collection_with_card()
+    from src.services.collection_editor import CollectionEditor
+    CollectionEditor.apply_change(collection=col, api_card=_api_card(), set_code="LOB-001", rarity="Common",
+                                  language="EN", quantity=1, condition="Near Mint", first_edition=False, mode="ADD")
+    assert _qty(col) == 2  # the logged ADD 1 (card 99) on top of an earlier copy
+    page.state = {"selected_collection": "c.json"}
+    page.current_collection_obj = col
+    page.save_task = None
+    page.undoing = False
+    page.pending_log = PendingChangelog(cm)
+    page.api_card_map = {99: _api_card()}
+    page.render_header = MagicMock()
+    page.refresh_collection_view_from_memory = AsyncMock()
+    # Other tests may leave a mocked CollectionEditor in the module; use the real one.
+    with patch.object(bulk_add, "ui"), patch.object(bulk_add, "changelog_manager", cm), \
+            patch.object(bulk_add, "CollectionEditor", CollectionEditor):
+        run(page.undo_last_action())  # refused
+        assert _ids(cm) == [99] and page.current_collection_obj is col and _qty(col) == 2
+        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+            run(page.undo_last_action())  # retry
+            assert _ids(cm) == [] and _qty(page.current_collection_obj) == 1
+            run(page.undo_last_action())  # nothing left: no second revert
+    assert _qty(page.current_collection_obj) == 1
+    assert _undo_operations(audit_dir) == ["Undo last change"]
