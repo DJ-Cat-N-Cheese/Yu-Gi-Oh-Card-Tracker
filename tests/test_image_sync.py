@@ -806,8 +806,8 @@ def test_multi_art_printings_count_as_resolved_only_when_their_art_is_confirmed(
     # SDY-006 (art 1) and DUSA-EN100 (alias, art 1) are confirmed; LOB-EN005 (art 2), RA04-EN001 (15),
     # RA04-EN106 (3, 6-9: none of them the passcode image), MVP1-ENGV3 (7) and LC01-EN005 (an
     # alternate id where Konami lists art 4: unknown which) are not.
-    assert p["by_source"]["ygoprodeck"] == 2
-    assert p["art_mismatch"] == 4 and p["unverified"] == 1 and p["unmatched"] == 1
+    assert p["by_source"]["ygoprodeck"] == 2 and p["by_source"]["ygoresources"] == 3 and p["art_applied"] == 3
+    assert p["art_mismatch"] == 1 and p["unverified"] == 1 and p["unmatched"] == 1  # RA04-EN106: 5 arts
     mismatch = {m["set_code"]: m for m in report["printings_art_mismatch"]}
     assert mismatch["LOB-EN005"]["arts"] == [2] and mismatch["RA04-EN001"]["arts"] == [15]
     assert mismatch["LOB-EN005"]["art_images"] == {"2": f"{ART}/0/40/41_2.png"}
@@ -825,7 +825,7 @@ def test_multi_art_printings_count_as_resolved_only_when_their_art_is_confirmed(
 def test_alternate_id_where_konami_lists_only_art_1_is_a_mismatch(folder):
     dm = card(46986414, "Dark Magician", ygo_images(46986414, 46986415), [printing("SDY-006", "Ultra Rare", 46986415)])
     _, report = run_sync(folder, {"en": [dm]}, FakeHttp(), dry_run=True)
-    assert report["printings"]["art_mismatch"] == 1
+    assert report["printings"]["art_applied"] == 1
     assert "only art 1" in report["printings_art_mismatch"][0]["reason"]
 
 
@@ -852,7 +852,7 @@ def test_a_file_the_sync_wrote_from_another_art_is_replaced_with_a_backup(folder
     old = picture(color=(1, 1, 1))
     (folder.images / "253582947.jpg").write_bytes(old)
     index = SourceIndex(folder.index)
-    index.record("253582947.jpg", "yugipedia", "https://ms.yugipedia.com//1/1a/DangerBigfoot-RA03-EN-CR-1E.png", old)
+    index.record("253582947.jpg", "ygoresources", f"{ART}/1/39/78_1.png", old, art=1)  # written for art 1
     index.save()
     _, dry = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=True)
     assert dry["images"]["replace"] == 1 and dry["would_replace"][0]["now"] == f"{ART}/1/39/78_2.png"
@@ -871,7 +871,7 @@ def test_files_not_written_by_the_sync_and_overrides_are_never_replaced(folder):
     _, report = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
     assert (folder.images / "253582947.jpg").read_bytes() == upload and report["images"]["replace"] == 0
     index = SourceIndex(folder.index)
-    index.record("253582947.jpg", "yugipedia", "https://ms.yugipedia.com//x.png", upload)
+    index.record("253582947.jpg", "ygoresources", f"{ART}/1/39/78_2.png", upload, art=1)
     index.data["art_overrides"]["253582947"] = 2
     index.save()
     _, again = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
@@ -910,3 +910,26 @@ def test_views_on_demand_downloads_are_checked_and_polite(tmp_path, monkeypatch)
     assert f"{YGO}/cards_small/1.jpg" not in [u for u, _ in http.calls]
     assert asyncio.run(manager.ensure_image(5, f"{YGO}/cards/5.jpg", high_res=True)) == str(tmp_path / "5_high.jpg")
     assert asyncio.run(manager.ensure_image(6, "https://example.org/broken.jpg")) is None
+
+
+def test_confirmed_art_is_shown_for_the_printing(folder, monkeypatch):
+    """Round 3: LOB-EN005 shows Konami art 2 through its own stable file; the catalog is unchanged."""
+    monkeypatch.setattr(image_sync, "IMAGES_DIR", str(folder.images))
+    _, report = run_sync(folder, {"en": [DM]}, FakeHttp(), dry_run=False)
+    art2 = image_sync.art_image_id(4041, 2)
+    assert art2 == 1_000_404_102 and (folder.images / f"{art2}.jpg").exists()
+    assert json.load(open(folder.index))["images"][f"{art2}.jpg"]["art"] == 2
+    shown = image_sync.display_image_id(46986414, "LOB-EN005", "Ultra Rare", 46986414, index_path=folder.index)
+    assert shown == art2
+    assert image_sync.display_image_id(46986414, "SDY-006", "Ultra Rare", 46986414, index_path=folder.index) == 46986414
+    assert report["printings"]["art_applied"] >= 1 and DM.card_sets[1].image_id == 46986414
+
+
+def test_a_url_change_alone_replaces_nothing(folder):
+    run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
+    index = json.load(open(folder.index))
+    for entry in index["images"].values():
+        entry["url"] = entry["url"].replace("ygoresources.com", "ygoresources.net").replace("ygoprodeck.com", "ygoprodeck.org")
+    json.dump(index, open(folder.index, "w"))
+    _, report = run_sync(folder, {"en": [BIGFOOT]}, FakeHttp(), dry_run=False)
+    assert report["images"]["replace"] == 0 and not (folder.images / image_sync.REPLACED_DIR).exists()

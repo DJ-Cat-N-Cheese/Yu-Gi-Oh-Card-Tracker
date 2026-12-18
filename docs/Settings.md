@@ -79,8 +79,14 @@ Rarity names are matched by name, then by Konami's spelling (for example `Gold S
 changed: the art id per printing is recorded in `data/image_sources.json` (`printings`). The first full
 check fetches about 440 Konami pages for the real catalog (about 45 minutes, once; cached for 180 days).
 
-**Replacing.** When the index shows that the sync itself wrote a file from another source or art than
-the one now resolved, the file is replaced, and the old one is kept in `data/images/.replaced/`. The dry
+**Showing the confirmed art.** A printing whose confirmed Konami art is not the catalog image's art
+gets that art's own file, `data/images/<1000000000 + Konami id × 100 + art>.jpg` (stable,
+never a passcode or an app-made id). The views (collection, DB editor) show it for that printing
+through `image_sync.display_image_id`; the catalog and collections are not changed.
+
+**Replacing.** A valid file is replaced only when the sync wrote it for another Konami art than the
+one now confirmed (a changed URL or host alone only updates the record); the old file is kept in
+`data/images/.replaced/`. The dry
 run lists these under `would_replace`. Files the sync did not write, and image ids with an
 `art_overrides` entry, are never replaced.
 

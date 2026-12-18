@@ -614,7 +614,8 @@ class SourceIndex:
                     os.remove(temp)
                 raise
 
-    def record(self, filename: str, source: str, url: str, data: bytes, page: Optional[str] = None) -> None:
+    def record(self, filename: str, source: str, url: str, data: bytes, page: Optional[str] = None,
+               art: Optional[int] = None) -> None:
         entry = {
             "source": source, "url": url, "attribution": ATTRIBUTION.get(source, ""),
             "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest(),
@@ -622,6 +623,8 @@ class SourceIndex:
         }
         if page:
             entry["page"] = page
+        if art is not None:
+            entry["art"] = art
         self.data["images"][filename] = entry
 
     def get(self, filename: str) -> Optional[Dict[str, Any]]:
@@ -637,7 +640,7 @@ class SourceIndex:
 _INDEX_CACHE: Dict[str, Tuple[float, Dict[str, Any]]] = {}
 
 
-def _index_images(path: str) -> Dict[str, Any]:
+def _index_data(path: str) -> Dict[str, Any]:
     try:
         mtime = os.path.getmtime(path)
     except OSError:
@@ -647,11 +650,45 @@ def _index_images(path: str) -> Dict[str, Any]:
         return cached[1]
     try:
         with open(path, "r", encoding="utf-8") as handle:
-            images = (json.load(handle) or {}).get("images") or {}
+            data = json.load(handle) or {}
     except (OSError, ValueError):
-        images = {}
-    _INDEX_CACHE[path] = (mtime, images)
-    return images
+        data = {}
+    # Lookup for the views: (card id, set code, rarity, image id) -> art image id.
+    arts: Dict[Tuple[int, str, str, int], int] = {}
+    for entry in (data.get("printings") or {}).values():
+        if entry.get("status") == "art_mismatch" and entry.get("art_id") and entry.get("konami_id"):
+            arts[(entry["card_id"], entry["set_code"], entry["rarity"], entry["image_id"])] = \
+                art_image_id(entry["konami_id"], entry["art_id"])
+    data["_display"] = arts
+    _INDEX_CACHE[path] = (mtime, data)
+    return data
+
+
+def _index_images(path: str) -> Dict[str, Any]:
+    return _index_data(path).get("images") or {}
+
+
+ART_IMAGE_BASE = 1_000_000_000  # 10-digit ids: never a passcode (8 digits) nor an app-made id (9 digits)
+
+
+def art_image_id(konami_id: int, art_id: int) -> int:
+    """Stable image id for one Konami art of a card: data/images/<id>.jpg holds its picture."""
+    return ART_IMAGE_BASE + int(konami_id) * 100 + int(art_id)
+
+
+def display_image_id(card_id: Optional[int], set_code: Optional[str], rarity: Optional[str],
+                     image_id: Optional[int], index_path: Optional[str] = None) -> Optional[int]:
+    """The image id a view should show for a printing: the confirmed Konami art when the
+    catalog's image is another art (and the sync has fetched that art's file), else ``image_id``."""
+    if not image_id or not card_id:
+        return image_id
+    try:
+        art = _index_data(index_path or INDEX_FILE).get("_display", {}).get((card_id, set_code, rarity, image_id))
+        if art and os.path.exists(os.path.join(IMAGES_DIR, image_filename(art, False))):
+            return art
+    except Exception:  # a view must never fail over this
+        pass
+    return image_id
 
 
 def source_of_url(url: Optional[str]) -> Optional[str]:
@@ -1002,7 +1039,7 @@ class ImageSync:
                         resolved[image_id] = ("ygoprodeck", {"small": result["small"], "large": result["large"]})
                     else:
                         resolved[image_id] = (found_source, {"large": result["url"], "small": None,
-                                                             "page": result.get("page")})
+                                                             "page": result.get("page"), "art": result.get("art_id")})
                 else:
                     unresolved[image_id] = result
             else:
@@ -1012,6 +1049,19 @@ class ImageSync:
 
         # 1b. which art every printing of a multi-art card has (Konami), before counting it
         art_status = await self.check_printing_arts(plan, options) if options.konami and not self.cancelled else {}
+
+        # 1c. the confirmed arts the catalog's images do not show get their own files (stable ids)
+        for checked in art_status.values():
+            detail = checked["detail"]
+            if checked["status"] == "art_mismatch" and len(detail.get("arts") or []) == 1:
+                art = detail["arts"][0]
+                url = (detail.get("art_images") or {}).get(str(art))
+                art_id_img = art_image_id(detail["konami_id"], art)
+                if url and art_id_img not in resolved:
+                    resolved[art_id_img] = ("ygoresources", {"large": url, "small": None, "art": art,
+                                                             "page": f"{KONAMI_CARD_URL}{detail['konami_id']}"})
+                    plan.targets.setdefault(art_id_img, Target(image_id=art_id_img))
+                    report["images"]["art_files"] += 1
 
         # 2. local state
         known = set(plan.targets)
@@ -1024,13 +1074,16 @@ class ImageSync:
                 path = self._path(filename)
                 if os.path.exists(path) and file_is_valid(path):
                     recorded = self.index.get(filename)
-                    planned = _planned_url(source, info, high)
-                    if recorded and planned and recorded.get("url") != planned and str(image_id) not in overrides:
-                        # The sync wrote this file from another source or art than the one now
-                        # confirmed: replace it (the old file is kept under .replaced/).
+                    planned_art = info.get("art")
+                    if (recorded and planned_art is not None and recorded.get("art") is not None
+                            and recorded.get("art") != planned_art and str(image_id) not in overrides):
+                        # The sync wrote this file for another Konami art than the one now confirmed:
+                        # replace it (the old file is kept under .replaced/). A changed URL or host
+                        # alone never replaces a file.
                         report["images"]["replace"] += 1
                         _append(report["would_replace"] if options.dry_run else report["replaced"],
-                                {"file": filename, "was": recorded.get("url"), "now": planned})
+                                {"file": filename, "was_art": recorded.get("art"), "now_art": planned_art,
+                                 "now": _planned_url(source, info, high)})
                         work.append((image_id, filename, high, True))
                         continue
                     present += 1
@@ -1061,7 +1114,7 @@ class ImageSync:
         if os.path.isdir(self.images_dir):
             for name in sorted(os.listdir(self.images_dir)):
                 match = FILENAME_RE.match(name)
-                if match and int(match.group("id")) not in known:
+                if match and int(match.group("id")) not in known and int(match.group("id")) < ART_IMAGE_BASE:
                     report["images"]["local_only_unreferenced"] += 1
                     _append(report["local_only"], {"files": [name], "reason": "not used by the catalog or a collection"})
         report["images"]["present_files"] = present
@@ -1078,6 +1131,15 @@ class ImageSync:
                                                       "reason": NO_IMAGE_ID})
                 continue
             checked = art_status.get(position)
+            if checked and checked["status"] == "art_mismatch" and len(checked["detail"].get("arts") or []) == 1:
+                art_file = art_image_id(checked["detail"]["konami_id"], checked["detail"]["arts"][0])
+                if art_file in resolved:  # the views show this art's own file for the printing
+                    report["printings"]["by_source"][resolved[art_file][0]] += 1
+                    report["printings"]["art_applied"] += 1
+                    _append(report["printings_art_mismatch"], {"card_id": card_id, "name": name, **printing.brief(),
+                                                               "image_id": image_id, "shown_image_id": art_file,
+                                                               "applied": True, **checked["detail"]})
+                    continue
             if checked and checked["status"] != "confirmed":
                 # Multi-art card: the printing counts as resolved only once its art is confirmed.
                 kind = checked["status"]
@@ -1126,7 +1188,7 @@ class ImageSync:
                         data = to_jpeg(original, None if high else SMALL_WIDTH)
                         page = info.get("page")
                     if self._write(filename, data, replace=replace):
-                        self.index.record(filename, source, url, data, page)
+                        self.index.record(filename, source, url, data, page, art=info.get("art"))
                         report["download"]["downloaded"] += 1
                         report["download"]["by_source"][source] += 1
                     else:
@@ -1180,10 +1242,10 @@ def _new_report(plan: Plan, options: SyncOptions) -> Dict[str, Any]:
         "dry_run": options.dry_run, "high_res": options.high_res,
         "catalog": {"languages": plan.languages, "cards": plan.cards, "printings": plan.printings_total,
                     "image_ids": len(plan.targets)},
-        "images": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0, "replace": 0,
+        "images": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0, "replace": 0, "art_files": 0,
                    "local_only_unreferenced": 0, "present_files": 0, "files_to_fetch": 0, "repair": 0},
         "printings": {"by_source": zero(), "missing": 0, "ambiguous": 0, "pending": 0, "local_only": 0,
-                      "art_mismatch": 0, "unverified": 0, "unmatched": 0, "missing_reasons": {}},
+                      "art_mismatch": 0, "unverified": 0, "unmatched": 0, "art_applied": 0, "missing_reasons": {}},
         "art_check": {"cards": 0, "checked": 0, "pending": 0, "confirmed": 0, "unmatched_rarities": {}},
         "download": {"downloaded": 0, "by_source": zero(), "failed": 0, "skipped_existing": 0, "stopped_early": False},
         "missing": [], "ambiguous": [], "pending": [], "local_only": [], "printings_missing": [], "failed": [],
@@ -1191,7 +1253,8 @@ def _new_report(plan: Plan, options: SyncOptions) -> Dict[str, Any]:
         "would_replace": [], "replaced": [],
         "attribution": ATTRIBUTION,
         "notes": [
-            "Files are never deleted or overwritten when valid; unresolvable files are listed as local_only.",
+            "Files are never deleted. A valid file is only replaced when the sync wrote it for another Konami "
+            "art than the confirmed one (a copy is kept in .replaced/); unresolvable files are listed as local_only.",
             "Copy local_only files from another install with GET /api/v1/images/{filename}.",
         ],
     }

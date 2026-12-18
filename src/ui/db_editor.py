@@ -3,6 +3,7 @@ from src.core.persistence import persistence
 from src.core.models import ApiCard
 from src.services.ygo_api import VariantConflict, ygo_service
 from src.services.image_manager import image_manager
+from src.services import image_sync
 from src.core.config import config_manager
 from src.core.utils import generate_variant_id, normalize_set_code
 from src.ui.components.filter_pane import FilterPane
@@ -521,7 +522,8 @@ class DbEditorPage:
         with ui.grid(columns='repeat(auto-fill, minmax(160px, 1fr))').classes('w-full gap-4'):
             for item in items:
                 img_src = item.image_url
-                if image_manager.image_exists(item.image_id): img_src = f"/images/{item.image_id}.jpg"
+                shown_id = image_sync.display_image_id(item.api_card.id, item.set_code, item.rarity, item.image_id)
+                if image_manager.image_exists(shown_id): img_src = f"/images/{shown_id}.jpg"
 
                 click_handler = lambda c=item: self.open_edit_view(c)
                 if self.state['main_view'] == 'consolidated':
@@ -559,7 +561,8 @@ class DbEditorPage:
                 for h in headers: ui.label(h)
             for item in items:
                 img_src = item.image_url
-                if image_manager.image_exists(item.image_id): img_src = f"/images/{item.image_id}.jpg"
+                shown_id = image_sync.display_image_id(item.api_card.id, item.set_code, item.rarity, item.image_id)
+                if image_manager.image_exists(shown_id): img_src = f"/images/{shown_id}.jpg"
 
                 click_handler = lambda c=item: self.open_edit_view(c)
                 if is_consolidated:
