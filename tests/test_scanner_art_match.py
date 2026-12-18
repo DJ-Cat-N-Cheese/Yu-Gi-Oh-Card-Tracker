@@ -107,7 +107,8 @@ class TestScannerArtMatch(unittest.TestCase):
             reloaded = ScannerManager()
             reloaded.debug_dir = debug_dir
             reloaded.scanner = MagicMock()
-            self.assertIsNotNone(reloaded.ensure_art_index())
+            with patch.object(scanner_manager_module, "ART_INDEX_RECHECK_SECONDS", float("inf")):
+                self.assertIsNotNone(reloaded.ensure_art_index())
             reloaded.scanner.extract_yolo_features.assert_not_called()
             self.assertEqual(reloaded.art_index.filenames, ['img1.jpg', 'img2.png'])
             np.testing.assert_array_equal(reloaded.art_index.vector('img2.png'), index.vector('img2.png'))
@@ -174,6 +175,114 @@ class TestScannerArtMatch(unittest.TestCase):
             self.assertEqual(index.filenames, ["a.jpg", "e.jpg"])
             np.testing.assert_allclose(index.vector("a.jpg"), [0.6, 0.8], rtol=1e-6)
             self.assertIsNone(art_store.write_index(tmpdir, []))  # nothing to commit
+
+
+class TestRound2(unittest.TestCase):
+    """#616 round 2: art-only threshold (R1-01), broken index at runtime (R1-02), incremental build (R1-03)."""
+
+    def _card(self, card_id, name, set_code):
+        from src.core.models import ApiCard
+        return ApiCard.model_validate({
+            "id": card_id, "name": name, "type": "Spell Card", "frameType": "spell", "desc": "",
+            "card_sets": [{"set_name": "S", "set_code": set_code, "set_rarity": "Common", "image_id": card_id,
+                           "variant_id": f"v{card_id}"}],
+            "card_images": [{"id": card_id, "image_url": "", "image_url_small": ""}],
+        })
+
+    def test_weak_art_alone_proposes_no_card_but_still_supports_ocr(self):
+        from src.services.scanner.models import OCRResult
+        manager = ScannerManager()
+        manager.scanner = None
+        cards = [self._card(111, "Pot of Greed", "LOB-EN119"), self._card(222, "Dark Hole", "LOB-EN052")]
+        nothing_read = OCRResult(engine="easyocr", raw_text="")
+
+        def match(ocr, image_id, score):
+            art = {"filename": f"{image_id}.jpg", "image_id": image_id, "score": score, "method": "embedding"}
+            return manager.find_best_match_sync(ocr, art, cards_override=cards)
+
+        # A non-card photo: the nearest artwork is weak (the reviewer's gradient scored 0.43)
+        weak = match(nothing_read, 111, 0.43)
+        self.assertEqual((weak["candidates"], weak["review_reason"]), ([], "no_match"))
+        self.assertEqual(match(nothing_read, 111, scanner_manager_module.ART_ONLY_MIN_SCORE - 0.01)["candidates"], [])
+        # A strong art hit alone still proposes the card
+        strong = match(nothing_read, 111, 0.80)
+        self.assertEqual(strong["candidates"][0]["card_id"], 111)
+        # A weak art hit still adds evidence to the card OCR read
+        named = OCRResult(engine="easyocr", raw_text="Dark Hole", card_name="Dark Hole")
+        without_art = manager.find_best_match_sync(named, None, cards_override=cards)
+        with_art = match(named, 222, 0.50)
+        self.assertEqual(with_art["candidates"][0]["card_id"], 222)
+        self.assertGreater(with_art["candidates"][0]["score"], without_art["candidates"][0]["score"])
+        self.assertEqual([c["card_id"] for c in with_art["candidates"]], [222])  # never adds card 111
+
+    def test_a_vector_file_broken_after_open_falls_back_and_rebuilds(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manager = ScannerManager()
+            manager.debug_dir = tmpdir
+            manager.art_index = art_store.write_index(tmpdir, [("1.jpg", np.ones(8)), ("2.jpg", np.arange(8.0))])
+            self.assertEqual(manager.search_art_index(np.ones(8), 1)[0]["filename"], "1.jpg")
+            with open(manager.art_index.vectors_path, "r+b") as f:  # e.g. disk full while rewriting
+                f.truncate(150)  # inside the second vector
+            rebuilds = []
+            with patch.object(manager, "rebuild_art_index", lambda force=False: rebuilds.append(force)):
+                self.assertEqual(manager.search_art_index(np.ones(8), 1), [])  # no exception: text matching goes on
+            self.assertIsNone(manager.art_index)
+            self.assertEqual(rebuilds, [False])
+            self.assertIsNone(art_store.ArtIndex.open(tmpdir))  # the truncated file is refused, so it is rebuilt
+
+    def test_incremental_build_extracts_only_new_and_changed_images(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            images = os.path.join(tmpdir, "images")
+            os.makedirs(images)
+            for name in ("1.jpg", "2.jpg", "3.jpg"):
+                with open(os.path.join(images, name), "wb") as f:
+                    f.write(b"x")
+            manager = ScannerManager()
+            manager.debug_dir = os.path.join(tmpdir, "debug")
+            manager.images_dir = images
+            manager.scanner = MagicMock()
+            seen = []
+
+            def feature(img):
+                seen.append(len(seen))
+                return np.array([1.0, float(len(seen))], dtype=np.float32)
+
+            manager.scanner.extract_yolo_features.side_effect = feature
+            with patch.object(scanner_manager_module, "cv2") as mock_cv2:
+                mock_cv2.imread.return_value = np.zeros((10, 10, 3))
+                manager._build_art_index()
+                self.assertEqual(len(seen), 3)
+                v1, v3 = manager.art_index.vector("1.jpg"), manager.art_index.vector("3.jpg")
+
+                manager._build_art_index()  # nothing changed: nothing extracted
+                self.assertEqual(len(seen), 3)
+
+                with open(os.path.join(images, "4.jpg"), "wb") as f:  # a newly downloaded image
+                    f.write(b"x")
+                os.remove(os.path.join(images, "2.jpg"))
+                st = os.stat(os.path.join(images, "3.jpg"))
+                os.utime(os.path.join(images, "3.jpg"), ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))
+                manager._build_art_index()
+            self.assertEqual(len(seen), 5)  # only 4.jpg and the changed 3.jpg
+            index = manager.art_index
+            self.assertEqual(index.filenames, ["1.jpg", "3.jpg", "4.jpg"])
+            np.testing.assert_allclose(index.vector("1.jpg"), v1, rtol=1e-6)  # reused, not re-extracted
+            self.assertFalse(np.array_equal(index.vector("3.jpg"), v3))  # re-extracted
+            self.assertEqual(len(os.listdir(manager.debug_dir)), 2)  # old vector file removed
+
+    def test_scans_recheck_for_new_images_at_most_every_interval(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            manager = ScannerManager()
+            manager.debug_dir = tmpdir
+            manager.art_index = art_store.write_index(tmpdir, [("1.jpg", np.ones(4))])
+            calls = []
+            with patch.object(manager, "rebuild_art_index", lambda force=False: calls.append(force)):
+                manager.ensure_art_index()
+                manager.ensure_art_index()
+                self.assertEqual(calls, [False])
+                manager._state.art_checked_at -= scanner_manager_module.ART_INDEX_RECHECK_SECONDS
+                manager.ensure_art_index()
+                self.assertEqual(calls, [False, False])
 
 
 def _search_like_before_613(art_index, query_vec, top_k=5):

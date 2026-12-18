@@ -329,6 +329,41 @@ def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monke
     assert any("name" in reason or "artwork" in reason for reason in best["why"])
     if any(name.startswith(f"{ASH}.") for name in manager.art_index.filenames):
         assert any(reason.startswith("artwork matches") for reason in best["why"]), best["why"]
+    assert body["art_index"] == {"ready": True, "building": False}
+
+    # #616 R1-01 calibration: degraded copies of indexed images (70 %, blur, JPEG 60) still
+    # find themselves above the art-only floor...
+    import random
+
+    import cv2
+    import numpy as np
+    from src.services.scanner import manager as manager_module
+
+    sample = random.Random(616).sample(manager.art_index.filenames, min(25, indexed))
+    hits, scores = 0, []
+    for name in sample:
+        img = cv2.imread(os.path.join("data", "images", name))
+        h, w = img.shape[:2]
+        img = cv2.GaussianBlur(cv2.resize(img, (int(w * 0.7), int(h * 0.7))), (5, 5), 0)
+        img = cv2.imdecode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 60])[1], cv2.IMREAD_COLOR)
+        top = manager.search_art_index(manager.scanner.extract_yolo_features(
+            manager._prepare_art_reference_image(img, name)), top_k=1)[0]
+        hits += top["filename"] == name
+        scores.append(top["score"])
+    assert hits >= len(sample) - 2, f"top-1 {hits}/{len(sample)}"
+    assert min(scores) >= manager_module.ART_ONLY_MIN_SCORE, scores
+    # ...while a card-shaped photo of something that is not a card (a flyer) proposes no card.
+    canvas = np.full((1000, 1300, 3), (40, 90, 60), np.uint8)
+    grad = np.linspace(30, 230, 420, dtype=np.uint8)
+    flyer = np.stack([grad, grad[::-1], np.full(420, 128, np.uint8)], axis=-1)[None].repeat(612, 0)
+    cv2.rectangle(flyer, (0, 0), (419, 611), (15, 15, 15), 14)
+    cv2.putText(flyer, "SALE 50%", (30, 60), cv2.FONT_HERSHEY_SIMPLEX, 1.4, (255, 255, 255), 3)
+    cv2.putText(flyer, "Contact us today", (30, 470), cv2.FONT_HERSHEY_SIMPLEX, 0.9, (20, 20, 20), 2)
+    canvas[120:732, 430:850] = flyer
+    non_card = c.post("/api/v1/scan", content=cv2.imencode(".jpg", canvas)[1].tobytes(),
+                      headers={"Content-Type": "image/jpeg"}).json()
+    assert non_card["card_detected"] is True  # reaches the art match...
+    assert non_card["candidates"] == [] and non_card["auto_accept"] is False, non_card  # ...and proposes nothing
 
     tilted = c.post("/api/v1/scan", content=photo(ABAKI, mode="tilted"), headers={"Content-Type": "image/jpeg"}).json()
     assert ABAKI in [cand["card_id"] for cand in tilted["candidates"]]

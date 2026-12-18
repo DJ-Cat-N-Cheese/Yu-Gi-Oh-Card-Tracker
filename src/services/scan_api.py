@@ -303,6 +303,9 @@ def identify(data: bytes, *, rotation: int = 0, max_candidates: int = 5) -> Dict
         "photo_stored": False,
         "expires_in_seconds": SCAN_TTL_SECONDS,
     }
+    if callable(getattr(manager, "art_index_status", None)):
+        state = manager.art_index_status()  # why "why" may lack art evidence (#616 R1-05)
+        response["art_index"] = {"ready": state["ready"], "building": state["building"]}
     _remember({"scan_id": scan_id, "created": time.time(), "candidates": candidates,
                "language": language, "first_edition": first_edition,
                "commit_lock": threading.Lock(), "committed": None})

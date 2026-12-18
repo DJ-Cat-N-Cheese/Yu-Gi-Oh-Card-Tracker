@@ -3,7 +3,8 @@
 The index is two files in the scanner debug directory:
 
 * ``art_index.json``: ``schema_version``, the model, ``dim``, ``count``, the
-  filenames and the name of the vector file. Written last: it commits a build.
+  filenames with their mtimes (``mtimes``, for incremental updates) and the name
+  of the vector file. Written last: it commits a build.
 * ``art_index-<build id>.npy``: a ``count x dim`` float32 matrix of unit vectors
   (row ``i`` is ``filenames[i]``). A plain ``.npy`` read with ``allow_pickle=False``.
 
@@ -77,6 +78,10 @@ class ArtIndex:
         self.model: str = meta.get("model", "")
         self.dim: int = int(meta["dim"])
         self.filenames: List[str] = list(meta["filenames"])
+        raw_mtimes = meta.get("mtimes")
+        self._mtimes: List[Optional[int]] = (list(raw_mtimes) if isinstance(raw_mtimes, list)
+                                             and len(raw_mtimes) == len(self.filenames)
+                                             else [None] * len(self.filenames))
         self.vectors_path = vectors_path
         self._offset = data_offset
 
@@ -130,6 +135,8 @@ class ArtIndex:
         block = max(1, SEARCH_BLOCK_BYTES // row_bytes)
         # One open file for the whole search: a rebuild that replaces it cannot tear a search.
         with open(self.vectors_path, "rb") as f:
+            if os.fstat(f.fileno()).st_size < self._offset + n * row_bytes:
+                raise ValueError(f"{self.vectors_path} is shorter than its {n} x {dim} vectors")
             for start in range(0, n, block):
                 rows = min(block, n - start)
                 chunk = np.memmap(f, dtype=DTYPE, mode="r", offset=self._offset + start * row_bytes,
@@ -145,6 +152,10 @@ class ArtIndex:
             return []
         scores = self.scores(q)
         return [(float(scores[i]), self.filenames[int(i)]) for i in top_k(scores, k)]
+
+    def mtimes(self) -> dict:
+        """``{filename: mtime_ns or None}`` as recorded at build time (for incremental updates)."""
+        return dict(zip(self.filenames, self._mtimes))
 
     def vector(self, filename: str) -> Optional[np.ndarray]:
         """A copy of one stored unit vector (for tests and incremental rebuilds)."""
@@ -167,12 +178,13 @@ class ArtIndexWriter:
         self.model = model
         self.dim: Optional[int] = None
         self.filenames: List[str] = []
+        self.mtimes: List[Optional[int]] = []
         self._seen = set()
         fd, self._raw_path = tempfile.mkstemp(prefix=".openyugi-art-index-", suffix=".f32", dir=directory)
         self._raw = os.fdopen(fd, "wb")
         self.skipped = 0
 
-    def add(self, filename: str, raw_vec: Any) -> bool:
+    def add(self, filename: str, raw_vec: Any, mtime_ns: Optional[int] = None) -> bool:
         """Adds one vector; ``False`` (and skipped) when empty, zero, duplicate or of another size."""
         vec = unit_vector(raw_vec)
         if vec is None or filename in self._seen:
@@ -186,6 +198,7 @@ class ArtIndexWriter:
             return False
         self._raw.write(vec.tobytes())
         self.filenames.append(filename)
+        self.mtimes.append(int(mtime_ns) if mtime_ns is not None else None)
         self._seen.add(filename)
         return True
 
@@ -238,6 +251,7 @@ class ArtIndexWriter:
                 "count": count,
                 "vectors": vec_name,
                 "filenames": self.filenames,
+                "mtimes": self.mtimes,
             })
             if previous and previous != vec_name:
                 try:  # an open search keeps reading its own (now unlinked) file

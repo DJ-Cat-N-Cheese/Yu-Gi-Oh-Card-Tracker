@@ -50,6 +50,12 @@ try:
 except ValueError:
     IDLE_UNLOAD_SECONDS = 600.0
 LEGACY_ART_CACHES = ("art_index_yolo.npz", "art_index_yolo.pkl")
+# An art-embedding hit alone (no name, set code or passcode agreeing) proposes a card only
+# at or above this cosine similarity. Calibrated on the reference images (#616 R1-01):
+# degraded copies of indexed cards score >= 0.72; non-card photos score <= 0.45.
+# Weaker art hits (>= art_threshold) still support a card proposed by OCR.
+ART_ONLY_MIN_SCORE = 0.60
+ART_INDEX_RECHECK_SECONDS = 600.0  # how often a scan looks for new or changed images
 
 
 def _card_scanner_class():
@@ -73,6 +79,7 @@ class _SharedScannerState:
         self.art_lock = threading.Lock()
         self.art_build_thread: Optional[threading.Thread] = None
         self.art_progress: Tuple[int, int] = (0, 0)
+        self.art_checked_at = 0.0
 
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
@@ -147,6 +154,7 @@ class ScannerManager:
         self.listeners_lock = threading.Lock()
 
         self.debug_dir = "debug/scans"
+        self.images_dir = "data/images"
         self.queue_dir = "scans/queue"
         self.temp_dir = "data/scans/temp"
         os.makedirs(self.debug_dir, exist_ok=True)
@@ -573,17 +581,33 @@ class ScannerManager:
         return {"ready": bool(shared.art_index), "items": len(shared.art_index or ()),
                 "building": building, "progress": {"done": done, "total": total}}
 
+    def _art_building(self) -> bool:
+        thread = self._state.art_build_thread
+        return thread is not None and thread.is_alive()
+
     def ensure_art_index(self) -> Optional[art_store.ArtIndex]:
-        """The art index, opened from disk; starts a background build when there is none."""
+        """The art index, opened from disk. Starts a background build when there is none, and
+        an incremental update at most every ART_INDEX_RECHECK_SECONDS (new or changed images)."""
         shared = self._state
-        if shared.art_index:
-            return shared.art_index
-        with shared.art_lock:
-            if not shared.art_index:
-                shared.art_index = art_store.ArtIndex.open(self.debug_dir)
-        if not shared.art_index:
-            self.rebuild_art_index(force=False)
+        now = time.monotonic()
+        if not shared.art_index and not self._art_building():
+            with shared.art_lock:
+                if not shared.art_index:
+                    shared.art_index = art_store.ArtIndex.open(self.debug_dir)
+        if not self._art_building() and (not shared.art_index or now - shared.art_checked_at >= ART_INDEX_RECHECK_SECONDS):
+            shared.art_checked_at = now
+            self.rebuild_art_index(force=False)  # cheap when nothing changed: compares names and mtimes
         return shared.art_index
+
+    def _drop_broken_art_index(self, index: art_store.ArtIndex, error: Exception) -> None:
+        """A vector file changed under an open index: forget it and rebuild (#616 R1-02)."""
+        shared = self._state
+        logger.error(f"Art index {index.vectors_path} is unreadable ({error}); rebuilding it")
+        with shared.art_lock:
+            if shared.art_index is index:
+                shared.art_index = None
+        shared.art_checked_at = 0.0
+        self.rebuild_art_index(force=False)
 
     def search_art_index(self, query_vec: Any, top_k: int = 5) -> List[Dict[str, Any]]:
         """
@@ -593,13 +617,19 @@ class ScannerManager:
         index = self._state.art_index
         if query_vec is None or not index:
             return []
+        try:
+            hits = index.search(query_vec, max(1, top_k))
+        except (OSError, ValueError) as e:
+            self._drop_broken_art_index(index, e)
+            return []
         top_matches: List[Dict[str, Any]] = []
-        for score, fname in index.search(query_vec, max(1, top_k)):
+        for score, fname in hits:
             top_matches.append({
                 "filename": fname,
                 "image_id": parse_image_id_from_filename(fname),
                 "score": float(score),
                 "image_url": f"/images/{fname}",
+                "method": "embedding",
             })
         return top_matches
 
@@ -665,43 +695,73 @@ class ScannerManager:
         crop = img[y0:y1, x0:x1]
         return crop if getattr(crop, "size", 0) > 0 else img
 
+    @staticmethod
+    def _mtime_ns(path: str) -> Optional[int]:
+        try:
+            return os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+
     def _build_art_index(self, force=False):
-        """Builds (or opens) the on-disk art index from data/images, streaming vectors to disk."""
+        """Builds or updates the on-disk art index from the images directory.
+
+        Without ``force`` the update is incremental (#616 R1-03): vectors of files whose name
+        and mtime are unchanged are copied from the current index; only new or changed images
+        are run through the model, and removed images are dropped. ``force`` re-extracts all.
+        """
         shared = self._state
-        if not force:
-            existing = art_store.ArtIndex.open(self.debug_dir)
-            if existing:
-                shared.art_index = existing
-                logger.info(f"Loaded Art Index: {len(existing)} items")
-                return
+        img_dir = self.images_dir
+        existing = None if force else art_store.ArtIndex.open(self.debug_dir)
         for legacy in LEGACY_ART_CACHES:  # in-RAM caches of the old format: never loaded (#613)
             if os.path.exists(os.path.join(self.debug_dir, legacy)):
                 logger.info(f"Ignoring legacy art index cache {legacy}; building {art_store.META_NAME}")
-
-        scanner = self.scanner
-        if not scanner:
-            return
-        img_dir = "data/images"
         if not os.path.exists(img_dir):
-            logger.error(f"Image directory not found: {img_dir}")
-            return
-        if cv2 is None:
-            logger.error("CV2 is not available. Skipping Art Index.")
+            if existing:
+                shared.art_index = existing
+            else:
+                logger.error(f"Image directory not found: {img_dir}")
             return
         try:
             files = sorted(f for f in os.listdir(img_dir) if f.lower().endswith(('.jpg', '.png', '.jpeg')))
         except OSError as e:
             logger.error(f"Could not list {img_dir}: {e}")
+            if existing:
+                shared.art_index = existing
+            return
+        mtimes = {f: self._mtime_ns(os.path.join(img_dir, f)) for f in files}
+
+        reusable: set = set()
+        if existing:
+            known = existing.mtimes()
+            reusable = {f for f in files if f in known and (known[f] is None or known[f] == mtimes[f])}
+            if len(reusable) == len(files) == len(existing):
+                shared.art_index = existing
+                logger.info(f"Loaded Art Index: {len(existing)} items (up to date)")
+                return
+            shared.art_index = existing  # keep matching with it while the update runs
+            logger.info(f"Updating Art Index: {len(files) - len(reusable)} new or changed, "
+                        f"{len(existing) - len(reusable)} removed")
+
+        scanner = self.scanner
+        if not scanner:
+            return
+        if cv2 is None:
+            logger.error("CV2 is not available. Skipping Art Index.")
             return
 
-        logger.info(f"Building Art Index (YOLO) from {img_dir}: {len(files)} images...")
+        todo = len(files) - len(reusable)
+        logger.info(f"Building Art Index (YOLO) from {img_dir}: {todo} of {len(files)} images to extract...")
         started = time.monotonic()
-        shared.art_progress = (0, len(files))
+        shared.art_progress = (0, todo)
         writer = art_store.ArtIndexWriter(self.debug_dir, model="yolo26l-cls.pt")
-        failures = 0
+        failures = done = 0
         try:
-            for n, f in enumerate(files, 1):
-                shared.art_progress = (n - 1, len(files))
+            for f in files:
+                if f in reusable:
+                    writer.add(f, existing.vector(f), mtime_ns=mtimes[f])
+                    continue
+                done += 1
+                shared.art_progress = (done - 1, todo)
                 try:
                     img = cv2.imread(os.path.join(img_dir, f))
                     if img is None:
@@ -710,15 +770,15 @@ class ScannerManager:
                     # Align embedding domain with Tier 1A roi_art query crop (R1-01)
                     art_input = self._prepare_art_reference_image(img, f)
                     del img
-                    if not writer.add(f, scanner.extract_yolo_features(art_input)):
+                    if not writer.add(f, scanner.extract_yolo_features(art_input), mtime_ns=mtimes[f]):
                         failures += 1
                         if failures <= 5:
                             logger.warning(f"Feature extraction failed for {f}")
                 except Exception as e:
                     logger.error(f"Error indexing {f}: {e}")
-                if n % 500 == 0:
-                    logger.info(f"Indexed {n}/{len(files)} images...")
-            shared.art_progress = (len(files), len(files))
+                if done % 500 == 0:
+                    logger.info(f"Indexed {done}/{todo} images...")
+            shared.art_progress = (todo, todo)
             index = writer.commit()
         except BaseException:
             writer.abort()
@@ -732,8 +792,8 @@ class ScannerManager:
                 os.remove(os.path.join(self.debug_dir, legacy))
             except OSError:
                 pass
-        logger.info(f"Art Index complete: {len(index)} items in {time.monotonic() - started:.0f}s "
-                    f"({failures} without features)")
+        logger.info(f"Art Index complete: {len(index)} items, {done} extracted in "
+                    f"{time.monotonic() - started:.0f}s ({failures} without features)")
 
     def _worker(self):
         logger.info(f"Scanner worker thread started (Manager ID: {self.instance_id})")
@@ -1746,6 +1806,7 @@ class ScannerManager:
         language_analysis: Optional[Dict[str, Any]] = None,
         alt_art_analysis: Optional[Dict[str, Any]] = None,
         warped_frames: Optional[List[Any]] = None,
+        art_only_threshold: float = ART_ONLY_MIN_SCORE,
     ) -> Dict[str, Any]:
         """
         O(1)-indexed synchronous matching algorithm with calibrated per-field
@@ -1767,6 +1828,7 @@ class ScannerManager:
         # Art Match ID & Score Check (handles _high/_cropped filenames safely)
         art_id: Optional[int] = None
         art_score: float = 0.0
+        art_can_propose = False  # art alone may add a candidate only when strong (R1-01)
         if art_match and art_match.get('filename'):
             raw_score = float(art_match.get('score', 0.0))
             if raw_score >= art_threshold:
@@ -1774,6 +1836,7 @@ class ScannerManager:
                 art_id = art_match.get('image_id')
                 if art_id is None:
                     art_id = parse_image_id_from_filename(art_match['filename'])
+                art_can_propose = raw_score >= max(art_threshold, art_only_threshold)
             else:
                 logger.info(f"Art Match Discarded: Score {raw_score:.3f} < Threshold {art_threshold}")
 
@@ -1806,7 +1869,7 @@ class ScannerManager:
                 if n_card is not None:
                     potential_cards_by_id.setdefault(n_card.id, n_card)
 
-            if art_id is not None:
+            if art_id is not None and art_can_propose:
                 a_card = ygo_service.lookup_card_by_id_or_image(art_id, language=language)
                 if a_card is not None:
                     potential_cards_by_id.setdefault(a_card.id, a_card)
@@ -1824,7 +1887,7 @@ class ScannerManager:
                 if not is_candidate and ocr_norm_name:
                     if norm(card.name) == ocr_norm_name:
                         is_candidate = True
-                if not is_candidate and art_id is not None:
+                if not is_candidate and art_id is not None and art_can_propose:
                     if card.id == art_id:
                         is_candidate = True
                     elif getattr(card, 'card_images', None) and any(img.id == art_id for img in card.card_images):
