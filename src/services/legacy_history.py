@@ -95,17 +95,41 @@ def _delta(action: Any, quantity: Any) -> Optional[int]:
     return {"ADD": qty, "REMOVE": -qty}.get(str(action).upper())
 
 
+def _change_delta(change: Dict[str, Any]) -> Optional[int]:
+    # UPDATE moves the same copies to new properties (condition, storage, ...):
+    # the quantity stays, so it counts as 0.
+    if str(change.get("action")).upper() == "UPDATE":
+        return 0
+    return _delta(change.get("action"), change.get("quantity"))
+
+
+def _update_diff(change: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """For an UPDATE with ``old_data``: which properties changed, old → new."""
+    if str(change.get("action")).upper() != "UPDATE":
+        return None
+    old, new = change.get("old_data"), change.get("card_data")
+    if not isinstance(old, dict) or not isinstance(new, dict):
+        return None
+    changed = {key: [old.get(key), new.get(key)] for key in sorted(set(old) | set(new))
+               if key != "quantity" and old.get(key) != new.get(key)}
+    return {"card_id": new.get("card_id"), "quantity": change.get("quantity"), "changed": changed} if changed else None
+
+
 def _describe(line: Dict[str, Any]) -> Tuple[str, str, Dict[str, Any]]:
     """``(audit action, summary, metadata)`` for one legacy line."""
     kind = line.get("type") or ("batch" if line.get("action") == "BATCH" else "single")
     if kind == "undo":
         return "undo", f"Undid change {line.get('undoes')}", {"undoes_changelog_id": line.get("undoes")}
     if kind == "batch":
+        # A batch stays one entry (its changes are in ``after``), as in the changelog.
         changes = line.get("changes") if isinstance(line.get("changes"), list) else []
-        deltas = [_delta(c.get("action"), c.get("quantity")) for c in changes if isinstance(c, dict)]
+        deltas = [_change_delta(c) for c in changes if isinstance(c, dict)]
         meta: Dict[str, Any] = {"changes": len(changes)}
         if deltas and all(d is not None for d in deltas):
             meta["quantity_delta"] = sum(deltas)
+        updates = [u for u in (_update_diff(c) for c in changes if isinstance(c, dict)) if u]
+        if updates:
+            meta["updates"] = updates
         return "bulk_update", f"{line.get('description') or 'Batch change'} ({len(changes)} changes)", meta
     action = str(line.get("action") or "?").upper()
     card = line.get("card_data") if isinstance(line.get("card_data"), dict) else {}

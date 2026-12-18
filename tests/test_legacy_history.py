@@ -251,3 +251,22 @@ def test_changes_already_in_native_history_are_superseded_not_doubled(vps, tmp_p
                 and e["timestamp"] >= _iso(cutoff)]
     again = convert_legacy_history(str(vps), audit_log=log)
     assert again["totals"]["converted"] == 0 and again["ok"]
+
+
+def test_batch_with_updates_gets_a_delta_and_the_changed_properties(tmp_path):
+    data = tmp_path / "data"
+    old = {"card_id": 1, "name": "Blue-Eyes", "condition": "Played", "storage_location": None}
+    new = {**old, "condition": "Near Mint", "storage_location": "Box A"}
+    _write_log(str(data / "changelogs" / "Main.json.log"), [
+        {"action": "BATCH", "description": "Bulk Updated 2 stacks", "type": "batch", "id": 1, "timestamp": T0,
+         "changes": [{"action": "UPDATE", "quantity": 2, "card_data": new, "old_data": old},
+                     {"action": "UPDATE", "quantity": 1, "card_data": {"card_id": 2}},
+                     {"action": "ADD", "quantity": 3, "card_data": {"card_id": 3}}]},
+    ])
+    log = AuditLog(str(tmp_path / "audit"))
+    convert_legacy_history(str(data), audit_log=log)
+    (entry,) = list(log.iter_entries())
+    assert entry["action"] == "bulk_update" and len(entry["after"]["changes"]) == 3
+    assert entry["metadata"]["quantity_delta"] == 3
+    assert entry["metadata"]["updates"] == [{"card_id": 1, "quantity": 2, "changed": {
+        "condition": ["Played", "Near Mint"], "storage_location": [None, "Box A"]}}]
