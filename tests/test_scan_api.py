@@ -310,6 +310,15 @@ def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monke
     monkeypatch.setattr(ygo_api, "DB_DIR", os.path.join(REPO, "data", "db"))
     monkeypatch.setattr(common.ygo_service, "_cards_cache", {})
     monkeypatch.setattr(common.ygo_service, "overlay", OverlayStore(lambda: str(api.tmp / "overlay.json")))
+    # #613: the art index is built from the checkout's images into a temporary directory
+    # (synchronously here; the app builds it in the background on the first scan).
+    manager = scan_api._manager()
+    monkeypatch.setattr(manager, "debug_dir", str(api.tmp / "scans-debug"))
+    monkeypatch.setattr(manager, "art_index", None)
+    os.makedirs(manager.debug_dir, exist_ok=True)
+    manager._build_art_index()
+    indexed = len(manager.art_index or ())
+    assert indexed > 1, "every reference image must get its own art vector, not only the first"
     c = api.client
     r = c.post("/api/v1/scan", files={"file": ("ash.jpg", photo(ASH), "image/jpeg")})
     assert r.status_code == 200, r.text
@@ -318,6 +327,8 @@ def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monke
     best = body["best"]
     assert {"card_id", "set_code", "rarity", "language", "confidence", "why", "rank"} <= set(best)
     assert any("name" in reason or "artwork" in reason for reason in best["why"])
+    if any(name.startswith(f"{ASH}.") for name in manager.art_index.filenames):
+        assert any(reason.startswith("artwork matches") for reason in best["why"]), best["why"]
 
     tilted = c.post("/api/v1/scan", content=photo(ABAKI, mode="tilted"), headers={"Content-Type": "image/jpeg"}).json()
     assert ABAKI in [cand["card_id"] for cand in tilted["candidates"]]

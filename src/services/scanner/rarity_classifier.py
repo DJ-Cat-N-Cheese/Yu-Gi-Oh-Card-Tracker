@@ -20,15 +20,20 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-try:
-    import cv2
-except ImportError:
-    cv2 = None
+from src.services.scanner import lazy_module
 
-try:
-    from scipy.optimize import minimize as _scipy_minimize
-except ImportError:
-    _scipy_minimize = None
+cv2 = lazy_module("cv2")  # imported on first use (#613)
+_scipy_optimize = lazy_module("scipy.optimize")
+
+
+def _scipy_minimize_fn():
+    """``scipy.optimize.minimize``, imported on first use, or ``None`` without scipy."""
+    if _scipy_optimize is None:
+        return None
+    try:
+        return _scipy_optimize.minimize
+    except ImportError:
+        return None
 
 try:
     from src.core.utils import REGION_TO_LANGUAGE_MAP
@@ -528,6 +533,7 @@ class CalibratedLogReg:
             return float(nll + reg), np.concatenate([gW.ravel(), gb])
 
         init = np.zeros(D * K + K, dtype=np.float64)
+        _scipy_minimize = _scipy_minimize_fn()
         if _scipy_minimize is not None:
             res = _scipy_minimize(
                 loss_and_grad, init, jac=True, method="L-BFGS-B", options={"maxiter": 400}
@@ -566,6 +572,7 @@ class CalibratedLogReg:
             probs = self._softmax(logits_val / T)
             return float(-np.mean(np.log(probs[np.arange(len(y_val)), y_val] + 1e-12)))
 
+        _scipy_minimize = _scipy_minimize_fn()
         if _scipy_minimize is not None:
             res = _scipy_minimize(lambda arr: nll(float(arr[0])), np.array([0.0]), method="BFGS")
             best_t = math.exp(float(res.x[0]))

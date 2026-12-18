@@ -1,5 +1,6 @@
 import difflib
 import logging
+import threading
 import re
 import os
 import json
@@ -342,41 +343,57 @@ class CardScanner:
                 raise
         return self.yolo_cls_model
 
+    # One forward pass at a time on the classifier: the art-index build runs in a
+    # background thread next to scans, and the feature hook is per call (#613).
+    _cls_lock = threading.Lock()
+
+    @staticmethod
+    def _cls_feature_layers(model: Any) -> List[Any]:
+        """The classifier head's linear layer in every copy of the network ultralytics may run.
+
+        From the second call on, predictions run on the predictor's AutoBackend copy, not
+        on ``model.model``: a hook on ``model.model`` alone fires only once (#613).
+        """
+        predictor = getattr(model, "predictor", None)
+        roots = (getattr(getattr(predictor, "model", None), "model", None), getattr(model, "model", None))
+        layers: List[Any] = []
+        for root in roots:
+            try:
+                head = getattr(root, "model")[-1]
+            except Exception:
+                continue
+            layer = getattr(head, "linear", None)
+            if layer is None and torch is not None and isinstance(head, torch.nn.Linear):
+                layer = head
+            if layer is not None and all(layer is not known for known in layers):
+                layers.append(layer)
+        return layers
+
     def extract_yolo_features(self, image: Any, model_name: str = 'yolo26l-cls.pt') -> Optional[Any]:
         """
         Extracts feature embedding from the image using the classification model.
         Returns a numpy array (1D vector).
         """
         try:
-            model = self.get_yolo_cls(model_name)
-            features = []
-            def hook(module, input, output):
-                # input is a tuple, taking the first element
-                # Flatten it
-                feat = input[0].flatten().cpu().numpy()
-                features.append(feat)
+            with self._cls_lock:
+                model = self.get_yolo_cls(model_name)
+                features = []
 
-            # Find the linear layer
-            head = model.model.model[-1]
-            if hasattr(head, 'linear'):
-                handle = head.linear.register_forward_hook(hook)
-            else:
-                # Fallback: maybe it's just a linear layer?
-                if isinstance(head, torch.nn.Linear):
-                    handle = head.register_forward_hook(hook)
-                else:
+                def hook(module, input, output):
+                    # The input of the final linear layer is the embedding
+                    features.append(input[0].flatten().cpu().numpy())
+
+                layers = self._cls_feature_layers(model)
+                if not layers:
                     logger.error("Could not find linear layer in YOLO CLS head")
                     return None
-
-            # Run inference
-            try:
-                model(image, verbose=False)
-            finally:
-                handle.remove()
-
-            if features:
-                return features[0]
-            return None
+                handles = [layer.register_forward_hook(hook) for layer in layers]
+                try:
+                    model(image, verbose=False)
+                finally:
+                    for handle in handles:
+                        handle.remove()
+                return features[0] if features else None
 
         except Exception as e:
             logger.error(f"Error extracting YOLO features: {e}")

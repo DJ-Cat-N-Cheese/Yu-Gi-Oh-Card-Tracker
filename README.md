@@ -370,6 +370,7 @@ OpenYuGi uses a single local account and session-based authentication. UI pages,
 | `OPENYUGI_STORAGE_SECRET` | Provide a stable session secret of at least 32 characters |
 | `OPENYUGI_SECURE_COOKIES` | Set to `1`, `true`, or `yes` when serving exclusively through HTTPS |
 | `OPENYUGI_ENABLE_DEBUG_STATIC` | Expose the local `debug/` directory at `/debug`; use only for controlled debugging |
+| `OPENYUGI_SCANNER_IDLE_UNLOAD_SECONDS` | Unload the photo scanner's models after this many seconds without a scan (default `600`; `0` keeps them loaded) |
 
 The local-first model keeps collection data on your machine, but some actions intentionally contact external services, including YGOPRODeck, Yugipedia, Cardmarket pages, and banlist sources. OpenYuGi does not pretend stale data is current just to stay offline.
 

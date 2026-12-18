@@ -132,8 +132,12 @@ Identify a card from one photo with the same pipeline as the Scan page (card det
 set id and passcode, YOLO art match), then add the chosen printing.
 
 - `GET /scan/status` (read): `{"available", "missing", "message"}`. The scanner's dependencies
-  (OpenCV, EasyOCR, docTR, Ultralytics, langdetect) are optional; without them every `POST /scan`
-  answers `503` with this object instead of failing.
+  (OpenCV, PyTorch, EasyOCR, docTR, Ultralytics, langdetect) are optional; without them every `POST /scan`
+  answers `503` with this object instead of failing. When available it also reports `models_loaded`
+  and `art_index` (`ready`, `items`, `building`, `progress`). The status never loads the models: they
+  load on the first scan and unload after `OPENYUGI_SCANNER_IDLE_UNLOAD_SECONDS` (default 600) without
+  one. The art index is built in the background on the first scan; until it is ready, scans still
+  work from OCR, without the art match.
 - `POST /scan?rotation=0|90|180|270&max_candidates=5` (write): the photo as the multipart field
   `file`, the raw body (`Content-Type: image/jpeg`), or JSON `{"image_base64": "..."}` (a `data:` URL
   prefix is accepted). JPEG, PNG or WebP, at most 10 MB (`413`; as base64 the request body is capped,
