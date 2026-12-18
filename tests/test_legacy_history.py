@@ -305,3 +305,23 @@ def test_a_line_in_the_grace_window_without_a_matching_native_entry_is_imported(
     log.import_entries([native])
     report = convert_legacy_history(str(data), audit_log=log)
     assert report["totals"]["converted"] == 1 and report["totals"]["superseded"] == 0
+
+
+def test_old_set_lines_and_new_set_as_difference_lines_both_convert(tmp_path):
+    """Before #604 a quantity set was logged as SET (no previous quantity); since then as the
+    ADD/REMOVE of the difference, in the same line format."""
+    data = tmp_path / "data"
+    card = {"card_id": 89631139, "name": "Blue-Eyes White Dragon", "set_code": "LOB-001", "rarity": "Ultra Rare"}
+    _write_log(str(data / "changelogs" / "Main.json.log"), [
+        {"action": "SET", "quantity": 0, "card_data": card, "type": "single", "id": 1, "timestamp": T0},
+        {"action": "SET", "quantity": 5, "card_data": card, "type": "single", "id": 2, "timestamp": T0 + 1},
+        {"action": "ADD", "quantity": 5, "card_data": card, "type": "single", "id": 3, "timestamp": T0 + 2},
+        {"action": "REMOVE", "quantity": 3, "card_data": card, "type": "single", "id": 4, "timestamp": T0 + 3},
+    ])
+    log = AuditLog(str(tmp_path / "audit"))
+    report = convert_legacy_history(str(data), audit_log=log)
+    assert report["ok"] and report["totals"]["converted"] == 4
+    by_line = {e["metadata"]["legacy"]["line"]: e for e in log.iter_entries()}
+    assert by_line[1]["metadata"] == {"legacy": by_line[1]["metadata"]["legacy"], "legacy_action": "SET"}
+    assert by_line[2]["summary"].startswith("SET 5 Blue-Eyes") and "quantity_delta" not in by_line[2]["metadata"]
+    assert by_line[3]["metadata"]["quantity_delta"] == 5 and by_line[4]["metadata"]["quantity_delta"] == -3
