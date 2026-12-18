@@ -158,7 +158,7 @@ async def create_collection(request: CollectionCreateRequest) -> Collection:
     return collection
 
 
-@router.delete("/collections/{filename}", response_model=MessageResponse)
+@router.delete("/collections/{filename}", response_model=MessageResponse, dependencies=ADMIN)
 async def delete_collection(filename: str) -> MessageResponse:
     safe_name = _safe_filename(filename)
     filepath = os.path.join(persistence.data_dir, safe_name)

@@ -42,8 +42,8 @@ Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
 | Scope | Allows |
 | --- | --- |
 | `read` | All `GET` requests, `/api/docs`, `/api/openapi.json` |
-| `write` | `read` + mutations of user data (collections, cards, decks) |
-| `admin` | `write` + catalog changes (card/set database, imports), backup/restore, settings, API keys |
+| `write` | `read` + mutations of user data (create collections, add/change/remove cards) |
+| `admin` | `write` + deleting whole collections, catalog changes (card/set database, imports), backup/restore, settings, API keys |
 
 ### Declaring the scope of a route (for contributors)
 

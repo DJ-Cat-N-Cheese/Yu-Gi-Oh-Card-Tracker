@@ -270,9 +270,9 @@ def test_write_key_can_mutate_collections_but_not_admin_routes(api):
     headers = bearer(api.keys['write'])
     response = api.client.post('/api/v1/collections', headers=headers, json={'name': 'New'})
     assert response.status_code == 201
-    assert api.client.delete('/api/v1/collections/New.json', headers=headers).status_code == 200
 
     for method, path, body in (
+        ('DELETE', '/api/v1/collections/New.json', None),  # D3: whole-collection deletion is admin
         ('POST', '/api/v1/db/import/card', {'url': 'https://yugipedia.com/wiki/X'}),
         ('POST', '/api/v1/db/import/set', {'url': 'https://yugipedia.com/wiki/X'}),
         ('GET', '/api/v1/keys', None),
@@ -285,6 +285,8 @@ def test_write_key_can_mutate_collections_but_not_admin_routes(api):
 
 def test_admin_key_manages_keys_and_new_key_value_is_returned_once(api):
     headers = bearer(api.keys['admin'])
+    api.client.post('/api/v1/collections', headers=headers, json={'name': 'Temp'})
+    assert api.client.delete('/api/v1/collections/Temp.json', headers=headers).status_code == 200
     listing = api.client.get('/api/v1/keys', headers=headers)
     assert listing.status_code == 200
     assert {item['scope'] for item in listing.json()} == {'read', 'write', 'admin'}
