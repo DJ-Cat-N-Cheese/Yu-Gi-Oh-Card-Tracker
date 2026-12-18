@@ -219,17 +219,16 @@ def _record_metadata_changes(before: Dict[str, Dict[str, Any]], after: Dict[str,
     for section, entity_type in (("decks", "deck"), ("folders", "deck_folder")):
         old_map, new_map = before[section], after[section]
         for key in sorted(new_map):
-            old_value = old_map.get(key)
             new_value = new_map[key]
+            old_value = old_map.get(key)
+            if old_value is None:
+                # A new key starts from the defaults, so only real edits show up.
+                old_value = ({f: defaults.get(f) for f in new_value} if section == "decks"
+                             else {f: None for f in new_value})
             if old_value == new_value:
                 continue
-            if old_value is None:
-                if section == "decks" and all(new_value.get(f) == defaults.get(f) for f in new_value):
-                    continue
-                if not new_value:
-                    continue
             audit_snapshots.record_document_change(
-                entity_type, key, old_value or {}, new_value, depth=1, action="update",
+                entity_type, key, old_value, new_value, depth=1, action="update",
                 summary=f"Updated {'deck details' if section == 'decks' else 'folder style'} of {key}",
             )
 

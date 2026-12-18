@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import functools
+import itertools
 import json
 import logging
 import os
@@ -70,9 +71,13 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+_sequence = itertools.count()
+
+
 def _new_id(now: datetime) -> str:
-    # Time-ordered prefix keeps ids sortable; the random tail makes them unique.
-    return f"{int(now.timestamp() * 1000):013x}-{uuid.uuid4().hex[:12]}"
+    # Millisecond prefix plus a per-process sequence keeps ids sortable in write
+    # order; the random tail keeps them unique across processes.
+    return f"{int(now.timestamp() * 1000):013x}-{next(_sequence) % 0xFFFFFFFF:08x}{uuid.uuid4().hex[:6]}"
 
 
 def new_correlation_id() -> str:

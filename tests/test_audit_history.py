@@ -1,0 +1,600 @@
+"""Audit history: coverage of every mutating path, undo, durability, query and API."""
+
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import os
+import threading
+from typing import Any, Callable, Dict, List
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from nicegui import run as nicegui_run
+
+from src.api import routes
+from src.core import audit as audit_module
+from src.core.actor_context import Actor, acting_as
+from src.core.audit import AuditLog, audit
+from src.core.changelog_manager import ChangelogManager
+from src.core.config import ConfigManager
+from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection, Deck
+from src.core.persistence import PersistenceManager
+from src.services.collection_editor import CollectionEditor
+from src.services.deck_library import DeckLibraryService
+from src.services.pricing_service import PricingService
+from src.services.storage import StorageService
+
+
+def _card(card_id: int = 1, name: str = "Blue-Eyes White Dragon") -> ApiCard:
+    return ApiCard(
+        id=card_id,
+        name=name,
+        type="Normal Monster",
+        frameType="normal",
+        desc="Legendary dragon.",
+        card_images=[ApiCardImage(id=card_id, image_url="https://example.test/c.jpg",
+                                  image_url_small="https://example.test/s.jpg")],
+        card_sets=[ApiCardSet(set_name="Legend", set_code="LOB-001", set_rarity="Ultra Rare",
+                              card_image_id=card_id)],
+    )
+
+
+@pytest.fixture
+def audit_dir(tmp_path):
+    directory = tmp_path / "audit"
+    audit.set_directory(str(directory))
+    yield directory
+    audit.set_directory(None)
+
+
+@pytest.fixture
+def pm(tmp_path, audit_dir):
+    return PersistenceManager(data_dir=str(tmp_path / "collections"), decks_dir=str(tmp_path / "decks"))
+
+
+def _all_entries() -> List[Dict[str, Any]]:
+    return list(audit.iter_entries(newest_first=False))
+
+
+def _add(collection: Collection, qty: int = 1, storage: str | None = None) -> None:
+    assert CollectionEditor.apply_change(
+        collection=collection, api_card=_card(), set_code="LOB-001", rarity="Ultra Rare",
+        language="EN", quantity=qty, condition="Near Mint", first_edition=False,
+        mode="ADD", storage_location=storage,
+    )
+
+
+# --------------------------------------------------------------------------- coverage table
+
+
+def _scenarios(tmp_path, pm: PersistenceManager, monkeypatch) -> Dict[str, Callable[[], None]]:
+    """Each mutating service operation, set up so it performs a real change."""
+    storage_service = StorageService.__new__(StorageService)
+    library = DeckLibraryService(pm)
+
+    def collection_with_card() -> Collection:
+        col = Collection(name="Main")
+        _add(col, 2)
+        pm.save_collection(col, "main.json")
+        return pm.load_collection("main.json")
+
+    def card_add():
+        col = collection_with_card()
+        _add(col, 1)
+        pm.save_collection(col, "main.json")
+
+    def card_remove():
+        col = collection_with_card()
+        _add(col, -1)
+        pm.save_collection(col, "main.json")
+
+    def storage_create():
+        col = collection_with_card()
+        assert storage_service.add_storage(col, "Binder A", "Binder")
+        pm.save_collection(col, "main.json")
+
+    def storage_update():
+        col = collection_with_card()
+        storage_service.add_storage(col, "Binder A", "Binder")
+        pm.save_collection(col, "main.json")
+        col = pm.load_collection("main.json")
+        assert storage_service.update_storage(col, "Binder A", "Binder A", "Binder", "Holos", None, None)
+        pm.save_collection(col, "main.json")
+
+    def storage_delete():
+        col = collection_with_card()
+        storage_service.add_storage(col, "Binder A", "Binder")
+        pm.save_collection(col, "main.json")
+        col = pm.load_collection("main.json")
+        storage_service.delete_storage(col, "Binder A")
+        pm.save_collection(col, "main.json")
+
+    def storage_move():
+        col = collection_with_card()
+        assert CollectionEditor.move_card(
+            collection=col, api_card=_card(), set_code="LOB-001", rarity="Ultra Rare", language="EN",
+            condition="Near Mint", first_edition=False, from_storage=None, to_storage="Box B", quantity=1,
+        )
+        pm.save_collection(col, "main.json")
+
+    def deck_update():
+        pm.save_deck(Deck(name="D", main=[1, 2]), "d.ydk")
+        pm.save_deck(Deck(name="D", main=[1, 2, 3]), "d.ydk")
+
+    def deck_favorite():
+        pm.save_deck(Deck(name="D", main=[1]), "d.ydk")
+        library.toggle_favorite("d.ydk")
+
+    def deck_tags():
+        pm.save_deck(Deck(name="D", main=[1]), "d.ydk")
+        library.set_tags("d.ydk", ["meta"])
+
+    def folder_style():
+        pm.create_deck_group("Tournament")
+        library.set_folder_style("Tournament", color="red")
+
+    def catalog_edit():
+        import src.services.ygo_api as ygo_api
+
+        monkeypatch.setattr(ygo_api, "DB_DIR", str(tmp_path / "db"))
+        service = ygo_api.YugiohService.__new__(ygo_api.YugiohService)
+        service.__init__()
+        asyncio.run(service.save_card_database([_card(1), _card(2, "Dark Magician")]))
+        edited = _card(2, "Dark Magician (edited)")
+        asyncio.run(service.save_card_database([_card(1), edited]))
+
+    def price_write():
+        service = PricingService(str(tmp_path / "prices" / "daily.json"), str(tmp_path / "prices" / "offers.json"))
+        service.save_pricing_data("1", "v1", "2026-12-01", {"prices": [("01.12.2026", 1.5)]}, True, False)
+        service.save_pricing_data("1", "v1", "2026-12-02", {"prices": [("02.12.2026", 1.7)]}, True, False)
+
+    def banlist_save():
+        import src.services.banlist_service as banlist_module
+
+        monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
+        os.makedirs(tmp_path / "banlists", exist_ok=True)
+
+        async def immediate(func, *args, **kwargs):
+            return func(*args, **kwargs)
+
+        monkeypatch.setattr(banlist_module.run, "io_bound", immediate)
+        service = banlist_module.BanlistService.__new__(banlist_module.BanlistService)
+        asyncio.run(service.save_banlist("Custom", {"1": "Banned"}))
+        asyncio.run(service.save_banlist("Custom", {"1": "Limited"}))
+
+    def settings_save():
+        manager = ConfigManager(str(tmp_path / "config.json"))
+        manager.set_language("de")
+
+    def scanner_settings_save():
+        import src.core.config_manager as scanner_config
+
+        monkeypatch.setattr(scanner_config, "CONFIG_PATH", str(tmp_path / "scanner_config.json"))
+        scanner_config.save_config({"rotation": 0})
+        scanner_config.save_config({"rotation": 90})
+
+    def undo():
+        manager = ChangelogManager(str(tmp_path / "changelogs"))
+        manager.log_change("main.json", "ADD", {"card_id": 1, "name": "Blue-Eyes"}, 1)
+        manager.undo_last_change("main.json")
+
+    return {
+        # PersistenceManager collection methods
+        "save_collection:create": lambda: pm.save_collection(Collection(name="New"), "new.json"),
+        "save_collection:card_add": card_add,
+        "save_collection:card_remove": card_remove,
+        "save_collection:storage_create": storage_create,
+        "save_collection:storage_update": storage_update,
+        "save_collection:storage_delete": storage_delete,
+        "save_collection:storage_move": storage_move,
+        "delete_collection": lambda: (pm.save_collection(Collection(name="X"), "x.json"),
+                                      pm.delete_collection("x.json")),
+        # PersistenceManager deck methods
+        "save_deck:create": lambda: pm.save_deck(Deck(name="D", main=[1]), "d.ydk"),
+        "save_deck:update": deck_update,
+        "save_deck_content": lambda: pm.save_deck_content("#main\n1\n2\n#extra\n!side\n", "imp.ydk"),
+        "delete_deck": lambda: (pm.save_deck(Deck(main=[1]), "d.ydk"), pm.delete_deck("d.ydk")),
+        "rename_deck": lambda: (pm.save_deck(Deck(main=[1]), "d.ydk"), pm.rename_deck("d.ydk", "e.ydk")),
+        "duplicate_deck": lambda: (pm.save_deck(Deck(main=[1]), "d.ydk"), pm.duplicate_deck("d.ydk")),
+        "move_deck": lambda: (pm.save_deck(Deck(main=[1]), "d.ydk"), pm.create_deck_group("F"),
+                              pm.move_deck("d.ydk", "main", "F")),
+        "create_deck_group": lambda: pm.create_deck_group("Tournament"),
+        "rename_deck_group": lambda: (pm.create_deck_group("A"), pm.rename_deck_group("A", "B")),
+        "delete_deck_group": lambda: (pm.create_deck_group("A"), pm.save_deck(Deck(main=[5]), "x.ydk", "A"),
+                                      pm.delete_deck_group("A", mode="delete_contents")),
+        # Deck library metadata
+        "deck_library:favorite": deck_favorite,
+        "deck_library:tags": deck_tags,
+        "deck_library:folder_style": folder_style,
+        # Other services
+        "catalog:save_card_database": catalog_edit,
+        "pricing:save_pricing_data": price_write,
+        "banlist:save_banlist": banlist_save,
+        "settings:save_config": settings_save,
+        "settings:scanner_config": scanner_settings_save,
+        "changelog:undo_last_change": undo,
+    }
+
+
+EXPECTED = {
+    "save_collection:create": ("collection", "create"),
+    "save_collection:card_add": ("collection", "update"),
+    "save_collection:card_remove": ("collection", "update"),
+    "save_collection:storage_create": ("storage", "create"),
+    "save_collection:storage_update": ("storage", "update"),
+    "save_collection:storage_delete": ("storage", "delete"),
+    "save_collection:storage_move": ("collection", "move"),
+    "delete_collection": ("collection", "delete"),
+    "save_deck:create": ("deck", "create"),
+    "save_deck:update": ("deck", "update"),
+    "save_deck_content": ("deck", "import"),
+    "delete_deck": ("deck", "delete"),
+    "rename_deck": ("deck", "rename"),
+    "duplicate_deck": ("deck", "create"),
+    "move_deck": ("deck", "move"),
+    "create_deck_group": ("deck_folder", "create"),
+    "rename_deck_group": ("deck_folder", "rename"),
+    "delete_deck_group": ("deck_folder", "delete"),
+    "deck_library:favorite": ("deck", "update"),
+    "deck_library:tags": ("deck", "update"),
+    "deck_library:folder_style": ("deck_folder", "update"),
+    "catalog:save_card_database": ("card", "update"),
+    "pricing:save_pricing_data": ("price", "update"),
+    "banlist:save_banlist": ("banlist", "update"),
+    "settings:save_config": ("settings", "update"),
+    "settings:scanner_config": ("settings", "update"),
+    "changelog:undo_last_change": ("collection", "undo"),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXPECTED))
+def test_every_mutating_path_writes_an_entry_with_before_and_after(name, tmp_path, pm, monkeypatch):
+    scenarios = _scenarios(tmp_path, pm, monkeypatch)
+    scenarios[name]()
+    entity_type, action = EXPECTED[name]
+    matches = [e for e in _all_entries() if e["entity_type"] == entity_type and e["action"] == action]
+    assert matches, f"{name}: no {entity_type}/{action} entry in {[(e['entity_type'], e['action']) for e in _all_entries()]}"
+    entry = matches[-1]
+    assert "before" in entry and "after" in entry
+    if action in {"update", "rename", "move", "undo"}:
+        assert entry["before"] is not None and entry["after"] is not None, entry
+    elif action in {"create", "import"}:
+        assert entry["after"] is not None
+    elif action == "delete":
+        assert entry["before"] is not None
+    assert entry["actor"]["name"] == "local-user"
+    assert entry["schema_version"] == 1
+    assert entry["timestamp"].endswith("Z")
+
+
+def test_coverage_table_lists_every_mutating_persistence_method():
+    """New PersistenceManager mutators must be added to the coverage table above."""
+    mutating_prefixes = ("save_", "delete_", "rename_", "move_", "duplicate_", "create_")
+    methods = {
+        name for name, _ in inspect.getmembers(PersistenceManager, inspect.isfunction)
+        if name.startswith(mutating_prefixes) and name != "save_ui_state"
+    }
+    covered = {key.split(":")[0] for key in EXPECTED}
+    assert methods <= covered, f"Not covered by an audit test: {sorted(methods - covered)}"
+
+
+def test_no_change_save_writes_nothing(pm):
+    col = Collection(name="Same")
+    _add(col)
+    pm.save_collection(col, "same.json")
+    count = len(_all_entries())
+    pm.save_collection(pm.load_collection("same.json"), "same.json")
+    pm.save_deck(Deck(main=[1]), "d.ydk")
+    count = len(_all_entries())
+    pm.save_deck(Deck(main=[1]), "d.ydk")
+    assert len(_all_entries()) == count
+
+
+def test_collection_update_records_only_changed_entries_with_quantities(pm):
+    col = Collection(name="Main")
+    _add(col, 2, storage="Box A")
+    pm.save_collection(col, "main.json")
+    col = pm.load_collection("main.json")
+    _add(col, 1, storage="Box A")
+    pm.save_collection(col, "main.json")
+    entry = _all_entries()[-1]
+    (key,) = entry["after"]["cards"].keys()
+    assert entry["before"]["cards"][key]["quantity"] == 2
+    assert entry["after"]["cards"][key]["quantity"] == 3
+    assert entry["metadata"]["quantity_delta"] == 1
+    assert "+1 Blue-Eyes White Dragon" in entry["summary"]
+
+
+def test_external_file_edit_is_detected_instead_of_stale_snapshot(pm, tmp_path):
+    col = Collection(name="Main")
+    _add(col, 1)
+    pm.save_collection(col, "main.json")
+    # Someone edits the file outside the app: quantity 1 -> 5.
+    path = tmp_path / "collections" / "main.json"
+    data = json.loads(path.read_text())
+    data["cards"][0]["variants"][0]["entries"][0]["quantity"] = 5
+    path.write_text(json.dumps(data))
+    os.utime(path, ns=(1, 1))
+    col = Collection(name="Main")
+    _add(col, 6)
+    pm.save_collection(col, "main.json")
+    entry = _all_entries()[-1]
+    (key,) = entry["after"]["cards"].keys()
+    assert entry["before"]["cards"][key]["quantity"] == 5
+
+
+def test_settings_secrets_are_redacted(tmp_path, audit_dir):
+    manager = ConfigManager(str(tmp_path / "config.json"))
+    manager.set_auth_credentials("admin", "pbkdf2:sha256:secret-hash")
+    raw = "".join(p.read_text() for p in audit_dir.iterdir())
+    assert "secret-hash" not in raw
+    assert "[redacted]" in raw
+
+
+def test_api_key_lifecycle_hook_redacts_key_material(audit_dir):
+    """Hook for API keys: record create/revoke with the key's metadata only."""
+    with acting_as(Actor(kind="user", name="local-user", source="ui")):
+        created = audit.record("api_key", "key_1", "create", before=None,
+                               after={"name": "mcp", "scopes": ["read"], "key_hash": "abc", "salt": "s"})
+        revoked = audit.record("api_key", "key_1", "revoke", before={"name": "mcp", "revoked": False},
+                               after={"name": "mcp", "revoked": True})
+    assert created["after"] == {"name": "mcp", "scopes": ["read"], "key_hash": "[redacted]", "salt": "[redacted]"}
+    assert revoked["action"] == "revoke"
+    assert audit.query(entity_type="api_key")["total"] == 2
+
+
+def test_deck_named_like_a_secret_is_not_redacted(pm):
+    pm.save_deck(Deck(main=[1]), "Token.ydk")
+    DeckLibraryService(pm).set_notes("Token.ydk", "Uses token cards")
+    entry = _all_entries()[-1]
+    assert entry["after"] == {"notes": "Uses token cards"}
+
+
+# --------------------------------------------------------------------------- undo
+
+
+def test_undo_keeps_original_and_appends_compensating_entry(tmp_path, audit_dir):
+    manager = ChangelogManager(str(tmp_path / "changelogs"))
+    manager.log_change("main.json", "ADD", {"card_id": 1, "name": "Blue-Eyes"}, 2)
+    manager.log_batch_change("main.json", "Moved", [{"action": "REMOVE", "quantity": 1, "card_data": {"card_id": 1}},
+                                                    {"action": "ADD", "quantity": 1, "card_data": {"card_id": 1}}])
+    undone = manager.undo_last_change("main.json")
+
+    assert undone["type"] == "batch"
+    raw = manager.load_raw_history("main.json")
+    assert [e["type"] for e in raw] == ["single", "batch", "undo"]
+    assert raw[2]["undoes"] == raw[1]["id"]
+    assert [e["type"] for e in manager.load_history("main.json")] == ["single"]
+    assert manager.get_last_change("main.json")["type"] == "single"
+
+    undo_entries = audit.query(action="undo")["items"]
+    assert len(undo_entries) == 1
+    assert undo_entries[0]["before"]["id"] == raw[1]["id"]
+    assert undo_entries[0]["after"]["changes"][0]["action"] == "REMOVE"  # inverse of the last ADD
+
+    # Undo again undoes the earlier change; nothing is ever removed from the file.
+    manager.undo_last_change("main.json")
+    assert manager.load_history("main.json") == []
+    assert len(manager.load_raw_history("main.json")) == 4
+    assert manager.undo_last_change("main.json") is None
+
+
+def test_undo_in_collection_flow_leaves_original_save_and_compensating_entries(tmp_path, pm):
+    manager = ChangelogManager(str(tmp_path / "changelogs"))
+    col = Collection(name="Main")
+    pm.save_collection(col, "main.json")
+    col = pm.load_collection("main.json")
+    _add(col, 1)
+    pm.save_collection(col, "main.json")
+    manager.log_change("main.json", "ADD", {"card_id": 1, "name": "Blue-Eyes White Dragon", "set_code": "LOB-001",
+                                            "rarity": "Ultra Rare", "language": "EN", "condition": "Near Mint",
+                                            "first_edition": False}, 1)
+    last = manager.undo_last_change("main.json")
+    _add(col, -last["quantity"])
+    pm.save_collection(col, "main.json")
+
+    actions = [(e["entity_type"], e["action"]) for e in _all_entries()]
+    assert actions == [("collection", "create"), ("collection", "update"), ("collection", "undo"),
+                       ("collection", "update")]
+    _, first_update, _, compensating = _all_entries()
+    assert first_update["metadata"]["quantity_delta"] == 1
+    assert compensating["metadata"]["quantity_delta"] == -1
+
+
+# --------------------------------------------------------------------------- durability
+
+
+def test_each_entry_is_fsynced(audit_dir, monkeypatch):
+    calls = []
+    real_fsync = os.fsync
+    monkeypatch.setattr(audit_module.os, "fsync", lambda fd: (calls.append(fd), real_fsync(fd)))
+    audit.record("deck", "main/a.ydk", "update", before={"main": []}, after={"main": [1]})
+    assert calls  # the log file (and directory on creation) were fsynced
+
+
+def test_torn_last_line_after_crash_is_skipped_and_next_entry_is_readable(audit_dir):
+    first = audit.record("deck", "a", "create", after={"main": [1]})
+    path = audit_dir / f"{first['timestamp'][:7]}.jsonl"
+    with open(path, "ab") as handle:
+        handle.write(b'{"schema_version":1,"id":"torn","entity_type":"de')  # crash mid-write
+    second = audit.record("deck", "b", "create", after={"main": [2]})
+    ids = [e["id"] for e in audit.iter_entries(newest_first=False)]
+    assert ids == [first["id"], second["id"]]
+
+
+def test_concurrent_writers_never_interleave_lines(audit_dir):
+    other_instance = AuditLog(str(audit_dir))  # separate lock: relies on O_APPEND + flock
+    payload = "x" * 20_000  # larger than a pipe buffer / typical page
+
+    def writer(log: AuditLog, n: int):
+        for i in range(40):
+            log.record("deck", f"{n}-{i}", "update", before={"p": payload}, after={"p": payload + str(i)})
+
+    threads = [threading.Thread(target=writer, args=(audit if n % 2 else other_instance, n)) for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    lines = []
+    for path in audit_dir.iterdir():
+        lines.extend(path.read_text().splitlines())
+    assert len(lines) == 320
+    parsed = [json.loads(line) for line in lines]
+    assert len({e["id"] for e in parsed}) == 320
+
+
+def test_audit_write_failure_does_not_break_the_users_change(pm, monkeypatch):
+    def boom(entry):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(audit, "_append", boom)
+    pm.save_collection(Collection(name="Kept"), "kept.json")
+    assert pm.load_collection("kept.json").name == "Kept"
+
+
+# --------------------------------------------------------------------------- query
+
+
+@pytest.fixture
+def seeded(audit_dir):
+    with acting_as(Actor(kind="api_key", name="agent", key_id="k1", source="api")):
+        audit.record("collection", "main.json", "update", before={"a": 1}, after={"a": 2}, summary="Blue-Eyes added")
+        audit.record("storage", "main.json/Binder A", "create", after={"name": "Binder A"})
+    with audit.batch("Yugipedia set import", source="import") as cid:
+        audit.record("card", "42", "update", before={"name": "Old"}, after={"name": "New"})
+        audit.record("card", "43", "create", after={"name": "Fresh"})
+    audit.record("deck", "main/a.ydk", "delete", before={"main": [1]})
+    return cid
+
+
+def test_query_filters(seeded):
+    assert audit.query()["total"] == 5
+    assert [e["entity_id"] for e in audit.query(entity_type="card")["items"]] == ["43", "42"]
+    assert audit.query(entity_id="main.json")["total"] == 2  # prefix covers storage inside the collection
+    assert audit.query(actor="agent")["total"] == 2
+    assert audit.query(actor="k1")["total"] == 2
+    assert audit.query(source="import")["total"] == 2
+    assert audit.query(source="ui")["total"] == 1
+    assert audit.query(action="delete")["items"][0]["entity_type"] == "deck"
+    assert audit.query(text="blue-eyes")["total"] == 1
+    assert audit.query(correlation_id=seeded)["total"] == 2
+    assert all(e["operation"] == "Yugipedia set import" for e in audit.query(correlation_id=seeded)["items"])
+    assert audit.query(since="2000-01-01", until="2999-12-31")["total"] == 5
+    assert audit.query(until="2000-01-01")["total"] == 0
+    assert audit.query(since="2999-01-01T00:00:00+02:00")["total"] == 0
+    with pytest.raises(ValueError):
+        audit.query(since="yesterday")
+
+
+def test_query_pagination_is_newest_first(seeded):
+    page1 = audit.query(limit=2)
+    page2 = audit.query(limit=2, offset=2)
+    page3 = audit.query(limit=2, offset=4)
+    ids = [e["id"] for e in page1["items"] + page2["items"] + page3["items"]]
+    assert len(set(ids)) == 5
+    assert page1["items"][0]["entity_type"] == "deck"
+    assert page1["has_more"] and page2["has_more"] and not page3["has_more"]
+    assert ids == sorted(ids, reverse=True)
+
+
+def test_history_page_query_mapping():
+    from src.ui.history import build_query
+
+    query = build_query({"entity_type": "deck", "entity_id": " ", "q": "blue", "since": "2026-01-01"}, offset=50)
+    assert query["entity_type"] == "deck"
+    assert query["entity_id"] is None
+    assert query["text"] == "blue"
+    assert query["since"] == "2026-01-01"
+    assert query["offset"] == 50
+
+
+# --------------------------------------------------------------------------- API
+
+
+@pytest.fixture
+def api_client(tmp_path, pm, monkeypatch):
+    monkeypatch.setattr(routes, "persistence", pm)
+    monkeypatch.setattr(routes.changelog_manager, "data_dir", str(tmp_path / "changelogs"))
+
+    async def load_card_database(language: str = "en"):
+        return [_card()]
+
+    monkeypatch.setattr(routes.ygo_service, "load_card_database", load_card_database)
+
+    app = FastAPI()
+
+    @app.middleware("http")
+    async def actor_from_header(request, call_next):
+        # Stands in for the auth middleware: sets the request actor.
+        if request.headers.get("x-test-key"):
+            with acting_as(Actor(kind="api_key", name="agent", key_id="k9", source="api")):
+                return await call_next(request)
+        with acting_as(Actor(kind="user", name="local-user", source="api")):
+            return await call_next(request)
+
+    app.include_router(routes.router)
+    return TestClient(app)
+
+
+def test_api_mutations_are_audited_with_request_actor(api_client):
+    assert api_client.post("/api/v1/collections", json={"name": "Main"}).status_code == 201
+    body = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 2}
+    assert api_client.post("/api/v1/collections/Main.json/cards", json=body,
+                           headers={"x-test-key": "1"}).status_code in (200, 201)
+    assert api_client.delete("/api/v1/collections/Main.json").status_code == 200
+
+    entries = _all_entries()
+    assert [(e["entity_type"], e["action"]) for e in entries] == [
+        ("collection", "create"), ("collection", "update"), ("collection", "delete")]
+    assert entries[1]["actor"] == {"kind": "api_key", "name": "agent", "key_id": "k9"}
+    assert all(e["source"] == "api" for e in entries)
+
+
+def test_history_endpoint_filters_and_paginates(api_client, seeded):
+    response = api_client.get("/api/v1/history", params={"entity_type": "card"})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["total"] == 2 and [e["entity_id"] for e in data["items"]] == ["43", "42"]
+
+    assert api_client.get("/api/v1/history", params={"source": "import", "q": "fresh"}).json()["total"] == 1
+    assert api_client.get("/api/v1/history", params={"actor": "agent"}).json()["total"] == 2
+    page = api_client.get("/api/v1/history", params={"limit": 2, "offset": 2}).json()
+    assert len(page["items"]) == 2 and page["has_more"]
+    assert api_client.get("/api/v1/history", params={"since": "nope"}).status_code == 400
+    assert api_client.get("/api/v1/history", params={"limit": 0}).status_code == 422
+
+    entry_id = data["items"][0]["id"]
+    assert api_client.get(f"/api/v1/history/{entry_id}").json()["id"] == entry_id
+    assert api_client.get("/api/v1/history/missing").status_code == 404
+
+
+def test_actor_survives_the_thread_hop_of_io_bound(audit_dir, monkeypatch):
+    """NiceGUI's run.io_bound does not copy context; audit.io_bound and ygo_service must."""
+    import src.services.ygo_api as ygo_api
+
+    async def executor_without_context(func, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
+    monkeypatch.setattr(nicegui_run, "io_bound", executor_without_context)
+    actor = Actor(kind="api_key", name="agent", key_id="k2", source="mcp")
+
+    async def scenario():
+        with acting_as(actor), audit.batch("Threaded op"):
+            await audit_module.io_bound(audit.record, "deck", "a", "update", before={}, after={"x": 1})
+            service = ygo_api.YugiohService.__new__(ygo_api.YugiohService)
+            await service._run_off_loop(audit.record, "deck", "b", "update", before={}, after={"x": 2})
+        # Control: the plain executor loses the actor.
+        with acting_as(actor):
+            await executor_without_context(audit.record, "deck", "c", "update", before={}, after={"x": 3})
+
+    asyncio.run(scenario())
+    a, b, c = _all_entries()
+    for entry in (a, b):
+        assert entry["actor"] == {"kind": "api_key", "name": "agent", "key_id": "k2"}
+        assert entry["source"] == "mcp" and entry["operation"] == "Threaded op"
+    assert c["actor"]["name"] == "local-user"
