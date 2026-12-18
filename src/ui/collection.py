@@ -1,7 +1,7 @@
 from nicegui import ui, run
 from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
-from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui
+from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui, error_text
 from src.services.undo_service import as_logged_change, revert_quantity
 from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
@@ -471,7 +471,7 @@ class CollectionPage:
                  logger.info(f"Debounced save complete for {self.state['selected_file']}")
         except Exception as e:
             logger.error(f"Error in debounced save: {e}")
-            ui.notify(f"Save Failed: {e}", type='negative')
+            ui.notify(f"Save Failed: {error_text(e)}", type='negative')
         finally:
             self.save_task = None
 
@@ -1253,7 +1253,9 @@ class CollectionPage:
                     first_edition=data['first_edition'],
                     image_id=data.get('image_id'),
                     variant_id=data.get('variant_id'),
-                    mode='ADD'
+                    mode='ADD',
+                    storage_location=data.get('storage_location'),
+                    storage_position=data.get('storage_position'),
                 )
 
         # Revert on a copy, save it, and only then mark the change undone (#600):
@@ -1264,7 +1266,7 @@ class CollectionPage:
             return  # the dialog explains it; Undo can be retried
         except Exception as e:
             logger.error(f"Undo failed: {e}")
-            ui.notify(f"Undo failed: {e}", type='negative')
+            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
             return
         if not undone:
             ui.notify("Nothing to undo.", type='warning')
@@ -1399,7 +1401,7 @@ class CollectionPage:
 
         except Exception as e:
             logger.error(f"Error saving collection: {e}", exc_info=True)
-            ui.notify(f"Error saving: {e}", type='negative')
+            ui.notify(f"Error saving: {error_text(e)}", type='negative')
 
     async def open_single_view(self, card: ApiCard, is_owned: bool = False, quantity: int = 0, initial_set: str = None, owned_languages: Set[str] = None, rarity: str = None, set_name: str = None, language: str = None, condition: str = "Near Mint", first_edition: bool = False, image_url: str = None, image_id: int = None, set_price: float = 0.0, variant_id: str = None):
         async def on_save(c, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, **kwargs):

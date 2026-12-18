@@ -6,7 +6,7 @@ from src.core.models import Deck, Collection
 from src.services.ygo_api import ygo_service, ApiCard
 from src.services.deck_import_service import fetch_ygoprodeck_deck
 from src.core.save_merge import SaveConflictError, rebase_live_deck
-from src.ui.save_conflict import ask_deck_reload
+from src.ui.save_conflict import ask_deck_reload, error_text
 from src.services.pending_changelog import PendingChangelog
 from src.services.banlist_service import banlist_service
 from src.services.image_manager import image_manager
@@ -808,7 +808,7 @@ class DeckBuilderPage:
             pass  # the dialog already explains it
         except Exception as e:
             logger.error(f"Error saving deck {filename}: {e}")
-            ui.notify(f"Error saving deck: {e}", type='negative')
+            ui.notify(f"Error saving deck: {error_text(e)}", type='negative')
 
     async def _save_deck_copy(self, deck_copy: Deck, filename: str, group: str) -> None:
         """Save a copy of the edited deck; changes made elsewhere since it was
@@ -891,7 +891,7 @@ class DeckBuilderPage:
             pass  # the dialog already explains it
         except Exception as e:
             logger.error(f"Error saving deck: {e}")
-            ui.notify(f"Error saving deck: {e}", type='negative')
+            ui.notify(f"Error saving deck: {error_text(e)}", type='negative')
 
     def _is_duplicate_deck(self, name: str) -> bool:
         filename = f"{name}.ydk"
@@ -1649,7 +1649,7 @@ class DeckBuilderPage:
                             ui.notify(f"Saved deck as: {name}", type='positive')
                         except Exception as e:
                             logger.error(f"Error saving deck: {e}")
-                            ui.notify(f"Error saving: {e}", type='negative')
+                            ui.notify(f"Error saving: {error_text(e)}", type='negative')
 
                     ui.button('Save', on_click=save).props('color=secondary')
                 d.open()
@@ -2738,7 +2738,7 @@ class DeckBuilderPage:
             return  # the dialog explains it; Undo can be retried
         except Exception as e:
             logger.error(f"Undo failed: {e}", exc_info=True)
-            ui.notify(f"Undo failed: {e}", type='negative')
+            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
             return
         self.deck_changelog_manager.undo_last_change(filename)
 

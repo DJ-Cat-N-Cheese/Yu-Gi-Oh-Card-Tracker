@@ -11,7 +11,7 @@ from src.services.ygo_api import ygo_service, ApiCard
 from src.services.image_manager import image_manager
 from src.services.collection_editor import CollectionEditor
 from src.core.persistence import persistence
-from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui
+from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui, error_text
 from src.services.undo_service import revert_quantity
 from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
@@ -444,7 +444,7 @@ class StoragePage:
                 pass
             except Exception as e:
                 logger.error(f"Error in debounced save: {e}")
-                ui.notify(f"Auto-save failed: {e}", type='negative')
+                ui.notify(f"Auto-save failed: {error_text(e)}", type='negative')
             finally:
                 self.save_task = None
 
@@ -1515,7 +1515,7 @@ class StoragePage:
             return  # the dialog explains it; Undo can be retried
         except Exception as e:
             logger.error(f"Undo failed: {e}")
-            ui.notify(f"Undo failed: {e}", type='negative')
+            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
             return
         if not undone:
             ui.notify("Nothing to undo.", type='warning')

@@ -11,6 +11,8 @@ from __future__ import annotations
 import copy
 import inspect
 import logging
+import os
+import re
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from nicegui import ui
@@ -153,3 +155,15 @@ def ask_deck_reload(exc: SaveConflictError) -> None:
             ui.button('Cancel', on_click=cancel).props('flat color=white')
             ui.button('Reload', icon='refresh', on_click=ui.navigate.reload).props('color=primary')
     dialog.open()
+
+
+_ABSOLUTE_PATH = re.compile(r"(?:[A-Za-z]:)?[\\/](?:[^\s'\"\\/]+[\\/])+([^\s'\"\\/]+)")
+
+
+def error_text(exc: BaseException) -> str:
+    """A short error for a toast: never an absolute path (log the details instead)."""
+    if isinstance(exc, OSError):
+        name = os.path.basename(exc.filename) if getattr(exc, "filename", None) else ""
+        reason = exc.strerror or type(exc).__name__
+        return f"{reason} ({name})" if name else reason
+    return _ABSOLUTE_PATH.sub(lambda m: m.group(1), str(exc))

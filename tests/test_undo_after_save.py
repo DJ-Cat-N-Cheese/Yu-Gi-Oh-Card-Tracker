@@ -405,3 +405,53 @@ def test_bulk_add_undo_retried_after_a_refused_save_reverts_once(tmp_path, confl
             run(page.undo_last_action())  # nothing left: no second revert
     assert _qty(page.current_collection_obj) == 1
     assert _undo_operations(audit_dir) == ["Undo last change"]
+
+
+# --------------------------------------------------------------------------- round 4
+
+
+def _stacks(col):
+    return {e.storage_location: e.quantity for c in col.cards for v in c.variants for e in v.entries}
+
+
+def test_collection_undo_changes_the_stack_in_the_logged_storage(tmp_path):
+    """R2-01: two stacks of the same card; undo touches only the one in 'Box C'."""
+    from src.services.collection_editor import CollectionEditor
+
+    cm = ChangelogManager(str(tmp_path / "r4"))
+    col = Collection(name="c")
+    for qty, place in ((10, None), (2, "Box C")):
+        CollectionEditor.apply_change(collection=col, api_card=_api_card(), set_code="LOB-001", rarity="Common",
+                                      language="EN", quantity=qty, condition="Near Mint", first_edition=False,
+                                      mode="ADD", storage_location=place)
+    cm.log_change("c.json", "ADD", {**CARD, "card_id": 99, "storage_location": "Box C"}, 2)
+    page = collection.CollectionPage.__new__(collection.CollectionPage)
+    page.state = {"current_collection": col, "selected_file": "c.json"}
+    page.save_task = None
+    page.pending_log = PendingChangelog(cm)
+    page.api_card_map = {99: _api_card()}
+    page.load_data = AsyncMock()
+    page.render_header = MagicMock()
+    with patch.object(collection, "ui"), patch.object(collection, "changelog_manager", cm), \
+            patch.object(collection, "CollectionEditor", CollectionEditor), \
+            patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+        run(page.undo_last_action())
+    assert _stacks(page.state["current_collection"]) == {None: 10}
+
+
+def test_error_toasts_never_show_absolute_paths():
+    """R2-03."""
+    err = PermissionError(13, "Permission denied", "/home/someone/app/data/collections/c.json")
+    assert save_conflict.error_text(err) == "Permission denied (c.json)"
+    text = save_conflict.error_text(ValueError("cannot write /srv/app/data/collections/c.json now"))
+    assert "/srv" not in text and "c.json" in text
+
+
+def test_bulk_add_undo_toast_has_no_absolute_path(tmp_path):
+    page = bulk_add.BulkAddPage.__new__(bulk_add.BulkAddPage)
+    failing = AsyncMock(side_effect=PermissionError(13, "Permission denied", "/abs/data/collections/c.json"))
+    ui = MagicMock()
+    with patch.object(bulk_add, "ui", ui), patch.object(bulk_add, "save_collection_from_ui", failing):
+        assert run(page._save_undo(Collection(name="c"), "c.json")) is False
+    shown = ui.notify.call_args.args[0]
+    assert "/abs" not in shown and "c.json" in shown

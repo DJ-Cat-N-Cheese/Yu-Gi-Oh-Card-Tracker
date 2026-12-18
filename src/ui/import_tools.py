@@ -12,7 +12,7 @@ from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import persistence, sanitize_collection_filename
-from src.ui.save_conflict import save_collection_from_ui
+from src.ui.save_conflict import save_collection_from_ui, error_text
 from src.core.save_merge import SaveConflictError
 from src.services.import_session import (
     CSV_MAPPABLE_FIELDS,
@@ -523,7 +523,7 @@ class UnifiedImportController:
             # Not saved: keep the import undoable and the staging area as it was (#600).
             self.session.cancel_last_undo()
             logger.error("Undo save failed: %s", exc)
-            ui.notify(f"Undo failed: {exc}", type="negative")
+            ui.notify(f"Undo failed: {error_text(exc)}", type="negative")
         self.trigger_refresh()
 
     def download_unparsed_report(self) -> None:

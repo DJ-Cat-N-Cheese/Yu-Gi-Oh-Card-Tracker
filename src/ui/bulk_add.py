@@ -1,7 +1,7 @@
 from nicegui import ui, run
 from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
-from src.ui.save_conflict import save_collection_from_ui
+from src.ui.save_conflict import save_collection_from_ui, error_text
 from src.services.pending_changelog import PendingChangelog
 from src.core.save_merge import SaveConflictError
 from src.services.undo_service import as_logged_change, revert_quantity
@@ -282,7 +282,7 @@ class BulkAddPage:
                  logger.info(f"Debounced save complete for {self.state['selected_collection']}")
         except Exception as e:
             logger.error(f"Error in debounced save: {e}")
-            ui.notify(f"Save Failed: {e}", type='negative')
+            ui.notify(f"Save Failed: {error_text(e)}", type='negative')
         finally:
             self.save_task = None
 
@@ -495,7 +495,7 @@ class BulkAddPage:
             return False  # the dialog explains it; Undo can be retried
         except Exception as e:
             logger.error(f"Undo save failed: {e}")
-            try: ui.notify(f"Undo failed: {e}", type='negative')
+            try: ui.notify(f"Undo failed: {error_text(e)}", type='negative')
             except RuntimeError: pass
             return False
         self.current_collection_obj = work
