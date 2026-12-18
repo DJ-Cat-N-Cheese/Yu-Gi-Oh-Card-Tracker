@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import date
 from dataclasses import dataclass
 import json
 import logging
@@ -138,6 +139,8 @@ class UnifiedImportController:
         self.duplicate_order: Optional[PurchaseOrder] = None
         self.backfill_plan: Optional[purchase_import.BackfillPlan] = None
         self.last_order: Optional[PurchaseOrder] = None
+        self.backfill_overwrite: bool = False  # D2: fill only empty purchase fields unless opted in
+        self._orders_by_snapshot: Dict[str, str] = {}  # Undo Import -> order to mark undone (D3)
 
         # Backwards-compatible pending_changes mirror (used by test_import_logic.py)
         self.pending_changes: List[PendingChange] = []
@@ -453,7 +456,42 @@ class UnifiedImportController:
         if self.purchase_mode == "backfill" and self.target_collection_obj is not None:
             self.backfill_plan = purchase_import.plan_backfill(
                 self.target_collection_obj, items, self.order_meta.order_date if self.order_meta else None,
+                overwrite=self.backfill_overwrite,
             )
+
+    async def set_order_field(self, name: str, value: Any) -> None:
+        """Edit the order header parsed from the export before committing (R1-09)."""
+        if self.order_meta is None:
+            return
+        if name in ("shipping", "fees", "total"):
+            try:
+                value = None if value in (None, "") else round(float(str(value).replace(",", ".")), 2)
+            except ValueError:
+                ui.notify(f"{name.title()} must be a number", type="warning")
+                return
+            if value is not None and value < 0:
+                ui.notify(f"{name.title()} cannot be negative", type="warning")
+                return
+        elif name == "order_date":
+            value = (value or "").strip() or None
+            if value:
+                try:
+                    value = date.fromisoformat(value).isoformat()
+                except ValueError:
+                    ui.notify("Order date must be YYYY-MM-DD", type="warning")
+                    return
+        else:
+            value = (value or "").strip() or None
+        if getattr(self.order_meta, name) == value:
+            return
+        setattr(self.order_meta, name, value)
+        await self.refresh_dry_run()
+        self.trigger_refresh()
+
+    async def set_backfill_overwrite(self, value: bool) -> None:
+        self.backfill_overwrite = bool(value)
+        await self.refresh_dry_run()
+        self.trigger_refresh()
 
     async def set_purchase_mode(self, mode: str) -> None:
         if mode not in purchase_import.MODES:
@@ -487,11 +525,15 @@ class UnifiedImportController:
             ui.notify("None of the order's cards are in this collection.", type="warning")
             return
         order_date = self.order_meta.order_date if self.order_meta else None
+        if not order_date:
+            ui.notify("Enter the order date first: Backfill writes it as the purchase date.", type="warning")
+            return
         matched = [items[i] for i in plan.matched_items]
+        overwrite = self.backfill_overwrite
 
         def run_backfill() -> PurchaseOrder:
             with audit.batch("Cardmarket purchase backfill", source="import"):
-                changed = purchase_import.apply_backfill(target_col, matched, order_date)
+                changed = purchase_import.apply_backfill(target_col, matched, order_date, overwrite=overwrite)
                 if changed:
                     persistence.save_collection(target_col, self.selected_collection)
                 return self._record_order(items, set(plan.matched_items), added=False)
@@ -580,6 +622,8 @@ class UnifiedImportController:
                 if records_order:
                     try:
                         self.last_order = await audit_io_bound(self._record_order, committable_before, None)
+                        if commit_res.snapshot_id:
+                            self._orders_by_snapshot[commit_res.snapshot_id] = self.last_order.id
                     except DuplicateOrderError:
                         ui.notify("Cards added; the order itself was already recorded.", type="warning")
         except ValueError as exc:
@@ -638,9 +682,16 @@ class UnifiedImportController:
             ui.notify("No target collection file for undo.", type="negative")
             return
 
+        order_id = self._orders_by_snapshot.pop(undo_res.snapshot_id or "", None)
         try:
             with audit.batch("Undo collection import", source="import"):
                 await save_collection_from_ui(undo_res.restored_collection, target_file)
+                if order_id:
+                    # D3: the order stays for the record but no longer owns cards, so deleting
+                    # it later can never remove cards twice; it can be imported again.
+                    await audit_io_bound(purchases_service.mark_undone, order_id)
+                    await audit_io_bound(pricing_service.history.remove_order_points, order_id,
+                                         reason="Import undone")
             self.target_collection_obj = undo_res.restored_collection
             await self.refresh_dry_run()
             ui.notify(undo_res.message, type="positive")
@@ -1117,7 +1168,8 @@ def import_tools_page() -> None:
                             if backfill:
                                 plan = controller.backfill_plan
                                 changed = plan.entries_changed if plan else 0
-                                can_click_commit = bool(plan and plan.matched_items) and controller.duplicate_order is None
+                                can_click_commit = (bool(plan and plan.matched_items) and controller.duplicate_order is None
+                                                    and bool(controller.order_meta and controller.order_meta.order_date))
                                 label = f"Backfill Prices ({changed} entr{'y' if changed == 1 else 'ies'})"
                             commit_btn = ui.button(
                                 label,
@@ -1134,13 +1186,23 @@ def import_tools_page() -> None:
                             'data-testid="purchase-import-panel"'
                         ):
                             ui.label("Cardmarket purchase export").classes("text-sm font-bold text-white")
-                            facts = [
-                                f"Order {meta.order_id}" if meta.order_id else "No order number found",
-                                f"Seller {meta.seller}" if meta.seller else None,
-                                f"Date {meta.order_date}" if meta.order_date else "No order date found",
-                                f"Total {meta.total:.2f} {meta.currency}" if meta.total is not None else None,
-                            ]
-                            ui.label(" · ".join(f for f in facts if f)).classes("text-xs text-gray-300")
+                            ui.label("Check the order details read from the export; edit them if needed.").classes(
+                                "text-xs text-gray-400")
+                            with ui.row().classes("w-full gap-2 flex-wrap mt-1"):
+                                def money(v):
+                                    return "" if v is None else f"{v:.2f}"
+                                for field_name, label_text, value, width in (
+                                    ("order_id", "Order number", meta.order_id or "", "w-[150px]"),
+                                    ("seller", "Seller", meta.seller or "", "w-[180px]"),
+                                    ("order_date", "Order date (YYYY-MM-DD)", meta.order_date or "", "w-[190px]"),
+                                    ("shipping", f"Shipping ({meta.currency})", money(meta.shipping), "w-[120px]"),
+                                    ("fees", f"Fees ({meta.currency})", money(meta.fees), "w-[110px]"),
+                                    ("total", f"Total ({meta.currency})", money(meta.total), "w-[120px]"),
+                                ):
+                                    box = ui.input(label_text, value=value).props(
+                                        f'dark outlined dense data-testid="order-{field_name}"').classes(width)
+                                    for event in ("blur", "keydown.enter"):
+                                        box.on(event, lambda _e, f=field_name, b=box: controller.set_order_field(f, b.value))
                             ui.toggle(
                                 purchase_import.MODES,
                                 value=controller.purchase_mode,
@@ -1163,9 +1225,17 @@ def import_tools_page() -> None:
                                 ui.label(note).classes("text-xs text-gray-400 mt-2")
                                 return
                             ui.label(
-                                "Only purchase price, purchase date and the order record change. Quantities, storage and "
-                                "every other field stay as they are; cards not in the collection are skipped."
+                                "Only empty purchase prices and dates are filled, and the order is recorded. Quantities, "
+                                "storage and every other field stay as they are; cards not in the collection are skipped."
                             ).classes("text-xs text-gray-400 mt-2")
+                            ui.checkbox(
+                                "Overwrite existing purchase data",
+                                value=controller.backfill_overwrite,
+                                on_change=lambda e: controller.set_backfill_overwrite(e.value),
+                            ).props("dark dense").classes("text-xs text-amber-100")
+                            if not meta.order_date:
+                                ui.label("Enter the order date: Backfill needs it as the purchase date.").classes(
+                                    "text-xs font-bold text-amber-300").props('role="alert"')
                             plan = controller.backfill_plan
                             if plan is None:
                                 ui.label("Select a target collection to see the changes.").classes("text-xs text-amber-200")
@@ -1178,12 +1248,18 @@ def import_tools_page() -> None:
                                     continue
                                 for change in row["entries"]:
                                     old_p = change["old_price"] or 0
+                                    price_text = (f"{old_p:.2f} → {change['new_price'] or 0:.2f}" if change["price_changes"]
+                                                  else f"{old_p:.2f} (kept)")
+                                    date_text = (f"{change['old_date'] or '—'} → {change['new_date'] or '—'}"
+                                                 if change["date_changes"] else f"{change['old_date'] or '—'} (kept)")
+                                    status_text = ("Overwrites existing data" if change["overwrites"]
+                                                   else "Fills empty fields" if change["changes"] else "Nothing to fill")
                                     rows.append({
                                         "card": row["card"],
                                         "printing": f"{row['set_code']} · {row['condition']} · {change['storage'] or 'No storage'} · x{change['quantity']}",
-                                        "price": f"{old_p:.2f} → {change['new_price'] or 0:.2f}",
-                                        "date": f"{change['old_date'] or '—'} → {change['new_date'] or '—'}",
-                                        "status": "Updates" if change["changes"] else "Already up to date",
+                                        "price": price_text,
+                                        "date": date_text,
+                                        "status": status_text,
                                     })
                             cols = [{"name": k, "label": lbl, "field": k, "align": "left"} for k, lbl in (
                                 ("card", "Card"), ("printing", "Printing / entry"), ("price", "Purchase price"),

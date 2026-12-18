@@ -115,8 +115,28 @@ class BackfillPlan:
         return sum(1 for r in self.rows if not r["matched"])
 
 
-def plan_backfill(collection: Collection, items: List[ResolvedImportItem], order_date: Optional[str]) -> BackfillPlan:
-    """What ``backfill`` would change: per item, the matching entries and their old/new price and date."""
+def _empty_price(value: Optional[float]) -> bool:
+    return not value  # None or 0.0 (the model's default) means "no purchase price"
+
+
+def _backfill_values(entry: CollectionEntry, item: ResolvedImportItem, order_date: Optional[str],
+                     overwrite: bool) -> Tuple[Optional[float], Optional[str]]:
+    """New (price, date) for an entry. D2: only empty fields are filled unless ``overwrite``."""
+    new_price, new_date = entry.purchase_price, entry.purchase_date
+    if item.purchase_price and (overwrite or _empty_price(entry.purchase_price)):
+        new_price = item.purchase_price
+    if order_date and (overwrite or not entry.purchase_date):
+        new_date = order_date
+    return new_price, new_date
+
+
+def plan_backfill(collection: Collection, items: List[ResolvedImportItem], order_date: Optional[str],
+                  *, overwrite: bool = False) -> BackfillPlan:
+    """What ``backfill`` would change: per item, the matching entries and their old/new price and date.
+
+    By default only empty purchase fields are filled; with ``overwrite`` existing
+    values are replaced too (each one is listed old -> new).
+    """
     plan = BackfillPlan()
     by_card = {card.card_id: card for card in collection.cards}
     for index, item in enumerate(items):
@@ -128,12 +148,15 @@ def plan_backfill(collection: Collection, items: List[ResolvedImportItem], order
         for entry in (variant.entries if variant else []):
             if not _entry_matches(entry, item):
                 continue
-            new_price = item.purchase_price if item.purchase_price else entry.purchase_price
-            new_date = order_date or entry.purchase_date
+            new_price, new_date = _backfill_values(entry, item, order_date, overwrite)
             change = {"storage": entry.storage_location, "quantity": entry.quantity,
                       "old_price": entry.purchase_price, "new_price": new_price,
-                      "old_date": entry.purchase_date, "new_date": new_date}
-            change["changes"] = (change["old_price"] != new_price) or (change["old_date"] != new_date)
+                      "old_date": entry.purchase_date, "new_date": new_date,
+                      "price_changes": new_price != entry.purchase_price,
+                      "date_changes": new_date != entry.purchase_date,
+                      "overwrites": (new_price != entry.purchase_price and not _empty_price(entry.purchase_price))
+                      or (new_date != entry.purchase_date and bool(entry.purchase_date))}
+            change["changes"] = change["price_changes"] or change["date_changes"]
             if change["changes"]:
                 plan.entries_changed += 1
             row["entries"].append(change)
@@ -144,8 +167,9 @@ def plan_backfill(collection: Collection, items: List[ResolvedImportItem], order
     return plan
 
 
-def apply_backfill(collection: Collection, items: List[ResolvedImportItem], order_date: Optional[str]) -> int:
-    """Set purchase price/date on matching entries in place; never touches quantities. Returns entries changed."""
+def apply_backfill(collection: Collection, items: List[ResolvedImportItem], order_date: Optional[str],
+                   *, overwrite: bool = False) -> int:
+    """Fill purchase price/date on matching entries in place; never touches quantities. Returns entries changed."""
     changed = 0
     by_card = {card.card_id: card for card in collection.cards}
     for item in items:
@@ -154,14 +178,10 @@ def apply_backfill(collection: Collection, items: List[ResolvedImportItem], orde
         for entry in (variant.entries if variant else []):
             if not _entry_matches(entry, item):
                 continue
-            touched = False
-            if item.purchase_price and entry.purchase_price != item.purchase_price:
-                entry.purchase_price = item.purchase_price
-                touched = True
-            if order_date and entry.purchase_date != order_date:
-                entry.purchase_date = order_date
-                touched = True
-            changed += int(touched)
+            new_price, new_date = _backfill_values(entry, item, order_date, overwrite)
+            if (new_price, new_date) != (entry.purchase_price, entry.purchase_date):
+                entry.purchase_price, entry.purchase_date = new_price, new_date
+                changed += 1
     return changed
 
 
@@ -196,7 +216,8 @@ def remove_order_cards(collection: Collection, order: PurchaseOrder, collection_
     return removed
 
 
-def delete_order_with_cards(service: PurchasesService, persistence: Any, order_id: str, *, remove_cards: bool) -> Dict[str, Any]:
+def delete_order_with_cards(service: PurchasesService, persistence: Any, order_id: str, *, remove_cards: bool,
+                            history: Any = None) -> Dict[str, Any]:
     """Delete an order; when ``remove_cards`` also remove its linked cards from their collections.
 
     The caller wraps this in an audit batch so both paths are one audited operation.
@@ -215,4 +236,6 @@ def delete_order_with_cards(service: PurchasesService, persistence: Any, order_i
                 persistence.save_collection(collection, filename)
             removed[filename] = count
     service.delete_order(order_id)
-    return {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards}
+    points_removed = history.remove_order_points(order_id) if history is not None else 0
+    return {"deleted": order_id, "cards_removed": removed, "kept_cards": not remove_cards,
+            "price_points_removed": points_removed}

@@ -9,6 +9,7 @@ from nicegui import background_tasks, ui
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.services.async_utils import io_bound
+from src.services.pricing_service import pricing_service
 from src.services.purchase_import import delete_order_with_cards
 from src.services.purchases_service import PLATFORMS, purchases_service
 from src.ui.theme import page_header
@@ -21,8 +22,8 @@ def _money(value: Optional[float], currency: str) -> str:
     return f"{(value or 0):,.2f} {currency}"
 
 
-def purchases_page() -> None:
-    filters: Dict[str, Any] = {"platform": None, "q": "", "since": "", "until": ""}
+def purchases_page(order_id: Optional[str] = None) -> None:
+    filters: Dict[str, Any] = {"platform": None, "q": "", "since": "", "until": "", "order": order_id}
 
     page_header("Purchases", "Orders from Cardmarket imports and other purchases, with totals and cost basis.")
 
@@ -55,7 +56,8 @@ def purchases_page() -> None:
                 def work():
                     op = "Delete purchase order and its cards" if remove_cards else "Delete purchase order, keep cards"
                     with audit.batch(op):
-                        return delete_order_with_cards(purchases_service, persistence, order.id, remove_cards=remove_cards)
+                        return delete_order_with_cards(purchases_service, persistence, order.id, remove_cards=remove_cards,
+                                                       history=pricing_service.history)
 
                 try:
                     result = await io_bound(work)
@@ -92,6 +94,17 @@ def purchases_page() -> None:
                 ui.label(f"Could not load purchases: {exc}").classes("text-sm text-red-300")
 
     async def _render_into() -> None:
+        if filters["order"]:  # opened from a card's purchase history: show that one order
+            orders = [o for o in await io_bound(purchases_service.list_orders) if o.id == filters["order"]]
+            summary = await io_bound(purchases_service.spend_summary)
+            container.clear()
+            with container:
+                with ui.row().classes("items-center gap-2 mt-3"):
+                    ui.label("Showing one order.").classes("text-sm text-gray-300")
+                    ui.button("Show all orders", on_click=lambda: (filters.update(order=None), render_orders.refresh())
+                              ).props("flat dense no-caps")
+                _render(orders, {"orders": len(orders), "per_currency": {}}, expanded=True)
+            return
         orders = await io_bound(purchases_service.list_orders, platform=filters["platform"], query=filters["q"] or None,
                                 since=filters["since"] or None, until=filters["until"] or None)
         summary = await io_bound(purchases_service.spend_summary, platform=filters["platform"],
@@ -110,7 +123,7 @@ def purchases_page() -> None:
         with container:
             _render(orders, summary)
 
-    def _render(orders, summary) -> None:
+    def _render(orders, summary, expanded: bool = False) -> None:
         with ui.row().classes("w-full gap-4 flex-wrap mt-4").props('data-testid="purchase-totals"'):
             with ui.card().classes("oy-metric-card p-4 min-w-[160px]"):
                 ui.label("Orders").classes("oy-label")
@@ -132,7 +145,9 @@ def purchases_page() -> None:
             if order.seller:
                 title += f" · {order.seller}"
             caption = f"Order {order.external_order_id or order.id} · {data['item_count']} item(s) · {_money(data['total'], order.currency)}"
-            with ui.expansion(title, caption=caption).classes("w-full bg-gray-900 border border-gray-700 rounded mt-2"):
+            if order.status == "undone":
+                caption += " · import undone"
+            with ui.expansion(title, caption=caption, value=expanded).classes("w-full bg-gray-900 border border-gray-700 rounded mt-2"):
                 rows = [{
                     "card": i.card_name or i.product_name, "printing": " · ".join(
                         x for x in (i.set_code, i.rarity, i.condition, i.language, "1st Ed" if i.first_edition else None) if x),

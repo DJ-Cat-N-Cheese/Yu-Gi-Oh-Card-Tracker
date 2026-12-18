@@ -25,12 +25,15 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from src.core.audit import audit
+from src.core.models import CollectionEntry
+from src.core.utils import LANGUAGE_COUNTRY_MAP
 from src.core.file_locks import lock_for
 
 SCHEMA_VERSION = 1
 PURCHASES_DIR = os.path.join("data", "purchases")
 PLATFORMS = ("cardmarket", "tcgplayer", "local-store", "trade", "other")
 CURRENCY_RE = re.compile(r"^[A-Z]{3}$")
+CONDITIONS = tuple(CollectionEntry.model_fields["condition"].annotation.__args__)
 
 
 class DuplicateOrderError(ValueError):
@@ -62,6 +65,25 @@ class PurchaseItem(BaseModel):
     added_to_collection: bool = True
     storage_location: Optional[str] = None
     source_line: Optional[str] = None
+
+    @field_validator("condition")
+    @classmethod
+    def _condition(cls, value: Optional[str]) -> Optional[str]:
+        if value in (None, ""):
+            return None
+        if value not in CONDITIONS:
+            raise ValueError(f"condition must be one of {', '.join(CONDITIONS)}")
+        return value
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, value: Optional[str]) -> Optional[str]:
+        if value in (None, ""):
+            return None
+        code = value.strip().upper()
+        if code not in LANGUAGE_COUNTRY_MAP:
+            raise ValueError(f"language must be one of {', '.join(sorted(LANGUAGE_COUNTRY_MAP))}")
+        return code
 
     @model_validator(mode="after")
     def _check_kind(self) -> "PurchaseItem":
@@ -113,6 +135,9 @@ class PurchaseOrderInput(BaseModel):
 class PurchaseOrder(PurchaseOrderInput):
     id: str
     source: str = "manual"
+    # "undone": the import that recorded it was undone (Undo Import). Its cards are no
+    # longer linked as added, and the duplicate guard ignores it so it can be re-imported.
+    status: Literal["active", "undone"] = "active"
     attachments: List[str] = Field(default_factory=list)
     import_fingerprint: Optional[str] = None
     created_at: str
@@ -231,7 +256,7 @@ class PurchasesService:
         with self._lock:
             orders = self._orders()
         for order in orders.values():
-            if order.id == exclude_id or order.platform != platform:
+            if order.id == exclude_id or order.platform != platform or order.status == "undone":
                 continue
             if external_order_id and order.external_order_id and order.external_order_id.strip() == external_order_id.strip():
                 return order
@@ -243,6 +268,8 @@ class PurchasesService:
         """Every purchase of a card (or one printing), newest first, with its order context."""
         rows = []
         for order in self.list_orders(card_id=card_id):
+            if order.status == "undone":
+                continue
             for item in order.items:
                 if item.card_id != card_id or (variant_id and item.variant_id != variant_id):
                     continue
@@ -270,6 +297,7 @@ class PurchasesService:
         orders = self.list_orders(since=since, until=until, platform=platform)
         per_currency: Dict[str, Dict[str, float]] = {}
         per_month: Dict[str, Dict[str, float]] = {}
+        orders = [o for o in orders if o.status != "undone"]  # undone imports are not spend
         for order in orders:
             total = order.total if order.total is not None else order.computed_total()
             bucket = per_currency.setdefault(order.currency, {"orders": 0, "items": 0, "total": 0.0, "shipping": 0.0, "fees": 0.0})
@@ -316,6 +344,25 @@ class PurchasesService:
             self._write(doc)
             audit.record("purchase", order_id, "update", before=self._audit_view(before), after=self._audit_view(order),
                          summary=f"Updated order {order.external_order_id or order_id}")
+        return order
+
+    def mark_undone(self, order_id: str) -> PurchaseOrder:
+        """Undo Import: keep the order for the record, but it no longer owns any cards."""
+        with self._lock, lock_for(self.path):
+            doc = self._read()
+            if order_id not in doc["orders"]:
+                raise KeyError(order_id)
+            before = PurchaseOrder(**doc["orders"][order_id])
+            order = before.model_copy(deep=True)
+            order.status = "undone"
+            for item in order.items:
+                item.added_to_collection = False
+            order.updated_at = _now()
+            doc["orders"][order_id] = order.model_dump(mode="json")
+            self._write(doc)
+            audit.record("purchase", order_id, "update", before={"status": before.status},
+                         after={"status": "undone"},
+                         summary=f"Marked order {order.external_order_id or order_id} undone (import undone)")
         return order
 
     def delete_order(self, order_id: str) -> PurchaseOrder:

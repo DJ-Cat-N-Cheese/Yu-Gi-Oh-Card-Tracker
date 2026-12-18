@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from nicegui.storage import set_storage_secret
 
 import main
-from src.api import price_routes, purchase_routes
+from src.api import common, routes_prices as price_routes, routes_purchases as purchase_routes
 from src.core.audit import audit
 from src.core.models import ApiCard, Collection
 from src.core.persistence import PersistenceManager
@@ -52,7 +52,7 @@ def stores(tmp_path, monkeypatch):
     collections_dir = tmp_path / "collections"
     collections_dir.mkdir()
     pm = PersistenceManager(data_dir=str(collections_dir), decks_dir=str(tmp_path / "decks"))
-    monkeypatch.setattr(purchase_routes, "persistence", pm)
+    monkeypatch.setattr(common, "persistence_manager", lambda: pm)
     yield SimpleNamespace(history=history, purchases=purchases, pm=pm, audit_dir=tmp_path / "audit")
     audit.set_directory(None)
 
@@ -139,6 +139,20 @@ def test_purchase_crud_duplicate_and_delete_keep_or_remove_cards(api):
     data, _ = build_order(parse_order_meta(ORDER_TEXT), _items(), "main.json")
     payload = data.model_dump(mode="json")
     w = auth(api.keys["write"])
+    bad = {**payload, "items": [{**payload["items"][0], "collection": "nope.json"}]}
+    res = api.client.post("/api/v1/purchases", json=bad, headers=w)
+    assert res.status_code == 422 and "nope.json" in res.text
+    bad = {**payload, "items": [{**payload["items"][0], "language": "XX"}]}
+    assert api.client.post("/api/v1/purchases", json=bad, headers=w).status_code == 422
+    bad = {**payload, "items": [{**payload["items"][0], "condition": "Mint-ish"}]}
+    assert api.client.post("/api/v1/purchases", json=bad, headers=w).status_code == 422
+    # Without an explicit claim the API order owns no cards: deleting it with its cards removes none.
+    unclaimed = {**payload, "external_order_id": "9100999",
+                 "items": [{k: v for k, v in i.items() if k != "added_to_collection"} for i in payload["items"]]}
+    loose = api.client.post("/api/v1/purchases", json=unclaimed, headers=w).json()
+    assert not any(i["added_to_collection"] for i in loose["items"])
+    gone = api.client.delete(f"/api/v1/purchases/{loose['id']}", params={"remove_cards": True}, headers=w).json()
+    assert gone["cards_removed"] == {} and gone["price_points_removed"] == 2
     assert api.client.post("/api/v1/purchases", json=payload, headers=auth(api.keys["read"])).status_code == 403
     created = api.client.post("/api/v1/purchases", json=payload, headers=w)
     assert created.status_code == 201
@@ -160,11 +174,14 @@ def test_purchase_crud_duplicate_and_delete_keep_or_remove_cards(api):
     assert sum(e.quantity for c in api.pm.load_collection("main.json").cards for v in c.variants for e in v.entries) == 3
     removed = api.client.delete(f"/api/v1/purchases/{second['id']}", params={"remove_cards": True}, headers=w).json()
     assert removed["cards_removed"] == {"main.json": 3}
+    # R1-08: deleting an order also removes its purchase price points.
+    assert not [p for s in api.history.query(source="cardmarket-purchase") for p in s["points"]
+                if (p.get("x") or {}).get("order_id") == second["id"]]
     assert api.pm.load_collection("main.json").cards == []
     assert api.client.get(f"/api/v1/purchases/{second['id']}", headers=w).status_code == 404
 
     deletes = [e for e in audit.iter_entries() if e["entity_type"] == "purchase" and e["action"] == "delete"]
-    assert len(deletes) == 2
+    assert len(deletes) == 3  # the unclaimed order, then the two below
     ops = {e.get("operation") for e in audit.iter_entries() if e["entity_type"] in ("purchase", "collection")}
     assert {"Delete purchase order, keep cards", "Delete purchase order and its cards"} <= ops
 
@@ -179,14 +196,20 @@ def test_backfill_changes_only_price_and_date(stores):
     plan = plan_backfill(col, items, "2026-11-03")
     assert [r["matched"] for r in plan.rows] == [True, False]
     assert plan.entries_changed == 2 and plan.skipped == 1
-    assert plan.rows[0]["entries"][0]["old_price"] == 5.0 and plan.rows[0]["entries"][0]["new_price"] == 9.95
+    # D2: the priced stack keeps its price (only its empty date is filled); the unpriced one is filled.
+    first, second = plan.rows[0]["entries"]
+    assert (first["old_price"], first["new_price"], first["overwrites"]) == (5.0, 5.0, False)
+    assert (second["old_price"], second["new_price"], second["overwrites"]) == (0.0, 9.95, False)
+    overwrite_plan = plan_backfill(col, items, "2026-11-03", overwrite=True)
+    assert overwrite_plan.rows[0]["entries"][0]["new_price"] == 9.95 and overwrite_plan.rows[0]["entries"][0]["overwrites"]
     assert col.model_dump() == before  # planning never mutates
 
     assert apply_backfill(col, items, "2026-11-03") == 2
     entries = col.cards[0].variants[0].entries
     assert [e.quantity for e in entries] == [3, 1]
-    assert {e.purchase_price for e in entries} == {9.95} and {e.purchase_date for e in entries} == {"2026-11-03"}
+    assert [e.purchase_price for e in entries] == [5.0, 9.95] and {e.purchase_date for e in entries} == {"2026-11-03"}
     assert [e.storage_location for e in entries] == ["Box A", "Binder"]
+    assert apply_backfill(col, items, "2026-11-05") == 0  # dates are set now: nothing is empty any more
 
     data, fp = build_order(parse_order_meta(ORDER_TEXT), items, "main.json", linked=set(plan.matched_items), added=False)
     order = stores.purchases.create_order(data, source="cardmarket-import", import_fingerprint=fp)
