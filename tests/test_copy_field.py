@@ -50,6 +50,9 @@ def test_copy_is_synchronous_first_and_verified_by_a_copy_listener():
 def test_field_is_read_only_and_selects_all_on_focus_and_tap():
     field, _ = _build()
     assert 'readonly' in field.props
+    # R1-01: no iOS keyboard when the handlers focus the field to select it.
+    assert field.props.get('inputmode') == 'none'
+    assert field.props.get('autocomplete') == 'off' and field.props.get('spellcheck') == 'false'
     assert field.value == SECRET
     for event_type in ('focus', 'click'):
         (listener,) = _listeners(field, event_type)
@@ -64,12 +67,10 @@ def test_copy_button_is_filled_and_labelled():
     assert button.props.get('aria-label') == 'Copy to clipboard'
 
 
-@pytest.mark.parametrize(('outcome', 'kind', 'copied'), [(COPIED, 'positive', True), (MANUAL, 'warning', False)])
-def test_outcome_notification(outcome, kind, copied):
-    results = []
-    _, button = _build(on_result=results.append)
+@pytest.mark.parametrize(('outcome', 'kind'), [(COPIED, 'positive'), (MANUAL, 'warning')])
+def test_outcome_notification(outcome, kind):
+    _, button = _build()
     (click,) = _listeners(button, 'click')
     with patch.object(module.ui, 'notify') as notify:
         click.handler(GenericEventArguments(sender=button, client=button.client, args=outcome))
     assert notify.call_args.kwargs['type'] == kind
-    assert results == [copied]

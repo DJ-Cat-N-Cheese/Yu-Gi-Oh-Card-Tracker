@@ -22,8 +22,6 @@ Order inside the click:
 
 from __future__ import annotations
 
-from typing import Callable
-
 from nicegui import events, ui
 
 COPIED = 'copied'
@@ -84,7 +82,6 @@ def copy_field(
     *,
     copied_message: str = 'Copied to clipboard.',
     manual_message: str = 'This browser blocked copying. The text is selected: copy it with Ctrl+C / Cmd+C or the Copy menu.',
-    on_result: Callable[[bool], None] | None = None,
 ) -> tuple[ui.input, ui.button]:
     """Render a read-only field plus a clearly visible Copy button.
 
@@ -93,7 +90,10 @@ def copy_field(
     """
     with ui.column().classes('w-full gap-1'):
         with ui.row().classes('w-full items-center gap-2 no-wrap'):
-            field = ui.input(label, value=value).props('outlined readonly').classes('grow font-mono')
+            # inputmode=none: iOS shows no keyboard while the handlers briefly lift readOnly to select.
+            field = ui.input(label, value=value).props(
+                'outlined readonly inputmode=none autocomplete=off autocorrect=off autocapitalize=off spellcheck=false'
+            ).classes('grow font-mono')
             select_handler = select_all_js(field.id)
             field.on('focus', js_handler=select_handler)
             field.on('click', js_handler=select_handler)
@@ -104,8 +104,6 @@ def copy_field(
                     ui.notify(copied_message, type='positive')
                 else:
                     ui.notify(manual_message, type='warning', timeout=8000)
-                if on_result is not None:
-                    on_result(copied)
 
             button = ui.button('Copy', icon='content_copy').props(
                 'unelevated color=secondary aria-label="Copy to clipboard"'
