@@ -224,3 +224,93 @@ def test_export_refuses_until_the_catalog_overlay_migration_is_done(instance, tm
     bs.export_bundle(str(tmp_path / "b.zip"), str(instance), overlay_service=Overlay("done"))
     # Before #591 there is no overlay service method: nothing to check.
     assert bs.overlay_migration_problems(str(instance), service=object()) == []
+
+
+# --------------------------------------------------------------------------- streaming
+
+
+def test_export_streams_large_files_without_holding_them_in_memory(tmp_path):
+    import tracemalloc
+
+    data = tmp_path / "data"
+    big = data / "images" / "big.bin"
+    os.makedirs(big.parent)
+    with open(big, "wb") as handle:
+        for _ in range(24):
+            handle.write(os.urandom(1024 * 1024))
+    bundle = tmp_path / "b.zip"
+    tracemalloc.start()
+    try:
+        bs.export_bundle(str(bundle), str(data), check_overlay=False)
+        bs.verify_bundle(str(bundle))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 1024 * 1024  # 24 MiB file, chunked reads only
+
+
+# --------------------------------------------------------------------------- API
+
+
+@pytest.fixture
+def api(instance, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import backup_routes
+    from src.api.auth import Principal, get_principal
+    from src.core.audit import AuditLog
+
+    monkeypatch.setattr(backup_routes, "DATA_DIR", str(instance))
+    monkeypatch.setattr(backup_routes, "audit", AuditLog(str(instance / "audit")))
+    monkeypatch.setattr(bs, "overlay_migration_problems", lambda *a, **k: [])
+    monkeypatch.setattr(backup_routes, "convert_legacy_history",
+                        lambda data_dir, log, dry_run: __import__("src.services.legacy_history", fromlist=["x"])
+                        .convert_legacy_history(data_dir, AuditLog(os.path.join(data_dir, "audit")), dry_run))
+    app = FastAPI()
+    app.include_router(backup_routes.router)
+    scope = {"value": "admin"}
+    app.dependency_overrides[get_principal] = lambda: Principal(kind="api_key", name="k", scope=scope["value"])
+    client = TestClient(app)
+    client.scope = scope
+    return client
+
+
+def test_api_export_download_and_restore_dry_run_then_restore(api, instance):
+    response = api.get("/api/v1/backup/export", params={"images": "false"})
+    assert response.status_code == 200 and response.headers["content-type"] == "application/zip"
+    assert "attachment" in response.headers["content-disposition"]
+    body = response.content
+    assert not any(n.startswith("data/images/") for n in zipfile.ZipFile(__import__("io").BytesIO(body)).namelist())
+
+    _write(str(instance / "collections" / "Extra.json"), _collection([]))
+    plan = api.post("/api/v1/backup/restore", content=body, headers={"content-type": "application/zip"})
+    assert plan.status_code == 200 and plan.json()["dry_run"] and plan.json()["removed"] == {"collections": 1}
+    assert (instance / "collections" / "Extra.json").exists()
+
+    done = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body)
+    assert done.status_code == 200 and done.json()["verified"]
+    assert not (instance / "collections" / "Extra.json").exists()
+    assert (instance / "images" / "1.jpg").exists()  # bundle without images keeps the local cache
+
+
+def test_api_rejects_a_tampered_bundle_with_422(api, instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    raw = bytearray(bundle.read_bytes())
+    raw[raw.index(b"\xff\xd8image") + 2] = ord("X")  # images are stored uncompressed
+    response = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=bytes(raw))
+    assert response.status_code == 422
+
+
+def test_api_backup_routes_need_admin(api):
+    api.scope["value"] = "write"
+    assert api.get("/api/v1/backup/export").status_code == 403
+    assert api.post("/api/v1/backup/restore", content=b"x").status_code == 403
+    assert api.post("/api/v1/history/legacy-import").status_code == 403
+
+
+def test_api_legacy_import_is_idempotent(api):
+    first = api.post("/api/v1/history/legacy-import").json()
+    second = api.post("/api/v1/history/legacy-import").json()
+    assert first["totals"]["converted"] == 5 and second["totals"]["already_present"] == 5 and second["ok"]

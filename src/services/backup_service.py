@@ -426,6 +426,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                 report["restored_bytes"] += item["size"]
         else:
             os.makedirs(parent, exist_ok=True)
+            moved: List[str] = []
             staging = tempfile.mkdtemp(prefix=f".{os.path.basename(data_dir)}-restore-", dir=parent)
             try:
                 for item in manifest["files"]:
@@ -441,13 +442,16 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                 if os.path.exists(data_dir):
                     for name in carry:
                         src = os.path.join(data_dir, name)
-                        if os.path.lexists(src):
-                            dst = os.path.join(staging, name)
-                            if os.path.isdir(src):
-                                shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True) if name != IMAGE_CACHE_DIR \
-                                    else os.replace(src, dst)
-                            else:
-                                shutil.copy2(src, dst)
+                        if not os.path.lexists(src):
+                            continue
+                        dst = os.path.join(staging, name)
+                        if os.path.isdir(src) and not os.path.islink(src):
+                            # Folders (image cache, .nicegui, backups) move instead of copying
+                            # gigabytes; they go back if the swap fails.
+                            os.replace(src, dst)
+                            moved.append(name)
+                        else:
+                            shutil.copy2(src, dst, follow_symlinks=False)
                     os.replace(data_dir, backup_dir)
                     report["pre_restore_backup"] = backup_dir
                 try:
@@ -458,12 +462,11 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                     raise
             except BaseException:
                 if os.path.isdir(staging):
-                    # The image cache may have been moved into staging: put it back first.
-                    moved = os.path.join(staging, IMAGE_CACHE_DIR)
-                    original = os.path.join(data_dir, IMAGE_CACHE_DIR)
-                    if not manifest.get("include_images", True) and os.path.isdir(moved) and not os.path.exists(original) \
-                            and os.path.isdir(data_dir):
-                        os.replace(moved, original)
+                    if os.path.isdir(data_dir):
+                        for name in moved:
+                            if os.path.lexists(os.path.join(staging, name)) \
+                                    and not os.path.lexists(os.path.join(data_dir, name)):
+                                os.replace(os.path.join(staging, name), os.path.join(data_dir, name))
                     shutil.rmtree(staging, ignore_errors=True)
                 raise
     restored = _local_files(data_dir)
