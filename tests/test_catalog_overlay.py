@@ -1,0 +1,357 @@
+"""Catalog overlay (#570): local card database edits survive refreshes; catalog admin API."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from nicegui import run as nicegui_run
+from nicegui.storage import set_storage_secret
+
+import src.services.ygo_api as ygo_api
+from src.core.audit import audit
+from src.core.models import ApiCard, ApiCardImage, ApiCardSet
+from src.core.utils import generate_variant_id
+from src.services import catalog_overlay
+
+
+def _api_card(card_id, name, sets, desc="Original text."):
+    return {
+        "id": card_id, "name": name, "type": "Normal Monster", "frameType": "normal", "desc": desc,
+        "card_images": [{"id": card_id, "image_url": "https://example.test/a.jpg",
+                         "image_url_small": "https://example.test/s.jpg"}],
+        "card_sets": [{"set_name": "Legend", "set_code": code, "set_rarity": rarity, "set_price": price}
+                      for code, rarity, price in sets],
+        "card_prices": [{"cardmarket_price": "1.00"}],
+    }
+
+
+API_V1 = [
+    _api_card(1, "Blue-Eyes", [("LOB-EN001", "Ultra Rare", "10"), ("SDK-001", "Ultra Rare", "5")]),
+    _api_card(2, "Dark Magician", [("LOB-EN005", "Ultra Rare", "8"), ("SYE-001", "Ultra Rare", "3")]),
+    _api_card(3, "Kuriboh", [("MRD-EN071", "Common", "1")]),
+]
+
+
+class _Response:
+    status_code = 200
+
+    def __init__(self, cards):
+        self._cards = cards
+
+    def json(self):
+        return {"data": json.loads(json.dumps(self._cards))}
+
+
+@pytest.fixture
+def audit_dir(tmp_path):
+    audit.set_directory(str(tmp_path / "audit"))
+    yield tmp_path / "audit"
+    audit.set_directory(None)
+
+
+@pytest.fixture
+def svc(tmp_path, monkeypatch, audit_dir):
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(tmp_path / "db"))
+    monkeypatch.setattr(ygo_api, "SETS_FILE", str(tmp_path / "db" / "sets.json"))
+    service = ygo_api.YugiohService()
+
+    async def no_set_info(prefix):
+        return None
+
+    monkeypatch.setattr(service, "get_set_info", no_set_info)
+
+    def refresh(cards=API_V1, language="en"):
+        with patch.object(ygo_api.requests, "get", return_value=_Response(cards)):
+            return asyncio.run(service.fetch_card_database(language))
+
+    service.test_refresh = refresh
+    refresh()
+    return service
+
+
+def _cards(service, language="en"):
+    return {c.id: c for c in asyncio.run(service.load_card_database(language))}
+
+
+def _codes(card):
+    return sorted((s.set_code, s.set_rarity) for s in card.card_sets)
+
+
+def _reload(service):
+    """Drop the in-memory cache so the next load reads the files again."""
+    service._cards_cache.clear()
+
+
+def test_edits_survive_refresh_without_duplicates(svc):
+    cards = _cards(svc)
+    lob = next(s for s in cards[1].card_sets if s.set_code == "SDK-001")
+    # Edit text, delete a variant, rename a prefix, add a custom card with a variant, add a custom variant.
+    asyncio.run(svc.update_card_fields(1, {"desc": "My edited text."}))
+    asyncio.run(svc.delete_card_variant(1, lob.variant_id))
+    assert asyncio.run(svc.bulk_update_set_prefix("LOB", "LOB2")) == 2
+    custom = asyncio.run(svc.create_custom_card({"name": "Homebrew Dragon", "type": "Normal Monster", "atk": 3000}))
+    asyncio.run(svc.add_card_variant(custom.id, "Home Set", "HOME-001", "Secret Rare"))
+    asyncio.run(svc.add_card_variant(3, "Promo", "PRO-EN001", "Super Rare"))
+    before = {cid: (c.desc, _codes(c)) for cid, c in _cards(svc).items()}
+
+    svc.test_refresh()
+    _reload(svc)
+    after = _cards(svc)
+    assert {cid: (c.desc, _codes(c)) for cid, c in after.items()} == before
+    assert after[1].desc == "My edited text."
+    assert _codes(after[1]) == [("LOB2-EN001", "Ultra Rare")]
+    assert _codes(after[2]) == [("LOB2-EN005", "Ultra Rare"), ("SYE-001", "Ultra Rare")]
+    assert after[custom.id].atk == 3000 and _codes(after[custom.id]) == [("HOME-001", "Secret Rare")]
+    assert _codes(after[3]) == [("MRD-EN071", "Common"), ("PRO-EN001", "Super Rare")]
+    # Variant ids collections use are unchanged by the refresh.
+    assert after[1].card_sets[0].variant_id == generate_variant_id(1, "LOB-EN001", "Ultra Rare", 1)
+
+
+def test_rename_and_variant_edit_are_reapplied_when_the_database_is_rebuilt_from_scratch(svc, tmp_path):
+    cards = _cards(svc)
+    sye = next(s for s in cards[2].card_sets if s.set_code == "SYE-001")
+    asyncio.run(svc.update_card_variant(2, sye.variant_id, "SYE-EN001", "Secret Rare", 2))
+    asyncio.run(svc.bulk_update_set_prefix("LOB", "LOB2"))
+    # Lose the materialized database: the overlay alone restores the edits.
+    (tmp_path / "db" / "card_db.json").unlink()
+    _reload(svc)
+    svc.test_refresh()
+    after = _cards(svc)
+    assert _codes(after[2]) == [("LOB2-EN005", "Ultra Rare"), ("SYE-EN001", "Secret Rare")]
+    edited = next(s for s in after[2].card_sets if s.set_code == "SYE-EN001")
+    assert edited.variant_id == sye.variant_id
+
+
+def test_rename_into_existing_printing_and_new_upstream_printings_follow_the_rule(svc):
+    asyncio.run(svc.add_card_variant(1, "Legend", "LOB2-EN001", "Ultra Rare", image_id=1))
+    asyncio.run(svc.bulk_update_set_prefix("LOB", "LOB2"))
+    assert _codes(_cards(svc)[1]) == [("LOB2-EN001", "Ultra Rare"), ("SDK-001", "Ultra Rare")]
+    upstream = json.loads(json.dumps(API_V1))
+    upstream[2]["card_sets"].append({"set_name": "Legend", "set_code": "LOB-EN010", "set_rarity": "Common"})
+    svc.test_refresh(upstream)
+    after = _cards(svc)
+    assert _codes(after[1]) == [("LOB2-EN001", "Ultra Rare"), ("SDK-001", "Ultra Rare")]
+    assert ("LOB2-EN010", "Common") in _codes(after[3])
+
+
+def test_deleted_set_and_card_stay_deleted(svc):
+    assert asyncio.run(svc.bulk_delete_set("MRD")) == 1  # Kuriboh's only printing: card removed
+    assert asyncio.run(svc.delete_card(2))
+    svc.test_refresh()
+    _reload(svc)
+    after = _cards(svc)
+    assert set(after) == {1}
+
+
+def test_custom_card_deleted_with_its_last_variant_is_forgotten(svc):
+    custom = asyncio.run(svc.create_custom_card({"name": "Temp", "type": "Spell Card"}))
+    variant = asyncio.run(svc.add_card_variant(custom.id, "X", "TMP-001", "Common"))
+    asyncio.run(svc.delete_card_variant(custom.id, variant.variant_id))
+    assert custom.id not in _cards(svc)
+    assert str(custom.id) not in svc.get_overlay()["languages"]["en"]["cards"]
+    svc.test_refresh()
+    assert custom.id not in _cards(svc)
+
+
+def test_overlay_apply_is_idempotent():
+    cards = [ApiCard(**c) for c in json.loads(json.dumps(API_V1))]
+    for card in cards:
+        for s in card.card_sets:
+            s.image_id = card.id
+            s.variant_id = generate_variant_id(card.id, s.set_code, s.set_rarity, card.id)
+    lang = catalog_overlay.empty_language()
+    catalog_overlay.record_prefix_rename(lang, "LOB", "X")
+    catalog_overlay.record_card_fields(lang, 1, {"name": "Renamed"})
+    catalog_overlay.record_variant_delete(lang, 2, cards[1].card_sets[1])
+    catalog_overlay.apply_overlay(cards, lang)
+    snapshot = [c.model_dump() for c in cards]
+    _, stats = catalog_overlay.apply_overlay(cards, lang)
+    assert [c.model_dump() for c in cards] == snapshot
+    assert not any(stats.values())
+
+
+def test_migration_derives_custom_cards_variants_and_edits(tmp_path, monkeypatch, audit_dir):
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(tmp_path / "db"))
+    local = json.loads(json.dumps(API_V1))
+    for card in local:
+        for s in card["card_sets"]:
+            s["card_image_id"] = card["id"]
+            s["variant_id"] = generate_variant_id(card["id"], s["set_code"], s["set_rarity"], card["id"])
+    local[0]["card_sets"][0]["set_code"] = "LOB2-EN001"  # edited before overlays existed
+    local[2]["card_sets"].append({"set_name": "P", "set_code": "PRO-1", "set_rarity": "Common",
+                                  "variant_id": "6f1c2a8e-custom", "card_image_id": 3})
+    local.append(_api_card(950000000, "Homebrew", [("HOME-001", "Common", "0")]))
+    local[-1]["card_sets"][0]["variant_id"] = "home-variant"
+    (tmp_path / "db").mkdir()
+    (tmp_path / "db" / "card_db.json").write_text(json.dumps(local))
+    service = ygo_api.YugiohService()
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        asyncio.run(service.fetch_card_database("en"))
+    lang = service.get_overlay()["languages"]["en"]
+    assert lang["migrated_at"]
+    assert lang["cards"]["950000000"]["card"]["name"] == "Homebrew"
+    assert lang["cards"]["3"]["variants"]["6f1c2a8e-custom"]["op"] == "add"
+    assert [op["op"] for op in lang["cards"]["1"]["variants"].values()] == ["edit"]
+    cards = _cards(service)
+    assert _codes(cards[1]) == [("LOB2-EN001", "Ultra Rare"), ("SDK-001", "Ultra Rare")]
+    assert 950000000 in cards and ("PRO-1", "Common") in _codes(cards[3])
+
+
+def test_overlay_validation_and_import(svc):
+    with pytest.raises(catalog_overlay.OverlayError):
+        catalog_overlay.validate_overlay({"schema_version": 99, "languages": {}})
+    with pytest.raises(catalog_overlay.OverlayError):
+        catalog_overlay.validate_overlay({"schema_version": 1, "languages": {"en": {"cards": {"x": {}}}}})
+    doc = {"schema_version": 1, "languages": {"en": {"cards": {"3": {"fields": {"desc": "Imported."}}},
+                                                       "set_rules": [{"op": "rename", "old": "MRD", "new": "MRD2"}]}}}
+    summary = asyncio.run(svc.import_overlay(doc))
+    assert summary["en"]["cards_with_field_edits"] == 1 and summary["en"]["set_renames"] == 1
+    card = _cards(svc)[3]
+    assert card.desc == "Imported." and _codes(card) == [("MRD2-EN071", "Common")]
+
+
+def test_refresh_history_is_a_compact_diff(svc):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Edited."}))
+    upstream = json.loads(json.dumps(API_V1))
+    for i in range(4, 40):
+        upstream.append(_api_card(i, f"Card {i}", [(f"NEW-{i:03d}", "Common", "1")]))
+    for card in upstream[:3]:
+        card["card_prices"] = [{"cardmarket_price": "9.99"}]
+    svc.test_refresh(upstream)
+    entry = audit.query(entity_type="catalog", action="bulk_update")["items"][0]
+    stats = entry["metadata"]["stats"]
+    assert stats["added"] == 36 and stats["price_only"] == 3
+    full = audit.load_blob(entry)
+    assert "card_prices" not in json.dumps(full)
+    assert "1" not in (full["after"] or {})  # text edit re-applied: card 1 unchanged apart from prices
+    status = audit.status()["storage"]
+    assert status["blob_files"] >= 1 and status["blob_bytes"] > 0 and status["log_bytes"] > 0
+
+
+def test_catalog_changes_are_in_the_history(svc):
+    asyncio.run(svc.update_card_fields(2, {"name": "Dark Magician (edited)"}))
+    entries = audit.query(correlation_id=None, entity_type="card")["items"]
+    edit = next(e for e in entries if e["entity_id"] == "2")
+    assert edit["before"] == {"name": "Dark Magician"} and edit["after"] == {"name": "Dark Magician (edited)"}
+    overlay_entry = audit.query(entity_type="catalog_overlay")["items"][0]
+    assert overlay_entry["correlation_id"] == edit["correlation_id"]
+
+
+# --------------------------------------------------------------------------- API
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch, svc):
+    import main
+    from src.api import auth_routes, routes_catalog
+    from src.services import auth_middleware, banlist_service as banlist_module
+    from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
+
+    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
+    key_service = ApiKeyService(tmp_path / "api_keys.json")
+    monkeypatch.setattr(auth_middleware, "api_key_service", key_service)
+    monkeypatch.setattr(auth_routes, "api_key_service", key_service)
+    monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
+    monkeypatch.setattr(routes_catalog, "ygo_service", svc)
+    monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
+    (tmp_path / "banlists").mkdir()
+
+    async def threaded_io_bound(func, *args, **kwargs):
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
+    monkeypatch.setattr(nicegui_run, "io_bound", threaded_io_bound)
+    client = TestClient(main.app, follow_redirects=False)
+    keys = {scope: key_service.create_key(f"{scope}-key", scope).key for scope in ("read", "write", "admin")}
+    yield SimpleNamespace(client=client, keys=keys, svc=svc)
+    client.close()
+
+
+def _h(key, **extra):
+    return {"Authorization": f"Bearer {key}", **extra}
+
+
+ADMIN_CALLS = [
+    ("PUT", "/api/v1/db/overlay", {"schema_version": 1, "languages": {}}),
+    ("POST", "/api/v1/db/refresh", {}),
+    ("POST", "/api/v1/db/cards", {"name": "X", "type": "Spell Card"}),
+    ("PATCH", "/api/v1/db/cards/1", {"desc": "x"}),
+    ("DELETE", "/api/v1/db/cards/1", None),
+    ("POST", "/api/v1/db/cards/1/variants", {"set_code": "A-1", "set_rarity": "Common"}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"set_rarity": "Common"}),
+    ("DELETE", "/api/v1/db/cards/1/variants/v", None),
+    ("POST", "/api/v1/db/sets/LOB/rename", {"new_prefix": "X"}),
+    ("POST", "/api/v1/db/sets/LOB/rarities", {"rarity": "Common"}),
+    ("DELETE", "/api/v1/db/sets/LOB", None),
+    ("PUT", "/api/v1/banlists/TCG", {"cards": {}}),
+    ("POST", "/api/v1/banlists/refresh", None),
+]
+
+
+@pytest.mark.parametrize("scope", ["read", "write"])
+def test_catalog_changes_need_admin_scope(api, scope):
+    for method, path, body in ADMIN_CALLS:
+        response = api.client.request(method, path, headers=_h(api.keys[scope]), json=body)
+        assert response.status_code == 403, (scope, method, path, response.text)
+    # Nothing changed.
+    assert _cards(api.svc)[1].desc == "Original text."
+
+
+def test_read_key_can_read_overlay_and_banlists(api):
+    headers = _h(api.keys["read"])
+    assert api.client.get("/api/v1/db/overlay", headers=headers).json()["schema_version"] == 1
+    assert "en" in api.client.get("/api/v1/db/overlay/summary", headers=headers).json()["languages"]
+    assert api.client.get("/api/v1/banlists", headers=headers).json() == []
+    assert api.client.get("/api/v1/banlists/Nope", headers=headers).status_code == 404
+
+
+def test_admin_api_round_trip_survives_refresh(api):
+    h = _h(api.keys["admin"], **{"X-OpenYuGi-Source": "mcp"})
+    c = api.client
+    r = c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "API text", "atk": 3000})
+    assert r.status_code == 200 and r.json()["desc"] == "API text"
+    assert c.patch("/api/v1/db/cards/1", headers=h, json={"card_sets": []}).status_code == 422
+    assert c.patch("/api/v1/db/cards/999", headers=h, json={"desc": "x"}).status_code == 404
+    created = c.post("/api/v1/db/cards", headers=h, json={"name": "Agent Card", "type": "Spell Card"})
+    assert created.status_code == 201
+    cid = created.json()["id"]
+    assert c.post("/api/v1/db/cards", headers=h, json={"id": cid, "name": "Dup", "type": "Spell Card"}).status_code == 409
+    v = c.post(f"/api/v1/db/cards/{cid}/variants", headers=h, json={"set_code": "AGT-001", "set_rarity": "Common"})
+    assert v.status_code == 201
+    assert c.post(f"/api/v1/db/cards/{cid}/variants", headers=h,
+                  json={"set_code": "AGT-001", "set_rarity": "Common"}).status_code == 409
+    sdk = next(s for s in _cards(api.svc)[1].card_sets if s.set_code == "SDK-001")
+    assert c.delete(f"/api/v1/db/cards/1/variants/{sdk.variant_id}", headers=h).status_code == 200
+    assert c.delete(f"/api/v1/db/cards/1/variants/{sdk.variant_id}", headers=h).status_code == 404
+    edited = c.patch(f"/api/v1/db/cards/{cid}/variants/{v.json()['variant_id']}", headers=h,
+                     json={"set_rarity": "Secret Rare"})
+    assert edited.status_code == 200 and edited.json()["set_rarity"] == "Secret Rare"
+    assert c.post("/api/v1/db/sets/LOB/rename", headers=h, json={"new_prefix": "LOB2"}).json()["count"] == 2
+    assert c.post("/api/v1/db/sets/NOPE/rename", headers=h, json={"new_prefix": "X"}).status_code == 404
+    assert c.post("/api/v1/db/sets/LOB2/rarities", headers=h, json={"rarity": "Starlight Rare"}).json()["count"] == 2
+    assert c.delete("/api/v1/db/sets/MRD", headers=h).json()["count"] == 1
+
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        refreshed = c.post("/api/v1/db/refresh", headers=h, json={"language": "en"})
+    assert refreshed.status_code == 200
+    _reload(api.svc)
+    cards = _cards(api.svc)
+    assert cards[1].desc == "API text" and cards[1].atk == 3000
+    assert _codes(cards[1]) == [("LOB2-EN001", "Starlight Rare"), ("LOB2-EN001", "Ultra Rare")]
+    assert _codes(cards[cid]) == [("AGT-001", "Secret Rare")]
+    assert 3 not in cards
+    # Recorded as the key, through MCP.
+    entries = audit.query(entity_type="card", entity_id="1")["items"]
+    assert any(e["actor"]["name"] == "admin-key" and e["source"] == "mcp" for e in entries)
+
+
+def test_banlist_save_and_read(api):
+    h = _h(api.keys["admin"])
+    saved = api.client.put("/api/v1/banlists/House", headers=h, json={"cards": {"1": "Forbidden"}, "date": "2026-12-01"})
+    assert saved.status_code == 200 and saved.json()["cards"] == {"1": "Forbidden"}
+    assert api.client.get("/api/v1/banlists", headers=h).json() == ["House_2026-12-01"]
+    assert api.client.get("/api/v1/banlists/House_2026-12-01", headers=h).json()["date"] == "2026-12-01"
+    assert api.client.put("/api/v1/banlists/bad$name", headers=h, json={"cards": {}}).status_code == 400
