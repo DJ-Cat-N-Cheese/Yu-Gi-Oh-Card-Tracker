@@ -95,17 +95,35 @@ compares the local file with it:
 | Card text or other field differs | field edit, **marked for review** (it may be an upstream errata, not your edit) |
 | Variant with a random id | added variant |
 | Variant whose id belongs to an upstream printing but whose code, rarity or artwork differ (e.g. an earlier prefix rename) | variant edit |
-| Upstream printing (or whole card) missing locally, from a set released **before** the newest set in your file | deletion, **marked for review** |
-| Missing locally, from a set released later (or with no known date) | nothing: listed under "not applied", since it was probably just not downloaded yet |
+| Upstream printing or whole card missing locally | **possible deletion**: listed in the report only, nothing is hidden |
 
 Before writing anything it keeps a one-time copy of the database in
 `data/db/pre_overlay/card_db*.json` (never overwritten) and writes
 `data/db/pre_overlay/migration_report_<lang>.json` with every derived entry grouped by
 kind. The DB Editor shows a notice with a **View report** button;
 `GET /api/v1/db/overlay/migration/report` (admin) returns the report and
-`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, counts,
-`needs_review`). To undo a kept text edit that was really an errata:
-`DELETE /api/v1/db/cards/{id}/edits` (the next refresh restores the upstream text).
+`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, counts, and
+`needs_review` / `review`: what is still undecided, counted against the current overlay).
+To undo a kept text edit that was really an errata, use **Use upstream text** in the report
+or `DELETE /api/v1/db/cards/{id}/edits` (the next refresh restores the upstream text).
+Add `variant_id=` to undo one variant's add, edit or deletion. Custom cards are refused
+(`400`): their record is the card itself, so edit or delete the card instead.
+
+### Possible deletions
+
+A printing in the upstream database but missing from the old file is usually just newer
+than its last download (the set list even dates announced sets in the future), so the
+migration never hides one. Each row (`v:<card>:<variant>` or `c:<card>` for a whole card)
+shows the set, its release date, a reason and a state: `pending`, `applied` or
+`dismissed`. In the report dialog, or with
+`POST /api/v1/db/overlay/migration/possible-deletions` (admin,
+`{"action": "apply" | "dismiss" | "undo", "ids": [...]}`; no `ids` means every eligible row):
+
+- **apply** hides the chosen printings (overlay tombstones, history entry);
+- **dismiss** keeps them and marks them reviewed;
+- **undo** puts applied ones back at once and reopens dismissed ones.
+
+Real deletions stay listed until decided, and the pre-migration copy keeps the old file.
 
 If the upstream database cannot be downloaded the migration is **deferred**: the copy is
 kept, the status records the error, no overlay entry is written, and it retries every

@@ -130,7 +130,8 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`) |
 | `GET /api/v1/db/overlay/migration/report` (admin) | What the migration kept, with items to review |
 | `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |
-| `DELETE /api/v1/db/cards/{id}/edits?part=fields` | Forget kept edits of a card (`fields`, `variants` or `all`); the next refresh restores upstream |
+| `POST /api/v1/db/overlay/migration/possible-deletions` | Apply, dismiss or undo possible deletions from the report (`{"action": "apply", "ids": ["c:123"]}`) |
+| `DELETE /api/v1/db/cards/{id}/edits?part=fields` | Forget kept edits of a card (`fields`, `variants` or `all`; `variant_id=` for one variant); the next refresh restores upstream. `400` for custom cards |
 | `POST /api/v1/db/refresh` | Download the card database again (`{"language": "en"}`); local edits are re-applied; `409` if the overlay file is damaged |
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
 | `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...) |
