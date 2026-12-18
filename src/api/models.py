@@ -3,6 +3,33 @@ from typing import Annotated, Any, Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, Field, field_validator
 
 from src.core.models import Collection, CollectionCard, StorageDefinition
+from src.core.utils import LANGUAGE_COUNTRY_MAP
+
+LANGUAGE_CODES = tuple(sorted(LANGUAGE_COUNTRY_MAP))
+
+
+def check_language(value: Optional[str]) -> Optional[str]:
+    """A card language code the UI knows (EN, DE, FR, IT, ES, PT, JP, ...), upper-cased."""
+    if value is None:
+        return value
+    code = value.strip().upper()
+    if code not in LANGUAGE_COUNTRY_MAP:
+        raise ValueError(f"language must be one of {', '.join(LANGUAGE_CODES)}")
+    return code
+
+
+def check_iso_date(value: Optional[str]) -> Optional[str]:
+    """An ISO 8601 date or date-time (``2026-12-01`` or ``2026-12-01T10:00:00``)."""
+    if value is None:
+        return value
+    from datetime import datetime
+
+    text = value.strip()
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("purchase_date must be an ISO date, e.g. 2026-12-01") from None
+    return text
 
 
 class CollectionCreateRequest(BaseModel):
@@ -28,6 +55,8 @@ class CardMutationRequest(BaseModel):
     storage_location: Optional[str] = None
     image_id: Optional[int] = None
     variant_id: Optional[str] = None
+
+    _language = field_validator("language")(classmethod(lambda cls, v: check_language(v)))
 
 
 class CardAddRequest(CardMutationRequest):
@@ -153,6 +182,9 @@ class EntryChanges(BaseModel):
     market_value: Optional[float] = Field(None, ge=0)
     purchase_date: Optional[str] = None
 
+    _language = field_validator("language")(classmethod(lambda cls, v: check_language(v)))
+    _date = field_validator("purchase_date")(classmethod(lambda cls, v: check_iso_date(v)))
+
     def provided(self) -> Dict[str, Any]:
         values = {name: getattr(self, name) for name in self.model_fields_set}
         for name in ("condition", "language", "first_edition", "quantity"):
@@ -180,6 +212,8 @@ class BatchAdd(CardAddRequest):
     purchase_date: Optional[str] = None
     storage_position: Optional[str] = None
 
+    _date = field_validator("purchase_date")(classmethod(lambda cls, v: check_iso_date(v)))
+
 
 class BatchSet(CardSetQuantityRequest):
     op: Literal["set"]
@@ -187,6 +221,8 @@ class BatchSet(CardSetQuantityRequest):
     market_value: Optional[float] = Field(None, ge=0)
     purchase_date: Optional[str] = None
     storage_position: Optional[str] = None
+
+    _date = field_validator("purchase_date")(classmethod(lambda cls, v: check_iso_date(v)))
 
 
 class BatchRemove(BaseModel):

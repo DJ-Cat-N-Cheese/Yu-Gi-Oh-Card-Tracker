@@ -8,7 +8,7 @@ from nicegui import run as nicegui_run
 
 from src.api import common, routes, routes_collections
 from src.api.auth import Principal, get_principal
-from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection
+from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
 
 
@@ -87,7 +87,9 @@ def test_get_collection(api_client):
 
 
 def test_add_card(api_client):
-    common.persistence.save_collection(Collection(name="Test"), "test.json")
+    common.persistence.save_collection(
+        Collection(name="Test", storage_definitions=[StorageDefinition(name="Binder A")]), "test.json"
+    )
 
     response = api_client.post(
         "/api/v1/collections/test.json/cards",

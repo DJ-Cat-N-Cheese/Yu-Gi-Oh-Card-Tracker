@@ -98,7 +98,7 @@ def test_edit_entry_fields_and_merge(client, env):
 
     # Errors leave the file untouched.
     before = _entries(env)
-    for changes, code in (({"storage_location": "Nowhere"}, 400), ({"condition": "Shiny"}, 422),
+    for changes, code in (({"storage_location": "Nowhere"}, 422), ({"condition": "Shiny"}, 422),
                           ({"quantity": None}, 400), ({}, 400)):
         r = client.patch("/api/v1/collections/main.json/entries", json={
             "entry": {**REF, "storage_location": "Binder A", "condition": "Played", "first_edition": True},
@@ -127,7 +127,7 @@ def test_move_entry_between_storages_is_audited_as_move(client, env):
     assert too_many.status_code == 400
     unknown = client.post("/api/v1/collections/main.json/entries/move", json={
         "entry": {**REF, "storage_location": "Binder A"}, "to_storage": "Nowhere"})
-    assert unknown.status_code == 400
+    assert unknown.status_code == 422
     to_unassigned = client.post("/api/v1/collections/main.json/entries/move", json={
         "entry": {**REF, "storage_location": "Binder A"}, "to_storage": None})
     assert to_unassigned.status_code == 200
@@ -163,3 +163,37 @@ def test_batch_is_all_or_nothing_and_one_correlated_change(client, env):
         {"op": "add", "card_id": 404, "set_code": "X", "rarity": "Y", "quantity": 1}]})
     assert r.status_code == 404
     assert client.post("/api/v1/collections/main.json/batch", json={"operations": []}).status_code == 422
+
+
+def test_adds_need_an_existing_storage_location(client, env):
+    """R1-05 / D2: copies only go into a storage location that exists; 422 names it."""
+    _seed(env)
+    body = {**REF, "quantity": 1, "storage_location": "Shoebox"}
+    r = client.post("/api/v1/collections/main.json/cards", json=body)
+    assert r.status_code == 422 and "'Shoebox'" in r.json()["detail"]
+    r = client.patch("/api/v1/collections/main.json/cards/1", json=body)
+    assert r.status_code == 422 and "'Shoebox'" in r.json()["detail"]
+    for op in ("add", "set"):
+        r = client.post("/api/v1/collections/main.json/batch", json={"operations": [{"op": op, **body}]})
+        assert r.status_code == 422 and "Operation 0 (" in r.json()["detail"] and "'Shoebox'" in r.json()["detail"]
+    assert _entries(env) == []
+    _add(client, qty=1, storage="Box B")
+    _add(client, qty=1, storage=None)  # unassigned is fine
+
+
+def test_language_and_purchase_date_are_validated(client, env):
+    """R1-05 / D2: language is a code the UI knows; purchase_date is an ISO date."""
+    _seed(env)
+    bad_lang = client.post("/api/v1/collections/main.json/cards", json={**REF, "quantity": 1, "language": "<b>x</b>"})
+    assert bad_lang.status_code == 422 and "language must be one of" in bad_lang.text
+    ok = client.post("/api/v1/collections/main.json/cards", json={**REF, "quantity": 1, "language": "de"})
+    assert ok.status_code == 201
+    assert env.pm.load_collection("main.json").cards[0].variants[0].entries[0].language == "DE"
+    ref = {**REF, "language": "DE"}
+    bad_date = client.patch("/api/v1/collections/main.json/entries", json={"entry": ref, "changes": {"purchase_date": "soon"}})
+    assert bad_date.status_code == 422 and "ISO date" in bad_date.text
+    bad_batch = client.post("/api/v1/collections/main.json/batch", json={"operations": [
+        {"op": "add", **REF, "quantity": 1, "purchase_date": "31/12/2026"}]})
+    assert bad_batch.status_code == 422
+    good = client.patch("/api/v1/collections/main.json/entries", json={"entry": ref, "changes": {"purchase_date": "2026-12-01"}})
+    assert good.status_code == 200, good.text

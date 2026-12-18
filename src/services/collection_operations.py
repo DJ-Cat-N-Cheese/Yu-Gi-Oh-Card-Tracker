@@ -102,7 +102,7 @@ def find_entry(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, C
 def require_storage(collection: Collection, name: Optional[str]) -> None:
     """A storage location must be defined in the collection (``None`` = unassigned)."""
     if name is not None and not any(s.name == name for s in collection.storage_definitions):
-        raise OperationError(f"Unknown storage location {name!r}; create it first")
+        raise OperationError(f"Unknown storage location {name!r}; create it first", status=422)
 
 
 def _merge_into(target: CollectionEntry, moved: CollectionEntry) -> None:
@@ -245,7 +245,13 @@ def apply_quantity_change(
     market_value: Optional[float] = None,
     purchase_date: Optional[str] = None,
 ) -> OperationResult:
-    """Add copies (``mode="ADD"``) or set an entry's quantity (``mode="SET"``)."""
+    """Add copies (``mode="ADD"``) or set an entry's quantity (``mode="SET"``).
+
+    Copies can only be placed in a storage location that exists (R1-05);
+    removing copies from a location that no longer exists still works.
+    """
+    if quantity > 0:
+        require_storage(collection, storage_location)
     modified = CollectionEditor.apply_change(
         collection=collection, api_card=api_card, set_code=set_code, rarity=rarity, language=language,
         quantity=quantity, condition=condition, first_edition=first_edition, image_id=image_id,

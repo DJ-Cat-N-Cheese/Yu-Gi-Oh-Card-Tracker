@@ -98,7 +98,10 @@ def _locked_update(filename: str, mutate: Callable[[Collection], List[ChangelogR
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        records = mutate(collection)
+        try:
+            records = mutate(collection)
+        except ops.OperationError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         if not records:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
         common.persistence_manager().save_collection(collection, safe_name)
@@ -114,6 +117,8 @@ def _apply_request(
     mode: str,
     action: str,
 ) -> List[ChangelogRecord]:
+    if request.quantity > 0:
+        ops.require_storage(collection, request.storage_location)
     modified = CollectionEditor.apply_change(
         collection=collection,
         api_card=api_card,
