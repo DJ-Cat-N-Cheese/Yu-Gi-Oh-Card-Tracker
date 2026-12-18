@@ -69,7 +69,9 @@ The Transaction Manager.
 *   Append-only JSONL log under `data/audit/` (one file per UTC month); see `docs/History.md`.
 *   Persistence, catalog, pricing, banlist, settings and deck-library writes record entries automatically (actor + source from `src/core/actor_context.py`, before/after of what changed).
 *   New data writers must call `audit.record(...)` (or `audit_snapshots.record_document_change`) after a successful write; group multi-step operations with `audit.batch(...)`.
-*   *Pitfall*: `run.io_bound` drops context variables. Use `src.core.audit.io_bound` when a blocking call writes audited data for a request.
+*   Hold `src.core.file_locks.lock_for(path)` from reading the old state through the write and `audit.record`, so entries match the file.
+*   Failed history writes are spooled to `data/audit/pending.jsonl` and retried; deletes and large bulk changes keep the full before/after in `data/audit/blobs/`.
+*   *Pitfall*: `run.io_bound` drops context variables. Use `src.services.async_utils.io_bound` when a blocking call writes audited data for a request.
 *   Undo never deletes history: `ChangelogManager.undo_last_change` appends an `undo` marker plus an audit `undo` entry.
 
 ### 4.2. Scanner Architecture (`src/services/scanner/`)
