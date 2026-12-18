@@ -339,7 +339,7 @@ import asyncio  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 from unittest.mock import AsyncMock, patch  # noqa: E402
 
-from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_JS  # noqa: E402
+from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS  # noqa: E402
 from src.ui.playtest import PlaytestPage, collect_missing_card_images  # noqa: E402
 
 
@@ -683,3 +683,21 @@ def test_r2_03_zone_choice_targets_are_recomputed_from_the_new_state():
     body = PLAYTEST_BOARD_JS.split("function refreshPending(")[1].split("function startPlacement(")[0]
     assert "p.targets = free;" in body  # freed zones come back, not only filtered out
     assert "p.pendulum" in body and "pendulum: !!it.pendulum" in PLAYTEST_BOARD_JS
+
+
+def test_issue_598_large_screens_scale_hand_preview_and_controls():
+    css, js = PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS
+    # Wider preview/controls columns on large screens, zoomed by --pz (set by fitBoard)
+    assert "@media (min-width: 1800px) and (min-height: 900px)" in css
+    assert "clamp(290px, 22vw, 600px)" in css and "clamp(300px, 22vw, 600px)" in css
+    assert ".oy-vp-preview { grid-area: preview; position: sticky; top: 8px; zoom: var(--pz); }" in css
+    assert "zoom: var(--pz);" in css.split("\n.oy-vp-side {")[1].split("}")[0]
+    assert "max-height: calc(var(--board-h) / var(--pz));" in css
+    # Bottom hand cards use --hand-scale instead of a fixed 0.82
+    assert "calc(var(--cw) * var(--hand-scale))" in css and "--hand-scale: 0.82;" in css
+    assert "calc(12px * var(--pz))" in css  # card menu text scales too
+    fit = js.split("function fitBoard()")[1].split("function renderAll()")[0]
+    assert "LARGE_W = 1800" in js and "LARGE_H = 900" in js
+    assert "large ? 1.5 : 0.82" in fit and "large ? 220 : 118" in fit
+    assert "(large ? 0 : Math.min(topOffset, 260))" in fit  # laptops keep the old fit
+    assert "S.scrolledToBoard" in js and "240 * pz" in js  # one-time scroll; menu clamp uses the scaled size
