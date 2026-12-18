@@ -21,7 +21,7 @@ from src.core.models import ApiCard, ApiCardSet
 from src.services.image_manager import image_manager
 from src.services.yugipedia_service import yugipedia_service
 from src.core.persistence import persistence
-from src.core.audit import audited
+from src.core.audit import audit, audited
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
 from src.core.utils import (
@@ -30,10 +30,11 @@ from src.core.utils import (
     normalize_card_name,
 )
 from src.core.constants import RARITY_RANKING, RARITY_ABBREVIATIONS
-from src.services import catalog_overlay
+from src.services import catalog_migration, catalog_overlay
 from src.services.catalog_overlay import OverlayStore
 import contextlib
 import contextvars
+import copy
 import functools
 import inspect
 import random
@@ -52,6 +53,18 @@ logger = logging.getLogger(__name__)
 # True while the current task holds the catalog write lock (so nested service
 # calls such as ensure_card_variant -> add_card_variant do not deadlock).
 _HOLDS_CATALOG_LOCK: contextvars.ContextVar[bool] = contextvars.ContextVar("openyugi_catalog_lock", default=False)
+
+
+class CatalogMigrationDeferred(RuntimeError):
+    """The overlay migration needs the upstream database, which is unreachable."""
+
+
+class VariantConflict(ValueError):
+    """A variant change would make two variants the same printing."""
+
+    def __init__(self, message: str, conflicts: List[Dict[str, Any]]):
+        super().__init__(message)
+        self.conflicts = conflicts
 
 
 def _catalog_mutation(func):
@@ -107,6 +120,8 @@ class YugiohService:
             weakref.WeakKeyDictionary()
         )
         self.overlay = OverlayStore(overlay_path)
+        self.overlay_error: Optional[str] = None
+        self._migration_tasks: Dict[str, "asyncio.Task[Any]"] = {}
         self._migrate_old_db_files()
 
     # ------------------------------------------------------------------ catalog writes
@@ -133,34 +148,77 @@ class YugiohService:
         await self._run_off_loop(self.overlay.update, language, mutate, summary=summary)
 
     def _apply_overlay_sync(self, language: str, cards: List[ApiCard],
-                            preferred_ids: Optional[set] = None) -> Dict[str, int]:
-        if not self.overlay.exists():
+                            preferred_ids: Optional[set] = None,
+                            local_objects: Optional[set] = None) -> Dict[str, int]:
+        """Apply the overlay on load. A damaged ``overlay.json`` falls back to the last
+        good copy and is reported (``overlay_error``); loading never fails because of it."""
+        if not self.overlay.exists() and not os.path.exists(self.overlay.last_good_path):
+            self.overlay_error = None
             return {}
+        doc, error = self.overlay.load_with_fallback()
+        self.overlay_error = error
+        if error:
+            logger.error(f"Catalog overlay could not be read ({error}); using the last good copy.")
+        lang_doc = doc["languages"].get(language)
         try:
-            lang_doc = self.overlay.language(language)
-        except (OSError, ValueError) as exc:
-            logger.error(f"Catalog overlay could not be read, local edits are not applied: {exc}")
-            return {}
-        _, stats = catalog_overlay.apply_overlay(cards, lang_doc, preferred_ids=preferred_ids)
+            _, stats = catalog_overlay.apply_overlay(
+                cards, lang_doc, preferred_ids=preferred_ids, local_objects=local_objects)
+        except Exception as exc:  # loading the catalog must never fail because of the overlay
+            self.overlay_error = f"Overlay could not be applied: {exc}"
+            logger.error(self.overlay_error)
+            return {"errors": 1}
+        if stats.get("errors"):
+            logger.error(f"{stats['errors']} catalog overlay entries could not be applied ({language}).")
         return stats
+
+    def _strict_overlay(self) -> Dict[str, Any]:
+        """The overlay for a refresh: raises ``OverlayError`` if ``overlay.json`` is damaged,
+        so a refresh never silently drops local edits."""
+        if not self.overlay.exists():
+            return catalog_overlay.empty_overlay()
+        try:
+            return self.overlay.load()
+        except Exception as exc:
+            raise catalog_overlay.OverlayError(
+                f"The catalog overlay (data/db/overlay.json) cannot be read: {exc}. "
+                "Fix or restore it before refreshing, or local edits would be lost."
+            ) from exc
 
     def get_overlay(self) -> Dict[str, Any]:
         """The whole overlay document (all languages), e.g. for backups."""
         return self.overlay.load()
 
     async def import_overlay(self, doc: Dict[str, Any]) -> Dict[str, Any]:
-        """Replace the overlay (e.g. from a backup) and apply it to every loaded language."""
+        """Replace the overlay (e.g. from a backup) and apply it to every loaded language.
+
+        The document is validated and applied to copies of the loaded databases
+        first; ``overlay.json`` is replaced only if that succeeds.
+        """
         normalized = catalog_overlay.validate_overlay(doc)
         languages = set(normalized["languages"]) | set(self._cards_cache)
         async with contextlib.AsyncExitStack() as stack:
             for lang in sorted(languages):
                 await stack.enter_async_context(self._catalog_write(lang))
 
+            def _dry_run() -> None:
+                for lang, lang_doc in normalized["languages"].items():
+                    base = [c.model_copy(deep=True) for c in self._cards_cache.get(lang, [])]
+                    try:
+                        _, stats = catalog_overlay.apply_overlay(base, copy.deepcopy(lang_doc))
+                    except Exception as exc:
+                        raise catalog_overlay.OverlayError(f"Overlay cannot be applied: {exc}") from exc
+                    if stats.get("errors"):
+                        raise catalog_overlay.OverlayError(
+                            f"{stats['errors']} card entries of language {lang!r} cannot be applied")
+
+            await self._run_off_loop(_dry_run)
+
             def _replace() -> None:
                 with self.overlay.lock():
-                    self.overlay.save(normalized, summary="Catalog overlay imported", action="import")
+                    self.overlay.save(copy.deepcopy(normalized), summary="Catalog overlay imported", action="import")
 
             await self._run_off_loop(_replace)
+            self.overlay_error = None
             for lang in sorted(languages):
                 if lang in self._cards_cache:
                     cards = self._cards_cache[lang]
@@ -312,11 +370,21 @@ class YugiohService:
     @audited("Card database refresh")
     async def fetch_card_database(self, language: str = "en") -> int:
         """Downloads the full database from the API, merges it with local data and
-        applies the catalog overlay, so local edits survive the refresh."""
+        applies the catalog overlay, so local edits survive the refresh.
+
+        Raises ``OverlayError`` (and changes nothing) if the overlay is damaged."""
         async with self._catalog_write(language):
-            return await self._fetch_card_database_locked(language)
+            try:
+                return await self._fetch_card_database_locked(language)
+            except catalog_overlay.OverlayError as exc:
+                audit.record("catalog", f"card_db/{language}", "refresh_failed", before=None, after=None,
+                             summary=f"Card database refresh ({language}) stopped: {exc}",
+                             metadata={"language": language, "error": str(exc)})
+                raise
 
     async def _fetch_card_database_locked(self, language: str = "en") -> int:
+        # A damaged overlay stops the refresh before anything changes.
+        await self._run_off_loop(self._strict_overlay)
         logger.info(f"Fetching card database for language: {language}")
         params = {}
         if language != "en":
@@ -345,18 +413,34 @@ class YugiohService:
             except (FileNotFoundError, json.JSONDecodeError):
                 logger.info("No valid local database found, starting fresh.")
 
-            # Variant ids collections may already use: kept when edits make two printings identical.
+            # Variant ids collections may already use, and the local objects (which keep
+            # fields such as cardmarket_url): preferred when two copies of a printing meet.
             preferred_ids = {s.variant_id for c in local_cards for s in c.card_sets if s.variant_id}
+            local_objects = {id(s) for c in local_cards for s in c.card_sets}
 
-            # One-time: derive the overlay from a database edited before overlays existed.
-            await self._run_off_loop(self._migrate_overlay, language, local_cards, api_cards)
+            # One-time: move edits made before overlays existed into the overlay.
+            if not await self._run_off_loop(self._is_migrated, language):
+                set_dates = await self._set_dates()
+                await self._run_off_loop(self._migrate_language_sync, language, local_cards, api_cards, set_dates)
+
+            lang_doc = (await self._run_off_loop(self._strict_overlay))["languages"].get(language)
 
             # Merge
             merged_cards = await self._run_off_loop(self._merge_database_data, local_cards, api_cards)
 
             # Re-apply local edits: field edits, deletions, renames, custom cards and variants.
-            stats = await self._run_off_loop(self._apply_overlay_sync, language, merged_cards, preferred_ids)
-            if stats and any(stats.values()):
+            def apply() -> Dict[str, int]:
+                _, result = catalog_overlay.apply_overlay(
+                    merged_cards, lang_doc, preferred_ids=preferred_ids, local_objects=local_objects)
+                return result
+
+            try:
+                stats = await self._run_off_loop(apply)
+            except Exception as exc:
+                raise catalog_overlay.OverlayError(f"Overlay could not be applied: {exc}") from exc
+            if stats.get("errors"):
+                raise catalog_overlay.OverlayError(f"{stats['errors']} overlay entries could not be applied")
+            if any(stats.values()):
                 logger.info(f"Applied catalog overlay after refresh: {stats}")
 
             # Save merged data
@@ -367,27 +451,145 @@ class YugiohService:
             logger.error(f"API Error: {response.status_code}")
             raise Exception(f"API Error: {response.status_code}")
 
-    def _migrate_overlay(self, language: str, local_cards: List[ApiCard], api_cards: List[ApiCard]) -> None:
-        """Derive overlay operations from the local file once per language (documented limits
-        in ``catalog_overlay.derive_overlay_from_local`` and docs/Catalog.md)."""
+    # ------------------------------------------------------------------ overlay migration
+
+    MIGRATION_RETRY_SECONDS = 900
+
+    def _is_migrated(self, language: str) -> bool:
+        lang_doc = self._strict_overlay()["languages"].get(language) or {}
+        return bool(lang_doc.get("migrated_at"))
+
+    async def _set_dates(self) -> Dict[str, Optional[str]]:
+        """Release date per set prefix (for telling deletions from new printings)."""
         try:
-            lang_doc = self.overlay.language(language)
-        except (OSError, ValueError) as exc:
-            logger.error(f"Catalog overlay could not be read, skipping migration: {exc}")
-            return
-        if lang_doc.get("migrated_at"):
-            return
-        derived = (catalog_overlay.derive_overlay_from_local(local_cards, api_cards, lang_doc)
-                   if local_cards else None)
-        counts: Dict[str, int] = {}
+            await self.fetch_all_sets()
+        except Exception as exc:
+            logger.warning(f"Set list unavailable for the overlay migration: {exc}")
+        return {code: (info or {}).get("date") for code, info in self._sets_cache.items()
+                if isinstance(info, dict)}
 
-        def mutate(doc: Dict[str, Any]) -> None:
-            if derived:
-                counts["added"] = catalog_overlay.merge_derived(doc, derived)
-            doc["migrated_at"] = catalog_overlay.utc_now()
+    def _migrate_language_sync(self, language: str, local_cards: List[ApiCard],
+                               upstream_cards: List[ApiCard], set_dates: Dict[str, Optional[str]]) -> Dict[str, Any]:
+        """Derive the overlay from the local file (see ``catalog_migration``), keep a copy
+        of the file and a report, and mark the language migrated. All or nothing."""
+        with self.overlay.lock():
+            doc = self._strict_overlay()
+            existing = doc["languages"].get(language) or catalog_overlay.empty_language()
+            if existing.get("migrated_at"):
+                return self.migration_status(language)
+            now = catalog_overlay.utc_now()
+            migration: Dict[str, Any] = {"status": "done", "at": now, "attempts": (existing.get("migration") or {}).get("attempts", 0) + 1}
+            derived = None
+            if local_cards:
+                copy_path = catalog_migration.keep_pre_migration_copy(self._get_db_file(language), DB_DIR)
+                derived, items = catalog_migration.derive(local_cards, upstream_cards, set_dates, existing)
+                trial = copy.deepcopy(existing)
+                merged_ops = catalog_overlay.merge_derived(trial, derived)
+                report = catalog_migration.build_report(
+                    language, items, local_count=len(local_cards), upstream_count=len(upstream_cards),
+                    copy_path=copy_path, db_dir=DB_DIR, merged_ops=merged_ops)
+                catalog_migration.write_report(catalog_migration.report_path(DB_DIR, language), report)
+                migration.update({"report": f"db/{catalog_migration.PRE_OVERLAY_DIRNAME}/migration_report_{language}.json",
+                                  "counts": report["counts"], "needs_review": report["needs_review"],
+                                  "operations_added": merged_ops})
 
-        self.overlay.update(language, mutate, summary=f"Catalog overlay ({language}) derived from the local database")
-        logger.info(f"Catalog overlay migration for {language}: {counts.get('added', 0)} operations derived.")
+            def mutate(lang_doc: Dict[str, Any]) -> None:
+                if derived:
+                    catalog_overlay.merge_derived(lang_doc, derived)
+                lang_doc["migrated_at"] = now
+                lang_doc["migration"] = migration
+
+            self.overlay.update(language, mutate,
+                                summary=f"Catalog overlay ({language}) derived from the local database")
+            logger.info(f"Catalog overlay migration for {language}: {migration.get('operations_added', 0)} operations.")
+            return self.migration_status(language)
+
+    def _record_migration_deferred(self, language: str, error: str) -> None:
+        def mutate(lang_doc: Dict[str, Any]) -> None:
+            previous = lang_doc.get("migration") or {}
+            lang_doc["migration"] = {"status": "deferred", "attempts": previous.get("attempts", 0) + 1,
+                                     "last_error": error[:300], "last_attempt_at": catalog_overlay.utc_now()}
+
+        self.overlay.update(language, mutate, summary=f"Catalog overlay migration ({language}) deferred: upstream unavailable")
+
+    async def migrate_language(self, language: str = "en") -> Dict[str, Any]:
+        """Run the one-time overlay migration for ``language`` now (downloads the upstream
+        database). Raises ``CatalogMigrationDeferred`` when offline; nothing is written
+        except the deferred status."""
+        async with self._catalog_write(language):
+            if await self._run_off_loop(self._is_migrated, language):
+                return await self._run_off_loop(self.migration_status, language)
+            db_file = self._get_db_file(language)
+            if not os.path.exists(db_file):
+                return await self._run_off_loop(self._migrate_language_sync, language, [], [], {})
+            # Keep the pre-migration copy even if the download fails below.
+            await self._run_off_loop(catalog_migration.keep_pre_migration_copy, db_file, DB_DIR)
+            params = {"language": language} if language != "en" else {}
+            try:
+                response = await self._run_off_loop(requests.get, API_URL, params=params, timeout=120)
+                if response.status_code != 200:
+                    raise RuntimeError(f"API Error: {response.status_code}")
+                upstream = await self._run_off_loop(parse_cards_data, response.json().get("data", []))
+            except Exception as exc:
+                await self._run_off_loop(self._record_migration_deferred, language, str(exc))
+                raise CatalogMigrationDeferred(str(exc)) from exc
+            upstream = [c for c in upstream if c.card_sets]
+            local_raw = await self._read_db_file_async(language)
+            local_cards = await self._run_off_loop(parse_cards_data, local_raw or [])
+            set_dates = await self._set_dates()
+            return await self._run_off_loop(self._migrate_language_sync, language, local_cards, upstream, set_dates)
+
+    def migration_status(self, language: str = "en") -> Dict[str, Any]:
+        doc, error = self.overlay.load_with_fallback()
+        lang_doc = doc["languages"].get(language) or {}
+        migration = dict(lang_doc.get("migration") or {})
+        status = migration.pop("status", None) or ("done" if lang_doc.get("migrated_at") else "pending")
+        has_db = os.path.exists(self._get_db_file(language))
+        return {"language": language, "status": status, "migrated_at": lang_doc.get("migrated_at"),
+                "has_database": has_db, "overlay_error": error or self.overlay_error,
+                "report_available": os.path.exists(catalog_migration.report_path(DB_DIR, language)),
+                **migration}
+
+    def migration_report(self, language: str = "en") -> Optional[Dict[str, Any]]:
+        return catalog_migration.read_report(catalog_migration.report_path(DB_DIR, language))
+
+    def database_languages(self) -> List[str]:
+        if not os.path.isdir(DB_DIR):
+            return []
+        out = []
+        for name in sorted(os.listdir(DB_DIR)):
+            if name == "card_db.json":
+                out.append("en")
+            elif name.startswith("card_db_") and name.endswith(".json"):
+                out.append(name[len("card_db_"):-len(".json")])
+        return out
+
+    async def start_overlay_migration(self) -> None:
+        """At startup: migrate every language whose database predates the overlay, in the
+        background, retrying every 15 minutes while upstream is unreachable."""
+        for language in self.database_languages():
+            try:
+                migrated = await self._run_off_loop(self._is_migrated, language)
+            except catalog_overlay.OverlayError as exc:
+                logger.error(f"Overlay migration not started: {exc}")
+                return
+            if not migrated and language not in self._migration_tasks:
+                self._migration_tasks[language] = asyncio.create_task(self._migration_worker(language))
+
+    async def _migration_worker(self, language: str) -> None:
+        try:
+            while True:
+                try:
+                    await self.migrate_language(language)
+                    return
+                except CatalogMigrationDeferred as exc:
+                    logger.warning(f"Overlay migration ({language}) deferred, retrying later: {exc}")
+                except catalog_overlay.OverlayError as exc:
+                    logger.error(f"Overlay migration ({language}) stopped: {exc}")
+                    return
+                await asyncio.sleep(self.MIGRATION_RETRY_SECONDS)
+        finally:
+            self._migration_tasks.pop(language, None)
 
     def _merge_database_data(self, local_cards: List[ApiCard], api_cards: List[ApiCard]) -> List[ApiCard]:
         """Merges API data into local data, preserving custom variants and IDs."""
@@ -674,6 +876,8 @@ class YugiohService:
                                   language: str = "en", cardmarket_url: Optional[str] = None) -> bool:
         """
         Updates an existing card variant in the database.
+        Raises ``VariantConflict`` if the result would be the same printing (set code,
+        rarity, artwork) as another variant of the card.
         """
         cards = await self.load_card_database(language)
         card = next((c for c in cards if c.id == card_id), None)
@@ -683,6 +887,13 @@ class YugiohService:
             return False
 
         variant = next((v for v in card.card_sets if v.variant_id == variant_id), None)
+        new_key = catalog_overlay._identity_key(set_code, set_rarity, image_id)
+        clashes = [v for v in card.card_sets
+                   if v.variant_id != variant_id and catalog_overlay._variant_key(v) == new_key]
+        if clashes:
+            raise VariantConflict(
+                f"{card.name} already has {set_code} ({set_rarity}) with this artwork",
+                [catalog_overlay.variant_dump(v) for v in clashes])
         if not variant:
             # If variant not found, assume we are creating a new one (e.g. from "No Set" state)
             logger.info(f"Variant {variant_id} not found for card {card_id}. Creating new variant.")
@@ -792,6 +1003,43 @@ class YugiohService:
         await self.save_card_database(cards, language)
         logger.info(f"Deleted variant {variant_id} from card {card_id}")
         return True
+
+    @_catalog_mutation
+    async def set_variant_cardmarket_url(self, card_id: int, variant_id: str, url: str,
+                                         language: str = "en") -> bool:
+        """Store a variant's Cardmarket URL found by the price tools (derived data, not an
+        overlay edit; the refresh keeps it on the local variant)."""
+        cards = await self.load_card_database(language)
+        card = next((c for c in cards if c.id == card_id), None)
+        variant = next((v for v in card.card_sets if v.variant_id == variant_id), None) if card else None
+        if variant is None or variant.cardmarket_url == url:
+            return False
+        variant.cardmarket_url = url
+        await self.save_card_database(cards, language)
+        return True
+
+    @audited("Forget local card edits")
+    @_catalog_mutation
+    async def forget_card_edits(self, card_id: int, part: str = "fields", language: str = "en") -> bool:
+        """Drop the overlay's ``fields`` (text edits), ``variants`` or ``all`` for a card.
+        The current database keeps its values until the next refresh restores upstream."""
+        if part not in ("fields", "variants", "all"):
+            raise ValueError("part must be fields, variants or all")
+        found = {}
+
+        def mutate(doc: Dict[str, Any]) -> None:
+            cards = doc.get("cards") or {}
+            entry = cards.get(str(card_id))
+            if not entry:
+                return
+            keys = ["fields", "variants", "card", "deleted"] if part == "all" else [part]
+            for key in keys:
+                if key in entry:
+                    found[key] = True
+                    entry.pop(key)
+
+        await self._record_overlay(language, mutate, summary=f"Forgot local {part} edits of card {card_id}")
+        return bool(found)
 
     @audited("Edit card")
     @_catalog_mutation
@@ -1422,6 +1670,23 @@ class YugiohService:
             logger.info(f"Bulk updated prefix from {old_p} to {new_p}. Updated 0 variants.")
             return 0
 
+        conflicts = []
+        for card in affected:
+            keys = {catalog_overlay._variant_key(s): s for s in card.card_sets if s.set_code.split('-')[0] != old_p}
+            for s in card.card_sets:
+                parts = s.set_code.split('-')
+                if parts[0] != old_p:
+                    continue
+                parts[0] = new_p
+                other = keys.get(catalog_overlay._identity_key("-".join(parts), s.set_rarity, s.image_id))
+                if other is not None:
+                    conflicts.append({"card_id": card.id, "name": card.name, "variant_id": s.variant_id,
+                                      "set_code": s.set_code, "conflicts_with": other.variant_id,
+                                      "existing_set_code": other.set_code, "set_rarity": s.set_rarity})
+        if conflicts:
+            raise VariantConflict(
+                f"Renaming {old_p} to {new_p} would duplicate {len(conflicts)} existing printings", conflicts)
+
         # The rule also renames printings a later refresh brings back with the old prefix.
         await self._record_overlay(
             language, lambda doc: catalog_overlay.record_prefix_rename(doc, old_p, new_p),
@@ -1435,8 +1700,6 @@ class YugiohService:
                     parts[0] = new_p
                     s.set_code = "-".join(parts)
                     updated_count += 1
-            # A printing that already existed under the new prefix is not duplicated.
-            card.card_sets = catalog_overlay.dedupe_variants(card.card_sets)
 
         await self.save_card_database(cards, language)
 

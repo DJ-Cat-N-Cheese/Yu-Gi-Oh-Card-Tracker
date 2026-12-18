@@ -1,7 +1,7 @@
 from nicegui import ui, run
 from src.core.persistence import persistence
 from src.core.models import ApiCard
-from src.services.ygo_api import ygo_service
+from src.services.ygo_api import VariantConflict, ygo_service
 from src.services.image_manager import image_manager
 from src.core.config import config_manager
 from src.core.utils import generate_variant_id, normalize_set_code
@@ -364,15 +364,19 @@ class DbEditorPage:
 
         async def on_save(set_code, rarity, image_id, cardmarket_url):
             logger.info(f"Saving changes for variant {row.variant_id}")
-            success = await ygo_service.update_card_variant(
-                card_id=row.api_card.id,
-                variant_id=row.variant_id,
-                set_code=set_code,
-                set_rarity=rarity,
-                image_id=image_id,
-                language=self.state['language'],
-                cardmarket_url=cardmarket_url
-            )
+            try:
+                success = await ygo_service.update_card_variant(
+                    card_id=row.api_card.id,
+                    variant_id=row.variant_id,
+                    set_code=set_code,
+                    set_rarity=rarity,
+                    image_id=image_id,
+                    language=self.state['language'],
+                    cardmarket_url=cardmarket_url
+                )
+            except VariantConflict as exc:
+                ui.notify(f"{exc}. Edit or delete that variant instead.", type='warning')
+                return None
             if success:
                 # Reload data to reflect changes
                 await self.load_data()
@@ -451,14 +455,18 @@ class DbEditorPage:
             count = 0
             for r in variants:
                 if r.variant_id in variant_ids:
-                    success = await ygo_service.update_card_variant(
-                        card_id=card.id,
-                        variant_id=r.variant_id,
-                        set_code=r.set_code,
-                        set_rarity=r.rarity,
-                        image_id=new_image_id,
-                        language=self.state['language']
-                    )
+                    try:
+                        success = await ygo_service.update_card_variant(
+                            card_id=card.id,
+                            variant_id=r.variant_id,
+                            set_code=r.set_code,
+                            set_rarity=r.rarity,
+                            image_id=new_image_id,
+                            language=self.state['language']
+                        )
+                    except VariantConflict as exc:
+                        ui.notify(f"Skipped {r.set_code}: {exc}", type='warning')
+                        continue
                     if success: count += 1
 
             ui.notify(f"Updated artwork for {count} variants.", type='positive')
@@ -689,7 +697,12 @@ class DbEditorPage:
                      old = code
                      new = prefix_input.value
                      if not new: return
-                     count = await ygo_service.bulk_update_set_prefix(old, new, self.state['language'])
+                     try:
+                         count = await ygo_service.bulk_update_set_prefix(old, new, self.state['language'])
+                     except VariantConflict as exc:
+                         shown = ", ".join(f"{c['name']} {c['set_code']}" for c in exc.conflicts[:3])
+                         ui.notify(f"{exc}: {shown}. Nothing was renamed.", type='negative', multi_line=True)
+                         return
                      ui.notify(f"Updated {count} variants.", type='positive')
 
                      self.state['selected_set_code'] = new
@@ -1484,6 +1497,58 @@ class DbEditorPage:
         self.render_card_display.refresh()
         self.render_header.refresh()
 
+    async def render_migration_banner(self):
+        """Overlay migration status: pending/deferred, or a report with items to review."""
+        lang = (self.state.get('language') or 'en').lower()
+        status = await run.io_bound(ygo_service.migration_status, lang)
+        self.migration_banner.clear()
+        with self.migration_banner:
+            if status.get('overlay_error'):
+                ui.label(f"Local catalog edits file problem: {status['overlay_error']}. Refreshing is blocked "
+                         "until it is fixed.").classes('text-red-4 text-sm').props('data-testid="overlay-error"')
+            if status['status'] in ('pending', 'deferred') and status.get('has_database'):
+                text = "Saving your earlier catalog edits for future refreshes: waiting for the card database download"
+                if status['status'] == 'deferred':
+                    text += f" (last error: {status.get('last_error')}). Retrying automatically."
+                ui.label(text).classes('text-amber-4 text-sm').props('data-testid="migration-pending"')
+            elif status['status'] == 'done' and status.get('needs_review'):
+                with ui.row().classes('items-center gap-3').props('data-testid="migration-review"'):
+                    ui.label(f"Earlier catalog edits were kept ({status.get('operations_added', 0)} entries); "
+                             f"{status['needs_review']} items to review.").classes('text-sm')
+                    ui.button('View report', icon='fact_check',
+                              on_click=lambda: self.show_migration_report(lang)).props('flat dense')
+
+    async def show_migration_report(self, lang: str):
+        report = await run.io_bound(ygo_service.migration_report, lang)
+        if not report:
+            ui.notify('No migration report.', type='info')
+            return
+        labels = {
+            'field_edits': 'Text and field differences (may be upstream errata; kept as local edits)',
+            'variant_deletes': 'Printings missing locally (kept deleted)',
+            'card_deletes': 'Cards missing locally (kept deleted)',
+            'not_applied_possible_deletions': 'Missing locally but newer than your database (not deleted)',
+            'custom_cards': 'Custom cards', 'variant_adds': 'Added variants', 'variant_edits': 'Edited variants',
+        }
+        with ui.dialog() as dialog, ui.card().classes('w-[56rem] max-w-full'):
+            ui.label('Catalog migration report').classes('text-h6')
+            ui.label(f"Copy of the database before migration: data/{report.get('pre_migration_copy') or '-'}; "
+                     f"report file: data/db/pre_overlay/migration_report_{lang}.json. "
+                     "Undo a kept text edit with DELETE /api/v1/db/cards/{id}/edits.").classes('text-xs text-grey')
+            with ui.scroll_area().classes('h-[60vh] w-full'):
+                for kind, label in labels.items():
+                    rows = report['items'].get(kind) or []
+                    if not rows:
+                        continue
+                    with ui.expansion(f"{label}: {len(rows)}").classes('w-full'):
+                        for row in rows[:500]:
+                            detail = row.get('set_code') or ', '.join(sorted(row.get('fields', {})))
+                            ui.label(f"{row.get('name')} ({row.get('card_id')}) {detail or ''}").classes('text-sm')
+                        if len(rows) > 500:
+                            ui.label(f"... and {len(rows) - 500} more (see the report file)").classes('text-xs')
+            ui.button('Close', on_click=dialog.close).props('flat')
+        dialog.open()
+
     def build_ui(self):
         self.filter_dialog = ui.dialog().props('position=right')
         with self.filter_dialog, ui.card().classes('h-full w-96 bg-gray-900 border-l border-gray-700 p-0 flex flex-col'):
@@ -1492,6 +1557,8 @@ class DbEditorPage:
                  self.filter_pane.build()
 
         self.render_header()
+        self.migration_banner = ui.column().classes('w-full px-4 gap-0')
+        ui.timer(0.1, self.render_migration_banner, once=True)
 
         # Pagination
         with ui.row().classes('w-full items-center justify-between q-mb-sm px-4') as self.pagination_row:

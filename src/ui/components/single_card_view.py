@@ -1441,7 +1441,9 @@ class SingleCardView:
                             on_change=lambda e: values.update({'desc': e.value})).classes('w-full').props('dark autogrow')
                 ui.input('Archetype', value=values['archetype'],
                          on_change=lambda e: values.update({'archetype': e.value})).classes('w-full').props('dark')
-                with ui.row().classes('w-full gap-3 no-wrap'):
+                stats_row = ui.row().classes('w-full gap-3 no-wrap')
+                stats_row.set_visibility('Monster' in (card.type or ''))  # no ATK/DEF/Level for Spells/Traps
+                with stats_row:
                     for key, label in (('atk', 'ATK'), ('def', 'DEF'), ('level', 'Level/Rank')):
                         ui.number(label, value=values[key], format='%d',
                                   on_change=lambda e, k=key: values.update({k: None if e.value is None else int(e.value)})) \

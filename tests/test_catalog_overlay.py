@@ -35,6 +35,12 @@ API_V1 = [
 ]
 
 
+SET_DATES = {code: {"name": code, "code": code, "date": date} for code, date in {
+    "LOB": "2002-03-08", "SDK": "2002-03-29", "MRD": "2002-06-26", "SYE": "2002-10-20",
+    "PRO": "2010-01-01", "NEW": "2030-01-01",
+}.items()}
+
+
 class _Response:
     status_code = 200
 
@@ -62,6 +68,7 @@ def svc(tmp_path, monkeypatch, audit_dir):
         return None
 
     monkeypatch.setattr(service, "get_set_info", no_set_info)
+    service._sets_cache = dict(SET_DATES)
 
     def refresh(cards=API_V1, language="en"):
         with patch.object(ygo_api.requests, "get", return_value=_Response(cards)):
@@ -125,10 +132,31 @@ def test_rename_and_variant_edit_are_reapplied_when_the_database_is_rebuilt_from
     assert edited.variant_id == sye.variant_id
 
 
-def test_rename_into_existing_printing_and_new_upstream_printings_follow_the_rule(svc):
-    asyncio.run(svc.add_card_variant(1, "Legend", "LOB2-EN001", "Ultra Rare", image_id=1))
+def test_rename_into_existing_printing_is_refused_and_changes_nothing(svc, tmp_path):
+    """R1-03: no variant id may vanish because a rename made two printings identical."""
+    extra = asyncio.run(svc.add_card_variant(1, "Legend", "LOB2-EN001", "Ultra Rare", image_id=1))
+    overlay_before = (tmp_path / "db" / "overlay.json").read_text()
+    with pytest.raises(ygo_api.VariantConflict) as raised:
+        asyncio.run(svc.bulk_update_set_prefix("LOB", "LOB2"))
+    assert raised.value.conflicts[0]["conflicts_with"] == extra.variant_id
+    assert (tmp_path / "db" / "overlay.json").read_text() == overlay_before
+    ids_before = {s.variant_id for s in _cards(svc)[1].card_sets}
+    svc.test_refresh()
+    assert {s.variant_id for s in _cards(svc)[1].card_sets} == ids_before
+
+
+def test_variant_edit_into_existing_printing_is_refused(svc):
+    """R1-03: editing Super Rare into an existing Starlight Rare would merge two variant ids."""
+    star = asyncio.run(svc.add_card_variant(3, "X", "MRD-EN071", "Starlight Rare", image_id=3))
+    common = next(s for s in _cards(svc)[3].card_sets if s.set_rarity == "Common")
+    with pytest.raises(ygo_api.VariantConflict):
+        asyncio.run(svc.update_card_variant(3, common.variant_id, "MRD-EN071", "Starlight Rare", 3))
+    svc.test_refresh()
+    assert {common.variant_id, star.variant_id} <= {s.variant_id for s in _cards(svc)[3].card_sets}
+
+
+def test_new_upstream_printings_follow_the_rename_rule(svc):
     asyncio.run(svc.bulk_update_set_prefix("LOB", "LOB2"))
-    assert _codes(_cards(svc)[1]) == [("LOB2-EN001", "Ultra Rare"), ("SDK-001", "Ultra Rare")]
     upstream = json.loads(json.dumps(API_V1))
     upstream[2]["card_sets"].append({"set_name": "Legend", "set_code": "LOB-EN010", "set_rarity": "Common"})
     svc.test_refresh(upstream)
@@ -370,3 +398,139 @@ def test_banlist_save_and_read(api):
     assert api.client.get("/api/v1/banlists", headers=h).json() == ["House_2026-12-01"]
     assert api.client.get("/api/v1/banlists/House_2026-12-01", headers=h).json()["date"] == "2026-12-01"
     assert api.client.put("/api/v1/banlists/bad$name", headers=h, json={"cards": {}}).status_code == 400
+
+
+# --------------------------------------------------------------------------- round 2
+
+
+def _doc(lang_doc=None, version=1):
+    return {"schema_version": version, "languages": {} if lang_doc is None else {"en": lang_doc}}
+
+
+def _card_entry(entry):
+    return _doc({"cards": {"1": entry}})
+
+
+BAD_OVERLAYS = [
+    _doc(version=True),
+    _card_entry({"variants": {"v": {"op": "delete", "match": "x"}}}),
+    _card_entry({"fields": {"atk": {"x": 1}}}),
+    _card_entry({"fields": {"atk": "12"}}),
+    _card_entry({"variants": {"v": {"op": "edit", "match": {"set_code": "LOB-EN001", "set_rarity": "Ultra Rare"},
+                                    "data": {"set_code": 123}}}}),
+    _card_entry({"variants": {"v": {"op": "add", "data": {"set_code": "A"}}}}),
+    _card_entry({"deleted": "yes"}),
+    _card_entry({"surprise": 1}),
+    _doc({"set_rules": [{"op": "rename", "old": 1, "new": "X"}]}),
+    _doc({"cards": {"5": {"card": {"id": 6, "name": "x", "type": "x", "frameType": "x", "desc": ""}}}}),
+]
+
+
+@pytest.mark.parametrize("doc", BAD_OVERLAYS)
+def test_import_rejects_overlays_that_cannot_be_applied(api, tmp_path, doc):
+    """R1-01: 400, and overlay.json is left as it was."""
+    path = tmp_path / "db" / "overlay.json"
+    before = path.read_text()
+    response = api.client.put("/api/v1/db/overlay", headers=_h(api.keys["admin"]), json=doc)
+    assert response.status_code == 400, response.text
+    assert path.read_text() == before
+    _reload(api.svc)
+    assert len(_cards(api.svc)) == 3
+
+
+def test_damaged_overlay_file_falls_back_to_last_good_copy_on_load(svc, tmp_path):
+    """R1-01: a damaged overlay.json never breaks loading; the last good copy is used."""
+    asyncio.run(svc.update_card_fields(1, {"desc": "Kept."}))
+    (tmp_path / "db" / "overlay.json").write_text('{"schema_version": 1, "languages": {"en": {"cards": {"1": {"variants": {"v": {"op": "delete", "match": "x"}}}}}}}')
+    (tmp_path / "db" / "card_db.json").write_text(json.dumps(API_V1))  # e.g. an old copy restored
+    _reload(svc)
+    cards = _cards(svc)
+    assert cards[1].desc == "Kept." and svc.overlay_error
+    assert svc.migration_status("en")["overlay_error"]
+
+
+def test_refresh_with_a_damaged_overlay_stops_and_changes_nothing(svc, tmp_path):
+    """R1-02: local edits are never dropped silently."""
+    asyncio.run(svc.update_card_fields(1, {"desc": "Local text."}))
+    db = tmp_path / "db" / "card_db.json"
+    before = db.read_bytes()
+    (tmp_path / "db" / "overlay.json").write_text('{"schema_version": 1, "languages": {"en": {')
+    with pytest.raises(catalog_overlay.OverlayError):
+        svc.test_refresh()
+    assert db.read_bytes() == before
+    failed = audit.query(entity_type="catalog", action="refresh_failed")["items"]
+    assert failed and "cannot be read" in failed[0]["summary"]
+
+
+def test_refresh_api_reports_a_damaged_overlay(api, tmp_path):
+    (tmp_path / "db" / "overlay.json").write_text("not json")
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        response = api.client.post("/api/v1/db/refresh", headers=_h(api.keys["admin"]), json={})
+    assert response.status_code == 409 and "overlay" in response.json()["detail"]
+
+
+def test_variant_conflicts_are_409_in_the_api(api):
+    h = _h(api.keys["admin"])
+    c = api.client
+    star = c.post("/api/v1/db/cards/3/variants", headers=h, json={"set_code": "MRD-EN071", "set_rarity": "Starlight Rare", "image_id": 3})
+    assert star.status_code == 201
+    common = next(s for s in _cards(api.svc)[3].card_sets if s.set_rarity == "Common")
+    clash = c.patch(f"/api/v1/db/cards/3/variants/{common.variant_id}", headers=h, json={"set_rarity": "Starlight Rare"})
+    assert clash.status_code == 409 and clash.json()["detail"]["conflicts"][0]["variant_id"] == star.json()["variant_id"]
+    c.post("/api/v1/db/cards/1/variants", headers=h, json={"set_code": "LOB2-EN001", "set_rarity": "Ultra Rare", "image_id": 1})
+    assert c.post("/api/v1/db/sets/LOB/rename", headers=h, json={"new_prefix": "LOB2"}).status_code == 409
+
+
+@pytest.mark.parametrize("body", [{"set_code": "   ", "set_rarity": "Common"}, {"set_code": "A-1", "set_rarity": " "}])
+def test_blank_set_code_or_rarity_is_rejected(api, body):
+    """R1-07"""
+    h = _h(api.keys["admin"])
+    assert api.client.post("/api/v1/db/cards/1/variants", headers=h, json=body).status_code == 422
+    vid = _cards(api.svc)[1].card_sets[0].variant_id
+    assert api.client.patch(f"/api/v1/db/cards/1/variants/{vid}", headers=h, json=body).status_code == 422
+    assert api.client.post("/api/v1/db/sets/LOB/rarities", headers=h, json={"rarity": "  "}).status_code == 422
+
+
+def test_cardmarket_url_on_a_renamed_variant_survives_refresh(svc):
+    """R1-05: the local copy of a printing wins over the upstream copy."""
+    asyncio.run(svc.bulk_update_set_prefix("LOB", "LOB2"))
+    variant = next(s for s in _cards(svc)[1].card_sets if s.set_code == "LOB2-EN001")
+    assert asyncio.run(svc.set_variant_cardmarket_url(1, variant.variant_id, "https://example.test/cm/1"))
+    upstream = json.loads(json.dumps(API_V1))
+    upstream[0]["card_sets"][0]["set_price"] = "99"
+    svc.test_refresh(upstream)
+    _reload(svc)
+    after = next(s for s in _cards(svc)[1].card_sets if s.variant_id == variant.variant_id)
+    assert after.cardmarket_url == "https://example.test/cm/1" and after.set_code == "LOB2-EN001"
+    assert after.set_price == "99"
+
+
+def test_cardmarket_url_update_waits_for_a_running_refresh(svc):
+    """R1-06: the price tool's URL update and a refresh both land."""
+    from src.services.pricing_service import pricing_service
+
+    vid = _cards(svc)[2].card_sets[0].variant_id
+    upstream = json.loads(json.dumps(API_V1))
+    upstream.append(_api_card(77, "Fresh Card", [("SDK-077", "Common", "1")]))
+
+    async def scenario():
+        with patch.object(ygo_api.requests, "get", return_value=_Response(upstream)):
+            await asyncio.gather(svc.fetch_card_database("en"),
+                                 pricing_service._update_cardmarket_url("2", vid, "https://example.test/cm/2", svc))
+
+    asyncio.run(scenario())
+    _reload(svc)
+    cards = _cards(svc)
+    assert 77 in cards
+    assert next(s for s in cards[2].card_sets if s.variant_id == vid).cardmarket_url == "https://example.test/cm/2"
+
+
+def test_forget_card_edits_restores_upstream_at_next_refresh(api):
+    h = _h(api.keys["admin"])
+    api.client.patch("/api/v1/db/cards/1", headers=h, json={"desc": "Mine"})
+    assert api.client.delete("/api/v1/db/cards/1/edits", headers=h).status_code == 200
+    assert api.client.delete("/api/v1/db/cards/1/edits", headers=h).status_code == 404
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        assert api.client.post("/api/v1/db/refresh", headers=h, json={}).status_code == 200
+    assert _cards(api.svc)[1].desc == "Original text."
+    assert api.client.delete("/api/v1/db/cards/1/edits", headers=_h(api.keys["write"])).status_code == 403

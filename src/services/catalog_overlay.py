@@ -95,73 +95,146 @@ def empty_language() -> Dict[str, Any]:
 # --------------------------------------------------------------------------- validation
 
 
+_CARD_STUB = {"id": 1, "name": "x", "type": "x", "frameType": "x", "desc": ""}
+_VARIANT_STUB = {"set_name": "x", "set_code": "x", "set_rarity": "x"}
+_CARD_ENTRY_KEYS = frozenset({"fields", "card", "deleted", "variants"})
+_MIGRATION_STATES = ("pending", "deferred", "done")
+
+
 def validate_overlay(doc: Any) -> Dict[str, Any]:
-    """Check an overlay document (e.g. from a backup) and return a normalized copy."""
+    """Check an overlay document (e.g. from a backup) and return a normalized copy.
+
+    Strict: every value must have the shape and type :func:`apply_overlay` uses,
+    so a document that validates can always be applied.
+    """
     if not isinstance(doc, Mapping):
         raise OverlayError("Overlay must be a JSON object")
     version = doc.get("schema_version")
-    if version != SCHEMA_VERSION:
+    if type(version) is not int or version != SCHEMA_VERSION:
         raise OverlayError(f"Unsupported overlay schema_version {version!r} (expected {SCHEMA_VERSION})")
     languages = doc.get("languages")
     if not isinstance(languages, Mapping):
         raise OverlayError("Overlay 'languages' must be an object")
     out = empty_overlay()
-    out["updated_at"] = doc.get("updated_at")
+    out["updated_at"] = doc.get("updated_at") if isinstance(doc.get("updated_at"), str) else None
     for lang, lang_doc in languages.items():
         if not isinstance(lang, str) or not lang.isalnum() or len(lang) > 8:
             raise OverlayError(f"Invalid language {lang!r}")
         if not isinstance(lang_doc, Mapping):
             raise OverlayError(f"Language {lang!r} must be an object")
-        norm = empty_language()
-        norm["migrated_at"] = lang_doc.get("migrated_at")
-        rules = lang_doc.get("set_rules") or []
-        if not isinstance(rules, list):
-            raise OverlayError("'set_rules' must be a list")
-        for rule in rules:
-            if not isinstance(rule, Mapping) or rule.get("op") not in ("rename", "delete"):
-                raise OverlayError(f"Invalid set rule {rule!r}")
-            if rule["op"] == "rename" and not (_nonempty_str(rule.get("old")) and _nonempty_str(rule.get("new"))):
-                raise OverlayError(f"Rename rule needs 'old' and 'new': {rule!r}")
-            if rule["op"] == "delete" and not _nonempty_str(rule.get("prefix")):
-                raise OverlayError(f"Delete rule needs 'prefix': {rule!r}")
-            norm["set_rules"].append(dict(rule))
-        cards = lang_doc.get("cards") or {}
-        if not isinstance(cards, Mapping):
-            raise OverlayError("'cards' must be an object")
-        for cid, entry in cards.items():
-            try:
-                int(cid)
-            except (TypeError, ValueError):
-                raise OverlayError(f"Card key {cid!r} is not a card id") from None
-            if not isinstance(entry, Mapping):
-                raise OverlayError(f"Card {cid} entry must be an object")
-            fields = entry.get("fields") or {}
-            if not isinstance(fields, Mapping) or any(k not in EDITABLE_CARD_FIELDS for k in fields):
-                raise OverlayError(f"Card {cid}: invalid 'fields'")
-            card = entry.get("card")
-            if card is not None:
-                if not isinstance(card, Mapping):
-                    raise OverlayError(f"Card {cid}: 'card' must be an object")
-                try:
-                    ApiCard(**{**card, "card_sets": []})
-                except Exception as exc:
-                    raise OverlayError(f"Card {cid}: invalid 'card': {exc}") from None
-            variants = entry.get("variants") or {}
-            if not isinstance(variants, Mapping):
-                raise OverlayError(f"Card {cid}: 'variants' must be an object")
-            for vid, op in variants.items():
-                if not isinstance(op, Mapping) or op.get("op") not in ("add", "edit", "delete"):
-                    raise OverlayError(f"Card {cid} variant {vid}: invalid operation")
-                if op["op"] == "add":
-                    try:
-                        ApiCardSet(**(op.get("data") or {}))
-                    except Exception as exc:
-                        raise OverlayError(f"Card {cid} variant {vid}: invalid 'data': {exc}") from None
-                if op["op"] == "edit" and any(k not in EDITABLE_VARIANT_FIELDS for k in (op.get("data") or {})):
-                    raise OverlayError(f"Card {cid} variant {vid}: invalid edit fields")
-            norm["cards"][str(int(cid))] = copy.deepcopy(dict(entry))
-        out["languages"][lang] = norm
+        out["languages"][lang] = _validate_language(lang, lang_doc)
     return out
+
+
+def _validate_language(lang: str, lang_doc: Mapping[str, Any]) -> Dict[str, Any]:
+    norm = empty_language()
+    migrated_at = lang_doc.get("migrated_at")
+    if migrated_at is not None and not isinstance(migrated_at, str):
+        raise OverlayError(f"{lang}: 'migrated_at' must be a string or null")
+    norm["migrated_at"] = migrated_at
+    migration = lang_doc.get("migration")
+    if migration is not None:
+        if not isinstance(migration, Mapping) or migration.get("status") not in _MIGRATION_STATES:
+            raise OverlayError(f"{lang}: invalid 'migration' status")
+        norm["migration"] = copy.deepcopy(dict(migration))
+    rules = lang_doc.get("set_rules") or []
+    if not isinstance(rules, list):
+        raise OverlayError("'set_rules' must be a list")
+    for rule in rules:
+        if not isinstance(rule, Mapping) or rule.get("op") not in ("rename", "delete"):
+            raise OverlayError(f"Invalid set rule {rule!r}")
+        if rule["op"] == "rename" and not (_prefix_str(rule.get("old")) and _prefix_str(rule.get("new"))):
+            raise OverlayError(f"Rename rule needs set prefixes 'old' and 'new': {rule!r}")
+        if rule["op"] == "delete" and not _prefix_str(rule.get("prefix")):
+            raise OverlayError(f"Delete rule needs a set prefix 'prefix': {rule!r}")
+        norm["set_rules"].append(dict(rule))
+    cards = lang_doc.get("cards") or {}
+    if not isinstance(cards, Mapping):
+        raise OverlayError("'cards' must be an object")
+    for cid, entry in cards.items():
+        try:
+            card_id = int(cid)
+        except (TypeError, ValueError):
+            raise OverlayError(f"Card key {cid!r} is not a card id") from None
+        if not isinstance(entry, Mapping):
+            raise OverlayError(f"Card {cid} entry must be an object")
+        unknown = set(entry) - _CARD_ENTRY_KEYS
+        if unknown:
+            raise OverlayError(f"Card {cid}: unknown keys {sorted(unknown)}")
+        if "deleted" in entry and not isinstance(entry["deleted"], bool):
+            raise OverlayError(f"Card {cid}: 'deleted' must be true or false")
+        fields = entry.get("fields") or {}
+        if not isinstance(fields, Mapping) or any(k not in EDITABLE_CARD_FIELDS for k in fields):
+            raise OverlayError(f"Card {cid}: invalid 'fields'")
+        if fields:
+            _check_model(ApiCard, {**_CARD_STUB, **fields}, fields, f"Card {cid}: invalid 'fields'")
+        card = entry.get("card")
+        if card is not None:
+            if not isinstance(card, Mapping):
+                raise OverlayError(f"Card {cid}: 'card' must be an object")
+            try:
+                parsed = ApiCard(**{**card, "card_sets": []})
+            except Exception as exc:
+                raise OverlayError(f"Card {cid}: invalid 'card': {exc}") from None
+            if parsed.id != card_id:
+                raise OverlayError(f"Card {cid}: 'card.id' differs from its key")
+        variants = entry.get("variants") or {}
+        if not isinstance(variants, Mapping):
+            raise OverlayError(f"Card {cid}: 'variants' must be an object")
+        for vid, op in variants.items():
+            _validate_variant_op(cid, vid, op)
+        norm["cards"][str(card_id)] = copy.deepcopy(dict(entry))
+    return norm
+
+
+def _validate_variant_op(cid: str, vid: Any, op: Any) -> None:
+    where = f"Card {cid} variant {vid}"
+    if not _nonempty_str(vid):
+        raise OverlayError(f"Card {cid}: variant ids must be non-empty strings")
+    if not isinstance(op, Mapping) or op.get("op") not in ("add", "edit", "delete"):
+        raise OverlayError(f"{where}: invalid operation")
+    data = op.get("data")
+    if op["op"] == "add":
+        if not isinstance(data, Mapping):
+            raise OverlayError(f"{where}: 'data' must be an object")
+        _check_model(ApiCardSet, data, data, f"{where}: invalid 'data'")
+        if not _nonempty_str(data.get("set_code")) or not _nonempty_str(data.get("set_rarity")):
+            raise OverlayError(f"{where}: 'data' needs set_code and set_rarity")
+        return
+    if op["op"] == "edit":
+        if not isinstance(data, Mapping) or any(k not in EDITABLE_VARIANT_FIELDS for k in data):
+            raise OverlayError(f"{where}: invalid edit fields")
+        _check_model(ApiCardSet, {**_VARIANT_STUB, **data}, data, f"{where}: invalid edit fields")
+        for key in ("set_code", "set_rarity"):
+            if key in data and not _nonempty_str(data[key]):
+                raise OverlayError(f"{where}: '{key}' must be a non-empty string")
+    match = op.get("match")
+    if match is None and op["op"] == "edit":
+        return
+    if not isinstance(match, Mapping):
+        raise OverlayError(f"{where}: 'match' must be an object")
+    if not _nonempty_str(match.get("set_code")) or not isinstance(match.get("set_rarity"), str):
+        raise OverlayError(f"{where}: 'match' needs set_code and set_rarity")
+    image_id = match.get("card_image_id", match.get("image_id"))
+    if image_id is not None and type(image_id) is not int:
+        raise OverlayError(f"{where}: 'match.card_image_id' must be an integer or null")
+
+
+def _check_model(model: Any, payload: Mapping[str, Any], values: Mapping[str, Any], message: str) -> None:
+    """Validate ``payload`` with ``model`` and require that ``values`` keep their JSON
+    value (no silent coercion such as ``{"x": 1}`` or ``"12"`` into an int field)."""
+    try:
+        parsed = model(**payload)
+    except Exception as exc:
+        raise OverlayError(f"{message}: {exc}") from None
+    dumped = parsed.model_dump(mode="json", by_alias=True)
+    for key, value in values.items():
+        if dumped.get(key) != value or type(dumped.get(key)) is not type(value):
+            raise OverlayError(f"{message}: {key!r} has the wrong type")
+
+
+def _prefix_str(value: Any) -> bool:
+    return _nonempty_str(value) and "-" not in value
 
 
 def _nonempty_str(value: Any) -> bool:
@@ -193,6 +266,25 @@ class OverlayStore:
             doc = json.load(handle)
         return validate_overlay(doc)
 
+    @property
+    def last_good_path(self) -> str:
+        """Copy of the last overlay written by OpenYuGi (used if ``overlay.json`` is damaged)."""
+        base, ext = os.path.splitext(self.path)
+        return f"{base}.last-good{ext}"
+
+    def load_with_fallback(self) -> Tuple[Dict[str, Any], Optional[str]]:
+        """``(document, error)``: the overlay, or the last good copy (with the error) when
+        ``overlay.json`` cannot be read or validated. Never raises."""
+        try:
+            return self.load(), None
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+        try:
+            with open(self.last_good_path, "r", encoding="utf-8") as handle:
+                return validate_overlay(json.load(handle)), error
+        except Exception:
+            return empty_overlay(), error
+
     def exists(self) -> bool:
         return os.path.exists(self.path)
 
@@ -208,7 +300,12 @@ class OverlayStore:
         before = audit_snapshots.read_json_document(path)
         doc["schema_version"] = SCHEMA_VERSION
         doc["updated_at"] = utc_now()
+        validate_overlay(doc)  # never write a document that cannot be loaded again
         _atomic_write_json(path, doc)
+        try:
+            _atomic_write_json(self.last_good_path, doc)
+        except OSError as exc:
+            logger.warning("Could not keep a copy of the catalog overlay: %s", exc)
         try:
             record_overlay_change(before, doc, summary=summary, action=action)
         except Exception as exc:  # auditing must never fail a completed save
@@ -481,12 +578,17 @@ def apply_overlay(
     lang_doc: Optional[Mapping[str, Any]],
     *,
     preferred_ids: Optional[Set[str]] = None,
+    local_objects: Optional[Set[int]] = None,
 ) -> Tuple[List[ApiCard], Dict[str, int]]:
     """Apply one language's overlay to ``cards`` (modified in place where possible).
 
     ``preferred_ids`` are variant ids that existed locally before a refresh;
     when a rename or edit makes two variants identical, the one whose id
-    collections already use is kept. Returns ``(cards, stats)``.
+    collections already use is kept. ``local_objects`` are ``id()`` of variant
+    objects from the local file: when the same printing appears twice, the
+    local object wins, so fields such as ``cardmarket_url`` survive (the
+    upstream copy only contributes its fresh price). An entry that cannot be
+    applied is skipped and counted in ``stats["errors"]``. Returns ``(cards, stats)``.
     """
     stats = {"renamed": 0, "set_deleted": 0, "fields": 0, "variants_added": 0, "variants_edited": 0,
              "variants_deleted": 0, "cards_added": 0, "cards_deleted": 0, "duplicates_removed": 0}
@@ -534,12 +636,13 @@ def apply_overlay(
 
     # 2. Per-card operations.
     deleted_cards: Set[int] = set()
-    for cid_str, entry in overlay_cards.items():
-        cid = int(cid_str)
+    errors: List[str] = []
+
+    def apply_entry(cid: int, entry: Mapping[str, Any]) -> None:
         if entry.get("deleted"):
             if cid in by_id:
                 deleted_cards.add(cid)
-            continue
+            return
         card = by_id.get(cid)
         custom = entry.get("card")
         inserted = False
@@ -558,7 +661,7 @@ def apply_overlay(
                         _set_field(card, key, value)
                         stats["fields"] += 1
         if card is None:
-            continue
+            return
         for key, value in (entry.get("fields") or {}).items():
             if getattr(card, _MODEL_ATTR.get(key, key)) != value:
                 _set_field(card, key, value)
@@ -566,7 +669,7 @@ def apply_overlay(
 
         variants_ops: Mapping[str, Mapping[str, Any]] = entry.get("variants") or {}
         if not variants_ops:
-            continue
+            return
         touched.add(cid)
         had_variants = bool(card.card_sets) or inserted
         sets = list(card.card_sets)
@@ -619,12 +722,22 @@ def apply_overlay(
         if had_variants and not sets:
             emptied.add(cid)
 
+    for cid_str, entry in overlay_cards.items():
+        try:
+            apply_entry(int(cid_str), entry)
+        except Exception as exc:  # one bad entry must never break loading the catalog
+            logger.error("Catalog overlay entry for card %s could not be applied: %s", cid_str, exc)
+            errors.append(str(cid_str))
+
+    if errors:
+        stats["errors"] = len(errors)
+
     # 3. No duplicates: one variant per id and per (code, rarity, image).
     for cid in touched:
         card = by_id.get(cid)
         if card is None or not card.card_sets:
             continue
-        deduped = _dedupe(card.card_sets, preferred)
+        deduped = _dedupe(card.card_sets, preferred, local_objects)
         stats["duplicates_removed"] += len(card.card_sets) - len(deduped)
         card.card_sets = deduped
 
@@ -643,95 +756,42 @@ def dedupe_variants(variants: List[ApiCardSet], preferred: Optional[Set[str]] = 
     return _dedupe(variants, set(preferred or ()))
 
 
-def _dedupe(variants: List[ApiCardSet], preferred: Set[str]) -> List[ApiCardSet]:
+def _dedupe(variants: List[ApiCardSet], preferred: Set[str],
+            local_objects: Optional[Set[int]] = None) -> List[ApiCardSet]:
     if len(variants) < 2:
         return variants
-    best_by_key: Dict[Tuple[str, str, str], int] = {}
-    seen_ids: Dict[str, int] = {}
-    keep = [True] * len(variants)
-    for index, variant in enumerate(variants):
+    local = local_objects or set()
+
+    def score(variant: ApiCardSet) -> Tuple[bool, bool]:
+        return (variant.variant_id in preferred, id(variant) in local)
+
+    kept: List[Optional[ApiCardSet]] = []
+    slot_by_id: Dict[str, int] = {}
+    slot_by_key: Dict[Tuple[str, str, str], int] = {}
+    for variant in variants:
         vid = variant.variant_id
-        if vid and vid in seen_ids:
-            keep[index] = False
-            continue
         key = _variant_key(variant)
-        other = best_by_key.get(key)
-        if other is None:
-            best_by_key[key] = index
+        slot = slot_by_id.get(vid) if vid else None
+        if slot is None:
+            slot = slot_by_key.get(key)
+        if slot is None:
+            slot_by_key[key] = len(kept)
             if vid:
-                seen_ids[vid] = index
+                slot_by_id[vid] = len(kept)
+            kept.append(variant)
             continue
-        # Same printing twice: keep the one collections already reference.
-        if vid in preferred and variants[other].variant_id not in preferred:
-            keep[other] = False
-            best_by_key[key] = index
-            if vid:
-                seen_ids[vid] = index
-        else:
-            keep[index] = False
-    return [v for v, k in zip(variants, keep) if k]
+        current = kept[slot]
+        winner, loser = (variant, current) if score(variant) > score(current) else (current, variant)
+        if id(loser) not in local and id(winner) in local and loser.set_price is not None:
+            winner.set_price = loser.set_price  # same printing: keep the fresh upstream price
+        kept[slot] = winner
+        slot_by_key[_variant_key(winner)] = slot
+        if winner.variant_id:
+            slot_by_id[winner.variant_id] = slot
+    return [v for v in kept if v is not None]
 
 
 # --------------------------------------------------------------------------- migration
-
-
-def derive_overlay_from_local(local_cards: List[ApiCard], api_cards: List[ApiCard],
-                              existing: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
-    """Best-effort overlay for a database edited before overlays existed.
-
-    Derived (from comparing the local file with a fresh download):
-
-    * cards only in the local file → custom cards with all their variants;
-    * variants whose id is a random (non-derived) id → locally added variants;
-    * variants whose id is the derived id of an API printing but whose code,
-      rarity or image differ → edits (this is how a prefix rename or a variant
-      edit looks).
-
-    Not derived (see docs/Catalog.md): card text edits (indistinguishable from
-    an upstream errata), variant and card deletions (indistinguishable from
-    printings new upstream) and prefix renames as rules (they become per-variant
-    edits, so cards added upstream to the old prefix later are not renamed).
-
-    Variants that the ``existing`` overlay's set rules already explain (a rename
-    made after the upgrade but before the first refresh) are not derived again.
-    """
-    rules = _RuleMapper((existing or {}).get("set_rules") or [])
-    lang_doc = empty_language()
-    api_by_id = {c.id: c for c in api_cards}
-    for local in local_cards:
-        api_card = api_by_id.get(local.id)
-        if api_card is None:
-            if not local.card_sets:
-                continue
-            record_custom_card(lang_doc, local)
-            for variant in local.card_sets:
-                if variant.variant_id:
-                    record_variant_add(lang_doc, local.id, variant)
-            continue
-        api_default_img = api_card.card_images[0].id if api_card.card_images else None
-        api_by_vid: Dict[str, ApiCardSet] = {}
-        api_keys: Set[Tuple[str, str, str]] = set()
-        for s in api_card.card_sets:
-            image_id = s.image_id if s.image_id is not None else api_default_img
-            vid = generate_variant_id(api_card.id, s.set_code, s.set_rarity, image_id)
-            api_by_vid[vid] = s.model_copy(update={"image_id": image_id, "variant_id": vid})
-            api_keys.add(_identity_key(s.set_code, s.set_rarity, image_id))
-            mapped = rules.code(s.set_code)
-            if mapped and mapped != s.set_code:
-                api_keys.add(_identity_key(mapped, s.set_rarity, image_id))
-        for variant in local.card_sets:
-            vid = variant.variant_id
-            if not vid or _variant_key(variant) in api_keys:
-                continue
-            original = api_by_vid.get(vid)
-            if original is not None:
-                record_variant_edit(lang_doc, local.id, original, variant)
-            elif generate_variant_id(local.id, variant.set_code, variant.set_rarity, variant.image_id) != vid:
-                record_variant_add(lang_doc, local.id, variant)
-            # else: a derived id for a printing the API no longer lists; the
-            # refresh keeps such variants anyway.
-    _prune_language(lang_doc)
-    return lang_doc
 
 
 def merge_derived(lang_doc: Dict[str, Any], derived: Mapping[str, Any]) -> int:
@@ -745,6 +805,12 @@ def merge_derived(lang_doc: Dict[str, Any], derived: Mapping[str, Any]) -> int:
         if "card" in entry and "card" not in target:
             target["card"] = entry["card"]
             added += 1
+        if "card" not in target:
+            for key, value in (entry.get("fields") or {}).items():
+                fields = target.setdefault("fields", {})
+                if key not in fields:
+                    fields[key] = value
+                    added += 1
         variants = target.setdefault("variants", {})
         for vid, op in (entry.get("variants") or {}).items():
             if vid not in variants:
@@ -770,5 +836,7 @@ def summarize(doc: Mapping[str, Any]) -> Dict[str, Any]:
         for rule in lang_doc.get("set_rules") or []:
             counts["set_renames" if rule["op"] == "rename" else "set_deletes"] += 1
         counts["migrated_at"] = lang_doc.get("migrated_at")
+        counts["migration"] = (lang_doc.get("migration") or {}).get("status") or (
+            "done" if lang_doc.get("migrated_at") else "pending")
         out[lang] = counts
     return out

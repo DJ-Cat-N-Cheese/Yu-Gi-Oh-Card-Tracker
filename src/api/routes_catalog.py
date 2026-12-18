@@ -18,7 +18,7 @@ from src.api.auth import require_method_scope, require_scope
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services import catalog_overlay
 from src.services.banlist_service import banlist_service
-from src.services.ygo_api import ygo_service
+from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
 
 router = APIRouter(prefix="/api/v1", tags=["catalog"], dependencies=[Depends(require_method_scope)])
 ADMIN = [Depends(require_scope("admin"))]
@@ -64,8 +64,19 @@ class CustomCardCreate(CardFieldsUpdate):
     card_images: List[ApiCardImage] = []
 
 
+def _required_text(value: Optional[str]) -> Optional[str]:
+    if value is None:
+        return value
+    value = value.strip()
+    if not value:
+        raise ValueError("must not be empty or only spaces")
+    return value
+
+
 class VariantCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    _strip = field_validator("set_code", "set_rarity")(classmethod(lambda cls, v: _required_text(v)))
 
     set_code: str = Field(..., min_length=1)
     set_rarity: str = Field(..., min_length=1)
@@ -77,6 +88,8 @@ class VariantCreate(BaseModel):
 
 class VariantUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+    _strip = field_validator("set_code", "set_rarity")(classmethod(lambda cls, v: _required_text(v)))
 
     set_code: Optional[str] = Field(None, min_length=1)
     set_rarity: Optional[str] = Field(None, min_length=1)
@@ -98,6 +111,8 @@ class PrefixRename(BaseModel):
 
 class RarityAdd(BaseModel):
     rarity: str = Field(..., min_length=1)
+
+    _strip = field_validator("rarity")(classmethod(lambda cls, v: _required_text(v)))
 
 
 class CountResponse(BaseModel):
@@ -142,6 +157,15 @@ def _variant(card: ApiCard, variant_id: str) -> ApiCardSet:
     return variant
 
 
+def _conflict(exc: VariantConflict) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_409_CONFLICT,
+                         detail={"message": str(exc), "conflicts": exc.conflicts})
+
+
+def _overlay_unreadable(exc: Exception) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+
+
 def _prefix(value: str) -> str:
     prefix = value.strip()
     if not prefix or "-" in prefix or len(prefix) > 20:
@@ -173,7 +197,36 @@ async def get_overlay_summary() -> Dict[str, Any]:
     """Counts of local edits per language."""
     doc = await get_overlay()
     return {"schema_version": doc.get("schema_version"), "updated_at": doc.get("updated_at"),
+            "overlay_error": ygo_service.overlay_error,
             "languages": catalog_overlay.summarize(doc)}
+
+
+@router.get("/db/overlay/migration", response_model=Dict[str, Any])
+async def get_migration_status(language: str = Depends(_language)) -> Dict[str, Any]:
+    """Whether the one-time overlay migration ran (``status``: pending, deferred, done).
+    Backups (#572) should only export an overlay whose status is ``done``."""
+    return await _io(ygo_service.migration_status, language)
+
+
+@router.get("/db/overlay/migration/report", response_model=Dict[str, Any], dependencies=ADMIN)
+async def get_migration_report(language: str = Depends(_language)) -> Dict[str, Any]:
+    """What the migration turned into overlay entries, with items marked for review."""
+    report = await _io(ygo_service.migration_report, language)
+    if report is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No migration report")
+    return report
+
+
+@router.post("/db/overlay/migration", response_model=Dict[str, Any], dependencies=ADMIN)
+async def run_migration(language: str = Depends(_language)) -> Dict[str, Any]:
+    """Run the migration now (it also runs at startup and at the first refresh)."""
+    try:
+        return await ygo_service.migrate_language(language)
+    except CatalogMigrationDeferred as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                            detail=f"Upstream database unavailable, migration deferred: {exc}") from exc
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
 
 
 @router.put("/db/overlay", response_model=Dict[str, Any], dependencies=ADMIN)
@@ -194,6 +247,8 @@ async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> 
     """Download the card database again; local edits (the overlay) are re-applied."""
     try:
         await ygo_service.fetch_card_database(request.language)
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
     except Exception as exc:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Refresh failed: {exc}") from exc
     cards, variants = await ygo_service.get_database_counts(request.language)
@@ -235,6 +290,16 @@ async def delete_card(card_id: int, language: str = Depends(_language)) -> Count
     return CountResponse(count=1, message="Card deleted")
 
 
+@router.delete("/db/cards/{card_id}/edits", response_model=CountResponse, dependencies=ADMIN)
+async def forget_card_edits(card_id: int, part: Literal["fields", "variants", "all"] = "fields",
+                            language: str = Depends(_language)) -> CountResponse:
+    """Drop local edits of a card from the overlay (e.g. a migrated text edit that was
+    really an upstream errata). The next refresh restores the upstream values."""
+    if not await ygo_service.forget_card_edits(card_id, part, language):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No local edits of this kind")
+    return CountResponse(count=1, message=f"Local {part} edits forgotten; a refresh restores upstream values")
+
+
 @router.post("/db/cards/{card_id}/variants", response_model=ApiCardSet,
              status_code=status.HTTP_201_CREATED, dependencies=ADMIN)
 async def add_variant(card_id: int, request: VariantCreate, language: str = Depends(_language)) -> ApiCardSet:
@@ -242,8 +307,8 @@ async def add_variant(card_id: int, request: VariantCreate, language: str = Depe
     set_name = request.set_name or await ygo_service.get_set_name_by_code(request.set_code) or "Custom Set"
     try:
         variant = await ygo_service.add_card_variant(
-            card_id=card_id, set_name=set_name, set_code=request.set_code.strip(),
-            set_rarity=request.set_rarity.strip(), set_rarity_code=request.set_rarity_code,
+            card_id=card_id, set_name=set_name, set_code=request.set_code,
+            set_rarity=request.set_rarity, set_rarity_code=request.set_rarity_code,
             set_price=request.set_price, image_id=request.image_id, language=language,
         )
     except ValueError as exc:
@@ -261,14 +326,17 @@ async def update_variant(card_id: int, variant_id: str, request: VariantUpdate,
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="No fields to change")
     card = await _card(card_id, language)
     current = _variant(card, variant_id)
-    ok = await ygo_service.update_card_variant(
-        card_id=card_id, variant_id=variant_id,
-        set_code=(changes.get("set_code") or current.set_code).strip(),
-        set_rarity=(changes.get("set_rarity") or current.set_rarity).strip(),
-        image_id=changes["image_id"] if "image_id" in changes else current.image_id,
-        language=language,
-        cardmarket_url=changes.get("cardmarket_url"),
-    )
+    try:
+        ok = await ygo_service.update_card_variant(
+            card_id=card_id, variant_id=variant_id,
+            set_code=changes.get("set_code") or current.set_code,
+            set_rarity=changes.get("set_rarity") or current.set_rarity,
+            image_id=changes["image_id"] if "image_id" in changes else current.image_id,
+            language=language,
+            cardmarket_url=changes.get("cardmarket_url"),
+        )
+    except VariantConflict as exc:
+        raise _conflict(exc) from exc
     if not ok:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Variant not found")
     return _variant(await _card(card_id, language), variant_id)
@@ -290,7 +358,10 @@ async def rename_set_prefix(prefix: str, request: PrefixRename, language: str = 
     old = _prefix(prefix)
     if old == request.new_prefix:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="New prefix equals the old one")
-    count = await ygo_service.bulk_update_set_prefix(old, request.new_prefix, language)
+    try:
+        count = await ygo_service.bulk_update_set_prefix(old, request.new_prefix, language)
+    except VariantConflict as exc:
+        raise _conflict(exc) from exc
     if not count:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No variants with this set prefix")
     return CountResponse(count=count, message=f"Renamed {count} variants from {old} to {request.new_prefix}")
@@ -299,7 +370,7 @@ async def rename_set_prefix(prefix: str, request: PrefixRename, language: str = 
 @router.post("/db/sets/{prefix}/rarities", response_model=CountResponse, dependencies=ADMIN)
 async def add_rarity_to_set(prefix: str, request: RarityAdd, language: str = Depends(_language)) -> CountResponse:
     target = _prefix(prefix)
-    count = await ygo_service.bulk_add_rarity_to_set(target, request.rarity.strip(), language)
+    count = await ygo_service.bulk_add_rarity_to_set(target, request.rarity, language)
     return CountResponse(count=count, message=f"Added {count} {request.rarity} variants to {target}")
 
 
