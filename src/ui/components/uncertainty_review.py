@@ -185,42 +185,47 @@ if (!window._oyReviewKeysBound) {
 """
 
 
-def _default_card_search(query: str, language: str = "en", limit: int = 12) -> List[Dict[str, Any]]:
-    """Searches local YGO card DB index without network blocking."""
+def _printing(card: Any, s: Any) -> Dict[str, Any]:
+    first_img = card.card_images[0].id if card.card_images else None
+    return {
+        "set_name": getattr(s, "set_name", "") or "",
+        "set_code": s.set_code or "",
+        "rarity": s.set_rarity or "Common",
+        "image_id": s.image_id or first_img,
+        "variant_id": s.variant_id,
+    }
+
+
+def _card_index(language: str = "en") -> Dict[Any, Any]:
+    try:
+        return ygo_service.get_card_index(language.lower()) or {}
+    except Exception:
+        return {}
+
+
+def card_printings(card_id: Optional[int], language: str = "en") -> List[Dict[str, Any]]:
+    """Every printing of a card in the local catalog (overlay variants included) (#629)."""
+    card = _card_index(language).get(card_id) if card_id is not None else None
+    return [_printing(card, s) for s in (card.card_sets or [])] if card else []
+
+
+def _default_card_search(query: str, language: str = "en", limit: int = 40) -> List[Dict[str, Any]]:
+    """Searches the local card DB; one hit per printing, so every set of a card can be picked (#629)."""
     q = (query or "").strip().lower()
     if len(q) < 2:
         return []
-    try:
-        idx = ygo_service.get_card_index(language.lower()) or {}
-    except Exception:
-        idx = {}
     matches: List[Dict[str, Any]] = []
-    for card in idx.values():
+    for card in _card_index(language).values():
         name_match = q in (card.name or "").lower()
-        set_match = any(q in (s.set_code or "").lower() for s in (card.card_sets or []))
-        if not (name_match or set_match):
+        printings = [_printing(card, s) for s in (card.card_sets or [])]
+        hits = [p for p in printings if q in p["set_code"].lower()] if not name_match else printings
+        if not hits and not name_match:
             continue
-        first_set = card.card_sets[0] if card.card_sets else None
         first_img = card.card_images[0].id if card.card_images else None
-        matches.append({
-            "card_id": card.id,
-            "name": card.name,
-            "set_code": first_set.set_code if first_set else "",
-            "rarity": first_set.set_rarity if first_set else "Common",
-            "image_id": first_set.image_id if (first_set and first_set.image_id) else first_img,
-            "variant_id": first_set.variant_id if first_set else None,
-            "sets": [
-                {
-                    "set_code": s.set_code,
-                    "rarity": s.set_rarity,
-                    "image_id": s.image_id or first_img,
-                    "variant_id": s.variant_id,
-                }
-                for s in (card.card_sets or [])[:25]
-            ],
-        })
-        if len(matches) >= limit:
-            break
+        for p in hits or [{"set_name": "", "set_code": "", "rarity": "Common", "image_id": first_img, "variant_id": None}]:
+            matches.append({"card_id": card.id, "name": card.name, **p, "sets": printings})
+            if len(matches) >= limit:
+                return matches
     return matches
 
 
@@ -312,6 +317,7 @@ class UncertaintyReviewPanel:
         self.override_condition: str = "Near Mint"
         self.override_image_id: Optional[int] = None
         self.override_variant_id: Optional[str] = None
+        self.override_printings: List[Dict[str, Any]] = []  # printings of the chosen card (#629)
 
         self._mounted: bool = False
 
@@ -359,6 +365,7 @@ class UncertaintyReviewPanel:
         self.override_condition = item.condition or "Near Mint"
         self.override_image_id = item.candidates[0].image_id if item.candidates else None
         self.override_variant_id = item.candidates[0].variant_id if item.candidates else None
+        self.override_printings = card_printings(item.card_id, (item.language or "en").lower())
 
     def move_focus(self, delta: int) -> Optional[ReviewItem]:
         items = self.get_visible_items()
@@ -1021,9 +1028,20 @@ class UncertaintyReviewPanel:
                     with ui.column().classes("w-full gap-1 max-h-40 overflow-y-auto"):
                         for hit in self.manual_results:
                             ui.button(
-                                f"{hit['name']} ({hit.get('set_code') or 'No Set'} · {hit.get('rarity') or 'Common'})",
+                                f"{hit['name']} ({hit.get('set_code') or 'No Set'} · {hit.get('rarity') or 'Common'}"
+                                f"{' · ' + hit['set_name'] if hit.get('set_name') else ''})",
                                 on_click=lambda _=None, h=hit: self._select_manual_hit(h),
                             ).props("flat dense align=left color=white").classes("w-full oy-review-touch text-xs")
+
+                if self.override_printings:
+                    options = {i: f"{p['set_code'] or 'No Set'} · {p['rarity']}"
+                                  f"{' · ' + p['set_name'] if p.get('set_name') else ''}"
+                               for i, p in enumerate(self.override_printings)}
+                    current = next((i for i, p in enumerate(self.override_printings)
+                                    if p["set_code"] == self.override_set_code and p["rarity"] == self.override_rarity), None)
+                    ui.select(options, label="Printing", value=current, with_input=True,
+                              on_change=lambda e: self._select_printing(e.value)).props(
+                        "dense outlined options-dense").classes("w-full")
 
                 with ui.row().classes("w-full gap-2 flex-wrap"):
                     ui.input(
@@ -1105,4 +1123,17 @@ class UncertaintyReviewPanel:
         self.override_rarity = str(hit.get("rarity") or "")
         self.override_image_id = hit.get("image_id")
         self.override_variant_id = hit.get("variant_id")
+        self.override_printings = list(hit.get("sets") or [])
+        self.render_body.refresh()
+
+    def _select_printing(self, index: Optional[int]) -> None:
+        """Fills set code, rarity and image from one printing of the chosen card (#629)."""
+        if index is None or not (0 <= index < len(self.override_printings)):
+            return
+        p = self.override_printings[index]
+        self.override_set_code = p["set_code"]
+        self.override_rarity = p["rarity"]
+        self.override_image_id = p.get("image_id")
+        self.override_variant_id = p.get("variant_id")
+        self.manual_expanded = True
         self.render_body.refresh()
