@@ -29,31 +29,39 @@ def _remove(path: str) -> None:
         pass
 
 
-def export_to_temp(include_images: bool, data_dir: str | None = None) -> tuple[str, Dict[str, Any]]:
+def export_to_temp(include_images: bool, data_dir: str | None = None,
+                   allow_pending_migration: bool = False) -> tuple[str, Dict[str, Any]]:
     """Write a bundle to a temporary file (outside ``data/``) and record the export."""
     fd, path = tempfile.mkstemp(prefix="openyugi-backup-", suffix=".zip")
     os.close(fd)
     try:
-        manifest = backup_service.export_bundle(path, data_dir or DATA_DIR, include_images=include_images)
+        manifest = backup_service.export_bundle(path, data_dir or DATA_DIR, include_images=include_images,
+                                                allow_pending_migration=allow_pending_migration)
     except BaseException:
         _remove(path)
         raise
     audit.record("backup", "export", "export", after=manifest["counts"],
                  summary=f"Exported a backup ({manifest['counts']['files']} files, "
                          f"{'with' if include_images else 'without'} card images)",
-                 metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"]})
+                 metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"],
+                           "overlay_migration": manifest.get("overlay_migration")})
     return path, manifest
 
 
 @router.get("/backup/export", dependencies=ADMIN, response_class=FileResponse,
             responses={200: {"content": {"application/zip": {}}}})
-async def export_backup(images: bool = Query(True, description="Include the card image cache (large)")):
+async def export_backup(images: bool = Query(True, description="Include the card image cache (large)"),
+                        allow_pending_migration: bool = Query(
+                            False, description="Export even though the catalog overlay migration is not done; "
+                                               "the instance the bundle is restored on runs it")):
     """Download a backup bundle of the whole instance (streamed from a temporary file).
 
     Refused with 409 while the catalog overlay migration is not ``done`` for every
-    language (run ``POST /api/v1/db/overlay/migration`` first)."""
+    language (run ``POST /api/v1/db/overlay/migration`` first), unless
+    ``allow_pending_migration=true``: the manifest's ``overlay_migration`` then lists each
+    language's status and the restored instance migrates with the same result."""
     try:
-        path, manifest = await io_bound(export_to_temp, images)
+        path, manifest = await io_bound(export_to_temp, images, None, allow_pending_migration)
     except backup_service.BackupError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     name = f"openyugi-backup-{manifest['created_at'][:19].replace(':', '').replace('-', '')}.zip"

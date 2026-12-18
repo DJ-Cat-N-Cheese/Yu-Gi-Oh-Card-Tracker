@@ -7,6 +7,7 @@ except ImportError:
     HAS_ORJSON = False
 import os
 import asyncio
+import gc
 import tempfile
 import uuid
 import logging
@@ -54,6 +55,34 @@ logger = logging.getLogger(__name__)
 # True while the current task holds the catalog write lock (so nested service
 # calls such as ensure_card_variant -> add_card_variant do not deadlock).
 _HOLDS_CATALOG_LOCK: contextvars.ContextVar[bool] = contextvars.ContextVar("openyugi_catalog_lock", default=False)
+
+
+MIGRATION_SETTING = "OPENYUGI_OVERLAY_MIGRATION"
+
+
+def migration_deferred_by_setting() -> bool:
+    """``OPENYUGI_OVERLAY_MIGRATION=defer``: no automatic overlay migration at startup (#612)."""
+    return os.environ.get(MIGRATION_SETTING, "").strip().lower() == "defer"
+
+
+def _download_upstream_cards(params: Dict[str, str]) -> List[ApiCard]:
+    """The upstream cards with printings; the response body is dropped before returning."""
+    response = requests.get(API_URL, params=params, timeout=120)
+    if response.status_code != 200:
+        raise RuntimeError(f"API Error: {response.status_code}")
+    raw = response.json().get("data", [])
+    del response
+    cards = parse_cards_data(raw)
+    del raw
+    return [c for c in cards if c.card_sets]
+
+
+def _read_cards_file(path: str) -> List[ApiCard]:
+    with open(path, "rb") as f:
+        body = f.read()
+    raw = orjson.loads(body) if HAS_ORJSON else json.loads(body)
+    del body
+    return parse_cards_data(raw or [])
 
 
 class CatalogMigrationDeferred(RuntimeError):
@@ -527,24 +556,27 @@ class YugiohService:
             await self._run_off_loop(catalog_migration.keep_pre_migration_copy, db_file, DB_DIR)
             params = {"language": language} if language != "en" else {}
             try:
-                response = await self._run_off_loop(requests.get, API_URL, params=params, timeout=120)
-                if response.status_code != 200:
-                    raise RuntimeError(f"API Error: {response.status_code}")
-                upstream = await self._run_off_loop(parse_cards_data, response.json().get("data", []))
+                upstream = await self._run_off_loop(_download_upstream_cards, params)
             except Exception as exc:
                 await self._run_off_loop(self._record_migration_deferred, language, str(exc))
                 raise CatalogMigrationDeferred(str(exc)) from exc
-            upstream = [c for c in upstream if c.card_sets]
-            local_raw = await self._read_db_file_async(language)
-            local_cards = await self._run_off_loop(parse_cards_data, local_raw or [])
+            # Peak memory (#612): only parsed cards stay alive, never the raw JSON next to them.
+            local_cards = await self._run_off_loop(_read_cards_file, db_file)
             set_dates = await self._set_dates()
-            return await self._run_off_loop(self._migrate_language_sync, language, local_cards, upstream, set_dates)
+            try:
+                return await self._run_off_loop(self._migrate_language_sync, language, local_cards, upstream, set_dates)
+            finally:
+                del local_cards, upstream
+                gc.collect()
 
     def migration_status(self, language: str = "en") -> Dict[str, Any]:
         doc, error = self.overlay.load_with_fallback()
         lang_doc = doc["languages"].get(language) or {}
         migration = dict(lang_doc.get("migration") or {})
         status = migration.pop("status", None) or ("done" if lang_doc.get("migrated_at") else "pending")
+        if status != "done" and migration_deferred_by_setting():
+            status = "deferred"
+            migration["deferred_by"] = f"{MIGRATION_SETTING}=defer"
         has_db = os.path.exists(self._get_db_file(language))
         path = catalog_migration.report_path(DB_DIR, language)
         available = os.path.exists(path)
@@ -576,32 +608,50 @@ class YugiohService:
 
     async def start_overlay_migration(self) -> None:
         """At startup: migrate every language whose database predates the overlay, in the
-        background, retrying every 15 minutes while upstream is unreachable."""
+        background, one language at a time (each one downloads and parses a whole upstream
+        database), retrying every 15 minutes while upstream is unreachable.
+
+        ``OPENYUGI_OVERLAY_MIGRATION=defer`` skips this: nothing is read or built, the
+        status reads ``deferred`` and ``POST /api/v1/db/overlay/migration`` still runs it."""
+        if migration_deferred_by_setting():
+            logger.info(f"Catalog overlay migration deferred by {MIGRATION_SETTING}=defer")
+            return
+        if self._migration_tasks:
+            return
+        pending = []
         for language in self.database_languages():
             try:
                 migrated = await self._run_off_loop(self._is_migrated, language)
             except catalog_overlay.OverlayError as exc:
                 logger.error(f"Overlay migration not started: {exc}")
                 return
-            if not migrated and language not in self._migration_tasks:
-                # The task copies the context here, so its history entries show the system actor.
-                with acting_as(Actor(kind="system", name="overlay-migration", source="system")):
-                    self._migration_tasks[language] = asyncio.create_task(self._migration_worker(language))
+            if not migrated:
+                pending.append(language)
+        if pending:
+            # The task copies the context here, so its history entries show the system actor.
+            with acting_as(Actor(kind="system", name="overlay-migration", source="system")):
+                task = asyncio.create_task(self._migration_worker(pending))
+            for language in pending:
+                self._migration_tasks[language] = task
 
-    async def _migration_worker(self, language: str) -> None:
+    async def _migration_worker(self, languages: List[str]) -> None:
         try:
-            while True:
-                try:
-                    await self.migrate_language(language)
-                    return
-                except CatalogMigrationDeferred as exc:
-                    logger.warning(f"Overlay migration ({language}) deferred, retrying later: {exc}")
-                except catalog_overlay.OverlayError as exc:
-                    logger.error(f"Overlay migration ({language}) stopped: {exc}")
-                    return
-                await asyncio.sleep(self.MIGRATION_RETRY_SECONDS)
+            for language in languages:
+                while True:
+                    try:
+                        await self.migrate_language(language)
+                        break
+                    except CatalogMigrationDeferred as exc:
+                        logger.warning(f"Overlay migration ({language}) deferred, retrying later: {exc}")
+                    except catalog_overlay.OverlayError as exc:
+                        logger.error(f"Overlay migration ({language}) stopped: {exc}")
+                        return
+                    await asyncio.sleep(self.MIGRATION_RETRY_SECONDS)
+                self._migration_tasks.pop(language, None)
+                gc.collect()
         finally:
-            self._migration_tasks.pop(language, None)
+            for language in languages:
+                self._migration_tasks.pop(language, None)
 
     def _merge_database_data(self, local_cards: List[ApiCard], api_cards: List[ApiCard]) -> List[ApiCard]:
         """Merges API data into local data, preserving custom variants and IDs."""
