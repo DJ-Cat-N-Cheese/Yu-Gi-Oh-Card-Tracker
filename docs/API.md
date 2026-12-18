@@ -166,7 +166,7 @@ Price history keeps every price as a point with its **source**, **currency**, **
 - `POST /prices/points` (write): one point; invalid points return 422.
 - `POST /prices/points/batch` (write): up to 5000 points; invalid ones are listed in `rejected`, the rest are stored.
 
-Validation: price positive and at most 1,000,000; currency from a fixed list (EUR, USD, GBP, CHF, JPY, …); date not in the future; source is a known source (`manual`, `cardmarket-priceguide`, `cardmarket-chart`, `cardmarket-offer`, `cardmarket-purchase`, `purchase`, `ygoprodeck-cardmarket`, `ygoprodeck-tcgplayer`, `ygoprodeck-setprice`, `legacy-daily`) or `agent:<name>` for agents. A point more than 5× above or below the series' previous value is stored with `"flag": "outlier"` and its index is returned in `outliers`. One value is kept per series and timestamp: writing the same date again replaces it.
+Validation: price positive and at most 1,000,000; currency from a fixed list (EUR, USD, GBP, CHF, JPY, …); date not in the future; source is a known source (`manual`, `cardmarket-priceguide`, `cardmarket-chart`, `cardmarket-offer`, `cardmarket-purchase`, `purchase`, `ygoprodeck-cardmarket`, `ygoprodeck-tcgplayer`, `ygoprodeck-setprice`, `legacy-daily`) or `agent:<name>` for agents. A point more than 5× above or below the series' nearest earlier value (or the nearest later one if there is none) is stored with `"flag": "outlier"` and its index is returned in `outliers`. One value is kept per series and timestamp: writing the same date again replaces it.
 
 ```bash
 # An agent records a price it found (write scope)
@@ -177,14 +177,16 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
   $OPENYUGI/api/v1/prices/points
 ```
 
-Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` and `cardmarket_offers_pricing.json` are imported into it once on first start (as sources `legacy-daily` and `cardmarket-offer`, EUR) and left on disk unchanged.
+The value screens (collection value, card view, dashboard) show the newest **EUR market** value per printing from any market source: Cardmarket price guide and chart, `manual`, `agent:*` points, YGOPRODeck's Cardmarket price (recorded for every printing of the card), the legacy daily prices and, on days without another value, the lowest Cardmarket offer. Purchase prices and non-EUR prices never feed them. Hovering a card's Cardmarket price shows its source and date.
+
+Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` and `cardmarket_offers_pricing.json` are imported into it on start (as sources `legacy-daily` and `cardmarket-offer`, EUR) and left on disk unchanged. Each file's hash is kept in `migrated_from`: a legacy file that appears or changes later (for example after copying data from another machine) is imported again, adding only points that are not stored yet. A broken legacy file is logged and skipped.
 
 ## Purchases (`/api/v1/purchases`)
 
 - `GET /purchases` (read): orders, newest first, plus totals; filters `platform`, `seller`, `since`, `until`, `card_id`, `q`.
 - `GET /purchases/summary`, `GET /purchases/{id}`, `GET /purchases/cards/{card_id}?variant_id=…` (purchase history and cost basis).
-- `POST /purchases` (write): record an order; 409 when the platform's order id was already recorded (`?allow_duplicate=true` overrides). Card items with a price and an order date also become `purchase` price points.
+- `POST /purchases` (write): record an order; 409 when the platform's order id was already recorded (`?allow_duplicate=true` overrides; orders whose import was undone are ignored). Card items with a price and an order date also become `purchase` price points. An item's `collection` must name an existing collection (422 otherwise); `condition` and `language` use the collection API's values. Recording an order adds no cards: an item is linked for `remove_cards` only when it is sent with `"added_to_collection": true` (the caller added those cards itself).
 - `PUT /purchases/{id}` (write): replace an order's fields.
-- `DELETE /purchases/{id}?remove_cards=true|false` (write): `remove_cards` is required. `true` also removes the cards the order added to its collections; `false` keeps them.
+- `DELETE /purchases/{id}?remove_cards=true|false` (write): `remove_cards` is required. `true` also removes the cards the order added to its collections; `false` keeps them. Orders whose import was undone (`"status": "undone"`) never remove cards. The order's purchase price points are removed with it.
 
 Storage: `data/purchases/purchases.json`.

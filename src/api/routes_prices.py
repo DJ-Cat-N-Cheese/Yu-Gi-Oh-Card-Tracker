@@ -8,14 +8,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import HTTPException, Query, status
 from pydantic import BaseModel, Field
 
-from src.api.auth import require_method_scope
+from src.api.common import make_router
 from src.services.async_utils import io_bound
 from src.services.pricing_service import pricing_service
 
-router = APIRouter(prefix="/api/v1/prices", tags=["prices"], dependencies=[Depends(require_method_scope)])
+router = make_router("prices")
 
 
 class PriceSubject(BaseModel):
@@ -65,7 +65,7 @@ async def _write(points: List[PricePointIn]) -> PriceWriteResult:
     return PriceWriteResult(**result)
 
 
-@router.post("/points", response_model=PriceWriteResult, status_code=status.HTTP_201_CREATED)
+@router.post("/prices/points", response_model=PriceWriteResult, status_code=status.HTTP_201_CREATED)
 async def add_price_point(point: PricePointIn) -> PriceWriteResult:
     """Add one price point. Invalid points are rejected with 422."""
     result = await _write([point])
@@ -74,13 +74,13 @@ async def add_price_point(point: PricePointIn) -> PriceWriteResult:
     return result
 
 
-@router.post("/points/batch", response_model=PriceWriteResult)
+@router.post("/prices/points/batch", response_model=PriceWriteResult)
 async def add_price_points(batch: PriceBatchIn) -> PriceWriteResult:
     """Add many points; each invalid point is listed in ``rejected`` and the rest are stored."""
     return await _write(batch.points)
 
 
-@router.get("/history")
+@router.get("/prices/history")
 async def price_history(
     card_id: Optional[str] = None, variant_id: Optional[str] = None, set_code: Optional[str] = None,
     product: Optional[str] = None, kind: Optional[str] = None, source: Optional[str] = None,
@@ -94,7 +94,7 @@ async def price_history(
     return await io_bound(pricing_service.history.query, limit=limit, **args)
 
 
-@router.get("/latest")
+@router.get("/prices/latest")
 async def latest_prices(
     card_id: Optional[str] = None, variant_id: Optional[str] = None, set_code: Optional[str] = None,
     product: Optional[str] = None, kind: Optional[str] = None, source: Optional[str] = None,

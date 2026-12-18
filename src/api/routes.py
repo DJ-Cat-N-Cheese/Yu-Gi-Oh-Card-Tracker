@@ -15,6 +15,8 @@ from src.api import (
     routes_db,
     routes_decks,
     routes_history,
+    routes_prices,
+    routes_purchases,
     routes_settings,
     routes_storage,
 )
@@ -25,6 +27,8 @@ AREA_ROUTERS = [
     routes_db.router,
     routes_decks.router,
     routes_history.router,
+    routes_prices.router,
+    routes_purchases.router,
     routes_settings.router,
     routes_storage.router,
 ]

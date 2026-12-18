@@ -8,18 +8,18 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import HTTPException, Query, status
 
-from src.api.auth import require_method_scope
+from src.api import common
+from src.api.common import make_router
 from src.core.audit import audit
-from src.core.persistence import persistence
 from src.services.async_utils import io_bound
 from src.services.price_history import PriceValidationError
 from src.services.pricing_service import pricing_service
 from src.services.purchase_import import delete_order_with_cards, price_points
 from src.services.purchases_service import DuplicateOrderError, PurchaseOrderInput, purchases_service
 
-router = APIRouter(prefix="/api/v1/purchases", tags=["purchases"], dependencies=[Depends(require_method_scope)])
+router = make_router("purchases")
 
 
 def _not_found(order_id: str) -> HTTPException:
@@ -31,7 +31,7 @@ def _duplicate(error: DuplicateOrderError) -> HTTPException:
                          detail={"message": "Order already recorded", "existing_id": error.existing_id})
 
 
-@router.get("")
+@router.get("/purchases")
 async def list_purchases(
     platform: Optional[str] = None, seller: Optional[str] = None, since: Optional[str] = None,
     until: Optional[str] = None, card_id: Optional[int] = None, q: Optional[str] = None,
@@ -43,13 +43,13 @@ async def list_purchases(
     return {"orders": [o.public() for o in orders], "summary": summary}
 
 
-@router.get("/summary")
+@router.get("/purchases/summary")
 async def spend_summary(since: Optional[str] = None, until: Optional[str] = None,
                         platform: Optional[str] = None) -> Dict[str, Any]:
     return await io_bound(purchases_service.spend_summary, since=since, until=until, platform=platform)
 
 
-@router.get("/cards/{card_id}")
+@router.get("/purchases/cards/{card_id}")
 async def card_purchases(card_id: int, variant_id: Optional[str] = None) -> Dict[str, Any]:
     """Purchase history and cost basis of a card or one printing."""
     rows = await io_bound(purchases_service.purchases_for_variant, card_id, variant_id)
@@ -57,12 +57,51 @@ async def card_purchases(card_id: int, variant_id: Optional[str] = None) -> Dict
     return {"purchases": rows, "cost_basis": basis}
 
 
-@router.get("/{order_id}")
+@router.get("/purchases/{order_id}")
 async def get_purchase(order_id: str) -> Dict[str, Any]:
     try:
         return (await io_bound(purchases_service.get_order, order_id)).public()
     except KeyError:
         raise _not_found(order_id) from None
+
+
+def _item_key(item) -> tuple:
+    return (item.kind, item.card_id, item.variant_id, item.product_name, item.condition, item.language,
+            item.first_edition, item.collection)
+
+
+def _validated(data: PurchaseOrderInput, existing_order_id: Optional[str] = None) -> PurchaseOrderInput:
+    """Item links must name existing collections (R1-08).
+
+    Recording an order adds no cards, so an item only counts as "added to the
+    collection" (removed again by ``DELETE ...?remove_cards=true``) when the caller
+    sends ``added_to_collection: true`` for it, or, on an edit, the unchanged item
+    already had that link. The model's default (true) is not taken as a claim.
+    """
+    existing = set(common.persistence_manager().list_collections())
+    owned: set = set()
+    if existing_order_id:  # an edit keeps the "added these cards" link of unchanged items
+        try:
+            previous = purchases_service.get_order(existing_order_id)
+            owned = {_item_key(i) for i in previous.items if i.added_to_collection}
+        except KeyError:
+            pass
+    for index, item in enumerate(data.items):
+        # Only a caller that says so (it added these cards itself) links them for removal.
+        claimed = "added_to_collection" in item.model_fields_set and item.added_to_collection
+        item.added_to_collection = False
+        if item.collection is None:
+            continue
+        try:
+            name = common.safe_collection_filename(item.collection)
+        except HTTPException:
+            name = None
+        if name is None or name not in existing:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail=f"items[{index}].collection: no collection named {item.collection!r}")
+        item.collection = name
+        item.added_to_collection = claimed or _item_key(item) in owned
+    return data
 
 
 def _create(data: PurchaseOrderInput, allow_duplicate: bool) -> Dict[str, Any]:
@@ -74,21 +113,21 @@ def _create(data: PurchaseOrderInput, allow_duplicate: bool) -> Dict[str, Any]:
     return order.public()
 
 
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("/purchases", status_code=status.HTTP_201_CREATED)
 async def create_purchase(data: PurchaseOrderInput, allow_duplicate: bool = False) -> Dict[str, Any]:
     """Record an order. 409 if the platform's order id was already recorded (``allow_duplicate`` overrides)."""
     try:
-        return await io_bound(_create, data, allow_duplicate)
+        return await io_bound(_create, await io_bound(_validated, data), allow_duplicate)
     except DuplicateOrderError as error:
         raise _duplicate(error) from None
     except PriceValidationError as error:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from None
 
 
-@router.put("/{order_id}")
+@router.put("/purchases/{order_id}")
 async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, Any]:
     try:
-        return (await io_bound(purchases_service.update_order, order_id, data)).public()
+        return (await io_bound(purchases_service.update_order, order_id, await io_bound(_validated, data, order_id))).public()
     except KeyError:
         raise _not_found(order_id) from None
     except DuplicateOrderError as error:
@@ -98,10 +137,11 @@ async def update_purchase(order_id: str, data: PurchaseOrderInput) -> Dict[str, 
 def _delete(order_id: str, remove_cards: bool) -> Dict[str, Any]:
     operation = "Delete purchase order and its cards" if remove_cards else "Delete purchase order, keep cards"
     with audit.batch(operation):
-        return delete_order_with_cards(purchases_service, persistence, order_id, remove_cards=remove_cards)
+        return delete_order_with_cards(purchases_service, common.persistence_manager(), order_id,
+                                       remove_cards=remove_cards, history=pricing_service.history)
 
 
-@router.delete("/{order_id}")
+@router.delete("/purchases/{order_id}")
 async def delete_purchase(order_id: str, remove_cards: bool = Query(..., description="Also remove the order's cards from their collections")) -> Dict[str, Any]:
     """Delete an order. ``remove_cards`` is required: true removes the cards it added, false keeps them."""
     try:
