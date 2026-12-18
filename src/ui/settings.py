@@ -5,6 +5,7 @@ from nicegui import app, run, ui
 from src.core.config import config_manager
 from src.services.api_key_service import SCOPES, ApiKeyRecord, ApiKeyStoreUnavailable, api_key_service
 from src.services.async_utils import io_bound
+from src.ui.components.copy_field import copy_field
 from src.services.auth_service import AUTH_REVISION_KEY, auth_service
 from src.services.sample_generator import generate_sample_collection
 from src.services.ygo_api import ygo_service
@@ -261,27 +262,6 @@ async def load_api_keys() -> list[ApiKeyRecord]:
     return await io_bound(api_key_service.list_keys)
 
 
-def copy_input_script(element_id: int) -> str:
-    """JavaScript that copies a ui.input's value and returns whether it worked.
-
-    ``navigator.clipboard`` only exists in secure contexts (HTTPS or localhost);
-    over plain HTTP on a LAN address fall back to selecting the field and
-    ``document.execCommand('copy')``. The field stays selected either way so the
-    user can copy manually if both fail.
-    """
-    return f"""
-const element = getHtmlElement({element_id});
-const input = element && (element.tagName === 'INPUT' ? element : element.querySelector('input'));
-if (!input) return false;
-input.focus();
-input.select();
-if (navigator.clipboard && window.isSecureContext) {{
-  try {{ await navigator.clipboard.writeText(input.value); return true; }} catch (error) {{}}
-}}
-try {{ return document.execCommand('copy'); }} catch (error) {{ return false; }}
-"""
-
-
 def api_keys_card() -> None:
     """Create, list and revoke API keys for scripts, agents and the MCP server."""
     with ui.card().classes('w-full q-pa-lg q-mt-md'):
@@ -376,27 +356,13 @@ def api_keys_card() -> None:
             with ui.dialog().props('persistent') as dialog, ui.card().classes('q-pa-lg w-full max-w-xl'):
                 ui.label(f'API key "{name}" created').classes('text-h6')
                 ui.label('Copy it now. It will not be shown again.').classes('text-sm text-warning q-mb-sm')
-                key_field = ui.input('API key', value=key).props('outlined readonly').classes('w-full font-mono')
-
-                async def copy_key() -> None:
-                    try:
-                        copied = await ui.run_javascript(copy_input_script(key_field.id), timeout=5)
-                    except TimeoutError:
-                        copied = False
-                    if copied:
-                        ui.notify('API key copied to clipboard.', type='positive')
-                    else:
-                        ui.notify(
-                            'Could not copy automatically. The key is selected: copy it with Ctrl+C / Cmd+C.',
-                            type='warning',
-                        )
+                copy_field('API key', key, copied_message='API key copied to clipboard.')
 
                 def close() -> None:
                     dialog.close()
                     dialog.delete()
 
                 with ui.row().classes('w-full justify-end q-mt-md'):
-                    ui.button('Copy', icon='content_copy', on_click=copy_key).props('flat')
                     ui.button('Done', icon='check', on_click=close).props('color=secondary')
             dialog.open()
 
