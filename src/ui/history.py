@@ -13,7 +13,7 @@ from src.ui.theme import page_header
 
 # Suggestions only: the select also accepts any other entity type.
 ENTITY_TYPES = [
-    "collection", "storage", "deck", "deck_folder", "card", "catalog", "catalog_set",
+    "collection", "storage", "deck", "deck_folder", "card", "catalog", "catalog_set", "catalog_overlay",
     "price", "banlist", "settings", "api_key", "backup", "purchase",
 ]
 ACTIONS = ["create", "update", "delete", "rename", "move", "import", "undo", "bulk_update"]
@@ -92,6 +92,7 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
         with ui.card().classes("w-full q-pa-sm q-mb-sm bg-amber-10").props('data-testid="history-url-warning"'):
             ui.label("Ignored filters from the address: " + "; ".join(problems) + ".").classes("text-sm")
     health_banner = ui.column().classes("w-full gap-0")
+    storage_label = ui.label("").classes("oy-sub text-xs").props('data-testid="history-storage"')
 
     with ui.card().classes("w-full q-pa-md"):
         with ui.row().classes("w-full items-end gap-3 flex-wrap"):
@@ -150,6 +151,13 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
 
     def render_health(health: Optional[Dict[str, Any]]) -> None:
         health_banner.clear()
+        usage = (health or {}).get("storage") or {}
+        if usage:
+            storage_label.set_text(
+                f"History storage: {_format_bytes(usage.get('total_bytes', 0))} "
+                f"(log {_format_bytes(usage.get('log_bytes', 0))}, "
+                f"{usage.get('blob_files', 0)} full-change files {_format_bytes(usage.get('blob_bytes', 0))})"
+            )
         if not health or health.get("healthy"):
             return
         with health_banner:
@@ -245,3 +253,12 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
         await load()
 
     ui.timer(0.05, load, once=True)
+
+
+def _format_bytes(size: Any) -> str:
+    value = float(size or 0)
+    for unit in ("B", "KB", "MB", "GB"):
+        if value < 1024 or unit == "GB":
+            return f"{value:.0f} {unit}" if unit == "B" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{value:.1f} GB"

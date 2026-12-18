@@ -250,6 +250,7 @@ class AuditLog:
         self._failures = 0
         self._last_error: Optional[str] = None
         self._last_failure_at: Optional[str] = None
+        self._usage_cache: Optional[Tuple[float, str, Dict[str, Any]]] = None
         self.enabled = True
 
     # -- configuration -------------------------------------------------------
@@ -434,7 +435,43 @@ class AuditLog:
                 "last_error": self._last_error,
                 "last_failure_at": self._last_failure_at,
                 "oldest_pending_at": self._pending[0]["timestamp"] if pending else None,
+                "storage": self.storage_usage(),
             }
+
+    USAGE_CACHE_SECONDS = 60.0
+
+    def storage_usage(self, *, refresh: bool = False) -> Dict[str, Any]:
+        """Disk used by the history: monthly logs and full before/after blobs.
+
+        Cached for a minute (every page shows the status banner).
+        """
+        import time
+
+        now = time.monotonic()
+        cached = self._usage_cache
+        if (not refresh and cached is not None and cached[1] == self.directory
+                and now - cached[0] < self.USAGE_CACHE_SECONDS):
+            return dict(cached[2])
+        usage = {"log_files": 0, "log_bytes": 0, "blob_files": 0, "blob_bytes": 0}
+        try:
+            with os.scandir(self.directory) as entries:
+                for item in entries:
+                    if item.is_file() and item.name.endswith(".jsonl"):
+                        usage["log_files"] += 1
+                        usage["log_bytes"] += item.stat().st_size
+        except OSError:
+            pass
+        try:
+            with os.scandir(os.path.join(self.directory, BLOB_DIR_NAME)) as entries:
+                for item in entries:
+                    if item.is_file() and item.name.endswith(".json.gz"):
+                        usage["blob_files"] += 1
+                        usage["blob_bytes"] += item.stat().st_size
+        except OSError:
+            pass
+        usage["total_bytes"] = usage["log_bytes"] + usage["blob_bytes"]
+        self._usage_cache = (now, self.directory, usage)
+        return dict(usage)
 
     def _notify(self, entry: Dict[str, Any]) -> None:
         for listener in list(self._listeners):

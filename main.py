@@ -29,13 +29,15 @@ from src.core.audit import audit
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
 from src.api.auth_routes import router as api_auth_router
+from src.api.routes_catalog import router as api_catalog_router
 from src.api.docs import build_docs_router
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.auth_service import get_storage_secret
 
 app.include_router(api_router)
 app.include_router(api_auth_router)
-app.include_router(build_docs_router([api_router, api_auth_router]))
+app.include_router(api_catalog_router)
+app.include_router(build_docs_router([api_router, api_auth_router, api_catalog_router]))
 # Write any history entries that were spooled because a previous write failed.
 app.on_startup(audit.recover)
 # Keep retrying them in the background (every 60 s while any are waiting).
