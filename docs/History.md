@@ -71,6 +71,20 @@ re-read the old file. Saves that change nothing write no entry. UI preferences
 (`data/ui_state.json`), the scan staging list and the scan review queue are working state,
 not user data, and are not recorded.
 
+## Concurrent edits
+
+A page keeps the state of the collection or deck file it loaded. If the file changed before the
+page saves (for example a card added through the API while the collection page is open), the
+save applies only the page's own changes on top of the current file instead of overwriting it:
+collection entries merge per field and quantities add up, decks merge per section by card
+counts. If both sides changed the same field, or together removed more copies than exist,
+nothing is saved and the page lists the conflicts and asks what to do. "Overwrite with mine"
+lets the page win on those conflicts only; every other change made elsewhere is kept. "Reload"
+drops the page's unsaved changes. A move on the page while the same copies were removed
+elsewhere is a conflict too, so removed copies do not come back. If the file was renamed or
+deleted meanwhile, the save is refused (the old file is not recreated) and the page offers a
+reload. The history then records just the page's own change.
+
 ## Undo
 
 Per-collection and per-deck changelogs under `data/changelogs/` still drive the undo

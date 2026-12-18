@@ -69,6 +69,10 @@ BulkAddPage = bulk_add_module.BulkAddPage
 
 class TestBulkAddUpdate(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        # UI collection saves go through the merge-or-ask helper (#585).
+        save_patcher = patch.object(bulk_add_module, 'save_collection_from_ui', AsyncMock())
+        save_patcher.start()
+        self.addCleanup(save_patcher.stop)
         with patch.object(bulk_add_module, 'SingleCardView'), \
              patch.object(bulk_add_module, 'StructureDeckDialog'), \
              patch.object(bulk_add_module, 'FilterPane'):

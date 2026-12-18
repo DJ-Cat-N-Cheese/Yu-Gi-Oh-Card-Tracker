@@ -1,0 +1,284 @@
+"""Storage and settings routes, and scope checks for every #571 route on main.app."""
+
+import json
+import re
+from types import SimpleNamespace
+
+import pytest
+from fastapi.testclient import TestClient
+from nicegui import run as nicegui_run
+from nicegui.storage import set_storage_secret
+
+from tests.api_coverage_helpers import build_env, client, env, history  # noqa: F401
+
+from src.api import routes_settings
+from src.core import config as app_config_module
+from src.core import config_manager as scanner_config_module
+from src.core.config import ConfigManager
+from src.core.models import Collection, StorageDefinition
+from src.services import auth_middleware
+from src.services import storage as storage_module
+from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"\0" * 32
+
+
+@pytest.fixture
+def images(tmp_path, monkeypatch):
+    directory = tmp_path / "storage_images"
+    monkeypatch.setattr(storage_module, "STORAGE_IMG_DIR", str(directory))
+    return directory
+
+
+@pytest.fixture
+def settings_files(tmp_path, monkeypatch):
+    manager = ConfigManager(str(tmp_path / "config.json"))
+    monkeypatch.setattr(app_config_module, "config_manager", manager)
+    monkeypatch.setattr(scanner_config_module, "CONFIG_PATH", str(tmp_path / "scanner_config.json"))
+    return manager
+
+
+def _seed(env):
+    env.pm.save_collection(Collection(name="Main", storage_definitions=[StorageDefinition(name="Binder A")]), "main.json")
+
+
+# --------------------------------------------------------------------------- storage
+
+
+def test_storage_crud_rename_moves_cards_and_delete_unassigns(client, env, images):
+    _seed(env)
+    r = client.post("/api/v1/collections/main.json/storage",
+                    json={"name": "Box 1", "type": "Box", "layout_type": "box", "dividers": [" A ", "", "B"]})
+    assert r.status_code == 201 and r.json()["dividers"] == ["A", "B"] and r.json()["card_count"] == 0
+    assert client.post("/api/v1/collections/main.json/storage", json={"name": "Box 1"}).status_code == 409
+    assert client.post("/api/v1/collections/main.json/storage", json={"name": "a/b"}).status_code == 400
+    client.post("/api/v1/collections/main.json/cards", json={
+        "card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 2, "storage_location": "Box 1"})
+    assert client.get("/api/v1/collections/main.json/storage/Box 1").json()["card_count"] == 2
+
+    r = client.patch("/api/v1/collections/main.json/storage/Box 1", json={"name": "Box One", "description": "Trades"})
+    assert r.status_code == 200 and r.json()["card_count"] == 2 and r.json()["description"] == "Trades"
+    col = env.pm.load_collection("main.json")
+    assert col.cards[0].variants[0].entries[0].storage_location == "Box One"
+    assert client.patch("/api/v1/collections/main.json/storage/Box One", json={"name": "Binder A"}).status_code == 409
+    assert client.patch("/api/v1/collections/main.json/storage/Nope", json={"type": "Box"}).status_code == 404
+    assert client.patch("/api/v1/collections/main.json/storage/Box One", json={"image_path": "../../config.json"}).status_code == 400
+    assert client.patch("/api/v1/collections/main.json/storage/Box One", json={"image_path": "missing.png"}).status_code == 400
+
+    r = client.delete("/api/v1/collections/main.json/storage/Box One", params={"remap_to": "Binder A"})
+    assert r.status_code == 200 and [s["name"] for s in r.json()] == ["Binder A"]
+    assert r.json()[0]["card_count"] == 2
+    assert client.delete("/api/v1/collections/main.json/storage/Binder A", params={"remap_to": "Nope"}).status_code == 400
+    assert client.delete("/api/v1/collections/main.json/storage/Binder A").status_code == 200
+    assert env.pm.load_collection("main.json").cards[0].variants[0].entries[0].storage_location is None
+    actions = {(e["entity_id"], e["action"]) for e in history("storage")}
+    assert ("main.json/Box 1", "create") in actions and ("main.json/Binder A", "delete") in actions
+
+
+def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images):
+    _seed(env)
+    r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
+                    files={"file": ("../../evil.png", PNG, "image/png")})
+    assert r.status_code == 200, r.text
+    name = r.json()["image_path"]
+    assert re.fullmatch(r"Binder-A-[0-9a-f]{12}\.png", name)
+    assert (images / name).read_bytes() == PNG
+    assert not (images.parent / "evil.png").exists()
+    assert client.get("/api/v1/collections/main.json/storage/Binder A/image").content == PNG
+    assert history("storage_image")[0]["after"]["bytes"] == len(PNG)
+    bad = client.post("/api/v1/collections/main.json/storage/Binder A/image",
+                      files={"file": ("x.png", b"<svg onload=alert(1)>", "image/png")})
+    assert bad.status_code == 400
+    missing = client.post("/api/v1/collections/main.json/storage/Nope/image", files={"file": ("x.png", PNG, "image/png")})
+    assert missing.status_code == 404
+    assert len(list(images.iterdir())) == 1
+    # Replacing an image deletes the old generated file (R1-04).
+    r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
+                    content=PNG + b"2", headers={"Content-Type": "image/png"})  # raw body works too
+    assert r.status_code == 200, r.text
+    second = r.json()["image_path"]
+    assert second != name and [p.name for p in images.iterdir()] == [second]
+    # Clearing it removes the file as well.
+    assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
+    assert list(images.iterdir()) == []
+
+
+def test_image_still_used_by_another_storage_is_kept(client, env, images):
+    env.pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="Binder A"), StorageDefinition(name="Binder B")]), "main.json")
+    name = client.post("/api/v1/collections/main.json/storage/Binder A/image",
+                       files={"file": ("a.png", PNG, "image/png")}).json()["image_path"]
+    assert client.patch("/api/v1/collections/main.json/storage/Binder B", json={"image_path": name}).status_code == 200
+    client.post("/api/v1/collections/main.json/storage/Binder A/image", files={"file": ("b.png", PNG, "image/png")})
+    assert (images / name).exists()
+
+
+def test_oversized_upload_is_refused_before_the_body_is_read(client, env, images):
+    _seed(env)
+    from src.api import routes_storage
+
+    reads = []
+
+    def body():
+        for _ in range(4):
+            reads.append(1)
+            yield b"\0" * (1024 * 1024)
+
+    r = client.post("/api/v1/collections/main.json/storage/Binder A/image", content=body(),
+                    headers={"Content-Type": "image/png", "Content-Length": str(routes_storage.MAX_UPLOAD_BODY + 1)})
+    assert r.status_code == 413
+    assert reads == []  # refused on Content-Length, nothing streamed
+
+    def endless():
+        for _ in range(20):
+            reads.append(1)
+            yield b"\0" * (1024 * 1024)
+
+    r = client.post("/api/v1/collections/main.json/storage/Binder A/image", content=endless(),
+                    headers={"Content-Type": "image/png"})  # chunked, no length
+    assert r.status_code == 413
+    assert list(images.iterdir()) == [] if images.exists() else True
+
+
+# --------------------------------------------------------------------------- settings
+
+
+def test_settings_never_expose_secrets_and_updates_are_audited(client, env, settings_files):
+    r = client.get("/api/v1/settings")
+    assert r.status_code == 200
+    text = r.text
+    assert "auth" not in text and "hash" not in text and "password" not in text
+    assert r.json()["app"]["language"] == "en"
+
+    r = client.patch("/api/v1/settings/app", json={"language": "de", "bulk_add_page_size": 25})
+    assert r.status_code == 200 and r.json()["app"]["language"] == "de"
+    on_disk = json.loads(open(settings_files.config_file).read())
+    assert on_disk["language"] == "de" and on_disk["auth_password_hash"]  # credentials kept
+    for body in ({"auth_password_hash": "x"}, {"auth_username": "x"}, {"bulk_add_page_size": 0}, {"language": "xx"}, {}):
+        assert client.patch("/api/v1/settings/app", json=body).status_code in (400, 422), body
+    assert json.loads(open(settings_files.config_file).read())["auth_password_hash"] == on_disk["auth_password_hash"]
+
+    r = client.patch("/api/v1/settings/scanner", json={"rotation": 90, "ocr_tracks": ["easyocr", "doctr"]})
+    assert r.status_code == 200 and r.json()["scanner"]["rotation"] == 90
+    assert client.patch("/api/v1/settings/scanner", json={"rotation": 45}).status_code == 422
+    assert client.patch("/api/v1/settings/scanner", json={"unknown": 1}).status_code == 422
+    entity_ids = {e["entity_id"] for e in history("settings")}
+    assert {"config", "scanner_config"} <= entity_ids
+
+
+# --------------------------------------------------------------------------- scopes on main.app
+
+
+@pytest.fixture
+def keyed(tmp_path, monkeypatch, images, settings_files):
+    import main
+
+    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
+    env = build_env(tmp_path, monkeypatch)
+    service = ApiKeyService(tmp_path / "api_keys.json")
+    monkeypatch.setattr(auth_middleware, "api_key_service", service)
+    monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
+
+    async def immediate(func, *args, **kwargs):
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(nicegui_run, "io_bound", immediate)
+    _seed(env)
+    keys = {scope: service.create_key(f"{scope}-key", scope).key for scope in ("read", "write", "admin")}
+    client = TestClient(main.app, follow_redirects=False)
+    yield SimpleNamespace(client=client, keys=keys, env=env)
+    client.close()
+    from src.core.audit import audit
+
+    audit.set_directory(None)
+
+
+PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
+    ("GET", "/api/v1/collections"), ("GET", "/api/v1/collections/{filename}"), ("POST", "/api/v1/collections"),
+    ("DELETE", "/api/v1/collections/{filename}"), ("GET", "/api/v1/collections/{filename}/cards"),
+    ("GET", "/api/v1/collections/{filename}/cards/{card_id}"), ("POST", "/api/v1/collections/{filename}/cards"),
+    ("PATCH", "/api/v1/collections/{filename}/cards/{card_id}"),
+    ("DELETE", "/api/v1/collections/{filename}/cards/{card_id}"),
+    ("GET", "/api/v1/db/cards"), ("GET", "/api/v1/db/cards/{card_id}"), ("GET", "/api/v1/db/sets"),
+    ("GET", "/api/v1/db/sets/{set_code}"), ("POST", "/api/v1/db/import/set"), ("POST", "/api/v1/db/import/card"),
+    ("GET", "/api/v1/collections/{filename}/changelog"), ("GET", "/api/v1/history"),
+    ("GET", "/api/v1/history/status"), ("GET", "/api/v1/history/{entry_id}/full"),
+    ("GET", "/api/v1/history/{entry_id}"),
+}
+
+ROUTES = [  # (method, path, minimum scope)
+    ("GET", "/api/v1/collections/main.json/export", "read"),
+    ("PATCH", "/api/v1/collections/main.json", "write"),
+    ("POST", "/api/v1/collections/main.json/rename", "write"),
+    ("PATCH", "/api/v1/collections/main.json/entries", "write"),
+    ("POST", "/api/v1/collections/main.json/entries/move", "write"),
+    ("POST", "/api/v1/collections/main.json/batch", "write"),
+    ("GET", "/api/v1/collections/main.json/storage", "read"),
+    ("GET", "/api/v1/collections/main.json/storage/Binder A", "read"),
+    ("GET", "/api/v1/collections/main.json/storage/Binder A/image", "read"),
+    ("POST", "/api/v1/collections/main.json/storage", "write"),
+    ("PATCH", "/api/v1/collections/main.json/storage/Binder A", "write"),
+    ("DELETE", "/api/v1/collections/main.json/storage/Binder A", "write"),
+    ("POST", "/api/v1/collections/main.json/storage/Binder A/image", "write"),
+    ("GET", "/api/v1/decks", "read"),
+    ("GET", "/api/v1/decks/tree", "read"),
+    ("GET", "/api/v1/deck-folders", "read"),
+    ("GET", "/api/v1/decks/X", "read"),
+    ("GET", "/api/v1/decks/X/ownership?collection=main.json", "read"),
+    ("GET", "/api/v1/decks/X/export", "read"),
+    ("POST", "/api/v1/decks", "write"),
+    ("POST", "/api/v1/decks/import", "write"),
+    ("PUT", "/api/v1/decks/X", "write"),
+    ("PATCH", "/api/v1/decks/X/metadata", "write"),
+    ("POST", "/api/v1/decks/X/rename", "write"),
+    ("POST", "/api/v1/decks/X/move", "write"),
+    ("POST", "/api/v1/decks/X/duplicate", "write"),
+    ("POST", "/api/v1/deck-folders", "write"),
+    ("PATCH", "/api/v1/deck-folders", "write"),
+    ("POST", "/api/v1/deck-folders/rename", "write"),
+    ("DELETE", "/api/v1/decks/X", "admin"),
+    ("DELETE", "/api/v1/deck-folders?path=X", "admin"),
+    ("GET", "/api/v1/settings", "admin"),
+    ("PATCH", "/api/v1/settings/app", "admin"),
+    ("PATCH", "/api/v1/settings/scanner", "admin"),
+]
+ORDER = ["read", "write", "admin"]
+
+
+def test_every_new_route_enforces_its_scope(keyed):
+    for method, path, needed in ROUTES:
+        for scope in ORDER:
+            response = keyed.client.request(method, path, headers={"Authorization": f"Bearer {keyed.keys[scope]}"})
+            allowed = ORDER.index(scope) >= ORDER.index(needed)
+            if allowed:
+                assert response.status_code != 403, (method, path, scope, response.text)
+            else:
+                assert response.status_code == 403, (method, path, scope, response.status_code)
+                # A read key's mutation is refused for lacking 'write' before 'admin' is checked.
+                expected = "write" if scope == "read" and method != "GET" else needed
+                assert response.json() == {"detail": f"Insufficient scope: requires '{expected}'"}
+        assert keyed.client.request(method, path).status_code == 401
+
+
+def test_all_new_routes_are_listed_in_the_scope_table():
+    """Every route of the new area modules appears in ROUTES, so none skips the scope test."""
+    from src.api.auth import iter_routes
+
+    def to_template(path: str) -> str:
+        path = re.sub(r"\?.*$", "", path)
+        path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
+        return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
+
+    listed = {(method, to_template(path)) for method, path, _ in ROUTES}
+    # R1-07: every area router route except those that existed before #571.
+    from src.api.routes import AREA_ROUTERS
+
+    present = {
+        (method, route.path)
+        for area in AREA_ROUTERS
+        for route in iter_routes(area.routes)
+        for method in getattr(route, "methods", None) or ()
+    }
+    assert present, "no area routes found"
+    assert present - PRE_571_ROUTES - listed == set()
+    assert listed - present == set(), "ROUTES names a route that does not exist"
