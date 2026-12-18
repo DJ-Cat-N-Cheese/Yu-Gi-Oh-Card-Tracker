@@ -9,6 +9,8 @@ import unicodedata
 from urllib.parse import unquote
 from typing import Any, Callable, List, Optional, Tuple
 from src.core.models import Collection, Deck
+from src.core.audit import audit
+from src.core import audit_snapshots
 
 DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
@@ -83,6 +85,40 @@ class PersistenceManager:
         if create_dirs:
             os.makedirs(self.data_dir, exist_ok=True)
             os.makedirs(self.decks_dir, exist_ok=True)
+        # Last known on-disk state of each collection file, keyed by absolute
+        # path and validated by (mtime_ns, size), so a save can audit what
+        # changed without re-reading the old file.
+        self._collection_snapshots: dict = {}
+
+    @staticmethod
+    def _stat_key(path: str) -> Optional[Tuple[int, int]]:
+        try:
+            st = os.stat(path)
+        except OSError:
+            return None
+        return (st.st_mtime_ns, st.st_size)
+
+    def _remember_collection_snapshot(self, filepath: str, snapshot: Optional[dict]) -> None:
+        key = os.path.abspath(filepath)
+        stat_key = self._stat_key(filepath)
+        if snapshot is None or stat_key is None:
+            self._collection_snapshots.pop(key, None)
+        else:
+            self._collection_snapshots[key] = (stat_key, snapshot)
+
+    def _collection_snapshot_on_disk(self, filename: str, filepath: str) -> Optional[dict]:
+        """Snapshot of the collection as currently stored (None if no file)."""
+        stat_key = self._stat_key(filepath)
+        if stat_key is None:
+            return None
+        cached = self._collection_snapshots.get(os.path.abspath(filepath))
+        if cached and cached[0] == stat_key:
+            return cached[1]
+        try:
+            return audit_snapshots.collection_snapshot(self._read_collection_file(filename, filepath))
+        except Exception as exc:
+            logger.warning(f"Could not read previous state of {filename} for the audit log: {exc}")
+            return {"meta": {}, "entries": {}, "storage": {}}
 
     def list_collections(self) -> List[str]:
         """Returns a list of available collection filenames."""
@@ -101,18 +137,26 @@ class PersistenceManager:
             raise FileNotFoundError(f"Collection file {filename} not found.")
 
         try:
-            with open(filepath, 'r', encoding='utf-8') as f:
-                if filename.endswith('.json'):
-                    data = json.load(f)
-                elif filename.endswith(('.yaml', '.yml')):
-                    data = yaml.safe_load(f)
-                else:
-                    raise ValueError("Unsupported file format")
-
-            return Collection(**data)
+            collection = self._read_collection_file(filename, filepath)
         except Exception as e:
             logger.error(f"Error loading collection {filename}: {e}")
             raise
+        try:
+            self._remember_collection_snapshot(filepath, audit_snapshots.collection_snapshot(collection))
+        except Exception as exc:  # pragma: no cover - auditing must never block loading
+            logger.warning(f"Could not snapshot collection {filename}: {exc}")
+        return collection
+
+    @staticmethod
+    def _read_collection_file(filename: str, filepath: str) -> Collection:
+        with open(filepath, 'r', encoding='utf-8') as f:
+            if filename.endswith('.json'):
+                data = json.load(f)
+            elif filename.endswith(('.yaml', '.yml')):
+                data = yaml.safe_load(f)
+            else:
+                raise ValueError("Unsupported file format")
+        return Collection(**data)
 
     def _atomic_write_text(self, filepath: str, writer: Callable[[Any], None]) -> None:
         """Atomically writes UTF-8 text via a temp file and cleans up on failure."""
@@ -161,11 +205,26 @@ class PersistenceManager:
             else:
                 yaml.safe_dump(data, f)
 
+        before = self._collection_snapshot_on_disk(filename, filepath)
         try:
             self._atomic_write_text(filepath, _write)
         except Exception as e:
             logger.error(f"Error saving collection {filename}: {e}")
             raise
+        after = audit_snapshots.collection_snapshot(collection)
+        self._remember_collection_snapshot(filepath, after)
+        audit_snapshots.record_collection_change(filename, before, after)
+
+    def delete_collection(self, filename: str) -> None:
+        """Delete a collection file and record it in the audit history."""
+        filename = sanitize_collection_filename(filename)
+        filepath = os.path.join(self.data_dir, filename)
+        if not os.path.exists(filepath):
+            raise FileNotFoundError(f"Collection file {filename} not found.")
+        before = self._collection_snapshot_on_disk(filename, filepath)
+        os.remove(filepath)
+        self._remember_collection_snapshot(filepath, None)
+        audit_snapshots.record_collection_change(filename, before, None)
 
     # --- Deck Management ---
 
@@ -294,7 +353,11 @@ class PersistenceManager:
     def create_deck_group(self, group: str) -> str:
         """Creates a deck group folder (including nested paths) and returns the normalized group path."""
         clean_group = self.normalize_deck_group(group)
+        existed = os.path.isdir(self._get_group_dir(clean_group, create=False))
         self._get_group_dir(clean_group, create=True)
+        if not existed:
+            audit.record("deck_folder", clean_group, "create", before=None,
+                         after={"folder": clean_group}, summary=f"Created deck folder {clean_group}")
         return clean_group
 
     def rename_deck_group(self, old_group: str, new_group: str) -> str:
@@ -361,6 +424,8 @@ class PersistenceManager:
         else:
             os.rename(old_dir, new_dir)
 
+        audit.record("deck_folder", clean_old, "rename", before={"folder": clean_old},
+                     after={"folder": clean_new}, summary=f"Renamed deck folder {clean_old} to {clean_new}")
         return clean_new
 
     def delete_deck_group(self, group: str, mode: str = "move_to_main") -> List[Tuple[str, str, str]]:
@@ -389,6 +454,17 @@ class PersistenceManager:
         target_real = os.path.realpath(group_dir)
         if target_real == root_real or not target_real.startswith(root_real + os.sep):
             raise ValueError("Refusing to delete path outside decks directory")
+
+        deleted_decks: dict = {}
+        if mode == "delete_contents":
+            for dirpath, dirnames, filenames in os.walk(group_dir):
+                dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
+                rel_dir = os.path.relpath(dirpath, self.decks_dir).replace(os.sep, '/')
+                for fname in sorted(filenames):
+                    if fname.lower().endswith('.ydk') and not fname.startswith('.'):
+                        deleted_decks[f"{rel_dir}/{fname}"] = audit_snapshots.read_ydk_sections(
+                            os.path.join(dirpath, fname)
+                        )
 
         moved: List[Tuple[str, str, str]] = []
         if mode == "move_to_main":
@@ -419,6 +495,17 @@ class PersistenceManager:
                     moved.append((rel_dir, fname, dest_fname))
 
         shutil.rmtree(target_real)
+        with audit.batch():
+            for old_dir, old_name, new_name in moved:
+                audit.record("deck", f"{old_dir}/{old_name}", "move", before={"deck": f"{old_dir}/{old_name}"},
+                             after={"deck": f"main/{new_name}"},
+                             summary=f"Moved deck {old_name} from {old_dir} to main (folder deleted)")
+            for deck_id, sections in deleted_decks.items():
+                audit.record("deck", deck_id, "delete", before=sections, after=None,
+                             summary=f"Deleted deck {deck_id} with its folder")
+            audit.record("deck_folder", clean_group, "delete", before={"folder": clean_group, "mode": mode},
+                         after=None, summary=f"Deleted deck folder {clean_group} ({mode})",
+                         metadata={"moved": len(moved), "deleted_decks": len(deleted_decks)})
         return moved
 
     def list_decks(self, group: str = 'main') -> List[str]:
@@ -493,33 +580,45 @@ class PersistenceManager:
             for card_id in deck.side:
                 f.write(f"{card_id}\n")
 
+        before = audit_snapshots.read_ydk_sections(filepath)
         try:
             self._atomic_write_text(filepath, _write)
         except Exception as e:
             logger.error(f"Error saving deck {filename}: {e}")
             raise
+        audit_snapshots.record_deck_save(
+            audit_snapshots.deck_entity_id(clean_group, filename), before, audit_snapshots.deck_sections(deck)
+        )
 
     def save_deck_content(self, content: str, filename: str, group: str = 'main'):
         """Atomically saves raw .ydk content to a deck file in a specific group."""
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=True)
         logger.info(f"Saving imported deck content: {filename} to group {clean_group}")
 
+        before = audit_snapshots.read_ydk_sections(filepath)
         try:
             self._atomic_write_text(filepath, lambda f: f.write(content))
         except Exception as e:
             logger.error(f"Error saving deck content {filename}: {e}")
             raise
+        after = audit_snapshots.read_ydk_sections(filepath) or {"main": [], "extra": [], "side": []}
+        audit_snapshots.record_deck_save(
+            audit_snapshots.deck_entity_id(clean_group, filename), before, after, action="import"
+        )
 
     def delete_deck(self, filename: str, group: str = 'main'):
         """Deletes a deck file in a specific group."""
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
         logger.info(f"Deleting deck: {filename} from group {clean_group}")
         if os.path.exists(filepath):
+            before = audit_snapshots.read_ydk_sections(filepath)
             try:
                 os.remove(filepath)
             except Exception as e:
                 logger.error(f"Error deleting deck {filename}: {e}")
                 raise
+            deck_id = audit_snapshots.deck_entity_id(clean_group, filename)
+            audit.record("deck", deck_id, "delete", before=before, after=None, summary=f"Deleted deck {deck_id}")
         else:
             logger.warning(f"Deck file {filename} not found for deletion.")
 
@@ -553,6 +652,10 @@ class PersistenceManager:
         else:
             os.replace(old_path, new_path)
 
+        audit.record("deck", audit_snapshots.deck_entity_id(clean_group, clean_old), "rename",
+                     before={"deck": audit_snapshots.deck_entity_id(clean_group, clean_old)},
+                     after={"deck": audit_snapshots.deck_entity_id(clean_group, clean_new)},
+                     summary=f"Renamed deck {clean_old} to {clean_new} in {clean_group}")
         return clean_new
 
     def duplicate_deck(
@@ -590,6 +693,10 @@ class PersistenceManager:
 
         _, _, dest_path = self._resolve_safe_deck_file(clean_target_group, clean_dest, create_dir=True)
         self._atomic_write_text(dest_path, lambda f: f.write(content))
+        source_id = audit_snapshots.deck_entity_id(clean_group, clean_src)
+        dest_id = audit_snapshots.deck_entity_id(clean_target_group, clean_dest)
+        audit.record("deck", dest_id, "create", before=None, after=audit_snapshots.read_ydk_sections(dest_path),
+                     summary=f"Duplicated deck {source_id} as {dest_id}", metadata={"duplicated_from": source_id})
         return clean_dest
 
     def move_deck(self, filename: str, source_group: str, destination_group: str):
@@ -620,6 +727,10 @@ class PersistenceManager:
             clean_dest,
         )
         os.replace(source_path, destination_path)
+        audit.record("deck", audit_snapshots.deck_entity_id(clean_source, filename), "move",
+                     before={"deck": audit_snapshots.deck_entity_id(clean_source, filename)},
+                     after={"deck": audit_snapshots.deck_entity_id(clean_dest, filename)},
+                     summary=f"Moved deck {filename} from {clean_source} to {clean_dest}")
 
     # --- UI State Persistence ---
 

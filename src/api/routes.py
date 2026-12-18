@@ -1,9 +1,7 @@
-import asyncio
 import os
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, status
-from nicegui import run
 
 from src.api.models import (
     CardAddRequest,
@@ -17,6 +15,7 @@ from src.api.models import (
     MutationResponse,
     SetDetailResponse,
 )
+from src.core.audit import io_bound as audit_io_bound
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import persistence
@@ -30,10 +29,8 @@ T = TypeVar("T")
 
 
 async def _io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-    try:
-        return await run.io_bound(func, *args, **kwargs)
-    except RuntimeError:
-        return await asyncio.to_thread(func, *args, **kwargs)
+    # Copies context variables (request actor, audit batch) into the worker thread.
+    return await audit_io_bound(func, *args, **kwargs)
 
 
 def _safe_filename(filename: str) -> str:
@@ -161,10 +158,10 @@ async def create_collection(request: CollectionCreateRequest) -> Collection:
 @router.delete("/collections/{filename}", response_model=MessageResponse)
 async def delete_collection(filename: str) -> MessageResponse:
     safe_name = _safe_filename(filename)
-    filepath = os.path.join(persistence.data_dir, safe_name)
-    if not await _io_bound(os.path.exists, filepath):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found")
-    await _io_bound(os.remove, filepath)
+    try:
+        await _io_bound(persistence.delete_collection, safe_name)
+    except FileNotFoundError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
     return MessageResponse(message="Collection deleted")
 
 

@@ -249,7 +249,7 @@ class DeckBuilderPage:
         self.pull_panel = None
         self.empty_deck_banner = None
 
-        self.deck_changelog_manager = ChangelogManager(os.path.join("data", "changelogs", "decks"))
+        self.deck_changelog_manager = ChangelogManager(os.path.join("data", "changelogs", "decks"), entity_type="deck")
 
         # Performance caches & debounced non-blocking save state
         self._owned_map_cache: Dict[int, int] = {}

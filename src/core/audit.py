@@ -30,6 +30,7 @@ import logging
 import os
 import threading
 import uuid
+from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
@@ -172,6 +173,7 @@ class AuditLog:
         self._directory = directory
         self._lock = threading.Lock()
         self._listeners: List[Callable[[Dict[str, Any]], None]] = []
+        self._last_ids: "OrderedDict[Tuple[str, str], str]" = OrderedDict()
         self.enabled = True
 
     # -- configuration -------------------------------------------------------
@@ -186,6 +188,10 @@ class AuditLog:
     def add_listener(self, callback: Callable[[Dict[str, Any]], None]) -> None:
         """Call ``callback(entry)`` after each entry is durably written."""
         self._listeners.append(callback)
+
+    def last_entry_id(self, entity_type: str, entity_id: Any) -> Optional[str]:
+        """Id of the newest entry this process wrote for an entity (or None)."""
+        return self._last_ids.get((str(entity_type), str(entity_id)))
 
     def remove_listener(self, callback: Callable[[Dict[str, Any]], None]) -> None:
         if callback in self._listeners:
@@ -336,6 +342,11 @@ class AuditLog:
                 os.close(fd)
             if created:
                 _fsync_directory(self.directory)
+            key = (entry["entity_type"], entry["entity_id"])
+            self._last_ids[key] = entry["id"]
+            self._last_ids.move_to_end(key)
+            while len(self._last_ids) > 10_000:
+                self._last_ids.popitem(last=False)
 
     # -- reading -------------------------------------------------------------
 
