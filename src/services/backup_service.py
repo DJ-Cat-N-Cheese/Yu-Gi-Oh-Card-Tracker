@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import unicodedata
 import zipfile
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
@@ -70,8 +71,18 @@ def app_version() -> str:
         return "unknown"
 
 
+def path_key(rel: str) -> str:
+    """How a case-insensitive, normalising disk (the macOS default) sees ``rel``:
+    ``API_KEYS.json`` and ``api_keys.json`` are the same file there."""
+    return unicodedata.normalize("NFC", rel).casefold()
+
+
 def is_excluded(rel: str, include_images: bool = True) -> bool:
-    """Whether ``rel`` (a path relative to data/, with ``/``) stays out of bundles."""
+    """Whether ``rel`` (a path relative to data/, with ``/``) stays out of bundles.
+
+    Compared case-insensitively, so ``.STORAGE_SECRET`` can never reach a Mac's
+    ``.storage_secret`` through a bundle."""
+    rel = path_key(rel)
     parts = rel.split("/")
     if any(part in SECRET_NAMES for part in parts):
         return True
@@ -293,6 +304,7 @@ def verify_bundle(bundle_path: str) -> Dict[str, Any]:
         manifest = read_manifest(bundle)
         errors: List[str] = []
         listed: Dict[str, Dict[str, Any]] = {}
+        keys: Dict[str, str] = {}
         for item in manifest["files"]:
             rel = item.get("path") if isinstance(item, dict) else None
             if not _safe_rel(rel):
@@ -303,6 +315,9 @@ def verify_bundle(bundle_path: str) -> Dict[str, Any]:
                 continue
             if rel in listed:
                 errors.append(f"listed twice: {rel}")
+            elif path_key(rel) in keys:
+                errors.append(f"paths collide on a case-insensitive disk: {keys[path_key(rel)]} / {rel}")
+            keys.setdefault(path_key(rel), rel)
             listed[rel] = item
         members = {info.filename: info for info in bundle.infolist() if not info.is_dir()}
         for name in members:
@@ -342,6 +357,16 @@ def _local_files(data_dir: str) -> Dict[str, str]:
     return dict(iter_data_files(data_dir, include_images=True)) if os.path.isdir(data_dir) else {}
 
 
+def _local_keys(data_dir: str) -> Dict[str, str]:
+    """Every local file, secrets included, by :func:`path_key` (for merge decisions)."""
+    found: Dict[str, str] = {}
+    for root, _dirs, files in os.walk(data_dir):
+        for name in files:
+            path = os.path.join(root, name)
+            found[path_key(os.path.relpath(path, data_dir).replace(os.sep, "/"))] = path
+    return found
+
+
 def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace") -> Dict[str, Any]:
     """Dry run: verify the bundle and list what a restore would change. Changes nothing."""
     if mode not in ("replace", "merge"):
@@ -349,10 +374,11 @@ def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace"
     verified = verify_bundle(bundle_path)
     manifest = verified["manifest"]
     local = _local_files(data_dir)
+    local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
     added, changed, unchanged = [], [], []
     for item in manifest["files"]:
         rel = item["path"]
-        path = local.get(rel)
+        path = local.get(rel) or local_keys.get(path_key(rel))
         if path is None:
             added.append(rel)
         elif os.path.getsize(path) != item["size"] or _sha256_file(path) != item["sha256"]:
@@ -361,7 +387,8 @@ def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace"
             unchanged.append(rel)
     in_bundle = {item["path"] for item in manifest["files"]}
     keep_images = not manifest.get("include_images", True)
-    removed = [rel for rel in local if rel not in in_bundle
+    bundle_keys = {path_key(rel) for rel in in_bundle}
+    removed = [rel for rel in local if path_key(rel) not in bundle_keys
                and not (keep_images and rel.split("/", 1)[0] == IMAGE_CACHE_DIR)]
 
     def by_top(paths: List[str]) -> Dict[str, int]:
@@ -417,9 +444,9 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
     with zipfile.ZipFile(bundle_path) as bundle:
         manifest = read_manifest(bundle)
         if mode == "merge":
-            local = _local_files(data_dir)
+            local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
             for item in manifest["files"]:
-                if item["path"] in local:
+                if path_key(item["path"]) in local_keys:
                     continue
                 _extract_verified(bundle, item, os.path.join(data_dir, *item["path"].split("/")))
                 report["restored_files"] += 1

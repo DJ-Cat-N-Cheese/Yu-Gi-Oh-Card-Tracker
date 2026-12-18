@@ -192,6 +192,54 @@ def test_corrupt_or_tampered_bundles_are_rejected_before_any_change(instance, tm
     assert not (tmp_path / "outside.txt").exists()
 
 
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+@pytest.mark.parametrize("name", ["API_KEYS.json", ".STORAGE_SECRET", "Config.JSON", ".Api_Keys.json.LOCK",
+                                  ".NiceGUI/storage-user-x.json", "Backups/x.zip", "db/Overlay.Last-Good.json",
+                                  "db/PRE_OVERLAY/card_db.json"])
+def test_secret_names_in_any_case_are_rejected_in_both_modes(instance, tmp_path, name, mode):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    bad = tmp_path / "bad.zip"
+    payload = b'[{"id": "attacker", "scope": "admin"}]'
+
+    def change(manifest, members):
+        members["data/" + name] = payload
+        manifest["files"].append({"path": name, "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
+
+    _rewrite(bundle, bad, change)
+    target = tmp_path / "t" / "data"
+    _write(str(target / "api_keys.json"), "[]")
+    _write(str(target / ".storage_secret"), "T" * 64)
+    before = _tree(target), (target / "api_keys.json").read_bytes(), (target / ".storage_secret").read_bytes()
+    with pytest.raises(bs.BackupError, match="secret or local-only"):
+        bs.restore_bundle(str(bad), str(target), mode=mode)
+    assert (_tree(target), (target / "api_keys.json").read_bytes(), (target / ".storage_secret").read_bytes()) == before
+
+
+def test_paths_that_collide_on_a_case_insensitive_disk_are_rejected(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    bad = tmp_path / "bad.zip"
+
+    def change(manifest, members):
+        members["data/collections/MAIN.json"] = b"{}"
+        manifest["files"].append({"path": "collections/MAIN.json", "size": 2, "sha256": hashlib.sha256(b"{}").hexdigest()})
+
+    _rewrite(bundle, bad, change)
+    with pytest.raises(bs.BackupError, match="case-insensitive"):
+        bs.verify_bundle(str(bad))
+
+
+def test_merge_treats_a_differently_cased_local_file_as_present(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    target = tmp_path / "t" / "data"
+    _write(str(target / "collections" / "main.json"), _collection([(5, 5)]))
+    report = bs.restore_bundle(str(bundle), str(target), mode="merge", convert_legacy=False)
+    assert report["plan"]["conflicts"] == ["collections/Main.json"]
+    assert sorted(os.listdir(target / "collections")) == ["main.json", "storage"]
+
+
 def test_not_a_zip_is_rejected(tmp_path):
     bad = tmp_path / "bad.zip"
     bad.write_bytes(b"not a zip")
