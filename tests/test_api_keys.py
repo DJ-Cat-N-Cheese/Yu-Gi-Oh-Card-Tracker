@@ -523,3 +523,33 @@ def test_read_key_cannot_mutate_through_a_router_without_declared_scope(api):
         assert client.post('/api/v1/admin-thing', headers=bearer(api.keys['write'])).status_code == 403
     finally:
         client.close()
+
+
+# --------------------------------------------------------------------------- Settings helpers (R1-05, R1-06)
+
+
+@pytest.mark.asyncio
+async def test_settings_loads_api_keys_off_the_event_loop(monkeypatch):
+    import threading
+
+    from src.ui import settings
+
+    threads = []
+
+    def list_keys():
+        threads.append(threading.current_thread())
+        return ['record']
+
+    monkeypatch.setattr(settings.api_key_service, 'list_keys', list_keys)
+    assert await settings.load_api_keys() == ['record']
+    assert threads and threads[0] is not threading.main_thread()
+
+
+def test_copy_script_falls_back_when_clipboard_api_is_unavailable():
+    from src.ui.settings import copy_input_script
+
+    script = copy_input_script(42)
+    assert 'getHtmlElement(42)' in script
+    assert 'window.isSecureContext' in script and "execCommand('copy')" in script
+    assert 'input.select()' in script
+    assert 'return false' in script

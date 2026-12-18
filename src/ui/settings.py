@@ -3,7 +3,8 @@ import asyncio
 from nicegui import app, run, ui
 
 from src.core.config import config_manager
-from src.services.api_key_service import SCOPES, api_key_service
+from src.services.api_key_service import SCOPES, ApiKeyRecord, ApiKeyStoreUnavailable, api_key_service
+from src.services.async_utils import io_bound
 from src.services.auth_service import AUTH_REVISION_KEY, auth_service
 from src.services.sample_generator import generate_sample_collection
 from src.services.ygo_api import ygo_service
@@ -244,24 +245,51 @@ def settings_page() -> None:
 
 SCOPE_DESCRIPTIONS = {
     'read': 'read: GET only',
-    'write': 'write: read + change collections and decks',
-    'admin': 'admin: write + catalog, backup, settings and keys',
+    'write': 'write: read + change collections',
+    'admin': 'admin: write + delete collections, catalog, backup, settings, keys',
 }
 EXPIRY_OPTIONS = {0: 'Never', 30: '30 days', 90: '90 days', 365: '1 year'}
+KEY_TABLE_HEADINGS = ('Name', 'Prefix', 'Scope', 'Status', '', 'Created', 'Last used', 'Expires')
 
 
 def _short_timestamp(value: str | None) -> str:
     return value.replace('T', ' ')[:16] if value else '—'
 
 
+async def load_api_keys() -> list[ApiKeyRecord]:
+    """Read the key store off the event loop (AGENTS.md: no blocking I/O in the UI)."""
+    return await io_bound(api_key_service.list_keys)
+
+
+def copy_input_script(element_id: int) -> str:
+    """JavaScript that copies a ui.input's value and returns whether it worked.
+
+    ``navigator.clipboard`` only exists in secure contexts (HTTPS or localhost);
+    over plain HTTP on a LAN address fall back to selecting the field and
+    ``document.execCommand('copy')``. The field stays selected either way so the
+    user can copy manually if both fail.
+    """
+    return f"""
+const input = getHtmlElement({element_id}).querySelector('input');
+input.focus();
+input.select();
+if (navigator.clipboard && window.isSecureContext) {{
+  try {{ await navigator.clipboard.writeText(input.value); return true; }} catch (error) {{}}
+}}
+try {{ return document.execCommand('copy'); }} catch (error) {{ return false; }}
+"""
+
+
 def api_keys_card() -> None:
     """Create, list and revoke API keys for scripts, agents and the MCP server."""
     with ui.card().classes('w-full q-pa-lg q-mt-md'):
         ui.label('API keys').classes('text-h6')
-        ui.label(
-            'Let scripts and agents call the /api/v1 API with "Authorization: Bearer <key>". '
-            'A key is shown only once, right after you create it. API docs: /api/docs'
-        ).classes('text-caption text-grey-5 q-mb-md')
+        with ui.row().classes('items-baseline gap-1 q-mb-md text-caption text-grey-5'):
+            ui.label(
+                'Let scripts and agents call the /api/v1 API with "Authorization: Bearer <key>". '
+                'A key is shown only once, right after you create it.'
+            )
+            ui.link('API docs', '/api/docs', new_tab=True).classes('text-secondary')
 
         with ui.row().classes('w-full items-start gap-3'):
             key_name = ui.input('Key name', placeholder='e.g. mac-agent').props(
@@ -273,26 +301,28 @@ def api_keys_card() -> None:
             key_expiry = ui.select(EXPIRY_OPTIONS, label='Expires', value=0).props('outlined').classes('min-w-[8rem]')
             create_button = ui.button('Create key', icon='key').props('color=secondary').classes('self-center')
 
+        state: dict[str, list[ApiKeyRecord] | None] = {'records': None}
+
         @ui.refreshable
         def key_table() -> None:
-            records = api_key_service.list_keys()
+            records = state['records']
+            if records is None:
+                ui.label('Loading API keys…').classes('text-grey-5 q-mt-md')
+                return
             if not records:
                 ui.label('No API keys yet.').classes('text-grey-5 q-mt-md')
                 return
             with ui.element('div').classes('w-full overflow-x-auto q-mt-md'):
-                with ui.grid().classes('w-full gap-x-4 gap-y-2 items-center text-sm min-w-[56rem]').style(
-                    'grid-template-columns: minmax(8rem, 2fr) max-content max-content repeat(3, minmax(7rem, 1fr)) '
-                    'max-content max-content'
+                with ui.grid().classes('w-full gap-x-4 gap-y-2 items-center text-sm min-w-[48rem]').style(
+                    'grid-template-columns: minmax(8rem, 2fr) max-content max-content max-content max-content '
+                    'repeat(3, minmax(6.5rem, 1fr))'
                 ):
-                    for heading in ('Name', 'Prefix', 'Scope', 'Created', 'Last used', 'Expires', 'Status', ''):
+                    for heading in KEY_TABLE_HEADINGS:
                         ui.label(heading).classes('text-caption text-grey-5 uppercase')
                     for record in sorted(records, key=lambda item: item.created_at, reverse=True):
                         ui.label(record.name).classes('break-all')
                         ui.label(f'{record.prefix}_…').classes('font-mono')
                         ui.label(record.scope)
-                        ui.label(_short_timestamp(record.created_at))
-                        ui.label(_short_timestamp(record.last_used_at))
-                        ui.label(_short_timestamp(record.expires_at) if record.expires_at else 'Never')
                         status = record.status
                         ui.badge(status, color={'active': 'positive', 'expired': 'warning'}.get(status, 'grey'))
                         if status == 'revoked':
@@ -303,6 +333,17 @@ def api_keys_card() -> None:
                                 icon='block',
                                 on_click=lambda _, key_id=record.id, name=record.name: confirm_revoke(key_id, name),
                             ).props('flat dense color=negative')
+                        ui.label(_short_timestamp(record.created_at))
+                        ui.label(_short_timestamp(record.last_used_at))
+                        ui.label(_short_timestamp(record.expires_at) if record.expires_at else 'Never')
+
+        async def reload_keys() -> None:
+            try:
+                state['records'] = await load_api_keys()
+            except OSError as error:
+                ui.notify(f'Could not load API keys: {type(error).__name__}', type='negative')
+                state['records'] = []
+            key_table.refresh()
 
         def confirm_revoke(key_id: str, name: str) -> None:
             with ui.dialog() as dialog, ui.card().classes('q-pa-lg'):
@@ -313,13 +354,15 @@ def api_keys_card() -> None:
 
                 async def revoke() -> None:
                     try:
-                        await run.io_bound(api_key_service.revoke_key, key_id)
+                        await io_bound(api_key_service.revoke_key, key_id)
                     except KeyError:
                         ui.notify('API key not found.', type='negative')
+                    except ApiKeyStoreUnavailable as error:
+                        ui.notify(str(error), type='negative')
                     else:
                         ui.notify(f'API key "{name}" revoked.', type='positive')
                     dialog.close()
-                    key_table.refresh()
+                    await reload_keys()
 
                 with ui.row().classes('w-full justify-end q-mt-md'):
                     ui.button('Cancel', on_click=dialog.close).props('flat')
@@ -331,11 +374,17 @@ def api_keys_card() -> None:
             with ui.dialog().props('persistent') as dialog, ui.card().classes('q-pa-lg w-full max-w-xl'):
                 ui.label(f'API key "{name}" created').classes('text-h6')
                 ui.label('Copy it now. It will not be shown again.').classes('text-sm text-warning q-mb-sm')
-                ui.input('API key', value=key).props('outlined readonly').classes('w-full font-mono')
+                key_field = ui.input('API key', value=key).props('outlined readonly').classes('w-full font-mono')
 
-                def copy_key() -> None:
-                    ui.clipboard.write(key)
-                    ui.notify('API key copied to clipboard.', type='positive')
+                async def copy_key() -> None:
+                    copied = await ui.run_javascript(copy_input_script(key_field.id), timeout=5)
+                    if copied:
+                        ui.notify('API key copied to clipboard.', type='positive')
+                    else:
+                        ui.notify(
+                            'Could not copy automatically. The key is selected: copy it with Ctrl+C / Cmd+C.',
+                            type='warning',
+                        )
 
                 def close() -> None:
                     dialog.close()
@@ -349,15 +398,14 @@ def api_keys_card() -> None:
         async def create_key() -> None:
             expiry = int(key_expiry.value or 0)
             try:
-                created = await run.io_bound(
-                    api_key_service.create_key, key_name.value, key_scope.value, expiry or None
-                )
-            except ValueError as error:
+                created = await io_bound(api_key_service.create_key, key_name.value, key_scope.value, expiry or None)
+            except (ValueError, ApiKeyStoreUnavailable) as error:
                 ui.notify(str(error), type='negative')
                 return
             key_name.set_value('')
-            key_table.refresh()
+            await reload_keys()
             show_created_key(created.record.name, created.key)
 
         create_button.on_click(create_key)
         key_table()
+        ui.timer(0, reload_keys, once=True)
