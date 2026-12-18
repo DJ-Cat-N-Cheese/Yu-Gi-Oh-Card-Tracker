@@ -5,9 +5,13 @@ ROI OCR, database matching) from :mod:`src.services.scanner.manager` on a
 single uploaded image, without going through the Scan page's queue, so API
 scans never mix with a live scan session.
 
-* One API scan runs at a time (the OCR and vision models are shared with the
-  Scan page); others wait up to :data:`QUEUE_TIMEOUT` seconds.
-* The photo is decoded in memory and never written to disk. Only the ranked
+* One scan runs at a time: API scans and the Scan page share the manager's
+  ``inference_lock`` (the OCR and vision models and the art index are shared);
+  others wait up to :data:`QUEUE_TIMEOUT` seconds.
+* Pixel dimensions are read from the image header before anything is decoded,
+  so a small file that expands to a huge image (decompression bomb) is refused
+  without allocating it; decoding happens inside the lock, one image at a time.
+* The photo is decoded in memory and never stored. Only the ranked
   candidates are kept, in memory, for :data:`SCAN_TTL_SECONDS` so a follow-up
   ``commit`` can refer to them; they are lost on restart.
 * When the scanner's optional ML dependencies are missing, :func:`status`
@@ -17,11 +21,16 @@ scans never mix with a live scan session.
 from __future__ import annotations
 
 import copy
+import io
+import os
 import threading
 import time
 import uuid
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional
+
+# Defence in depth for OpenCV's own decoder (only effective if cv2 is not imported yet).
+os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(40_000_000))
 
 from src.services.scanner import SCANNER_AVAILABLE
 
@@ -46,7 +55,13 @@ class InvalidImage(ValueError):
     """The upload is not a decodable image of acceptable size."""
 
 
-_lock = threading.Lock()
+class ImageTooLarge(ValueError):
+    """The image header declares more than :data:`MAX_PIXELS` pixels (413)."""
+
+
+STRONG_ART_SCORE = 0.75  # art similarity at or above this is reported as "artwork matches"
+
+
 _scans: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
 _scans_lock = threading.Lock()
 
@@ -76,10 +91,34 @@ def _manager():
     return scanner_manager
 
 
+def check_dimensions(data: bytes) -> tuple:
+    """``(width, height)`` from the image header, without decoding the pixels.
+
+    Raises :class:`ImageTooLarge` over :data:`MAX_PIXELS` (a decompression bomb is
+    a few KB on the wire) and :class:`InvalidImage` for unreadable or tiny images.
+    """
+    from PIL import Image
+
+    try:
+        with Image.open(io.BytesIO(data)) as img:  # lazy: reads the header only
+            width, height = img.size
+    except Image.DecompressionBombError:
+        raise ImageTooLarge(f"Image has more than {MAX_PIXELS // 1_000_000} megapixels") from None
+    except Exception:
+        raise InvalidImage("The file is not a readable JPEG, PNG or WebP image") from None
+    if width * height > MAX_PIXELS:
+        raise ImageTooLarge(f"Image has more than {MAX_PIXELS // 1_000_000} megapixels "
+                            f"({width}x{height}); send a smaller photo")
+    if min(width, height) < MIN_SIDE:
+        raise InvalidImage(f"Image is smaller than {MIN_SIDE} pixels on a side")
+    return width, height
+
+
 def _decode(data: bytes):
     import cv2
     import numpy as np
 
+    check_dimensions(data)  # never decode before the header says the size is acceptable
     buf = np.frombuffer(data, dtype=np.uint8)
     frame = cv2.imdecode(buf, cv2.IMREAD_COLOR) if buf.size else None
     if frame is None:
@@ -131,7 +170,12 @@ def _why(candidate: Dict[str, Any], report: Dict[str, Any]) -> List[str]:
     ocr = report.get("best_ocr")
     if ocr is not None:
         if ocr.card_name and ocr.card_name.lower() == str(candidate.get("name", "")).lower():
-            reasons.append(f"card name read on the photo: {ocr.card_name}")
+            if getattr(ocr, "card_name_fuzzy", False):
+                alternatives = list(getattr(ocr, "card_name_alternatives", None) or [])
+                reasons.append(f"fuzzy name: read approximately as {ocr.card_name}"
+                               + (f" (also close: {', '.join(alternatives)})" if alternatives else ""))
+            else:
+                reasons.append(f"card name read on the photo: {ocr.card_name}")
         if ocr.set_id and ocr.set_id.upper() == str(candidate.get("set_code", "")).upper():
             reasons.append(f"set code read on the photo: {ocr.set_id}")
         elif ocr.set_id:
@@ -140,7 +184,9 @@ def _why(candidate: Dict[str, Any], report: Dict[str, Any]) -> List[str]:
             reasons.append("passcode read on the photo")
     art = report.get("art_match_yolo") or {}
     if art.get("image_id") and art.get("image_id") == candidate.get("image_id"):
-        reasons.append(f"artwork matches ({art.get('method', 'embedding')}, score {float(art.get('score', 0)):.2f})")
+        score = float(art.get("score", 0))
+        label = "artwork matches" if score >= STRONG_ART_SCORE else "weak art similarity"
+        reasons.append(f"{label} ({art.get('method', 'embedding')}, score {score:.2f})")
     if not reasons:
         reasons.append("weak match: neither the name, set code nor artwork was confirmed")
     return reasons
@@ -172,14 +218,16 @@ def identify(data: bytes, *, rotation: int = 0, max_candidates: int = 5) -> Dict
     """
     if not SCANNER_AVAILABLE:
         raise ScannerUnavailable(status()["message"])
-    frame = _rotate(_decode(data), rotation)
+    check_dimensions(data)  # cheap header check before waiting for the scanner
     manager = _manager()
     if manager.scanner is None:
         raise ScannerUnavailable(status()["message"])
-    if not _lock.acquire(timeout=QUEUE_TIMEOUT):
+    lock = manager.inference_lock
+    if not lock.acquire(timeout=QUEUE_TIMEOUT):
         raise ScannerBusy("The scanner is busy with other scans; try again shortly")
     started = time.monotonic()
     try:
+        frame = _rotate(_decode(data), rotation)  # one decoded photo in memory at a time
         report = _run_pipeline(manager, frame)
         padded = False
         if report.get("no_card_detected") or not (report.get("match_result") or {}).get("candidates"):
@@ -187,7 +235,7 @@ def identify(data: bytes, *, rotation: int = 0, max_candidates: int = 5) -> Dict
             if not retry.get("no_card_detected") and (retry.get("match_result") or {}).get("candidates"):
                 report, padded = retry, True
     finally:
-        _lock.release()
+        lock.release()
 
     from src.services.scanner.models import OCRResult
 
@@ -220,6 +268,7 @@ def identify(data: bytes, *, rotation: int = 0, max_candidates: int = 5) -> Dict
             "language": language,
             "first_edition": first_edition,
             "score": float(cand.get("score", 0.0)),
+            # Card-identity confidence; printing certainty is given by "ambiguous".
             "confidence": round(min(1.0, float(cand.get("score", 0.0)) / 100.0), 3),
             "why": _why(cand, report),
         })
@@ -240,11 +289,14 @@ def identify(data: bytes, *, rotation: int = 0, max_candidates: int = 5) -> Dict
         "edition_confidence": float(result.edition_confidence) if result else 0.0,
         "orientation_angle": int(report.get("orientation_angle", 0)),
         "added_border": padded,
-        "ocr": {"card_name": getattr(ocr, "card_name", None), "set_code": getattr(ocr, "set_id", None)} if ocr else None,
+        "ocr": {"card_name": getattr(ocr, "card_name", None), "set_code": getattr(ocr, "set_id", None),
+                "card_name_fuzzy": bool(getattr(ocr, "card_name_fuzzy", False)),
+                "card_name_alternatives": list(getattr(ocr, "card_name_alternatives", None) or [])} if ocr else None,
         "seconds": round(time.monotonic() - started, 2),
         "photo_stored": False,
         "expires_in_seconds": SCAN_TTL_SECONDS,
     }
     _remember({"scan_id": scan_id, "created": time.time(), "candidates": candidates,
-               "language": language, "first_edition": first_edition})
+               "language": language, "first_edition": first_edition,
+               "commit_lock": threading.Lock(), "committed": None})
     return response
