@@ -456,3 +456,176 @@ def test_library_mutation_hooks_sync_active_editor_deck(tmp_path):
             assert page.state["current_deck_name"] is None
 
     asyncio.run(_run())
+
+
+def test_r1_01_bulk_move_matches_active_deck_by_group_and_filename(tmp_path):
+    pm, svc, ctrl = _make_controller(tmp_path)
+    svc.create_folder("Meta")
+    svc.create_folder("Meta/TCG")
+    svc.create_folder("Fun")
+    svc.create_folder("Archive")
+    pm.save_deck(Deck(name="Blue-Eyes", main=[89631139]), "Blue-Eyes.ydk", "Meta/TCG")
+    pm.save_deck(Deck(name="Blue-Eyes", main=[1001]), "Blue-Eyes.ydk", "Fun")
+
+    page = _make_stubbed_page(initial_view="editor")
+    page.render_workspace_topbar = MagicMock()
+    page.render_header = MagicMock()
+    page.state["current_deck"] = Deck(name="Blue-Eyes", main=[89631139])
+    page.state["current_deck_name"] = "Blue-Eyes"
+    page.state["current_deck_group"] = "Meta/TCG"
+
+    async def _fake_io(fn, *a, **kw):
+        return fn(*a, **kw)
+
+    async def _run():
+        with patch("src.ui.deck_builder.persistence", pm), patch(
+            "src.ui.deck_builder.run.io_bound", side_effect=_fake_io
+        ):
+            # 1. Bulk-move same-named deck from Fun -> Archive: active Meta/TCG deck must NOT be remapped
+            ctrl.toggle_select("Fun/Blue-Eyes.ydk")
+            source_items = list(ctrl.selected_items())
+            res = ctrl.bulk_move_selected("Archive")
+            assert res["errors"] == []
+            await page._handle_library_mutation_complete(
+                "bulk_move",
+                {"destination": "Archive", "source_items": source_items, "result": res},
+            )
+            assert page.state["current_deck_group"] == "Meta/TCG"
+
+            # 2. Bulk-move active Meta/TCG/Blue-Eyes.ydk -> Archive collides (error): must NOT remap
+            ctrl.toggle_select("Meta/TCG/Blue-Eyes.ydk")
+            source_items_err = list(ctrl.selected_items())
+            res_err = ctrl.bulk_move_selected("Archive")
+            assert len(res_err["errors"]) == 1
+            await page._handle_library_mutation_complete(
+                "bulk_move",
+                {"destination": "Archive", "source_items": source_items_err, "result": res_err},
+            )
+            assert page.state["current_deck_group"] == "Meta/TCG"
+
+            # 3. Bulk-move active Meta/TCG/Blue-Eyes.ydk -> Fun succeeds: MUST remap to Fun
+            ctrl.clear_selection()
+            ctrl.toggle_select("Meta/TCG/Blue-Eyes.ydk")
+            source_items_ok = list(ctrl.selected_items())
+            res_ok = ctrl.bulk_move_selected("Fun")
+            assert res_ok["errors"] == []
+            assert res_ok["moved"] == [("Fun", "Blue-Eyes.ydk")]
+            await page._handle_library_mutation_complete(
+                "bulk_move",
+                {"destination": "Fun", "source_items": source_items_ok, "result": res_ok},
+            )
+            assert page.state["current_deck_group"] == "Fun"
+            assert pm.load_ui_state().get("deck_builder_last_deck_group") == "Fun"
+
+    asyncio.run(_run())
+
+
+def test_r1_02_delete_folder_move_to_main_collision_updates_active_deck_name(tmp_path):
+    pm, svc, ctrl = _make_controller(tmp_path)
+    svc.create_folder("Meta")
+    svc.create_folder("Meta/TCG")
+    pm.save_deck(Deck(name="Blue-Eyes", main=[89631139]), "Blue-Eyes.ydk", "main")
+    pm.save_deck(Deck(name="Blue-Eyes", main=[1002]), "Blue-Eyes.ydk", "Meta/TCG")
+
+    page = _make_stubbed_page(initial_view="editor")
+    page.render_workspace_topbar = MagicMock()
+    page.render_header = MagicMock()
+    page.state["current_deck"] = Deck(name="Blue-Eyes", main=[1002])
+    page.state["current_deck_name"] = "Blue-Eyes"
+    page.state["current_deck_group"] = "Meta/TCG"
+
+    async def _fake_io(fn, *a, **kw):
+        return fn(*a, **kw)
+
+    async def _run():
+        with patch("src.ui.deck_builder.persistence", pm), patch(
+            "src.ui.deck_builder.run.io_bound", side_effect=_fake_io
+        ):
+            moved = ctrl.delete_folder("Meta", mode="move_to_main")
+            assert moved == [("Meta/TCG", "Blue-Eyes.ydk", "Blue-Eyes (2).ydk")]
+            await page._handle_library_mutation_complete(
+                "delete_folder",
+                {"folder": "Meta", "mode": "move_to_main", "moved": moved},
+            )
+
+    asyncio.run(_run())
+
+    assert page.state["current_deck_group"] == "main"
+    assert page.state["current_deck_name"] == "Blue-Eyes (2)"
+    assert page.state["current_deck"].name == "Blue-Eyes (2)"
+    ui_state = pm.load_ui_state()
+    assert ui_state.get("deck_builder_last_deck_group") == "main"
+    assert ui_state.get("deck_builder_last_deck") == "Blue-Eyes (2)"
+    # Original main/Blue-Eyes.ydk remains untouched
+    assert pm.load_deck("Blue-Eyes.ydk", "main").main == [89631139]
+    assert pm.load_deck("Blue-Eyes (2).ydk", "main").main == [1002]
+
+
+def test_r1_03_delete_folder_delete_contents_only_cancels_saves_inside_subtree(tmp_path):
+    pm, svc, _ctrl = _make_controller(tmp_path)
+    svc.create_folder("Archive")
+    svc.create_folder("Meta")
+    svc.create_folder("Meta/TCG")
+    svc.create_folder("Meta2")
+    pm.save_deck(Deck(name="Blue-Eyes", main=[89631139]), "Blue-Eyes.ydk", "main")
+    pm.save_deck(Deck(name="Other", main=[2001]), "Other.ydk", "Meta2")
+    pm.save_deck(Deck(name="Yubel", main=[1002]), "Yubel.ydk", "Meta/TCG")
+
+    page = _make_stubbed_page(initial_view="editor")
+    page.render_workspace_topbar = MagicMock()
+    page.render_header = MagicMock()
+
+    async def _fake_io(fn, *a, **kw):
+        return fn(*a, **kw)
+
+    async def _run():
+        with patch("src.ui.deck_builder.persistence", pm), patch(
+            "src.ui.deck_builder.run.io_bound", side_effect=_fake_io
+        ):
+            # 1. Deleting unrelated folder Archive flushes pending save on main/Blue-Eyes.ydk
+            page.state["current_deck"] = Deck(name="Blue-Eyes", main=[89631139, 1001])
+            page.state["current_deck_name"] = "Blue-Eyes"
+            page.state["current_deck_group"] = "main"
+            page._pending_save_payload = (
+                Deck(name="Blue-Eyes", main=[89631139, 1001]),
+                "Blue-Eyes.ydk",
+                "main",
+            )
+            await page.library_view._notify_before_mutation(
+                None, True, affected_folder="Archive"
+            )
+            assert page._pending_save_payload is None
+            assert pm.load_deck("Blue-Eyes.ydk", "main").main == [89631139, 1001]
+
+            # 2. Deleting Meta does NOT cancel pending save on sibling prefix Meta2/Other.ydk
+            page.state["current_deck"] = Deck(name="Other", main=[2001, 9999])
+            page.state["current_deck_name"] = "Other"
+            page.state["current_deck_group"] = "Meta2"
+            page._pending_save_payload = (
+                Deck(name="Other", main=[2001, 9999]),
+                "Other.ydk",
+                "Meta2",
+            )
+            await page.library_view._notify_before_mutation(
+                None, True, affected_folder="Meta"
+            )
+            assert page._pending_save_payload is None
+            assert pm.load_deck("Other.ydk", "Meta2").main == [2001, 9999]
+
+            # 3. Deleting Meta DOES cancel pending save on nested Meta/TCG/Yubel.ydk
+            page.state["current_deck"] = Deck(name="Yubel", main=[1002, 7777])
+            page.state["current_deck_name"] = "Yubel"
+            page.state["current_deck_group"] = "Meta/TCG"
+            page._pending_save_payload = (
+                Deck(name="Yubel", main=[1002, 7777]),
+                "Yubel.ydk",
+                "Meta/TCG",
+            )
+            await page.library_view._notify_before_mutation(
+                None, True, affected_folder="Meta"
+            )
+            assert page._pending_save_payload is None
+            # Pending edit was canceled, NOT written to disk
+            assert pm.load_deck("Yubel.ydk", "Meta/TCG").main == [1002]
+
+    asyncio.run(_run())
