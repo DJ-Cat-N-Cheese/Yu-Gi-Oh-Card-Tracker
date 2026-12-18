@@ -784,7 +784,9 @@ def test_r1_04_fetch_and_import_url_offloads_to_thread_and_local_file_honors_fla
         save_offers=True,
     )
     assert out_offers_only.ok is True
-    assert "89631139" not in svc2.daily_pricing
+    # No daily (chart) price was saved; the market view only shows the lowest offer (#574 D1).
+    assert not svc2.history.query(card_id="89631139", source="cardmarket-chart")
+    assert [s["source"] for s in svc2.history.query(card_id="89631139")] == ["cardmarket-offer"]
     assert "89631139" in svc2.offers_pricing
 
     # 3. Verify fetch_and_import_url offloads sync parse/save to a worker thread

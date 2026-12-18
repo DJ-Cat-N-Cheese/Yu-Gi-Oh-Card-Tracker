@@ -74,7 +74,7 @@ def test_navigation_covers_every_protected_route():
     nav_routes = {route for _, route in NAV_ITEMS}
     assert nav_routes | {'/settings'} == {
         '/', '/collection', '/storage', '/sets', '/decks', '/playtest', '/bulk_add',
-        '/scan', '/import', '/db_editor', '/history', '/settings',
+        '/scan', '/import', '/purchases', '/db_editor', '/history', '/settings',
     }
 
 

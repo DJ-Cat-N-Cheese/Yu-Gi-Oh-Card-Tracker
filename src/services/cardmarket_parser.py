@@ -53,6 +53,65 @@ class ParsedRow:
     set_condition: str = "" # Full condition name
     failure_reason: Optional[str] = None
 
+@dataclass
+class OrderMeta:
+    """Order-level data of a Cardmarket purchase export (all optional)."""
+    order_id: Optional[str] = None
+    seller: Optional[str] = None
+    order_date: Optional[str] = None  # YYYY-MM-DD
+    article_value: Optional[float] = None
+    shipping: Optional[float] = None
+    fees: Optional[float] = None  # trustee service / payment fees
+    total: Optional[float] = None
+    currency: str = "EUR"
+
+
+_META_ID = re.compile(r'(?:Order|Bestellung|Shipment|Sendung)\s*(?:ID|Nr\.?|number|#)?\s*[:#]?\s*#?\s*(\d{5,})', re.IGNORECASE)
+_META_SELLER = re.compile(r'^(?:Seller|Verk(?:ä|ae)ufer)\s*:?\s+(.+?)\s*$', re.IGNORECASE)
+_META_DATE_LABELLED = re.compile(r'(?:Date|Datum|Paid|Bezahlt|Bought|Gekauft)\s*(?:on|am)?\s*:?\s*(\d{1,2})[./](\d{1,2})[./](\d{4})', re.IGNORECASE)
+_META_DATE_ISO = re.compile(r'(?:Date|Datum|Paid|Bezahlt)\s*:?\s*(\d{4})-(\d{2})-(\d{2})', re.IGNORECASE)
+_META_AMOUNT = re.compile(r'([\d.,]+\s*(?:EUR|USD|GBP|CHF|€|\$))', re.IGNORECASE)
+
+
+def parse_order_meta(text: str) -> OrderMeta:
+    """Best-effort extraction of order id, seller, date and totals from an order export."""
+    meta = OrderMeta()
+    for raw in text.split('\n'):
+        line = raw.strip()
+        if not line:
+            continue
+        if meta.order_id is None:
+            m = _META_ID.search(line)
+            if m:
+                meta.order_id = m.group(1)
+        if meta.seller is None:
+            m = _META_SELLER.match(line)
+            if m:
+                meta.seller = m.group(1).strip()
+        if meta.order_date is None:
+            m = _META_DATE_LABELLED.search(line)
+            if m:
+                meta.order_date = f"{m.group(3)}-{int(m.group(2)):02d}-{int(m.group(1)):02d}"
+            else:
+                m = _META_DATE_ISO.search(line)
+                if m:
+                    meta.order_date = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
+        amount = _META_AMOUNT.search(line)
+        if not amount:
+            continue
+        value, currency = _parse_cm_price(amount.group(1))
+        lowered = line.lower()
+        if lowered.startswith(("article value", "merchandise value", "artikelwert", "warenwert")):
+            meta.article_value, meta.currency = value, currency
+        elif lowered.startswith(("shipping", "versand")):
+            meta.shipping = value
+        elif lowered.startswith(("trustee service", "treuhandservice", "fees", "gebühren")):
+            meta.fees = round((meta.fees or 0.0) + (value or 0.0), 2)
+        elif lowered.startswith(("total", "gesamt")):
+            meta.total, meta.currency = value, currency
+    return meta
+
+
 class CardmarketParser:
 
     # Mapping Cardmarket codes to internal full names

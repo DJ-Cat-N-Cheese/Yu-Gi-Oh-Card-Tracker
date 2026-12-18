@@ -25,6 +25,7 @@ from src.ui.storage import storage_page
 from src.ui.auth import complete_login_callback, login_page
 from src.ui.settings import settings_page
 from src.ui.history import history_page
+from src.ui.purchases import purchases_page
 from src.core.audit import audit
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
@@ -40,6 +41,18 @@ app.include_router(api_backup_router)
 app.include_router(build_docs_router([api_router, api_auth_router, api_backup_router]))
 # Write any history entries that were spooled because a previous write failed.
 app.on_startup(audit.recover)
+
+
+def _migrate_scanner_timestamps() -> None:
+    import threading
+    from src.core.persistence import persistence
+    from src.services.scan_timestamp_migration import migrate_all
+
+    threading.Thread(target=migrate_all, args=(persistence,), name="scan-timestamp-migration", daemon=True).start()
+
+
+# #573: move scanner timestamps out of purchase_date once (idempotent, audited, off the event loop).
+app.on_startup(_migrate_scanner_timestamps)
 # Keep retrying them in the background (every 60 s while any are waiting).
 app.on_startup(audit.start_retry_worker)
 # One-time: move catalog edits made before the overlay existed into it (retries while offline).
@@ -123,6 +136,11 @@ def db_editor():
 @ui.page('/settings')
 def settings():
     create_layout(settings_page)
+
+@ui.page('/purchases')
+def purchases(request: Request):
+    order_id = request.query_params.get('order')
+    create_layout(lambda: purchases_page(order_id))
 
 @ui.page('/history')
 def history(request: Request):

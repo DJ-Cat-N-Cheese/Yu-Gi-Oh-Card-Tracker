@@ -241,6 +241,17 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/settings", "admin"),
     ("PATCH", "/api/v1/settings/app", "admin"),
     ("PATCH", "/api/v1/settings/scanner", "admin"),
+    ("GET", "/api/v1/prices/history?card_id=1", "read"),
+    ("GET", "/api/v1/prices/latest?card_id=1", "read"),
+    ("POST", "/api/v1/prices/points", "write"),
+    ("POST", "/api/v1/prices/points/batch", "write"),
+    ("GET", "/api/v1/purchases", "read"),
+    ("GET", "/api/v1/purchases/summary", "read"),
+    ("GET", "/api/v1/purchases/cards/1", "read"),
+    ("GET", "/api/v1/purchases/PX", "read"),
+    ("POST", "/api/v1/purchases", "write"),
+    ("PUT", "/api/v1/purchases/PX", "write"),
+    ("DELETE", "/api/v1/purchases/PX?remove_cards=false", "write"),
     ("GET", "/api/v1/scan/status", "read"),
     ("POST", "/api/v1/scan", "write"),
     ("POST", "/api/v1/scan/X/commit", "write"),
@@ -270,6 +281,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
     def to_template(path: str) -> str:
         path = re.sub(r"\?.*$", "", path)
         path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
+        path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
         path = path.replace("/scan/X/", "/scan/{scan_id}/")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 

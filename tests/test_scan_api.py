@@ -27,11 +27,12 @@ ASH, CAT, ABAKI = 14558127, 24140059, 12694768
 
 
 def have_images(*ids):
-    return scan_api.SCANNER_AVAILABLE and all(os.path.exists(os.path.join(IMAGES, f"{i}.jpg")) for i in ids)
+    return (scan_api.SCANNER_AVAILABLE and os.path.exists(os.path.join(REPO, "data", "db", "card_db.json"))
+            and all(os.path.exists(os.path.join(IMAGES, f"{i}.jpg")) for i in ids))
 
 
 needs_scanner = pytest.mark.skipif(not have_images(ASH, CAT, ABAKI),
-                                   reason="scanner dependencies or local card images (data/images) not available")
+                                   reason="scanner dependencies, local card images (data/images) or card database not available")
 
 
 def _app(tmp_path, monkeypatch, *, real_db):
@@ -300,6 +301,15 @@ def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monke
     # The pipeline reads data/images and its art-index cache relative to the working directory.
     # Collections, keys and the audit log stay isolated by the fixture.
     monkeypatch.chdir(REPO)
+    # Match against the checkout's card database (read only): ygo_api fixed its data dir at
+    # import (pytest's temporary cwd), and other tests may leave a fake card list in the cache
+    # or a catalog overlay there.
+    from src.services import ygo_api
+    from src.services.catalog_overlay import OverlayStore
+
+    monkeypatch.setattr(ygo_api, "DB_DIR", os.path.join(REPO, "data", "db"))
+    monkeypatch.setattr(common.ygo_service, "_cards_cache", {})
+    monkeypatch.setattr(common.ygo_service, "overlay", OverlayStore(lambda: str(api.tmp / "overlay.json")))
     c = api.client
     r = c.post("/api/v1/scan", files={"file": ("ash.jpg", photo(ASH), "image/jpeg")})
     assert r.status_code == 200, r.text

@@ -2,6 +2,8 @@ from nicegui import ui, run
 from src.core.persistence import persistence
 from src.services.ygo_api import ygo_service
 from src.core.config import config_manager
+from src.services.purchases_service import purchases_service
+from datetime import datetime
 from src.ui.collection import get_display_price_for_variant
 from src.ui.theme import CHART_COLORS, METRIC_VALUE_CLASSES, page_header
 import logging
@@ -119,6 +121,12 @@ async def load_dashboard_data(filename=None):
         else:
             stats['collection_name'] = "No Collection Selected"
 
+        try:
+            stats['spend'] = await run.io_bound(purchases_service.spend_summary)
+        except Exception as e:
+            logger.error(f"Failed to load purchase summary: {e}")
+            stats['spend'] = None
+
         return stats, files, selected_file
 
     except Exception as e:
@@ -171,6 +179,16 @@ def render_metrics(stats):
         metric_card('Total DB Variants', f"{stats['total_db_variants']:,}", 'layers', 'primary')
         metric_card('Completion (Variants)', f"{stats['completion_variants_pct']:.1f}%", 'donut_large', 'info')
         metric_card('Total Quantity', f"{stats['total_qty']:,}", 'format_list_numbered', 'primary')
+
+        spend = stats.get('spend')
+        if spend and spend.get('orders'):
+            amounts = " · ".join(f"{v['total']:,.2f} {cur}" for cur, v in sorted(spend['per_currency'].items()))
+            this_month = datetime.now().strftime('%Y-%m')
+            month = spend['per_month'].get(this_month, {})
+            month_text = " · ".join(f"{v:,.2f} {cur}" for cur, v in sorted(month.items())) or "nothing"
+            with ui.link(target='/purchases').classes('no-underline flex-1 flex'):
+                metric_card('Purchases (Spend)', amounts, 'shopping_cart', 'secondary',
+                            sub_text=f"{spend['orders']} order(s) · this month: {month_text}")
 
 MAX_PIE_SLICES = 8
 

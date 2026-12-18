@@ -1,8 +1,10 @@
-from nicegui import ui, run
+from nicegui import background_tasks, ui, run
 from src.core.models import ApiCardSet
 from src.services.ygo_api import ApiCard, ygo_service
 from src.services.image_manager import image_manager
 from src.services.pricing_service import pricing_service
+from src.services.purchases_service import purchases_service
+from src.services.async_utils import io_bound
 from src.core.utils import transform_set_code, generate_variant_id, normalize_set_code, extract_language_code, LANGUAGE_COUNTRY_MAP
 from src.core.constants import CARD_CONDITIONS
 from typing import List, Optional, Dict, Set, Callable, Any
@@ -807,15 +809,13 @@ class SingleCardView:
                                 matched_variant_id = generate_variant_id(card.id, final_code, input_state['rarity'], input_state['image_id'])
 
                             has_cm_daily = False
-                            if matched_variant_id and c_id_str in pricing_service.daily_pricing:
-                                var_prices = pricing_service.daily_pricing[c_id_str].get(matched_variant_id, {})
-                                cm_prices = var_prices.get('cardmarket', {})
-                                if cm_prices:
-                                    # Get the most recent date
-                                    latest_date = sorted(cm_prices.keys())[-1]
-                                    latest_price = cm_prices[latest_date]
-                                    lbl_cm.text = f"€{latest_price:.2f}"
-                                    has_cm_daily = True
+                            # The printing's newest EUR market value, else the card-level one (D4).
+                            info = pricing_service.market_price_info(c_id_str, matched_variant_id)
+                            if info is not None and info.get("price") is not None:
+                                lbl_cm.text = f"€{float(info['price']):.2f}"
+                                has_cm_daily = True
+                                source_text = pricing_service.describe_market_source(info)
+                                lbl_cm.props(f'title="{source_text}"' if source_text else 'title=""')
 
                             if not has_cm_daily:
                                 # Fallback to default cardmarket price
@@ -823,6 +823,7 @@ class SingleCardView:
                                 if card.card_prices and card.card_prices[0].cardmarket_price:
                                     default_cm = f"€{card.card_prices[0].cardmarket_price}"
                                 lbl_cm.text = default_cm
+                                lbl_cm.props('title="YGOPRODeck card price"' if default_cm != '-' else 'title=""')
 
                             cur_owned, locations_text = get_ownership_text(
                                 input_state['set_base_code'],
@@ -841,6 +842,31 @@ class SingleCardView:
                             render_chart()
 
                         chart_container = ui.element('div').classes('oy-single-card-chart w-full mb-5')
+                        purchases_container = ui.element('div').classes('w-full mb-5').props('data-testid="variant-purchases"')
+
+                        async def render_purchases(var_id: str) -> None:
+                            try:
+                                rows = await io_bound(purchases_service.purchases_for_variant, card.id, var_id)
+                                basis = await io_bound(purchases_service.cost_basis, card.id, var_id)
+                            except Exception as exc:
+                                logger.warning("Could not load purchases for %s: %s", var_id, exc)
+                                return
+                            if purchases_container.is_deleted:
+                                return
+                            purchases_container.clear()
+                            if not rows:
+                                return
+                            with purchases_container:
+                                ui.label('Purchase History').classes('text-sm font-bold text-gray-300 mb-1')
+                                for cur, b in sorted(basis.items()):
+                                    ui.label(f"Cost basis: {b['quantity']} bought, average {b['average']:.2f} {cur}"
+                                             ).classes('text-xs text-gray-400')
+                                for r in rows[:20]:
+                                    parts = [r['order_date'] or 'No date', r['seller'] or r['platform'],
+                                             f"{r['quantity']}× {r['unit_price']:.2f} {r['currency']}",
+                                             r['condition'] or '', r['language'] or '',
+                                             '1st Edition' if r.get('first_edition') else ('Unlimited' if r.get('first_edition') is False else '')]
+                                    ui.link(' · '.join(p for p in parts if p), f"/purchases?order={r['order_id']}").classes('text-xs block')
 
                         def calculate_daily_averages(card_id: str, var_id: str) -> List[Dict[str, float]]:
                             if not card_id or not var_id:
@@ -896,6 +922,7 @@ class SingleCardView:
                                 matched_variant_id = generate_variant_id(card.id, final_code, input_state['rarity'], input_state['image_id'])
 
                             daily_averages = calculate_daily_averages(card.id, matched_variant_id)
+                            background_tasks.create(render_purchases(matched_variant_id), name='variant-purchases')
 
                             with chart_container:
                                 if daily_averages:

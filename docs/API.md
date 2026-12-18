@@ -109,6 +109,8 @@ nested folders as `Tournament/2026`). Every file and folder name is checked agai
 | Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
 | History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`), `POST /history/legacy-import?dry_run=` (**admin**, legacy changelogs into history) |
 | Scan | `GET /scan/status`, `POST /scan`, `POST /scan/{scan_id}/commit` (see "Photo scan" below) |
+| Prices | `GET /prices/history`, `GET /prices/latest`, `POST /prices/points`, `POST /prices/points/batch` (see "Prices" below) |
+| Purchases | `GET/POST /purchases`, `GET /purchases/summary`, `GET /purchases/cards/{card_id}`, `GET/PUT/DELETE /purchases/{id}` (see "Purchases" below) |
 | Backup | **admin** only: `GET /backup/export?images=true|false` (zip download), `POST /backup/restore?mode=replace|merge&dry_run=true|false` (the zip as the body; dry run by default). See `docs/Settings.md` |
 
 Every change is recorded in the history with the calling key as actor. A key's mutating request is one history batch: its correlation id is returned in the `X-OpenYuGi-Correlation-Id` response header (a client may propose one in the request header of the same name, 8–64 letters, digits, `-`, `_`; it is accepted only if no other key used it), so `GET /history?correlation_id=...` finds exactly that call's entries. Conflicts give `409`
@@ -239,3 +241,37 @@ curl -s -X PATCH -H "Authorization: Bearer $ADMIN_KEY" -H "Content-Type: applica
 ```
 
 The full list of routes, request bodies and responses is in `/api/docs`.
+
+## Prices (`/api/v1/prices`)
+
+Price history keeps every price as a point with its **source**, **currency**, **price type** and **date**, optionally narrowed to condition, language and edition. Subjects are a printing (`variant`: `card_id` + `variant_id`), a whole card (`card`), a set product (`set`: `set_code` + `product`, e.g. `booster-box`) or a sealed product (`product`: `name`).
+
+- `GET /prices/history?card_id=…|variant_id=…|set_code=…|product=…` (read): matching series with their points; filter further with `source`, `currency`, `price_type`, `kind`, `since`, `until`.
+- `GET /prices/latest?…` (read): the newest point of each matching series.
+- `POST /prices/points` (write): one point; invalid points return 422.
+- `POST /prices/points/batch` (write): up to 5000 points; invalid ones are listed in `rejected`, the rest are stored.
+
+Validation: price positive and at most 1,000,000; currency from a fixed list (EUR, USD, GBP, CHF, JPY, …); date not in the future; source is a known source (`manual`, `cardmarket-priceguide`, `cardmarket-chart`, `cardmarket-offer`, `cardmarket-purchase`, `purchase`, `ygoprodeck-cardmarket`, `ygoprodeck-tcgplayer`, `ygoprodeck-setprice`, `legacy-daily`) or `agent:<name>` for agents. A point more than 5× above or below the series' nearest earlier value (or the nearest later one if there is none) is stored with `"flag": "outlier"` and its index is returned in `outliers`. One value is kept per series and timestamp: writing the same date again replaces it.
+
+```bash
+# An agent records a price it found (write scope)
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{
+  "subject": {"kind": "variant", "card_id": "89631139", "variant_id": "<variant id>"},
+  "source": "agent:price-scout", "currency": "EUR", "price_type": "low", "price": 12.5,
+  "observed_at": "2026-12-18", "condition": "Near Mint", "source_url": "https://…"}' \
+  $OPENYUGI/api/v1/prices/points
+```
+
+The value screens (collection value, card view, dashboard) show the newest **EUR market** value per printing from any market source: Cardmarket price guide and chart, `manual`, `agent:*` points, the legacy daily prices and, on days without another value, the lowest Cardmarket offer. YGOPRODeck's Cardmarket price is card-level: it is stored on the card, never on its printings, and is shown for a printing only when that printing has no EUR market price of its own (the tooltip then says "card-level"). Purchase prices and non-EUR prices never feed them. Hovering a card's Cardmarket price shows its source and date.
+
+Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` and `cardmarket_offers_pricing.json` are imported into it on start (as sources `legacy-daily` and `cardmarket-offer`, EUR) and left on disk unchanged. Each file's hash is kept in `migrated_from`: a legacy file that appears or changes later (for example after copying data from another machine) is imported again, adding only points that are not stored yet. A broken legacy file is logged and skipped.
+
+## Purchases (`/api/v1/purchases`)
+
+- `GET /purchases` (read): orders, newest first, plus totals; filters `platform`, `seller`, `since`, `until`, `card_id`, `q`.
+- `GET /purchases/summary`, `GET /purchases/{id}`, `GET /purchases/cards/{card_id}?variant_id=…` (purchase history and cost basis).
+- `POST /purchases` (write): record an order; 409 when the platform's order id was already recorded (`?allow_duplicate=true` overrides; orders whose import was undone are ignored). Card items with a price and an order date also become `purchase` price points. An item's `collection` must name an existing collection (422 otherwise); `condition` and `language` use the collection API's values. Recording an order adds no cards: an item is linked for `remove_cards` only when it is sent with `"added_to_collection": true` (the caller added those cards itself).
+- `PUT /purchases/{id}` (write): replace an order's fields.
+- `DELETE /purchases/{id}?remove_cards=true|false` (write): `remove_cards` is required. `true` also removes the cards the order added to its collections; `false` keeps them. Orders whose import was undone (`"status": "undone"`) never remove cards. The order's purchase price points are removed with it.
+
+Storage: `data/purchases/purchases.json`.

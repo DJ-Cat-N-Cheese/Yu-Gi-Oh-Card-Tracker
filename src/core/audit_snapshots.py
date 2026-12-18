@@ -69,6 +69,8 @@ def _collection_snapshot_from_model(collection: Any) -> Dict[str, Any]:
                     "market_value": entry.market_value,
                     "purchase_date": entry.purchase_date,
                 }
+                if entry.scanned_at:
+                    row["scanned_at"] = entry.scanned_at
                 _add_entry(entries, _entry_key(card.card_id, variant.variant_id, row), row)
     storage = {s.name: s.model_dump(mode="json") for s in collection.storage_definitions}
     meta = {"name": collection.name, "description": collection.description}
@@ -218,7 +220,7 @@ def collection_from_full(full: Mapping[str, Any]) -> Any:
             card.variants.append(variant)
         variant.entries.append(CollectionEntry(**{
             k: row[k] for k in ("condition", "language", "first_edition", "storage_location", "storage_position",
-                                "quantity", "purchase_price", "market_value", "purchase_date") if k in row
+                                "quantity", "purchase_price", "market_value", "purchase_date", "scanned_at") if k in row
         }))
     meta = full.get("meta") or {}
     return Collection(

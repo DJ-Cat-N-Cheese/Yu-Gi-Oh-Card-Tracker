@@ -527,6 +527,41 @@ def test_a_key_cannot_join_another_keys_correlation_id(app_env):
     assert actors == {"agent-write"}
 
 
+def test_price_and_purchase_tools_against_the_real_routes(app_env, tmp_path, monkeypatch):
+    """#603: the prices_/purchases_ tools find the real routes via openapi.json and work end to end."""
+    from src.api import routes_prices, routes_purchases
+    from src.services.price_history import PriceHistoryStore
+    from src.services.purchases_service import PurchasesService
+
+    history = PriceHistoryStore(path=str(tmp_path / "ph.json"), legacy_daily_path=str(tmp_path / "x1"),
+                                legacy_offers_path=str(tmp_path / "x2"))
+    monkeypatch.setattr(routes_prices.pricing_service, "history", history)
+    monkeypatch.setattr(routes_purchases, "purchases_service", PurchasesService(str(tmp_path / "purchases")))
+    monkeypatch.setattr(routes_prices, "io_bound", io_bound)
+    monkeypatch.setattr(routes_purchases, "io_bound", io_bound)
+    point = {"subject": {"kind": "variant", "card_id": "1", "variant_id": "v1"}, "source": "agent:scout",
+             "currency": "EUR", "price": 12.5, "observed_at": "2026-12-01", "price_type": "low"}
+    order = {"platform": "cardmarket", "external_order_id": "MCP-1", "seller": "FictionalShop",
+             "order_date": "2026-12-01", "currency": "EUR",
+             "items": [{"kind": "card", "card_id": 1, "card_name": "Blue-Eyes White Dragon", "quantity": 1,
+                        "unit_price": 9.5, "collection": "main.json"}]}
+    whoami, recorded, latest, bought, orders = run(_calls(
+        app_env.api("write"),
+        ("info_whoami", {}),
+        ("prices_record", {"points": [point]}),
+        ("prices_query", {"card_id": "1"}),
+        ("purchases_record", {"order": order}),
+        ("purchases_list", {"params": {"seller": "fictional"}}),
+    ))
+    assert _data(whoami)["features"]["prices"] is True and _data(whoami)["features"]["purchases"] is True
+    assert _data(recorded)["result"]["accepted"] == 1 and _data(recorded)["correlation_id"]
+    assert _data(latest)[0]["point"]["p"] == 12.5
+    assert _data(bought)["purchase"]["external_order_id"] == "MCP-1"
+    assert [o["external_order_id"] for o in _data(orders)["orders"]] == ["MCP-1"]
+    entries = [e for e in audit.iter_entries() if e["entity_type"] in ("price", "purchase")]
+    assert entries and all(e["actor"]["name"] == "agent-write" and e.get("via") == "mcp" for e in entries)
+
+
 def test_backup_export_against_the_real_backup_routes(app_env, tmp_path, monkeypatch):
     """#602 merged: the tool finds GET /api/v1/backup/export in the app's OpenAPI and saves a
     verified bundle in OPENYUGI_MCP_OUTPUT_DIR only; write keys are refused by the API."""
