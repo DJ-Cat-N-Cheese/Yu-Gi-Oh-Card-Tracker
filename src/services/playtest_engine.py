@@ -1347,7 +1347,23 @@ class PlaytestEngine:
             raise ValueError(f"Card {material_id!r} is not an attached Xyz material")
 
         dest_player = normalize_player(target_player) if target_player is not None else mat.owner
-        return self.move_card(material_id, dest_player, target_zone)
+        host = next(
+            (c for c in self._field_cards() if any(m.instance_id == material_id for m in c.attached_xyz)),
+            None,
+        )
+        card, info = self._relocate(material_id, dest_player, target_zone)
+        host_txt = f" from {host.name}" if host is not None else ""
+        self._log(f"Detached {card.name}{host_txt} to {info['dest_label']}.", actor=info["actor"])
+        return card
+
+    def _field_cards(self) -> List[CardInstance]:
+        cards: List[CardInstance] = [c for c in self.state.emz if c is not None]
+        for board in self.state.players.values():
+            cards.extend(c for c in board.mmz if c is not None)
+            cards.extend(c for c in board.stz if c is not None)
+            if board.field_zone is not None:
+                cards.append(board.field_zone)
+        return cards
 
     # ------------------------------------------------------------------
     # Tokens & Counters

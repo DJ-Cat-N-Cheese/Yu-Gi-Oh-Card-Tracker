@@ -342,12 +342,14 @@ PLAYTEST_BOARD_CSS = """
   padding: 1px 2px;
   background: rgba(5, 8, 18, 0.86);
   font-family: var(--oy-font-mono);
-  font-size: clamp(7px, calc(var(--cw) * 0.13), 11px);
+  font-size: clamp(6px, calc(var(--cw) * 0.115), 11px);
+  letter-spacing: -0.03em;
   font-weight: 900;
   color: #f8fafc;
   text-align: center;
   pointer-events: none;
   white-space: nowrap;
+  overflow: hidden;
 }
 
 /* Procedural card frame (shown until artwork is cached locally) */

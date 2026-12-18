@@ -318,3 +318,137 @@ def test_serializer_log_is_redacted_per_perspective(tmp_path):
     assert as_p1["log"][0]["actor"] == "p2"
     # Masked opponent card exposes no action kind either
     assert as_p1["players"]["p2"]["mmz"][0]["kind"] == "hidden"
+
+
+def test_detach_material_logs_host_and_destination():
+    engine = _engine()
+    link = engine.state.players["p1"].extra_deck[0]
+    mat = _hand(engine, 100)
+    engine.play(link.instance_id, "special_summon_atk", target_zone="EMZ", target_slot=0)
+    engine.attach_material(mat.instance_id, link.instance_id)
+    engine.detach_material(mat.instance_id, "GY")
+    assert engine.state.players["p1"].gy[0] is mat
+    assert engine.state.log[0].message == "Detached Monster 100 from Link Boss 500 to GY."
+
+
+# ---------------------------------------------------------------------------
+# Page controller: new client actions, robustness, artwork download
+# ---------------------------------------------------------------------------
+
+import asyncio  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
+from unittest.mock import AsyncMock, patch  # noqa: E402
+
+from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_JS  # noqa: E402
+from src.ui.playtest import PlaytestPage, collect_missing_card_images  # noqa: E402
+
+
+def _page(p2=True) -> PlaytestPage:
+    page = PlaytestPage()
+    page.api_card_map = _meta()
+    p2_deck = _deck([100, 101, 102, 103, 104, 105], name="Rival") if p2 else None
+    page.engine.start_duel(
+        _deck([100, 101, 102, 110, 111, 112, 113, 103, 104, 105]),
+        p2_deck,
+        seed=5,
+        reshuffle=False,
+        card_metadata=page.api_card_map,
+    )
+    page.duel_started = True
+    page.refresh_all = lambda: setattr(page, "last_serialized_state", page.build_view_payload())
+    return page
+
+
+def test_controller_play_attack_new_hand_actions():
+    page = _page()
+    eng = page.engine
+    mon = _hand(eng, 100)
+    with patch("src.ui.playtest.ui.notify"):
+        assert page.handle_board_action({
+            "action": "play", "instance_id": mon.instance_id, "verb": "normal_summon",
+            "target_zone": "MMZ", "target_slot": 3, "target_player": "p1",
+        }) is True
+        assert eng.state.players["p1"].mmz[3] is mon
+        assert page.last_serialized_state["log"][0]["message"] == "Normal Summoned Monster 100 to M4."
+
+        assert page.handle_board_action({"action": "attack", "instance_id": mon.instance_id}) is True
+        assert eng.state.log[0].message == "Monster 100 attacks directly."
+
+        assert page.handle_board_action({"action": "new_hand", "player": "p1"}) is True
+        assert len(eng.state.players["p1"].hand) == 5
+
+        # Occupied zone: rejected with a notification, state unchanged
+        other = eng.state.players["p1"].hand[0]
+        assert page.handle_board_action({
+            "action": "play", "instance_id": other.instance_id, "verb": "normal_summon", "target_slot": 3,
+        }) is False
+        assert other.zone == Zone.HAND
+
+
+def test_controller_rejects_malformed_payloads_without_raising():
+    page = _page()
+    with patch("src.ui.playtest.ui.notify") as notify:
+        assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": "abc"}) is False
+        assert page.handle_board_action({"action": "draw", "player": "p9"}) is False
+        assert page.handle_board_action({"action": "play", "instance_id": "c1", "verb": "fly"}) is False
+        assert page.handle_board_action({"action": "play", "instance_id": "c1", "verb": "to_gy", "target_slot": "x"}) is False
+        assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": 0}) is False
+        assert notify.called
+    assert page.engine.state.players["p1"].lp == 8000
+
+
+def test_controller_select_card_does_not_rerender_and_shortcut_uses_play_verbs():
+    page = _page()
+    calls = []
+    page.refresh_all = lambda: calls.append(1)
+    card = _hand(page.engine, 100)
+    assert page.handle_board_action({"action": "select_card", "instance_id": card.instance_id}) is True
+    assert calls == []
+    page.handle_shortcut("g")
+    assert page.engine.state.players["p1"].gy[0] is card
+    assert page.engine.state.log[0].message == "Sent Monster 100 from hand to the GY."
+    assert page.selected_id is None
+
+
+def test_collect_missing_card_images_uses_first_image_and_skips_cached():
+    lookup = {
+        1: SimpleNamespace(card_images=[SimpleNamespace(id=11, image_url_small="https://img.example/11.jpg")]),
+        2: SimpleNamespace(card_images=[SimpleNamespace(id=22, image_url_small="https://img.example/22.jpg")]),
+        3: SimpleNamespace(card_images=[]),
+    }
+    got = collect_missing_card_images([1, 2, 3, 4], lookup, image_exists=lambda iid: iid == 22)
+    assert got == {11: "https://img.example/11.jpg"}
+
+
+def test_ensure_card_images_downloads_then_rerenders_and_survives_errors():
+    page = _page()
+    page.api_card_map = {
+        100: SimpleNamespace(card_images=[SimpleNamespace(id=100, image_url_small="https://img.example/100.jpg")]),
+    }
+    renders = []
+    page.refresh_all = lambda: renders.append(1)
+    with patch("src.ui.playtest.image_manager") as im:
+        im.image_exists.return_value = False
+        im.download_batch = AsyncMock(return_value=None)
+        assert asyncio.run(page.ensure_card_images([100])) == 1
+        im.download_batch.assert_awaited_once()
+        assert renders == [1]
+
+        im.download_batch = AsyncMock(side_effect=OSError("offline"))
+        assert asyncio.run(page.ensure_card_images([100])) == 0
+        assert renders == [1]
+
+        im.image_exists.return_value = True
+        im.download_batch = AsyncMock()
+        assert asyncio.run(page.ensure_card_images([100])) == 0
+        im.download_batch.assert_not_awaited()
+
+
+def test_board_js_has_context_menus_zone_choice_and_controls():
+    for needle in (
+        "Normal Summon", "Special Summon ATK", "Special Summon DEF", "Activate", "Send to GY",
+        "Banish face-down", "To top of Deck", "To bottom of Deck", "Change to DEF Position",
+        "Attack", "Direct attack", "View Deck", "New hand", "Next phase", "End turn",
+        "oy-vp-lp-input-", "oy-vp-target", "oy-vp-preview",
+    ):
+        assert needle in PLAYTEST_BOARD_JS, needle
