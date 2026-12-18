@@ -65,6 +65,13 @@ The Transaction Manager.
     *   Implemented as `remove(from_storage)` then `add(to_storage)`.
     *   Validates availability before execution.
 
+### 4.1.1. Audit History (`src/core/audit.py`)
+*   Append-only JSONL log under `data/audit/` (one file per UTC month); see `docs/History.md`.
+*   Persistence, catalog, pricing, banlist, settings and deck-library writes record entries automatically (actor + source from `src/core/actor_context.py`, before/after of what changed).
+*   New data writers must call `audit.record(...)` (or `audit_snapshots.record_document_change`) after a successful write; group multi-step operations with `audit.batch(...)`.
+*   *Pitfall*: `run.io_bound` drops context variables. Use `src.core.audit.io_bound` when a blocking call writes audited data for a request.
+*   Undo never deletes history: `ChangelogManager.undo_last_change` appends an `undo` marker plus an audit `undo` entry.
+
 ### 4.2. Scanner Architecture (`src/services/scanner/`)
 An Event-Driven State Machine.
 *   **`ScannerManager` (Daemon)**:
