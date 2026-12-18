@@ -4,8 +4,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from nicegui import run as nicegui_run
-
 from src.api import routes
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet, Collection
 from src.core.persistence import PersistenceManager
@@ -25,7 +23,7 @@ def api_client(tmp_path, monkeypatch):
     async def immediate_io_bound(func: Any, *args: Any, **kwargs: Any):
         return func(*args, **kwargs)
 
-    monkeypatch.setattr(nicegui_run, "io_bound", immediate_io_bound)
+    monkeypatch.setattr(routes.run, "io_bound", immediate_io_bound)
 
     card = ApiCard(
         id=1,

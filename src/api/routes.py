@@ -1,7 +1,10 @@
+import asyncio
+import contextvars
 import os
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from fastapi import APIRouter, HTTPException, Query, status
+from nicegui import run
 
 from src.api.models import (
     CardAddRequest,
@@ -15,7 +18,7 @@ from src.api.models import (
     MutationResponse,
     SetDetailResponse,
 )
-from src.core.audit import audit, io_bound as audit_io_bound
+from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import persistence
@@ -29,8 +32,13 @@ T = TypeVar("T")
 
 
 async def _io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-    # Copies context variables (request actor, audit batch) into the worker thread.
-    return await audit_io_bound(func, *args, **kwargs)
+    # run.io_bound does not copy context variables; run the call inside a copy so
+    # the request actor and audit batch reach the worker thread.
+    ctx = contextvars.copy_context()
+    try:
+        return await run.io_bound(ctx.run, func, *args, **kwargs)
+    except RuntimeError:
+        return await asyncio.to_thread(ctx.run, func, *args, **kwargs)
 
 
 def _safe_filename(filename: str) -> str:

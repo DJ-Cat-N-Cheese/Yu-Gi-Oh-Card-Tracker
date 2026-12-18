@@ -12,7 +12,6 @@ from typing import Any, Callable, Dict, List
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from nicegui import run as nicegui_run
 
 from src.api import routes
 from src.core import audit as audit_module
@@ -525,6 +524,13 @@ def api_client(tmp_path, pm, monkeypatch):
 
     monkeypatch.setattr(routes.ygo_service, "load_card_database", load_card_database)
 
+    async def thread_without_context(func, *args, **kwargs):
+        # Like NiceGUI's run.io_bound: a worker thread that does not copy context.
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
+
+    monkeypatch.setattr(routes.run, "io_bound", thread_without_context)
+
     app = FastAPI()
 
     @app.middleware("http")
@@ -580,7 +586,10 @@ def test_actor_survives_the_thread_hop_of_io_bound(audit_dir, monkeypatch):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
 
-    monkeypatch.setattr(nicegui_run, "io_bound", executor_without_context)
+    import sys
+
+    monkeypatch.setattr(sys.modules["nicegui"].run, "io_bound", executor_without_context)
+    monkeypatch.setattr(ygo_api.run, "io_bound", executor_without_context)
     actor = Actor(kind="api_key", name="agent", key_id="k2", source="mcp")
 
     async def scenario():
