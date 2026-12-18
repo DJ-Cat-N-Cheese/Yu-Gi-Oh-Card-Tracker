@@ -57,6 +57,21 @@ def get_grouping_key_parts(set_code: str):
     # Fallback
     return set_code, 'UNKNOWN', '000'
 
+# Library and Collection side by side from lg up; stacked (each 70% of the screen) on
+# phones, where two half-width panes left no room for search or the card grid.
+BULK_ADD_PANES_CLASSES = (
+    'w-full gap-4 flex-col lg:flex-row lg:flex-nowrap lg:h-[calc(100vh-140px)] relative z-[60]'
+)
+BULK_ADD_PANE_CLASSES = 'w-full lg:w-1/2 h-[70vh] lg:h-full oy-card flex flex-col overflow-hidden'
+# Pane headers wrap instead of scrolling sideways (each pane is only ~330 px wide at
+# 1024 px and ~310 px on phones); the search box gets its own row until xl.
+BULK_ADD_PANE_HEADER_CLASSES = (
+    'w-full p-2 bg-white/[.03] border-b border-white/10 items-center justify-between gap-2 flex-wrap'
+)
+BULK_ADD_PANE_TOOLS_CLASSES = 'items-center gap-1 flex-wrap'
+BULK_ADD_SEARCH_CLASSES = 'w-full xl:w-52 text-sm'
+
+
 @dataclass
 class LibraryEntry:
     id: str # Unique ID for UI (card_id + variant hash)
@@ -2194,13 +2209,13 @@ class BulkAddPage:
         self.warning_dialog = ui.dialog()
         self.render_header()
 
-        with ui.row().classes('w-full h-[calc(100vh-140px)] gap-4 flex-nowrap relative z-[60]').props('id="bulk-add-container"').on('card_drop', self.handle_drop):
+        with ui.row().classes(BULK_ADD_PANES_CLASSES).props('id="bulk-add-container"').on('card_drop', self.handle_drop):
             # Left: Library
-            with ui.column().classes('w-1/2 h-full oy-card flex flex-col overflow-hidden'):
+            with ui.column().classes(BULK_ADD_PANE_CLASSES):
                 # Header
-                with ui.row().classes('w-full p-2 bg-white/[.03] border-b border-white/10 items-center justify-between gap-2 flex-nowrap overflow-x-auto'):
+                with ui.row().classes(BULK_ADD_PANE_HEADER_CLASSES):
                     ui.label('Library').classes('oy-display text-base font-semibold text-white px-2')
-                    with ui.row().classes('items-center gap-1 flex-nowrap'):
+                    with ui.row().classes(BULK_ADD_PANE_TOOLS_CLASSES):
                         ui.button("Add All", on_click=self.on_add_all_click).props('flat dense color=positive size=sm')
 
                         ui.separator().props('vertical')
@@ -2209,7 +2224,7 @@ class BulkAddPage:
                                  on_change=lambda e: self.apply_library_filters()) \
                             .bind_value(self.state, 'library_search_text') \
                             .props('dense borderless dark debounce=300') \
-                            .classes('w-52 text-sm')
+                            .classes(BULK_ADD_SEARCH_CLASSES)
 
                         ui.separator().props('vertical')
 
@@ -2247,11 +2262,11 @@ class BulkAddPage:
                          self.render_library_content()
 
             # Right: Collection
-            with ui.column().classes('w-1/2 h-full oy-card flex flex-col overflow-hidden'):
+            with ui.column().classes(BULK_ADD_PANE_CLASSES):
                 # Header
-                with ui.row().classes('w-full p-2 bg-white/[.03] border-b border-white/10 items-center justify-between gap-2 flex-nowrap overflow-x-auto'):
+                with ui.row().classes(BULK_ADD_PANE_HEADER_CLASSES):
                     ui.label('Collection').classes('oy-display text-base font-semibold text-white px-2')
-                    with ui.row().classes('items-center gap-1 flex-nowrap'):
+                    with ui.row().classes(BULK_ADD_PANE_TOOLS_CLASSES):
                         # Update Controls
                         with ui.row().classes('gap-1 items-center bg-gray-800 rounded px-1 border border-gray-700'):
                             ui.button("Update", on_click=self.on_update_all_click).props('flat dense color=warning size=sm')
@@ -2272,7 +2287,7 @@ class BulkAddPage:
                                  on_change=lambda e: self.apply_collection_filters()) \
                             .bind_value(self.col_state, 'search_text') \
                             .props('dense borderless dark debounce=300') \
-                            .classes('w-52 text-sm')
+                            .classes(BULK_ADD_SEARCH_CLASSES)
 
                         ui.separator().props('vertical')
 

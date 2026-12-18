@@ -2,13 +2,12 @@ from nicegui import ui, run
 from src.core.persistence import persistence
 from src.services.ygo_api import ygo_service
 from src.core.config import config_manager
-from src.services.pricing_service import PricingService
+from src.ui.collection import get_display_price_for_variant
 from src.ui.theme import CHART_COLORS, METRIC_VALUE_CLASSES, page_header
 import logging
 import math
 
 logger = logging.getLogger(__name__)
-pricing_service = PricingService()
 
 async def load_dashboard_data(filename=None):
     """
@@ -22,6 +21,8 @@ async def load_dashboard_data(filename=None):
         # 1. Load Database Size
         lang = config_manager.get_language()
         total_db_unique, total_db_variants = await ygo_service.get_database_counts(lang)
+        # Card DB (cached by ygo_service) so the value uses the Collection page's price rules.
+        api_cards = {card.id: card for card in await ygo_service.load_card_database(lang)}
 
         # 2. Determine Collection to load
         files = persistence.list_collections()
@@ -73,21 +74,13 @@ async def load_dashboard_data(filename=None):
                     if var.total_quantity > 0:
                         unique_vars += 1
 
-                        # Calculate value based on newest daily price
-                        card_id_str = str(card.card_id)
-                        var_id_str = str(var.variant_id)
-
-                        price = 0.02 # Fallback
-                        try:
-                            if card_id_str in pricing_service.daily_pricing:
-                                if var_id_str in pricing_service.daily_pricing[card_id_str]:
-                                    cm_data = pricing_service.daily_pricing[card_id_str][var_id_str].get('cardmarket', {})
-                                    if cm_data:
-                                        latest_date = max(cm_data.keys())
-                                        price = float(cm_data[latest_date])
-                        except Exception as e:
-                            logger.error(f"Error resolving price for {card_id_str} / {var_id_str}: {e}")
-
+                        # Same price as the Collection page: newest daily Cardmarket price,
+                        # then the set price, then the card's Cardmarket price.
+                        api_card = api_cards.get(card.card_id)
+                        price = (
+                            get_display_price_for_variant(api_card, var.variant_id, var.set_code, var.rarity, var.image_id)
+                            if api_card else 0.0
+                        )
                         total_value += price * var.total_quantity
 
             stats['unique_variants_owned'] = unique_vars

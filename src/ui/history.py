@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from nicegui import run, ui
 
@@ -79,6 +79,66 @@ def _actor_label(entry: Mapping[str, Any]) -> str:
     return label
 
 
+def render_entry(entry: Dict[str, Any], on_related: Callable[[str], Any]) -> None:
+    """One collapsed history entry; its details are built when first opened."""
+    title = (
+        f"{format_timestamp(entry.get('timestamp', ''))} · {entry.get('action')} · "
+        f"{entry.get('entity_type')} {entry.get('entity_id')}"
+    )
+    with ui.expansion().classes("w-full oy-card").props(
+        f'dense data-testid="history-entry" data-entry-id="{entry.get("id")}"'
+    ) as expansion:
+        with expansion.add_slot("header"):
+            with ui.column().classes("gap-0 w-full"):
+                ui.label(title).classes("text-sm font-medium")
+                with ui.row().classes("gap-2 items-center"):
+                    ui.badge(entry.get("source") or "?", color="grey-8").props('data-testid="history-source"')
+                    if entry.get("via") and entry.get("via") != entry.get("source"):
+                        ui.label(f"via {entry['via']}").classes("text-xs oy-text-muted")
+                    ui.label(_actor_label(entry)).classes("text-xs oy-text-muted")
+                    if entry.get("operation"):
+                        ui.label(entry["operation"]).classes("text-xs oy-text-muted")
+                if entry.get("summary"):
+                    ui.label(entry["summary"]).classes("text-xs")
+        # The before/after blocks are built on first open: highlighted JSON is
+        # hundreds of DOM nodes per entry, and most entries are never opened.
+        body = ui.column().classes("w-full gap-2")
+        expansion.on_value_change(lambda e, entry=entry, body=body: fill_entry_details(entry, body, on_related) if e.value else None)
+
+def fill_entry_details(entry: Dict[str, Any], body: Any, on_related: Callable[[str], Any]) -> None:
+    if body.default_slot.children:
+        return
+    with body:
+        details = {
+            k: entry.get(k)
+            for k in ("id", "correlation_id", "reason", "metadata")
+            if entry.get(k) is not None
+        }
+        if details:
+            ui.code(json.dumps(details, indent=2, ensure_ascii=False), language="json").classes("w-full")
+        # One column on phones, before | after side by side from md up.
+        with ui.element("div").classes("grid grid-cols-1 md:grid-cols-2 w-full gap-2"):
+            with ui.column().classes("gap-1 min-w-0"):
+                ui.label("Before").classes("oy-navlabel")
+                ui.code(json.dumps(entry.get("before"), indent=2, ensure_ascii=False), language="json").classes(
+                    "w-full max-h-80 overflow-auto"
+                )
+            with ui.column().classes("gap-1 min-w-0"):
+                ui.label("After").classes("oy-navlabel")
+                ui.code(json.dumps(entry.get("after"), indent=2, ensure_ascii=False), language="json").classes(
+                    "w-full max-h-80 overflow-auto"
+                )
+        if (entry.get("metadata") or {}).get("blob"):
+            ui.link("Full change (JSON)", f"/api/v1/history/{entry.get('id')}/full", new_tab=True).props(
+                'data-testid="history-full-diff"'
+            )
+        if entry.get("correlation_id"):
+            ui.button(
+                "Show related changes",
+                on_click=lambda cid=entry["correlation_id"]: on_related(cid),
+            ).props("flat dense no-caps")
+
+
 def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
     page_header(
         "History",
@@ -111,10 +171,10 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
             ui.select(ACTIONS, label="Action", clearable=True, new_value_mode="add-unique").props(
                 'outlined dense data-testid="history-filter-action"'
             ).classes("min-w-[130px]").bind_value(filters, "action")
-            ui.input("From (YYYY-MM-DD)").props(
+            ui.input("From").props(
                 'outlined dense clearable type=date stack-label data-testid="history-filter-since"'
             ).classes("min-w-[150px]").bind_value(filters, "since")
-            ui.input("To (YYYY-MM-DD)").props(
+            ui.input("To").props(
                 'outlined dense clearable type=date stack-label data-testid="history-filter-until"'
             ).classes("min-w-[150px]").bind_value(filters, "until")
             search = ui.input("Search text").props(
@@ -183,55 +243,7 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
         next_button.set_enabled(page["has_more"])
         with results:
             for entry in page["items"]:
-                _render_entry(entry)
-
-    def _render_entry(entry: Dict[str, Any]) -> None:
-        title = (
-            f"{format_timestamp(entry.get('timestamp', ''))} · {entry.get('action')} · "
-            f"{entry.get('entity_type')} {entry.get('entity_id')}"
-        )
-        with ui.expansion().classes("w-full oy-card").props(
-            f'dense data-testid="history-entry" data-entry-id="{entry.get("id")}"'
-        ) as expansion:
-            with expansion.add_slot("header"):
-                with ui.column().classes("gap-0 w-full"):
-                    ui.label(title).classes("text-sm font-medium")
-                    with ui.row().classes("gap-2 items-center"):
-                        ui.badge(entry.get("source") or "?", color="grey-8").props('data-testid="history-source"')
-                        if entry.get("via") and entry.get("via") != entry.get("source"):
-                            ui.label(f"via {entry['via']}").classes("text-xs oy-text-muted")
-                        ui.label(_actor_label(entry)).classes("text-xs oy-text-muted")
-                        if entry.get("operation"):
-                            ui.label(entry["operation"]).classes("text-xs oy-text-muted")
-                    if entry.get("summary"):
-                        ui.label(entry["summary"]).classes("text-xs")
-            details = {
-                k: entry.get(k)
-                for k in ("id", "correlation_id", "reason", "metadata")
-                if entry.get(k) is not None
-            }
-            if details:
-                ui.code(json.dumps(details, indent=2, ensure_ascii=False), language="json").classes("w-full")
-            with ui.grid(columns=2).classes("w-full gap-2"):
-                with ui.column().classes("gap-1 min-w-0"):
-                    ui.label("Before").classes("oy-navlabel")
-                    ui.code(json.dumps(entry.get("before"), indent=2, ensure_ascii=False), language="json").classes(
-                        "w-full max-h-80 overflow-auto"
-                    )
-                with ui.column().classes("gap-1 min-w-0"):
-                    ui.label("After").classes("oy-navlabel")
-                    ui.code(json.dumps(entry.get("after"), indent=2, ensure_ascii=False), language="json").classes(
-                        "w-full max-h-80 overflow-auto"
-                    )
-            if (entry.get("metadata") or {}).get("blob"):
-                ui.link("Full change (JSON)", f"/api/v1/history/{entry.get('id')}/full", new_tab=True).props(
-                    'data-testid="history-full-diff"'
-                )
-            if entry.get("correlation_id"):
-                ui.button(
-                    "Show related changes",
-                    on_click=lambda cid=entry["correlation_id"]: show_related(cid),
-                ).props("flat dense no-caps")
+                render_entry(entry, show_related)
 
     async def show_related(correlation_id: str) -> None:
         for key in FILTER_KEYS:
