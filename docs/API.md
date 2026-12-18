@@ -49,12 +49,13 @@ Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
 
 `src/api/auth.py` provides the dependencies; the middleware has already authenticated the caller and stored a `Principal` on `request.state`.
 
-- **Every `/api` route must declare a scope.** Give each new router `dependencies=[Depends(require_method_scope)]` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`). Routes added to `src.api.routes.router` or `src.api.auth_routes.router` already have it; a new `APIRouter` does **not** inherit it.
+- **Routes live in one module per area** (`src/api/routes_collections.py`, `routes_decks.py`, `routes_storage.py`, `routes_settings.py`, `routes_db.py`, `routes_history.py`, ...). Create an area router with `make_router("<tag>")` from `src/api/common.py` and register it in `AREA_ROUTERS` in `src/api/routes.py`, the single registration point; `main.py` and `/api/docs` pick it up from there.
+- **Every `/api` route must declare a scope.** `make_router` applies `require_method_scope` (`GET`/`HEAD`/`OPTIONS` need `read`, every other method needs `write`), as does `src.api.auth_routes.router`; a plain `APIRouter` does **not** inherit it.
 - The guard test in `tests/test_api_keys.py` walks every registered `/api` route (`unscoped_api_routes(main.app)`) and fails CI if one has no declared scope. It also reports mounted sub-apps and raw Starlette/WebSocket routes under `/api/`: those bypass FastAPI dependencies, so they must enforce scopes themselves and say so with `setattr(app_or_endpoint, SCOPE_MARKER, "<scope>")` from `src/api/auth.py`.
 - Fail-closed default: independent of route dependencies, the middleware refuses non-read methods to keys below `write` (403), so a forgotten dependency never lets a `read` key mutate. It cannot infer `admin`, so admin routes must declare it.
-- Admin routes add `dependencies=[Depends(require_scope("admin"))]` (in `routes.py`: `dependencies=ADMIN`). Use it for catalog, backup, settings and key routes, **including admin `GET`s** that expose sensitive data.
+- Admin routes add `dependencies=[Depends(require_scope("admin"))]` (`dependencies=ADMIN` from `src/api/common.py`). Use it for catalog, backup, settings and key routes, **including admin `GET`s** that expose sensitive data.
 - A handler that needs the caller can take `principal: Principal = Depends(get_principal)`.
-- Tests of an isolated router can set `app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")` (see `tests/test_api_routes.py`).
+- Tests of an isolated router can set `app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")` (see `tests/test_api_routes.py`). Area modules reach services through `src/api/common.py`, so tests swap them in one place, e.g. `monkeypatch.setattr(common, "persistence", PersistenceManager(...))`.
 
 ## Actor context
 
@@ -68,7 +69,7 @@ The middleware sets a request-scoped actor (`src/core/actor_context.py`) that se
 | API key with header `X-OpenYuGi-Source: mcp` | as above with `source="mcp"` |
 | No HTTP request (UI events over the websocket, CLI, background jobs) | default `kind="user"`, `name="local-user"`, `source="ui"` unless wrapped in `acting_as(...)`. The owner's name is the configured username everywhere; `local-user` is only the fallback, so readers (history log, #569) should show the default UI actor as the configured username. |
 
-`nicegui.run.io_bound` does **not** carry context variables into its worker thread. Use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`** instead: it runs `func` in a worker thread inside `contextvars.copy_context()`, so the request's actor is visible there. API routes (`_io_bound` in `src/api/routes.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
+`nicegui.run.io_bound` does **not** carry context variables into its worker thread. Use the shared helper **`io_bound(func, *args, **kwargs)` from `src/services/async_utils.py`** instead: it runs `func` in a worker thread inside `contextvars.copy_context()`, so the request's actor is visible there. API routes (`_io_bound` in `src/api/common.py`) and the services they reach (`ygo_api`, `yugipedia_service`, `banlist_service`, `image_manager`) already use it; new service code must too (`asyncio.to_thread` also copies the context).
 
 ## Errors
 
@@ -88,6 +89,37 @@ All authentication errors are JSON `{"detail": "..."}`:
 - **Sign-in page**: 10 failed attempts per client within 5 minutes block further sign-ins from that client until the window passes, even with the right password (passwords can be weak). The block is per address, so someone on the same network can delay the owner's sign-in for that time.
 - Limits are kept in memory per client address and reset on restart.
 - **Client address behind a proxy**: uvicorn rewrites the client address from `X-Forwarded-For` when the connection comes from an address in `FORWARDED_ALLOW_IPS` (default `127.0.0.1`). With a reverse proxy on the same host that *appends* the real client address, limits are per real client. A proxy that passes a client-supplied `X-Forwarded-For` through unchanged lets clients choose their own address and evade the limit; configure the proxy to overwrite it. A proxy on another host is not trusted by default, so all its clients share one address. See #580.
+
+## Routes by area
+
+Scope is `read` for `GET`, `write` for other methods, unless marked **admin**. Collection files are
+addressed as `{filename}` (`main.json`); decks as `/decks/{name}?folder=<path>` (`main` is the root,
+nested folders as `Tournament/2026`). Every file and folder name is checked against path traversal
+(raw, URL-decoded and Unicode-normalized); invalid names give `400`.
+
+| Area | Routes |
+| --- | --- |
+| Collections | `GET/POST /collections`, `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |
+| Cards and entries | `GET/POST /collections/{f}/cards`, `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`, `PATCH /collections/{f}/entries` (`{entry, changes}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack), `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`), `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation) |
+| Storage | `GET/POST /collections/{f}/storage`, `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`), `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted) |
+| Decks | `GET /decks` (filters, `collection` for ownership), `GET /decks/tree`, `POST /decks`, `POST /decks/import` (`ydk` text or an `https://ygoprodeck.com/deck/...` `url`; redirects only within ygoprodeck.com, page max 2 MB), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
+| Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**) |
+| Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
+| Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
+| History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`) |
+
+Every change is recorded in the history with the calling key as actor. Conflicts give `409`
+(name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the
+UI knows (`EN`, `DE`, `FR`, `IT`, `ES`, `PT`, `JP`, `KR`, ...), `purchase_date` an ISO date
+(`2026-12-01`) or date-time, and copies can only be added to a storage location that exists;
+otherwise `422` with the reason (for a batch, prefixed by the operation's index).
+
+CSV exports guard against spreadsheet formula injection: a card name that starts with `=`, `+`, `-`
+or `@` gets a leading `'` (so `=HYPERLINK(...)` becomes `'=HYPERLINK(...)`). Strip it if you parse the CSV yourself;
+the JSON export is unchanged.
+
+A deck's `PUT` replaces its cards as sent; a page that has the same collection or deck open
+merges that change into its next save (see `docs/History.md`, "Concurrent edits").
 
 ## Examples
 
@@ -112,6 +144,12 @@ curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/js
 # Import a card from Yugipedia (admin scope)
 curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
   -d '{"url": "https://yugipedia.com/wiki/Blue-Eyes_White_Dragon"}' $OPENYUGI/api/v1/db/import/card
+
+# Create a deck, then check what is missing from a collection (write / read scope)
+curl -s -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" \
+  -d '{"name": "Dragons", "folder": "Tournament/2026", "main": [89631139, 89631139]}' $OPENYUGI/api/v1/decks
+curl -s -H "Authorization: Bearer $KEY" \
+  "$OPENYUGI/api/v1/decks/Dragons/export?folder=Tournament/2026&format=cardmarket&scope=missing&collection=Binder.json"
 
 # Identify an agent's calls as MCP in the history log
 curl -s -H "Authorization: Bearer $KEY" -H "X-OpenYuGi-Source: mcp" $OPENYUGI/api/v1/collections

@@ -1,6 +1,7 @@
 from nicegui import ui, run
-from src.core.audit import audited, in_current_context
+from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
+from src.ui.save_conflict import save_collection_from_ui
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
 from src.services.ygo_api import ygo_service, ApiCard
@@ -271,7 +272,7 @@ class BulkAddPage:
     async def _perform_save(self):
         try:
             if self.current_collection_obj and self.state['selected_collection']:
-                 await run.io_bound(in_current_context(persistence.save_collection), self.current_collection_obj, self.state['selected_collection'])
+                 await save_collection_from_ui(self.current_collection_obj, self.state['selected_collection'])
                  logger.info(f"Debounced save complete for {self.state['selected_collection']}")
         except Exception as e:
             logger.error(f"Error in debounced save: {e}")
@@ -564,7 +565,7 @@ class BulkAddPage:
                     count += 1
 
                 if count > 0:
-                    await run.io_bound(in_current_context(persistence.save_collection), self.current_collection_obj, self.state['selected_collection'])
+                    await save_collection_from_ui(self.current_collection_obj, self.state['selected_collection'])
                     changelog_manager.undo_last_change(col_name)
 
                     try:
@@ -604,7 +605,7 @@ class BulkAddPage:
                 )
 
                 if modified:
-                    await run.io_bound(in_current_context(persistence.save_collection), self.current_collection_obj, self.state['selected_collection'])
+                    await save_collection_from_ui(self.current_collection_obj, self.state['selected_collection'])
                     changelog_manager.undo_last_change(col_name)
 
                     try: ui.notify(f"Undid: {action} {qty}x {data.get('name')}", type='positive')
@@ -728,7 +729,7 @@ class BulkAddPage:
 
         if processed_changes:
             # Save Collection
-            await run.io_bound(in_current_context(persistence.save_collection), collection, self.state['selected_collection'])
+            await save_collection_from_ui(collection, self.state['selected_collection'])
 
             # Log Batch
             changelog_manager.log_batch_change(
@@ -1021,7 +1022,7 @@ class BulkAddPage:
             updated_count += qty
 
         if processed_changes:
-            await run.io_bound(in_current_context(persistence.save_collection), collection, self.state['selected_collection'])
+            await save_collection_from_ui(collection, self.state['selected_collection'])
 
             changelog_manager.log_batch_change(
                 self.state['selected_collection'],
@@ -1146,7 +1147,7 @@ class BulkAddPage:
             added_count += 1
 
         if processed_changes:
-            await run.io_bound(in_current_context(persistence.save_collection), collection, self.state['selected_collection'])
+            await save_collection_from_ui(collection, self.state['selected_collection'])
 
             changelog_manager.log_batch_change(
                 self.state['selected_collection'],
@@ -1206,7 +1207,7 @@ class BulkAddPage:
             removed_count += qty_to_remove
 
         if processed_changes:
-            await run.io_bound(in_current_context(persistence.save_collection), collection, self.state['selected_collection'])
+            await save_collection_from_ui(collection, self.state['selected_collection'])
 
             changelog_manager.log_batch_change(
                 self.state['selected_collection'],
@@ -1896,7 +1897,7 @@ class BulkAddPage:
                 # Create empty collection
                 new_col = Collection(name=name.replace('.json', '').replace('.yaml', '').replace('.yml', ''), cards=[])
                 try:
-                    await run.io_bound(in_current_context(persistence.save_collection), new_col, name)
+                    await save_collection_from_ui(new_col, name)
                     ui.notify(f'Collection "{name}" created.', type='positive')
 
                     # Update state

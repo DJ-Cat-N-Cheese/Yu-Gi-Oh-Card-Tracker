@@ -7,11 +7,13 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from nicegui import events, run, ui
-from src.core.audit import audit, io_bound as audit_io_bound
+from src.core.audit import audit
 
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import persistence, sanitize_collection_filename
+from src.ui.save_conflict import save_collection_from_ui
+from src.core.save_merge import SaveConflictError
 from src.services.import_session import (
     CSV_MAPPABLE_FIELDS,
     ImportCommitResult,
@@ -215,7 +217,7 @@ class UnifiedImportController:
             return
 
         new_collection = Collection(name=clean_name)
-        await run.io_bound(persistence.save_collection, new_collection, filename)
+        await save_collection_from_ui(new_collection, filename)
         self.refresh_collections()
         self.selected_collection = filename
         if self.collection_select is not None:
@@ -499,6 +501,9 @@ class UnifiedImportController:
         except DuplicateOrderError:
             ui.notify("This order was already imported.", type="warning")
             return
+        except SaveConflictError:
+            ui.notify("The collection changed elsewhere; nothing was saved. Reload it and try again.", type="warning")
+            return
         except ValueError as exc:
             ui.notify(f"Could not save: {exc}", type="negative")
             return
@@ -571,7 +576,7 @@ class UnifiedImportController:
         operation = "Cardmarket purchase import" if records_order else "Collection import"
         try:
             with audit.batch(operation, source="import"):
-                await audit_io_bound(persistence.save_collection, target_col, self.selected_collection)
+                await save_collection_from_ui(target_col, self.selected_collection)
                 if records_order:
                     try:
                         self.last_order = await audit_io_bound(self._record_order, committable_before, None)
@@ -635,7 +640,7 @@ class UnifiedImportController:
 
         try:
             with audit.batch("Undo collection import", source="import"):
-                await audit_io_bound(persistence.save_collection, undo_res.restored_collection, target_file)
+                await save_collection_from_ui(undo_res.restored_collection, target_file)
             self.target_collection_obj = undo_res.restored_collection
             await self.refresh_dry_run()
             ui.notify(undo_res.message, type="positive")
@@ -710,7 +715,7 @@ class MergeController:
                 )
             )
             with audit.batch("Collection merge", source="import"):
-                await audit_io_bound(persistence.save_collection, merged, new_filename)
+                await save_collection_from_ui(merged, new_filename)
             ui.notify(
                 f"Merged into '{clean_name}' ({len(merged.cards)} unique cards, "
                 f"{len(merged.storage_definitions)} storages preserved).",

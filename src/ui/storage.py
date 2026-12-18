@@ -1,5 +1,5 @@
 from nicegui import ui, run
-from src.core.audit import audited, in_current_context
+from src.core.audit import audited
 from src.services.storage import (
     storage_service,
     parse_binder_position,
@@ -11,6 +11,7 @@ from src.services.ygo_api import ygo_service, ApiCard
 from src.services.image_manager import image_manager
 from src.services.collection_editor import CollectionEditor
 from src.core.persistence import persistence
+from src.ui.save_conflict import save_collection_from_ui
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
 from src.ui.components.filter_pane import FilterPane
@@ -412,7 +413,7 @@ class StoragePage:
         """Internal method to perform the save with locking."""
         if self.state['current_collection'] and self.state['selected_collection_file']:
             async with self.save_lock:
-                await run.io_bound(in_current_context(persistence.save_collection), self.state['current_collection'], self.state['selected_collection_file'])
+                await save_collection_from_ui(self.state['current_collection'], self.state['selected_collection_file'])
                 logger.info(f"Saved collection {self.state['selected_collection_file']}")
 
     def schedule_save(self):
@@ -464,17 +465,17 @@ class StoragePage:
                 dividers=data.get('dividers'),
             )
             if success:
-                ui.notify('Storage updated', type='positive')
-
                 # Handle Rename: Update internal card references
+                modified = False
                 if original_name != data['name']:
                     logger.info(f"Storage renamed from {original_name} to {data['name']}. Updating collection entries...")
                     modified = CollectionEditor.rename_storage_location(col, original_name, data['name'])
-                    if modified:
-                        ui.notify(f"Updated card references for rename.", type='positive')
 
-                # Save Collection
+                # Save Collection (asks on a conflicting change made elsewhere, #585)
                 await self.save_immediately()
+                ui.notify('Storage updated', type='positive')
+                if modified:
+                    ui.notify("Updated card references for rename.", type='positive')
 
                 # Update current_storage reference
                 if self.state['current_storage'] and self.state['current_storage']['name'] == original_name:

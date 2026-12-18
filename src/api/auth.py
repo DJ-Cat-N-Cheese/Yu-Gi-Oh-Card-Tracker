@@ -4,7 +4,8 @@ The authentication middleware (``src/services/auth_middleware.py``) resolves who
 is calling and stores a :class:`Principal` on ``request.state``. Routes declare
 the scope they need with FastAPI dependencies:
 
-* every route on ``src.api.routes.router`` gets :func:`require_method_scope`
+* every area router (``src.api.common.make_router``, registered in
+  ``src/api/routes.py``) gets :func:`require_method_scope`
   (GET/HEAD/OPTIONS need ``read``, everything else needs ``write``);
 * admin routes add ``dependencies=[Depends(require_scope("admin"))]``.
 

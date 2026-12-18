@@ -1,6 +1,7 @@
 from nicegui import ui, run
-from src.core.audit import audited, in_current_context
+from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
+from src.ui.save_conflict import save_collection_from_ui
 from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, Card, CardMetadata
 from src.services.ygo_api import ygo_service, ApiCard
@@ -460,7 +461,7 @@ class CollectionPage:
     async def _perform_save(self):
         try:
             if self.state['current_collection'] and self.state['selected_file']:
-                 await run.io_bound(in_current_context(persistence.save_collection), self.state['current_collection'], self.state['selected_file'])
+                 await save_collection_from_ui(self.state['current_collection'], self.state['selected_file'])
                  logger.info(f"Debounced save complete for {self.state['selected_file']}")
         except Exception as e:
             logger.error(f"Error in debounced save: {e}")
@@ -1227,7 +1228,7 @@ class CollectionPage:
                              )
                              count += 1
 
-                    await run.io_bound(in_current_context(persistence.save_collection), col, col_name)
+                    await save_collection_from_ui(col, col_name)
                     ui.notify(f"Undid batch: {last_change.get('description')}", type='positive')
                     await self.load_data(keep_page=True)
                     self.render_header.refresh()
@@ -1712,7 +1713,7 @@ class CollectionPage:
                 # Create empty collection
                 new_col = Collection(name=name.replace('.json', '').replace('.yaml', '').replace('.yml', ''), cards=[])
                 try:
-                    await run.io_bound(in_current_context(persistence.save_collection), new_col, name)
+                    await save_collection_from_ui(new_col, name)
                     ui.notify(f'Collection "{name}" created.', type='positive')
                     self.state['selected_file'] = name
                     d.close()

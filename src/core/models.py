@@ -1,5 +1,5 @@
 from typing import List, Optional, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 import uuid
 
 # --- Collection Models ---
@@ -53,6 +53,11 @@ class Collection(BaseModel):
     description: Optional[str] = ""
     cards: List[CollectionCard] = []
     storage_definitions: List[StorageDefinition] = []
+    # State of the file when this object was loaded or last saved (not serialized).
+    # PersistenceManager.save_collection uses it to merge changes made by others
+    # since then instead of overwriting them (#585).
+    _base_snapshot: Optional[dict] = PrivateAttr(default=None)
+    _base_path: Optional[str] = PrivateAttr(default=None)  # file the base belongs to
 
     @property
     def total_cards(self) -> int:
@@ -63,6 +68,9 @@ class Deck(BaseModel):
     main: List[int] = []
     extra: List[int] = []
     side: List[int] = []
+    # Sections of the file when this deck was loaded or last saved (see Collection).
+    _base_sections: Optional[dict] = PrivateAttr(default=None)
+    _base_path: Optional[str] = PrivateAttr(default=None)
 
 # --- Legacy Models (Deprecated) ---
 # Keeping these temporarily to prevent immediate ImportErrors in other files during refactoring
