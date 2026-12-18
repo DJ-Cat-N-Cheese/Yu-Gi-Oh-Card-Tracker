@@ -1,0 +1,539 @@
+"""Versioned backup bundles: export, verify, dry-run and restore a whole instance (#572).
+
+A bundle is a zip of everything under ``data/`` except secrets and local-only files,
+plus ``manifest.json`` (format version, app version, file list with size and sha256,
+counts per entity). Files are streamed in 1 MiB chunks in both directions, so a
+2 GB image cache never sits in memory.
+
+Restore never changes anything until the whole bundle has been verified. ``replace``
+extracts into a staging folder next to ``data/``, checks every hash again, moves local
+secrets (and the image cache, if the bundle has none) across, then swaps the folders:
+the previous ``data/`` stays as ``data.pre-restore-<time>/`` (the pre-restore backup).
+``merge`` only adds files that do not exist locally and reports differing ones.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import os
+import shutil
+import subprocess
+import re
+import tempfile
+import unicodedata
+import zipfile
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+logger = logging.getLogger(__name__)
+
+FORMAT_VERSION = 1
+MANIFEST_NAME = "manifest.json"
+DATA_PREFIX = "data/"
+CHUNK = 1024 * 1024
+BACKUPS_DIR_NAME = "backups"
+
+# Never in a bundle, never overwritten by a restore: secrets and machine-local state.
+SECRET_NAMES = frozenset({".storage_secret", "api_keys.json", ".api_keys.json.lock", "config.json"})
+LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME})
+# Local safety copies of the catalog overlay (#591): rebuilt from overlay.json after a restore.
+LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json"})
+LOCAL_ONLY_TREES = ("db/pre_overlay/",)
+# ...except the migration reports kept there: the review list of possible deletions travels.
+MIGRATION_REPORT = re.compile(r"db/pre_overlay/migration_report_[a-z0-9]{1,8}\.json")
+IMAGE_CACHE_DIR = "images"
+# Moved from the old data/ into the restored one: secrets and local-only folders.
+CARRY_OVER = (".storage_secret", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
+
+# Bundle format migrations: {from_version: fn(staging_dir, manifest)} upgrades an older
+# bundle's files to the next version after extraction. Empty while FORMAT_VERSION == 1.
+MIGRATIONS: Dict[int, Callable[[str, Dict[str, Any]], None]] = {}
+
+
+class BackupError(Exception):
+    """The bundle is invalid or the operation cannot run; nothing was changed."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def _precise_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+
+
+def _unique_path(base: str) -> str:
+    """``base``, or ``base-1``, ``base-2``... when it exists."""
+    candidate, counter = base, 0
+    while os.path.lexists(candidate):
+        counter += 1
+        candidate = f"{base}-{counter}"
+    return candidate
+
+
+def app_version() -> str:
+    try:
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
+                             timeout=5, check=False, cwd=os.path.dirname(os.path.dirname(os.path.dirname(
+                                 os.path.abspath(__file__)))))
+        return out.stdout.strip() or "unknown"
+    except (OSError, subprocess.SubprocessError):
+        return "unknown"
+
+
+def path_key(rel: str) -> str:
+    """How a case-insensitive, normalising disk (the macOS default) sees ``rel``:
+    ``API_KEYS.json`` and ``api_keys.json`` are the same file there."""
+    return unicodedata.normalize("NFC", rel).casefold()
+
+
+def is_excluded(rel: str, include_images: bool = True) -> bool:
+    """Whether ``rel`` (a path relative to data/, with ``/``) stays out of bundles.
+
+    Compared case-insensitively, so ``.STORAGE_SECRET`` can never reach a Mac's
+    ``.storage_secret`` through a bundle."""
+    rel = path_key(rel)
+    parts = rel.split("/")
+    if any(part in SECRET_NAMES for part in parts):
+        return True
+    if parts[0] in LOCAL_ONLY_DIRS or any(part == ".nicegui" for part in parts):
+        return True
+    if rel in LOCAL_ONLY_FILES:
+        return True
+    if any(rel.startswith(tree) for tree in LOCAL_ONLY_TREES) and not MIGRATION_REPORT.fullmatch(rel):
+        return True
+    if parts[-1].endswith(".tmp") or parts[0].startswith(".restore-"):
+        return True
+    if not include_images and parts[0] == IMAGE_CACHE_DIR:
+        return True
+    return False
+
+
+def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tuple[str, str]]:
+    """``(relative path, absolute path)`` of every regular file that belongs in a bundle."""
+    for root, dirs, files in os.walk(data_dir):
+        dirs.sort()
+        rel_root = os.path.relpath(root, data_dir).replace(os.sep, "/")
+        rel_root = "" if rel_root == "." else rel_root + "/"
+        dirs[:] = [d for d in dirs if (path_key(rel_root + d + "/") in LOCAL_ONLY_TREES
+                                       or not is_excluded(rel_root + d + "/x", include_images))
+                   and not os.path.islink(os.path.join(root, d))]
+        for name in sorted(files):
+            path = os.path.join(root, name)
+            rel = rel_root + name
+            if os.path.islink(path) or not os.path.isfile(path) or is_excluded(rel, include_images):
+                continue
+            yield rel, path
+
+
+def _sha256_file(path: str) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _count_lines(path: str) -> int:
+    with open(path, "rb") as handle:
+        return sum(1 for line in handle if line.strip())
+
+
+def entity_counts(files: Dict[str, str]) -> Dict[str, int]:
+    """Counts per entity for the manifest and the verification report.
+
+    ``files`` maps relative path to absolute path of the files to count.
+    """
+    counts = {"collections": 0, "collection_cards": 0, "collection_quantity": 0, "storage_images": 0,
+              "decks": 0, "audit_entries": 0, "legacy_changelog_lines": 0, "card_databases": 0,
+              "price_files": 0, "banlists": 0, "card_images": 0, "set_images": 0, "files": len(files)}
+    for rel, path in files.items():
+        top = rel.split("/", 1)[0]
+        if top == "collections" and rel.count("/") == 1 and rel.endswith((".json", ".yaml", ".yml")):
+            counts["collections"] += 1
+            try:
+                with open(path, "r", encoding="utf-8") as handle:
+                    doc = json.load(handle)
+                cards = doc.get("cards", []) if isinstance(doc, dict) else []
+                counts["collection_cards"] += len(cards)
+                counts["collection_quantity"] += sum(
+                    int(entry.get("quantity") or 0)
+                    for card in cards for variant in card.get("variants", []) for entry in variant.get("entries", []))
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
+        elif top == "collections" and rel.startswith("collections/storage/"):
+            counts["storage_images"] += 1
+        elif top == "decks" and rel.endswith(".ydk"):
+            counts["decks"] += 1
+        elif top == "audit" and rel.count("/") == 1 and rel.endswith(".jsonl") and rel[6:13].replace("-", "").isdigit():
+            counts["audit_entries"] += _count_lines(path)
+        elif top == "changelogs" and rel.endswith(".log"):
+            counts["legacy_changelog_lines"] += _count_lines(path)
+        elif top == "db" and os.path.basename(rel).startswith("card_db") and rel.endswith(".json"):
+            counts["card_databases"] += 1
+        elif top in ("prices", "pricing") or "pricing" in os.path.basename(rel):
+            counts["price_files"] += 1
+        elif top == "banlists":
+            counts["banlists"] += 1
+        elif top == IMAGE_CACHE_DIR:
+            counts["card_images"] += 1
+        elif top == "sets":
+            counts["set_images"] += 1
+    return counts
+
+
+# --------------------------------------------------------------------------- overlay check
+
+
+def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
+    """Languages whose catalog overlay migration (#591) is not ``done``.
+
+    Feature check: before #591 there is no overlay (``migration_status`` is missing), so
+    there is nothing to check and the list is empty.
+    """
+    if service is None:
+        try:
+            from src.services.ygo_api import ygo_service as service  # noqa: PLC0415
+        except Exception:  # pragma: no cover - the service always imports in the app
+            return []
+    status_of = getattr(service, "migration_status", None)
+    if not callable(status_of):
+        return []
+    problems = []
+    db_dir = os.path.join(data_dir, "db")
+    names = sorted(os.listdir(db_dir)) if os.path.isdir(db_dir) else []
+    for name in names:
+        if not (name.startswith("card_db") and name.endswith(".json")):
+            continue
+        language = "en" if name == "card_db.json" else name[len("card_db_"):-len(".json")]
+        try:
+            status = (status_of(language) or {}).get("status")
+        except Exception as exc:
+            status = f"unknown ({exc})"
+        if status != "done":
+            problems.append(f"{language}: catalog overlay migration is '{status}', not 'done'")
+    return problems
+
+
+# --------------------------------------------------------------------------- export
+
+
+def export_bundle(output_path: str, data_dir: str = "data", include_images: bool = True,
+                  check_overlay: bool = True, overlay_service: Any = None) -> Dict[str, Any]:
+    """Write a bundle to ``output_path`` and return its manifest."""
+    if not os.path.isdir(data_dir):
+        raise BackupError(f"No data folder at {data_dir}")
+    if check_overlay:
+        problems = overlay_migration_problems(data_dir, overlay_service)
+        if problems:
+            raise BackupError("Run the catalog overlay migration before exporting "
+                              "(POST /api/v1/db/overlay/migration): " + "; ".join(problems))
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    tmp = output_path + ".tmp"
+    entries: List[Dict[str, Any]] = []
+    files: Dict[str, str] = {}
+    try:
+        with zipfile.ZipFile(tmp, "w", allowZip64=True) as bundle:
+            for rel, path in iter_data_files(data_dir, include_images):
+                if os.path.abspath(path) in (os.path.abspath(output_path), os.path.abspath(tmp)):
+                    continue
+                compress = zipfile.ZIP_STORED if rel.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gz", ".zip", ".pt", ".onnx")) \
+                    else zipfile.ZIP_DEFLATED
+                info = zipfile.ZipInfo.from_file(path, DATA_PREFIX + rel)
+                info.compress_type = compress
+                digest = hashlib.sha256()
+                size = 0
+                with open(path, "rb") as source, bundle.open(info, "w", force_zip64=True) as target:
+                    for chunk in iter(lambda: source.read(CHUNK), b""):
+                        digest.update(chunk)
+                        size += len(chunk)
+                        target.write(chunk)
+                entries.append({"path": rel, "size": size, "sha256": digest.hexdigest()})
+                files[rel] = path
+            manifest = {
+                "format_version": FORMAT_VERSION,
+                "app": "OpenYuGi",
+                "app_version": app_version(),
+                "created_at": _now(),
+                "include_images": include_images,
+                "counts": entity_counts(files),
+                "total_bytes": sum(e["size"] for e in entries),
+                "files": entries,
+                "excluded": sorted(SECRET_NAMES | LOCAL_ONLY_DIRS | LOCAL_ONLY_FILES)
+                + [tree + " (except migration_report_*.json)" for tree in LOCAL_ONLY_TREES]
+                + ([] if include_images else [IMAGE_CACHE_DIR + "/"]),
+            }
+            bundle.writestr(MANIFEST_NAME, json.dumps(manifest, indent=1), compress_type=zipfile.ZIP_DEFLATED)
+        os.replace(tmp, output_path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+    return manifest
+
+
+def default_export_path(data_dir: str = "data") -> str:
+    return os.path.join(data_dir, BACKUPS_DIR_NAME, f"openyugi-backup-{_stamp()}.zip")
+
+
+# --------------------------------------------------------------------------- verify
+
+
+def _safe_rel(rel: Any) -> bool:
+    if not isinstance(rel, str) or not rel or "\\" in rel or "\x00" in rel:
+        return False
+    if rel.startswith("/") or ":" in rel.split("/", 1)[0]:
+        return False
+    return all(part not in ("", ".", "..") for part in rel.split("/"))
+
+
+def read_manifest(bundle: zipfile.ZipFile) -> Dict[str, Any]:
+    try:
+        manifest = json.loads(bundle.read(MANIFEST_NAME))
+    except KeyError:
+        raise BackupError("Not an OpenYuGi backup: manifest.json is missing") from None
+    except ValueError as exc:
+        raise BackupError(f"manifest.json is not valid JSON: {exc}") from None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("files"), list):
+        raise BackupError("manifest.json has no file list")
+    version = manifest.get("format_version")
+    if not isinstance(version, int) or version < 1:
+        raise BackupError(f"Unknown bundle format version: {version!r}")
+    if version > FORMAT_VERSION:
+        raise BackupError(f"Bundle format {version} is newer than this app supports ({FORMAT_VERSION}); "
+                          "update OpenYuGi first")
+    missing = [v for v in range(version, FORMAT_VERSION) if v not in MIGRATIONS]
+    if missing:
+        raise BackupError(f"No migration from bundle format {missing[0]}")
+    return manifest
+
+
+def verify_bundle(bundle_path: str) -> Dict[str, Any]:
+    """Check the whole bundle without extracting it. Raises ``BackupError`` on any problem."""
+    try:
+        bundle = zipfile.ZipFile(bundle_path)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise BackupError(f"Not a readable zip file: {exc}") from None
+    with bundle:
+        manifest = read_manifest(bundle)
+        errors: List[str] = []
+        listed: Dict[str, Dict[str, Any]] = {}
+        keys: Dict[str, str] = {}
+        for item in manifest["files"]:
+            rel = item.get("path") if isinstance(item, dict) else None
+            if not _safe_rel(rel):
+                errors.append(f"unsafe path in manifest: {rel!r}")
+                continue
+            if is_excluded(rel):
+                errors.append(f"bundle contains a secret or local-only file: {rel}")
+                continue
+            if rel in listed:
+                errors.append(f"listed twice: {rel}")
+            elif path_key(rel) in keys:
+                errors.append(f"paths collide on a case-insensitive disk: {keys[path_key(rel)]} / {rel}")
+            keys.setdefault(path_key(rel), rel)
+            listed[rel] = item
+        members = {info.filename: info for info in bundle.infolist() if not info.is_dir()}
+        for name in members:
+            if name == MANIFEST_NAME:
+                continue
+            if not name.startswith(DATA_PREFIX) or name[len(DATA_PREFIX):] not in listed:
+                errors.append(f"file not in manifest: {name}")
+        total = 0
+        for rel, item in listed.items():
+            info = members.get(DATA_PREFIX + rel)
+            if info is None:
+                errors.append(f"missing from bundle: {rel}")
+                continue
+            if info.file_size != item.get("size"):
+                errors.append(f"size mismatch: {rel}")
+                continue
+            digest = hashlib.sha256()
+            try:
+                with bundle.open(info) as handle:
+                    for chunk in iter(lambda: handle.read(CHUNK), b""):
+                        digest.update(chunk)
+            except (zipfile.BadZipFile, OSError, EOFError) as exc:
+                errors.append(f"unreadable: {rel} ({exc})")
+                continue
+            if digest.hexdigest() != item.get("sha256"):
+                errors.append(f"checksum mismatch: {rel}")
+            total += info.file_size
+        if errors:
+            raise BackupError(f"Bundle rejected ({len(errors)} problems): " + "; ".join(errors[:20]))
+    return {"manifest": manifest, "files": len(listed), "bytes": total}
+
+
+# --------------------------------------------------------------------------- restore
+
+
+def _local_files(data_dir: str) -> Dict[str, str]:
+    return dict(iter_data_files(data_dir, include_images=True)) if os.path.isdir(data_dir) else {}
+
+
+def _local_keys(data_dir: str) -> Dict[str, str]:
+    """Every local file, secrets included, by :func:`path_key` (for merge decisions)."""
+    found: Dict[str, str] = {}
+    for root, _dirs, files in os.walk(data_dir):
+        for name in files:
+            path = os.path.join(root, name)
+            found[path_key(os.path.relpath(path, data_dir).replace(os.sep, "/"))] = path
+    return found
+
+
+def plan_restore(bundle_path: str, data_dir: str = "data", mode: str = "replace") -> Dict[str, Any]:
+    """Dry run: verify the bundle and list what a restore would change. Changes nothing."""
+    if mode not in ("replace", "merge"):
+        raise BackupError("mode must be 'replace' or 'merge'")
+    verified = verify_bundle(bundle_path)
+    manifest = verified["manifest"]
+    local = _local_files(data_dir)
+    local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
+    added, changed, unchanged = [], [], []
+    for item in manifest["files"]:
+        rel = item["path"]
+        path = local.get(rel) or local_keys.get(path_key(rel))
+        if path is None:
+            added.append(rel)
+        elif os.path.getsize(path) != item["size"] or _sha256_file(path) != item["sha256"]:
+            changed.append(rel)
+        else:
+            unchanged.append(rel)
+    in_bundle = {item["path"] for item in manifest["files"]}
+    keep_images = not manifest.get("include_images", True)
+    bundle_keys = {path_key(rel) for rel in in_bundle}
+    removed = [rel for rel in local if path_key(rel) not in bundle_keys
+               and not (keep_images and rel.split("/", 1)[0] == IMAGE_CACHE_DIR)]
+
+    def by_top(paths: List[str]) -> Dict[str, int]:
+        out: Dict[str, int] = {}
+        for rel in paths:
+            top = rel.split("/", 1)[0] if "/" in rel else "(root)"
+            out[top] = out.get(top, 0) + 1
+        return dict(sorted(out.items()))
+
+    plan = {
+        "mode": mode,
+        "format_version": manifest["format_version"],
+        "bundle_app_version": manifest.get("app_version"),
+        "bundle_created_at": manifest.get("created_at"),
+        "include_images": manifest.get("include_images", True),
+        "bundle_counts": manifest.get("counts", {}),
+        "current_counts": entity_counts(local),
+        "files": verified["files"],
+        "bytes": verified["bytes"],
+        "added": by_top(added),
+        "unchanged": len(unchanged),
+    }
+    if mode == "replace":
+        plan["changed"] = by_top(changed)
+        plan["removed"] = by_top(removed)
+    else:
+        plan["conflicts"] = changed  # kept as they are locally
+    return plan
+
+
+def _extract_verified(bundle: zipfile.ZipFile, item: Dict[str, Any], target: str) -> None:
+    os.makedirs(os.path.dirname(target), exist_ok=True)
+    digest = hashlib.sha256()
+    with bundle.open(DATA_PREFIX + item["path"]) as source, open(target, "wb") as out:
+        for chunk in iter(lambda: source.read(CHUNK), b""):
+            digest.update(chunk)
+            out.write(chunk)
+        out.flush()
+        os.fsync(out.fileno())
+    if digest.hexdigest() != item["sha256"]:
+        raise BackupError(f"checksum mismatch while extracting {item['path']}")
+
+
+def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replace",
+                   convert_legacy: bool = True) -> Dict[str, Any]:
+    """Restore a verified bundle. Returns a verification report; ``restart_required``
+    tells the caller that a running app must restart to drop its caches."""
+    plan = plan_restore(bundle_path, data_dir, mode)  # verifies everything first
+    data_dir = os.path.abspath(data_dir)
+    parent = os.path.dirname(data_dir)
+    stamp = _precise_stamp()
+    report: Dict[str, Any] = {"mode": mode, "plan": plan, "restored_files": 0, "restored_bytes": 0}
+    with zipfile.ZipFile(bundle_path) as bundle:
+        manifest = read_manifest(bundle)
+        if mode == "merge":
+            local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
+            for item in manifest["files"]:
+                if path_key(item["path"]) in local_keys:
+                    continue
+                _extract_verified(bundle, item, os.path.join(data_dir, *item["path"].split("/")))
+                report["restored_files"] += 1
+                report["restored_bytes"] += item["size"]
+        else:
+            os.makedirs(parent, exist_ok=True)
+            moved: List[str] = []
+            staging = tempfile.mkdtemp(prefix=f".{os.path.basename(data_dir)}-restore-", dir=parent)
+            try:
+                for item in manifest["files"]:
+                    _extract_verified(bundle, item, os.path.join(staging, *item["path"].split("/")))
+                    report["restored_files"] += 1
+                    report["restored_bytes"] += item["size"]
+                for version in range(manifest["format_version"], FORMAT_VERSION):
+                    MIGRATIONS[version](staging, manifest)
+                carry = list(CARRY_OVER)
+                if not manifest.get("include_images", True):
+                    carry.append(IMAGE_CACHE_DIR)
+                backup_dir = _unique_path(f"{data_dir}.pre-restore-{stamp}")
+                if os.path.exists(data_dir):
+                    for name in carry:
+                        src = os.path.join(data_dir, name)
+                        if not os.path.lexists(src):
+                            continue
+                        dst = os.path.join(staging, name)
+                        if os.path.isdir(src) and not os.path.islink(src):
+                            # Folders (image cache, .nicegui, backups) move instead of copying
+                            # gigabytes; they go back if the swap fails.
+                            os.replace(src, dst)
+                            moved.append(name)
+                        else:
+                            shutil.copy2(src, dst, follow_symlinks=False)
+                    os.replace(data_dir, backup_dir)
+                    report["pre_restore_backup"] = backup_dir
+                try:
+                    os.replace(staging, data_dir)
+                except OSError:
+                    if os.path.exists(backup_dir):
+                        os.replace(backup_dir, data_dir)
+                    raise
+            except BaseException:
+                if os.path.isdir(staging):
+                    if os.path.isdir(data_dir):
+                        for name in moved:
+                            if os.path.lexists(os.path.join(staging, name)) \
+                                    and not os.path.lexists(os.path.join(data_dir, name)):
+                                os.replace(os.path.join(staging, name), os.path.join(data_dir, name))
+                    shutil.rmtree(staging, ignore_errors=True)
+                raise
+    restored = _local_files(data_dir)
+    mismatched = [item["path"] for item in manifest["files"]
+                  if item["path"] not in restored or os.path.getsize(restored[item["path"]]) != item["size"]]
+    report["verified"] = not mismatched
+    report["mismatched"] = mismatched[:50]
+    report["counts"] = entity_counts(restored)
+    report["restart_required"] = True
+    from src.core.audit import AuditLog  # noqa: PLC0415
+
+    restored_log = AuditLog(os.path.join(data_dir, "audit"))
+    if convert_legacy:
+        from src.services.legacy_history import convert_legacy_history  # noqa: PLC0415
+        report["legacy_history"] = convert_legacy_history(data_dir, audit_log=restored_log)["totals"]
+    restored_log.record(
+        "backup", os.path.basename(bundle_path), "restore", before=plan.get("current_counts"),
+        after=report["counts"], source="system",
+        summary=f"Restored backup from {manifest.get('created_at')} ({mode}, {report['restored_files']} files)",
+        metadata={"format_version": manifest["format_version"], "bundle_app_version": manifest.get("app_version"),
+                  "pre_restore_backup": os.path.basename(report.get("pre_restore_backup") or "") or None},
+    )
+    return report

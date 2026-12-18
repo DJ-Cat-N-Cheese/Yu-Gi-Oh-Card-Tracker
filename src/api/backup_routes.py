@@ -1,0 +1,110 @@
+"""Backup export/restore and legacy history import (``/api/v1``, admin only, #572)."""
+
+from __future__ import annotations
+
+import os
+import tempfile
+from typing import Any, Dict
+
+from fastapi import HTTPException, Query, Request, status
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
+
+from src.api.common import ADMIN, make_router
+from src.core.audit import audit
+from src.services import backup_service
+from src.services.async_utils import io_bound
+from src.services.legacy_history import convert_legacy_history
+
+router = make_router("backup")
+
+DATA_DIR = "data"
+MAX_UPLOAD_BYTES = 64 * 1024 ** 3
+
+
+def _remove(path: str) -> None:
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def export_to_temp(include_images: bool, data_dir: str | None = None) -> tuple[str, Dict[str, Any]]:
+    """Write a bundle to a temporary file (outside ``data/``) and record the export."""
+    fd, path = tempfile.mkstemp(prefix="openyugi-backup-", suffix=".zip")
+    os.close(fd)
+    try:
+        manifest = backup_service.export_bundle(path, data_dir or DATA_DIR, include_images=include_images)
+    except BaseException:
+        _remove(path)
+        raise
+    audit.record("backup", "export", "export", after=manifest["counts"],
+                 summary=f"Exported a backup ({manifest['counts']['files']} files, "
+                         f"{'with' if include_images else 'without'} card images)",
+                 metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"]})
+    return path, manifest
+
+
+@router.get("/backup/export", dependencies=ADMIN, response_class=FileResponse,
+            responses={200: {"content": {"application/zip": {}}}})
+async def export_backup(images: bool = Query(True, description="Include the card image cache (large)")):
+    """Download a backup bundle of the whole instance (streamed from a temporary file).
+
+    Refused with 409 while the catalog overlay migration is not ``done`` for every
+    language (run ``POST /api/v1/db/overlay/migration`` first)."""
+    try:
+        path, manifest = await io_bound(export_to_temp, images)
+    except backup_service.BackupError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    name = f"openyugi-backup-{manifest['created_at'][:19].replace(':', '').replace('-', '')}.zip"
+    return FileResponse(path, media_type="application/zip", filename=name, background=BackgroundTask(_remove, path))
+
+
+async def _receive_upload(request: Request) -> str:
+    fd, path = tempfile.mkstemp(prefix="openyugi-restore-", suffix=".zip")
+    size = 0
+    try:
+        with os.fdopen(fd, "wb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="Bundle too large")
+                await io_bound(out.write, chunk)
+    except BaseException:
+        _remove(path)
+        raise
+    if size == 0:
+        _remove(path)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                            detail="Send the bundle as the request body (Content-Type: application/zip)")
+    return path
+
+
+@router.post("/backup/restore", dependencies=ADMIN,
+             openapi_extra={"requestBody": {"required": True, "content": {"application/zip": {
+                 "schema": {"type": "string", "format": "binary"}}}}})
+async def restore_backup(request: Request,
+                         mode: str = Query("replace", pattern="^(replace|merge)$"),
+                         dry_run: bool = Query(True, description="Only verify and report (default)"),
+                         legacy: bool = Query(True, description="Convert legacy changelogs after restoring")
+                         ) -> Dict[str, Any]:
+    """Verify a bundle (request body) and, unless ``dry_run``, restore it.
+
+    A tampered or incomplete bundle is rejected with 422 before anything changes.
+    ``replace`` keeps the previous data as ``data.pre-restore-<time>/``; restart the app afterwards."""
+    path = await _receive_upload(request)
+    try:
+        if dry_run:
+            return {"dry_run": True, **await io_bound(backup_service.plan_restore, path, DATA_DIR, mode)}
+        return {"dry_run": False, **await io_bound(backup_service.restore_bundle, path, DATA_DIR, mode, legacy)}
+    except backup_service.BackupError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    finally:
+        _remove(path)
+
+
+@router.post("/history/legacy-import", dependencies=ADMIN)
+async def import_legacy_history(dry_run: bool = Query(False)) -> Dict[str, Any]:
+    """Convert legacy changelogs (``data/changelogs``) into history entries. Idempotent;
+    the report accounts for every line and the original files stay unchanged."""
+    return await io_bound(convert_legacy_history, DATA_DIR, None, dry_run)

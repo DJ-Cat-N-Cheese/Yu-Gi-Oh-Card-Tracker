@@ -37,3 +37,22 @@ The table shows each key's prefix, scope, creation, last-used and expiry times. 
   - **Low Res**: Essential for the Collection view and Scanner matching. Recommended to run this once.
   - **High Res**: Downloads high-quality artwork. Warning: Uses significant disk space.
 - **Generate Sample Collection**: Creates a dummy collection with random cards for testing purposes.
+
+## Backup & restore
+
+- **Download backup**: one zip with `manifest.json` (format version, app version, every file with
+  size and sha256, counts per entity) and everything under `data/`: collections and storage
+  photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets, flags,
+  scans, history and legacy changelogs. Card images are optional (on by default). Never included:
+  `config.json`, `data/.storage_secret`, `data/api_keys.json` and its lock, `.nicegui/`,
+  `data/backups/` and the local overlay safety copies (`overlay.last-good.json`, `db/pre_overlay/`).
+  When the catalog overlay exists, export waits until its migration is `done` for every language.
+- **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
+  secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
+  in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,
+  for a bundle without images, the image cache are kept). *Only add missing files* never overwrites.
+  Restart OpenYuGi afterwards.
+- API (admin key): `GET /api/v1/backup/export?images=true|false`,
+  `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body.
+- CLI: `python -m src.cli backup export [--output FILE] [--no-images]`, `backup verify FILE`,
+  `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first).

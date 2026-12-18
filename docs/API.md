@@ -107,10 +107,11 @@ nested folders as `Tournament/2026`). Every file and folder name is checked agai
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
 | Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
-| History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`) |
+| History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`), `POST /history/legacy-import?dry_run=` (**admin**, legacy changelogs into history) |
 | Scan | `GET /scan/status`, `POST /scan`, `POST /scan/{scan_id}/commit` (see "Photo scan" below) |
 | Prices | `GET /prices/history`, `GET /prices/latest`, `POST /prices/points`, `POST /prices/points/batch` (see "Prices" below) |
 | Purchases | `GET/POST /purchases`, `GET /purchases/summary`, `GET /purchases/cards/{card_id}`, `GET/PUT/DELETE /purchases/{id}` (see "Purchases" below) |
+| Backup | **admin** only: `GET /backup/export?images=true|false` (zip download), `POST /backup/restore?mode=replace|merge&dry_run=true|false` (the zip as the body; dry run by default). See `docs/Settings.md` |
 
 Every change is recorded in the history with the calling key as actor. A key's mutating request is one history batch: its correlation id is returned in the `X-OpenYuGi-Correlation-Id` response header (a client may propose one in the request header of the same name, 8–64 letters, digits, `-`, `_`; it is accepted only if no other key used it), so `GET /history?correlation_id=...` finds exactly that call's entries. Conflicts give `409`
 (name taken, nothing changed), missing things `404`. Values are checked: `language` is a code the

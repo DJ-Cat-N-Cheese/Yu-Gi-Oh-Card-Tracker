@@ -1,6 +1,7 @@
 """Purchases ledger + price history API and Cardmarket purchase import modes (#573, #574)."""
 
 import asyncio
+import os
 import contextvars
 from types import SimpleNamespace
 
@@ -273,3 +274,39 @@ def test_cardmarket_order_pdf_parses_rows_and_order_data():
     meta = order_meta_from_upload(pdf, "order.pdf")
     assert (meta.order_id, meta.seller, meta.order_date, meta.shipping, meta.fees, meta.total) == (
         "9100001", "FictionalCardShop", "2026-11-03", 1.4, 0.1, 22.9)
+
+
+def test_backup_bundle_carries_price_history_and_purchases(tmp_path):
+    """#602: price history, the purchases ledger and order attachments travel in a backup
+    and come back on restore (none of them sits in an excluded path)."""
+    from src.services import backup_service
+
+    data = tmp_path / "data"
+    audit.set_directory(str(tmp_path / "audit"))
+    try:
+        history = PriceHistoryStore(path=str(data / "prices" / "price_history.json"),
+                                    legacy_daily_path=str(data / "prices" / "daily_card_pricing.json"),
+                                    legacy_offers_path=str(data / "prices" / "cardmarket_offers_pricing.json"))
+        history.add_points([{"subject": {"kind": "variant", "card_id": "1", "variant_id": "v"}, "source": "manual",
+                             "currency": "EUR", "price": 3.0, "observed_at": "2026-12-01"}])
+        purchases = PurchasesService(str(data / "purchases"))
+        data_in, _ = build_order(parse_order_meta(ORDER_TEXT), _items(), None)
+        order = purchases.create_order(data_in)
+        os.makedirs(purchases.attachments_dir, exist_ok=True)
+        (data / "purchases" / "attachments" / "order.pdf").write_bytes(b"%PDF-1.4 fictional")
+        rels = {"prices/price_history.json", "purchases/purchases.json", "purchases/attachments/order.pdf"}
+        assert not any(backup_service.is_excluded(rel) for rel in rels)
+
+        bundle = tmp_path / "out" / "backup.zip"
+        manifest = backup_service.export_bundle(str(bundle), data_dir=str(data), check_overlay=False)
+        assert rels <= {item["path"] for item in manifest["files"]}
+
+        restored = tmp_path / "restored" / "data"
+        restored.mkdir(parents=True)
+        backup_service.restore_bundle(str(bundle), data_dir=str(restored), mode="replace")
+        assert PurchasesService(str(restored / "purchases")).get_order(order.id).external_order_id == "9100001"
+        again = PriceHistoryStore(path=str(restored / "prices" / "price_history.json"),
+                                  legacy_daily_path=str(tmp_path / "n1"), legacy_offers_path=str(tmp_path / "n2"))
+        assert again.latest(variant_id="v")[0]["point"]["p"] == 3.0
+    finally:
+        audit.set_directory(None)

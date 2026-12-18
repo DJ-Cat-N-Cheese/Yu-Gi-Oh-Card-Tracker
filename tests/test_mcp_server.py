@@ -13,6 +13,7 @@ import asyncio
 import base64
 import json
 import logging
+import os
 from typing import Any, Dict, List
 
 import httpx
@@ -186,15 +187,11 @@ def test_deck_tools(app_env):
     assert "Give url or ydk" in _error(run(_call(api, "deck_import", {})))
 
 
-def test_catalog_read_tools_and_feature_detection_on_a_server_without_catalog_admin(app_env, monkeypatch):
-    # Since #591 the real app has catalog administration: hide that route from the schema
-    # to check how the tools behave on an older server without it.
-    real_routes = OpenYuGiApi.routes
+def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monkeypatch):
+    from src.services import ygo_api
 
-    async def routes_without_catalog_admin(self):
-        return {r for r in await real_routes(self) if r != ("PATCH", "/api/v1/db/cards/{card_id}")}
-
-    monkeypatch.setattr(OpenYuGiApi, "routes", routes_without_catalog_admin)
+    # Catalog administration (#591) is merged: edits go to this test's overlay, not data/db.
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(app_env.tmp / "db"))
     api = app_env.api("admin")
     found, card, sets, whoami, edit = run(_calls(
         api,
@@ -210,7 +207,7 @@ def test_catalog_read_tools_and_feature_detection_on_a_server_without_catalog_ad
     me = _data(whoami)
     assert me["me"]["name"] == "agent-admin" and me["me"]["scope"] == "admin"
     assert set(me["features"]) == {"catalog_admin", "prices", "purchases", "scan", "backup"}
-    assert "has no PATCH /api/v1/db/cards/{card_id}" in _error(edit)
+    assert not edit.is_error, edit.content[0].text  # the route exists now; the tool finds it
     assert "at least one filter" in _error(run(_call(api, "catalog_search_cards", {})))
     described = _data(run(_call(api, "info_describe_route", {"method": "POST", "path": "/collections/{filename}/cards"})))
     assert "CardAddRequest" in described["schemas"]
@@ -563,3 +560,37 @@ def test_price_and_purchase_tools_against_the_real_routes(app_env, tmp_path, mon
     assert [o["external_order_id"] for o in _data(orders)["orders"]] == ["MCP-1"]
     entries = [e for e in audit.iter_entries() if e["entity_type"] in ("price", "purchase")]
     assert entries and all(e["actor"]["name"] == "agent-write" and e.get("via") == "mcp" for e in entries)
+
+
+def test_backup_export_against_the_real_backup_routes(app_env, tmp_path, monkeypatch):
+    """#602 merged: the tool finds GET /api/v1/backup/export in the app's OpenAPI and saves a
+    verified bundle in OPENYUGI_MCP_OUTPUT_DIR only; write keys are refused by the API."""
+    import hashlib as _hashlib
+
+    from src.api import backup_routes
+    from src.services import backup_service, ygo_api
+
+    monkeypatch.setattr(backup_routes, "DATA_DIR", str(app_env.tmp))
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(app_env.tmp / "db"))  # no catalog: nothing to migrate
+    folder = tmp_path / "mcp-out"
+    folder.mkdir()
+    monkeypatch.setenv("OPENYUGI_MCP_OUTPUT_DIR", str(folder))
+    api = app_env.api("admin")
+    whoami = _data(run(_call(api, "info_whoami")))
+    assert "backup" in whoami["features"]
+
+    async def call_with_env_folder():
+        async with Client(build_server(api)) as client:  # output folder from the environment
+            return await client.call_tool("backup_export", {"images": False})
+
+    saved = _data(run(call_with_env_folder()))
+    assert saved["saved"] and os.path.dirname(saved["saved_to"]) == os.path.realpath(folder)
+    assert os.path.basename(saved["saved_to"]).startswith("openyugi-backup-")
+    assert _hashlib.sha256(open(saved["saved_to"], "rb").read()).hexdigest() == saved["sha256"]
+    verified = backup_service.verify_bundle(saved["saved_to"])
+    assert "collections/main.json" in {item["path"] for item in verified["manifest"]["files"]}
+    assert not any(name.startswith(".openyugi-backup-") for name in os.listdir(folder))
+
+    denied = run(_call(app_env.api("write"), "backup_export", {"filename": "w.zip"}, output_dir=str(folder)))
+    assert "403" in _error(denied) or "admin" in _error(denied).lower()
+    assert not (folder / "w.zip").exists()

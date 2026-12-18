@@ -32,7 +32,7 @@ same operation. Entries are never edited or deleted. An undo is recorded as a ne
 | `id` | Unique id, sortable in write order |
 | `timestamp` | UTC, ISO 8601 with milliseconds (`...Z`) |
 | `actor` | `{kind, name, key_id}`: `user`/`api_key`/`system`; the owner appears under the configured username (`local-user` only if none is known) |
-| `source` | `ui`, `api`, `mcp`, `import`, `scan` or `system` (an operation label such as an import can override the channel) |
+| `source` | `ui`, `api`, `mcp`, `import`, `scan`, `system` or `legacy` (an operation label such as an import can override the channel) |
 | `via` | The channel the actor used (`ui`, `api`, `system`, ...), kept even when `source` is an operation |
 | `entity_type`, `entity_id` | What changed, see the table below |
 | `action` | `create`, `update`, `delete`, `rename`, `move`, `import`, `undo`, `bulk_update`, ... |
@@ -104,6 +104,28 @@ written as the `ADD` or `REMOVE` of the difference to the previous quantity, so 
 restores the previous quantity (5 -> set 10 -> undo -> 5). The changelog format is unchanged.
 Older `SET` entries do not record the previous quantity; Undo refuses them with a message
 instead of guessing.
+
+## Legacy changelogs
+
+Changes made before the audit log exist only in `data/changelogs/*.log` and
+`data/changelogs/decks/*.log`. **Settings → Backup & restore → Import legacy changelogs**,
+`POST /api/v1/history/legacy-import` (admin) or `python -m src.cli history import-legacy`
+copies them into the history; a restore does it automatically. Every line becomes an entry with
+source `legacy`, the line's original timestamp, one correlation id per file and
+`metadata.legacy` (file, line, original id). Single changes carry `quantity_delta`; an undo
+marker's `before` is the change it undid. A legacy batch (for example "Bulk Updated 97
+stacks") stays one `bulk_update` entry with its changes in `after`; `quantity_delta` counts
+`UPDATE` changes as 0 (same copies, new properties) and `metadata.updates` lists, per updated
+card, the properties that changed (old → new) when the line recorded the old values. Ids are derived from file, line and content, so running
+it again adds nothing. The changelogs are still written next to the audit log (Undo uses them),
+so per file, lines at or after the first native history entry of that collection or deck are
+counted as `superseded` and not imported; a file without native history is imported in full.
+Because the changelog line is written at once and the history entry only after the debounced
+save, a line up to 10 seconds before that first entry also counts as `superseded`, but only when
+a history entry of the same collection or deck within 10 seconds after it names the same card(s)
+with a matching action; otherwise it is imported.
+`data/audit/legacy_import_report.json` accounts for every line (converted, already present,
+superseded, blank, unreadable with reason). The original files stay.
 
 ## Reading the history
 

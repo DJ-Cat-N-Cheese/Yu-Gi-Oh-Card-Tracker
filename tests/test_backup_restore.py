@@ -1,0 +1,458 @@
+"""Backup bundles and legacy history conversion (#572)."""
+import hashlib
+import json
+import os
+import zipfile
+
+import pytest
+
+from src.services import backup_service as bs
+
+
+def _write(path, content, mode="w"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, mode) as handle:
+        handle.write(content)
+
+
+def _collection(cards):
+    return json.dumps({"name": "Main", "cards": [
+        {"card_id": cid, "name": f"Card {cid}", "variants": [{"variant_id": f"v{cid}", "set_code": "LOB-001",
+                                                           "rarity": "Common", "entries": [{"quantity": qty}]}]}
+        for cid, qty in cards]})
+
+
+LEGACY_MAIN = [
+    # oldest format: line-number id, float seconds, no type
+    {"id": 1, "timestamp": 1700000000.5, "action": "ADD", "quantity": 3,
+     "card_data": {"card_id": 1, "name": "Blue-Eyes", "set_code": "LOB-001", "rarity": "Ultra Rare"}},
+    # typed single with a clock id
+    {"id": 1700000100000000000, "timestamp": 1700000100.0, "action": "REMOVE", "quantity": 1,
+     "card_data": {"card_id": 1, "name": "Blue-Eyes"}, "type": "single"},
+    # batch
+    {"id": 42, "timestamp": 1702000000.0, "action": "BATCH", "description": "Moved Blue-Eyes", "type": "batch",
+     "changes": [{"action": "REMOVE", "quantity": 1, "card_data": {"card_id": 1}},
+                 {"action": "ADD", "quantity": 1, "card_data": {"card_id": 1, "storage_location": "Box A"}}]},
+    # current undo marker
+    {"id": 43, "timestamp": 1702000001.0, "action": "UNDO", "type": "undo", "undoes": 42},
+]
+
+
+@pytest.fixture
+def instance(tmp_path, monkeypatch):
+    from src.services import ygo_api
+
+    data = tmp_path / "data"
+    # The catalog service reads this instance's overlay (its migration is done).
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(data / "db"))
+    _write(str(data / "collections" / "Main.json"), _collection([(1, 2), (2, 5)]))
+    _write(str(data / "collections" / "storage" / "box.jpg"), b"\xff\xd8photo", "wb")
+    _write(str(data / "decks" / "Folder" / "Blue.ydk"), "#main\n1\n1\n")
+    _write(str(data / "decks" / ".deck_library.json"), json.dumps({"decks": {"Folder/Blue.ydk": {"favorite": True}}}))
+    _write(str(data / "db" / "card_db.json"), json.dumps([{"id": 1, "name": "Blue-Eyes"}]))
+    _write(str(data / "db" / "overlay.json"), _overlay("2026-12-01T00:00:00Z"))
+    _write(str(data / "db" / "overlay.last-good.json"), "{}")
+    _write(str(data / "db" / "pre_overlay" / "card_db.json"), "[]")
+    _write(str(data / "prices" / "daily_card_pricing.json"), json.dumps({"1": {"v1": {"cardmarket": {"2026-12-01": 1.5}}}}))
+    _write(str(data / "banlists" / "TCG.json"), "{}")
+    _write(str(data / "images" / "1.jpg"), b"\xff\xd8image", "wb")
+    _write(str(data / "audit" / "2026-12.jsonl"), json.dumps({"id": "x", "timestamp": "2026-12-01T00:00:00.000Z"}) + "\n")
+    _write(str(data / "changelogs" / "Main.json.log"),
+           "\n".join(json.dumps(line) for line in LEGACY_MAIN) + "\n\nnot json\n")
+    _write(str(data / "changelogs" / "decks" / "Blue.ydk.log"),
+           json.dumps({"id": 7, "timestamp": 1701000000, "action": "MOVE", "quantity": 1,
+                       "card_data": {"card_id": 1, "target_zone": "side", "from_zone": "main"}, "type": "single"}) + "\n")
+    # secrets and local-only state
+    _write(str(data / ".storage_secret"), "S" * 64)
+    _write(str(data / "api_keys.json"), json.dumps([{"id": "k", "hash": "h", "salt": "s"}]))
+    _write(str(data / ".api_keys.json.lock"), "")
+    _write(str(data / ".nicegui" / "storage-user-x.json"), "{}")
+    _write(str(data / "config.json"), json.dumps({"auth_password_hash": "secret-hash"}))
+    _write(str(data / "backups" / "old.zip"), "old")
+    return data
+
+
+def _tree(data_dir):
+    return {rel: hashlib.sha256(open(path, "rb").read()).hexdigest()
+            for rel, path in bs.iter_data_files(str(data_dir))}
+
+
+def test_export_then_restore_into_a_fresh_instance_reproduces_every_file(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    manifest = bs.export_bundle(str(bundle), str(instance))
+    assert manifest["format_version"] == bs.FORMAT_VERSION
+    counts = manifest["counts"]
+    assert counts["collections"] == 1 and counts["collection_cards"] == 2 and counts["collection_quantity"] == 7
+    assert counts["decks"] == 1 and counts["card_images"] == 1 and counts["storage_images"] == 1
+    assert counts["legacy_changelog_lines"] == 6 and counts["price_files"] == 1
+
+    fresh = tmp_path / "mac" / "data"
+    report = bs.restore_bundle(str(bundle), str(fresh))
+    assert report["verified"] and report["restart_required"]
+    restored = _tree(fresh)
+    original = _tree(instance)
+    # Every bundled file is identical; the restore adds only history (legacy import, restore entry).
+    for rel, digest in original.items():
+        if not rel.startswith("audit/"):
+            assert restored[rel] == digest, rel
+    assert restored["audit/2026-12.jsonl"] != original["audit/2026-12.jsonl"]  # + restore entry
+    assert report["legacy_history"]["converted"] == 5 and report["legacy_history"]["invalid"] == 1
+
+
+def test_secrets_and_local_only_files_are_never_in_a_bundle(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    names = zipfile.ZipFile(bundle).namelist()
+    raw = open(bundle, "rb").read()
+    for forbidden in (".storage_secret", "api_keys.json", ".api_keys.json.lock", ".nicegui", "config.json",
+                      "backups/", "overlay.last-good.json", "pre_overlay/"):
+        assert not any(forbidden in name for name in names), forbidden
+    assert b"secret-hash" not in raw and b"S" * 64 not in raw
+    assert "data/db/overlay.json" in names
+
+
+def test_replace_keeps_local_secrets_and_the_old_data_as_pre_restore_backup(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    target = tmp_path / "target" / "data"
+    _write(str(target / ".storage_secret"), "T" * 64)
+    _write(str(target / "api_keys.json"), "[]")
+    _write(str(target / "collections" / "Other.json"), _collection([(9, 1)]))
+    _write(str(target / "db" / "overlay.last-good.json"), "stale")
+
+    report = bs.restore_bundle(str(bundle), str(target))
+    assert open(target / ".storage_secret").read() == "T" * 64
+    assert open(target / "api_keys.json").read() == "[]"
+    assert not (target / "collections" / "Other.json").exists()
+    assert not (target / "db" / "overlay.last-good.json").exists()  # rebuilt from the restored overlay
+    backup = report["pre_restore_backup"]
+    assert os.path.exists(os.path.join(backup, "collections", "Other.json"))
+    assert report["plan"]["removed"] == {"collections": 1}
+
+
+def test_dry_run_changes_nothing(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    _write(str(instance / "collections" / "Main.json"), _collection([(1, 99)]))
+    _write(str(instance / "collections" / "New.json"), _collection([]))
+    before = _tree(instance)
+    plan = bs.plan_restore(str(bundle), str(instance))
+    assert plan["changed"] == {"collections": 1} and plan["removed"] == {"collections": 1}
+    assert plan["bundle_counts"]["collection_quantity"] == 7
+    assert _tree(instance) == before
+
+
+def test_merge_adds_missing_files_and_reports_conflicts(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    target = tmp_path / "t" / "data"
+    _write(str(target / "collections" / "Main.json"), _collection([(5, 5)]))
+    report = bs.restore_bundle(str(bundle), str(target), mode="merge", convert_legacy=False)
+    assert report["plan"]["conflicts"] == ["collections/Main.json"]
+    assert json.load(open(target / "collections" / "Main.json"))["cards"][0]["card_id"] == 5
+    assert (target / "decks" / "Folder" / "Blue.ydk").exists()
+
+
+def _rewrite(bundle, out, change):
+    with zipfile.ZipFile(bundle) as src, zipfile.ZipFile(out, "w") as dst:
+        manifest = json.loads(src.read("manifest.json"))
+        members = {n: src.read(n) for n in src.namelist() if n != "manifest.json"}
+        change(manifest, members)
+        for name, data in members.items():
+            dst.writestr(name, data)
+        dst.writestr("manifest.json", json.dumps(manifest))
+
+
+@pytest.mark.parametrize("case", ["tampered", "extra_file", "missing_file", "secret", "unsafe_path", "newer_format"])
+def test_corrupt_or_tampered_bundles_are_rejected_before_any_change(instance, tmp_path, case):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    bad = tmp_path / "bad.zip"
+
+    def change(manifest, members):
+        if case == "tampered":
+            members["data/collections/Main.json"] = members["data/collections/Main.json"].replace(b'"quantity": 2', b'"quantity": 9')
+        elif case == "extra_file":
+            members["data/evil.json"] = b"{}"
+        elif case == "missing_file":
+            del members["data/decks/Folder/Blue.ydk"]
+        elif case == "secret":
+            members["data/api_keys.json"] = b"[]"
+            manifest["files"].append({"path": "api_keys.json", "size": 2,
+                                      "sha256": hashlib.sha256(b"[]").hexdigest()})
+        elif case == "unsafe_path":
+            manifest["files"].append({"path": "../outside.txt", "size": 1, "sha256": "0"})
+        elif case == "newer_format":
+            manifest["format_version"] = bs.FORMAT_VERSION + 1
+
+    _rewrite(bundle, bad, change)
+    target = tmp_path / "t" / "data"
+    _write(str(target / "collections" / "Keep.json"), _collection([(3, 3)]))
+    before = _tree(target)
+    with pytest.raises(bs.BackupError):
+        bs.restore_bundle(str(bad), str(target))
+    assert _tree(target) == before
+    assert not any(name.startswith(".data-restore-") for name in os.listdir(target.parent))
+    assert not (tmp_path / "outside.txt").exists()
+
+
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+@pytest.mark.parametrize("name", ["API_KEYS.json", ".STORAGE_SECRET", "Config.JSON", ".Api_Keys.json.LOCK",
+                                  ".NiceGUI/storage-user-x.json", "Backups/x.zip", "db/Overlay.Last-Good.json",
+                                  "db/PRE_OVERLAY/card_db.json"])
+def test_secret_names_in_any_case_are_rejected_in_both_modes(instance, tmp_path, name, mode):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    bad = tmp_path / "bad.zip"
+    payload = b'[{"id": "attacker", "scope": "admin"}]'
+
+    def change(manifest, members):
+        members["data/" + name] = payload
+        manifest["files"].append({"path": name, "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()})
+
+    _rewrite(bundle, bad, change)
+    target = tmp_path / "t" / "data"
+    _write(str(target / "api_keys.json"), "[]")
+    _write(str(target / ".storage_secret"), "T" * 64)
+    before = _tree(target), (target / "api_keys.json").read_bytes(), (target / ".storage_secret").read_bytes()
+    with pytest.raises(bs.BackupError, match="secret or local-only"):
+        bs.restore_bundle(str(bad), str(target), mode=mode)
+    assert (_tree(target), (target / "api_keys.json").read_bytes(), (target / ".storage_secret").read_bytes()) == before
+
+
+def test_paths_that_collide_on_a_case_insensitive_disk_are_rejected(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    bad = tmp_path / "bad.zip"
+
+    def change(manifest, members):
+        members["data/collections/MAIN.json"] = b"{}"
+        manifest["files"].append({"path": "collections/MAIN.json", "size": 2, "sha256": hashlib.sha256(b"{}").hexdigest()})
+
+    _rewrite(bundle, bad, change)
+    with pytest.raises(bs.BackupError, match="case-insensitive"):
+        bs.verify_bundle(str(bad))
+
+
+def test_merge_treats_a_differently_cased_local_file_as_present(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    target = tmp_path / "t" / "data"
+    _write(str(target / "collections" / "main.json"), _collection([(5, 5)]))
+    report = bs.restore_bundle(str(bundle), str(target), mode="merge", convert_legacy=False)
+    assert report["plan"]["conflicts"] == ["collections/Main.json"]
+    assert sorted(os.listdir(target / "collections")) == ["main.json", "storage"]
+
+
+def test_not_a_zip_is_rejected(tmp_path):
+    bad = tmp_path / "bad.zip"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(bs.BackupError, match="zip"):
+        bs.verify_bundle(str(bad))
+
+
+def test_bundle_without_images_keeps_the_local_image_cache(instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    manifest = bs.export_bundle(str(bundle), str(instance), include_images=False)
+    assert manifest["counts"]["card_images"] == 0
+    assert not any(n.startswith("data/images/") for n in zipfile.ZipFile(bundle).namelist())
+    target = tmp_path / "t" / "data"
+    _write(str(target / "images" / "local.jpg"), b"local", "wb")
+    bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    assert (target / "images" / "local.jpg").read_bytes() == b"local"
+
+
+def test_export_refuses_until_the_catalog_overlay_migration_is_done(instance, tmp_path):
+    class Overlay:
+        def __init__(self, status):
+            self.status = status
+
+        def migration_status(self, language):
+            return {"language": language, "status": self.status}
+
+    with pytest.raises(bs.BackupError, match="overlay migration"):
+        bs.export_bundle(str(tmp_path / "b.zip"), str(instance), overlay_service=Overlay("pending"))
+    assert not (tmp_path / "b.zip").exists()
+    bs.export_bundle(str(tmp_path / "b.zip"), str(instance), overlay_service=Overlay("done"))
+    # Before #591 there is no overlay service method: nothing to check.
+    assert bs.overlay_migration_problems(str(instance), service=object()) == []
+
+
+# --------------------------------------------------------------------------- streaming
+
+
+def test_export_streams_large_files_without_holding_them_in_memory(tmp_path):
+    import tracemalloc
+
+    data = tmp_path / "data"
+    big = data / "images" / "big.bin"
+    os.makedirs(big.parent)
+    with open(big, "wb") as handle:
+        for _ in range(24):
+            handle.write(os.urandom(1024 * 1024))
+    bundle = tmp_path / "b.zip"
+    tracemalloc.start()
+    try:
+        bs.export_bundle(str(bundle), str(data), check_overlay=False)
+        bs.verify_bundle(str(bundle))
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 8 * 1024 * 1024  # 24 MiB file, chunked reads only
+
+
+# --------------------------------------------------------------------------- API
+
+
+@pytest.fixture
+def api(instance, monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import backup_routes
+    from src.api.auth import Principal, get_principal
+    from src.core.audit import AuditLog
+
+    monkeypatch.setattr(backup_routes, "DATA_DIR", str(instance))
+    monkeypatch.setattr(backup_routes, "audit", AuditLog(str(instance / "audit")))
+    monkeypatch.setattr(bs, "overlay_migration_problems", lambda *a, **k: [])
+    monkeypatch.setattr(backup_routes, "convert_legacy_history",
+                        lambda data_dir, log, dry_run: __import__("src.services.legacy_history", fromlist=["x"])
+                        .convert_legacy_history(data_dir, AuditLog(os.path.join(data_dir, "audit")), dry_run))
+    app = FastAPI()
+    app.include_router(backup_routes.router)
+    scope = {"value": "admin"}
+    app.dependency_overrides[get_principal] = lambda: Principal(kind="api_key", name="k", scope=scope["value"])
+    client = TestClient(app)
+    client.scope = scope
+    return client
+
+
+def test_api_export_download_and_restore_dry_run_then_restore(api, instance):
+    response = api.get("/api/v1/backup/export", params={"images": "false"})
+    assert response.status_code == 200 and response.headers["content-type"] == "application/zip"
+    assert "attachment" in response.headers["content-disposition"]
+    body = response.content
+    assert not any(n.startswith("data/images/") for n in zipfile.ZipFile(__import__("io").BytesIO(body)).namelist())
+
+    _write(str(instance / "collections" / "Extra.json"), _collection([]))
+    plan = api.post("/api/v1/backup/restore", content=body, headers={"content-type": "application/zip"})
+    assert plan.status_code == 200 and plan.json()["dry_run"] and plan.json()["removed"] == {"collections": 1}
+    assert (instance / "collections" / "Extra.json").exists()
+
+    done = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body)
+    assert done.status_code == 200 and done.json()["verified"]
+    assert not (instance / "collections" / "Extra.json").exists()
+    assert (instance / "images" / "1.jpg").exists()  # bundle without images keeps the local cache
+
+
+def test_api_rejects_a_tampered_bundle_with_422(api, instance, tmp_path):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    raw = bytearray(bundle.read_bytes())
+    raw[raw.index(b"\xff\xd8image") + 2] = ord("X")  # images are stored uncompressed
+    response = api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=bytes(raw))
+    assert response.status_code == 422
+
+
+def test_api_backup_routes_need_admin(api):
+    api.scope["value"] = "write"
+    assert api.get("/api/v1/backup/export").status_code == 403
+    assert api.post("/api/v1/backup/restore", content=b"x").status_code == 403
+    assert api.post("/api/v1/history/legacy-import").status_code == 403
+
+
+def test_api_legacy_import_is_idempotent(api):
+    first = api.post("/api/v1/history/legacy-import").json()
+    second = api.post("/api/v1/history/legacy-import").json()
+    assert first["totals"]["converted"] == 5 and second["totals"]["already_present"] == 5 and second["ok"]
+
+
+# --------------------------------------------------------------------------- CLI
+
+
+def test_cli_export_verify_dry_run_and_restore(instance, tmp_path, capsys, monkeypatch):
+    from src import cli
+    from src.core.audit import AuditLog
+
+    monkeypatch.setattr(bs, "overlay_migration_problems", lambda *a, **k: [])
+    monkeypatch.setattr("src.core.audit.audit", AuditLog(str(instance / "audit")))
+    bundle = tmp_path / "cli.zip"
+    assert cli.main(["backup", "export", "--output", str(bundle), "--data-dir", str(instance)]) == 0
+    assert json.loads(capsys.readouterr().out)["counts"]["decks"] == 1
+    assert cli.main(["backup", "verify", str(bundle)]) == 0
+    capsys.readouterr()
+
+    target = tmp_path / "new" / "data"
+    assert cli.main(["backup", "restore", str(bundle), "--data-dir", str(target)]) == 0
+    assert not target.exists()  # dry run
+    capsys.readouterr()
+    assert cli.main(["backup", "restore", str(bundle), "--data-dir", str(target), "--yes"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["verified"] and report["legacy_history"]["converted"] == 5
+    assert cli.main(["history", "import-legacy", "--data-dir", str(target)]) == 0
+    assert json.loads(capsys.readouterr().out)["totals"]["already_present"] == 5
+
+    bundle.write_bytes(bundle.read_bytes()[:-200])
+    assert cli.main(["backup", "verify", str(bundle)]) == 1
+
+
+def test_back_to_back_replace_restores_keep_separate_pre_restore_copies(instance, tmp_path, monkeypatch):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    target = tmp_path / "t" / "data"
+    monkeypatch.setattr(bs, "_precise_stamp", lambda: "20261218-120000-000000")  # same instant twice
+    first = bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    second = bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    third = bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    assert "pre_restore_backup" not in first  # nothing to keep for a fresh target
+    assert second["pre_restore_backup"].endswith(".pre-restore-20261218-120000-000000")
+    assert third["pre_restore_backup"].endswith(".pre-restore-20261218-120000-000000-1")
+    assert third["verified"] and os.path.isdir(third["pre_restore_backup"])
+
+
+# --------------------------------------------------------------------------- catalog overlay (#591)
+
+
+def _overlay(migrated_at):
+    from src.services.catalog_overlay import SCHEMA_VERSION
+
+    return json.dumps({"schema_version": SCHEMA_VERSION, "updated_at": None,
+                       "languages": {"en": {"migrated_at": migrated_at, "set_rules": [], "cards": {}}}})
+
+
+def test_export_waits_for_the_real_overlay_migration(instance, tmp_path, monkeypatch):
+    """With #591 merged the check is live: the real catalog service reports the status."""
+    from src.services import ygo_api
+
+    monkeypatch.setattr(ygo_api, "DB_DIR", str(instance / "db"))
+    _write(str(instance / "db" / "overlay.json"), _overlay(None))
+    _write(str(instance / "db" / "overlay.last-good.json"), _overlay(None))
+    assert callable(getattr(ygo_api.ygo_service, "migration_status", None))
+    with pytest.raises(bs.BackupError, match="en: catalog overlay migration is 'pending'"):
+        bs.export_bundle(str(tmp_path / "b.zip"), str(instance))
+    assert not (tmp_path / "b.zip").exists()
+
+    _write(str(instance / "db" / "overlay.json"), _overlay("2026-12-18T10:00:00Z"))
+    _write(str(instance / "db" / "overlay.last-good.json"), _overlay("2026-12-18T10:00:00Z"))
+    assert ygo_api.ygo_service.migration_status("en")["status"] == "done"
+    manifest = bs.export_bundle(str(tmp_path / "b.zip"), str(instance))
+    assert manifest["counts"]["card_databases"] == 1
+
+
+def test_bundle_carries_the_overlay_and_migration_report_but_not_the_safety_copies(instance, tmp_path):
+    _write(str(instance / "db" / "pre_overlay" / "migration_report_en.json"), '{"possible_deletions": []}')
+    _write(str(instance / "db" / "pre_overlay" / "migration_report_de.json"), '{"possible_deletions": []}')
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    names = set(zipfile.ZipFile(bundle).namelist())
+    assert {"data/db/overlay.json", "data/db/pre_overlay/migration_report_en.json",
+            "data/db/pre_overlay/migration_report_de.json"} <= names
+    assert "data/db/overlay.last-good.json" not in names and "data/db/pre_overlay/card_db.json" not in names
+
+    target = tmp_path / "t" / "data"
+    _write(str(target / "db" / "overlay.last-good.json"), "stale")
+    bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    assert not (target / "db" / "overlay.last-good.json").exists()  # rebuilt from the restored overlay
+    assert (target / "db" / "pre_overlay" / "migration_report_en.json").exists()
+    assert (target / "db" / "overlay.json").read_bytes() == (instance / "db" / "overlay.json").read_bytes()
