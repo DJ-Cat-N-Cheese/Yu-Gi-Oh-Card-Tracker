@@ -1077,3 +1077,23 @@ def test_override_search_lists_every_printing_and_the_printing_dropdown_fills_th
         panel._render_focused_inspector(item)
     select = [c for c in fake_ui.select.call_args_list if c.kwargs.get("label") == "Printing"]
     assert select and select[0].kwargs["value"] == 1 and "Starter Deck" in select[0].args[0][1]
+
+
+def test_override_search_caps_by_card_so_many_printings_never_hide_another_card():
+    """#629 R: a card with 60 printings must not push a second matching card off the list."""
+    from types import SimpleNamespace
+
+    from src.ui.components import uncertainty_review as ur
+
+    many = [SimpleNamespace(set_name=f"S{i}", set_code=f"S{i:02d}-EN001", set_rarity="Common", image_id=None,
+                            variant_id=f"v{i}") for i in range(60)]
+    big = SimpleNamespace(id=1, name="Dark Hole", card_sets=many, card_images=[])
+    dragon = SimpleNamespace(id=2, name="Dark Hole Dragon", card_sets=many[:1], card_images=[])
+    other = SimpleNamespace(id=3, name="The Dark Hole Thing", card_sets=many[:1], card_images=[])
+    index = {3: other, 1: big, 2: dragon}
+    with patch.object(ur.ygo_service, "get_card_index", lambda lang: index):
+        hits = ur._default_card_search("dark hole")
+        assert len([h for h in hits if h["card_id"] == 1]) == 60  # every printing of the big card
+        assert [h["card_id"] for h in hits if h["card_id"] != 1] == [2, 3]  # still listed, prefix first
+        assert hits[0]["card_id"] == 1  # exact name first
+        assert {h["card_id"] for h in ur._default_card_search("dark hole", limit=2)} == {1, 2}

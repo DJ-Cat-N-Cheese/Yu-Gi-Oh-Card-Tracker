@@ -209,23 +209,32 @@ def card_printings(card_id: Optional[int], language: str = "en") -> List[Dict[st
     return [_printing(card, s) for s in (card.card_sets or [])] if card else []
 
 
-def _default_card_search(query: str, language: str = "en", limit: int = 40) -> List[Dict[str, Any]]:
-    """Searches the local card DB; one hit per printing, so every set of a card can be picked (#629)."""
+def _default_card_search(query: str, language: str = "en", limit: int = 20) -> List[Dict[str, Any]]:
+    """Searches the local card DB: up to ``limit`` cards, each with every matching printing (#629).
+
+    Exact name matches rank first, then names starting with the query, then the rest, so a
+    card with many printings never pushes another matching card off the list.
+    """
     q = (query or "").strip().lower()
     if len(q) < 2:
         return []
-    matches: List[Dict[str, Any]] = []
+    found = []
     for card in _card_index(language).values():
-        name_match = q in (card.name or "").lower()
+        name = (card.name or "").lower()
         printings = [_printing(card, s) for s in (card.card_sets or [])]
-        hits = [p for p in printings if q in p["set_code"].lower()] if not name_match else printings
-        if not hits and not name_match:
-            continue
+        if q in name:
+            hits, rank = printings, (0 if name == q else 1 if name.startswith(q) else 2)
+        else:
+            hits, rank = [p for p in printings if q in p["set_code"].lower()], 3
+            if not hits:
+                continue
+        found.append((rank, name, card, hits, printings))
+    found.sort(key=lambda f: (f[0], f[1]))
+    matches: List[Dict[str, Any]] = []
+    for _rank, _name, card, hits, printings in found[:limit]:
         first_img = card.card_images[0].id if card.card_images else None
         for p in hits or [{"set_name": "", "set_code": "", "rarity": "Common", "image_id": first_img, "variant_id": None}]:
             matches.append({"card_id": card.id, "name": card.name, **p, "sets": printings})
-            if len(matches) >= limit:
-                return matches
     return matches
 
 
