@@ -1,7 +1,7 @@
 import os
 import aiohttp
 import asyncio
-from nicegui import run
+from src.services.async_utils import io_bound
 import logging
 from typing import Dict, List, Optional, Callable
 from PIL import Image
@@ -52,7 +52,7 @@ class ImageManager:
         # Check existing
         if os.path.exists(local_path):
              # Verify resolution of existing file
-             is_good = await run.io_bound(self.check_image_resolution, local_path)
+             is_good = await io_bound(self.check_image_resolution, local_path)
              if is_good:
                  return local_path
              else:
@@ -69,10 +69,10 @@ class ImageManager:
                 async with session.get(url) as response:
                     if response.status == 200:
                         data = await response.read()
-                        await run.io_bound(self._write_file, local_path, data)
+                        await io_bound(self._write_file, local_path, data)
 
                         # Check resolution of new file
-                        is_good = await run.io_bound(self.check_image_resolution, local_path)
+                        is_good = await io_bound(self.check_image_resolution, local_path)
                         if not is_good:
                             self.logger.warning(f"Downloaded image for {set_code} is low resolution (<240p). Deleting.")
                             try:
@@ -120,7 +120,7 @@ class ImageManager:
                 if response.status == 200:
                     data = await response.read()
                     # Write file in a separate thread to avoid blocking
-                    await run.io_bound(self._write_file, local_path, data)
+                    await io_bound(self._write_file, local_path, data)
                     return local_path
                 else:
                     self.logger.error(f"Failed to download image for {card_id}: {response.status}")
@@ -198,7 +198,7 @@ class ImageManager:
                 async with session.get(url) as response:
                     if response.status == 200:
                         data = await response.read()
-                        await run.io_bound(self._write_file, local_path, data)
+                        await io_bound(self._write_file, local_path, data)
                         return local_path
                     else:
                         self.logger.warning(f"Failed to download flag {country_code}: {response.status}")

@@ -10,6 +10,8 @@ from fastapi.testclient import TestClient
 from nicegui.storage import set_storage_secret
 
 import main
+from nicegui import run as nicegui_run
+
 from src import cli
 from src.api import auth_routes, routes
 from src.core.actor_context import (
@@ -201,7 +203,7 @@ def api(tmp_path, monkeypatch):
         loop = asyncio.get_running_loop()
         return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
 
-    monkeypatch.setattr(routes.run, 'io_bound', threaded_io_bound)
+    monkeypatch.setattr(nicegui_run, 'io_bound', threaded_io_bound)
 
     client = TestClient(main.app, follow_redirects=False)
     keys = {scope: key_service.create_key(f'{scope}-key', scope).key for scope in ('read', 'write', 'admin')}
@@ -390,3 +392,27 @@ def test_cli_create_list_revoke(service, capsys):
     assert cli.main(['api-key', 'create', '--name', ' ', '--scope', 'read'], service) == 2
     with pytest.raises(SystemExit):
         cli.main(['api-key', 'create', '--name', 'x', '--scope', 'root'], service)
+
+
+def test_admin_key_catalog_import_sees_key_actor_in_service_worker_thread(api, monkeypatch):
+    from src.services.ygo_api import ygo_service
+    from src.services.yugipedia_service import yugipedia_service
+
+    seen = []
+
+    async def get_card_details(url):
+        return {'name': 'Test', 'sets': []}
+
+    async def import_from_yugipedia(card_data, sets):
+        seen.append(await ygo_service._run_off_loop(get_current_actor))
+        return True, 'Imported'
+
+    monkeypatch.setattr(yugipedia_service, 'get_card_details', get_card_details)
+    monkeypatch.setattr(ygo_service, 'import_from_yugipedia', import_from_yugipedia)
+
+    response = api.client.post(
+        '/api/v1/db/import/card', headers=bearer(api.keys['admin']), json={'url': 'https://yugipedia.com/wiki/Test'}
+    )
+    assert response.status_code == 200
+    record = api.service.verify(api.keys['admin'])
+    assert seen == [Actor(kind='api_key', name='admin-key', key_id=record.id, source='api')]

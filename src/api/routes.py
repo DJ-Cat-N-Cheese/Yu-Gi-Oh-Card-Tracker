@@ -1,10 +1,7 @@
-import asyncio
-import contextvars
 import os
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from nicegui import run
 
 from src.api.auth import require_method_scope, require_scope
 from src.api.models import (
@@ -22,6 +19,7 @@ from src.api.models import (
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import persistence
+from src.services.async_utils import io_bound
 from src.services.collection_editor import CollectionEditor
 from src.services.ygo_api import ygo_service
 from src.services.yugipedia_service import yugipedia_service
@@ -35,13 +33,7 @@ T = TypeVar("T")
 
 
 async def _io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
-    # run.io_bound uses loop.run_in_executor, which does not carry contextvars
-    # into the worker thread; run inside a copy so services see the request's actor.
-    context = contextvars.copy_context()
-    try:
-        return await run.io_bound(context.run, func, *args, **kwargs)
-    except RuntimeError:
-        return await asyncio.to_thread(func, *args, **kwargs)
+    return await io_bound(func, *args, **kwargs)
 
 
 def _safe_filename(filename: str) -> str:

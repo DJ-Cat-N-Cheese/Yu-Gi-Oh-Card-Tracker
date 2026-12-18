@@ -2,7 +2,7 @@ import os
 import json
 import requests
 import logging
-from nicegui import run
+from src.services.async_utils import io_bound
 from typing import Dict, List, Optional
 from datetime import datetime
 import re
@@ -51,7 +51,7 @@ class BanlistService:
         """Scrapes the official TCG Limited list page to find the effective date."""
         try:
             url = "https://www.yugioh-card.com/en/limited/"
-            response = await run.io_bound(requests.get, url, headers=self.HEADERS)
+            response = await io_bound(requests.get, url, headers=self.HEADERS)
             if response.status_code == 200:
                 # Look for link format: list_YYYY-MM-DD
                 # Pattern: list_(\d{4}-\d{2}-\d{2})
@@ -69,7 +69,7 @@ class BanlistService:
         try:
             # Use HEAD request to get headers first, or GET if we need content anyway
             # Since fetch_genesys_banlist calls GET, we can just do it there, but helper is nice.
-            response = await run.io_bound(requests.head, GENESYS_URL, headers=self.HEADERS)
+            response = await io_bound(requests.head, GENESYS_URL, headers=self.HEADERS)
             if response.status_code == 200:
                 last_modified = response.headers.get("Last-Modified")
                 if last_modified:
@@ -100,7 +100,7 @@ class BanlistService:
         latest_file = files[0]
 
         try:
-            content = await run.io_bound(self._read_json, os.path.join(BANLIST_DIR, latest_file))
+            content = await io_bound(self._read_json, os.path.join(BANLIST_DIR, latest_file))
             existing_cards = content.get("cards", {})
             if existing_cards == current_cards:
                  # Extract date from filename
@@ -119,7 +119,7 @@ class BanlistService:
         try:
             url = f"{API_URL}?banlist={api_param}"
             # Use io_bound for network request to avoid blocking main thread
-            response = await run.io_bound(requests.get, url, headers=self.HEADERS)
+            response = await io_bound(requests.get, url, headers=self.HEADERS)
 
             if response.status_code == 200:
                 data = response.json()
@@ -171,7 +171,7 @@ class BanlistService:
         logger.info("Fetching Genesys banlist...")
         try:
             # 1. Fetch HTML content
-            response = await run.io_bound(requests.get, GENESYS_URL, headers=self.HEADERS)
+            response = await io_bound(requests.get, GENESYS_URL, headers=self.HEADERS)
             if response.status_code != 200:
                 logger.error(f"Failed to fetch Genesys page: {response.status_code}")
                 return
@@ -284,7 +284,7 @@ class BanlistService:
         if date:
             content["date"] = date
 
-        await run.io_bound(self._write_json, filepath, content)
+        await io_bound(self._write_json, filepath, content)
 
     def _write_json(self, filepath, content):
         with open(filepath, 'w', encoding='utf-8') as f:
@@ -301,7 +301,7 @@ class BanlistService:
             return {"cards": {}}
 
         try:
-            content = await run.io_bound(self._read_json, filepath)
+            content = await io_bound(self._read_json, filepath)
             if "cards" not in content:
                 content["cards"] = {}
             return content
