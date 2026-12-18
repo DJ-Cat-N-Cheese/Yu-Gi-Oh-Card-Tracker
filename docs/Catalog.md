@@ -65,18 +65,51 @@ are not local edits; they come from their sources.
   to the loaded databases. Replacing the overlay does not undo edits already written into
   `card_db.json`.
 
+## Conflicts
+
+A variant edit or prefix rename that would make two variants of a card the same printing
+(same set code, rarity and artwork) is refused (`409` with the conflicting variants; a
+notice in the DB Editor), so variant ids your collections use never disappear. Edit or
+delete the other variant first.
+
+## Damaged overlay file
+
+Every save also writes `data/db/overlay.last-good.json`. If `overlay.json` cannot be read
+or validated, loading uses the last good copy and the DB Editor and
+`GET /api/v1/db/overlay/summary` (`overlay_error`) report the problem; one entry that
+cannot be applied is skipped and logged. A **refresh is refused** (history entry
+`catalog` / `refresh_failed`, API `409`) until the file is fixed or restored, so local
+edits are never dropped silently. `PUT /api/v1/db/overlay` validates a document and
+applies it to copies of the loaded databases before replacing the file.
+
 ## One-time migration
 
-Databases edited before the overlay existed are migrated at their first refresh, per
-language, by comparing the local file with the fresh download:
+Databases edited before the overlay existed are migrated once per language: at the first
+start of the new version (in the background), at the first refresh, or with
+`POST /api/v1/db/overlay/migration` (admin). It downloads the upstream database and
+compares the local file with it:
 
-- cards only in the local file become custom cards;
-- variants with a random (non-derived) id become added variants;
-- variants whose id is the derived id of a downloaded printing but whose code, rarity or
-  image differ become edits (this is how an earlier prefix rename or variant edit looks).
+| Local difference | Becomes |
+|---|---|
+| Card only in the local file | custom card with its variants |
+| Card text or other field differs | field edit, **marked for review** (it may be an upstream errata, not your edit) |
+| Variant with a random id | added variant |
+| Variant whose id belongs to an upstream printing but whose code, rarity or artwork differ (e.g. an earlier prefix rename) | variant edit |
+| Upstream printing (or whole card) missing locally, from a set released **before** the newest set in your file | deletion, **marked for review** |
+| Missing locally, from a set released later (or with no known date) | nothing: listed under "not applied", since it was probably just not downloaded yet |
 
-Not derived, because a fresh download cannot tell them apart from upstream changes:
-card text edits (vs. an upstream errata), variant and card deletions (vs. printings new
-upstream), and prefix renames as rules (they become per-variant edits, so printings added
-upstream to the old prefix later are not renamed). Re-apply such changes once after the
-upgrade. The language's `migrated_at` records that the migration ran.
+Before writing anything it keeps a one-time copy of the database in
+`data/db/pre_overlay/card_db*.json` (never overwritten) and writes
+`data/db/pre_overlay/migration_report_<lang>.json` with every derived entry grouped by
+kind. The DB Editor shows a notice with a **View report** button;
+`GET /api/v1/db/overlay/migration/report` (admin) returns the report and
+`GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, counts,
+`needs_review`). To undo a kept text edit that was really an errata:
+`DELETE /api/v1/db/cards/{id}/edits` (the next refresh restores the upstream text).
+
+If the upstream database cannot be downloaded the migration is **deferred**: the copy is
+kept, the status records the error, no overlay entry is written, and it retries every
+15 minutes while the app runs. Running it again after it is done changes nothing.
+
+**Backups and moves (#572):** export the overlay only from an instance whose migration
+status is `done` for every language (or run the migration first).

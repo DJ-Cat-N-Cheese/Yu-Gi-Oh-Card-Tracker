@@ -127,14 +127,18 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | --- | --- |
 | `GET /api/v1/db/overlay`, `GET /api/v1/db/overlay/summary` | The overlay document (for export/backups) and counts of local edits |
 | `PUT /api/v1/db/overlay` | Validate, replace and apply the overlay (e.g. from a backup) |
-| `POST /api/v1/db/refresh` | Download the card database again (`{"language": "en"}`); local edits are re-applied |
+| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`) |
+| `GET /api/v1/db/overlay/migration/report` (admin) | What the migration kept, with items to review |
+| `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |
+| `DELETE /api/v1/db/cards/{id}/edits?part=fields` | Forget kept edits of a card (`fields`, `variants` or `all`); the next refresh restores upstream |
+| `POST /api/v1/db/refresh` | Download the card database again (`{"language": "en"}`); local edits are re-applied; `409` if the overlay file is damaged |
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
 | `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...) |
 | `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |
 | `POST /api/v1/db/cards/{id}/variants` | Add a variant (`set_code`, `set_rarity`, optional `set_name`, `image_id`) |
-| `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`) |
+| `PATCH /api/v1/db/cards/{id}/variants/{variant_id}` | Edit a variant (`set_code`, `set_rarity`, `image_id`, `cardmarket_url`); `409` if it would duplicate another printing |
 | `DELETE /api/v1/db/cards/{id}/variants/{variant_id}` | Delete a variant |
-| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`) |
+| `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings |
 | `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
 | `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`) |
