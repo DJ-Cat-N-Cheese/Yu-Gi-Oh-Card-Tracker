@@ -7,6 +7,7 @@ from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import page_header, TILE_GRID_COLUMNS
 from src.ui.collection import build_collector_rows, CollectorRow, CardViewModel, CARD_GRID_COLUMNS
 from src.core.persistence import persistence
+from src.ui.save_conflict import save_collection_from_ui
 from src.core.utils import transform_set_code, normalize_set_code
 import asyncio
 import logging
@@ -287,7 +288,7 @@ class BrowseSetsPage:
 
         try:
             CollectionEditor.apply_change(col, c, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, **kwargs)
-            await run.io_bound(persistence.save_collection, col, self.state['selected_collection_file'])
+            await save_collection_from_ui(col, self.state['selected_collection_file'])
 
             # Refresh Details
             # If we are in detail view, we likely want to reload the set details to update counts

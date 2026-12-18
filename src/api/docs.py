@@ -13,7 +13,6 @@ from fastapi import APIRouter, Depends
 from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
-from fastapi.routing import APIRoute
 
 from src.api.auth import require_scope
 
@@ -29,7 +28,8 @@ def build_docs_router(api_routers: Iterable[APIRouter]) -> APIRouter:
     @router.get(OPENAPI_URL)
     async def openapi_schema() -> JSONResponse:
         if "schema" not in cache:
-            routes = [route for api_router in routers for route in api_router.routes if isinstance(route, APIRoute)]
+            # get_openapi expands included area routers and skips non-API routes itself.
+            routes = [route for api_router in routers for route in api_router.routes]
             cache["schema"] = get_openapi(
                 title="OpenYuGi API",
                 version="1",

@@ -4,29 +4,68 @@ import json
 import logging
 import html
 from typing import Optional
+from urllib.parse import urljoin, urlsplit
 from src.core.models import Deck
 
 logger = logging.getLogger(__name__)
+
+YGOPRODECK_HOSTS = {"ygoprodeck.com", "www.ygoprodeck.com"}
+FETCH_TIMEOUT_SECONDS = 20
+MAX_PAGE_BYTES = 2 * 1024 * 1024
+MAX_REDIRECTS = 3
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+
+
+def _allowed_https(url: str) -> bool:
+    parts = urlsplit(url)
+    return (parts.scheme == "https" and (parts.hostname or "").lower() in YGOPRODECK_HOSTS
+            and not parts.username and not parts.password and parts.port in (None, 443))
+
+
+def validate_ygoprodeck_url(url: str) -> str:
+    """Accept only https links to a deck page on ygoprodeck.com (no other hosts)."""
+    raw = str(url or "").strip()
+    if not _allowed_https(raw) or not urlsplit(raw).path.lower().startswith("/deck/"):
+        raise ValueError("Invalid URL. Must be an https://ygoprodeck.com/deck/... link.")
+    return raw
+
+
+async def _fetch_page(session, url: str, headers: dict) -> str:
+    """GET ``url`` following at most 3 redirects, each checked against the host
+    allow-list before it is requested, and read at most 2 MB."""
+    for _ in range(MAX_REDIRECTS + 1):
+        async with session.get(url, headers=headers, allow_redirects=False) as response:
+            if response.status in REDIRECT_STATUSES:
+                location = response.headers.get("Location") or ""
+                next_url = urljoin(url, location)
+                if not _allowed_https(next_url):
+                    raise ValueError("YGOPRODeck redirected to another site")
+                url = next_url
+                continue
+            if response.status != 200:
+                raise Exception(f"Failed to fetch URL: Status {response.status}")
+            body = await response.content.read(MAX_PAGE_BYTES + 1)
+            if len(body) > MAX_PAGE_BYTES:
+                raise ValueError("YGOPRODeck page is too large")
+            return body.decode(response.charset or "utf-8", errors="replace")
+    raise ValueError("Too many redirects from YGOPRODeck")
+
 
 async def fetch_ygoprodeck_deck(url: str) -> Optional[Deck]:
     """
     Fetches a deck from a YGOPRODeck URL.
     Parses the HTML to extract the deck name and card IDs.
     """
-    if "ygoprodeck.com/deck/" not in url.lower():
-        raise ValueError("Invalid URL. Must be a YGOPRODeck deck link.")
+    url = validate_ygoprodeck_url(url)
 
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
     }
 
     try:
-        async with aiohttp.ClientSession() as session:
-            async with session.get(url, headers=headers) as response:
-                if response.status != 200:
-                    raise Exception(f"Failed to fetch URL: Status {response.status}")
-
-                content = await response.text()
+        timeout = aiohttp.ClientTimeout(total=FETCH_TIMEOUT_SECONDS)
+        async with aiohttp.ClientSession(timeout=timeout) as session:
+            content = await _fetch_page(session, url, headers)
 
         # Extract Title
         title_match = re.search(r'<title>(.*?) - YGOPRODeck</title>', content)
