@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from nicegui import run, ui
 
 from src.core.persistence import persistence
+from src.services.image_manager import image_manager
 from src.services.playtest_engine import (
     CardInstance,
     PlayerId,
@@ -117,6 +118,30 @@ def _resolve_initial_deck_key(
     return available[0][0]
 
 
+def collect_missing_card_images(
+    card_ids: Iterable[int],
+    card_lookup: Dict[int, Any],
+    image_exists: Callable[[int], bool],
+) -> Dict[int, str]:
+    """Return ``{image_id: small_image_url}`` for deck cards whose artwork is not cached yet.
+
+    Uses the same image id as the engine (first ``card_images`` entry) so the board finds
+    the file under ``/images/{image_id}.jpg`` once it is downloaded.
+    """
+    url_map: Dict[int, str] = {}
+    for cid in card_ids:
+        meta = card_lookup.get(cid)
+        images = getattr(meta, "card_images", None) if meta is not None else None
+        if not images:
+            continue
+        first = images[0]
+        img_id = getattr(first, "id", None)
+        url = getattr(first, "image_url_small", None)
+        if img_id and url and img_id not in url_map and not image_exists(img_id):
+            url_map[int(img_id)] = str(url)
+    return url_map
+
+
 def card_tile_accessible_label(card: CardInstance, hide_face: bool = False) -> str:
     """Return a non-leaking title/aria-label for a card tile."""
     return card_accessible_label(card, hide_face=hide_face)
@@ -157,7 +182,6 @@ class PlaytestPage:
 
         self.perspective: str = "both"  # 'both' | 'p1' | 'p2'
         self.selected_id: Optional[str] = None
-        self.sidebar_collapsed: bool = False
 
         self.excavated_cards: List[CardInstance] = []
         self.excavated_player: Optional[PlayerId] = None
@@ -165,10 +189,12 @@ class PlaytestPage:
 
         self.api_card_map: Dict[int, Any] = {}
         self.last_serialized_state: Optional[Dict[str, Any]] = None
+        self.decks_loaded: bool = False
 
     async def load_initial_data(self) -> None:
         """Load available decks and local card metadata without blocking the UI loop."""
         self.available_decks = await run.io_bound(_list_all_decks_sync)
+        self.decks_loaded = True
 
         try:
             cards = await ygo_service.load_card_database()
@@ -225,19 +251,48 @@ class PlaytestPage:
             except ValueError:
                 seed = hash(raw_seed) & 0xFFFFFFFF
 
-        self.engine.start_duel(
-            p1_deck,
-            p2_deck,
-            seed=seed,
-            starting_lp=8000,
-            opening_hand=5,
-            first_player=self.first_player,
-            card_metadata=self.api_card_map,
-        )
+        try:
+            self.engine.start_duel(
+                p1_deck,
+                p2_deck,
+                seed=seed,
+                starting_lp=8000,
+                opening_hand=5,
+                first_player=self.first_player,
+                card_metadata=self.api_card_map,
+            )
+        except (ValueError, TypeError) as exc:
+            ui.notify(f"Could not start the duel: {exc}", type="negative")
+            return
         self.duel_started = True
         self.selected_id = None
         self._clear_excavated()
         self.refresh_all()
+
+        card_ids = set(p1_deck.main) | set(p1_deck.extra)
+        if p2_deck is not None:
+            card_ids |= set(p2_deck.main) | set(p2_deck.extra)
+        await self.ensure_card_images(card_ids)
+
+    async def ensure_card_images(self, card_ids: Iterable[int]) -> int:
+        """Download missing small artwork for the duel's cards, then re-render the board.
+
+        The board only shows art that is cached under ``data/images``; without this step
+        most cards fell back to the procedural frame. Failures are logged, never raised.
+        """
+        url_map = collect_missing_card_images(card_ids, self.api_card_map, image_manager.image_exists)
+        if not url_map:
+            return 0
+        try:
+            await image_manager.download_batch(url_map, concurrency=8)
+        except Exception as exc:  # network errors must never break the board
+            logger.warning("Playtest board could not download card images: %s", exc)
+            return 0
+        try:
+            self.refresh_all()
+        except Exception as exc:  # client may have navigated away meanwhile
+            logger.debug("Playtest board refresh after image download skipped: %s", exc)
+        return len(url_map)
 
     def build_view_payload(self) -> Dict[str, Any]:
         """Build the JSON-ready visual board state for the client renderer."""
@@ -285,22 +340,22 @@ class PlaytestPage:
     def _safe_action(self, fn, *args, **kwargs) -> bool:
         try:
             fn(*args, **kwargs)
-            if fn in (self.engine.shuffle_deck, self.engine.reset_duel, self.engine.start_duel):
-                self._clear_excavated()
-            elif self.excavated_cards and self.excavated_player is not None:
-                moved_id = args[0] if (fn == self.engine.move_card and args) else None
-                deck_ids = {c.instance_id for c in self.engine.state.players[self.excavated_player].main_deck}
-                self.excavated_cards = [
-                    c for c in self.excavated_cards
-                    if c.instance_id != moved_id and c.instance_id in deck_ids
-                ]
-                if not self.excavated_cards:
-                    self.excavated_player = None
-            self.refresh_all()
-            return True
         except (ValueError, KeyError) as exc:
-            ui.notify(str(exc), type="warning")
+            ui.notify(str(exc).strip("'\""), type="warning")
             return False
+        if fn in (self.engine.shuffle_deck, self.engine.reset_duel, self.engine.start_duel, self.engine.new_hand):
+            self._clear_excavated()
+        elif self.excavated_cards and self.excavated_player is not None:
+            moved_id = args[0] if (fn in (self.engine.move_card, self.engine.play) and args) else None
+            deck_ids = {c.instance_id for c in self.engine.state.players[self.excavated_player].main_deck}
+            self.excavated_cards = [
+                c for c in self.excavated_cards
+                if c.instance_id != moved_id and c.instance_id in deck_ids
+            ]
+            if not self.excavated_cards:
+                self.excavated_player = None
+        self.refresh_all()
+        return True
 
     def excavate_top(self, player: PlayerId, count: int = 3) -> None:
         cards = self.engine.excavate(player, count)
@@ -311,15 +366,21 @@ class PlaytestPage:
     def reset_duel(self) -> None:
         if not self.duel_started:
             return
-        self._safe_action(self.engine.reset_duel, True)
         self.selected_id = None
-        self.refresh_all()
+        self._safe_action(self.engine.reset_duel, True)
 
     def handle_board_action(self, payload: Dict[str, Any]) -> bool:
-        """Dispatch a visual tabletop client action (drag-drop, click pill, LP, phase, etc.)."""
+        """Dispatch a visual tabletop client action; malformed payloads are rejected, never raised."""
         if not self.duel_started or not isinstance(payload, dict):
             return False
+        try:
+            return self._dispatch_board_action(payload)
+        except (TypeError, ValueError, KeyError) as exc:
+            logger.warning("Playtest board rejected action %r: %s", payload.get("action"), exc)
+            ui.notify(f"Action not possible: {exc}", type="warning")
+            return False
 
+    def _dispatch_board_action(self, payload: Dict[str, Any]) -> bool:
         action = str(payload.get("action") or "").strip().lower()
         if not action:
             return False
@@ -327,7 +388,37 @@ class PlaytestPage:
         if action == "select_card":
             cid = payload.get("instance_id")
             self.selected_id = str(cid) if cid else None
-            self.refresh_all()
+            return True
+
+        if action == "play":
+            cid = payload.get("instance_id")
+            verb = payload.get("verb")
+            if not cid or not verb:
+                return False
+            slot_val = payload.get("target_slot")
+            ok = self._safe_action(
+                self.engine.play,
+                str(cid),
+                str(verb),
+                target_slot=int(slot_val) if slot_val is not None else None,
+                target_zone=payload.get("target_zone") or None,
+                target_player=payload.get("target_player") or None,
+            )
+            return ok
+
+        if action == "attack":
+            cid = payload.get("instance_id")
+            if not cid:
+                return False
+            target = payload.get("target_id")
+            return self._safe_action(self.engine.declare_attack, str(cid), str(target) if target else None)
+
+        if action == "new_hand":
+            player = str(payload.get("player") or "p1")
+            return self._safe_action(self.engine.new_hand, player, int(payload.get("size") or 5))
+
+        if action == "reset_duel":
+            self.reset_duel()
             return True
 
         if action == "move":
@@ -361,7 +452,6 @@ class PlaytestPage:
             if ok and str(tz).upper() in ("GY", "BANISHED", "MAIN_DECK", "EXTRA_DECK"):
                 if self.selected_id == str(cid):
                     self.selected_id = None
-                    self.refresh_all()
             return ok
 
         if action == "draw":
@@ -386,7 +476,8 @@ class PlaytestPage:
 
         if action == "mark_searched":
             player = str(payload.get("player") or "p1")
-            return self._safe_action(self.engine.mark_deck_searched, player)
+            self.engine.mark_deck_searched(player)
+            return True
 
         if action == "set_phase":
             phase = payload.get("phase")
@@ -405,6 +496,8 @@ class PlaytestPage:
             delta = int(payload.get("delta") or 0)
             mode = str(payload.get("mode") or "delta")
             if mode not in ("delta", "set", "halve"):
+                return False
+            if mode == "delta" and delta == 0:
                 return False
             return self._safe_action(self.engine.adjust_lp, player, delta, mode)
 
@@ -460,11 +553,9 @@ class PlaytestPage:
             cid = payload.get("instance_id")
             if not cid:
                 return False
-            ok = self._safe_action(self.engine.remove_token, str(cid))
-            if ok and self.selected_id == str(cid):
+            if self.selected_id == str(cid):
                 self.selected_id = None
-                self.refresh_all()
-            return ok
+            return self._safe_action(self.engine.remove_token, str(cid))
 
         if action == "flip_coin":
             return self._safe_action(self.engine.flip_coin)
@@ -502,34 +593,33 @@ class PlaytestPage:
             if card is None:
                 self.selected_id = None
                 return
+            verb = {"g": "to_gy", "b": "banish", "h": "to_hand"}.get(key)
             if key == "f":
                 self._safe_action(self.engine.toggle_face_down, self.selected_id)
             elif key == "p":
                 self._safe_action(self.engine.toggle_battle_position, self.selected_id)
-            elif key == "g":
-                self._safe_action(self.engine.move_card, self.selected_id, card.owner, Zone.GY)
-                self.selected_id = None
-                self.refresh_all()
-            elif key == "b":
-                self._safe_action(self.engine.move_card, self.selected_id, card.owner, Zone.BANISHED)
-                self.selected_id = None
-                self.refresh_all()
-            elif key == "h":
-                self._safe_action(self.engine.move_card, self.selected_id, card.owner, Zone.HAND)
-
-    def toggle_inspector(self) -> None:
-        self.sidebar_collapsed = not self.sidebar_collapsed
-        self.render_setup.refresh()
-        flag = "true" if self.sidebar_collapsed else "false"
-        ui.run_javascript(f"window.OpenYuGiPlaytest && window.OpenYuGiPlaytest.toggleInspector({flag});")
+            elif verb:
+                cid = self.selected_id
+                if key != "h":
+                    self.selected_id = None
+                self._safe_action(self.engine.play, cid, verb)
 
     # ------------------------------------------------------------------
     # UI Builders
     # ------------------------------------------------------------------
 
+    def _set_perspective(self, value: str) -> None:
+        self.perspective = value if value in ("both", "p1", "p2") else "both"
+        self.refresh_all()
+
     @ui.refreshable
     def render_setup(self) -> None:
-        with ui.card().classes("w-full px-4 py-2.5 mb-2"):
+        with ui.card().classes("w-full px-3 py-1.5"):
+            if not self.decks_loaded:
+                with ui.row().classes("w-full items-center gap-2 py-2"):
+                    ui.spinner(size="sm")
+                    ui.label("Loading saved decks…").classes("text-sm oy-text-muted")
+                return
             if not self.available_decks:
                 with ui.column().classes("oy-empty-state w-full py-6"):
                     ui.icon("style", size="lg").classes("oy-text-accent")
@@ -551,72 +641,62 @@ class PlaytestPage:
             p2_options = {SOLO_DECK_KEY: "Solo / Goldfish (Empty P2)"}
             p2_options.update(deck_options)
 
-            with ui.row().classes("w-full items-end gap-2.5 flex-wrap"):
+            with ui.row().classes("w-full items-center gap-2 flex-wrap"):
                 ui.select(
                     deck_options,
                     value=self.p1_deck_key,
-                    label="Player 1 Deck (Bottom)",
+                    label="You (bottom)",
+                    with_input=True,
                     on_change=lambda e: setattr(self, "p1_deck_key", e.value),
-                ).props("dense outlined dark").classes("min-w-[200px]")
+                ).props("dense outlined dark options-dense").classes("min-w-[200px] max-w-[300px]")
 
                 ui.select(
                     p2_options,
                     value=self.p2_deck_key,
-                    label="Player 2 Deck (Top)",
+                    label="Opponent (top)",
+                    with_input=True,
                     on_change=lambda e: setattr(self, "p2_deck_key", e.value),
-                ).props("dense outlined dark").classes("min-w-[210px]")
+                ).props("dense outlined dark options-dense").classes("min-w-[200px] max-w-[300px]")
 
                 ui.select(
-                    {"p1": "P1 Goes First", "p2": "P2 Goes First"},
+                    {"p1": "You go first", "p2": "Opponent goes first"},
                     value=self.first_player,
-                    label="Turn Order",
+                    label="Turn order",
                     on_change=lambda e: setattr(self, "first_player", e.value),
-                ).props("dense outlined dark").classes("min-w-[130px]")
+                ).props("dense outlined dark options-dense").classes("min-w-[150px]")
 
                 ui.input(
                     label="Seed",
                     value=self.seed_text,
                     placeholder="Random",
                     on_change=lambda e: setattr(self, "seed_text", e.value or ""),
-                ).props("dense outlined dark").classes("w-[100px]")
+                ).props("dense outlined dark").classes("w-[90px]")
 
                 ui.button(
-                    "Start Duel",
+                    "Start duel",
                     icon="play_arrow",
                     on_click=self.start_duel,
                 ).props("dense no-caps color=secondary").classes("btn-accent px-3")
-
-                ui.button(
-                    "Reset",
-                    icon="restart_alt",
-                    on_click=self.reset_duel,
-                ).props("outline dense no-caps color=negative")
 
                 ui.space()
 
                 ui.select(
                     {
-                        "both": "Both Hands Visible",
-                        "p1": "Play P1 (Hide P2 Hand)",
-                        "p2": "Play P2 (Flip Board)",
+                        "both": "Sandbox (see both hands)",
+                        "p1": "Play as P1 (hide P2)",
+                        "p2": "Play as P2 (flip board)",
                     },
                     value=self.perspective,
-                    label="Perspective",
-                    on_change=lambda e: (setattr(self, "perspective", e.value), self.refresh_all()),
-                ).props("dense outlined dark").classes("min-w-[180px]")
-
-                ui.button(
-                    "Show Inspector" if self.sidebar_collapsed else "Hide Inspector",
-                    icon="chevron_left" if self.sidebar_collapsed else "chevron_right",
-                    on_click=self.toggle_inspector,
-                ).props("outline dense no-caps color=white")
+                    label="View",
+                    on_change=lambda e: self._set_perspective(e.value),
+                ).props("dense outlined dark options-dense").classes("min-w-[190px]")
 
     def build(self) -> None:
         ui.add_head_html(PLAYTEST_BOARD_CSS)
         ui.add_body_html(PLAYTEST_BOARD_JS)
         ui.add_body_html(PLAYTEST_SHORTCUT_JS)
 
-        root = ui.column().classes("w-full max-w-[1580px] gap-2 min-w-0").props('id="oy-playtest-root"')
+        root = ui.column().classes("w-full gap-2 min-w-0").props('id="oy-playtest-root"')
         root.on(
             "playtest_shortcut",
             lambda e: self.handle_shortcut(str(_extract_event_detail(e.args).get("key", ""))),
@@ -629,15 +709,10 @@ class PlaytestPage:
         )
 
         with root:
-            with ui.row().classes("w-full items-baseline justify-between flex-wrap gap-2 mb-0.5"):
-                page_header(
-                    "Playtest Board",
-                    "Visual Master Rule 5 tabletop sandbox — drag cards directly onto zones, hover to zoom, click piles to browse.",
-                )
-                ui.label("Manual Sandbox · Visual Tabletop").classes(
-                    "text-xs font-bold px-3 py-1 rounded-full bg-purple-500/15 text-purple-200 border border-purple-400/40"
-                )
-
+            page_header(
+                "Playtest Board",
+                "Manual duel table: click a card for its actions, hover to preview, click a pile to browse it.",
+            )
             self.render_setup()
             ui.element("div").classes("w-full min-w-0").props('id="oy-playtest-board-mount"')
 

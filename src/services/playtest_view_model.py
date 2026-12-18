@@ -111,6 +111,18 @@ def card_action_kind(card: CardInstance) -> str:
     return "monster"
 
 
+def resolve_large_image_url(
+    image_id: Optional[int],
+    images_dir: str = os.path.join("data", "images"),
+) -> Optional[str]:
+    """Return the cached high-resolution artwork URL for the preview panel, if present."""
+    if not image_id or int(image_id) <= 0:
+        return None
+    if os.path.exists(os.path.join(images_dir, f"{int(image_id)}_high.jpg")):
+        return f"/images/{int(image_id)}_high.jpg"
+    return None
+
+
 def card_accessible_label(card: CardInstance, hide_face: bool = False) -> str:
     """Return a non-leaking accessible title/aria-label for a card tile."""
     if card.face_down or hide_face:
@@ -238,6 +250,7 @@ def _serialize_card(
 
     details = _extract_api_details(card, card_lookup)
     img, fallback_img = resolve_card_image_urls(card.image_id, card.card_id, images_dir, alt_img_dir)
+    img_large = resolve_large_image_url(card.image_id or card.card_id, images_dir) if img else None
 
     if is_hidden:
         # Own face-down card (or sandbox 'both' perspective): board tile shows card back &
@@ -259,6 +272,7 @@ def _serialize_card(
             "def_": card.def_,
             "desc": details["desc"],
             "img": img,
+            "img_large": img_large,
             "fallback_img": fallback_img,
         }
         return {
@@ -327,6 +341,7 @@ def _serialize_card(
         "def_": card.def_,
         "desc": details["desc"],
         "img": img,
+        "img_large": img_large,
         "fallback_img": fallback_img,
         "xyz_count": len(xyz_mats),
         "xyz_materials": xyz_mats,
