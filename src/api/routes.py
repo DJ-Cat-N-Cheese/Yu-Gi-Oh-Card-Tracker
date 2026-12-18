@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import os
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
@@ -34,8 +35,11 @@ T = TypeVar("T")
 
 
 async def _io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    # run.io_bound uses loop.run_in_executor, which does not carry contextvars
+    # into the worker thread; run inside a copy so services see the request's actor.
+    context = contextvars.copy_context()
     try:
-        return await run.io_bound(func, *args, **kwargs)
+        return await run.io_bound(context.run, func, *args, **kwargs)
     except RuntimeError:
         return await asyncio.to_thread(func, *args, **kwargs)
 

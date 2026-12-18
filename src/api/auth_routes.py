@@ -5,24 +5,15 @@ from __future__ import annotations
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from nicegui import run
 
 from src.api.auth import Principal, get_principal, require_method_scope, require_scope
 from src.api.models import ApiKeyCreatedResponse, ApiKeyCreateRequest, ApiKeyInfo, WhoAmIResponse
+from src.api.routes import _io_bound
 from src.core.actor_context import get_current_actor
 from src.services.api_key_service import api_key_service
 
 router = APIRouter(prefix="/api/v1", tags=["auth"], dependencies=[Depends(require_method_scope)])
 ADMIN = [Depends(require_scope("admin"))]
-
-
-async def _io_bound(func, *args):
-    try:
-        return await run.io_bound(func, *args)
-    except RuntimeError:
-        import asyncio
-
-        return await asyncio.to_thread(func, *args)
 
 
 @router.get("/auth/me", response_model=WhoAmIResponse)
