@@ -391,3 +391,17 @@ def test_cli_export_verify_dry_run_and_restore(instance, tmp_path, capsys, monke
 
     bundle.write_bytes(bundle.read_bytes()[:-200])
     assert cli.main(["backup", "verify", str(bundle)]) == 1
+
+
+def test_back_to_back_replace_restores_keep_separate_pre_restore_copies(instance, tmp_path, monkeypatch):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance), check_overlay=False)
+    target = tmp_path / "t" / "data"
+    monkeypatch.setattr(bs, "_precise_stamp", lambda: "20261218-120000-000000")  # same instant twice
+    first = bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    second = bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    third = bs.restore_bundle(str(bundle), str(target), convert_legacy=False)
+    assert "pre_restore_backup" not in first  # nothing to keep for a fresh target
+    assert second["pre_restore_backup"].endswith(".pre-restore-20261218-120000-000000")
+    assert third["pre_restore_backup"].endswith(".pre-restore-20261218-120000-000000-1")
+    assert third["verified"] and os.path.isdir(third["pre_restore_backup"])

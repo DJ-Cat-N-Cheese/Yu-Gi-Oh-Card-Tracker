@@ -61,6 +61,19 @@ def _stamp() -> str:
     return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
 
 
+def _precise_stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+
+
+def _unique_path(base: str) -> str:
+    """``base``, or ``base-1``, ``base-2``... when it exists."""
+    candidate, counter = base, 0
+    while os.path.lexists(candidate):
+        counter += 1
+        candidate = f"{base}-{counter}"
+    return candidate
+
+
 def app_version() -> str:
     try:
         out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], capture_output=True, text=True,
@@ -439,7 +452,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
     plan = plan_restore(bundle_path, data_dir, mode)  # verifies everything first
     data_dir = os.path.abspath(data_dir)
     parent = os.path.dirname(data_dir)
-    stamp = _stamp()
+    stamp = _precise_stamp()
     report: Dict[str, Any] = {"mode": mode, "plan": plan, "restored_files": 0, "restored_bytes": 0}
     with zipfile.ZipFile(bundle_path) as bundle:
         manifest = read_manifest(bundle)
@@ -465,7 +478,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                 carry = list(CARRY_OVER)
                 if not manifest.get("include_images", True):
                     carry.append(IMAGE_CACHE_DIR)
-                backup_dir = f"{data_dir}.pre-restore-{stamp}"
+                backup_dir = _unique_path(f"{data_dir}.pre-restore-{stamp}")
                 if os.path.exists(data_dir):
                     for name in carry:
                         src = os.path.join(data_dir, name)
