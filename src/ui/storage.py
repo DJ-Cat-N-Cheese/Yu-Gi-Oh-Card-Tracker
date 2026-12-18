@@ -12,6 +12,7 @@ from src.services.image_manager import image_manager
 from src.services.collection_editor import CollectionEditor
 from src.core.persistence import persistence
 from src.ui.save_conflict import save_collection_from_ui
+from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
 from src.ui.components.filter_pane import FilterPane
@@ -357,6 +358,8 @@ class StoragePage:
         self.storage_dialog = StorageDialog(self.on_storage_save)
         self.save_lock = asyncio.Lock()
         self.save_task = None
+        # Undo entries are written only after the change is saved (#600).
+        self.pending_log = PendingChangelog(changelog_manager)
 
     async def load_data(self):
         if self.state['selected_collection_file']:
@@ -413,7 +416,8 @@ class StoragePage:
         """Internal method to perform the save with locking."""
         if self.state['current_collection'] and self.state['selected_collection_file']:
             async with self.save_lock:
-                await save_collection_from_ui(self.state['current_collection'], self.state['selected_collection_file'])
+                await save_collection_from_ui(self.state['current_collection'], self.state['selected_collection_file'],
+                                              self.pending_log)
                 logger.info(f"Saved collection {self.state['selected_collection_file']}")
 
     def schedule_save(self):
@@ -1443,6 +1447,13 @@ class StoragePage:
     async def undo_last_action(self):
         col_name = self.state['selected_collection_file']
         if not col_name: return
+        if self.pending_log.has_pending(col_name) or self.save_task:
+            try:
+                await self.save_immediately()  # the scheduled change first, so it can be undone
+            except Exception as e:
+                logger.error(f"Save before undo failed: {e}")
+                ui.notify('Resolve the unsaved change first; nothing was undone.', type='warning')
+                return
 
         last_change = changelog_manager.undo_last_change(col_name)
         if last_change:
@@ -1576,7 +1587,7 @@ class StoragePage:
                     'storage_position': None,
                 }}
             ]
-            changelog_manager.log_batch_change(col_file, f"Moved {row.api_card.name}", changes)
+            self.pending_log.log_batch_change(col_file, f"Moved {row.api_card.name}", changes)
 
         else:
             msg = "Not enough copies available!" if not self.state['in_storage_only'] else "Not enough copies in storage!"

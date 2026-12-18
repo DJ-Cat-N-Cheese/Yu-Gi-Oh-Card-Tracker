@@ -9,6 +9,7 @@ nothing; this helper then asks the user to reload the page or overwrite.
 from __future__ import annotations
 
 import logging
+from typing import Optional
 
 from nicegui import ui
 
@@ -16,24 +17,40 @@ from src.core.audit import io_bound
 from src.core.models import Collection
 from src.core.persistence import persistence
 from src.core.save_merge import SaveConflictError
+from src.services.pending_changelog import PendingChangelog
 
 logger = logging.getLogger(__name__)
 
 
-async def save_collection_from_ui(collection: Collection, filename: str) -> None:
-    """Save from a page; on a conflict ask the user (reload or overwrite), then re-raise."""
+async def save_collection_from_ui(collection: Collection, filename: str,
+                                  changelog: Optional[PendingChangelog] = None) -> None:
+    """Save from a page; on a conflict ask the user (reload or overwrite), then re-raise.
+
+    ``changelog`` holds the page's undo entries for changes not saved yet: they
+    are written only after the save succeeded and kept back if it fails (#600).
+    """
+    entries = changelog.take(filename) if changelog is not None else []
     try:
         await io_bound(persistence.save_collection, collection, filename)
     except SaveConflictError as exc:
         logger.warning(str(exc))
+        if changelog is not None:
+            changelog.restore(entries)
         try:
-            _ask(collection, filename, exc)
+            _ask(collection, filename, exc, changelog)
         except RuntimeError:  # no page context (background task); the caller reports the error
             pass
         raise
+    except BaseException:
+        if changelog is not None:
+            changelog.restore(entries)
+        raise
+    if changelog is not None:
+        changelog.commit(entries)
 
 
-def _ask(collection: Collection, filename: str, exc: SaveConflictError) -> None:
+def _ask(collection: Collection, filename: str, exc: SaveConflictError,
+         changelog: Optional[PendingChangelog] = None) -> None:
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-[540px]'):
         if exc.gone:
             ui.label('Collection renamed or deleted elsewhere').classes('text-h6')
@@ -58,11 +75,16 @@ def _ask(collection: Collection, filename: str, exc: SaveConflictError) -> None:
 
         async def overwrite() -> None:
             dialog.close()
+            entries = changelog.take(filename) if changelog is not None else []
             try:
                 await io_bound(persistence.save_collection, collection, filename, force=True)
             except Exception as error:  # pragma: no cover - surfaced to the user
+                if changelog is not None:
+                    changelog.restore(entries)
                 ui.notify(f'Save failed: {error}', type='negative')
                 return
+            if changelog is not None:
+                changelog.commit(entries)
             ui.notify('Saved: your version won on the conflicts, other changes were kept.', type='positive')
             ui.navigate.reload()  # show the merged state and close any open edit dialog
 

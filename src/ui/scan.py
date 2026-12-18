@@ -1889,16 +1889,14 @@ class ScanPage:
             self.check_undo_add_all_availability()
             return
 
-        # Perform Undo
-        last_change = changelog_manager.undo_last_change(self.target_collection_file)
-
         try:
             target_collection = await run.io_bound(persistence.load_collection, self.target_collection_file)
 
-            # Revert on Target (Remove cards)
+            # Revert on Target (Remove cards); mark it undone only once saved (#600)
             UndoService.apply_inverse(target_collection, last_change)
             with audit.batch("Undo add from scan", source="scan"):
                 await save_collection_from_ui(target_collection, self.target_collection_file)
+            changelog_manager.undo_last_change(self.target_collection_file)
 
             # Add cards back to Recent Scans
             changes = last_change.get('changes', [])
@@ -2557,15 +2555,15 @@ class ScanPage:
                         })
                         count += entry.quantity
 
-            # Log Batch to Target
+            with audit.batch("Add scanned cards", source="scan"):
+                await save_collection_from_ui(target_collection, self.target_collection_file)
+
+            # Log Batch to Target, only once it is saved (#600)
             changelog_manager.log_batch_change(
                 self.target_collection_file,
                 "Batch Add from Scan",
                 batch_changes
             )
-
-            with audit.batch("Add scanned cards", source="scan"):
-                await save_collection_from_ui(target_collection, self.target_collection_file)
 
             ui.notify(f"Added {count} cards to {target_collection.name}", type='positive')
             if self.pending_review_count > 0:

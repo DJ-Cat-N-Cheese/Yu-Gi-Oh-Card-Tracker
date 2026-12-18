@@ -2,6 +2,7 @@ from nicegui import ui, run
 from src.core.audit import audited
 from src.core.persistence import persistence, sanitize_collection_filename
 from src.ui.save_conflict import save_collection_from_ui
+from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, Card, CardMetadata
 from src.services.ygo_api import ygo_service, ApiCard
@@ -457,11 +458,14 @@ class CollectionPage:
         self.api_card_map = {}
         self.save_task = None
         self.metrics = None
+        # Undo entries are written only after the change is saved (#600).
+        self.pending_log = PendingChangelog(changelog_manager)
 
     async def _perform_save(self):
         try:
             if self.state['current_collection'] and self.state['selected_file']:
-                 await save_collection_from_ui(self.state['current_collection'], self.state['selected_file'])
+                 await save_collection_from_ui(self.state['current_collection'], self.state['selected_file'],
+                                               self.pending_log)
                  logger.info(f"Debounced save complete for {self.state['selected_file']}")
         except Exception as e:
             logger.error(f"Error in debounced save: {e}")
@@ -1193,9 +1197,27 @@ class CollectionPage:
                      self.state['cards_collectors'].append(ph_row)
 
     @audited("Undo last change")
+    async def flush_pending_save(self) -> bool:
+        """Save a scheduled change now; False if it could not be saved."""
+        if self.save_task:
+            self.save_task.cancel()
+            self.save_task = None
+        col_name = self.state['selected_file']
+        if not col_name or not self.pending_log.has_pending(col_name):
+            return True
+        try:
+            await save_collection_from_ui(self.state['current_collection'], col_name, self.pending_log)
+        except Exception as e:
+            logger.error(f"Save before undo failed: {e}")
+            return False
+        return True
+
     async def undo_last_action(self):
         col_name = self.state['selected_file']
         if not col_name: return
+        if not await self.flush_pending_save():
+            ui.notify('Resolve the unsaved change first; nothing was undone.', type='warning')
+            return
 
         last_change = changelog_manager.undo_last_change(col_name)
         if last_change:
@@ -1320,7 +1342,7 @@ class CollectionPage:
                                 'card_id': api_card.id, 'variant_id': variant_id, 'set_code': set_code, 'rarity': rarity, 'language': language, 'condition': condition, 'first_edition': first_edition, 'image_id': image_id, 'storage_location': storage_location
                             }}
                         ]
-                        changelog_manager.log_batch_change(self.state['selected_file'], "Moved Entry", changes)
+                        self.pending_log.log_batch_change(self.state['selected_file'], "Moved Entry", changes)
 
             else:
                 # Standard ADD/SET
@@ -1364,7 +1386,7 @@ class CollectionPage:
                         'variant_id': variant_id,
                         'storage_location': storage_location
                     }
-                    changelog_manager.log_change(self.state['selected_file'], mode, card_data, quantity)
+                    self.pending_log.log_change(self.state['selected_file'], mode, card_data, quantity)
 
             if modified:
                 await self.apply_filters(reset_page=False)

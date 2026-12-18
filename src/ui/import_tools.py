@@ -13,6 +13,7 @@ from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import persistence, sanitize_collection_filename
 from src.ui.save_conflict import save_collection_from_ui
+from src.core.save_merge import SaveConflictError
 from src.services.import_session import (
     CSV_MAPPABLE_FIELDS,
     ImportCommitResult,
@@ -449,7 +450,14 @@ class UnifiedImportController:
         try:
             with audit.batch("Collection import", source="import"):
                 await save_collection_from_ui(target_col, self.selected_collection)
-        except ValueError as exc:
+        except Exception as exc:
+            # Not saved: drop the commit's undo snapshot and put its items back
+            # in the staging area, so "Undo import" never rolls back a change
+            # that was not saved (#600).
+            self.session.undo_last_commit()
+            self.trigger_refresh()
+            if isinstance(exc, SaveConflictError):
+                return  # the conflict dialog explains it
             logger.error("Import save rejected for %r: %s", self.selected_collection, exc)
             ui.notify(f"Could not save collection: {exc}", type="negative")
             return

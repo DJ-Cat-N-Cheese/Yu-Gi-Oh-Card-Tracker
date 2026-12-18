@@ -7,6 +7,7 @@ from src.services.ygo_api import ygo_service, ApiCard
 from src.services.deck_import_service import fetch_ygoprodeck_deck
 from src.core.save_merge import SaveConflictError, rebase_live_deck
 from src.ui.save_conflict import ask_deck_reload
+from src.services.pending_changelog import PendingChangelog
 from src.services.banlist_service import banlist_service
 from src.services.image_manager import image_manager
 from src.services.search_service import SearchService, search_service
@@ -253,6 +254,8 @@ class DeckBuilderPage:
         self.empty_deck_banner = None
 
         self.deck_changelog_manager = ChangelogManager(os.path.join("data", "changelogs", "decks"), entity_type="deck")
+        # Undo entries are written only after the change is saved (#600).
+        self.pending_log = PendingChangelog(self.deck_changelog_manager)
 
         # Performance caches & debounced non-blocking save state
         self._owned_map_cache: Dict[int, int] = {}
@@ -268,8 +271,13 @@ class DeckBuilderPage:
     def _changelog_deck_key(self) -> Optional[str]:
         if not self.state.get('current_deck_name'):
             return None
-        safe_group = str(self.state.get('current_deck_group', 'main')).replace('/', '__')
-        return f"{safe_group}_{self.state['current_deck_name']}.ydk"
+        return self._changelog_key_for(f"{self.state['current_deck_name']}.ydk",
+                                       self.state.get('current_deck_group', 'main'))
+
+    @staticmethod
+    def _changelog_key_for(filename: str, group: Optional[str]) -> str:
+        safe_group = str(group or 'main').replace('/', '__')
+        return f"{safe_group}_{filename}"
 
     def _invalidate_owned_map_cache(self) -> None:
         self._owned_map_cache = {}
@@ -807,9 +815,14 @@ class DeckBuilderPage:
         loaded (e.g. through the API) are merged, not overwritten (#585), and
         then shown in the editor."""
         sent = {"main": list(deck_copy.main), "extra": list(deck_copy.extra), "side": list(deck_copy.side)}
+        log_key = self._changelog_key_for(filename, group)
+        entries = self.pending_log.take(log_key)
         try:
             await run.io_bound(in_current_context(persistence.save_deck), deck_copy, filename, group)
-        except SaveConflictError as exc:
+        except BaseException as exc:
+            self.pending_log.restore(entries)  # unsaved: no undo entry (#600)
+            if not isinstance(exc, SaveConflictError):
+                raise
             logger.warning(str(exc))
             client = getattr(self, '_save_client', None)
             try:
@@ -821,6 +834,9 @@ class DeckBuilderPage:
             except RuntimeError:  # page closed meanwhile
                 pass
             raise
+        self.pending_log.commit(entries)
+        if entries:
+            self._refresh_undo_button()
         live = self.state.get('current_deck')
         same_deck = (live is not None and f"{self.state.get('current_deck_name')}.ydk" == filename
                      and self.state.get('current_deck_group') == group)
@@ -977,8 +993,7 @@ class DeckBuilderPage:
         if from_zone:
             card_data['from_zone'] = from_zone
 
-        self.deck_changelog_manager.log_change(filename, action, card_data, quantity)
-        self.render_header.refresh() # Update Undo button state
+        self.pending_log.log_change(filename, action, card_data, quantity)  # written once saved (#600)
 
     def _refresh_downstream_zones(self, changed_zone: str):
         """Refresh lower-priority zones so hierarchical ownership shading stays accurate."""
@@ -2662,9 +2677,24 @@ class DeckBuilderPage:
         d.open()
 
     @audited("Undo last change")
+    def _refresh_undo_button(self) -> None:
+        client = getattr(self, '_save_client', None)
+        try:
+            if client is not None:
+                with client:
+                    self.render_header.refresh()
+            else:
+                self.render_header.refresh()
+        except RuntimeError:  # page closed meanwhile
+            pass
+
     async def undo_last_action(self):
         filename = self._changelog_deck_key()
         if not filename:
+            return
+        await self.flush_pending_save()  # a change waiting for its save first, so it can be undone
+        if self.pending_log.has_pending(filename):
+            ui.notify("Resolve the unsaved change first; nothing was undone.", type='warning')
             return
 
         last_change = self.deck_changelog_manager.undo_last_change(filename)

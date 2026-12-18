@@ -1,0 +1,183 @@
+"""#600: undo/changelog entries are written only after the change they describe is saved.
+
+A refused save (conflict) leaves no undo entry, so "Undo Last" reverts the
+previous change that really was saved. Each page's save path is checked.
+"""
+
+import asyncio
+from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
+
+from src.core.changelog_manager import ChangelogManager
+from src.core.models import Collection, Deck
+from src.core.save_merge import SaveConflictError
+from src.services.pending_changelog import PendingChangelog
+from src.ui import bulk_add, collection, deck_builder, import_tools, save_conflict, scan, storage
+
+CARD = {"card_id": 1, "name": "Card", "set_code": "LOB-001", "rarity": "Common", "language": "EN",
+        "condition": "Near Mint", "first_edition": False}
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+@pytest.fixture
+def cm(tmp_path):
+    manager = ChangelogManager(str(tmp_path / "changelogs"))
+    manager.log_change("c.json", "ADD", {**CARD, "card_id": 99}, 1)  # an earlier, saved change
+    return manager
+
+
+def _ids(cm, target="c.json"):
+    return [entry.get("card_data", {}).get("card_id") or entry.get("description") for entry in cm.load_history(target)]
+
+
+@pytest.fixture
+def conflict():
+    """Collection saves are refused with a conflict; the dialog is not shown."""
+    with patch.object(save_conflict, "io_bound", AsyncMock(side_effect=SaveConflictError("Collection c.json", ["x"]))), \
+            patch.object(save_conflict, "_ask"):
+        yield
+
+
+@pytest.fixture
+def saves():
+    with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)) as mock:
+        yield mock
+
+
+def test_pending_changelog_keeps_order_and_targets(cm):
+    pending = PendingChangelog(cm)
+    pending.log_change("c.json", "ADD", CARD, 1)
+    pending.log_change("other.json", "ADD", CARD, 1)
+    pending.log_batch_change("c.json", "Moved", [])
+    taken = pending.take("c.json")
+    pending.log_change("c.json", "ADD", {**CARD, "card_id": 2}, 1)  # logged while saving
+    pending.restore(taken)
+    pending.commit(pending.take("c.json"))
+    assert _ids(cm) == [99, 1, "Moved", 2]
+    assert pending.has_pending("other.json") and not pending.has_pending("c.json")
+
+
+def test_save_helper_writes_entries_only_after_a_successful_save(cm, conflict):
+    pending = PendingChangelog(cm)
+    pending.log_change("c.json", "ADD", CARD, 1)
+    with pytest.raises(SaveConflictError):
+        run(save_conflict.save_collection_from_ui(Collection(name="c"), "c.json", pending))
+    assert _ids(cm) == [99]  # Undo Last would revert the earlier, saved change
+    assert cm.get_last_change("c.json")["card_data"]["card_id"] == 99
+    with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+        run(save_conflict.save_collection_from_ui(Collection(name="c"), "c.json", pending))
+    assert _ids(cm) == [99, 1]
+
+
+def test_collection_page_logs_after_save(cm, conflict):
+    page = collection.CollectionPage.__new__(collection.CollectionPage)
+    page.state = {"current_collection": Collection(name="c"), "selected_file": "c.json"}
+    page.save_task = None
+    page.pending_log = PendingChangelog(cm)
+    page.pending_log.log_change("c.json", "ADD", CARD, 1)
+    with patch.object(collection, "ui"):
+        run(page._perform_save())
+    assert _ids(cm) == [99]
+    with patch.object(collection, "ui"), patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+        run(page._perform_save())
+    assert _ids(cm) == [99, 1]
+
+
+def test_collection_page_undo_is_refused_while_a_change_cannot_be_saved(cm, conflict):
+    page = collection.CollectionPage.__new__(collection.CollectionPage)
+    page.state = {"current_collection": Collection(name="c"), "selected_file": "c.json"}
+    page.save_task = None
+    page.pending_log = PendingChangelog(cm)
+    page.pending_log.log_change("c.json", "ADD", CARD, 1)
+    with patch.object(collection, "ui"):
+        run(page.undo_last_action())
+    assert _ids(cm) == [99]  # nothing logged, nothing undone
+
+
+def test_storage_page_logs_after_save(cm, conflict):
+    page = storage.StoragePage.__new__(storage.StoragePage)
+    page.state = {"current_collection": Collection(name="c"), "selected_collection_file": "c.json"}
+    page.save_lock = asyncio.Lock()
+    page.save_task = None
+    page.pending_log = PendingChangelog(cm)
+    page.pending_log.log_batch_change("c.json", "Moved Card", [])
+    with pytest.raises(SaveConflictError):
+        run(page._perform_save())
+    assert _ids(cm) == [99]
+    page.save_lock = asyncio.Lock()
+    with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+        run(page._perform_save())
+    assert _ids(cm) == [99, "Moved Card"]
+
+
+def test_bulk_add_page_logs_after_save(cm, conflict):
+    page = bulk_add.BulkAddPage.__new__(bulk_add.BulkAddPage)
+    page.state = {"selected_collection": "c.json"}
+    page.current_collection_obj = Collection(name="c")
+    page.save_task = None
+    page.pending_log = PendingChangelog(cm)
+    page.pending_log.log_change("c.json", "ADD", CARD, 1)
+    with patch.object(bulk_add, "ui"):
+        run(page._perform_save())
+    assert _ids(cm) == [99]
+    with patch.object(bulk_add, "ui"), patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
+        run(page._perform_save())
+    assert _ids(cm) == [99, 1]
+
+
+def test_scan_add_all_logs_after_save(cm):
+    page = scan.ScanPage.__new__(scan.ScanPage)
+    page.target_collection_file = "c.json"
+    page.recent_collection = Collection.model_validate({"name": "Recent", "cards": [{
+        "card_id": 1, "name": "Card", "variants": [{"variant_id": "v", "set_code": "LOB-001", "rarity": "Common",
+                                                     "entries": [{"quantity": 1}]}]}]})
+    with patch.object(scan, "changelog_manager", cm), patch.object(scan, "ui"), \
+            patch.object(scan, "run", MagicMock(io_bound=AsyncMock(return_value=Collection(name="c")))), \
+            patch.object(scan, "ygo_service", MagicMock(get_card=MagicMock(return_value=None))), \
+            patch.object(scan, "save_collection_from_ui", AsyncMock(side_effect=SaveConflictError("c", ["x"]))):
+        run(page.commit_cards())
+    assert _ids(cm) == [99]
+
+
+def test_deck_builder_logs_after_save(tmp_path):
+    cm = ChangelogManager(str(tmp_path / "decks"), entity_type="deck")
+    page = deck_builder.DeckBuilderPage.__new__(deck_builder.DeckBuilderPage)
+    page.state = {"current_deck": Deck(main=[1]), "current_deck_name": "D", "current_deck_group": "main"}
+    page.pending_log = PendingChangelog(cm)
+    page._save_client = None
+    page.pending_log.log_change("main_D.ydk", "ADD", {"card_id": 1, "target_zone": "main"}, 1)
+    refused = AsyncMock(side_effect=SaveConflictError("Deck main/D.ydk", [], gone=True))
+    with patch.object(deck_builder, "run", MagicMock(io_bound=refused)), patch.object(deck_builder, "ask_deck_reload"):
+        with pytest.raises(SaveConflictError):
+            run(page._save_deck_copy(Deck(main=[1]), "D.ydk", "main"))
+    assert cm.load_history("main_D.ydk") == []
+    page.render_header = MagicMock()
+    with patch.object(deck_builder, "run", MagicMock(io_bound=AsyncMock(return_value=None))):
+        run(page._save_deck_copy(Deck(main=[1]), "D.ydk", "main"))
+    assert [e["action"] for e in cm.load_history("main_D.ydk")] == ["ADD"]
+
+
+def test_import_save_failure_drops_the_import_undo_snapshot():
+    controller = import_tools.UnifiedImportController.__new__(import_tools.UnifiedImportController)
+    controller.selected_collection = "c.json"
+    controller.import_mode = "ADD"
+    controller.acknowledge_unresolved = True
+    controller.session = MagicMock()
+    controller.session.commit.return_value = MagicMock(committed=True)
+    controller.trigger_refresh = MagicMock()
+    fake_run = MagicMock()
+
+    async def io_bound(fn, *args):
+        return fn(*args)
+
+    fake_run.io_bound = io_bound
+    with patch.object(import_tools, "run", fake_run), patch.object(import_tools, "persistence", MagicMock()), \
+            patch.object(import_tools, "ui"), patch.object(import_tools, "changelog_manager", MagicMock()) as log, \
+            patch.object(import_tools, "save_collection_from_ui", AsyncMock(side_effect=SaveConflictError("c", ["x"]))):
+        run(controller.commit_import())
+    controller.session.undo_last_commit.assert_called_once_with()
+    log.log_batch_change.assert_not_called()

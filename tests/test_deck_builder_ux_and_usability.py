@@ -618,6 +618,8 @@ def test_r1_03_main_deck_mutations_invalidate_stale_test_hand_state():
         page.refresh_deck_area = MagicMock()
         page.refresh_search_results = MagicMock()
         page.deck_changelog_manager = MagicMock()
+        page.pending_log = MagicMock(has_pending=MagicMock(return_value=False))  # saves are mocked (#600)
+        page.flush_pending_save = AsyncMock()
 
         # 1. Add to main clears test_hand_state
         page.new_test_hand(seed=11)
