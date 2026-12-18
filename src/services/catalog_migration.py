@@ -58,6 +58,10 @@ def keep_pre_migration_copy(db_file: str, db_dir: str) -> Optional[str]:
     return target
 
 
+def _absent(value: Any) -> bool:
+    return value is None or value == "" or value == [] or value == {}
+
+
 def _set_date(code: str, set_dates: Mapping[str, Optional[str]]) -> Optional[str]:
     date = set_dates.get(code.split("-", 1)[0])
     return date if isinstance(date, str) and date else None
@@ -127,8 +131,9 @@ def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
 
         local_dump = local.model_dump(mode="json", by_alias=True)
         upstream_dump = upstream.model_dump(mode="json", by_alias=True)
+        # A value missing locally (null, empty) is absence, not an edit (#620 R1-01).
         changed = {k: local_dump.get(k) for k in co.EDITABLE_CARD_FIELDS
-                   if local_dump.get(k) != upstream_dump.get(k)}
+                   if not _absent(local_dump.get(k)) and local_dump.get(k) != upstream_dump.get(k)}
         if changed:
             co.record_card_fields(lang_doc, local.id, changed)
             items["field_edits"].append({
@@ -145,11 +150,21 @@ def derive(local_cards: List[ApiCard], upstream_cards: List[ApiCard],
             if mapped and mapped != s.set_code:
                 upstream_keys.add(co._identity_key(mapped, s.set_rarity, s.image_id))
         local_vids = {s.variant_id for s in local.card_sets if s.variant_id}
-        local_keys = {co._variant_key(s) for s in local.card_sets}
+        # A local printing without an art id shows the card's default art (as a refresh
+        # merges it), so it matches the upstream printing with that art (#620 R1-02).
+        # Any other art id is kept as it is: art versions are real local data.
+        default_art = local.card_images[0].id if local.card_images else (
+            upstream.card_images[0].id if upstream.card_images else None)
+
+        def key_of(variant: ApiCardSet) -> Tuple[str, str, str]:
+            image_id = variant.image_id if variant.image_id is not None else default_art
+            return co._identity_key(variant.set_code, variant.set_rarity, image_id, variant.set_name)
+
+        local_keys = {key_of(s) for s in local.card_sets}
 
         for variant in local.card_sets:
             vid = variant.variant_id
-            if not vid or co._variant_key(variant) in upstream_keys:
+            if not vid or key_of(variant) in upstream_keys:
                 continue
             original = upstream_by_vid.get(vid)
             if original is not None:

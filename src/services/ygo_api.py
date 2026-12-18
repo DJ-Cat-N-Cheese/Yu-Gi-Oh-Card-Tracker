@@ -545,7 +545,16 @@ class YugiohService:
     async def migrate_language(self, language: str = "en") -> Dict[str, Any]:
         """Run the one-time overlay migration for ``language`` now (downloads the upstream
         database). Raises ``CatalogMigrationDeferred`` when offline; nothing is written
-        except the deferred status."""
+        except the deferred status. Any other error is recorded as ``failed`` and raised."""
+        try:
+            return await self._migrate_language_now(language)
+        except CatalogMigrationDeferred:
+            raise
+        except Exception as exc:
+            await self._run_off_loop(self._record_migration_failed, language, str(exc))
+            raise
+
+    async def _migrate_language_now(self, language: str) -> Dict[str, Any]:
         async with self._catalog_write(language):
             if await self._run_off_loop(self._is_migrated, language):
                 return await self._run_off_loop(self.migration_status, language)
@@ -574,7 +583,7 @@ class YugiohService:
         lang_doc = doc["languages"].get(language) or {}
         migration = dict(lang_doc.get("migration") or {})
         status = migration.pop("status", None) or ("done" if lang_doc.get("migrated_at") else "pending")
-        if status != "done" and migration_deferred_by_setting():
+        if status == "pending" and migration_deferred_by_setting():
             status = "deferred"
             migration["deferred_by"] = f"{MIGRATION_SETTING}=defer"
         has_db = os.path.exists(self._get_db_file(language))
@@ -650,8 +659,7 @@ class YugiohService:
                         retry.append(language)
                         continue
                     except Exception as exc:  # noqa: BLE001 - recorded, then the next language runs
-                        logger.error(f"Overlay migration ({language}) failed: {exc}")
-                        await self._run_off_loop(self._record_migration_failed, language, str(exc))
+                        logger.error(f"Overlay migration ({language}) failed: {exc}")  # status: failed
                     self._migration_tasks.pop(language, None)
                     gc.collect()
                 pending = retry

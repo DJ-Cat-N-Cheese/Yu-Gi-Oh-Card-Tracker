@@ -154,3 +154,56 @@ def test_one_failing_language_does_not_block_the_others_and_a_rerun_completes(ma
     monkeypatch.setattr(service, "_migrate_language_sync", real)
     asyncio.run(startup())  # next start: only en is left, and it completes
     assert service.migration_status("en")["status"] == "done"
+
+
+# --------------------------------------------------------------------------- #620 round 1
+
+
+def test_values_missing_locally_are_not_field_edits(make):
+    """R1-01: null/empty locally while upstream has a value is absence, never pinned."""
+    up = {**_dmg(), "def": 1700, "atk": 2000, "typeline": ["Spellcaster", "Normal"], "archetype": "Dark Magician"}
+    local = _ids({**_dmg(), "def": None, "atk": 2000, "typeline": [], "archetype": None, "desc": "My text."})
+    service = make([local])
+    _migrate(service, [up])
+    assert service.get_overlay()["languages"]["en"]["cards"][str(DMG)]["fields"] == {"desc": "My text."}
+    assert set(service.migration_report("en")["items"]["field_edits"][0]["fields"]) == {"desc"}
+    card = _refresh(service, [up])[DMG]
+    assert (card.def_, card.typeline, card.archetype, card.desc) == (1700, ["Spellcaster", "Normal"],
+                                                                     "Dark Magician", "My text.")
+
+
+def test_null_art_id_matches_default_art_and_art_versions_are_kept_exactly(make):
+    """R1-02: a local copy without an art id is the upstream printing; another art id is an
+    art version, kept with its id and art (most real local edits are art versions)."""
+    up = _ids(_dmg())
+    local = _dmg()
+    local["card_sets"] = [
+        {**local["card_sets"][0], "variant_id": "random-same", "card_image_id": None},
+        {**local["card_sets"][0], "variant_id": "art-version", "card_image_id": 38033122},
+    ]
+    service = make([local])
+    _migrate(service, [up])
+    report = service.migration_report("en")
+    assert report["counts"]["possible_deletions"] == 0
+    ops = service.get_overlay()["languages"]["en"]["cards"][str(DMG)]["variants"]
+    assert list(ops) == ["art-version"] and ops["art-version"]["op"] == "add"
+    assert ops["art-version"]["data"]["card_image_id"] == 38033122
+    card = _refresh(service, [up])[DMG]
+    assert sorted((s.variant_id, s.image_id) for s in card.card_sets) == [("art-version", 38033122),
+                                                                         ("random-same", DMG)]
+
+
+def test_status_is_honest_about_failures(make, monkeypatch):
+    """R1-03: 'failed' is not hidden by the defer setting, and a failing manual run is recorded."""
+    service = make([_ids(_dmg())])
+
+    def boom(*args):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(service, "_migrate_language_sync", boom)
+    with pytest.raises(RuntimeError):
+        _migrate(service, [_dmg()])  # as POST /api/v1/db/overlay/migration runs it
+    status = service.migration_status("en")
+    assert status["status"] == "failed" and "disk full" in status["last_error"]
+    monkeypatch.setenv("OPENYUGI_OVERLAY_MIGRATION", "defer")
+    assert service.migration_status("en")["status"] == "failed"
