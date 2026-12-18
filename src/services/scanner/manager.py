@@ -17,11 +17,9 @@ except ImportError:
     np = None
 
 from src.services.scanner import SCANNER_AVAILABLE
-# Conditional import for cv2
-try:
-    import cv2
-except ImportError:
-    cv2 = None
+from src.services.scanner import lazy_module
+
+cv2 = lazy_module("cv2")  # imported on first use (#613); None when not installed
 
 from src.services.scanner.models import (
     ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent,
@@ -37,10 +35,51 @@ except ImportError:
     RARITY_TIERS = ("Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Textured Holo")
     constrain_with_db_rarities = None
 
-if SCANNER_AVAILABLE:
-    from src.services.scanner.pipeline import CardScanner
-else:
-    CardScanner = None
+from src.services.scanner import art_index as art_store
+import sys as _sys
+
+# The pipeline imports torch, EasyOCR, DocTR and ultralytics: never at app start (#613).
+# ScannerManager.scanner imports it on the first scan. A pipeline that is already
+# imported (or stubbed by a test) is used as is.
+_preloaded_pipeline = _sys.modules.get("src.services.scanner.pipeline")
+CardScanner = getattr(_preloaded_pipeline, "CardScanner", None) if SCANNER_AVAILABLE else None
+
+# Unload the models after this many seconds without a scan (0 keeps them loaded).
+try:
+    IDLE_UNLOAD_SECONDS = max(0.0, float(os.environ.get("OPENYUGI_SCANNER_IDLE_UNLOAD_SECONDS", "600") or 0))
+except ValueError:
+    IDLE_UNLOAD_SECONDS = 600.0
+LEGACY_ART_CACHES = ("art_index_yolo.npz", "art_index_yolo.pkl")
+# An art-embedding hit alone (no name, set code or passcode agreeing) proposes a card only
+# at or above this cosine similarity. Calibrated on the reference images (#616 R1-01):
+# degraded copies of indexed cards score >= 0.72; non-card photos score <= 0.45.
+# Weaker art hits (>= art_threshold) still support a card proposed by OCR.
+ART_ONLY_MIN_SCORE = 0.60
+ART_INDEX_RECHECK_SECONDS = 600.0  # how often a scan looks for new or changed images
+
+
+def _card_scanner_class():
+    global CardScanner
+    if CardScanner is None and SCANNER_AVAILABLE:
+        from src.services.scanner.pipeline import CardScanner as _cls
+        CardScanner = _cls
+    return CardScanner
+
+
+class _SharedScannerState:
+    """Models and art index shared by the manager and its per-scan copies (``copy.copy``)."""
+
+    def __init__(self):
+        self.scanner: Any = None
+        self.load_lock = threading.Lock()
+        self.load_error: Optional[str] = None
+        self.last_used = time.monotonic()
+        self.reaper: Optional[threading.Thread] = None
+        self.art_index: Optional[art_store.ArtIndex] = None
+        self.art_lock = threading.Lock()
+        self.art_build_thread: Optional[threading.Thread] = None
+        self.art_progress: Tuple[int, int] = (0, 0)
+        self.art_checked_at = float("-inf")  # never checked
 
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
@@ -78,7 +117,7 @@ class ScanAborted(Exception):
 class ScannerManager:
     def __init__(self):
         self.running = False
-        self.scanner = CardScanner() if SCANNER_AVAILABLE else None
+        self._shared = _SharedScannerState()  # the models load on the first scan (#613)
 
         # Queues
         self.scan_queue: List[ScanRequest] = []
@@ -101,12 +140,6 @@ class ScannerManager:
         self.paused = True  # Default to paused (Stopped)
         self.status_message = "Stopped"
 
-        self.art_index = {}
-        self._art_filenames: List[str] = []
-        self._art_matrix: Optional[Any] = None
-        self._art_heterogeneous: List[Tuple[str, Any]] = []
-        self._art_index_signature: Optional[Tuple[int, int]] = None
-
         # Debug JPEG disk churn is disabled by default; opt-in via options or flag
         self.save_debug_images: bool = False
 
@@ -115,19 +148,110 @@ class ScannerManager:
 
         # Debug State (using Model)
         self.debug_state = ScanDebugReport() if SCANNER_AVAILABLE else None
-        if self.debug_state and self.scanner:
-            self.debug_state.device = getattr(self.scanner, "device", "cpu")
 
         # Event System
         self.listeners: List[Callable[[ScanEvent], None]] = []
         self.listeners_lock = threading.Lock()
 
         self.debug_dir = "debug/scans"
+        self.images_dir = "data/images"
         self.queue_dir = "scans/queue"
         self.temp_dir = "data/scans/temp"
         os.makedirs(self.debug_dir, exist_ok=True)
         os.makedirs(self.queue_dir, exist_ok=True)
         os.makedirs(self.temp_dir, exist_ok=True)
+
+    # --- Models: loaded on first use, unloaded when idle (#613) ---------------------
+
+    @property
+    def _state(self) -> _SharedScannerState:
+        """State shared with per-scan copies (``copy.copy`` keeps the reference)."""
+        state = self.__dict__.get("_shared")
+        if state is None:  # built with __new__ (tests)
+            state = self.__dict__["_shared"] = _SharedScannerState()
+        return state
+
+    @property
+    def scanner(self) -> Any:
+        """The OCR/vision pipeline; imports and builds it on first use."""
+        shared = self._state
+        shared.last_used = time.monotonic()
+        if shared.scanner is None and SCANNER_AVAILABLE and shared.load_error is None:
+            self._load_scanner()
+        return shared.scanner
+
+    @scanner.setter
+    def scanner(self, value: Any) -> None:
+        self._state.scanner = value
+
+    @property
+    def loaded_scanner(self) -> Any:
+        """The pipeline if it is loaded, without loading it."""
+        return self._state.scanner
+
+    @property
+    def scanner_load_error(self) -> Optional[str]:
+        return self._state.load_error
+
+    def _load_scanner(self) -> None:
+        shared = self._state
+        with shared.load_lock:
+            if shared.scanner is not None or shared.load_error is not None:
+                return
+            started = time.monotonic()
+            try:
+                cls = _card_scanner_class()
+                shared.scanner = cls() if cls is not None else None
+            except Exception as e:  # e.g. torch present but broken: report instead of crashing every scan
+                shared.load_error = f"{type(e).__name__}: {e}"
+                logger.error(f"Scanner pipeline failed to load: {shared.load_error}")
+                return
+            logger.info(f"Scanner pipeline loaded in {time.monotonic() - started:.1f}s")
+            if self.debug_state is not None and shared.scanner is not None:
+                self.debug_state.device = getattr(shared.scanner, "device", "cpu")
+            if IDLE_UNLOAD_SECONDS > 0 and (shared.reaper is None or not shared.reaper.is_alive()):
+                shared.reaper = threading.Thread(target=self._unload_when_idle, name="scanner-idle-unload",
+                                                 daemon=True)
+                shared.reaper.start()
+
+    def _unload_when_idle(self) -> None:
+        shared = self._state
+        while shared.scanner is not None:
+            time.sleep(min(30.0, max(1.0, IDLE_UNLOAD_SECONDS / 4)))
+            if time.monotonic() - shared.last_used >= IDLE_UNLOAD_SECONDS:
+                self.release_models()
+
+    def release_models(self) -> bool:
+        """Drops the loaded models (they load again on the next scan). ``False`` while busy."""
+        shared = self._state
+        building = shared.art_build_thread is not None and shared.art_build_thread.is_alive()
+        if shared.scanner is None or building or self.is_processing:
+            return False
+        if not self.inference_lock.acquire(blocking=False):
+            return False
+        try:
+            shared.scanner = None
+        finally:
+            self.inference_lock.release()
+        import gc
+
+        gc.collect()
+        torch = _sys.modules.get("torch")
+        for backend in ("cuda", "mps"):
+            try:
+                module = getattr(torch, backend, None)
+                if module is not None and getattr(module, "is_available", lambda: False)():
+                    module.empty_cache()
+            except Exception:
+                pass
+        try:  # glibc keeps freed arenas: hand them back to the OS
+            import ctypes
+
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+        logger.info("Scanner models unloaded after being idle")
+        return True
 
     def register_listener(self, callback: Callable[["ScanEvent"], None]):
         """Registers a callback for scanner events."""
@@ -439,91 +563,73 @@ class ScannerManager:
         """Registers an optional async Tier 3 FallbackRecognizer (or resets to disabled)."""
         self.fallback_recognizer = recognizer if recognizer is not None else DisabledFallbackRecognizer()
 
-    def _rebuild_art_matrix(self) -> None:
-        """Builds a pre-normalized float32 NumPy matrix for vectorized cosine-similarity NN."""
-        self._art_filenames = []
-        self._art_matrix = None
-        self._art_heterogeneous = []
-        self._art_index_signature = (id(self.art_index), len(self.art_index))
+    # --- Art index: on disk, memory-mapped per search (#613) -------------------------
 
-        if np is None or not self.art_index:
-            return
+    @property
+    def art_index(self) -> Optional[art_store.ArtIndex]:
+        """The loaded on-disk art index, or ``None`` (see :meth:`ensure_art_index`)."""
+        return self._state.art_index
 
-        uniform_names: List[str] = []
-        uniform_vecs: List[Any] = []
-        target_dim: Optional[int] = None
+    @art_index.setter
+    def art_index(self, value: Optional[art_store.ArtIndex]) -> None:
+        self._state.art_index = value or None
 
-        for fname, raw_vec in self.art_index.items():
-            if raw_vec is None:
-                continue
-            vec = np.asarray(raw_vec, dtype=np.float32).reshape(-1)
-            if vec.size == 0:
-                continue
-            norm = float(np.linalg.norm(vec))
-            if norm == 0.0:
-                continue
-            unit_vec = vec / norm
+    def art_index_status(self) -> Dict[str, Any]:
+        shared = self._state
+        building = shared.art_build_thread is not None and shared.art_build_thread.is_alive()
+        done, total = shared.art_progress
+        return {"ready": bool(shared.art_index), "items": len(shared.art_index or ()),
+                "building": building, "progress": {"done": done, "total": total}}
 
-            if target_dim is None:
-                target_dim = unit_vec.shape[0]
-            if unit_vec.shape[0] == target_dim:
-                uniform_names.append(fname)
-                uniform_vecs.append(unit_vec)
-            else:
-                self._art_heterogeneous.append((fname, unit_vec))
+    def _art_building(self) -> bool:
+        thread = self._state.art_build_thread
+        return thread is not None and thread.is_alive()
 
-        if uniform_vecs:
-            self._art_filenames = uniform_names
-            self._art_matrix = np.vstack(uniform_vecs).astype(np.float32, copy=False)
+    def ensure_art_index(self) -> Optional[art_store.ArtIndex]:
+        """The art index, opened from disk. Starts a background build when there is none, and
+        an incremental update at most every ART_INDEX_RECHECK_SECONDS (new or changed images)."""
+        shared = self._state
+        now = time.monotonic()
+        if not shared.art_index and not self._art_building():
+            with shared.art_lock:
+                if not shared.art_index:
+                    shared.art_index = art_store.ArtIndex.open(self.debug_dir)
+        if not self._art_building() and (not shared.art_index or now - shared.art_checked_at >= ART_INDEX_RECHECK_SECONDS):
+            shared.art_checked_at = now
+            self.rebuild_art_index(force=False)  # cheap when nothing changed: compares names and mtimes
+        return shared.art_index
+
+    def _drop_broken_art_index(self, index: art_store.ArtIndex, error: Exception) -> None:
+        """A vector file changed under an open index: forget it and rebuild (#616 R1-02)."""
+        shared = self._state
+        logger.error(f"Art index {index.vectors_path} is unreadable ({error}); rebuilding it")
+        with shared.art_lock:
+            if shared.art_index is index:
+                shared.art_index = None
+        shared.art_checked_at = float("-inf")
+        self.rebuild_art_index(force=False)
 
     def search_art_index(self, query_vec: Any, top_k: int = 5) -> List[Dict[str, Any]]:
         """
-        Vectorized NumPy cosine-similarity nearest-neighbor search over the art index.
+        Cosine-similarity nearest-neighbor search over the on-disk art index.
         Returns up to top_k matches sorted by descending cosine similarity.
         """
-        if query_vec is None or not self.art_index:
+        index = self._state.art_index
+        if query_vec is None or not index:
             return []
-
-        if self._art_index_signature != (id(self.art_index), len(self.art_index)):
-            self._rebuild_art_matrix()
-
-        results: List[Tuple[float, str]] = []
-
-        if np is not None:
-            q = np.asarray(query_vec, dtype=np.float32).reshape(-1)
-            q_norm = float(np.linalg.norm(q))
-            if q_norm == 0.0:
-                return []
-            q = q / q_norm
-
-            if self._art_matrix is not None and self._art_matrix.shape[1] == q.shape[0]:
-                scores = self._art_matrix @ q
-                n = len(scores)
-                k = min(max(1, top_k), n)
-                if k < n:
-                    top_idx = np.argpartition(scores, -k)[-k:]
-                    top_idx = top_idx[np.argsort(scores[top_idx])[::-1]]
-                else:
-                    top_idx = np.argsort(scores)[::-1]
-                for idx in top_idx:
-                    results.append((float(scores[idx]), self._art_filenames[int(idx)]))
-
-            for fname, unit_vec in self._art_heterogeneous:
-                if unit_vec.shape[0] == q.shape[0]:
-                    results.append((float(np.dot(unit_vec, q)), fname))
-        elif self.scanner is not None:
-            for fname, ref_feat in self.art_index.items():
-                score = float(self.scanner.calculate_similarity(query_vec, ref_feat))
-                results.append((score, fname))
-
-        results.sort(key=lambda item: item[0], reverse=True)
+        try:
+            hits = index.search(query_vec, max(1, top_k))
+        except (OSError, ValueError) as e:
+            self._drop_broken_art_index(index, e)
+            return []
         top_matches: List[Dict[str, Any]] = []
-        for score, fname in results[:max(1, top_k)]:
+        for score, fname in hits:
             top_matches.append({
                 "filename": fname,
                 "image_id": parse_image_id_from_filename(fname),
                 "score": float(score),
                 "image_url": f"/images/{fname}",
+                "method": "embedding",
             })
         return top_matches
 
@@ -536,81 +642,16 @@ class ScannerManager:
         return f"/debug/scans/{filename}"
 
     def rebuild_art_index(self, force=False):
-        """Public method to rebuild the art index, possibly forcing a refresh."""
-        if not self.scanner: return
-
-        # Run in a separate thread to avoid blocking if called from UI main thread
-        threading.Thread(target=self._build_art_index, args=(force,), daemon=True).start()
-
-    def _load_art_index_cache(self, index_path: str) -> Dict[str, Any]:
-        """Loads cached art embeddings from a safe NumPy .npz archive (no pickle)."""
-        if np is None:
-            return {}
-        try:
-            with np.load(index_path, allow_pickle=False) as archive:
-                if "filenames" not in archive.files:
-                    logger.warning(f"Invalid art index archive {index_path}: missing filenames")
-                    return {}
-                filenames = [str(name) for name in archive["filenames"].tolist()]
-                if not filenames:
-                    return {}
-                if "vectors" in archive.files:
-                    vectors = archive["vectors"]
-                    if len(vectors) != len(filenames):
-                        logger.warning(f"Invalid art index archive {index_path}: length mismatch")
-                        return {}
-                    return {fname: np.array(vectors[i]) for i, fname in enumerate(filenames)}
-
-                reconstructed = {}
-                for i, fname in enumerate(filenames):
-                    key = f"vec_{i}"
-                    if key not in archive.files:
-                        logger.warning(f"Invalid art index archive {index_path}: missing {key}")
-                        return {}
-                    reconstructed[fname] = np.array(archive[key])
-                return reconstructed
-        except Exception as e:
-            logger.error(f"Failed to load art index cache {index_path}: {e}")
-            return {}
-
-    def _save_art_index_cache(self, index_path: str, art_index: Dict[str, Any]) -> None:
-        """Atomically saves art embeddings to a safe NumPy .npz archive (no pickle)."""
-        if np is None or not art_index:
+        """Builds the art index in a background thread (one at a time)."""
+        if not SCANNER_AVAILABLE and self._state.scanner is None:
             return
-
-        filenames = list(art_index.keys())
-        arrays = [np.asarray(art_index[fname]) for fname in filenames]
-        if any(arr.dtype == object for arr in arrays):
-            raise ValueError("Refusing to serialize object-dtype art index vectors")
-
-        filenames_arr = np.array(filenames, dtype="U")
-        if all(arr.shape == arrays[0].shape for arr in arrays):
-            payload: Dict[str, Any] = {
-                "filenames": filenames_arr,
-                "vectors": np.stack(arrays),
-            }
-        else:
-            payload = {"filenames": filenames_arr}
-            for i, arr in enumerate(arrays):
-                payload[f"vec_{i}"] = arr
-
-        abs_path = os.path.abspath(index_path)
-        directory = os.path.dirname(abs_path)
-        os.makedirs(directory, exist_ok=True)
-        fd, tmp_path = tempfile.mkstemp(prefix=".openyugi-art-index-", suffix=".npz", dir=directory)
-        try:
-            with os.fdopen(fd, "wb") as f:
-                np.savez(f, **payload)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, abs_path)
-        except Exception:
-            if os.path.exists(tmp_path):
-                try:
-                    os.remove(tmp_path)
-                except OSError as cleanup_err:
-                    logger.warning(f"Failed to remove temporary art index file {tmp_path}: {cleanup_err}")
-            raise
+        shared = self._state
+        with shared.art_lock:
+            if shared.art_build_thread is not None and shared.art_build_thread.is_alive():
+                return
+            shared.art_build_thread = threading.Thread(target=self._build_art_index, args=(force,),
+                                                       name="art-index-build", daemon=True)
+            shared.art_build_thread.start()
 
     def _prepare_art_reference_image(self, img: Any, filename: str) -> Any:
         """
@@ -654,84 +695,105 @@ class ScannerManager:
         crop = img[y0:y1, x0:x1]
         return crop if getattr(crop, "size", 0) > 0 else img
 
-    def _build_art_index(self, force=False):
-        """Builds or loads the Art Match index from data/images."""
-        if not self.scanner: return
-
-        index_path = os.path.join(self.debug_dir, "art_index_yolo.npz")
-        legacy_pickle_path = os.path.join(self.debug_dir, "art_index_yolo.pkl")
-        img_dir = "data/images"
-
-        # Load Cache (if not forced)
-        if not force and os.path.exists(index_path) and not self.art_index:
-            loaded_index = self._load_art_index_cache(index_path)
-            if loaded_index:
-                self.art_index = loaded_index
-                self._rebuild_art_matrix()
-                logger.info(f"Loaded Art Index: {len(self.art_index)} items")
-                return
-            logger.info("Cached Art Index is empty or invalid. Rebuilding...")
-        elif not force and not os.path.exists(index_path) and os.path.exists(legacy_pickle_path):
-            logger.warning(
-                f"Ignoring legacy pickle art index cache ({legacy_pickle_path}) for security; "
-                "rebuilding safe .npz cache."
-            )
-
-        # If cache failed or didn't exist, check images
-        if not os.path.exists(img_dir):
-            logger.error(f"Image directory not found: {img_dir}")
-            return
-
-        logger.info(f"Building Art Index (YOLO) from {img_dir}...")
+    @staticmethod
+    def _mtime_ns(path: str) -> Optional[int]:
         try:
-            files = os.listdir(img_dir)
+            return os.stat(path).st_mtime_ns
+        except OSError:
+            return None
+
+    def _build_art_index(self, force=False):
+        """Builds or updates the on-disk art index from the images directory.
+
+        Without ``force`` the update is incremental (#616 R1-03): vectors of files whose name
+        and mtime are unchanged are copied from the current index; only new or changed images
+        are run through the model, and removed images are dropped. ``force`` re-extracts all.
+        """
+        shared = self._state
+        img_dir = self.images_dir
+        existing = None if force else art_store.ArtIndex.open(self.debug_dir)
+        for legacy in LEGACY_ART_CACHES:  # in-RAM caches of the old format: never loaded (#613)
+            if os.path.exists(os.path.join(self.debug_dir, legacy)):
+                logger.info(f"Ignoring legacy art index cache {legacy}; building {art_store.META_NAME}")
+        if not os.path.exists(img_dir):
+            if existing:
+                shared.art_index = existing
+            else:
+                logger.error(f"Image directory not found: {img_dir}")
+            return
+        try:
+            files = sorted(f for f in os.listdir(img_dir) if f.lower().endswith(('.jpg', '.png', '.jpeg')))
         except OSError as e:
             logger.error(f"Could not list {img_dir}: {e}")
+            if existing:
+                shared.art_index = existing
             return
+        mtimes = {f: self._mtime_ns(os.path.join(img_dir, f)) for f in files}
 
-        count = 0
-        new_index = {}
+        reusable: set = set()
+        if existing:
+            known = existing.mtimes()
+            reusable = {f for f in files if f in known and (known[f] is None or known[f] == mtimes[f])}
+            if len(reusable) == len(files) == len(existing):
+                shared.art_index = existing
+                logger.info(f"Loaded Art Index: {len(existing)} items (up to date)")
+                return
+            shared.art_index = existing  # keep matching with it while the update runs
+            logger.info(f"Updating Art Index: {len(files) - len(reusable)} new or changed, "
+                        f"{len(existing) - len(reusable)} removed")
 
-        # Check dependencies
+        scanner = self.scanner
+        if not scanner:
+            return
         if cv2 is None:
             logger.error("CV2 is not available. Skipping Art Index.")
             return
 
-        for f in files:
-            if not f.lower().endswith(('.jpg', '.png', '.jpeg')): continue
-            path = os.path.join(img_dir, f)
-            try:
-                img = cv2.imread(path)
-                if img is None:
-                    logger.warning(f"Failed to read image: {f}")
-                    continue
-
-                # Align embedding domain with Tier 1A roi_art query crop (R1-01)
-                art_input = self._prepare_art_reference_image(img, f)
-                feat = self.scanner.extract_yolo_features(art_input)
-                if feat is not None:
-                    new_index[f] = feat
-                    count += 1
-                else:
-                    # Log failure to help debug (throttled?)
-                    if count < 5:
-                        logger.warning(f"Feature extraction failed for {f}")
-
-                if count > 0 and count % 50 == 0:
-                    logger.info(f"Indexed {count} images...")
-
-            except Exception as e:
-                logger.error(f"Error indexing {f}: {e}")
-
-        self.art_index = new_index
-        self._rebuild_art_matrix()
-        logger.info(f"Art Index complete: {len(self.art_index)} items")
-
-        # Save Cache safely without pickle
+        todo = len(files) - len(reusable)
+        logger.info(f"Building Art Index (YOLO) from {img_dir}: {todo} of {len(files)} images to extract...")
+        started = time.monotonic()
+        shared.art_progress = (0, todo)
+        writer = art_store.ArtIndexWriter(self.debug_dir, model="yolo26l-cls.pt")
+        failures = done = 0
         try:
-            self._save_art_index_cache(index_path, self.art_index)
-        except Exception as e:
-            logger.error(f"Failed to save cache: {e}")
+            for f in files:
+                if f in reusable:
+                    writer.add(f, existing.vector(f), mtime_ns=mtimes[f])
+                    continue
+                done += 1
+                shared.art_progress = (done - 1, todo)
+                try:
+                    img = cv2.imread(os.path.join(img_dir, f))
+                    if img is None:
+                        logger.warning(f"Failed to read image: {f}")
+                        continue
+                    # Align embedding domain with Tier 1A roi_art query crop (R1-01)
+                    art_input = self._prepare_art_reference_image(img, f)
+                    del img
+                    if not writer.add(f, scanner.extract_yolo_features(art_input), mtime_ns=mtimes[f]):
+                        failures += 1
+                        if failures <= 5:
+                            logger.warning(f"Feature extraction failed for {f}")
+                except Exception as e:
+                    logger.error(f"Error indexing {f}: {e}")
+                if done % 500 == 0:
+                    logger.info(f"Indexed {done}/{todo} images...")
+            shared.art_progress = (todo, todo)
+            index = writer.commit()
+        except BaseException:
+            writer.abort()
+            raise
+        if index is None:
+            logger.error("Art Index is empty: no image produced a feature vector")
+            return
+        shared.art_index = index
+        for legacy in LEGACY_ART_CACHES:
+            try:
+                os.remove(os.path.join(self.debug_dir, legacy))
+            except OSError:
+                pass
+        logger.info(f"Art Index complete: {len(index)} items, {done} extracted in "
+                    f"{time.monotonic() - started:.0f}s ({failures} without features)")
 
     def _worker(self):
         logger.info(f"Scanner worker thread started (Manager ID: {self.instance_id})")
@@ -1115,11 +1177,11 @@ class ScannerManager:
         if options.get("art_match_yolo", False) and self.scanner:
             check_pause()
             set_step("Tier 1: Vectorized Art NN")
-            if not self.art_index:
-                self._build_art_index()
-
-            if not self.art_index:
-                report["steps"].append(ScanStep(name="Art Match", status="SKIP", details="Index empty (no images found)"))
+            if not self.ensure_art_index():
+                state = self.art_index_status()
+                details = (f"Art index is being built ({state['progress']['done']}/{state['progress']['total']} images)"
+                           if state["building"] else "Index empty (no images found)")
+                report["steps"].append(ScanStep(name="Art Match", status="SKIP", details=details))
             else:
                 art_crop = self.scanner.get_roi_crop(warped, "art")
                 art_input = art_crop if art_crop is not None and getattr(art_crop, "size", 0) > 0 else warped
@@ -1744,6 +1806,7 @@ class ScannerManager:
         language_analysis: Optional[Dict[str, Any]] = None,
         alt_art_analysis: Optional[Dict[str, Any]] = None,
         warped_frames: Optional[List[Any]] = None,
+        art_only_threshold: float = ART_ONLY_MIN_SCORE,
     ) -> Dict[str, Any]:
         """
         O(1)-indexed synchronous matching algorithm with calibrated per-field
@@ -1753,8 +1816,9 @@ class ScannerManager:
         def norm(s: Optional[str]) -> str:
             if not s:
                 return ""
-            if self.scanner is not None and hasattr(self.scanner, "_normalize_card_name"):
-                return self.scanner._normalize_card_name(s)
+            loaded = self.loaded_scanner
+            if loaded is not None and hasattr(loaded, "_normalize_card_name"):
+                return loaded._normalize_card_name(s)
             return normalize_card_name(s)
 
         ocr_norm_name = norm(ocr_res.card_name)
@@ -1764,6 +1828,7 @@ class ScannerManager:
         # Art Match ID & Score Check (handles _high/_cropped filenames safely)
         art_id: Optional[int] = None
         art_score: float = 0.0
+        art_can_propose = False  # art alone may add a candidate only when strong (R1-01)
         if art_match and art_match.get('filename'):
             raw_score = float(art_match.get('score', 0.0))
             if raw_score >= art_threshold:
@@ -1771,6 +1836,7 @@ class ScannerManager:
                 art_id = art_match.get('image_id')
                 if art_id is None:
                     art_id = parse_image_id_from_filename(art_match['filename'])
+                art_can_propose = raw_score >= max(art_threshold, art_only_threshold)
             else:
                 logger.info(f"Art Match Discarded: Score {raw_score:.3f} < Threshold {art_threshold}")
 
@@ -1803,7 +1869,7 @@ class ScannerManager:
                 if n_card is not None:
                     potential_cards_by_id.setdefault(n_card.id, n_card)
 
-            if art_id is not None:
+            if art_id is not None and art_can_propose:
                 a_card = ygo_service.lookup_card_by_id_or_image(art_id, language=language)
                 if a_card is not None:
                     potential_cards_by_id.setdefault(a_card.id, a_card)
@@ -1821,7 +1887,7 @@ class ScannerManager:
                 if not is_candidate and ocr_norm_name:
                     if norm(card.name) == ocr_norm_name:
                         is_candidate = True
-                if not is_candidate and art_id is not None:
+                if not is_candidate and art_id is not None and art_can_propose:
                     if card.id == art_id:
                         is_candidate = True
                     elif getattr(card, 'card_images', None) and any(img.id == art_id for img in card.card_images):

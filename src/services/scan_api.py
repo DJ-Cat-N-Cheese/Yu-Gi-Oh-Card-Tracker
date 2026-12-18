@@ -32,7 +32,7 @@ from typing import Any, Dict, List, Optional
 # Defence in depth for OpenCV's own decoder (only effective if cv2 is not imported yet).
 os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(40_000_000))
 
-from src.services.scanner import SCANNER_AVAILABLE
+from src.services.scanner import SCANNER_AVAILABLE, missing_modules
 
 MAX_PIXELS = 40_000_000  # ~ a 48 MP phone photo downscaled; larger images are rejected
 MIN_SIDE = 64
@@ -40,7 +40,6 @@ WORK_MAX_SIDE = 2400  # big photos are downscaled before scanning (speed, same a
 QUEUE_TIMEOUT = 60.0
 SCAN_TTL_SECONDS = 30 * 60
 MAX_KEPT_SCANS = 200
-REQUIRED_MODULES = ("cv2", "numpy", "easyocr", "doctr", "ultralytics", "langdetect")
 
 
 class ScannerUnavailable(RuntimeError):
@@ -67,15 +66,26 @@ _scans_lock = threading.Lock()
 
 
 def _missing_modules() -> List[str]:
-    import importlib.util
-
-    return [name for name in REQUIRED_MODULES if importlib.util.find_spec(name) is None]
+    return missing_modules()  # finds the modules without importing them (#613)
 
 
 def status() -> Dict[str, Any]:
-    """Whether photo scanning works on this install, and why not."""
+    """Whether photo scanning works on this install, and why not.
+
+    Never loads the models: they load on the first scan and unload when idle (#613).
+    """
     if SCANNER_AVAILABLE:
-        return {"available": True, "missing": [], "message": "Scanner ready"}
+        manager = _manager()
+        error = getattr(manager, "scanner_load_error", None)
+        if error:
+            return {"available": False, "missing": [],
+                    "message": f"The scanner dependencies are installed but failed to load ({error}); "
+                               "reinstall them and restart OpenYuGi."}
+        result: Dict[str, Any] = {"available": True, "missing": [], "message": "Scanner ready",
+                                  "models_loaded": getattr(manager, "loaded_scanner", None) is not None}
+        if callable(getattr(manager, "art_index_status", None)):
+            result["art_index"] = manager.art_index_status()
+        return result
     missing = _missing_modules()
     return {
         "available": False,
@@ -159,12 +169,7 @@ def _run_pipeline(manager, frame) -> Dict[str, Any]:
     worker.debug_state = None
     worker.save_debug_images = False
     options = {"tracks": ["easyocr"], "art_match_yolo": True, "save_debug_images": False, "save_raw_scan": False}
-    report = worker._process_scan(frame, options)
-    if worker.art_index and not manager.art_index:  # keep a lazily loaded index for the next scan
-        manager.art_index = worker.art_index
-        manager._art_filenames, manager._art_matrix = worker._art_filenames, worker._art_matrix
-        manager._art_heterogeneous = worker._art_heterogeneous
-    return report
+    return worker._process_scan(frame, options)  # models and art index are shared with the manager
 
 
 def _why(candidate: Dict[str, Any], report: Dict[str, Any]) -> List[str]:
@@ -298,6 +303,9 @@ def identify(data: bytes, *, rotation: int = 0, max_candidates: int = 5) -> Dict
         "photo_stored": False,
         "expires_in_seconds": SCAN_TTL_SECONDS,
     }
+    if callable(getattr(manager, "art_index_status", None)):
+        state = manager.art_index_status()  # why "why" may lack art evidence (#616 R1-05)
+        response["art_index"] = {"ready": state["ready"], "building": state["building"]}
     _remember({"scan_id": scan_id, "created": time.time(), "candidates": candidates,
                "language": language, "first_edition": first_edition,
                "commit_lock": threading.Lock(), "committed": None})
