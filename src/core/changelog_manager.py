@@ -58,11 +58,6 @@ class ChangelogManager:
         timestamp_ns = time.time_ns()
         entry_data['id'] = next(self._entry_ids)
         entry_data['timestamp'] = timestamp_ns / 1_000_000_000
-        if entry_data.get('type') != 'undo':
-            # Link to the audit entry of the save that carried this change, if any.
-            audit_ref = audit.last_entry_id(self.entity_type, os.path.basename(collection_name))
-            if audit_ref:
-                entry_data['audit_ref'] = audit_ref
 
         try:
             os.makedirs(self.data_dir, exist_ok=True)
@@ -159,7 +154,7 @@ class ChangelogManager:
             before=last_item,
             after=_inverse_change(last_item),
             summary=f"Undid {_describe_change(last_item)} in {os.path.basename(collection_name)}",
-            metadata={"undoes_changelog_id": last_item.get('id'), "undoes_audit_id": last_item.get('audit_ref')},
+            metadata={"undoes_changelog_id": last_item.get('id')},
         )
         return last_item
 

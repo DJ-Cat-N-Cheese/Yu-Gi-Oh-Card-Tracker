@@ -7,6 +7,7 @@ import logging
 from typing import Any, Dict, List, Optional
 
 from nicegui import events, run, ui
+from src.core.audit import audit, io_bound as audit_io_bound
 
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
@@ -445,7 +446,8 @@ class UnifiedImportController:
             return
 
         try:
-            await run.io_bound(persistence.save_collection, target_col, self.selected_collection)
+            with audit.batch("Collection import", source="import"):
+                await audit_io_bound(persistence.save_collection, target_col, self.selected_collection)
         except ValueError as exc:
             logger.error("Import save rejected for %r: %s", self.selected_collection, exc)
             ui.notify(f"Could not save collection: {exc}", type="negative")
@@ -503,7 +505,8 @@ class UnifiedImportController:
             return
 
         try:
-            await run.io_bound(persistence.save_collection, undo_res.restored_collection, target_file)
+            with audit.batch("Undo collection import", source="import"):
+                await audit_io_bound(persistence.save_collection, undo_res.restored_collection, target_file)
             self.target_collection_obj = undo_res.restored_collection
             await self.refresh_dry_run()
             ui.notify(undo_res.message, type="positive")
@@ -577,7 +580,8 @@ class MergeController:
                     purchase_price_policy=p_policy,
                 )
             )
-            await run.io_bound(persistence.save_collection, merged, new_filename)
+            with audit.batch("Collection merge", source="import"):
+                await audit_io_bound(persistence.save_collection, merged, new_filename)
             ui.notify(
                 f"Merged into '{clean_name}' ({len(merged.cards)} unique cards, "
                 f"{len(merged.storage_definitions)} storages preserved).",
