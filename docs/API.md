@@ -215,7 +215,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | --- | --- |
 | `GET /api/v1/db/overlay`, `GET /api/v1/db/overlay/summary` | The overlay document (for export/backups) and counts of local edits |
 | `PUT /api/v1/db/overlay` | Validate, replace and apply the overlay (e.g. from a backup) |
-| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`) |
+| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`, `failed`) |
 | `GET /api/v1/db/overlay/migration/report` (admin) | What the migration kept, with items to review |
 | `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |
 | `POST /api/v1/db/overlay/migration/possible-deletions` | Apply, dismiss or undo possible deletions from the report (`{"action": "apply", "ids": ["c:123"]}`) |
