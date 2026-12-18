@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import random
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any, Dict, Iterable, List, Literal, Optional, Sequence, Tuple, Union
@@ -54,6 +55,26 @@ PHASE_ORDER: Tuple[Phase, ...] = (
     Phase.MP2,
     Phase.EP,
 )
+
+# Short phase labels used on the board and in log turn labels (DP/SP/M1/BP/M2/EP).
+PHASE_SHORT: Dict[Phase, str] = {
+    Phase.DP: "DP",
+    Phase.SP: "SP",
+    Phase.MP1: "M1",
+    Phase.BP: "BP",
+    Phase.MP2: "M2",
+    Phase.EP: "EP",
+}
+PHASE_NAMES: Dict[Phase, str] = {
+    Phase.DP: "Draw Phase",
+    Phase.SP: "Standby Phase",
+    Phase.MP1: "Main Phase 1",
+    Phase.BP: "Battle Phase",
+    Phase.MP2: "Main Phase 2",
+    Phase.EP: "End Phase",
+}
+
+EXTRA_DECK_CARD_TYPES = frozenset({"xyz", "fusion", "synchro", "link"})
 
 FIELD_ZONES = frozenset({Zone.MMZ, Zone.STZ, Zone.FIELD_ZONE, Zone.EMZ})
 OFF_FIELD_ZONES = frozenset({
@@ -124,10 +145,56 @@ def normalize_phase(phase: Union[Phase, str]) -> Phase:
     if isinstance(phase, Phase):
         return phase
     key = str(phase).strip().upper()
+    key = {"M1": "MP1", "M2": "MP2"}.get(key, key)
     try:
         return Phase(key)
     except ValueError as exc:
         raise ValueError(f"Invalid phase: {phase!r}") from exc
+
+
+PRIVATE_ZONES = frozenset({Zone.HAND, Zone.MAIN_DECK, Zone.EXTRA_DECK})
+
+# Card-action verbs accepted by PlaytestEngine.play() with their display names.
+PLAY_VERBS: Dict[str, str] = {
+    "normal_summon": "Normal Summon",
+    "set_monster": "Set",
+    "special_summon_atk": "Special Summon ATK",
+    "special_summon_def": "Special Summon DEF",
+    "activate": "Activate",
+    "set_st": "Set",
+    "flip_summon": "Flip Summon",
+    "flip_face_up": "Flip face-up",
+    "flip_face_down": "Flip face-down",
+    "change_position": "Change position",
+    "move_zone": "Move to zone",
+    "to_gy": "Send to GY",
+    "banish": "Banish",
+    "banish_fd": "Banish face-down",
+    "to_hand": "To hand",
+    "deck_top": "To top of Deck",
+    "deck_bottom": "To bottom of Deck",
+    "to_extra": "To Extra Deck",
+}
+
+
+def zone_label(zone: Union[Zone, str], slot: Optional[int] = None) -> str:
+    """Human-readable zone name in dueling-simulator style (M1..M5, S1..S5, EMZ 1/2)."""
+    z = normalize_zone(zone)
+    if z == Zone.MMZ:
+        return f"M{slot + 1}" if slot is not None else "Main Monster Zone"
+    if z == Zone.STZ:
+        return f"S{slot + 1}" if slot is not None else "Spell & Trap Zone"
+    if z == Zone.EMZ:
+        return f"EMZ {slot + 1}" if slot is not None else "Extra Monster Zone"
+    return {
+        Zone.FIELD_ZONE: "Field Zone",
+        Zone.HAND: "hand",
+        Zone.GY: "GY",
+        Zone.BANISHED: "banishment",
+        Zone.MAIN_DECK: "Deck",
+        Zone.EXTRA_DECK: "Extra Deck",
+        Zone.XYZ_MATERIAL: "Xyz material",
+    }[z]
 
 
 def classify_card_type(api_type: Optional[str], frame_type: Optional[str] = None) -> str:
@@ -169,6 +236,17 @@ class CardInstance:
     atk: Optional[int] = None
     def_: Optional[int] = None
     image_id: Optional[int] = None
+    # Spell/Trap property or monster race from card metadata (e.g. "Field", "Continuous").
+    subtype: Optional[str] = None
+    is_pendulum: bool = False
+
+    @property
+    def is_extra_deck_monster(self) -> bool:
+        return self.card_type in EXTRA_DECK_CARD_TYPES
+
+    @property
+    def is_field_spell(self) -> bool:
+        return self.card_type == "spell" and (self.subtype or "").lower() == "field"
 
     @property
     def total_counters(self) -> int:
@@ -185,10 +263,18 @@ class ActionLogEntry:
     phase: Phase
     message: str
     actor: Optional[PlayerId] = None
+    # Redacted text shown to the *other* player when the message names a hidden card.
+    public_message: Optional[str] = None
 
     @property
     def turn_label(self) -> str:
-        return f"T{self.turn} {self.phase.value}"
+        return f"T{self.turn} {PHASE_SHORT.get(self.phase, self.phase.value)}"
+
+    def message_for(self, viewer: Optional[PlayerId]) -> str:
+        """Return the message as seen by ``viewer`` (None = sandbox view of both sides)."""
+        if viewer is None or self.public_message is None or viewer == self.actor:
+            return self.message
+        return self.public_message
 
 
 @dataclass
@@ -255,6 +341,8 @@ def _extract_card_meta(card_id: int, card_metadata: Optional[Dict[int, Any]]) ->
             "atk": None,
             "def_": None,
             "image_id": card_id,
+            "subtype": None,
+            "is_pendulum": False,
         }
     meta = card_metadata[card_id]
     if isinstance(meta, dict):
@@ -269,6 +357,8 @@ def _extract_card_meta(card_id: int, card_metadata: Optional[Dict[int, Any]]) ->
             "atk": atk,
             "def_": def_,
             "image_id": image_id,
+            "subtype": meta.get("race"),
+            "is_pendulum": "pendulum" in str(meta.get("type") or "").lower(),
         }
     # Duck-typed ApiCard
     name = str(getattr(meta, "name", f"Card #{card_id}"))
@@ -279,13 +369,31 @@ def _extract_card_meta(card_id: int, card_metadata: Optional[Dict[int, Any]]) ->
     def_ = getattr(meta, "def_", None)
     get_img = getattr(meta, "get_best_image_id", None)
     image_id = get_img() if callable(get_img) else card_id
+    # Alternate-artwork passcodes resolve to their base card: keep the deck's artwork.
+    if any(getattr(img, "id", None) == card_id for img in (getattr(meta, "card_images", None) or [])):
+        image_id = card_id
     return {
         "name": name,
         "card_type": card_type,
         "atk": atk,
         "def_": def_,
         "image_id": image_id,
+        "subtype": getattr(meta, "race", None),
+        "is_pendulum": "pendulum" in str(api_type or "").lower(),
     }
+
+
+def _carry_field_position(card: "CardInstance", target_zone: Zone) -> Tuple[Position, bool]:
+    """Position/face-down state a card keeps when it moves between field zones."""
+    if target_zone in (Zone.STZ, Zone.FIELD_ZONE):
+        return (Position.FACE_DOWN_ST if card.face_down else Position.ATK), card.face_down
+    # Monster zones (MMZ/EMZ)
+    if card.position == Position.FACE_DOWN_ST:
+        return Position.FACE_DOWN_DEF, True
+    return card.position, card.face_down
+
+
+COUNTER_TYPE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _\-]{0,23}")
 
 
 class PlaytestEngine:
@@ -320,7 +428,13 @@ class PlaytestEngine:
             self._undo_stack.pop(0)
         self._redo_stack.clear()
 
-    def _log(self, message: str, actor: Optional[PlayerId] = None) -> None:
+    def _log(
+        self,
+        message: str,
+        actor: Optional[PlayerId] = None,
+        public: Optional[str] = None,
+    ) -> None:
+        """Append a log line; ``public`` is the redacted text for the opponent's view."""
         self.state.log.insert(
             0,
             ActionLogEntry(
@@ -328,6 +442,7 @@ class PlaytestEngine:
                 phase=self.state.phase,
                 message=message,
                 actor=actor,
+                public_message=public if public != message else None,
             ),
         )
         if len(self.state.log) > 250:
@@ -368,6 +483,8 @@ class PlaytestEngine:
             atk=meta["atk"],
             def_=meta["def_"],
             image_id=meta["image_id"],
+            subtype=meta.get("subtype"),
+            is_pendulum=bool(meta.get("is_pendulum")),
         )
 
     def _populate_board(
@@ -611,7 +728,7 @@ class PlaytestEngine:
             mat.counters.clear()
             self.state.players[mat.owner].gy.insert(0, mat)
         self._log(
-            f"Auto-detached {count} Xyz material(s) from {card.name} → GY.",
+            f"Detached {count} Xyz material(s) from {card.name} to the GY.",
             actor=card.controller,
         )
         return count
@@ -625,7 +742,7 @@ class PlaytestEngine:
         n = max(1, int(count))
         board = self.state.players[p]
         if not board.main_deck:
-            self._log(f"{p.upper()} attempted to draw — Deck Out (0 cards remaining).", actor=p)
+            self._log("Tried to draw with an empty Deck — Deck Out (0 cards remaining).", actor=p)
             return []
 
         self._push_undo()
@@ -641,9 +758,10 @@ class PlaytestEngine:
             drawn.append(card)
 
         if len(drawn) == 1:
-            self._log(f"{p.upper()} drew {drawn[0].name}.", actor=p)
+            self._log(f"Drew {drawn[0].name}.", actor=p, public="Drew a card.")
         else:
-            self._log(f"{p.upper()} drew {len(drawn)} cards.", actor=p)
+            names = ", ".join(c.name for c in drawn)
+            self._log(f"Drew {len(drawn)} cards: {names}.", actor=p, public=f"Drew {len(drawn)} cards.")
         return drawn
 
     def mill(self, player: str, count: int = 1) -> List[CardInstance]:
@@ -651,7 +769,7 @@ class PlaytestEngine:
         n = max(1, int(count))
         board = self.state.players[p]
         if not board.main_deck:
-            self._log(f"{p.upper()} attempted to mill — Main Deck empty.", actor=p)
+            self._log("Tried to send the top card of the Deck to the GY — Deck is empty.", actor=p)
             return []
 
         self._push_undo()
@@ -667,7 +785,7 @@ class PlaytestEngine:
             milled.append(card)
 
         names = ", ".join(c.name for c in milled)
-        self._log(f"{p.upper()} milled {len(milled)} card(s): {names}.", actor=p)
+        self._log(f"Sent the top {len(milled)} card(s) of the Deck to the GY: {names}.", actor=p)
         return milled
 
     def shuffle_deck(self, player: str) -> None:
@@ -676,7 +794,7 @@ class PlaytestEngine:
         self._push_undo()
         self._rng.shuffle(board.main_deck)
         board.deck_searched = False
-        self._log(f"{p.upper()} shuffled Main Deck ({len(board.main_deck)} cards).", actor=p)
+        self._log(f"Shuffled the Deck ({len(board.main_deck)} cards).", actor=p)
 
     def mark_deck_searched(self, player: str) -> None:
         p = normalize_player(player)
@@ -690,9 +808,9 @@ class PlaytestEngine:
         peeked = list(board.main_deck[:n])
         if peeked:
             names = ", ".join(c.name for c in peeked)
-            self._log(f"{p.upper()} excavated {len(peeked)} card(s): {names}.", actor=p)
+            self._log(f"Excavated the top {len(peeked)} card(s): {names}.", actor=p)
         else:
-            self._log(f"{p.upper()} excavated 0 cards (Main Deck empty).", actor=p)
+            self._log("Excavated 0 cards (Deck is empty).", actor=p)
         return peeked
 
     # ------------------------------------------------------------------
@@ -709,7 +827,85 @@ class PlaytestEngine:
         face_down: Optional[bool] = None,
         deck_position: Literal["top", "bottom"] = "top",
     ) -> CardInstance:
-        """Move any card to any zone with slot occupancy validation and token/Xyz cleanup."""
+        """Move any card to any zone with slot occupancy validation and token/Xyz cleanup.
+
+        A field-to-field move with no explicit ``position``/``face_down`` (e.g. a drag that
+        rearranges zones) keeps the card's face-down state and battle position, so moving
+        a Set card never flips it face-up or reveals it in the log.
+        """
+        existing = self.find_card(instance_id)
+        if existing is not None and position is None and face_down is None and existing.zone in FIELD_ZONES:
+            tz_peek = normalize_zone(target_zone)
+            if tz_peek in FIELD_ZONES:
+                position, face_down = _carry_field_position(existing, tz_peek)
+        card, info = self._relocate(
+            instance_id,
+            target_player,
+            target_zone,
+            target_slot=target_slot,
+            position=position,
+            face_down=face_down,
+            deck_position=deck_position,
+        )
+        if info.get("vanished"):
+            return card
+        verb = "Moved"
+        private = f"{verb} {card.name} from {info['src_label']} to {info['dest_label']}."
+        public = private if info["public_name"] else f"{verb} a card from {info['src_label']} to {info['dest_label']}."
+        self._log(private, actor=info["actor"], public=public)
+        return card
+
+    def _resolve_target_slot(
+        self,
+        tp: PlayerId,
+        tz: Zone,
+        instance_id: str,
+        target_slot: Optional[int],
+    ) -> Optional[int]:
+        """Validate/auto-pick a slot index for slot-based zones (MMZ/STZ/EMZ)."""
+        if tz in (Zone.MMZ, Zone.STZ):
+            target_slots = self.state.players[tp].mmz if tz == Zone.MMZ else self.state.players[tp].stz
+            if target_slot is None:
+                try:
+                    return next(i for i, c in enumerate(target_slots) if c is None)
+                except StopIteration as exc:
+                    raise ValueError(f"No empty {zone_label(tz)} zone for {tp.upper()}") from exc
+            if not (0 <= target_slot < 5):
+                raise ValueError(f"{tz.value} slot must be 0..4, got {target_slot}")
+            occupant = target_slots[target_slot]
+            if occupant is not None and occupant.instance_id != instance_id:
+                raise ValueError(f"{tp.upper()} {zone_label(tz, target_slot)} is already occupied")
+            return target_slot
+        if tz == Zone.EMZ:
+            if target_slot is None:
+                try:
+                    return next(i for i, c in enumerate(self.state.emz) if c is None)
+                except StopIteration as exc:
+                    raise ValueError("Both Extra Monster Zones are occupied") from exc
+            if target_slot not in (0, 1):
+                raise ValueError(f"EMZ slot must be 0 or 1, got {target_slot}")
+            occupant = self.state.emz[target_slot]
+            if occupant is not None and occupant.instance_id != instance_id:
+                raise ValueError(f"{zone_label(tz, target_slot)} is already occupied")
+            return target_slot
+        return None
+
+    def _relocate(
+        self,
+        instance_id: str,
+        target_player: str,
+        target_zone: Union[Zone, str],
+        target_slot: Optional[int] = None,
+        position: Optional[Union[Position, str]] = None,
+        face_down: Optional[bool] = None,
+        deck_position: Literal["top", "bottom"] = "top",
+    ) -> Tuple[CardInstance, Dict[str, Any]]:
+        """Core card move (undoable, validated) without the human-readable log line.
+
+        Returns ``(card, info)`` where ``info`` carries ``src_zone``, ``src_label``,
+        ``dest_label``, ``actor``, ``public_name`` (whether the name may be shown to the
+        opponent) and ``vanished`` (token left the field).
+        """
         tp = normalize_player(target_player)
         tz = normalize_zone(target_zone)
         if tz == Zone.XYZ_MATERIAL:
@@ -720,39 +916,17 @@ class PlaytestEngine:
             raise KeyError(f"Card instance not found: {instance_id!r}")
 
         # Validate slot BEFORE mutating state
-        resolved_slot: Optional[int] = None
-        if tz in (Zone.MMZ, Zone.STZ):
-            target_slots = self.state.players[tp].mmz if tz == Zone.MMZ else self.state.players[tp].stz
-            if target_slot is None:
-                try:
-                    resolved_slot = next(i for i, c in enumerate(target_slots) if c is None)
-                except StopIteration as exc:
-                    raise ValueError(f"No empty {tz.value} slot for {tp.upper()}") from exc
-            else:
-                if not (0 <= target_slot < 5):
-                    raise ValueError(f"{tz.value} slot must be 0..4, got {target_slot}")
-                occupant = target_slots[target_slot]
-                if occupant is not None and occupant.instance_id != instance_id:
-                    raise ValueError(f"{tp.upper()} {tz.value} slot {target_slot} is already occupied")
-                resolved_slot = target_slot
-        elif tz == Zone.EMZ:
-            if target_slot is None:
-                try:
-                    resolved_slot = next(i for i, c in enumerate(self.state.emz) if c is None)
-                except StopIteration as exc:
-                    raise ValueError("Both Extra Monster Zones are occupied") from exc
-            else:
-                if target_slot not in (0, 1):
-                    raise ValueError(f"EMZ slot must be 0 or 1, got {target_slot}")
-                occupant = self.state.emz[target_slot]
-                if occupant is not None and occupant.instance_id != instance_id:
-                    raise ValueError(f"EMZ slot {target_slot} is already occupied")
-                resolved_slot = target_slot
-
+        resolved_slot = self._resolve_target_slot(tp, tz, instance_id, target_slot)
         resolved_pos: Optional[Position] = normalize_position(position) if position is not None else None
+
+        src_slot = existing.slot_index
+        was_hidden = bool(existing.face_down)
+        actor: PlayerId = existing.controller
 
         self._push_undo()
         card, old_zone = self._find_and_remove_card(instance_id)
+        src_label = zone_label(old_zone, src_slot)
+        origin_private = was_hidden or old_zone in PRIVATE_ZONES
 
         # Leaving field cleanup: auto-detach Xyz overlays & clear counters
         leaving_field = old_zone in FIELD_ZONES and tz in OFF_FIELD_ZONES
@@ -765,11 +939,15 @@ class PlaytestEngine:
             card.zone = tz
             card.slot_index = None
             card.counters.clear()
-            self._log(
-                f"{tp.upper()} token '{card.name}' vanished on leaving field (→ {tz.value}).",
-                actor=tp,
-            )
-            return card
+            self._log(f"Token '{card.name}' left the field and vanished.", actor=actor)
+            return card, {
+                "vanished": True,
+                "src_zone": old_zone,
+                "src_label": src_label,
+                "dest_label": zone_label(tz),
+                "actor": actor,
+                "public_name": True,
+            }
 
         # Determine final position & face_down
         if resolved_pos is not None:
@@ -798,15 +976,12 @@ class PlaytestEngine:
         if tz == Zone.MMZ:
             assert resolved_slot is not None
             target_board.mmz[resolved_slot] = card
-            dest_label = f"MMZ {resolved_slot + 1}"
         elif tz == Zone.STZ:
             assert resolved_slot is not None
             target_board.stz[resolved_slot] = card
-            dest_label = f"S&T {resolved_slot + 1}"
         elif tz == Zone.EMZ:
             assert resolved_slot is not None
             self.state.emz[resolved_slot] = card
-            dest_label = f"EMZ {'Left' if resolved_slot == 0 else 'Right'}"
         elif tz == Zone.FIELD_ZONE:
             if target_board.field_zone is not None and target_board.field_zone.instance_id != card.instance_id:
                 old_field = target_board.field_zone
@@ -820,32 +995,298 @@ class PlaytestEngine:
                     old_field.position = Position.ATK
                     old_field.face_down = False
                     self.state.players[old_field.owner].gy.insert(0, old_field)
+                    self._log(f"{old_field.name} was replaced and sent to the GY.", actor=tp)
             target_board.field_zone = card
-            dest_label = "Field Zone"
         elif tz == Zone.HAND:
             target_board.hand.append(card)
-            dest_label = "Hand"
         elif tz == Zone.GY:
             target_board.gy.insert(0, card)
-            dest_label = "GY"
         elif tz == Zone.BANISHED:
             target_board.banished.insert(0, card)
-            dest_label = "Banished (Face-Down)" if card.face_down else "Banished"
         elif tz == Zone.MAIN_DECK:
             if deck_position == "bottom":
                 target_board.main_deck.append(card)
-                dest_label = "Deck Bottom"
             else:
                 target_board.main_deck.insert(0, card)
-                dest_label = "Deck Top"
         elif tz == Zone.EXTRA_DECK:
             target_board.extra_deck.insert(0, card)
-            dest_label = "Extra Deck"
         else:  # pragma: no cover
             raise ValueError(f"Unsupported target zone: {tz}")
 
-        self._log(f"{tp.upper()} moved {card.name} → {dest_label}.", actor=tp)
-        return card
+        if tz == Zone.MAIN_DECK:
+            dest_label = "bottom of Deck" if deck_position == "bottom" else "top of Deck"
+        elif tz == Zone.BANISHED and card.face_down:
+            dest_label = "Banished (face-down)"
+        else:
+            dest_label = zone_label(tz, resolved_slot)
+
+        dest_private = card.face_down or tz in PRIVATE_ZONES
+        return card, {
+            "vanished": False,
+            "src_zone": old_zone,
+            "src_label": src_label,
+            "dest_label": dest_label,
+            "actor": actor,
+            "public_name": not (origin_private and dest_private),
+        }
+
+    # ------------------------------------------------------------------
+    # Dueling-simulator style card actions (context menu verbs)
+    # ------------------------------------------------------------------
+
+    def play(
+        self,
+        instance_id: str,
+        verb: str,
+        target_slot: Optional[int] = None,
+        target_zone: Optional[Union[Zone, str]] = None,
+        target_player: Optional[str] = None,
+    ) -> CardInstance:
+        """Perform a named card action (Normal Summon, Set, Activate, Send to GY, ...).
+
+        Placement verbs put the card on its controller's side (or ``target_player``) in
+        ``target_slot`` of ``target_zone``; without a slot the first free zone is used.
+        Every verb writes one readable log line, redacted for the opponent when it
+        would reveal a hidden card.
+        """
+        v = str(verb or "").strip().lower()
+        if v not in PLAY_VERBS:
+            raise ValueError(f"Unknown card action: {verb!r}")
+        card = self.find_card(instance_id)
+        if card is None:
+            raise KeyError(f"Card instance not found: {instance_id!r}")
+
+        on_field = card.zone in FIELD_ZONES
+        default_player = card.controller if (on_field or card.zone == Zone.HAND) else card.owner
+        tp = normalize_player(target_player) if target_player else default_player
+        tz_override = normalize_zone(target_zone) if target_zone else None
+        src_suffix = "" if card.zone == Zone.HAND else f" from {zone_label(card.zone)}"
+        if card.zone == Zone.XYZ_MATERIAL:
+            src_suffix = " (detached material)"
+
+        def _place(zone: Zone, position: Position, allowed: Tuple[Zone, ...]) -> Tuple[CardInstance, Dict[str, Any]]:
+            z = tz_override or zone
+            if z not in allowed:
+                raise ValueError(f"{PLAY_VERBS[v]} cannot place a card in {zone_label(z)}")
+            return self._relocate(instance_id, tp, z, target_slot=target_slot, position=position)
+
+        # --- On-field state changes (no zone change) -------------------------
+        if v in ("flip_summon", "flip_face_up", "change_position", "flip_face_down"):
+            if not on_field:
+                raise ValueError(f"{PLAY_VERBS[v]} needs a card on the field")
+            if v == "change_position" and card.zone not in (Zone.MMZ, Zone.EMZ):
+                raise ValueError("Only monsters can change battle position")
+            if v == "change_position" and card.face_down:
+                raise ValueError("A face-down monster cannot change position; use Flip Summon")
+            self._push_undo()
+            where = zone_label(card.zone, card.slot_index)
+            if v == "flip_summon":
+                card.face_down = False
+                card.position = Position.ATK
+                self._log(f"Flip Summoned {card.name} in {where}.", actor=card.controller)
+            elif v == "flip_face_up":
+                card.face_down = False
+                card.position = Position.DEF if card.position == Position.FACE_DOWN_DEF else Position.ATK
+                verb_txt = "Activated" if card.zone in (Zone.STZ, Zone.FIELD_ZONE) else "Flipped face-up"
+                self._log(f"{verb_txt} {card.name} in {where}.", actor=card.controller)
+            elif v == "flip_face_down":
+                card.face_down = True
+                card.position = (
+                    Position.FACE_DOWN_ST if card.zone in (Zone.STZ, Zone.FIELD_ZONE) else Position.FACE_DOWN_DEF
+                )
+                self._log(
+                    f"Set {card.name} face-down in {where}.",
+                    actor=card.controller,
+                    public=f"Set a card face-down in {where}.",
+                )
+            else:  # change_position (validated above)
+                if card.is_defense:
+                    card.position = Position.FACE_DOWN_ATK if card.face_down else Position.ATK
+                    label = "ATK"
+                else:
+                    card.position = Position.FACE_DOWN_DEF if card.face_down else Position.DEF
+                    label = "DEF"
+                name = "a face-down monster" if card.face_down else card.name
+                self._log(f"Changed {name} in {where} to {label} Position.", actor=card.controller)
+            return card
+
+        if v == "activate" and on_field and card.zone in (Zone.STZ, Zone.FIELD_ZONE) and tz_override is None:
+            # Activate a Set Spell/Trap (or re-activate a face-up one) in place
+            return self.play(instance_id, "flip_face_up")
+
+        is_spell_trap = card.card_type in ("spell", "trap")
+        if v == "activate" and card.zone == Zone.HAND and not is_spell_trap and not card.is_pendulum:
+            # Hand monster effect (e.g. a hand trap): reveal it in the log, the card stays in hand.
+            self._push_undo()
+            self._log(f"Activated {card.name} from hand.", actor=card.controller)
+            return card
+        if v in ("normal_summon", "set_monster", "special_summon_atk", "special_summon_def") and is_spell_trap:
+            raise ValueError(f"{card.name} is a Spell/Trap and cannot be summoned")
+        if v in ("activate", "set_st") and not (is_spell_trap or card.is_pendulum):
+            raise ValueError(f"{card.name} is a monster: it cannot be placed in a Spell & Trap Zone")
+        if v in ("activate", "set_st") and tz_override is not None:
+            if card.is_field_spell and tz_override != Zone.FIELD_ZONE:
+                raise ValueError("A Field Spell can only be placed in the Field Zone")
+            if not card.is_field_spell and tz_override == Zone.FIELD_ZONE:
+                raise ValueError("Only Field Spells can be placed in the Field Zone")
+
+        # --- Placement verbs -------------------------------------------------
+        monster_zones = (Zone.MMZ, Zone.EMZ)
+        st_zones = (Zone.STZ, Zone.FIELD_ZONE)
+        if v == "normal_summon":
+            c, info = _place(Zone.MMZ, Position.ATK, (Zone.MMZ,))
+            self._log(f"Normal Summoned {c.name} to {info['dest_label']}.", actor=info["actor"])
+            return c
+        if v == "set_monster":
+            c, info = _place(Zone.MMZ, Position.FACE_DOWN_DEF, (Zone.MMZ,))
+            self._log(
+                f"Set {c.name} to {info['dest_label']}.",
+                actor=info["actor"],
+                public=f"Set a monster to {info['dest_label']}.",
+            )
+            return c
+        if v in ("special_summon_atk", "special_summon_def"):
+            pos = Position.ATK if v.endswith("atk") else Position.DEF
+            c, info = _place(Zone.MMZ, pos, monster_zones)
+            self._log(
+                f"Special Summoned {c.name}{src_suffix} to {info['dest_label']} in {pos.value}.",
+                actor=info["actor"],
+            )
+            return c
+        if v == "activate":
+            default_zone = Zone.FIELD_ZONE if card.is_field_spell else Zone.STZ
+            c, info = _place(default_zone, Position.ATK, st_zones)
+            self._log(f"Activated {c.name}{src_suffix} in {info['dest_label']}.", actor=info["actor"])
+            return c
+        if v == "set_st":
+            default_zone = Zone.FIELD_ZONE if card.is_field_spell else Zone.STZ
+            c, info = _place(default_zone, Position.FACE_DOWN_ST, st_zones)
+            self._log(
+                f"Set {c.name}{src_suffix} to {info['dest_label']}.",
+                actor=info["actor"],
+                public=f"Set a card to {info['dest_label']}.",
+            )
+            return c
+        if v == "move_zone":
+            if not on_field:
+                raise ValueError("Move to zone needs a card on the field")
+            allowed = monster_zones if card.zone in monster_zones else st_zones
+            dest = tz_override or card.zone
+            if dest not in allowed:
+                raise ValueError(f"Cannot move {zone_label(card.zone)} card to {zone_label(dest)}")
+            keep_pos = card.position
+            c, info = self._relocate(instance_id, tp, dest, target_slot=target_slot, position=keep_pos)
+            name = "a face-down card" if c.face_down else c.name
+            self._log(f"Moved {name} from {info['src_label']} to {info['dest_label']}.", actor=info["actor"])
+            return c
+
+        # --- Off-field destinations -----------------------------------------
+        owner = card.owner
+        if v == "to_gy":
+            c, info = self._relocate(instance_id, owner, Zone.GY)
+            if not info["vanished"]:
+                self._log(f"Sent {c.name} from {info['src_label']} to the GY.", actor=info["actor"])
+            return c
+        if v == "banish":
+            c, info = self._relocate(instance_id, owner, Zone.BANISHED)
+            if not info["vanished"]:
+                self._log(f"Banished {c.name} from {info['src_label']}.", actor=info["actor"])
+            return c
+        if v == "banish_fd":
+            c, info = self._relocate(instance_id, owner, Zone.BANISHED, face_down=True)
+            if not info["vanished"]:
+                self._log(
+                    f"Banished {c.name} from {info['src_label']} face-down.",
+                    actor=info["actor"],
+                    public=(
+                        f"Banished {c.name} from {info['src_label']} face-down."
+                        if info["public_name"]
+                        else f"Banished a card from {info['src_label']} face-down."
+                    ),
+                )
+            return c
+        if v == "to_hand":
+            c, info = self._relocate(instance_id, owner, Zone.HAND)
+            if not info["vanished"]:
+                verb_txt = "Added" if info["src_zone"] in (Zone.MAIN_DECK, Zone.GY, Zone.BANISHED) else "Returned"
+                private = f"{verb_txt} {c.name} from {info['src_label']} to hand."
+                public = private if info["public_name"] else f"{verb_txt} a card from {info['src_label']} to hand."
+                self._log(private, actor=info["actor"], public=public)
+            return c
+        if v in ("deck_top", "deck_bottom"):
+            where = "top" if v == "deck_top" else "bottom"
+            c, info = self._relocate(instance_id, owner, Zone.MAIN_DECK, deck_position=where)
+            if not info["vanished"]:
+                private = f"Placed {c.name} from {info['src_label']} on the {where} of the Deck."
+                public = private if info["public_name"] else f"Placed a card from {info['src_label']} on the {where} of the Deck."
+                self._log(private, actor=info["actor"], public=public)
+            return c
+        if v == "to_extra":
+            c, info = self._relocate(instance_id, owner, Zone.EXTRA_DECK)
+            if not info["vanished"]:
+                private = f"Returned {c.name} from {info['src_label']} to the Extra Deck."
+                public = private if info["public_name"] else f"Returned a card from {info['src_label']} to the Extra Deck."
+                self._log(private, actor=info["actor"], public=public)
+            return c
+        raise ValueError(f"Unhandled card action: {verb!r}")  # pragma: no cover
+
+    def declare_attack(self, attacker_id: str, target_id: Optional[str] = None) -> CardInstance:
+        """Log an attack declaration (manual sandbox: no damage is calculated)."""
+        attacker = self.find_card(attacker_id)
+        if attacker is None:
+            raise KeyError(f"Card instance not found: {attacker_id!r}")
+        if attacker.zone not in (Zone.MMZ, Zone.EMZ):
+            raise ValueError("Only a monster on the field can attack")
+        if attacker.face_down:
+            raise ValueError("A face-down monster cannot attack; Flip Summon it first")
+        target: Optional[CardInstance] = None
+        if target_id:
+            target = self.find_card(target_id)
+            if target is None:
+                raise KeyError(f"Card instance not found: {target_id!r}")
+            if target.zone not in (Zone.MMZ, Zone.EMZ):
+                raise ValueError("Attack target must be a monster on the field")
+            if target.instance_id == attacker.instance_id:
+                raise ValueError("A monster cannot attack itself")
+        self._push_undo()
+        a_name = "A face-down monster" if attacker.face_down else attacker.name
+        if target is None:
+            self._log(f"{a_name} attacks directly.", actor=attacker.controller)
+        else:
+            t_name = "a face-down monster" if target.face_down else target.name
+            where = zone_label(target.zone, target.slot_index)
+            self._log(f"{a_name} attacks {t_name} in {where}.", actor=attacker.controller)
+        return attacker
+
+    def new_hand(self, player: str, size: int = 5) -> List[CardInstance]:
+        """Shuffle the hand back into the Deck and draw a fresh hand (mulligan-style)."""
+        p = normalize_player(player)
+        n = max(0, int(size))
+        board = self.state.players[p]
+        if not board.hand and not board.main_deck:
+            raise ValueError(f"{p.upper()} has no cards to draw a new hand from")
+        self._push_undo()
+        for card in board.hand:
+            card.zone = Zone.MAIN_DECK
+            card.slot_index = None
+            card.position = Position.ATK
+            card.face_down = False
+            card.controller = p
+            board.main_deck.append(card)
+        board.hand = []
+        self._rng.shuffle(board.main_deck)
+        board.deck_searched = False
+        drawn: List[CardInstance] = []
+        for _ in range(min(n, len(board.main_deck))):
+            card = board.main_deck.pop(0)
+            card.zone = Zone.HAND
+            board.hand.append(card)
+            drawn.append(card)
+        self._log(
+            f"Shuffled the hand into the Deck and drew a new hand of {len(drawn)}.",
+            actor=p,
+        )
+        return drawn
 
     def set_position(self, instance_id: str, position: Union[Position, str]) -> CardInstance:
         pos = normalize_position(position)
@@ -856,10 +1297,8 @@ class PlaytestEngine:
         self._push_undo()
         card.position = pos
         card.face_down = pos in FACE_DOWN_POSITIONS
-        self._log(
-            f"{card.controller.upper()} set {card.name} to {pos.value}.",
-            actor=card.controller,
-        )
+        name = "a face-down card" if card.face_down else card.name
+        self._log(f"Changed {name} to {pos.value}.", actor=card.controller)
         return card
 
     def toggle_face_down(self, instance_id: str) -> CardInstance:
@@ -882,10 +1321,10 @@ class PlaytestEngine:
                 card.position = Position.FACE_DOWN_DEF
             else:
                 card.position = Position.FACE_DOWN_DEF
-        self._log(
-            f"{card.controller.upper()} flipped {card.name} {'Face-Down' if card.face_down else 'Face-Up'}.",
-            actor=card.controller,
-        )
+        if card.face_down:
+            self._log(f"Flipped {card.name} face-down.", actor=card.controller, public="Flipped a card face-down.")
+        else:
+            self._log(f"Flipped {card.name} face-up.", actor=card.controller)
         return card
 
     def toggle_battle_position(self, instance_id: str) -> CardInstance:
@@ -898,10 +1337,8 @@ class PlaytestEngine:
             card.position = Position.FACE_DOWN_ATK if card.face_down else Position.ATK
         else:
             card.position = Position.FACE_DOWN_DEF if card.face_down else Position.DEF
-        self._log(
-            f"{card.controller.upper()} switched {card.name} to {card.position.value}.",
-            actor=card.controller,
-        )
+        name = "a face-down monster" if card.face_down else card.name
+        self._log(f"Changed {name} to {'DEF' if card.is_defense else 'ATK'} Position.", actor=card.controller)
         return card
 
     # ------------------------------------------------------------------
@@ -939,7 +1376,7 @@ class PlaytestEngine:
         assert target_ref is not None
         target_ref.attached_xyz.append(src_card)
         self._log(
-            f"{target_ref.controller.upper()} attached {src_card.name} as Xyz material under {target_ref.name}.",
+            f"Attached {src_card.name} as Xyz material to {target_ref.name}.",
             actor=target_ref.controller,
         )
         return src_card
@@ -957,7 +1394,23 @@ class PlaytestEngine:
             raise ValueError(f"Card {material_id!r} is not an attached Xyz material")
 
         dest_player = normalize_player(target_player) if target_player is not None else mat.owner
-        return self.move_card(material_id, dest_player, target_zone)
+        host = next(
+            (c for c in self._field_cards() if any(m.instance_id == material_id for m in c.attached_xyz)),
+            None,
+        )
+        card, info = self._relocate(material_id, dest_player, target_zone)
+        host_txt = f" from {host.name}" if host is not None else ""
+        self._log(f"Detached {card.name}{host_txt} to {info['dest_label']}.", actor=info["actor"])
+        return card
+
+    def _field_cards(self) -> List[CardInstance]:
+        cards: List[CardInstance] = [c for c in self.state.emz if c is not None]
+        for board in self.state.players.values():
+            cards.extend(c for c in board.mmz if c is not None)
+            cards.extend(c for c in board.stz if c is not None)
+            if board.field_zone is not None:
+                cards.append(board.field_zone)
+        return cards
 
     # ------------------------------------------------------------------
     # Tokens & Counters
@@ -1006,7 +1459,7 @@ class PlaytestEngine:
         )
         board.mmz[resolved_slot] = tok
         self._log(
-            f"{p.upper()} spawned {tok.name} ({tok.atk}/{tok.def_}) in MMZ {resolved_slot + 1}.",
+            f"Special Summoned {tok.name} ({tok.atk}/{tok.def_}) to M{resolved_slot + 1}.",
             actor=p,
         )
         return tok
@@ -1024,7 +1477,7 @@ class PlaytestEngine:
         removed.counters.clear()
         removed.slot_index = None
         self._log(
-            f"{removed.controller.upper()} removed token '{removed.name}'.",
+            f"Removed {removed.name} from the field.",
             actor=removed.controller,
         )
         return removed
@@ -1039,6 +1492,10 @@ class PlaytestEngine:
         if card is None:
             raise KeyError(f"Card instance not found: {instance_id!r}")
         ctype = (counter_type or "generic").strip() or "generic"
+        if not COUNTER_TYPE_RE.fullmatch(ctype):
+            raise ValueError(
+                "Counter type must be 1-24 letters, digits, spaces, '-' or '_' (starting with a letter or digit)"
+            )
 
         self._push_undo()
         new_val = max(0, card.counters.get(ctype, 0) + int(delta))
@@ -1048,10 +1505,16 @@ class PlaytestEngine:
             card.counters[ctype] = new_val
 
         sign = "+" if delta >= 0 else ""
-        self._log(
-            f"{card.controller.upper()} adjusted '{ctype}' counters on {card.name} ({sign}{delta} → {new_val}).",
-            actor=card.controller,
-        )
+        change = f"{sign}{delta} → {new_val}"
+        public: Optional[str] = None
+        if card.face_down or card.zone in PRIVATE_ZONES:
+            where = (
+                f"a face-down card in {zone_label(card.zone, card.slot_index)}"
+                if card.zone in FIELD_ZONES
+                else f"a card in {zone_label(card.zone)}"
+            )
+            public = f"Counters ({ctype}) on {where}: {change}."
+        self._log(f"Counters ({ctype}) on {card.name}: {change}.", actor=card.controller, public=public)
         return new_val
 
     # ------------------------------------------------------------------
@@ -1074,23 +1537,20 @@ class PlaytestEngine:
         if mode == "delta":
             board.lp = max(0, old_lp + int(delta_or_set))
             sign = "+" if delta_or_set >= 0 else ""
-            self._log(f"{p.upper()} LP {sign}{delta_or_set} → {board.lp}.", actor=p)
+            self._log(f"LP {old_lp} → {board.lp} ({sign}{delta_or_set}).", actor=p)
         elif mode == "set":
             board.lp = max(0, int(delta_or_set))
-            self._log(f"{p.upper()} LP set to {board.lp}.", actor=p)
+            self._log(f"LP set to {board.lp}.", actor=p)
         elif mode == "halve":
             board.lp = (old_lp + 1) // 2 if old_lp > 0 else 0
-            self._log(f"{p.upper()} LP halved ({old_lp} → {board.lp}).", actor=p)
+            self._log(f"LP halved ({old_lp} → {board.lp}).", actor=p)
         return board.lp
 
     def set_phase(self, phase: Union[Phase, str]) -> Phase:
         ph = normalize_phase(phase)
         self._push_undo()
         self.state.phase = ph
-        self._log(
-            f"{self.state.active_player.upper()} entered {ph.value}.",
-            actor=self.state.active_player,
-        )
+        self._log(f"Entered the {PHASE_NAMES[ph]}.", actor=self.state.active_player)
         return ph
 
     def next_phase(self) -> Phase:
@@ -1106,7 +1566,7 @@ class PlaytestEngine:
         self.state.active_player = "p2" if self.state.active_player == "p1" else "p1"
         self.state.phase = Phase.DP
         self._log(
-            f"Turn {self.state.turn} started ({self.state.active_player.upper()}).",
+            f"Turn {self.state.turn} started ({self.state.active_player.upper()}'s turn).",
             actor=self.state.active_player,
         )
         return self.state.turn

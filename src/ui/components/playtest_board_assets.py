@@ -1,7 +1,9 @@
-"""Self-contained CSS, inline SVG card back, and interactive HTML5/JS tabletop renderer
-for the YGOPro / Master Duel-style Visual Playtest Board (/playtest).
+"""Self-contained CSS, inline SVG card back and the interactive HTML/JS renderer
+for the manual duel table at /playtest.
 
-Works 100% offline and inside PyInstaller bundles with zero Node/npm build step.
+Layout and interaction follow common browser dueling-simulator conventions
+(card preview on the side, click-a-card action menus, zone choice, pile viewers,
+an action log); everything is original code and works offline with no build step.
 """
 
 from __future__ import annotations
@@ -9,1069 +11,534 @@ from __future__ import annotations
 PLAYTEST_BOARD_CSS = """
 <style id="oy-visual-playtest-css">
 /* ==========================================================================
-   OpenYuGi Visual Tabletop Playtest Board (Master Rule 5)
+   OpenYuGi Playtest Board — manual duel table (Master Rule 5 mat)
+   Layout: [card preview] [mat with both hands] [duel controls + action log]
+   Card width --cw is computed by the renderer so the whole table fits the viewport.
    ========================================================================== */
+#oy-playtest-board-mount {
+  --cw: 72px;
+  --ch: calc(var(--cw) * 1.4576);
+  --gap: 6px;
+  --board-h: 760px;
+}
 .oy-vp-shell {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 316px;
-  gap: 12px;
+  grid-template-columns: clamp(210px, 17vw, 290px) minmax(0, 1fr) clamp(230px, 17vw, 300px);
+  grid-template-areas: "preview table side";
+  gap: 10px;
   width: 100%;
   min-width: 0;
   align-items: start;
-  position: relative;
+  font-family: var(--oy-font-body);
+  color: #e2e8f0;
 }
-.oy-vp-shell.inspector-collapsed {
-  grid-template-columns: minmax(0, 1fr);
+@media (max-width: 1500px) {
+  .oy-vp-shell {
+    grid-template-columns: minmax(0, 1fr) clamp(230px, 24vw, 290px);
+    grid-template-areas: "table preview" "table side";
+    grid-template-rows: auto 1fr;
+  }
+  /* Preview and controls share the right column: no sticky preview here, or it would
+     slide over the LP panels while the column scrolls. */
+  .oy-vp-shell .oy-vp-preview { position: static; }
+  .oy-vp-shell .oy-vp-side { max-height: none; }
+  .oy-vp-preview .oy-vp-pv-card { grid-template-columns: 96px minmax(0, 1fr); }
+  .oy-vp-preview .oy-vp-pv-art { width: 96px; }
+  .oy-vp-preview .oy-vp-pv-desc { max-height: 150px; }
 }
-@media (max-width: 1220px) {
+@media (max-width: 820px) {
   .oy-vp-shell {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "table" "preview" "side";
   }
 }
-
-/* ---------- Tabletop Playmat Canvas ---------- */
-.oy-vp-playmat {
-  position: relative;
-  border-radius: 18px;
-  padding: 12px 14px 10px;
-  background:
-    radial-gradient(ellipse 75% 42% at 50% 8%, rgba(244, 63, 94, 0.13), transparent 65%),
-    radial-gradient(ellipse 75% 42% at 50% 92%, rgba(56, 189, 248, 0.14), transparent 65%),
-    radial-gradient(circle at 50% 50%, rgba(139, 92, 246, 0.10), transparent 52%),
-    repeating-linear-gradient(
-      0deg,
-      rgba(255, 255, 255, 0.018) 0px,
-      rgba(255, 255, 255, 0.018) 1px,
-      transparent 1px,
-      transparent 34px
-    ),
-    repeating-linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.018) 0px,
-      rgba(255, 255, 255, 0.018) 1px,
-      transparent 1px,
-      transparent 34px
-    ),
-    linear-gradient(180deg, #0f1324 0%, #0b0e1c 50%, #0e1426 100%);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow:
-    inset 0 0 60px rgba(0, 0, 0, 0.55),
-    0 18px 44px rgba(0, 0, 0, 0.45);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-  overflow: visible;
-  user-select: none;
-}
-
-/* ---------- Fanned Hands ---------- */
-.oy-vp-hand-tray {
-  position: relative;
+.oy-vp-panel {
+  background: rgba(10, 13, 26, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: 12px;
-  padding: 6px 10px 8px;
-  background: rgba(8, 11, 22, 0.58);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+  padding: 8px;
+  min-width: 0;
 }
-.oy-vp-hand-tray.p1-side {
-  border-color: rgba(56, 189, 248, 0.28);
-  background: linear-gradient(180deg, rgba(14, 24, 42, 0.52), rgba(8, 13, 26, 0.72));
-}
-.oy-vp-hand-tray.p2-side {
-  border-color: rgba(244, 63, 94, 0.28);
-  background: linear-gradient(180deg, rgba(32, 13, 24, 0.62), rgba(16, 10, 22, 0.52));
-}
-.oy-vp-hand-tray.drag-over {
-  border-color: #6fcf7c !important;
-  box-shadow: inset 0 0 0 2px rgba(111, 207, 124, 0.55), 0 0 18px rgba(111, 207, 124, 0.28);
-  background: rgba(111, 207, 124, 0.10) !important;
-}
-.oy-vp-hand-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.oy-vp-hand-title {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.4px;
-  color: #cbd5e1;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.oy-vp-hand-pill {
-  font-family: var(--oy-font-mono);
+.oy-vp-panel-title {
   font-size: 10px;
-  font-weight: 800;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.10);
-  color: #f8fafc;
-}
-.oy-vp-hand-actions {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-}
-.oy-vp-mini-btn {
-  appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  background: rgba(255, 255, 255, 0.07);
-  color: #f1f5f9;
-  font-size: 10.5px;
-  font-weight: 700;
-  padding: 3px 9px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 0.14s, border-color 0.14s, transform 0.12s;
-  line-height: 1.2;
-}
-.oy-vp-mini-btn:hover:not(:disabled) {
-  background: rgba(203, 166, 247, 0.22);
-  border-color: rgba(203, 166, 247, 0.65);
-  transform: translateY(-1px);
-}
-.oy-vp-mini-btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
-}
-.oy-vp-mini-btn.accent {
-  background: linear-gradient(135deg, #38bdf8, #818cf8);
-  border-color: rgba(125, 211, 252, 0.8);
-  color: #090d1a;
-}
-.oy-vp-mini-btn.accent:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-.oy-vp-mini-btn.danger {
-  background: rgba(244, 63, 94, 0.18);
-  border-color: rgba(244, 63, 94, 0.55);
-  color: #fecdd3;
-}
-.oy-vp-mini-btn.gold {
-  background: rgba(245, 158, 11, 0.18);
-  border-color: rgba(245, 158, 11, 0.55);
-  color: #fde68a;
-}
-
-.oy-vp-hand-fan {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  min-height: 98px;
-  padding: 8px 18px 4px;
-  overflow-x: auto;
-  overflow-y: visible;
-  scrollbar-width: thin;
-}
-.oy-vp-hand-tray.p2-side .oy-vp-hand-fan {
-  min-height: 82px;
-  align-items: flex-start;
-  padding: 4px 18px 8px;
-}
-.oy-vp-hand-empty {
-  font-size: 11px;
-  color: #64748b;
-  font-style: italic;
-  align-self: center;
-}
-.oy-vp-hand-slot {
-  position: relative;
-  flex: 0 0 68px;
-  width: 68px;
-  height: 98px;
-  margin-left: var(--fan-overlap, -12px);
-  transform: translateY(var(--fan-y, 0px)) rotate(var(--fan-rot, 0deg));
-  transform-origin: bottom center;
-  transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), z-index 0s, filter 0.18s;
-  z-index: var(--fan-z, 1);
-}
-.oy-vp-hand-tray.p2-side .oy-vp-hand-slot {
-  flex: 0 0 56px;
-  width: 56px;
-  height: 81px;
-  transform-origin: top center;
-}
-.oy-vp-hand-slot:first-child {
-  margin-left: 0;
-}
-.oy-vp-hand-slot:hover {
-  transform: translateY(-20px) scale(1.22) rotate(0deg) !important;
-  z-index: 60 !important;
-  filter: drop-shadow(0 12px 18px rgba(0, 0, 0, 0.65));
-}
-.oy-vp-hand-tray.p2-side .oy-vp-hand-slot:hover {
-  transform: translateY(14px) scale(1.22) rotate(0deg) !important;
-}
-
-/* ---------- 7-Column Master Rule 5 Grid ---------- */
-.oy-vp-grid-wrap {
-  width: 100%;
-  overflow-x: auto;
-  padding: 2px 0;
-}
-.oy-vp-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  min-width: 670px;
-}
-.oy-vp-row {
-  display: grid;
-  grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 8px;
-  align-items: center;
-}
-
-/* ---------- Zone Slots ---------- */
-.oy-vp-slot {
-  position: relative;
-  width: 100%;
-  height: 104px;
-  border-radius: 10px;
-  border: 1.5px solid rgba(255, 255, 255, 0.12);
-  background: rgba(10, 14, 28, 0.56);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
-}
-.oy-vp-slot.p1-zone {
-  border-color: rgba(56, 189, 248, 0.28);
-  box-shadow: inset 0 0 14px rgba(56, 189, 248, 0.06);
-}
-.oy-vp-slot.p2-zone {
-  border-color: rgba(244, 63, 94, 0.28);
-  box-shadow: inset 0 0 14px rgba(244, 63, 94, 0.06);
-}
-.oy-vp-slot.field-zone {
-  border-color: rgba(52, 211, 153, 0.36);
-  background: rgba(16, 185, 129, 0.06);
-}
-.oy-vp-slot.emz-zone {
-  border-color: rgba(168, 85, 247, 0.62);
-  background: radial-gradient(circle at 50% 50%, rgba(168, 85, 247, 0.20), rgba(15, 12, 32, 0.72));
-  box-shadow:
-    inset 0 0 18px rgba(168, 85, 247, 0.18),
-    0 0 14px rgba(168, 85, 247, 0.16);
-}
-.oy-vp-slot.drop-ready {
-  border-style: dashed;
-  border-color: rgba(111, 207, 124, 0.75);
-  background: rgba(111, 207, 124, 0.09);
-  cursor: pointer;
-}
-.oy-vp-slot.drag-over {
-  border: 2px solid #6fcf7c !important;
-  background: rgba(111, 207, 124, 0.20) !important;
-  box-shadow: 0 0 18px rgba(111, 207, 124, 0.45) !important;
-}
-.oy-vp-slot-watermark {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  pointer-events: none;
-  gap: 2px;
-}
-.oy-vp-slot-code {
-  font-family: var(--oy-font-mono);
-  font-size: 9.5px;
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: rgba(148, 163, 184, 0.45);
-}
-.oy-vp-slot.p1-zone .oy-vp-slot-code { color: rgba(125, 211, 252, 0.42); }
-.oy-vp-slot.p2-zone .oy-vp-slot-code { color: rgba(253, 164, 175, 0.42); }
-.oy-vp-slot.emz-zone .oy-vp-slot-code { color: rgba(216, 180, 254, 0.82); }
-.oy-vp-pend-tag {
-  position: absolute;
-  top: -7px;
-  z-index: 4;
-  pointer-events: none;
-  font-family: var(--oy-font-mono);
-  font-size: 9px;
-  font-weight: 800;
-  padding: 0 5px;
-  border-radius: 4px;
-  background: #0f172a;
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.6);
-}
-.oy-vp-pend-tag.left { left: 4px; }
-.oy-vp-pend-tag.right { right: 4px; color: #f472b6; border-color: rgba(244, 114, 182, 0.6); }
-
-/* ---------- Stacked Pile Zones (Deck / Extra / GY / Banished) ---------- */
-.oy-vp-pile-pair {
-  display: grid;
-  grid-template-rows: 1fr 1fr;
+  color: #94a3b8;
+  margin: 0 0 5px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   gap: 6px;
-  height: 104px;
 }
-.oy-vp-pile {
-  position: relative;
+
+/* ---------- Card preview (left) ---------- */
+.oy-vp-preview { grid-area: preview; position: sticky; top: 8px; }
+.oy-vp-pv-card { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.oy-vp-pv-art {
   width: 100%;
-  height: 100%;
-  border-radius: 10px;
-  border: 1.5px solid rgba(255, 255, 255, 0.16);
-  background: rgba(12, 16, 30, 0.72);
+  aspect-ratio: 59 / 86;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #0b0d18;
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.6);
+  margin: 0 auto;
+}
+.oy-vp-pv-art .oy-vp-card-art { object-fit: contain; }
+.oy-vp-pv-name { font-size: 14px; font-weight: 800; color: #f8fafc; line-height: 1.25; }
+.oy-vp-pv-type { font-size: 11.5px; font-weight: 700; color: #c4b5fd; margin-top: 2px; }
+.oy-vp-pv-stats { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.oy-vp-pv-chip {
+  font-size: 10.5px;
+  font-weight: 800;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+  font-family: var(--oy-font-mono);
+}
+.oy-vp-pv-chip.atk { color: #fca5a5; border-color: rgba(248, 113, 113, 0.45); }
+.oy-vp-pv-chip.def { color: #93c5fd; border-color: rgba(96, 165, 250, 0.45); }
+.oy-vp-pv-chip.lvl { color: #fde68a; border-color: rgba(250, 204, 21, 0.45); }
+.oy-vp-pv-status { font-size: 10.5px; color: #94a3b8; margin-top: 4px; }
+.oy-vp-pv-desc {
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #cbd5e1;
+  white-space: pre-wrap;
+  overflow-y: auto;
+  max-height: 260px;
+  margin-top: 6px;
+  padding-right: 3px;
+}
+.oy-vp-pv-mats { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+.oy-vp-pv-mat {
+  display: flex; align-items: center; justify-content: space-between; gap: 4px;
+  font-size: 11px; padding: 3px 5px; border-radius: 6px; background: rgba(255, 255, 255, 0.05);
+}
+.oy-vp-pv-mat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- Table (center) ---------- */
+.oy-vp-table {
+  grid-area: table;
+  position: relative;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  user-select: none;
+}
+.oy-vp-mat {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(7, var(--cw));
+  grid-template-rows: repeat(5, var(--ch));
+  gap: var(--gap);
+  padding: 8px;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse 80% 40% at 50% 0%, rgba(244, 63, 94, 0.10), transparent 70%),
+    radial-gradient(ellipse 80% 40% at 50% 100%, rgba(56, 189, 248, 0.11), transparent 70%),
+    linear-gradient(180deg, #121629 0%, #0c0f1e 50%, #101629 100%);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 0 50px rgba(0, 0, 0, 0.5), 0 14px 34px rgba(0, 0, 0, 0.4);
+}
+.oy-vp-mat::after {
+  content: "";
+  position: absolute;
+  left: 8px; right: 8px;
+  top: 50%;
+  border-top: 1px dashed rgba(255, 255, 255, 0.07);
+  pointer-events: none;
+}
+
+/* Zones */
+.oy-vp-slot {
+  position: relative;
+  width: var(--cw);
+  height: var(--ch);
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  background: rgba(255, 255, 255, 0.025);
   display: flex;
   align-items: center;
   justify-content: center;
+}
+.oy-vp-slot.top-side { border-color: rgba(253, 164, 175, 0.20); }
+.oy-vp-slot.bottom-side { border-color: rgba(125, 211, 252, 0.22); }
+.oy-vp-slot.field-zone { background: rgba(20, 184, 166, 0.06); }
+.oy-vp-slot.emz-zone { border-color: rgba(192, 132, 252, 0.45); background: rgba(139, 92, 246, 0.08); }
+.oy-vp-slot.st-zone { background: rgba(16, 185, 129, 0.035); }
+.oy-vp-slot-code {
+  font-family: var(--oy-font-mono);
+  font-size: clamp(8px, calc(var(--cw) * 0.15), 12px);
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: rgba(226, 232, 240, 0.28);
+  pointer-events: none;
+  text-align: center;
+  line-height: 1.15;
+}
+.oy-vp-slot.drag-over, .oy-vp-pile.drag-over, .oy-vp-hand.drag-over {
+  outline: 2px solid #a78bfa;
+  outline-offset: 1px;
+}
+.oy-vp-slot.oy-vp-target {
   cursor: pointer;
-  overflow: visible;
-  transition: transform 0.14s, border-color 0.14s, box-shadow 0.14s;
-  padding: 4px;
+  border: 2px dashed #facc15;
+  background: rgba(250, 204, 21, 0.12);
+  animation: oyVpPulse 1.1s ease-in-out infinite;
 }
-.oy-vp-pile:hover {
-  border-color: rgba(203, 166, 247, 0.75);
-  transform: translateY(-1px);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+@keyframes oyVpPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(250, 204, 21, 0.0); }
+  50% { box-shadow: 0 0 0 3px rgba(250, 204, 21, 0.35); }
 }
-.oy-vp-pile.drag-over {
-  border: 2px solid #6fcf7c !important;
-  box-shadow: 0 0 18px rgba(111, 207, 124, 0.45) !important;
-  background: rgba(111, 207, 124, 0.18) !important;
-}
-.oy-vp-pile.deck-out {
-  border-style: dashed;
-  border-color: #f43f5e;
-  background: rgba(244, 63, 94, 0.14);
-}
-.oy-vp-pile-card-wrap {
+
+/* Piles (Deck / Extra / GY / Banished) */
+.oy-vp-pile {
   position: relative;
-  width: 58px;
-  height: 84px;
-  border-radius: 5px;
-  overflow: hidden;
-  box-shadow: var(--pile-depth, 0 2px 6px rgba(0,0,0,0.5));
+  width: var(--cw);
+  height: var(--ch);
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.03);
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
 }
-.oy-vp-pile.compact {
-  height: 49px;
-  justify-content: space-between;
-  padding: 4px 7px;
-  gap: 6px;
-}
-.oy-vp-pile.compact .oy-vp-pile-thumb {
-  width: 28px;
-  height: 40px;
-  border-radius: 4px;
-  overflow: hidden;
-  flex-shrink: 0;
-  border: 1px solid rgba(255,255,255,0.22);
-  background: rgba(255,255,255,0.05);
-}
-.oy-vp-pile-meta {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  min-width: 0;
-  flex: 1;
+.oy-vp-pile:hover { border-color: #c4b5fd; }
+.oy-vp-pile .oy-vp-pile-face {
+  position: absolute; inset: 0; border-radius: 5px; overflow: hidden;
+  box-shadow: var(--pile-depth, none);
 }
 .oy-vp-pile-label {
-  font-family: var(--oy-font-mono);
-  font-size: 9px;
+  position: absolute;
+  top: 2px; left: 2px;
+  font-size: clamp(7px, calc(var(--cw) * 0.12), 10px);
   font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  color: #94a3b8;
-  line-height: 1.1;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(2, 6, 23, 0.82);
+  color: #e2e8f0;
+  z-index: 2;
+  pointer-events: none;
 }
 .oy-vp-pile-count {
   position: absolute;
-  bottom: 4px;
-  right: 4px;
-  z-index: 5;
-  font-family: var(--oy-font-mono);
-  font-size: 11px;
-  font-weight: 900;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(9, 12, 24, 0.90);
-  color: #f8fafc;
-  border: 1px solid rgba(255, 255, 255, 0.30);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
-}
-.oy-vp-pile.compact .oy-vp-pile-count {
-  position: static;
-  font-size: 11px;
-  padding: 1px 6px;
-}
-.oy-vp-pile-badge-top {
-  position: absolute;
-  top: 3px;
-  left: 4px;
-  z-index: 5;
-  font-family: var(--oy-font-mono);
-  font-size: 8.5px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
+  right: -4px; bottom: -4px;
+  min-width: 22px;
   padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(9, 12, 24, 0.85);
-  color: #e2e8f0;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-}
-
-/* ---------- Center Bridge: EMZ + LP Bars + Phase Stepper ---------- */
-.oy-vp-center-bridge {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 92px minmax(0, 1.35fr) 92px minmax(0, 1fr);
-  gap: 8px;
-  align-items: center;
-  padding: 4px 0;
-  position: relative;
-}
-.oy-vp-lp-panel {
-  position: relative;
-  border-radius: 12px;
-  padding: 6px 9px;
-  background: rgba(10, 14, 28, 0.82);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  min-width: 0;
-}
-.oy-vp-lp-panel.p1 {
-  border-color: rgba(56, 189, 248, 0.38);
-}
-.oy-vp-lp-panel.p2 {
-  border-color: rgba(244, 63, 94, 0.38);
-}
-.oy-vp-lp-panel.active-turn {
-  box-shadow: 0 0 0 1.5px #fbbf24, 0 0 16px rgba(251, 191, 36, 0.22);
-}
-.oy-vp-lp-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 6px;
-}
-.oy-vp-lp-name {
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  color: #cbd5e1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.oy-vp-lp-value {
-  font-family: var(--oy-font-mono);
-  font-size: 19px;
-  font-weight: 900;
-  line-height: 1;
-  color: #ffffff;
-  text-shadow: 0 0 12px rgba(255, 255, 255, 0.22);
-}
-.oy-vp-lp-bar-track {
-  width: 100%;
-  height: 6px;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  overflow: hidden;
-}
-.oy-vp-lp-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-  transition: width 0.35s cubic-bezier(0.22, 1, 0.36, 1);
-}
-.oy-vp-lp-panel.p1 .oy-vp-lp-bar-fill {
-  background: linear-gradient(90deg, #0284c7, #38bdf8, #fbbf24);
-}
-.oy-vp-lp-panel.p2 .oy-vp-lp-bar-fill {
-  background: linear-gradient(90deg, #be123c, #f43f5e, #fb923c);
-}
-.oy-vp-lp-btns {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 3px;
-}
-.oy-vp-lp-btn {
-  appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.06);
-  color: #e2e8f0;
-  font-family: var(--oy-font-mono);
-  font-size: 9.5px;
-  font-weight: 800;
-  padding: 2px 5px;
-  border-radius: 5px;
-  cursor: pointer;
-  transition: background 0.12s, transform 0.1s;
-}
-.oy-vp-lp-btn:hover { background: rgba(255, 255, 255, 0.16); transform: translateY(-1px); }
-.oy-vp-lp-btn.neg { color: #fda4af; border-color: rgba(244, 63, 94, 0.32); }
-.oy-vp-lp-btn.pos { color: #86efac; border-color: rgba(34, 197, 94, 0.32); }
-.oy-vp-lp-btn.half { color: #fde68a; border-color: rgba(245, 158, 11, 0.38); }
-
-.oy-vp-lp-delta {
-  position: absolute;
-  top: -10px;
-  right: 10px;
-  font-family: var(--oy-font-mono);
-  font-size: 13px;
-  font-weight: 900;
-  padding: 2px 7px;
-  border-radius: 999px;
-  pointer-events: none;
-  animation: oyLpFloat 1.15s ease-out forwards;
-  z-index: 30;
-}
-.oy-vp-lp-delta.neg { background: rgba(244, 63, 94, 0.92); color: #fff; }
-.oy-vp-lp-delta.pos { background: rgba(34, 197, 94, 0.92); color: #052e16; }
-@keyframes oyLpFloat {
-  0% { opacity: 1; transform: translateY(0) scale(1.05); }
-  100% { opacity: 0; transform: translateY(-22px) scale(0.95); }
-}
-
-.oy-vp-phase-hub {
-  border-radius: 12px;
-  padding: 7px 8px;
-  background: linear-gradient(180deg, rgba(24, 20, 44, 0.92), rgba(13, 14, 28, 0.94));
-  border: 1px solid rgba(168, 85, 247, 0.42);
-  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.35);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 5px;
-}
-.oy-vp-turn-banner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  width: 100%;
-}
-.oy-vp-turn-pill {
+  background: #f8fafc;
+  color: #0f172a;
   font-family: var(--oy-font-mono);
   font-size: 11px;
   font-weight: 900;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: rgba(168, 85, 247, 0.24);
-  color: #e9d5ff;
-  border: 1px solid rgba(192, 132, 252, 0.55);
+  text-align: center;
+  z-index: 3;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
 }
-.oy-vp-phase-strip {
+.oy-vp-pile.empty .oy-vp-pile-count { background: #334155; color: #cbd5e1; }
+.oy-vp-pile.deck-out { border-color: #f43f5e; }
+
+/* Middle row: phase indicator & LP chips */
+.oy-vp-mid {
+  width: var(--cw);
+  height: var(--ch);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   gap: 3px;
-  flex-wrap: wrap;
+  text-align: center;
 }
-.oy-vp-phase-btn {
-  appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  background: rgba(255, 255, 255, 0.05);
-  color: #94a3b8;
+.oy-vp-phase-big {
   font-family: var(--oy-font-mono);
+  font-size: clamp(14px, calc(var(--cw) * 0.32), 26px);
+  font-weight: 900;
+  color: #f5d0fe;
+  line-height: 1;
+}
+.oy-vp-turn-small { font-size: clamp(8px, calc(var(--cw) * 0.13), 11px); font-weight: 800; color: #cbd5e1; }
+.oy-vp-lp-chip {
+  font-family: var(--oy-font-mono);
+  font-weight: 900;
+  font-size: clamp(11px, calc(var(--cw) * 0.22), 18px);
+  padding: 2px 6px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(2, 6, 23, 0.7);
+}
+.oy-vp-lp-chip.top { color: #fda4af; align-self: center; }
+.oy-vp-lp-chip.bottom { color: #7dd3fc; }
+.oy-vp-lp-chip-name { font-size: clamp(7px, calc(var(--cw) * 0.11), 10px); color: #94a3b8; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oy-vp-mid.active .oy-vp-lp-chip { box-shadow: 0 0 0 2px rgba(250, 204, 21, 0.55); }
+
+/* Hands */
+.oy-vp-hand {
+  width: calc(7 * var(--cw) + 6 * var(--gap) + 16px);
+  max-width: 100%;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0;
+  padding: 4px 8px;
+  border-radius: 10px;
+  background: rgba(8, 11, 22, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  position: relative;
+}
+.oy-vp-hand.top { min-height: calc(var(--ch) * 0.62 + 10px); }
+.oy-vp-hand.bottom { min-height: calc(var(--ch) * 0.82 + 10px); }
+.oy-vp-hand-label {
+  position: absolute;
+  left: 8px; top: 3px;
   font-size: 10px;
   font-weight: 800;
-  padding: 3px 6px;
-  border-radius: 6px;
-  cursor: pointer;
-  transition: all 0.14s;
-}
-.oy-vp-phase-btn:hover {
-  color: #fff;
-  border-color: rgba(203, 166, 247, 0.55);
-}
-.oy-vp-phase-btn.active {
-  background: linear-gradient(135deg, #c084fc, #818cf8);
-  color: #0b0917;
-  border-color: #e9d5ff;
-  box-shadow: 0 0 12px rgba(192, 132, 252, 0.45);
-}
-.oy-vp-endturn-btn {
-  appearance: none;
-  border: 1px solid rgba(251, 191, 36, 0.65);
-  background: linear-gradient(135deg, rgba(251, 191, 36, 0.24), rgba(245, 158, 11, 0.14));
-  color: #fef08a;
-  font-size: 10.5px;
-  font-weight: 800;
-  padding: 2px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: all 0.14s;
-}
-.oy-vp-endturn-btn:hover {
-  background: linear-gradient(135deg, #fbbf24, #f59e0b);
-  color: #1c1004;
-}
-
-/* ---------- Visual Card Component (59:86 ratio) ---------- */
-.oy-vp-card {
-  position: relative;
-  width: 66px;
-  height: 96px;
-  border-radius: 6px;
-  border: 1.5px solid rgba(255, 255, 255, 0.26);
-  background: #1a1729;
-  overflow: hidden;
-  cursor: grab;
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.16s, border-color 0.16s;
-  box-shadow: 0 4px 10px rgba(0, 0, 0, 0.55);
-  display: block;
-  padding: 0;
-  text-align: left;
-}
-.oy-vp-hand-slot .oy-vp-card {
-  width: 100%;
-  height: 100%;
-}
-.oy-vp-card:active { cursor: grabbing; }
-.oy-vp-card:hover {
-  border-color: #e9d5ff;
-  box-shadow: 0 0 0 1.5px rgba(203, 166, 247, 0.7), 0 8px 18px rgba(0, 0, 0, 0.65);
-}
-.oy-vp-card.selected {
-  border-color: #fbbf24 !important;
-  box-shadow: 0 0 0 2.5px #fbbf24, 0 0 20px rgba(251, 191, 36, 0.45) !important;
-}
-.oy-vp-card.is-def {
-  transform: rotate(-90deg) scale(0.92);
-}
-.oy-vp-card.is-def:hover {
-  transform: rotate(-90deg) scale(0.96);
-}
-.oy-vp-card.has-xyz {
-  overflow: visible;
-  box-shadow:
-    -3px 3px 0 0 #312e81,
-    -6px 6px 0 0 rgba(192, 132, 252, 0.65),
-    0 6px 14px rgba(0, 0, 0, 0.65);
-}
-.oy-vp-card-inner {
-  position: relative;
-  width: 100%;
-  height: 100%;
-  border-radius: 5px;
-  overflow: hidden;
-}
-.oy-vp-card-art {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
+  color: #94a3b8;
   pointer-events: none;
 }
+.oy-vp-hand-empty { font-size: 11px; color: #64748b; }
+.oy-vp-hand-slot {
+  position: relative;
+  transform: rotate(var(--fan-rot, 0deg));
+  margin-left: var(--fan-overlap, 0px);
+  transition: transform 0.15s, margin 0.15s;
+}
+.oy-vp-hand-slot:first-child { margin-left: 0; }
+.oy-vp-hand.top .oy-vp-hand-slot .oy-vp-card { width: calc(var(--cw) * 0.62); height: calc(var(--ch) * 0.62); }
+.oy-vp-hand.bottom .oy-vp-hand-slot .oy-vp-card { width: calc(var(--cw) * 0.82); height: calc(var(--ch) * 0.82); }
+.oy-vp-hand.bottom .oy-vp-hand-slot:hover { transform: translateY(-8px); z-index: 50; }
 
-/* Rich procedural Yu-Gi-Oh! card frame fallback (when local image is absent) */
+/* ---------- Cards ---------- */
+.oy-vp-card {
+  position: relative;
+  width: var(--cw);
+  height: var(--ch);
+  border-radius: 5px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: #1a1729;
+  overflow: hidden;
+  cursor: pointer;
+  padding: 0;
+  display: block;
+  box-shadow: 0 3px 8px rgba(0, 0, 0, 0.55);
+  transition: transform 0.18s, box-shadow 0.15s, border-color 0.15s;
+}
+.oy-vp-card:hover { border-color: #e9d5ff; box-shadow: 0 0 0 1.5px rgba(203, 166, 247, 0.7), 0 6px 14px rgba(0, 0, 0, 0.6); }
+.oy-vp-card.selected { border-color: #fbbf24; box-shadow: 0 0 0 2px #fbbf24, 0 0 16px rgba(251, 191, 36, 0.45); }
+.oy-vp-card.is-def { transform: rotate(-90deg) scale(0.686); }
+.oy-vp-card.oy-vp-target-card { box-shadow: 0 0 0 3px #f43f5e, 0 0 18px rgba(244, 63, 94, 0.6); animation: oyVpPulse 1.1s ease-in-out infinite; }
+.oy-vp-card.has-xyz { overflow: visible; box-shadow: -3px 3px 0 0 #4c1d95, -5px 5px 0 0 rgba(192, 132, 252, 0.6), 0 4px 10px rgba(0, 0, 0, 0.6); }
+.oy-vp-card-inner { position: relative; width: 100%; height: 100%; border-radius: 4px; overflow: hidden; }
+.oy-vp-card-art { width: 100%; height: 100%; object-fit: cover; display: block; pointer-events: none; }
+.oy-vp-badge-stack { position: absolute; top: 2px; right: 2px; display: flex; flex-direction: column; gap: 2px; z-index: 4; pointer-events: none; }
+.oy-vp-badge { font-family: var(--oy-font-mono); font-size: 8.5px; font-weight: 900; padding: 0 3px; border-radius: 4px; line-height: 1.2; box-shadow: 0 2px 4px rgba(0, 0, 0, 0.7); }
+.oy-vp-badge.xyz { background: #312e81; color: #fde047; border: 1px solid #facc15; }
+.oy-vp-badge.ctr { background: #78350f; color: #fef08a; border: 1px solid #fbbf24; }
+.oy-vp-badge.tok { background: #1e293b; color: #86efac; border: 1px solid #4ade80; }
+.oy-vp-badge.fd { background: rgba(15, 23, 42, 0.9); color: #93c5fd; border: 1px solid rgba(147, 197, 253, 0.6); }
+.oy-vp-atk-bar {
+  position: absolute; left: 0; right: 0; bottom: 0;
+  padding: 1px 2px;
+  background: rgba(5, 8, 18, 0.86);
+  font-family: var(--oy-font-mono);
+  font-size: clamp(6px, calc(var(--cw) * 0.115), 11px);
+  letter-spacing: -0.03em;
+  font-weight: 900;
+  color: #f8fafc;
+  text-align: center;
+  pointer-events: none;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* Procedural card frame (shown until artwork is cached locally) */
 .oy-vp-card-frame {
-  width: 100%;
-  height: 100%;
-  padding: 3px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
+  width: 100%; height: 100%; padding: 3px;
+  display: flex; flex-direction: column; justify-content: space-between;
   background: linear-gradient(160deg, var(--f-top, #c97d42), var(--f-bot, #7a421d));
   color: var(--f-ink, #fff7ed);
-  font-family: var(--oy-font-body);
 }
 .oy-vp-card-frame.frame-normal  { --f-top: #dfc184; --f-bot: #9d7a3c; --f-ink: #1e1508; }
 .oy-vp-card-frame.frame-effect  { --f-top: #d98245; --f-bot: #8a4319; --f-ink: #fff7ed; }
 .oy-vp-card-frame.frame-ritual  { --f-top: #6090d8; --f-bot: #294c8a; --f-ink: #eff6ff; }
 .oy-vp-card-frame.frame-fusion  { --f-top: #9d5cc4; --f-bot: #532675; --f-ink: #faf5ff; }
 .oy-vp-card-frame.frame-synchro { --f-top: #eceef5; --f-bot: #a6aec2; --f-ink: #0f172a; }
-.oy-vp-card-frame.frame-xyz     { --f-top: #262938; --f-bot: #0b0d14; --f-ink: #fef3c7; border: 1px solid rgba(251, 191, 36, 0.55); }
+.oy-vp-card-frame.frame-xyz     { --f-top: #262938; --f-bot: #0b0d14; --f-ink: #fef3c7; }
 .oy-vp-card-frame.frame-link    { --f-top: #2563eb; --f-bot: #102a6b; --f-ink: #eff6ff; }
 .oy-vp-card-frame.frame-spell   { --f-top: #1d9b7e; --f-bot: #0f5646; --f-ink: #ecfdf5; }
 .oy-vp-card-frame.frame-trap    { --f-top: #bc3a82; --f-bot: #6a1947; --f-ink: #fdf2f8; }
 .oy-vp-card-frame.frame-token   { --f-top: #64748b; --f-bot: #334155; --f-ink: #f8fafc; }
+.oy-vp-frame-title { font-size: 7px; font-weight: 800; line-height: 1.15; padding: 1px 2px; border-radius: 2px; background: rgba(0, 0, 0, 0.24); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oy-vp-frame-artbox { flex: 1; margin: 2px 1px; border-radius: 2px; border: 1px solid rgba(255, 255, 255, 0.25); background: linear-gradient(145deg, rgba(15, 23, 42, 0.65), rgba(2, 6, 23, 0.85)); display: flex; align-items: center; justify-content: center; font-size: 13px; }
+.oy-vp-frame-stats { font-family: var(--oy-font-mono); font-size: 7px; font-weight: 900; padding: 0 2px; border-radius: 2px; background: rgba(0, 0, 0, 0.34); color: #f8fafc; text-align: center; white-space: nowrap; overflow: hidden; }
+.oy-vp-pv-art .oy-vp-frame-title { font-size: 13px; padding: 3px 5px; }
+.oy-vp-pv-art .oy-vp-frame-artbox { font-size: 40px; }
+.oy-vp-pv-art .oy-vp-frame-stats { font-size: 12px; }
 
-.oy-vp-frame-title {
-  font-size: 7.5px;
-  font-weight: 800;
-  line-height: 1.15;
-  padding: 1.5px 3px;
-  border-radius: 2px;
-  background: rgba(0, 0, 0, 0.24);
-  color: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.oy-vp-frame-artbox {
-  flex: 1;
-  margin: 2px 1px;
-  border-radius: 2px;
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  background:
-    radial-gradient(circle at 50% 42%, rgba(255, 255, 255, 0.22), transparent 64%),
-    linear-gradient(145deg, rgba(15, 23, 42, 0.65), rgba(2, 6, 23, 0.85));
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 2px;
-  text-align: center;
-}
-.oy-vp-frame-glyph {
-  font-size: 13px;
-  line-height: 1;
-  opacity: 0.9;
-}
-.oy-vp-frame-sub {
-  font-size: 6.5px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: rgba(255, 255, 255, 0.82);
-  margin-top: 2px;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.oy-vp-frame-stats {
-  font-family: var(--oy-font-mono);
-  font-size: 7px;
-  font-weight: 900;
-  padding: 1px 3px;
-  border-radius: 2px;
-  background: rgba(0, 0, 0, 0.34);
-  color: #f8fafc;
-  display: flex;
-  justify-content: space-between;
-}
-
-/* Overlay badges on cards */
-.oy-vp-badge-stack {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  z-index: 4;
-  pointer-events: none;
-}
-.oy-vp-badge {
-  font-family: var(--oy-font-mono);
-  font-size: 8.5px;
-  font-weight: 900;
-  padding: 1px 4px;
-  border-radius: 4px;
-  line-height: 1.1;
-  box-shadow: 0 2px 5px rgba(0, 0, 0, 0.7);
-}
-.oy-vp-badge.xyz { background: #312e81; color: #fde047; border: 1px solid #facc15; }
-.oy-vp-badge.ctr { background: #78350f; color: #fef08a; border: 1px solid #fbbf24; }
-.oy-vp-badge.tok { background: #1e293b; color: #86efac; border: 1px solid #4ade80; }
-.oy-vp-badge.pos { background: rgba(15, 23, 42, 0.88); color: #93c5fd; border: 1px solid rgba(147, 197, 253, 0.6); }
-
-.oy-vp-atk-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  padding: 1.5px 3px;
-  background: linear-gradient(180deg, transparent, rgba(5, 8, 18, 0.92) 32%);
-  font-family: var(--oy-font-mono);
-  font-size: 8px;
-  font-weight: 900;
-  color: #f8fafc;
-  text-align: center;
-  pointer-events: none;
-  letter-spacing: -0.2px;
-}
-
-/* ---------- Floating Contextual Card Action Bar ---------- */
-.oy-vp-action-bar {
-  position: fixed;
-  z-index: 1200;
-  max-width: min(94vw, 560px);
-  padding: 7px 10px;
-  border-radius: 14px;
-  background: rgba(13, 15, 30, 0.95);
-  border: 1px solid rgba(203, 166, 247, 0.55);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
-  backdrop-filter: blur(12px);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.oy-vp-action-bar-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.oy-vp-action-bar-title {
-  font-size: 11.5px;
-  font-weight: 800;
-  color: #f8fafc;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.oy-vp-action-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.oy-vp-pill-btn {
-  appearance: none;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(255, 255, 255, 0.07);
-  color: #f1f5f9;
-  font-size: 10.5px;
-  font-weight: 700;
-  padding: 4px 8px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s;
-}
-.oy-vp-pill-btn:hover {
-  background: rgba(203, 166, 247, 0.24);
-  border-color: rgba(203, 166, 247, 0.75);
-}
-.oy-vp-pill-btn.primary { background: rgba(56, 189, 248, 0.22); border-color: rgba(56, 189, 248, 0.65); color: #e0f2fe; }
-.oy-vp-pill-btn.warn { background: rgba(245, 158, 11, 0.22); border-color: rgba(245, 158, 11, 0.65); color: #fef3c7; }
-.oy-vp-pill-btn.danger { background: rgba(244, 63, 94, 0.22); border-color: rgba(244, 63, 94, 0.65); color: #ffe4e6; }
-
-/* ---------- Right Side Card Zoom Inspector & Tools ---------- */
-.oy-vp-inspector {
-  border-radius: 16px;
-  background: linear-gradient(180deg, rgba(17, 19, 34, 0.94), rgba(11, 13, 24, 0.96));
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  padding: 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  position: sticky;
-  top: 12px;
-}
-.oy-vp-zoom-card {
+/* ---------- Side panel (right): LP, turn, controls, log ---------- */
+.oy-vp-side {
+  grid-area: side;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 8px;
-  border-radius: 12px;
-  background: rgba(8, 10, 20, 0.68);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  min-width: 0;
+  max-height: var(--board-h);
 }
-.oy-vp-zoom-art-wrap {
-  width: 100%;
-  max-width: 190px;
-  aspect-ratio: 59 / 86;
-  margin: 0 auto;
-  border-radius: 8px;
-  overflow: hidden;
-  border: 1.5px solid rgba(255, 255, 255, 0.20);
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.62);
-}
-.oy-vp-zoom-art-wrap .oy-vp-card-frame { padding: 8px; }
-.oy-vp-zoom-art-wrap .oy-vp-frame-title { font-size: 11px; padding: 3px 6px; }
-.oy-vp-zoom-art-wrap .oy-vp-frame-glyph { font-size: 32px; }
-.oy-vp-zoom-art-wrap .oy-vp-frame-sub { font-size: 10px; }
-.oy-vp-zoom-art-wrap .oy-vp-frame-stats { font-size: 11px; padding: 3px 6px; }
-
-.oy-vp-zoom-name {
-  font-size: 13.5px;
-  font-weight: 800;
-  color: #f8fafc;
-  line-height: 1.2;
-}
-.oy-vp-zoom-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.oy-vp-zoom-chip {
-  font-family: var(--oy-font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1.5px 6px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.08);
-  color: #cbd5e1;
-}
-.oy-vp-zoom-stats {
-  font-family: var(--oy-font-mono);
-  font-size: 11.5px;
-  font-weight: 800;
-  color: #fde68a;
-}
-.oy-vp-zoom-desc {
-  font-size: 11.5px;
-  line-height: 1.45;
-  color: #cbd5e1;
-  max-height: 120px;
-  overflow-y: auto;
-  padding-right: 4px;
-  white-space: pre-wrap;
-}
-
-.oy-vp-tabs {
+.oy-vp-lp {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 4px;
-  padding: 3px;
-  border-radius: 10px;
-  background: rgba(6, 8, 16, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-}
-.oy-vp-tab-btn {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  color: #94a3b8;
-  font-size: 11px;
-  font-weight: 700;
-  padding: 5px 4px;
-  border-radius: 7px;
-  cursor: pointer;
-}
-.oy-vp-tab-btn.active {
-  background: rgba(203, 166, 247, 0.22);
-  color: #f3e8ff;
-}
-
-.oy-vp-tools-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 5px;
-}
-.oy-vp-log-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  max-height: 210px;
-  overflow-y: auto;
-}
-.oy-vp-log-row {
-  display: flex;
-  gap: 6px;
-  align-items: baseline;
-  padding: 4px 7px;
-  border-radius: 7px;
-  background: rgba(255, 255, 255, 0.04);
-  font-size: 11px;
-  color: #e2e8f0;
-}
-.oy-vp-log-turn {
-  font-family: var(--oy-font-mono);
-  font-size: 9.5px;
-  font-weight: 800;
-  color: #c084fc;
-  flex-shrink: 0;
-}
-
-/* ---------- Visual Card-Art Zone Browser Modal ---------- */
-.oy-vp-modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 1500;
-  background: rgba(4, 6, 14, 0.78);
-  backdrop-filter: blur(6px);
-  display: flex;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 6px;
   align-items: center;
-  justify-content: center;
-  padding: 18px;
+}
+.oy-vp-lp + .oy-vp-lp { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.oy-vp-lp-who { font-size: 11px; font-weight: 800; color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oy-vp-lp-who .tag { font-size: 9px; padding: 0 5px; border-radius: 999px; margin-right: 4px; }
+.oy-vp-lp.p1 .tag { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+.oy-vp-lp.p2 .tag { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
+.oy-vp-lp-val { font-family: var(--oy-font-mono); font-size: 22px; font-weight: 900; color: #f8fafc; text-align: right; position: relative; }
+.oy-vp-lp.active .oy-vp-lp-val { color: #fde68a; }
+.oy-vp-lp-row { grid-column: 1 / -1; display: flex; gap: 4px; align-items: center; }
+.oy-vp-lp-input {
+  flex: 1; min-width: 0; height: 26px;
+  border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(2, 6, 23, 0.7); color: #f8fafc;
+  font-family: var(--oy-font-mono); font-size: 12px; padding: 0 7px;
+}
+.oy-vp-lp-delta {
+  position: absolute; right: 0; top: -14px;
+  font-size: 11px; font-weight: 900; padding: 0 5px; border-radius: 6px;
+  animation: oyVpLpFloat 1.3s ease-out forwards;
+}
+.oy-vp-lp-delta.neg { background: rgba(244, 63, 94, 0.92); color: #fff; }
+.oy-vp-lp-delta.pos { background: rgba(34, 197, 94, 0.92); color: #052e16; }
+@keyframes oyVpLpFloat { 0% { opacity: 0; transform: translateY(6px); } 15% { opacity: 1; transform: translateY(0); } 80% { opacity: 1; } 100% { opacity: 0; transform: translateY(-8px); } }
+.oy-vp-btn {
+  font-size: 11px; font-weight: 800; height: 26px; padding: 0 8px;
+  border-radius: 7px; border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.06); color: #e2e8f0; cursor: pointer; white-space: nowrap;
+}
+.oy-vp-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.14); }
+.oy-vp-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.oy-vp-btn.primary { background: rgba(167, 139, 250, 0.25); border-color: rgba(167, 139, 250, 0.7); color: #f5f3ff; }
+.oy-vp-btn.neg { color: #fda4af; border-color: rgba(244, 63, 94, 0.4); }
+.oy-vp-btn.pos { color: #86efac; border-color: rgba(34, 197, 94, 0.4); }
+.oy-vp-btn.danger { color: #fecdd3; border-color: rgba(244, 63, 94, 0.6); background: rgba(244, 63, 94, 0.12); }
+.oy-vp-btn-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.oy-vp-btn-grid .oy-vp-btn { padding: 0 4px; }
+.oy-vp-phases { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 3px; margin: 4px 0; }
+.oy-vp-phase {
+  font-family: var(--oy-font-mono); font-size: 10.5px; font-weight: 900; height: 24px;
+  border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.12); background: rgba(255, 255, 255, 0.04);
+  color: #94a3b8; cursor: pointer; padding: 0;
+}
+.oy-vp-phase.active { background: #a78bfa; border-color: #c4b5fd; color: #1e1b4b; }
+.oy-vp-turn-line { font-size: 12px; font-weight: 800; color: #f1f5f9; }
+.oy-vp-turn-line .who { color: #fde68a; }
+.oy-vp-log-panel { display: flex; flex-direction: column; min-height: 140px; flex: 1; overflow: hidden; }
+.oy-vp-log-list { overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 2px; padding-right: 3px; max-height: 420px; }
+.oy-vp-log-row { font-size: 11px; line-height: 1.35; color: #cbd5e1; padding: 2px 3px; border-radius: 4px; }
+.oy-vp-log-row:first-child { background: rgba(167, 139, 250, 0.1); }
+.oy-vp-log-turn { font-family: var(--oy-font-mono); font-size: 9.5px; color: #64748b; margin-right: 4px; }
+.oy-vp-log-actor { font-size: 9px; font-weight: 900; padding: 0 4px; border-radius: 4px; margin-right: 4px; }
+.oy-vp-log-actor.p1 { background: rgba(56, 189, 248, 0.2); color: #7dd3fc; }
+.oy-vp-log-actor.p2 { background: rgba(244, 63, 94, 0.2); color: #fda4af; }
+.oy-vp-hint { font-size: 10px; color: #64748b; line-height: 1.4; margin-top: 5px; }
+
+/* ---------- Action menu (context menu) ---------- */
+.oy-vp-menu {
+  position: fixed;
+  z-index: 9100;
+  min-width: 190px;
+  max-width: 240px;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(15, 17, 32, 0.98);
+  border: 1px solid rgba(203, 166, 247, 0.45);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7);
+}
+.oy-vp-menu-title { font-size: 11px; font-weight: 800; color: #f5d0fe; padding: 4px 8px 5px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); margin-bottom: 3px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.oy-vp-menu-item {
+  display: block; width: 100%; text-align: left;
+  font-size: 12px; font-weight: 600; color: #e2e8f0;
+  padding: 5px 8px; border-radius: 6px; border: 0; background: transparent; cursor: pointer;
+}
+.oy-vp-menu-item:hover, .oy-vp-menu-item:focus { background: rgba(167, 139, 250, 0.22); outline: none; }
+.oy-vp-menu-sep { height: 1px; background: rgba(255, 255, 255, 0.08); margin: 3px 4px; }
+
+/* ---------- Pending zone choice / target banner ---------- */
+.oy-vp-banner {
+  /* Sits over your own hand (never a zone-choice target) so the opponent's hand and
+     every field zone stay visible while choosing. */
+  position: absolute;
+  left: 50%; bottom: 6px;
+  transform: translateX(-50%);
+  max-width: calc(100% - 8px);
+  z-index: 60;
+  display: flex; gap: 6px; align-items: center;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(15, 17, 32, 0.95);
+  border: 1px solid #facc15;
+  font-size: 12px; font-weight: 700; color: #fef9c3;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.6);
+  white-space: nowrap;
+}
+.oy-vp-banner > span { overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- In-app confirm dialog ---------- */
+.oy-vp-confirm {
+  width: min(360px, 92vw);
+  padding: 14px;
+  border-radius: 14px;
+  background: #0f1222;
+  border: 1px solid rgba(244, 63, 94, 0.5);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+}
+.oy-vp-confirm-title { font-size: 14px; font-weight: 800; color: #f8fafc; margin-bottom: 6px; }
+.oy-vp-confirm-text { font-size: 12px; color: #cbd5e1; line-height: 1.45; margin-bottom: 12px; }
+.oy-vp-confirm-btns { display: flex; justify-content: flex-end; gap: 6px; }
+
+/* ---------- Pile viewer (modal) ---------- */
+.oy-vp-modal-backdrop {
+  position: fixed; inset: 0; z-index: 9000;
+  background: rgba(2, 6, 23, 0.72);
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px;
 }
 .oy-vp-modal {
-  width: min(960px, 94vw);
-  max-height: 86vh;
-  border-radius: 18px;
-  background: linear-gradient(180deg, #13162a, #0b0d1a);
-  border: 1px solid rgba(203, 166, 247, 0.45);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.78);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
+  width: min(980px, 96vw);
+  max-height: 88vh;
+  display: flex; flex-direction: column;
+  border-radius: 14px;
+  background: #0f1222;
+  border: 1px solid rgba(203, 166, 247, 0.35);
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
 }
-.oy-vp-modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 12px 16px;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.10);
-  background: rgba(255, 255, 255, 0.03);
-}
-.oy-vp-modal-body {
-  padding: 12px 16px 16px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.oy-vp-modal-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.oy-vp-modal-search {
-  flex: 1 1 200px;
-  min-width: 160px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #f8fafc;
-  border-radius: 9px;
-  padding: 6px 10px;
-  font-size: 12px;
-  outline: none;
-}
-.oy-vp-modal-search:focus {
-  border-color: #c084fc;
-}
-.oy-vp-modal-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
-  gap: 10px;
-}
-.oy-vp-modal-tile {
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid rgba(255, 255, 255, 0.10);
-  padding: 6px;
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  transition: border-color 0.14s, transform 0.14s;
-}
-.oy-vp-modal-tile:hover {
-  border-color: rgba(203, 166, 247, 0.65);
-  transform: translateY(-2px);
-}
-.oy-vp-modal-art {
-  width: 100%;
-  aspect-ratio: 59 / 86;
-  border-radius: 6px;
-  overflow: hidden;
-  cursor: grab;
-}
-.oy-vp-modal-tile-name {
-  font-size: 10.5px;
-  font-weight: 700;
-  color: #f1f5f9;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.oy-vp-modal-tile-btns {
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 3px;
-}
-.oy-vp-modal-tile-btns .oy-vp-pill-btn {
-  font-size: 9.5px;
-  padding: 3px 4px;
-  text-align: center;
+.oy-vp-modal-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
+.oy-vp-modal-title { font-size: 14px; font-weight: 800; color: #f8fafc; }
+.oy-vp-modal-body { padding: 10px 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+.oy-vp-modal-controls { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+.oy-vp-modal-search { flex: 1; min-width: 160px; height: 28px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.16); background: rgba(2, 6, 23, 0.7); color: #f8fafc; padding: 0 8px; font-size: 12px; }
+.oy-vp-modal-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(82px, 1fr)); gap: 8px; }
+.oy-vp-modal-tile { display: flex; flex-direction: column; gap: 3px; align-items: center; }
+.oy-vp-modal-tile .oy-vp-card { width: 82px; height: 120px; }
+.oy-vp-modal-tile-name { font-size: 10px; color: #cbd5e1; max-width: 86px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: center; }
+.oy-vp-modal-note { padding: 7px 10px; border-radius: 10px; font-size: 11.5px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.oy-vp-modal-note.warn { background: rgba(245, 158, 11, 0.14); border: 1px solid rgba(245, 158, 11, 0.5); color: #fde68a; }
+.oy-vp-modal-note.info { background: rgba(56, 189, 248, 0.09); border: 1px solid rgba(56, 189, 248, 0.38); color: #7dd3fc; flex-direction: column; align-items: stretch; }
+
+.oy-vp-toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  z-index: 9200; padding: 7px 12px; border-radius: 9px;
+  background: rgba(127, 29, 29, 0.95); color: #fff; font-size: 12px; font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.6);
 }
 </style>
 """
@@ -1092,7 +559,6 @@ PLAYTEST_BOARD_JS = r"""
       .replace(/'/g, '&#39;');
   }
 
-  // High-craft inline SVG Yu-Gi-Oh!-style swirling vortex card back (100% offline)
   const CARD_BACK_SVG =
     '<svg viewBox="0 0 118 172" xmlns="http://www.w3.org/2000/svg" style="width:100%;height:100%;display:block;" aria-hidden="true">' +
       '<defs>' +
@@ -1118,29 +584,28 @@ PLAYTEST_BOARD_JS = r"""
     '</svg>';
 
   const FRAME_GLYPHS = {
-    normal: '★',
-    effect: '✦',
-    ritual: '◈',
-    fusion: '⬡',
-    synchro: '✧',
-    xyz: '✪',
-    link: '⬢',
-    spell: '❖',
-    trap: '▲',
-    token: '◎',
+    normal: '★', effect: '✦', ritual: '◈', fusion: '⬡', synchro: '✧',
+    xyz: '✪', link: '⬢', spell: '❖', trap: '▲', token: '◎',
+  };
+  const FIELD_ZONES = ['MMZ', 'EMZ', 'STZ', 'FIELD_ZONE'];
+  const ZONE_NAMES = {
+    MAIN_DECK: 'Deck', EXTRA_DECK: 'Extra Deck', GY: 'Graveyard', BANISHED: 'Banished',
+    HAND: 'Hand', MMZ: 'Monster Zone', STZ: 'Spell & Trap Zone', FIELD_ZONE: 'Field Zone', EMZ: 'Extra Monster Zone',
   };
 
-  const stateStore = {
+  const S = {
     state: null,
     prevLp: { p1: null, p2: null },
     lpDelta: { p1: null, p2: null },
+    lpInput: { p1: '', p2: '' },
     hoverCard: null,
-    pinnedCardId: null,
-    inspectorTab: 'log', // 'log' | 'tools' | 'xyz'
-    inspectorCollapsed: false,
-    modal: null, // { player, zone, query }
+    pinnedId: null,
+    selectedId: null,
+    menu: null,     // { kind: 'card'|'pile', cardId?, player?, zone?, x, y }
+    viewer: null,   // { player, zone, query }
+    pending: null,  // { mode: 'place'|'attack'|'attach', cardId, verb, targets: [...], label }
     dragCardId: null,
-    actionBar: null, // { cardId, x, y }
+    toastTimer: null,
   };
 
   function dispatchAction(payload) {
@@ -1149,964 +614,1151 @@ PLAYTEST_BOARD_JS = r"""
     root.dispatchEvent(new CustomEvent('playtest_action', { detail: payload, bubbles: true }));
   }
 
-  function findCardInState(st, cardId) {
-    if (!st || !cardId) return null;
-    for (const c of (st.emz || [])) {
-      if (c && c.id === cardId) return c;
+  function toast(msg) {
+    let el = document.getElementById('oy-vp-toast');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'oy-vp-toast';
+      el.className = 'oy-vp-toast';
+      document.body.appendChild(el);
     }
-    for (const pid of ['p1', 'p2']) {
+    el.textContent = msg;
+    el.style.display = 'block';
+    clearTimeout(S.toastTimer);
+    S.toastTimer = setTimeout(function () { el.style.display = 'none'; }, 2600);
+  }
+
+  // ------------------------------------------------------------------
+  // State lookup helpers
+  // ------------------------------------------------------------------
+  function allCards(st) {
+    const out = [];
+    if (!st) return out;
+    (st.emz || []).forEach(function (c) { if (c) out.push(c); });
+    ['p1', 'p2'].forEach(function (pid) {
       const p = st.players[pid];
-      if (!p) continue;
-      for (const list of [p.hand, p.mmz, p.stz]) {
-        for (const c of (list || [])) {
-          if (c && c.id === cardId) return c;
-        }
-      }
-      if (p.field_zone && p.field_zone.id === cardId) return p.field_zone;
-      for (const zKey of ['MAIN_DECK', 'EXTRA_DECK', 'GY', 'BANISHED']) {
-        for (const c of ((p.piles && p.piles[zKey]) || [])) {
-          if (c && c.id === cardId) return c;
-        }
+      if (!p) return;
+      (p.hand || []).forEach(function (c) { out.push(c); });
+      (p.mmz || []).forEach(function (c) { if (c) out.push(c); });
+      (p.stz || []).forEach(function (c) { if (c) out.push(c); });
+      if (p.field_zone) out.push(p.field_zone);
+      ['MAIN_DECK', 'EXTRA_DECK', 'GY', 'BANISHED'].forEach(function (z) {
+        ((p.piles && p.piles[z]) || []).forEach(function (c) { out.push(c); });
+      });
+    });
+    if (st.excavated) (st.excavated.cards || []).forEach(function (c) { out.push(c); });
+    return out;
+  }
+
+  function findCard(st, id) {
+    if (!st || !id) return null;
+    const list = allCards(st);
+    for (let i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    // Xyz materials
+    for (let i = 0; i < list.length; i++) {
+      const mats = list[i].xyz_materials || [];
+      for (let j = 0; j < mats.length; j++) {
+        if (mats[j].id === id) return Object.assign({ zone: 'XYZ_MATERIAL', owner: list[i].controller, controller: list[i].controller, kind: 'monster' }, mats[j]);
       }
     }
     return null;
   }
 
-  function renderProceduralFrame(cardObj) {
-    const frame = cardObj.frame || 'effect';
-    const glyph = FRAME_GLYPHS[frame] || '✦';
-    const sub = cardObj.api_type || frame;
-    const statsHtml = (cardObj.atk !== null && cardObj.atk !== undefined)
-      ? '<div class="oy-vp-frame-stats"><span>' + escapeHtml(cardObj.atk) + '</span><span>' +
-        escapeHtml(cardObj.def_ !== null && cardObj.def_ !== undefined ? cardObj.def_ : (cardObj.linkval ? 'L-' + cardObj.linkval : 'LINK')) +
-        '</span></div>'
-      : '<div class="oy-vp-frame-stats"><span>' + escapeHtml(frame.toUpperCase()) + '</span><span></span></div>';
+  function view(card) { return card && card.peek ? Object.assign({}, card, card.peek) : card; }
+  function sideOf(card) {
+    if (!card) return 'p1';
+    if (FIELD_ZONES.indexOf(card.zone) !== -1 || card.zone === 'HAND') return card.controller;
+    return card.owner;
+  }
+  function zoneShort(zone, slot) {
+    if (zone === 'MMZ') return 'M' + (slot + 1);
+    if (zone === 'STZ') return 'S' + (slot + 1);
+    if (zone === 'EMZ') return 'EMZ ' + (slot + 1);
+    return ZONE_NAMES[zone] || zone;
+  }
 
+  // ------------------------------------------------------------------
+  // Card rendering
+  // ------------------------------------------------------------------
+  function statLine(c) {
+    if (c.atk === null || c.atk === undefined) return '';
+    if (c.frame === 'link' || (c.def_ === null || c.def_ === undefined)) return c.atk + (c.linkval ? ' / L' + c.linkval : '');
+    return c.atk + ' / ' + c.def_;
+  }
+
+  function renderFrame(c) {
+    const frame = c.frame || 'effect';
+    const stats = statLine(c) || String(c.api_type || frame).toUpperCase();
     return (
       '<div class="oy-vp-card-frame frame-' + escapeHtml(frame) + '">' +
-        '<div class="oy-vp-frame-title">' + escapeHtml(cardObj.name) + '</div>' +
-        '<div class="oy-vp-frame-artbox">' +
-          '<div class="oy-vp-frame-glyph">' + glyph + '</div>' +
-          '<div class="oy-vp-frame-sub">' + escapeHtml(sub) + '</div>' +
-        '</div>' +
-        statsHtml +
+        '<div class="oy-vp-frame-title">' + escapeHtml(c.name) + '</div>' +
+        '<div class="oy-vp-frame-artbox">' + (FRAME_GLYPHS[frame] || '✦') + '</div>' +
+        '<div class="oy-vp-frame-stats">' + escapeHtml(stats) + '</div>' +
       '</div>'
     );
   }
 
-  function renderCardFaceContent(cardObj, showFace) {
-    if (!showFace) {
-      return CARD_BACK_SVG;
-    }
-    if (cardObj.img) {
-      const fb = cardObj.fallback_img ? escapeHtml(cardObj.fallback_img) : '';
+  function renderFace(c, showFace, large) {
+    if (!showFace) return CARD_BACK_SVG;
+    const src = (large && c.img_large) ? c.img_large : c.img;
+    if (src) {
       return (
-        '<img class="oy-vp-card-art" src="' + escapeHtml(cardObj.img) + '" ' +
-          'alt="' + escapeHtml(cardObj.name) + '" data-fb="' + fb + '" ' +
+        '<img class="oy-vp-card-art" src="' + escapeHtml(src) + '" alt="' + escapeHtml(c.name) + '" ' +
+          'data-fb="' + escapeHtml(c.fallback_img || '') + '" loading="lazy" ' +
           'onerror="window.OpenYuGiPlaytest.onImgError(this)"/>' +
-        '<div class="oy-vp-img-fallback" style="display:none;width:100%;height:100%;">' +
-          renderProceduralFrame(cardObj) +
-        '</div>'
+        '<div class="oy-vp-img-fallback" style="display:none;width:100%;height:100%;">' + renderFrame(c) + '</div>'
       );
     }
-    return renderProceduralFrame(cardObj);
+    return renderFrame(c);
   }
 
-  function renderCardElement(card, opts) {
+  function isTarget(card) {
+    const p = S.pending;
+    if (!p || (p.mode !== 'attack' && p.mode !== 'attach')) return false;
+    return p.targets.indexOf(card.id) !== -1;
+  }
+
+  function renderCard(card, opts) {
     opts = opts || {};
-    const isSelected = stateStore.state && stateStore.state.selected_id === card.id;
-    const isHidden = !!card.hidden || !!card.face_down;
+    const hidden = !!card.hidden || !!card.face_down;
     const cls = ['oy-vp-card'];
-    if (card.is_def && !opts.inHand) cls.push('is-def');
+    if (card.is_def && !opts.flat) cls.push('is-def');
     if (card.xyz_count > 0) cls.push('has-xyz');
-    if (isSelected) cls.push('selected');
+    if (S.selectedId === card.id) cls.push('selected');
+    if (isTarget(card)) cls.push('oy-vp-target-card');
 
     let badges = '';
-    if (card.xyz_count > 0) badges += '<span class="oy-vp-badge xyz">★' + card.xyz_count + '</span>';
-    if (card.total_counters > 0) badges += '<span class="oy-vp-badge ctr">◆' + card.total_counters + '</span>';
-    if (card.is_token) badges += '<span class="oy-vp-badge tok">TOK</span>';
-    if (isHidden && (card.zone === 'MMZ' || card.zone === 'EMZ' || card.zone === 'STZ' || card.zone === 'FIELD_ZONE')) {
-      badges += '<span class="oy-vp-badge pos">' + (card.is_def ? 'SET DEF' : 'SET') + '</span>';
-    }
+    if (card.xyz_count > 0) badges += '<span class="oy-vp-badge xyz">' + card.xyz_count + ' mat</span>';
+    if (card.total_counters > 0) badges += '<span class="oy-vp-badge ctr">●' + card.total_counters + '</span>';
+    if (card.is_token) badges += '<span class="oy-vp-badge tok">TKN</span>';
+    if (hidden && FIELD_ZONES.indexOf(card.zone) !== -1) badges += '<span class="oy-vp-badge fd">SET</span>';
 
     let atkBar = '';
-    if (!isHidden && card.img && card.atk !== null && card.atk !== undefined && (card.zone === 'MMZ' || card.zone === 'EMZ')) {
-      const defTxt = card.def_ !== null && card.def_ !== undefined ? card.def_ : 'LINK';
-      atkBar = '<div class="oy-vp-atk-bar">' + escapeHtml(card.atk) + '/' + escapeHtml(defTxt) + '</div>';
+    if (!hidden && (card.zone === 'MMZ' || card.zone === 'EMZ') && statLine(card)) {
+      atkBar = '<div class="oy-vp-atk-bar">' + escapeHtml(statLine(card)) + '</div>';
     }
-
-    const safeLabel = escapeHtml(card.accessible_label || card.name || 'Card');
+    const label = escapeHtml(card.accessible_label || card.name || 'Card');
     return (
-      '<button type="button" class="' + cls.join(' ') + '" draggable="true" ' +
-        'data-card-id="' + escapeHtml(card.id) + '" ' +
-        'title="' + safeLabel + '" aria-label="' + safeLabel + '">' +
-        '<div class="oy-vp-card-inner">' +
-          renderCardFaceContent(card, !isHidden) +
-          (badges ? '<div class="oy-vp-badge-stack">' + badges + '</div>' : '') +
-          atkBar +
+      '<div role="button" tabindex="0" class="' + cls.join(' ') + '" draggable="true" data-card-id="' + escapeHtml(card.id) + '" ' +
+        'title="' + label + '" aria-label="' + label + '">' +
+        '<div class="oy-vp-card-inner">' + renderFace(card, !hidden, false) +
+          (badges ? '<div class="oy-vp-badge-stack">' + badges + '</div>' : '') + atkBar +
         '</div>' +
-      '</button>'
+      '</div>'
     );
   }
 
-  function pileDepthShadow(count) {
+  function placeTargetAttr(player, zone, slot) {
+    const p = S.pending;
+    if (!p || p.mode !== 'place') return '';
+    for (let i = 0; i < p.targets.length; i++) {
+      const t = p.targets[i];
+      if ((t.player === player || zone === 'EMZ') && t.zone === zone && (t.slot === slot || (t.slot === null && slot === null))) return ' oy-vp-target';
+    }
+    return '';
+  }
+
+  function renderSlot(st, player, zone, slot, card, code, extraCls) {
+    const side = player === st.bottom_player ? 'bottom-side' : 'top-side';
+    const cls = 'oy-vp-slot ' + side + ' ' + (extraCls || '') + placeTargetAttr(player, zone, slot);
+    const slotAttr = (slot !== null && slot !== undefined) ? ' data-drop-slot="' + slot + '"' : '';
+    const inner = card ? renderCard(card) : '<span class="oy-vp-slot-code">' + escapeHtml(code) + '</span>';
+    return '<div class="' + cls + '" data-drop-player="' + player + '" data-drop-zone="' + zone + '"' + slotAttr + '>' + inner + '</div>';
+  }
+
+  function pileDepth(count) {
     if (count <= 0) return 'none';
-    if (count <= 3) return '2px 2px 0 rgba(194,142,76,0.5), 0 4px 10px rgba(0,0,0,0.6)';
-    if (count <= 15) return '2px 2px 0 rgba(194,142,76,0.55), 4px 4px 0 rgba(92,54,23,0.75), 0 6px 14px rgba(0,0,0,0.65)';
-    return '2px 2px 0 rgba(194,142,76,0.6), 4px 4px 0 rgba(120,72,30,0.8), 6px 6px 0 rgba(60,30,12,0.9), 0 8px 18px rgba(0,0,0,0.7)';
+    if (count <= 5) return '2px 2px 0 rgba(194,142,76,0.5)';
+    if (count <= 20) return '2px 2px 0 rgba(194,142,76,0.55), 4px 4px 0 rgba(92,54,23,0.75)';
+    return '2px 2px 0 rgba(194,142,76,0.6), 4px 4px 0 rgba(120,72,30,0.8), 6px 6px 0 rgba(60,30,12,0.9)';
   }
 
-  function renderLargePile(player, zone, label, count, topCard, isDeckOut) {
-    const showTopArt = (zone === 'GY' || zone === 'BANISHED') && topCard && !topCard.face_down && !topCard.hidden;
-    const cardInner = count > 0
-      ? (showTopArt ? renderCardFaceContent(topCard, true) : CARD_BACK_SVG)
-      : '<div style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:800;color:' +
-        (isDeckOut ? '#fda4af' : '#64748b') + ';text-align:center;">' + (isDeckOut ? 'DECK<br>OUT' : 'EMPTY') + '</div>';
-
+  function renderPile(st, player, zone, label) {
+    const board = st.players[player];
+    const cards = (board.piles && board.piles[zone]) || [];
+    const count = cards.length;
+    const top = cards[0];
+    let face = '';
+    if (count > 0) {
+      const showTop = (zone === 'GY' || zone === 'BANISHED') && top && !top.hidden && !top.face_down;
+      face = showTop ? renderFace(top, true, false) : CARD_BACK_SVG;
+    }
+    const deckOut = zone === 'MAIN_DECK' && count === 0 && !(st.is_solo && player === 'p2');
+    const cls = 'oy-vp-pile' + (count === 0 ? ' empty' : '') + (deckOut ? ' deck-out' : '');
+    const who = player === st.bottom_player ? 'Your' : "Opponent's";
     return (
-      '<button type="button" class="oy-vp-pile ' + (isDeckOut ? 'deck-out' : '') + '" ' +
-        'data-pile-player="' + player + '" data-pile-zone="' + zone + '" ' +
+      '<button type="button" class="' + cls + '" data-pile-player="' + player + '" data-pile-zone="' + zone + '" ' +
         'data-drop-player="' + player + '" data-drop-zone="' + zone + '" ' +
-        'aria-label="' + escapeHtml(player.toUpperCase() + ' ' + label + ' (' + count + ')') + '">' +
-        '<span class="oy-vp-pile-badge-top">' + escapeHtml(label) + '</span>' +
-        '<div class="oy-vp-pile-card-wrap" style="--pile-depth:' + pileDepthShadow(count) + ';">' + cardInner + '</div>' +
+        'aria-label="' + escapeHtml(who + ' ' + (ZONE_NAMES[zone] || zone) + ': ' + count + ' cards') + '">' +
+        '<span class="oy-vp-pile-label">' + escapeHtml(label) + '</span>' +
+        '<div class="oy-vp-pile-face" style="--pile-depth:' + pileDepth(count) + ';">' + face + '</div>' +
         '<span class="oy-vp-pile-count">' + count + '</span>' +
       '</button>'
     );
   }
 
-  function renderCompactPile(player, zone, label, count, topCard) {
-    const showTopArt = count > 0 && topCard && !topCard.face_down && !topCard.hidden;
-    const thumb = count > 0
-      ? (showTopArt ? renderCardFaceContent(topCard, true) : CARD_BACK_SVG)
-      : '';
+  function renderLpChip(st, player, pos) {
+    const b = st.players[player];
+    const active = st.active_player === player ? ' active' : '';
     return (
-      '<button type="button" class="oy-vp-pile compact" ' +
-        'data-pile-player="' + player + '" data-pile-zone="' + zone + '" ' +
-        'data-drop-player="' + player + '" data-drop-zone="' + zone + '" ' +
-        'aria-label="' + escapeHtml(player.toUpperCase() + ' ' + label + ' (' + count + ')') + '">' +
-        '<div class="oy-vp-pile-thumb">' + thumb + '</div>' +
-        '<div class="oy-vp-pile-meta"><span class="oy-vp-pile-label">' + escapeHtml(label) + '</span></div>' +
-        '<span class="oy-vp-pile-count">' + count + '</span>' +
-      '</button>'
-    );
-  }
-
-  function renderSlot(player, zone, slotIndex, card, code, extraCls, pendTag) {
-    const cls = ['oy-vp-slot', player + '-zone'];
-    if (extraCls) cls.push(extraCls);
-    const selected = stateStore.state && stateStore.state.selected_id;
-    if (!card && selected) cls.push('drop-ready');
-
-    let inner = '';
-    if (pendTag) {
-      inner += '<span class="oy-vp-pend-tag ' + pendTag.side + '">' + escapeHtml(pendTag.text) + '</span>';
-    }
-    if (card) {
-      inner += renderCardElement(card, { inHand: false });
-    } else {
-      inner += '<div class="oy-vp-slot-watermark"><span class="oy-vp-slot-code">' + escapeHtml(code) + '</span></div>';
-    }
-    const slotAttr = (slotIndex !== null && slotIndex !== undefined) ? ' data-drop-slot="' + slotIndex + '"' : '';
-    return (
-      '<div class="' + cls.join(' ') + '" data-drop-player="' + player + '" data-drop-zone="' + zone + '"' + slotAttr + '>' +
-        inner +
+      '<div class="oy-vp-mid' + active + '">' +
+        (pos === 'top' ? '<div class="oy-vp-lp-chip-name">' + escapeHtml(player.toUpperCase() + ' · ' + b.deck_name) + '</div>' : '') +
+        '<div class="oy-vp-lp-chip ' + pos + '" aria-label="' + escapeHtml(player.toUpperCase() + ' Life Points ' + b.lp) + '">' + b.lp + '</div>' +
+        (pos === 'bottom' ? '<div class="oy-vp-lp-chip-name">' + escapeHtml(player.toUpperCase() + ' · ' + b.deck_name) + '</div>' : '') +
       '</div>'
     );
   }
 
-  function renderHandTray(st, player, isBottom) {
-    const board = st.players[player];
-    const sideCls = player === 'p1' ? 'p1-side' : 'p2-side';
-    const hand = board.hand || [];
+  function renderMat(st) {
+    const top = st.top_player;
+    const bot = st.bottom_player;
+    const T = st.players[top];
+    const B = st.players[bot];
+    let html = '';
+    // Row 1: opponent back row (mirrored): Deck | S5..S1 | Extra
+    html += renderPile(st, top, 'MAIN_DECK', 'Deck');
+    for (let i = 4; i >= 0; i--) html += renderSlot(st, top, 'STZ', i, T.stz[i], 'S' + (i + 1), 'st-zone');
+    html += renderPile(st, top, 'EXTRA_DECK', 'Extra');
+    // Row 2: opponent monsters (mirrored): GY | M5..M1 | Field
+    html += renderPile(st, top, 'GY', 'GY');
+    for (let i = 4; i >= 0; i--) html += renderSlot(st, top, 'MMZ', i, T.mmz[i], 'M' + (i + 1), '');
+    html += renderSlot(st, top, 'FIELD_ZONE', null, T.field_zone, 'Field', 'field-zone');
+    // Row 3: shared Extra Monster Zones, phase indicator, banished piles, LP
+    const emzL = bot === 'p2' ? 1 : 0;
+    const emzR = 1 - emzL;
+    html += renderPile(st, top, 'BANISHED', 'Banish');
+    html += renderLpChip(st, top, 'top');
+    html += renderSlot(st, bot, 'EMZ', emzL, st.emz[emzL], 'EMZ', 'emz-zone');
+    html +=
+      '<div class="oy-vp-mid" aria-label="Turn ' + st.turn + ', ' + escapeHtml((st.phase_names || {})[st.phase] || st.phase) + '">' +
+        '<div class="oy-vp-turn-small">Turn ' + st.turn + '</div>' +
+        '<div class="oy-vp-phase-big">' + escapeHtml((st.phase_labels || {})[st.phase] || st.phase) + '</div>' +
+        '<div class="oy-vp-turn-small">' + escapeHtml(st.active_player.toUpperCase()) + "'s turn</div>" +
+      '</div>';
+    html += renderSlot(st, bot, 'EMZ', emzR, st.emz[emzR], 'EMZ', 'emz-zone');
+    html += renderLpChip(st, bot, 'bottom');
+    html += renderPile(st, bot, 'BANISHED', 'Banish');
+    // Row 4: your monsters: Field | M1..M5 | GY
+    html += renderSlot(st, bot, 'FIELD_ZONE', null, B.field_zone, 'Field', 'field-zone');
+    for (let i = 0; i < 5; i++) html += renderSlot(st, bot, 'MMZ', i, B.mmz[i], 'M' + (i + 1), '');
+    html += renderPile(st, bot, 'GY', 'GY');
+    // Row 5: your back row: Extra | S1..S5 | Deck
+    html += renderPile(st, bot, 'EXTRA_DECK', 'Extra');
+    for (let i = 0; i < 5; i++) html += renderSlot(st, bot, 'STZ', i, B.stz[i], 'S' + (i + 1), 'st-zone');
+    html += renderPile(st, bot, 'MAIN_DECK', 'Deck');
+    return '<div class="oy-vp-mat">' + html + '</div>';
+  }
+
+  function renderHand(st, player, pos) {
+    const hand = st.players[player].hand || [];
     const n = hand.length;
-    const overlap = n > 7 ? -22 : (n > 5 ? -14 : -6);
-
-    let cardsHtml = '';
-    if (n === 0) {
-      cardsHtml = '<span class="oy-vp-hand-empty">Hand empty — click Draw or drag a card here</span>';
-    } else {
-      const mid = (n - 1) / 2;
-      for (let i = 0; i < n; i++) {
-        const offset = i - mid;
-        const rot = isBottom ? (offset * 2.6) : (-offset * 2.0);
-        const y = Math.abs(offset) * (isBottom ? 2.4 : -1.8);
-        cardsHtml +=
-          '<div class="oy-vp-hand-slot" style="--fan-rot:' + rot.toFixed(1) + 'deg;--fan-y:' + y.toFixed(1) + 'px;--fan-overlap:' + overlap + 'px;--fan-z:' + (i + 1) + ';">' +
-            renderCardElement(hand[i], { inHand: true }) +
-          '</div>';
-      }
+    const overlap = n > 9 ? -0.45 : (n > 6 ? -0.25 : 0.04);
+    let cards = '';
+    const mid = (n - 1) / 2;
+    for (let i = 0; i < n; i++) {
+      const rot = (i - mid) * (pos === 'bottom' ? 1.6 : -1.2);
+      cards +=
+        '<div class="oy-vp-hand-slot" style="--fan-rot:' + rot.toFixed(1) + 'deg;--fan-overlap:calc(var(--cw) * ' + overlap + ');z-index:' + (i + 1) + ';">' +
+          renderCard(hand[i], { flat: true }) +
+        '</div>';
     }
-
-    const deckEmpty = board.counts.main_deck === 0;
+    if (!n) cards = '<span class="oy-vp-hand-empty">No cards in hand</span>';
+    const who = pos === 'bottom' ? 'Your hand' : "Opponent's hand";
     return (
-      '<div class="oy-vp-hand-tray ' + sideCls + '" data-drop-player="' + player + '" data-drop-zone="HAND">' +
-        '<div class="oy-vp-hand-header">' +
-          '<div class="oy-vp-hand-title">' +
-            '<span>' + escapeHtml(player.toUpperCase()) + ' · ' + escapeHtml(board.deck_name) + '</span>' +
-            '<span class="oy-vp-hand-pill">' + n + ' in hand</span>' +
-          '</div>' +
-          '<div class="oy-vp-hand-actions">' +
-            '<button type="button" class="oy-vp-mini-btn ' + (isBottom ? 'accent' : '') + '" ' +
-              'data-act="draw" data-player="' + player + '" ' + (deckEmpty ? 'disabled' : '') + '>' +
-              (isBottom ? 'Draw (D)' : 'Draw') +
-            '</button>' +
-            '<button type="button" class="oy-vp-mini-btn" data-act="shuffle" data-player="' + player + '" ' + (deckEmpty ? 'disabled' : '') + '>Shuffle</button>' +
-            '<button type="button" class="oy-vp-mini-btn" data-act="spawn_token" data-player="' + player + '">+ Token</button>' +
-          '</div>' +
-        '</div>' +
-        '<div class="oy-vp-hand-fan">' + cardsHtml + '</div>' +
+      '<div class="oy-vp-hand ' + pos + '" data-drop-player="' + player + '" data-drop-zone="HAND" aria-label="' + who + '">' +
+        '<span class="oy-vp-hand-label">' + escapeHtml(player.toUpperCase()) + ' · ' + n + '</span>' + cards +
       '</div>'
     );
   }
 
-  function renderLpPanel(st, player) {
-    const board = st.players[player];
-    const pct = Math.max(0, Math.min(100, (board.lp / 8000) * 100));
-    const activeCls = st.active_player === player ? ' active-turn' : '';
-    const delta = stateStore.lpDelta[player];
-    let deltaHtml = '';
-    if (delta && delta.val !== 0) {
-      const sign = delta.val > 0 ? '+' : '';
-      deltaHtml = '<span class="oy-vp-lp-delta ' + (delta.val > 0 ? 'pos' : 'neg') + '">' + sign + delta.val + '</span>';
-    }
-
+  function renderBanner() {
+    const p = S.pending;
+    if (!p) return '';
+    const extra = p.mode === 'attack' ? '<button type="button" class="oy-vp-btn primary" data-ui="direct-attack">Direct attack</button>' : '';
     return (
-      '<div class="oy-vp-lp-panel ' + player + activeCls + '">' +
-        deltaHtml +
-        '<div class="oy-vp-lp-top">' +
-          '<span class="oy-vp-lp-name">' + escapeHtml(player.toUpperCase() + ' · ' + board.deck_name) + '</span>' +
-          '<span class="oy-vp-lp-value">' + board.lp + '</span>' +
-        '</div>' +
-        '<div class="oy-vp-lp-bar-track"><div class="oy-vp-lp-bar-fill" style="width:' + pct.toFixed(1) + '%;"></div></div>' +
-        '<div class="oy-vp-lp-btns">' +
-          '<button type="button" class="oy-vp-lp-btn neg" data-act="lp" data-player="' + player + '" data-delta="-1000">-1000</button>' +
-          '<button type="button" class="oy-vp-lp-btn neg" data-act="lp" data-player="' + player + '" data-delta="-500">-500</button>' +
-          '<button type="button" class="oy-vp-lp-btn neg" data-act="lp" data-player="' + player + '" data-delta="-100">-100</button>' +
-          '<button type="button" class="oy-vp-lp-btn pos" data-act="lp" data-player="' + player + '" data-delta="100">+100</button>' +
-          '<button type="button" class="oy-vp-lp-btn pos" data-act="lp" data-player="' + player + '" data-delta="500">+500</button>' +
-          '<button type="button" class="oy-vp-lp-btn pos" data-act="lp" data-player="' + player + '" data-delta="1000">+1000</button>' +
-          '<button type="button" class="oy-vp-lp-btn half" data-act="lp_half" data-player="' + player + '" title="Halve LP">½</button>' +
-        '</div>' +
+      '<div class="oy-vp-banner" role="status"><span>' + escapeHtml(p.label) + '</span>' + extra +
+        '<button type="button" class="oy-vp-btn" data-ui="cancel-pending">Cancel (Esc)</button>' +
       '</div>'
     );
   }
 
-  function renderCenterBridge(st) {
-    const botP = st.bottom_player;
-    const topP = st.top_player;
-    const phasesHtml = (st.phase_order || []).map(function (ph) {
-      const act = st.phase === ph ? ' active' : '';
-      return '<button type="button" class="oy-vp-phase-btn' + act + '" data-act="set_phase" data-phase="' + escapeHtml(ph) + '">' + escapeHtml(ph) + '</button>';
-    }).join('');
-
-    return (
-      '<div class="oy-vp-center-bridge">' +
-        renderLpPanel(st, botP) +
-        renderSlot(botP, 'EMZ', 0, st.emz[0], 'EMZ L', 'emz-zone') +
-        '<div class="oy-vp-phase-hub">' +
-          '<div class="oy-vp-turn-banner">' +
-            '<span class="oy-vp-turn-pill">T' + st.turn + ' · ' + escapeHtml(st.active_player.toUpperCase()) + '</span>' +
-            '<button type="button" class="oy-vp-endturn-btn" data-act="next_turn">End Turn →</button>' +
-          '</div>' +
-          '<div class="oy-vp-phase-strip">' + phasesHtml + '</div>' +
-        '</div>' +
-        renderSlot(botP, 'EMZ', 1, st.emz[1], 'EMZ R', 'emz-zone') +
-        renderLpPanel(st, topP) +
-      '</div>'
-    );
-  }
-
-  function renderPlaymat(st) {
-    const topP = st.top_player;
-    const botP = st.bottom_player;
-    const topB = st.players[topP];
-    const botB = st.players[botP];
-
-    const topDeckOut = topB.counts.main_deck === 0 && !(st.is_solo && topP === 'p2');
-    const botDeckOut = botB.counts.main_deck === 0 && !(st.is_solo && botP === 'p2');
-
-    // Row 1 (Top Backrow): [Main Deck] [STZ 0..4] [Extra Deck]
-    let row1 = renderLargePile(topP, 'MAIN_DECK', topP.toUpperCase() + ' DECK', topB.counts.main_deck, null, topDeckOut);
-    for (let i = 0; i < 5; i++) {
-      const pend = i === 0 ? { side: 'left', text: '◀ P' } : (i === 4 ? { side: 'right', text: 'P ▶' } : null);
-      row1 += renderSlot(topP, 'STZ', i, topB.stz[i], 'S&T ' + (i + 1), '', pend);
+  // ------------------------------------------------------------------
+  // Preview panel
+  // ------------------------------------------------------------------
+  function previewCard(st) {
+    if (S.hoverCard) {
+      const fresh = findCard(st, S.hoverCard.id);
+      if (fresh) return fresh;
     }
-    row1 += renderLargePile(topP, 'EXTRA_DECK', 'EXTRA', topB.counts.extra_deck, null, false);
-
-    // Row 2 (Top Monsters): [GY/Banish] [MMZ 0..4] [Field]
-    let row2 =
-      '<div class="oy-vp-pile-pair">' +
-        renderCompactPile(topP, 'GY', 'GY', topB.counts.gy, topB.gy_top) +
-        renderCompactPile(topP, 'BANISHED', 'BANISH', topB.counts.banished, topB.banished_top) +
-      '</div>';
-    for (let i = 0; i < 5; i++) {
-      row2 += renderSlot(topP, 'MMZ', i, topB.mmz[i], 'MMZ ' + (i + 1), '');
-    }
-    row2 += renderSlot(topP, 'FIELD_ZONE', null, topB.field_zone, 'FIELD', 'field-zone');
-
-    // Row 4 (Bottom Monsters): [Field] [MMZ 0..4] [GY/Banish]
-    let row4 = renderSlot(botP, 'FIELD_ZONE', null, botB.field_zone, 'FIELD', 'field-zone');
-    for (let i = 0; i < 5; i++) {
-      row4 += renderSlot(botP, 'MMZ', i, botB.mmz[i], 'MMZ ' + (i + 1), '');
-    }
-    row4 +=
-      '<div class="oy-vp-pile-pair">' +
-        renderCompactPile(botP, 'GY', 'GY', botB.counts.gy, botB.gy_top) +
-        renderCompactPile(botP, 'BANISHED', 'BANISH', botB.counts.banished, botB.banished_top) +
-      '</div>';
-
-    // Row 5 (Bottom Backrow): [Extra Deck] [STZ 0..4] [Main Deck]
-    let row5 = renderLargePile(botP, 'EXTRA_DECK', 'EXTRA', botB.counts.extra_deck, null, false);
-    for (let i = 0; i < 5; i++) {
-      const pend = i === 0 ? { side: 'left', text: '◀ P' } : (i === 4 ? { side: 'right', text: 'P ▶' } : null);
-      row5 += renderSlot(botP, 'STZ', i, botB.stz[i], 'S&T ' + (i + 1), '', pend);
-    }
-    row5 += renderLargePile(botP, 'MAIN_DECK', botP.toUpperCase() + ' DECK', botB.counts.main_deck, null, botDeckOut);
-
-    return (
-      '<div class="oy-vp-playmat">' +
-        renderHandTray(st, topP, false) +
-        '<div class="oy-vp-grid-wrap"><div class="oy-vp-grid">' +
-          '<div class="oy-vp-row">' + row1 + '</div>' +
-          '<div class="oy-vp-row">' + row2 + '</div>' +
-          renderCenterBridge(st) +
-          '<div class="oy-vp-row">' + row4 + '</div>' +
-          '<div class="oy-vp-row">' + row5 + '</div>' +
-        '</div></div>' +
-        renderHandTray(st, botP, true) +
-      '</div>'
-    );
-  }
-
-  function resolveInspectorCard(st) {
-    if (stateStore.hoverCard) return stateStore.hoverCard;
-    if (stateStore.pinnedCardId) {
-      const found = findCardInState(st, stateStore.pinnedCardId);
-      if (found) return found;
-    }
-    if (st.selected_id) {
-      const sel = findCardInState(st, st.selected_id);
-      if (sel) return sel;
-    }
+    if (S.pinnedId) return findCard(st, S.pinnedId);
     return null;
   }
 
-  function renderZoomInspectorContent(card) {
+  function levelChip(v) {
+    if (v.frame === 'link' || v.linkval) return v.linkval ? 'LINK-' + v.linkval : '';
+    if (v.level === null || v.level === undefined || v.level === 0) return '';
+    return (v.frame === 'xyz' ? 'Rank ' : 'Level ') + v.level;
+  }
+
+  function typeLine(v) {
+    if (v.typeline && v.typeline.length) return '[' + v.typeline.join(' / ') + ']';
+    if (v.kind === 'spell' || v.kind === 'field_spell' || v.kind === 'trap') {
+      return (v.race ? v.race + ' ' : '') + (v.api_type || '');
+    }
+    return [v.race, v.api_type].filter(Boolean).join(' / ');
+  }
+
+  function renderPreviewInner(st, card) {
     if (!card) {
       return (
-        '<div class="oy-vp-zoom-card">' +
-          '<div class="oy-vp-zoom-art-wrap">' + CARD_BACK_SVG + '</div>' +
-          '<div class="oy-vp-zoom-name">Card Inspector</div>' +
-          '<div class="oy-vp-zoom-desc">Hover or click any card on the board, in hand, or in a zone browser to inspect full artwork, stats, and effect text. Drag cards directly onto any slot or pile.</div>' +
-        '</div>'
+        '<div class="oy-vp-pv-card"><div class="oy-vp-pv-art">' + CARD_BACK_SVG + '</div>' +
+        '<div><div class="oy-vp-pv-name">Card preview</div>' +
+        '<div class="oy-vp-pv-desc">Hover or click any card to see its artwork, type line, stats and effect text. Click a card for its actions; click a Deck, GY, Banished or Extra Deck pile to browse it.</div></div></div>'
       );
     }
-
-    // If hidden opponent card (no peek), show masked view
+    const pos = card.zone === 'XYZ_MATERIAL' ? 'Xyz material' : (zoneShort(card.zone, card.slot_index) +
+      (FIELD_ZONES.indexOf(card.zone) !== -1 ? ' · ' + (card.face_down ? 'face-down' : 'face-up') + (card.zone === 'MMZ' || card.zone === 'EMZ' ? (card.is_def ? ' DEF' : ' ATK') : '') : ''));
+    const status = escapeHtml((card.controller || '').toUpperCase() + ' · ' + pos);
     if ((card.hidden || card.face_down) && !card.peek) {
       return (
-        '<div class="oy-vp-zoom-card">' +
-          '<div class="oy-vp-zoom-art-wrap">' + CARD_BACK_SVG + '</div>' +
-          '<div class="oy-vp-zoom-name">' + escapeHtml(card.accessible_label || 'Hidden card') + '</div>' +
-          '<div class="oy-vp-zoom-desc">Face-down or hidden opponent card.</div>' +
-        '</div>'
+        '<div class="oy-vp-pv-card"><div class="oy-vp-pv-art">' + CARD_BACK_SVG + '</div>' +
+        '<div><div class="oy-vp-pv-name">' + escapeHtml(card.accessible_label || 'Hidden card') + '</div>' +
+        '<div class="oy-vp-pv-status">' + status + '</div></div></div>'
       );
     }
+    const v = view(card);
+    const chips = [];
+    if (v.attribute) chips.push('<span class="oy-vp-pv-chip">' + escapeHtml(v.attribute) + '</span>');
+    const lvl = levelChip(v);
+    if (lvl) chips.push('<span class="oy-vp-pv-chip lvl">' + escapeHtml(lvl) + '</span>');
+    if (v.scale !== null && v.scale !== undefined) chips.push('<span class="oy-vp-pv-chip">Scale ' + escapeHtml(v.scale) + '</span>');
+    if (v.atk !== null && v.atk !== undefined) chips.push('<span class="oy-vp-pv-chip atk">ATK ' + escapeHtml(v.atk) + '</span>');
+    if (v.def_ !== null && v.def_ !== undefined && v.frame !== 'link') chips.push('<span class="oy-vp-pv-chip def">DEF ' + escapeHtml(v.def_) + '</span>');
 
-    const view = card.peek ? Object.assign({}, card, card.peek) : card;
-    const peekTag = card.peek ? '<span class="oy-vp-zoom-chip" style="color:#fde68a;">PEEK (FD)</span>' : '';
-    const chips = [
-      peekTag,
-      view.api_type ? '<span class="oy-vp-zoom-chip">' + escapeHtml(view.api_type) + '</span>' : '',
-      view.attribute ? '<span class="oy-vp-zoom-chip">' + escapeHtml(view.attribute) + '</span>' : '',
-      view.race ? '<span class="oy-vp-zoom-chip">' + escapeHtml(view.race) + '</span>' : '',
-      view.level ? '<span class="oy-vp-zoom-chip">LV/RK ' + escapeHtml(view.level) + '</span>' : '',
-      view.linkval ? '<span class="oy-vp-zoom-chip">LINK-' + escapeHtml(view.linkval) + '</span>' : '',
-      view.scale !== null && view.scale !== undefined ? '<span class="oy-vp-zoom-chip">SCALE ' + escapeHtml(view.scale) + '</span>' : '',
-    ].filter(Boolean).join('');
-
-    const stats = (view.atk !== null && view.atk !== undefined)
-      ? 'ATK ' + view.atk + ' / ' + (view.def_ !== null && view.def_ !== undefined ? 'DEF ' + view.def_ : 'LINK')
-      : (view.frame || '').toUpperCase();
-
+    let mats = '';
+    const matList = card.xyz_materials || [];
+    if (matList.length) {
+      mats = '<div class="oy-vp-pv-mats"><div class="oy-vp-panel-title">Xyz materials (' + matList.length + ')</div>' +
+        matList.map(function (m) {
+          return '<div class="oy-vp-pv-mat"><span data-card-id="' + escapeHtml(m.id) + '">' + escapeHtml(m.name) + '</span>' +
+            '<button type="button" class="oy-vp-btn" data-ui="detach" data-mat-id="' + escapeHtml(m.id) + '">Detach</button></div>';
+        }).join('') + '</div>';
+    }
     return (
-      '<div class="oy-vp-zoom-card">' +
-        '<div class="oy-vp-zoom-art-wrap">' + renderCardFaceContent(view, true) + '</div>' +
-        '<div class="oy-vp-zoom-name">' + escapeHtml(view.name) + '</div>' +
-        (chips ? '<div class="oy-vp-zoom-meta">' + chips + '</div>' : '') +
-        '<div class="oy-vp-zoom-stats">' + escapeHtml(stats) + '</div>' +
-        (view.desc ? '<div class="oy-vp-zoom-desc">' + escapeHtml(view.desc) + '</div>' : '') +
+      '<div class="oy-vp-pv-card">' +
+        '<div class="oy-vp-pv-art">' + renderFace(v, true, true) + '</div>' +
+        '<div style="min-width:0;">' +
+          '<div class="oy-vp-pv-name">' + escapeHtml(v.name) + (card.peek ? ' <span class="oy-vp-pv-chip">face-down</span>' : '') + '</div>' +
+          '<div class="oy-vp-pv-type">' + escapeHtml(typeLine(v)) + '</div>' +
+          (chips.length ? '<div class="oy-vp-pv-stats">' + chips.join('') + '</div>' : '') +
+          '<div class="oy-vp-pv-status">' + status + '</div>' +
+          (v.desc ? '<div class="oy-vp-pv-desc">' + escapeHtml(v.desc) + '</div>' : '') +
+          mats +
+        '</div>' +
       '</div>'
     );
   }
 
-  function renderInspectorPanel(st) {
-    if (stateStore.inspectorCollapsed) return '';
-    const zoomCard = resolveInspectorCard(st);
-    const tab = stateStore.inspectorTab;
-    const botP = st.bottom_player;
+  function renderPreview(st) {
+    return '<aside class="oy-vp-preview oy-vp-panel" aria-label="Card preview"><div id="oy-vp-preview-slot">' + renderPreviewInner(st, previewCard(st)) + '</div></aside>';
+  }
 
-    let tabBody = '';
-    if (tab === 'log') {
-      const logs = (st.log || []).map(function (entry) {
-        return (
-          '<div class="oy-vp-log-row">' +
-            '<span class="oy-vp-log-turn">' + escapeHtml(entry.turn_label) + '</span>' +
-            '<span>' + escapeHtml(entry.message) + '</span>' +
-          '</div>'
-        );
-      }).join('') || '<div style="font-size:11px;color:#64748b;padding:8px;">No actions yet.</div>';
-      tabBody =
-        '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
-          '<span style="font-size:10px;font-weight:800;letter-spacing:0.08em;color:#94a3b8;">ACTION LOG</span>' +
-          '<button type="button" class="oy-vp-mini-btn" data-act="clear_log">Clear</button>' +
-        '</div>' +
-        '<div class="oy-vp-log-list">' + logs + '</div>';
-    } else if (tab === 'tools') {
-      tabBody =
-        '<div class="oy-vp-tools-grid">' +
-          '<button type="button" class="oy-vp-pill-btn" data-act="flip_coin">Coin: ' + escapeHtml(st.last_coin || '—') + '</button>' +
-          '<button type="button" class="oy-vp-pill-btn" data-act="roll_die">Die d6: ' + escapeHtml(st.last_die !== null && st.last_die !== undefined ? st.last_die : '—') + '</button>' +
-          '<button type="button" class="oy-vp-pill-btn" data-act="undo" ' + (st.can_undo ? '' : 'disabled') + '>↶ Undo (Z)</button>' +
-          '<button type="button" class="oy-vp-pill-btn" data-act="redo" ' + (st.can_redo ? '' : 'disabled') + '>↷ Redo (Y)</button>' +
-          '<button type="button" class="oy-vp-pill-btn primary" data-act="excavate" data-player="' + botP + '" data-count="3">Excavate 3 (' + botP.toUpperCase() + ')</button>' +
-          '<button type="button" class="oy-vp-pill-btn" data-act="mill" data-player="' + botP + '" data-count="1">Mill 1 (' + botP.toUpperCase() + ')</button>' +
-          '<button type="button" class="oy-vp-pill-btn" data-act="spawn_token" data-player="p1">+ P1 Token</button>' +
-          '<button type="button" class="oy-vp-pill-btn" data-act="spawn_token" data-player="p2">+ P2 Token</button>' +
-        '</div>' +
-        '<div style="font-size:10px;color:#94a3b8;margin-top:6px;line-height:1.45;">' +
-          'Keys: <b>D</b> Draw · <b>Space</b> Phase · <b>Z/Y</b> Undo/Redo · <b>F</b> Flip · <b>P</b> ATK/DEF · <b>G</b> GY · <b>B</b> Banish · <b>H</b> Hand' +
-        '</div>';
-    } else {
-      const sel = st.selected_id ? findCardInState(st, st.selected_id) : null;
-      if (!sel) {
-        tabBody = '<div style="font-size:11px;color:#94a3b8;padding:8px;">Click any monster on the field to attach or detach Xyz materials and manage counters.</div>';
-      } else {
-        const mats = sel.xyz_materials || [];
-        const matsHtml = mats.map(function (m) {
-          return (
-            '<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:4px 6px;border-radius:7px;background:rgba(255,255,255,0.05);">' +
-              '<span style="font-size:11px;font-weight:700;color:#f1f5f9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(m.name) + '</span>' +
-              '<div style="display:flex;gap:3px;flex-shrink:0;">' +
-                '<button type="button" class="oy-vp-pill-btn" data-act="detach_xyz" data-mat-id="' + escapeHtml(m.id) + '" data-zone="GY">→GY</button>' +
-                '<button type="button" class="oy-vp-pill-btn" data-act="detach_xyz" data-mat-id="' + escapeHtml(m.id) + '" data-zone="HAND">→Hand</button>' +
-              '</div>' +
-            '</div>'
-          );
-        }).join('') || '<div style="font-size:11px;color:#64748b;">No attached Xyz materials.</div>';
-
-        const ownerGy = (st.players[sel.controller] && st.players[sel.controller].piles && st.players[sel.controller].piles.GY) || [];
-        const topGy = ownerGy[0];
-        const canAttach = (sel.zone === 'MMZ' || sel.zone === 'EMZ') && !sel.is_token && topGy;
-        tabBody =
-          '<div style="display:flex;flex-direction:column;gap:6px;">' +
-            '<div style="font-size:11px;font-weight:800;color:#fde68a;">' + escapeHtml(sel.accessible_label) + ' · Counters: ' + sel.total_counters + '</div>' +
-            (canAttach
-              ? '<button type="button" class="oy-vp-pill-btn primary" data-act="attach_xyz" data-src-id="' + escapeHtml(topGy.id) + '" data-target-id="' + escapeHtml(sel.id) + '">Attach Top GY (' + escapeHtml(topGy.name.slice(0, 18)) + ')</button>'
-              : '') +
-            matsHtml +
-          '</div>';
-      }
-    }
-
+  // ------------------------------------------------------------------
+  // Side panel: LP, turn & phase, controls, log
+  // ------------------------------------------------------------------
+  function renderLpBlock(st, player) {
+    const b = st.players[player];
+    const active = st.active_player === player ? ' active' : '';
+    const d = S.lpDelta[player];
+    const delta = (d && d.val && (Date.now() - d.ts) < 1400)
+      ? '<span class="oy-vp-lp-delta ' + (d.val > 0 ? 'pos' : 'neg') + '">' + (d.val > 0 ? '+' : '') + d.val + '</span>' : '';
+    const who = player === st.bottom_player ? 'You' : 'Opponent';
     return (
-      '<aside class="oy-vp-inspector">' +
-        '<div id="oy-vp-zoom-slot">' + renderZoomInspectorContent(zoomCard) + '</div>' +
-        '<div class="oy-vp-tabs">' +
-          '<button type="button" class="oy-vp-tab-btn ' + (tab === 'log' ? 'active' : '') + '" data-tab="log">Log</button>' +
-          '<button type="button" class="oy-vp-tab-btn ' + (tab === 'tools' ? 'active' : '') + '" data-tab="tools">Tools</button>' +
-          '<button type="button" class="oy-vp-tab-btn ' + (tab === 'xyz' ? 'active' : '') + '" data-tab="xyz">Xyz / Card</button>' +
+      '<div class="oy-vp-lp ' + player + active + '">' +
+        '<div class="oy-vp-lp-who"><span class="tag">' + player.toUpperCase() + '</span>' + escapeHtml(who + ' · ' + b.deck_name) + '</div>' +
+        '<div class="oy-vp-lp-val">' + delta + b.lp + '</div>' +
+        '<div class="oy-vp-lp-row">' +
+          '<button type="button" class="oy-vp-btn neg" data-ui="lp-minus" data-player="' + player + '" title="Subtract the amount from ' + player.toUpperCase() + ' LP">−</button>' +
+          '<input class="oy-vp-lp-input" id="oy-vp-lp-input-' + player + '" type="number" min="0" step="50" inputmode="numeric" placeholder="Amount" aria-label="' + player.toUpperCase() + ' Life Point amount" value="' + escapeHtml(S.lpInput[player]) + '"/>' +
+          '<button type="button" class="oy-vp-btn pos" data-ui="lp-plus" data-player="' + player + '" title="Add the amount to ' + player.toUpperCase() + ' LP">+</button>' +
+          '<button type="button" class="oy-vp-btn" data-act="lp_half" data-player="' + player + '" title="Halve LP">½</button>' +
         '</div>' +
-        '<div>' + tabBody + '</div>' +
+      '</div>'
+    );
+  }
+
+  function renderSide(st) {
+    const bot = st.bottom_player;
+    const top = st.top_player;
+    const deckEmpty = (st.players[bot].counts.main_deck || 0) === 0;
+    const phases = (st.phase_order || []).map(function (ph) {
+      const lbl = (st.phase_labels || {})[ph] || ph;
+      const name = (st.phase_names || {})[ph] || ph;
+      return '<button type="button" class="oy-vp-phase' + (st.phase === ph ? ' active' : '') + '" data-act="set_phase" data-phase="' + escapeHtml(ph) + '" title="' + escapeHtml(name) + '" aria-pressed="' + (st.phase === ph) + '">' + escapeHtml(lbl) + '</button>';
+    }).join('');
+    const logs = (st.log || []).map(function (e) {
+      const actor = e.actor ? '<span class="oy-vp-log-actor ' + e.actor + '">' + e.actor.toUpperCase() + '</span>' : '';
+      return '<div class="oy-vp-log-row"><span class="oy-vp-log-turn">' + escapeHtml(e.turn_label) + '</span>' + actor + escapeHtml(e.message) + '</div>';
+    }).join('') || '<div class="oy-vp-hint">No actions yet.</div>';
+    return (
+      '<aside class="oy-vp-side" aria-label="Duel controls">' +
+        '<div class="oy-vp-panel">' + renderLpBlock(st, top) + renderLpBlock(st, bot) + '</div>' +
+        '<div class="oy-vp-panel">' +
+          '<div class="oy-vp-turn-line">Turn ' + st.turn + ' · <span class="who">' + escapeHtml(st.active_player.toUpperCase()) + '</span> · ' + escapeHtml((st.phase_names || {})[st.phase] || st.phase) + '</div>' +
+          '<div class="oy-vp-phases">' + phases + '</div>' +
+          '<div class="oy-vp-btn-grid" style="grid-template-columns:1fr 1fr;">' +
+            '<button type="button" class="oy-vp-btn primary" data-act="next_phase" title="Space">Next phase</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="next_turn">End turn</button>' +
+          '</div>' +
+        '</div>' +
+        '<div class="oy-vp-panel">' +
+          '<div class="oy-vp-panel-title">' + escapeHtml(bot.toUpperCase()) + ' controls</div>' +
+          '<div class="oy-vp-btn-grid">' +
+            '<button type="button" class="oy-vp-btn primary" data-act="draw" data-player="' + bot + '" title="D" ' + (deckEmpty ? 'disabled' : '') + '>Draw</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="shuffle" data-player="' + bot + '" ' + (deckEmpty ? 'disabled' : '') + '>Shuffle</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="new_hand" data-player="' + bot + '" title="Shuffle the hand into the Deck and draw 5">New hand</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="spawn_token" data-player="' + bot + '">Token</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="undo" title="Z" ' + (st.can_undo ? '' : 'disabled') + '>Undo</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="redo" title="Y" ' + (st.can_redo ? '' : 'disabled') + '>Redo</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="flip_coin">Coin' + (st.last_coin ? ': ' + escapeHtml(st.last_coin[0]) : '') + '</button>' +
+            '<button type="button" class="oy-vp-btn" data-act="roll_die">Die' + (st.last_die ? ': ' + escapeHtml(st.last_die) : '') + '</button>' +
+            '<button type="button" class="oy-vp-btn danger" data-act="reset_duel" title="Restart the duel with fresh 5-card hands">Reset duel</button>' +
+          '</div>' +
+          '<div class="oy-vp-hint">Keys: D draw · Space next phase · Z/Y undo/redo · on a selected card: F flip, P position, G GY, B banish, H hand · Esc cancel.</div>' +
+        '</div>' +
+        '<div class="oy-vp-panel oy-vp-log-panel">' +
+          '<div class="oy-vp-panel-title">Action log <button type="button" class="oy-vp-btn" data-act="clear_log" style="height:20px;font-size:10px;">Clear</button></div>' +
+          '<div class="oy-vp-log-list" id="oy-vp-log-list" aria-live="polite">' + logs + '</div>' +
+        '</div>' +
       '</aside>'
     );
   }
 
-  function renderFloatingActionBar(st) {
-    if (!stateStore.actionBar || !st) return '';
-    const card = findCardInState(st, stateStore.actionBar.cardId);
-    if (!card) return '';
-
-    const onField = card.zone === 'MMZ' || card.zone === 'EMZ' || card.zone === 'STZ' || card.zone === 'FIELD_ZONE';
-    const inHand = card.zone === 'HAND';
-    const ownerGy = (st.players[card.controller] && st.players[card.controller].piles && st.players[card.controller].piles.GY) || [];
-    const topGy = ownerGy[0];
-
-    const pills = [];
-    if (inHand) {
-      pills.push('<button type="button" class="oy-vp-pill-btn primary" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.controller + '" data-zone="MMZ" data-position="ATK">Summon ATK</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.controller + '" data-zone="MMZ" data-position="DEF">Summon DEF</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.controller + '" data-zone="MMZ" data-position="FACE_DOWN_DEF" data-fd="1">Set Monster</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.controller + '" data-zone="STZ">Activate S/T</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.controller + '" data-zone="STZ" data-fd="1">Set S/T</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.controller + '" data-zone="FIELD_ZONE">Field</button>');
+  // ------------------------------------------------------------------
+  // Context-sensitive action menus (dueling-simulator style)
+  // ------------------------------------------------------------------
+  function freeSlots(st, player, zone) {
+    const out = [];
+    if (zone === 'EMZ') {
+      (st.emz || []).forEach(function (c, i) { if (!c) out.push({ player: player, zone: 'EMZ', slot: i }); });
+      return out;
     }
-    if (onField) {
-      pills.push('<button type="button" class="oy-vp-pill-btn primary" data-act="set_pos" data-card-id="' + escapeHtml(card.id) + '" data-position="ATK">ATK</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="set_pos" data-card-id="' + escapeHtml(card.id) + '" data-position="DEF">DEF</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="flip" data-card-id="' + escapeHtml(card.id) + '">Flip (F)</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn warn" data-act="counter" data-card-id="' + escapeHtml(card.id) + '" data-delta="1">+Counter</button>');
-      if (card.total_counters > 0) {
-        pills.push('<button type="button" class="oy-vp-pill-btn" data-act="counter" data-card-id="' + escapeHtml(card.id) + '" data-delta="-1">-Counter</button>');
+    if (zone === 'FIELD_ZONE') return [{ player: player, zone: 'FIELD_ZONE', slot: null }];
+    const list = st.players[player][zone === 'MMZ' ? 'mmz' : 'stz'];
+    list.forEach(function (c, i) { if (!c) out.push({ player: player, zone: zone, slot: i }); });
+    return out;
+  }
+
+  function cardMenuItems(st, card) {
+    const items = [];
+    const z = card.zone;
+    const kind = card.kind || 'monster';
+    const fd = !!card.face_down;
+    const isMonsterKind = kind === 'monster' || kind === 'extra_monster' || kind === 'token' || kind === 'hidden';
+    const isST = kind === 'spell' || kind === 'field_spell' || kind === 'trap';
+    function add(label, spec) { items.push(Object.assign({ label: label }, spec)); }
+    function sep() { if (items.length && items[items.length - 1] !== 'sep') items.push('sep'); }
+    const pend = card.is_pendulum;
+
+    if (z === 'XYZ_MATERIAL') {
+      add('Detach to GY', { act: 'detach', zone: 'GY' });
+      add('Detach to hand', { act: 'detach', zone: 'HAND' });
+      add('Detach and banish', { act: 'detach', zone: 'BANISHED' });
+      return items;
+    }
+
+    if (z === 'HAND') {
+      if (isMonsterKind && kind !== 'hidden') {
+        add('Normal Summon', { verb: 'normal_summon', place: ['MMZ'] });
+        add('Set', { verb: 'set_monster', place: ['MMZ'] });
+        add('Special Summon ATK', { verb: 'special_summon_atk', place: ['MMZ', 'EMZ'] });
+        add('Special Summon DEF', { verb: 'special_summon_def', place: ['MMZ', 'EMZ'] });
+        if (!pend && kind !== 'token') add('Activate', { verb: 'activate' });
+        if (pend) add('Activate as Pendulum Scale', { verb: 'activate', place: ['STZ'], pendulum: true });
       }
-      if ((card.zone === 'MMZ' || card.zone === 'EMZ') && !card.is_token && topGy) {
-        pills.push('<button type="button" class="oy-vp-pill-btn" data-act="attach_xyz" data-src-id="' + escapeHtml(topGy.id) + '" data-target-id="' + escapeHtml(card.id) + '">Attach Xyz</button>');
+      if (kind === 'spell' || kind === 'field_spell') {
+        add('Activate', { verb: 'activate', place: [kind === 'field_spell' ? 'FIELD_ZONE' : 'STZ'] });
+        add('Set', { verb: 'set_st', place: [kind === 'field_spell' ? 'FIELD_ZONE' : 'STZ'] });
       }
-      if (card.xyz_count > 0) {
-        const lastMat = card.xyz_materials[card.xyz_materials.length - 1];
-        pills.push('<button type="button" class="oy-vp-pill-btn warn" data-act="detach_xyz" data-mat-id="' + escapeHtml(lastMat.id) + '" data-zone="GY">Detach →GY</button>');
+      if (kind === 'trap') {
+        add('Set', { verb: 'set_st', place: ['STZ'] });
+        add('Activate', { verb: 'activate', place: ['STZ'] });
+      }
+      sep();
+      add('Send to GY', { verb: 'to_gy' });
+      add('Banish', { verb: 'banish' });
+      add('Banish face-down', { verb: 'banish_fd' });
+      add('To top of Deck', { verb: 'deck_top' });
+      add('To bottom of Deck', { verb: 'deck_bottom' });
+      if (kind === 'extra_monster') add('To Extra Deck', { verb: 'to_extra' });
+      return items;
+    }
+
+    if (z === 'MMZ' || z === 'EMZ') {
+      if (fd) {
+        add('Flip Summon', { verb: 'flip_summon' });
+        add('Flip face-up (DEF)', { verb: 'flip_face_up' });
+      } else {
+        add('Attack', { special: 'attack' });
+        add('Set face-down', { verb: 'flip_face_down' });
+      }
+      if (!fd) add(card.is_def ? 'Change to ATK Position' : 'Change to DEF Position', { verb: 'change_position' });
+      add('Move to another zone', { verb: 'move_zone', place: ['MMZ', 'EMZ'], exclude: card.id });
+      if (!card.is_token) add('Attach as Xyz material…', { special: 'attach' });
+      if (card.xyz_count > 0) add('Detach 1 material', { act: 'detach_last' });
+      sep();
+      add('Add counter', { act: 'counter', delta: 1 });
+      if (card.total_counters > 0) add('Remove counter', { act: 'counter', delta: -1 });
+      sep();
+      if (card.is_token) {
+        add('Remove token', { act: 'remove_token' });
+        return items;
+      }
+      add('Send to GY', { verb: 'to_gy' });
+      add('Banish', { verb: 'banish' });
+      add('Banish face-down', { verb: 'banish_fd' });
+      add('Return to hand', { verb: 'to_hand' });
+      if (kind === 'extra_monster') add('Return to Extra Deck', { verb: 'to_extra' });
+      add('To top of Deck', { verb: 'deck_top' });
+      add('To bottom of Deck', { verb: 'deck_bottom' });
+      return items;
+    }
+
+    if (z === 'STZ' || z === 'FIELD_ZONE') {
+      if (fd) add('Activate', { verb: 'activate' });
+      else add('Set face-down', { verb: 'flip_face_down' });
+      if (pend && !fd) {
+        add('Special Summon ATK', { verb: 'special_summon_atk', place: ['MMZ', 'EMZ'] });
+        add('Special Summon DEF', { verb: 'special_summon_def', place: ['MMZ', 'EMZ'] });
+      }
+      if (z === 'STZ') add('Move to another zone', { verb: 'move_zone', place: ['STZ'], exclude: card.id });
+      sep();
+      add('Add counter', { act: 'counter', delta: 1 });
+      if (card.total_counters > 0) add('Remove counter', { act: 'counter', delta: -1 });
+      sep();
+      add('Send to GY', { verb: 'to_gy' });
+      add('Banish', { verb: 'banish' });
+      add('Banish face-down', { verb: 'banish_fd' });
+      add('Return to hand', { verb: 'to_hand' });
+      add('To top of Deck', { verb: 'deck_top' });
+      add('To bottom of Deck', { verb: 'deck_bottom' });
+      if (kind === 'extra_monster') add('Return to Extra Deck', { verb: 'to_extra' });
+      return items;
+    }
+
+    // Piles: Deck / Extra Deck / GY / Banished (from the pile viewer)
+    if (z !== 'HAND') {
+      if (z !== 'EXTRA_DECK') add('Add to hand', { verb: 'to_hand' });
+      if (isMonsterKind) {
+        add('Special Summon ATK', { verb: 'special_summon_atk', place: ['MMZ', 'EMZ'] });
+        add('Special Summon DEF', { verb: 'special_summon_def', place: ['MMZ', 'EMZ'] });
+        if (z !== 'EXTRA_DECK') add('Set (monster)', { verb: 'set_monster', place: ['MMZ'] });
+      }
+      if (isST || kind === 'hidden') {
+        add('Activate', { verb: 'activate', place: [kind === 'field_spell' ? 'FIELD_ZONE' : 'STZ'] });
+        add('Set', { verb: 'set_st', place: [kind === 'field_spell' ? 'FIELD_ZONE' : 'STZ'] });
+      }
+      if (pend && z === 'EXTRA_DECK') add('Activate as Pendulum Scale', { verb: 'activate', place: ['STZ'], pendulum: true });
+      if (isMonsterKind && !card.is_token && kind !== 'hidden') add('Attach as Xyz material…', { special: 'attach' });
+      sep();
+      if (z !== 'GY') add('Send to GY', { verb: 'to_gy' });
+      if (z !== 'BANISHED') add('Banish', { verb: 'banish' });
+      if (z !== 'BANISHED' || !fd) add('Banish face-down', { verb: 'banish_fd' });
+      if (kind === 'extra_monster' && z !== 'EXTRA_DECK') add('Return to Extra Deck', { verb: 'to_extra' });
+      if (kind !== 'extra_monster') {
+        add('To top of Deck', { verb: 'deck_top' });
+        add('To bottom of Deck', { verb: 'deck_bottom' });
       }
     }
-    if (card.is_token) {
-      pills.push('<button type="button" class="oy-vp-pill-btn danger" data-act="remove_token" data-card-id="' + escapeHtml(card.id) + '">Remove Token</button>');
+    return items;
+  }
+
+  function pileMenuItems(st, player, zone) {
+    if (zone !== 'MAIN_DECK') return [];
+    const empty = (st.players[player].counts.main_deck || 0) === 0;
+    const items = [
+      { label: 'Draw', act: 'draw', disabled: empty },
+      { label: 'View Deck', act: 'view' },
+      { label: 'Shuffle', act: 'shuffle', disabled: empty },
+      'sep',
+      { label: 'Send top card to GY', act: 'mill', disabled: empty },
+      { label: 'Banish top card', act: 'top_verb', verb: 'banish', disabled: empty },
+      { label: 'Banish top card face-down', act: 'top_verb', verb: 'banish_fd', disabled: empty },
+      { label: 'Excavate top 3', act: 'excavate', disabled: empty },
+      'sep',
+      { label: 'New hand (5)', act: 'new_hand' },
+    ];
+    return items;
+  }
+
+  function renderMenu(st) {
+    const m = S.menu;
+    if (!m || !st) return '';
+    let title = '';
+    let items = [];
+    if (m.kind === 'card') {
+      const card = findCard(st, m.cardId);
+      if (!card) return '';
+      const v = view(card);
+      title = (card.hidden && !card.peek ? (card.accessible_label || 'Hidden card') : v.name) + ' · ' + (card.zone === 'XYZ_MATERIAL' ? 'material' : zoneShort(card.zone, card.slot_index));
+      items = cardMenuItems(st, card);
     } else {
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.owner + '" data-zone="GY">GY (G)</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.owner + '" data-zone="BANISHED">Banish (B)</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.owner + '" data-zone="BANISHED" data-fd="1">Banish FD</button>');
-      if (!inHand) {
-        pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.owner + '" data-zone="HAND">Hand (H)</button>');
-      }
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.owner + '" data-zone="MAIN_DECK" data-deck-pos="top">Deck Top</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.owner + '" data-zone="MAIN_DECK" data-deck-pos="bottom">Deck Bot</button>');
-      pills.push('<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(card.id) + '" data-player="' + card.owner + '" data-zone="EXTRA_DECK">Extra</button>');
+      title = m.player.toUpperCase() + ' ' + (ZONE_NAMES[m.zone] || m.zone);
+      items = pileMenuItems(st, m.player, m.zone);
     }
-
-    const left = Math.max(12, Math.min(window.innerWidth - 540, stateStore.actionBar.x - 180));
-    const top = Math.max(12, Math.min(window.innerHeight - 130, stateStore.actionBar.y + 14));
-
+    S.menuItems = items;
+    const body = items.map(function (it, idx) {
+      if (it === 'sep') return '<div class="oy-vp-menu-sep"></div>';
+      return '<button type="button" role="menuitem" class="oy-vp-menu-item" data-menu-idx="' + idx + '"' + (it.disabled ? ' disabled' : '') + '>' + escapeHtml(it.label) + '</button>';
+    }).join('');
+    const w = 220;
+    const est = 30 + items.length * 27;
+    const left = Math.max(8, Math.min(window.innerWidth - w - 8, m.x));
+    const top = Math.max(8, Math.min(window.innerHeight - Math.min(est, window.innerHeight - 16) - 8, m.y));
     return (
-      '<div class="oy-vp-action-bar" style="left:' + left + 'px;top:' + top + 'px;">' +
-        '<div class="oy-vp-action-bar-head">' +
-          '<span class="oy-vp-action-bar-title">' + escapeHtml(card.accessible_label) + ' · ' + escapeHtml(card.zone) + ' (' + escapeHtml(card.position) + ')</span>' +
-          '<button type="button" class="oy-vp-mini-btn" data-close-bar="1">✕</button>' +
-        '</div>' +
-        '<div class="oy-vp-action-pills">' + pills.join('') + '</div>' +
+      '<div class="oy-vp-menu" role="menu" aria-label="' + escapeHtml(title) + ' actions" style="left:' + left + 'px;top:' + top + 'px;">' +
+        '<div class="oy-vp-menu-title">' + escapeHtml(title) + '</div>' + body +
       '</div>'
     );
   }
 
-  function renderZoneModal(st) {
-    if (!stateStore.modal || !st) return '';
-    const m = stateStore.modal;
-    const board = st.players[m.player];
+  function runMenuItem(st, it) {
+    const m = S.menu;
+    S.menu = null;
+    if (!m || !it || it === 'sep' || it.disabled) { renderAll(); return; }
+    if (m.kind === 'pile') {
+      const pl = m.player;
+      if (it.act === 'view') {
+        openViewer(pl, 'MAIN_DECK');
+      } else if (it.act === 'draw') {
+        dispatchAction({ action: 'draw', player: pl, count: 1 });
+      } else if (it.act === 'shuffle') {
+        dispatchAction({ action: 'shuffle', player: pl });
+      } else if (it.act === 'mill') {
+        dispatchAction({ action: 'mill', player: pl, count: 1 });
+      } else if (it.act === 'top_verb') {
+        const topCard = (st.players[pl].piles.MAIN_DECK || [])[0];
+        if (topCard) dispatchAction({ action: 'play', instance_id: topCard.id, verb: it.verb });
+      } else if (it.act === 'excavate') {
+        dispatchAction({ action: 'excavate', player: pl, count: 3 });
+        S.viewer = { player: pl, zone: 'MAIN_DECK', query: '' };
+      } else if (it.act === 'new_hand') {
+        dispatchAction({ action: 'new_hand', player: pl, size: 5 });
+      }
+      renderAll();
+      return;
+    }
+    const card = findCard(st, m.cardId);
+    if (!card) { renderAll(); return; }
+    if (it.special === 'attack') {
+      const opp = card.controller === 'p1' ? 'p2' : 'p1';
+      const targets = [];
+      (st.players[opp].mmz || []).forEach(function (c) { if (c) targets.push(c.id); });
+      (st.emz || []).forEach(function (c) { if (c && c.controller === opp) targets.push(c.id); });
+      beginPending({ mode: 'attack', cardId: card.id, targets: targets, zone: card.zone, slot: card.slot_index, label: 'Choose an attack target for ' + view(card).name });
+    } else if (it.special === 'attach') {
+      const targets = [];
+      ['p1', 'p2'].forEach(function (pid) { (st.players[pid].mmz || []).forEach(function (c) { if (c && c.id !== card.id && !c.is_token) targets.push(c.id); }); });
+      (st.emz || []).forEach(function (c) { if (c && c.id !== card.id && !c.is_token) targets.push(c.id); });
+      if (!targets.length) { toast('No monster on the field to attach to.'); }
+      else beginPending({ mode: 'attach', cardId: card.id, targets: targets, zone: card.zone, slot: card.slot_index, label: 'Choose the Xyz Monster to attach ' + (view(card).name || 'the card') + ' to' });
+    } else if (it.act === 'counter') {
+      dispatchAction({ action: 'adjust_counters', instance_id: card.id, delta: it.delta });
+    } else if (it.act === 'remove_token') {
+      dispatchAction({ action: 'remove_token', instance_id: card.id });
+    } else if (it.act === 'detach_last') {
+      const mats = card.xyz_materials || [];
+      if (mats.length) dispatchAction({ action: 'detach_material', material_id: mats[mats.length - 1].id, target_zone: 'GY' });
+    } else if (it.act === 'detach') {
+      dispatchAction({ action: 'detach_material', material_id: card.id, target_zone: it.zone });
+    } else if (it.verb && it.place) {
+      startPlacement(st, card, it);
+      return;
+    } else if (it.verb) {
+      dispatchAction({ action: 'play', instance_id: card.id, verb: it.verb });
+    }
+    renderAll();
+  }
+
+  function beginPending(p) {
+    // The viewer would cover the mat: hide it while choosing, restore it afterwards.
+    if (S.viewer) { S.resumeViewer = S.viewer; S.viewer = null; }
+    S.pending = p;
+  }
+  function endPending() {
+    S.pending = null;
+    if (S.resumeViewer) { S.viewer = S.resumeViewer; S.resumeViewer = null; }
+  }
+
+  // Re-validate a pending zone choice / target choice against a freshly rendered state.
+  function refreshPending(st) {
+    const p = S.pending;
+    if (!p) return;
+    const card = findCard(st, p.cardId);
+    if (!card || card.zone !== p.zone || card.slot_index !== p.slot) { endPending(); return; }
+    if (p.mode === 'place') {
+      // Recompute from the new state: occupied zones drop out, freed zones come back.
+      let free = [];
+      p.zones.forEach(function (z) { free = free.concat(freeSlots(st, p.side, z)); });
+      if (p.pendulum) free = free.filter(function (t) { return t.slot === 0 || t.slot === 4; });
+      p.targets = free;
+    } else {
+      p.targets = p.targets.filter(function (id) {
+        const c = findCard(st, id);
+        return c && (c.zone === 'MMZ' || c.zone === 'EMZ');
+      });
+    }
+    if (!p.targets.length && p.mode !== 'attack') {
+      endPending();
+      toast('No free zone left for that action.');
+    }
+  }
+
+  function startPlacement(st, card, it) {
+    const side = sideOf(card);
+    let targets = [];
+    it.place.forEach(function (zone) { targets = targets.concat(freeSlots(st, side, zone)); });
+    if (it.pendulum) targets = targets.filter(function (t) { return t.slot === 0 || t.slot === 4; });
+    if (!targets.length) {
+      toast('No free zone for that action.');
+      renderAll();
+      return;
+    }
+    if (targets.length === 1) {
+      const t = targets[0];
+      dispatchAction({ action: 'play', instance_id: card.id, verb: it.verb, target_zone: t.zone, target_slot: t.slot, target_player: t.player });
+      renderAll();
+      return;
+    }
+    beginPending({ mode: 'place', cardId: card.id, verb: it.verb, targets: targets, zones: it.place, side: side, pendulum: !!it.pendulum,
+      zone: card.zone, slot: card.slot_index,
+      label: it.label + ': choose a zone for ' + (view(card).name || 'the card') });
+    renderAll();
+  }
+
+  // ------------------------------------------------------------------
+  // Pile viewer
+  // ------------------------------------------------------------------
+  function openViewer(player, zone) {
+    S.viewer = { player: player, zone: zone, query: '' };
+    if (zone === 'MAIN_DECK') dispatchAction({ action: 'mark_searched', player: player });
+  }
+
+  function renderViewer(st) {
+    const vw = S.viewer;
+    if (!vw || !st) return '';
+    const board = st.players[vw.player];
     if (!board) return '';
-    const allCards = (board.piles && board.piles[m.zone]) || [];
-    const q = (m.query || '').trim().toLowerCase();
-    const filtered = allCards.filter(function (c) {
+    const cards = (board.piles && board.piles[vw.zone]) || [];
+    const q = (vw.query || '').trim().toLowerCase();
+    const filtered = cards.filter(function (c) {
       if (!q) return true;
-      const nm = (c.peek ? c.peek.name : c.name) || '';
-      return nm.toLowerCase().indexOf(q) !== -1;
+      return ((view(c).name || '') + '').toLowerCase().indexOf(q) !== -1;
     });
-
-    const switcherPiles = [
-      ['p1', 'MAIN_DECK', 'P1 Deck'],
-      ['p1', 'EXTRA_DECK', 'P1 Extra'],
-      ['p1', 'GY', 'P1 GY'],
-      ['p1', 'BANISHED', 'P1 Ban'],
-      ['p2', 'MAIN_DECK', 'P2 Deck'],
-      ['p2', 'EXTRA_DECK', 'P2 Extra'],
-      ['p2', 'GY', 'P2 GY'],
-      ['p2', 'BANISHED', 'P2 Ban'],
-    ];
-
-    const switcherHtml = switcherPiles.map(function (item) {
-      const cnt = ((st.players[item[0]].piles || {})[item[1]] || []).length;
-      const act = (m.player === item[0] && m.zone === item[1]) ? ' accent' : '';
-      return '<button type="button" class="oy-vp-mini-btn' + act + '" data-pile-player="' + item[0] + '" data-pile-zone="' + item[1] + '">' +
-        item[2] + ' (' + cnt + ')</button>';
+    const switcher = ['MAIN_DECK', 'EXTRA_DECK', 'GY', 'BANISHED'].map(function (z) {
+      const cnt = ((board.piles || {})[z] || []).length;
+      return '<button type="button" class="oy-vp-btn' + (vw.zone === z ? ' primary' : '') + '" data-ui="viewer-zone" data-zone="' + z + '">' + escapeHtml(ZONE_NAMES[z]) + ' (' + cnt + ')</button>';
     }).join('');
-
-    let deckTools = '';
-    if (m.zone === 'MAIN_DECK') {
-      deckTools =
-        '<button type="button" class="oy-vp-mini-btn accent" data-act="shuffle" data-player="' + m.player + '">Shuffle</button>' +
-        '<button type="button" class="oy-vp-mini-btn" data-act="mill" data-player="' + m.player + '" data-count="1">Mill 1</button>' +
-        '<button type="button" class="oy-vp-mini-btn gold" data-act="excavate" data-player="' + m.player + '" data-count="3">Excavate 3</button>';
+    let tools = '';
+    if (vw.zone === 'MAIN_DECK') {
+      tools = '<button type="button" class="oy-vp-btn" data-act="shuffle" data-player="' + vw.player + '">Shuffle</button>' +
+        '<button type="button" class="oy-vp-btn" data-act="excavate" data-player="' + vw.player + '" data-count="3">Excavate 3</button>';
     }
-
-    let shuffleBanner = '';
-    if (m.zone === 'MAIN_DECK' && board.deck_searched) {
-      shuffleBanner =
-        '<div style="display:flex;align-items:center;justify-content:space-between;padding:7px 10px;border-radius:10px;background:rgba(245,158,11,0.16);border:1px solid rgba(245,158,11,0.5);">' +
-          '<span style="font-size:11.5px;font-weight:700;color:#fde68a;">Main Deck viewed — shuffle after searching?</span>' +
-          '<button type="button" class="oy-vp-mini-btn gold" data-act="shuffle" data-player="' + m.player + '">Shuffle Now</button>' +
-        '</div>';
+    let note = '';
+    if (vw.zone === 'MAIN_DECK' && board.deck_searched) {
+      note = '<div class="oy-vp-modal-note warn"><span>Deck viewed — shuffle it after searching.</span><button type="button" class="oy-vp-btn" data-act="shuffle" data-player="' + vw.player + '">Shuffle now</button></div>';
     }
-
-    let excavateHtml = '';
-    if (st.excavated && st.excavated.player === m.player && st.excavated.cards.length > 0) {
-      const exTiles = st.excavated.cards.map(function (c) {
-        return (
-          '<div class="oy-vp-modal-tile" style="border-color:rgba(56,189,248,0.55);">' +
-            '<div class="oy-vp-modal-art" data-card-id="' + escapeHtml(c.id) + '" draggable="true">' + renderCardFaceContent(c, true) + '</div>' +
-            '<div class="oy-vp-modal-tile-name">' + escapeHtml(c.name) + '</div>' +
-            '<div class="oy-vp-modal-tile-btns">' +
-              '<button type="button" class="oy-vp-pill-btn primary" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="HAND">Hand</button>' +
-              '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="GY">GY</button>' +
-              '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="MAIN_DECK" data-deck-pos="bottom">Deck Bot</button>' +
-              '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="BANISHED">Banish</button>' +
-            '</div>' +
-          '</div>'
-        );
-      }).join('');
-      excavateHtml =
-        '<div style="padding:8px;border-radius:12px;background:rgba(56,189,248,0.09);border:1px solid rgba(56,189,248,0.38);">' +
-          '<div style="font-size:11px;font-weight:800;color:#7dd3fc;margin-bottom:6px;">EXCAVATED TOP ' + st.excavated.cards.length + '</div>' +
-          '<div class="oy-vp-modal-grid">' + exTiles + '</div>' +
-        '</div>';
+    let excavated = '';
+    if (vw.zone === 'MAIN_DECK' && st.excavated && st.excavated.player === vw.player && st.excavated.cards.length) {
+      excavated = '<div class="oy-vp-modal-note info"><div>Excavated top ' + st.excavated.cards.length + ' — click a card for its actions</div>' +
+        '<div class="oy-vp-modal-grid" style="margin-top:6px;">' + st.excavated.cards.map(function (c) {
+          return '<div class="oy-vp-modal-tile">' + renderCard(c, { flat: true }) + '<div class="oy-vp-modal-tile-name">' + escapeHtml(view(c).name) + '</div></div>';
+        }).join('') + '</div></div>';
     }
-
-    const tilesHtml = filtered.map(function (c) {
+    const tiles = filtered.map(function (c) {
+      const v = view(c);
       const showFace = !c.hidden || !!c.peek;
-      const view = c.peek ? Object.assign({}, c, c.peek) : c;
-      const titleText = showFace ? (view.name + (c.face_down ? ' [FD]' : '')) : c.accessible_label;
-      return (
-        '<div class="oy-vp-modal-tile">' +
-          '<div class="oy-vp-modal-art" data-card-id="' + escapeHtml(c.id) + '" draggable="true">' +
-            renderCardFaceContent(view, showFace) +
-          '</div>' +
-          '<div class="oy-vp-modal-tile-name" title="' + escapeHtml(titleText) + '">' + escapeHtml(titleText) + '</div>' +
-          '<div class="oy-vp-modal-tile-btns">' +
-            '<button type="button" class="oy-vp-pill-btn primary" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="HAND">To Hand</button>' +
-            '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="MMZ" data-position="ATK">Summon ATK</button>' +
-            '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="MMZ" data-position="FACE_DOWN_DEF" data-fd="1">Set DEF</button>' +
-            (m.zone === 'EXTRA_DECK'
-              ? '<button type="button" class="oy-vp-pill-btn warn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="EMZ">To EMZ</button>'
-              : (m.zone !== 'GY'
-                ? '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="GY">To GY</button>'
-                : '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="BANISHED">Banish</button>')) +
-            '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="MAIN_DECK" data-deck-pos="top">Deck Top</button>' +
-            '<button type="button" class="oy-vp-pill-btn" data-act="move" data-card-id="' + escapeHtml(c.id) + '" data-player="' + m.player + '" data-zone="MAIN_DECK" data-deck-pos="bottom">Deck Bot</button>' +
-          '</div>' +
-        '</div>'
-      );
-    }).join('') || '<div style="font-size:12px;color:#64748b;padding:18px;text-align:center;">No cards in this zone.</div>';
-
+      const nm = showFace ? v.name + (c.face_down ? ' (face-down)' : '') : (c.accessible_label || 'Hidden card');
+      const tileCard = showFace ? Object.assign({}, v, { hidden: false, face_down: false, is_def: false }) : c;
+      return '<div class="oy-vp-modal-tile">' + renderCard(tileCard, { flat: true }) + '<div class="oy-vp-modal-tile-name" title="' + escapeHtml(nm) + '">' + escapeHtml(nm) + '</div></div>';
+    }).join('') || '<div class="oy-vp-hint" style="padding:16px;">No cards here.</div>';
+    const who = vw.player === st.bottom_player ? 'Your' : "Opponent's";
     return (
-      '<div class="oy-vp-modal-backdrop" data-close-modal="1">' +
-        '<div class="oy-vp-modal">' +
+      '<div class="oy-vp-modal-backdrop" data-ui="close-viewer">' +
+        '<div class="oy-vp-modal" role="dialog" aria-modal="true" aria-label="' + escapeHtml(who + ' ' + ZONE_NAMES[vw.zone]) + '">' +
           '<div class="oy-vp-modal-header">' +
-            '<div style="font-size:14px;font-weight:800;color:#f8fafc;">' +
-              escapeHtml(m.player.toUpperCase() + ' · ' + m.zone.replace('_', ' ')) + ' (' + allCards.length + ')' +
-            '</div>' +
-            '<button type="button" class="oy-vp-mini-btn" data-close-modal="1">Close (Esc)</button>' +
+            '<div class="oy-vp-modal-title">' + escapeHtml(vw.player.toUpperCase() + ' · ' + who + ' ' + ZONE_NAMES[vw.zone]) + ' (' + cards.length + ')</div>' +
+            '<button type="button" class="oy-vp-btn" data-ui="close-viewer">Close (Esc)</button>' +
           '</div>' +
           '<div class="oy-vp-modal-body">' +
-            '<div class="oy-vp-modal-controls">' + switcherHtml + '</div>' +
+            '<div class="oy-vp-modal-controls">' + switcher + '</div>' +
             '<div class="oy-vp-modal-controls">' +
-              '<input type="text" class="oy-vp-modal-search" id="oy-vp-modal-search-input" placeholder="Filter cards by name…" value="' + escapeHtml(m.query || '') + '" />' +
-              deckTools +
+              '<input type="text" class="oy-vp-modal-search" id="oy-vp-modal-search-input" placeholder="Filter by name…" value="' + escapeHtml(vw.query || '') + '"/>' + tools +
             '</div>' +
-            shuffleBanner +
-            excavateHtml +
-            '<div class="oy-vp-modal-grid">' + tilesHtml + '</div>' +
+            note + excavated +
+            '<div class="oy-vp-modal-grid">' + tiles + '</div>' +
           '</div>' +
         '</div>' +
       '</div>'
     );
+  }
+
+  // ------------------------------------------------------------------
+  // Render & fit
+  // ------------------------------------------------------------------
+  function fitBoard() {
+    const mount = document.getElementById('oy-playtest-board-mount');
+    if (!mount) return;
+    const table = mount.querySelector('.oy-vp-table');
+    if (!table) return;
+    const gap = 6;
+    const availW = table.clientWidth - 16 - 6 * gap - 2;
+    const cwW = availW / 7;
+    const topOffset = Math.max(0, mount.getBoundingClientRect().top + window.scrollY - (document.scrollingElement ? 0 : 0));
+    const viewportH = window.innerHeight;
+    let availH = viewportH - Math.min(topOffset, 260) - 18;
+    if (availH < 420) availH = 420;
+    // 5 mat rows + 0.62 (top hand) + 0.82 (bottom hand) card heights, plus padding and gaps
+    const cwH = (availH - 4 * gap - 16 - 2 * 10 - 2 * 6 - 12) / (6.44 * 1.4576);
+    const cw = Math.max(42, Math.min(118, Math.floor(Math.min(cwW, cwH))));
+    mount.style.setProperty('--cw', cw + 'px');
+    const boardH = Math.round(cw * 1.4576 * 6.44 + 4 * gap + 16 + 20 + 12 + 12);
+    mount.style.setProperty('--board-h', Math.max(boardH, 520) + 'px');
   }
 
   function renderAll() {
     const mount = document.getElementById('oy-playtest-board-mount');
-    const st = stateStore.state;
+    const st = S.state;
     if (!mount || !st) return;
+    const active = document.activeElement;
+    const keepId = active && active.id && (active.id === 'oy-vp-modal-search-input' || active.id.indexOf('oy-vp-lp-input-') === 0) ? active.id : null;
+    const caret = keepId && active.selectionStart !== undefined ? active.selectionStart : null;
+    const logEl = document.getElementById('oy-vp-log-list');
+    const logScroll = logEl ? logEl.scrollTop : 0;
 
-    const activeEl = document.activeElement;
-    const preserveSearch = activeEl && activeEl.id === 'oy-vp-modal-search-input';
-    const selStart = preserveSearch ? activeEl.selectionStart : null;
-
-    const shellCls = 'oy-vp-shell' + (stateStore.inspectorCollapsed ? ' inspector-collapsed' : '');
     mount.innerHTML =
-      '<div class="' + shellCls + '">' +
-        renderPlaymat(st) +
-        renderInspectorPanel(st) +
+      '<div class="oy-vp-shell">' +
+        renderPreview(st) +
+        '<section class="oy-vp-table" aria-label="Duel mat">' +
+          renderHand(st, st.top_player, 'top') +
+          renderMat(st) +
+          renderHand(st, st.bottom_player, 'bottom') +
+          renderBanner() +
+        '</section>' +
+        renderSide(st) +
       '</div>' +
-      renderFloatingActionBar(st) +
-      renderZoneModal(st);
+      renderViewer(st) +
+      renderMenu(st) +
+      renderConfirm();
 
-    if (preserveSearch) {
-      const inp = document.getElementById('oy-vp-modal-search-input');
-      if (inp) {
-        inp.focus();
-        if (selStart !== null) inp.setSelectionRange(selStart, selStart);
+    fitBoard();
+    const newLog = document.getElementById('oy-vp-log-list');
+    if (newLog) newLog.scrollTop = logScroll;
+    if (keepId) {
+      const el = document.getElementById(keepId);
+      if (el) {
+        el.focus();
+        try { if (caret !== null && el.type === 'text') el.setSelectionRange(caret, caret); } catch (err) { /* number inputs */ }
       }
     }
   }
 
-  function updateZoomOnly(card) {
-    const slot = document.getElementById('oy-vp-zoom-slot');
-    if (slot) {
-      slot.innerHTML = renderZoomInspectorContent(card);
-    }
+  function renderConfirm() {
+    if (S.confirm !== 'reset') return '';
+    return (
+      '<div class="oy-vp-modal-backdrop">' +
+        '<div class="oy-vp-confirm" role="alertdialog" aria-modal="true" aria-labelledby="oy-vp-confirm-title">' +
+          '<div class="oy-vp-confirm-title" id="oy-vp-confirm-title">Reset the duel?</div>' +
+          '<div class="oy-vp-confirm-text">Both players start over with shuffled Decks and fresh 5-card hands at 8000 LP. You can undo this.</div>' +
+          '<div class="oy-vp-confirm-btns">' +
+            '<button type="button" class="oy-vp-btn" data-act="cancel_confirm">Cancel</button>' +
+            '<button type="button" class="oy-vp-btn danger" data-act="confirm_reset" id="oy-vp-confirm-ok">Reset duel</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>'
+    );
   }
 
+  function updatePreviewOnly() {
+    const slot = document.getElementById('oy-vp-preview-slot');
+    if (slot && S.state) slot.innerHTML = renderPreviewInner(S.state, previewCard(S.state));
+  }
+
+  function lpAmount(player) {
+    const el = document.getElementById('oy-vp-lp-input-' + player);
+    const raw = el ? el.value : S.lpInput[player];
+    const n = parseInt(raw, 10);
+    return isNaN(n) || n <= 0 ? 0 : n;
+  }
+
+  // ------------------------------------------------------------------
+  // Events
+  // ------------------------------------------------------------------
   function bindEventsOnce() {
     if (window.__oyVisualBoardBound) return;
     window.__oyVisualBoardBound = true;
 
     document.addEventListener('mouseover', function (e) {
-      const el = e.target && e.target.closest ? e.target.closest('[data-card-id]') : null;
-      if (!el || !stateStore.state) return;
-      const cid = el.getAttribute('data-card-id');
-      const card = findCardInState(stateStore.state, cid);
-      if (card && (!stateStore.hoverCard || stateStore.hoverCard.id !== card.id)) {
-        stateStore.hoverCard = card;
-        updateZoomOnly(card);
+      if (!S.state || !e.target || !e.target.closest) return;
+      const el = e.target.closest('#oy-playtest-board-mount [data-card-id]');
+      if (!el) return;
+      const card = findCard(S.state, el.getAttribute('data-card-id'));
+      if (card && (!S.hoverCard || S.hoverCard.id !== card.id)) {
+        S.hoverCard = card;
+        updatePreviewOnly();
       }
     });
 
+    window.addEventListener('resize', function () { if (S.state) fitBoard(); });
+
     document.addEventListener('click', function (e) {
-      const target = e.target;
-      if (!target || !target.closest) return;
-
-      // Close modal or floating bar
-      if (
-        target.closest('button[data-close-modal]') ||
-        (target.classList && target.classList.contains('oy-vp-modal-backdrop'))
-      ) {
-        stateStore.modal = null;
-        renderAll();
+      const t = e.target;
+      if (!t || !t.closest || !S.state) return;
+      const mount = document.getElementById('oy-playtest-board-mount');
+      if (!mount || !mount.contains(t)) {
+        if (S.menu) { S.menu = null; renderAll(); }
         return;
       }
-      if (target.closest('[data-close-bar]')) {
-        stateStore.actionBar = null;
-        renderAll();
+      const st = S.state;
+
+      // Menu item
+      const mi = t.closest('[data-menu-idx]');
+      if (mi) {
+        const it = (S.menuItems || [])[parseInt(mi.getAttribute('data-menu-idx'), 10)];
+        runMenuItem(st, it);
         return;
       }
-
-      // Inspector tab switch
-      const tabBtn = target.closest('[data-tab]');
-      if (tabBtn) {
-        stateStore.inspectorTab = tabBtn.getAttribute('data-tab');
-        renderAll();
-        return;
+      if (S.menu && !t.closest('.oy-vp-menu')) {
+        S.menu = null;
+        // fall through so the click still acts on what was clicked
       }
 
-      // Action buttons
-      const actBtn = target.closest('[data-act]');
-      if (actBtn) {
-        e.stopPropagation();
-        const act = actBtn.getAttribute('data-act');
-        if (act === 'move') {
-          dispatchAction({
-            action: 'move',
-            instance_id: actBtn.getAttribute('data-card-id'),
-            target_player: actBtn.getAttribute('data-player'),
-            target_zone: actBtn.getAttribute('data-zone'),
-            position: actBtn.getAttribute('data-position') || null,
-            face_down: actBtn.getAttribute('data-fd') === '1' ? true : null,
-            deck_position: actBtn.getAttribute('data-deck-pos') || 'top',
-          });
-          stateStore.actionBar = null;
-        } else if (act === 'draw') {
-          dispatchAction({ action: 'draw', player: actBtn.getAttribute('data-player'), count: 1 });
-        } else if (act === 'shuffle') {
-          dispatchAction({ action: 'shuffle', player: actBtn.getAttribute('data-player') });
-        } else if (act === 'mill') {
-          dispatchAction({ action: 'mill', player: actBtn.getAttribute('data-player'), count: parseInt(actBtn.getAttribute('data-count') || '1', 10) });
-        } else if (act === 'excavate') {
-          const pl = actBtn.getAttribute('data-player');
-          dispatchAction({ action: 'excavate', player: pl, count: parseInt(actBtn.getAttribute('data-count') || '3', 10) });
-          stateStore.modal = { player: pl, zone: 'MAIN_DECK', query: '' };
-        } else if (act === 'spawn_token') {
-          dispatchAction({ action: 'spawn_token', player: actBtn.getAttribute('data-player') });
-        } else if (act === 'remove_token') {
-          dispatchAction({ action: 'remove_token', instance_id: actBtn.getAttribute('data-card-id') });
-          stateStore.actionBar = null;
-        } else if (act === 'lp') {
-          dispatchAction({ action: 'adjust_lp', player: actBtn.getAttribute('data-player'), delta: parseInt(actBtn.getAttribute('data-delta') || '0', 10), mode: 'delta' });
-        } else if (act === 'lp_half') {
-          dispatchAction({ action: 'adjust_lp', player: actBtn.getAttribute('data-player'), delta: 0, mode: 'halve' });
-        } else if (act === 'set_phase') {
-          dispatchAction({ action: 'set_phase', phase: actBtn.getAttribute('data-phase') });
-        } else if (act === 'next_turn') {
-          dispatchAction({ action: 'next_turn' });
-        } else if (act === 'flip') {
-          dispatchAction({ action: 'toggle_face_down', instance_id: actBtn.getAttribute('data-card-id') });
-        } else if (act === 'set_pos') {
-          dispatchAction({ action: 'set_position', instance_id: actBtn.getAttribute('data-card-id'), position: actBtn.getAttribute('data-position') });
-        } else if (act === 'counter') {
-          dispatchAction({ action: 'adjust_counters', instance_id: actBtn.getAttribute('data-card-id'), delta: parseInt(actBtn.getAttribute('data-delta') || '1', 10) });
-        } else if (act === 'attach_xyz') {
-          dispatchAction({ action: 'attach_material', source_id: actBtn.getAttribute('data-src-id'), target_xyz_id: actBtn.getAttribute('data-target-id') });
-        } else if (act === 'detach_xyz') {
-          dispatchAction({ action: 'detach_material', material_id: actBtn.getAttribute('data-mat-id'), target_zone: actBtn.getAttribute('data-zone') || 'GY' });
-        } else if (act === 'flip_coin') {
-          dispatchAction({ action: 'flip_coin' });
-        } else if (act === 'roll_die') {
-          dispatchAction({ action: 'roll_die' });
-        } else if (act === 'undo') {
-          dispatchAction({ action: 'undo' });
-        } else if (act === 'redo') {
-          dispatchAction({ action: 'redo' });
-        } else if (act === 'clear_log') {
-          dispatchAction({ action: 'clear_log' });
+      const ui = t.closest('[data-ui]');
+      if (ui) {
+        const u = ui.getAttribute('data-ui');
+        if (u === 'close-viewer' && (ui === t || t.closest('button[data-ui="close-viewer"]'))) {
+          S.viewer = null; renderAll(); return;
         }
+        if (u === 'viewer-zone') {
+          openViewer(S.viewer.player, ui.getAttribute('data-zone')); renderAll(); return;
+        }
+        if (u === 'cancel-pending') { endPending(); renderAll(); return; }
+        if (u === 'direct-attack' && S.pending) {
+          dispatchAction({ action: 'attack', instance_id: S.pending.cardId });
+          endPending(); renderAll(); return;
+        }
+        if (u === 'detach') {
+          dispatchAction({ action: 'detach_material', material_id: ui.getAttribute('data-mat-id'), target_zone: 'GY' }); return;
+        }
+        if (u === 'lp-minus' || u === 'lp-plus') {
+          const pl = ui.getAttribute('data-player');
+          const amt = lpAmount(pl);
+          if (!amt) { toast('Enter an LP amount first.'); return; }
+          dispatchAction({ action: 'adjust_lp', player: pl, delta: u === 'lp-minus' ? -amt : amt, mode: 'delta' });
+          S.lpInput[pl] = '';
+          return;
+        }
+      }
+
+      // Generic action buttons
+      const btn = t.closest('[data-act]');
+      if (btn) {
+        const act = btn.getAttribute('data-act');
+        const pl = btn.getAttribute('data-player');
+        if (act === 'draw') dispatchAction({ action: 'draw', player: pl, count: 1 });
+        else if (act === 'shuffle') dispatchAction({ action: 'shuffle', player: pl });
+        else if (act === 'new_hand') dispatchAction({ action: 'new_hand', player: pl, size: 5 });
+        else if (act === 'excavate') dispatchAction({ action: 'excavate', player: pl, count: parseInt(btn.getAttribute('data-count') || '3', 10) });
+        else if (act === 'spawn_token') dispatchAction({ action: 'spawn_token', player: pl });
+        else if (act === 'lp_half') dispatchAction({ action: 'adjust_lp', player: pl, delta: 0, mode: 'halve' });
+        else if (act === 'set_phase') dispatchAction({ action: 'set_phase', phase: btn.getAttribute('data-phase') });
+        else if (act === 'reset_duel') { S.confirm = 'reset'; renderAll(); }
+        else if (act === 'confirm_reset') { S.confirm = null; dispatchAction({ action: 'reset_duel' }); renderAll(); }
+        else if (act === 'cancel_confirm') { S.confirm = null; renderAll(); }
+        else dispatchAction({ action: act });
         return;
       }
 
-      // Pile click -> open Visual Card-Art Zone Browser Modal
-      const pileEl = target.closest('[data-pile-player][data-pile-zone]');
-      if (pileEl) {
-        const pl = pileEl.getAttribute('data-pile-player');
-        const zn = pileEl.getAttribute('data-pile-zone');
-        stateStore.modal = { player: pl, zone: zn, query: '' };
-        stateStore.actionBar = null;
+      // Pending: zone placement
+      if (S.pending && S.pending.mode === 'place') {
+        const slotEl = t.closest('.oy-vp-slot.oy-vp-target');
+        if (slotEl) {
+          const slotStr = slotEl.getAttribute('data-drop-slot');
+          const zone = slotEl.getAttribute('data-drop-zone');
+          const slot = slotStr !== null ? parseInt(slotStr, 10) : null;
+          const match = S.pending.targets.filter(function (tg) {
+            return tg.zone === zone && tg.slot === slot && (zone === 'EMZ' || tg.player === slotEl.getAttribute('data-drop-player'));
+          })[0];
+          if (match) {
+            dispatchAction({
+              action: 'play', instance_id: S.pending.cardId, verb: S.pending.verb,
+              target_zone: match.zone, target_player: match.player, target_slot: match.slot,
+            });
+          }
+          endPending();
+          renderAll();
+          return;
+        }
+      }
+      // Pending: attack / attach target
+      if (S.pending && (S.pending.mode === 'attack' || S.pending.mode === 'attach')) {
+        const tc = t.closest('.oy-vp-card.oy-vp-target-card[data-card-id]');
+        if (tc) {
+          const tid = tc.getAttribute('data-card-id');
+          if (S.pending.mode === 'attack') dispatchAction({ action: 'attack', instance_id: S.pending.cardId, target_id: tid });
+          else dispatchAction({ action: 'attach_material', source_id: S.pending.cardId, target_xyz_id: tid });
+          endPending();
+          renderAll();
+          return;
+        }
+      }
+
+      // Pile click: Deck opens its menu, other piles open the viewer
+      const pile = t.closest('[data-pile-player][data-pile-zone]');
+      if (pile) {
+        const pl = pile.getAttribute('data-pile-player');
+        const zn = pile.getAttribute('data-pile-zone');
+        S.pending = null;
         if (zn === 'MAIN_DECK') {
-          dispatchAction({ action: 'mark_searched', player: pl });
+          S.menu = { kind: 'pile', player: pl, zone: zn, x: e.clientX + 4, y: e.clientY + 4 };
+        } else {
+          openViewer(pl, zn);
         }
         renderAll();
         return;
       }
 
-      // Card click -> select + open Floating Action Bar
-      const cardEl = target.closest('.oy-vp-card[data-card-id]');
-      if (cardEl && stateStore.state) {
-        e.stopPropagation();
+      // Card click: select, pin preview, open its action menu
+      const cardEl = t.closest('.oy-vp-card[data-card-id], .oy-vp-pv-mat [data-card-id]');
+      if (cardEl) {
         const cid = cardEl.getAttribute('data-card-id');
-        const rect = cardEl.getBoundingClientRect();
-        stateStore.pinnedCardId = cid;
-        stateStore.actionBar = { cardId: cid, x: rect.left + rect.width / 2, y: rect.bottom };
+        S.pending = null;
+        S.selectedId = cid;
+        S.pinnedId = cid;
+        const opened = findCard(st, cid);
+        S.menu = { kind: 'card', cardId: cid, x: e.clientX + 6, y: e.clientY + 6,
+          zone: opened ? opened.zone : null, slot: opened ? opened.slot_index : null };
         dispatchAction({ action: 'select_card', instance_id: cid });
         renderAll();
         return;
       }
 
-      // Click empty slot while a card is selected -> place card in that slot
-      const slotEl = target.closest('.oy-vp-slot[data-drop-zone]');
-      if (slotEl && stateStore.state && stateStore.state.selected_id && !slotEl.querySelector('.oy-vp-card')) {
-        const tz = slotEl.getAttribute('data-drop-zone');
-        const tp = slotEl.getAttribute('data-drop-player');
-        const slotStr = slotEl.getAttribute('data-drop-slot');
-        const slotIdx = slotStr !== null ? parseInt(slotStr, 10) : null;
-        dispatchAction({
-          action: 'move',
-          instance_id: stateStore.state.selected_id,
-          target_player: tp,
-          target_zone: tz,
-          target_slot: slotIdx,
-        });
-        stateStore.actionBar = null;
+      if (S.menu === null) renderAll();
+    });
+
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target && e.target.classList && e.target.classList.contains('oy-vp-card')) {
+        const r = e.target.getBoundingClientRect();
+        e.target.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: r.left + r.width / 2, clientY: r.bottom }));
         return;
       }
-
-      // Clicking elsewhere inside playmat dismisses floating bar
-      if (stateStore.actionBar && !target.closest('.oy-vp-action-bar')) {
-        stateStore.actionBar = null;
+      if (e.key === 'Enter' && e.target && e.target.id && e.target.id.indexOf('oy-vp-lp-input-') === 0) {
+        const pl = e.target.id.slice('oy-vp-lp-input-'.length);
+        const amt = lpAmount(pl);
+        if (amt) dispatchAction({ action: 'adjust_lp', player: pl, delta: -amt, mode: 'delta' });
+        S.lpInput[pl] = '';
+        return;
+      }
+      if (e.key === 'Escape' && (S.menu || S.viewer || S.pending || S.confirm)) {
+        if (S.confirm) S.confirm = null;
+        else if (S.menu) S.menu = null;
+        else if (S.pending) endPending();
+        else S.viewer = null;
         renderAll();
       }
     });
 
-    // Live modal search filter
     document.addEventListener('input', function (e) {
-      if (e.target && e.target.id === 'oy-vp-modal-search-input' && stateStore.modal) {
-        stateStore.modal.query = e.target.value || '';
+      const t = e.target;
+      if (!t || !t.id) return;
+      if (t.id === 'oy-vp-modal-search-input' && S.viewer) {
+        S.viewer.query = t.value || '';
         renderAll();
+      } else if (t.id.indexOf('oy-vp-lp-input-') === 0) {
+        S.lpInput[t.id.slice('oy-vp-lp-input-'.length)] = t.value || '';
       }
     });
 
-    // HTML5 Drag-and-Drop across Hand, Field Slots, Piles, and Zone Modal
+    // Drag and drop (optional shortcut; click menus remain the primary interaction)
     document.addEventListener('dragstart', function (e) {
-      const cardEl = e.target && e.target.closest ? e.target.closest('[data-card-id]') : null;
-      if (!cardEl) return;
-      const cid = cardEl.getAttribute('data-card-id');
-      stateStore.dragCardId = cid;
-      stateStore.actionBar = null;
+      const el = e.target && e.target.closest ? e.target.closest('#oy-playtest-board-mount [data-card-id]') : null;
+      if (!el) return;
+      S.dragCardId = el.getAttribute('data-card-id');
+      S.menu = null;
       if (e.dataTransfer) {
-        e.dataTransfer.setData('text/plain', cid);
+        e.dataTransfer.setData('text/plain', S.dragCardId);
         e.dataTransfer.effectAllowed = 'move';
       }
     });
-
     document.addEventListener('dragover', function (e) {
-      if (!stateStore.dragCardId) return;
-      const dropEl = e.target && e.target.closest ? e.target.closest('[data-drop-zone]') : null;
-      if (!dropEl) return;
+      if (!S.dragCardId) return;
+      const el = e.target && e.target.closest ? e.target.closest('[data-drop-zone]') : null;
+      if (!el) return;
       e.preventDefault();
       if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
-      dropEl.classList.add('drag-over');
+      el.classList.add('drag-over');
     });
-
     document.addEventListener('dragleave', function (e) {
-      const dropEl = e.target && e.target.closest ? e.target.closest('[data-drop-zone]') : null;
-      if (dropEl) dropEl.classList.remove('drag-over');
+      const el = e.target && e.target.closest ? e.target.closest('[data-drop-zone]') : null;
+      if (el) el.classList.remove('drag-over');
     });
-
     document.addEventListener('drop', function (e) {
-      const dropEl = e.target && e.target.closest ? e.target.closest('[data-drop-zone]') : null;
-      if (!dropEl) return;
+      const el = e.target && e.target.closest ? e.target.closest('[data-drop-zone]') : null;
+      if (!el || !S.dragCardId) return;
       e.preventDefault();
-      dropEl.classList.remove('drag-over');
-      const cid = stateStore.dragCardId || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
-      stateStore.dragCardId = null;
-      if (!cid) return;
-
-      const tz = dropEl.getAttribute('data-drop-zone');
-      const tp = dropEl.getAttribute('data-drop-player');
-      const slotStr = dropEl.getAttribute('data-drop-slot');
-      const slotIdx = slotStr !== null ? parseInt(slotStr, 10) : null;
-      stateStore.modal = null;
+      el.classList.remove('drag-over');
+      const cid = S.dragCardId;
+      S.dragCardId = null;
+      const slotStr = el.getAttribute('data-drop-slot');
+      S.viewer = null;
       dispatchAction({
-        action: 'move',
-        instance_id: cid,
-        target_player: tp,
-        target_zone: tz,
-        target_slot: slotIdx,
+        action: 'move', instance_id: cid,
+        target_player: el.getAttribute('data-drop-player'),
+        target_zone: el.getAttribute('data-drop-zone'),
+        target_slot: slotStr !== null ? parseInt(slotStr, 10) : null,
       });
     });
-
     document.addEventListener('dragend', function () {
-      stateStore.dragCardId = null;
+      S.dragCardId = null;
       document.querySelectorAll('.drag-over').forEach(function (el) { el.classList.remove('drag-over'); });
-    });
-
-    // Escape closes modal & floating bar
-    document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape') {
-        if (stateStore.modal || stateStore.actionBar) {
-          stateStore.modal = null;
-          stateStore.actionBar = null;
-          renderAll();
-        }
-      }
     });
   }
 
   window.OpenYuGiPlaytest = {
-    render: function (nextState) {
+    render: function (next) {
       bindEventsOnce();
-      if (nextState && nextState.players) {
-        for (const pid of ['p1', 'p2']) {
-          const prev = stateStore.prevLp[pid];
-          const curr = nextState.players[pid] ? nextState.players[pid].lp : null;
-          if (prev !== null && curr !== null && curr !== prev) {
-            stateStore.lpDelta[pid] = { val: curr - prev, ts: Date.now() };
-          } else if (stateStore.lpDelta[pid] && (Date.now() - stateStore.lpDelta[pid].ts) > 1200) {
-            stateStore.lpDelta[pid] = null;
-          }
-          stateStore.prevLp[pid] = curr;
-        }
+      if (next && next.players) {
+        ['p1', 'p2'].forEach(function (pid) {
+          const prev = S.prevLp[pid];
+          const cur = next.players[pid] ? next.players[pid].lp : null;
+          if (prev !== null && cur !== null && cur !== prev) S.lpDelta[pid] = { val: cur - prev, ts: Date.now() };
+          S.prevLp[pid] = cur;
+        });
       }
-      stateStore.state = nextState;
+      S.state = next;
+      // Drop UI references to cards that no longer exist / moved
+      refreshPending(next);
+      if (S.menu && S.menu.kind === 'card') {
+        const mc = findCard(next, S.menu.cardId);
+        // Close a menu whose card is gone or moved: it would be anchored over another card.
+        if (!mc || mc.zone !== S.menu.zone || mc.slot_index !== S.menu.slot) S.menu = null;
+      }
+      if (S.selectedId && !findCard(next, S.selectedId)) S.selectedId = null;
       renderAll();
     },
-    toggleInspector: function (collapsed) {
-      stateStore.inspectorCollapsed = !!collapsed;
-      renderAll();
-    },
-    onImgError: function (imgEl) {
-      const fb = imgEl.getAttribute('data-fb');
-      if (fb && imgEl.getAttribute('data-tried-fb') !== '1') {
-        imgEl.setAttribute('data-tried-fb', '1');
-        imgEl.src = fb;
+    onImgError: function (img) {
+      const fb = img.getAttribute('data-fb');
+      if (fb && img.getAttribute('data-tried-fb') !== '1') {
+        img.setAttribute('data-tried-fb', '1');
+        img.src = fb;
         return;
       }
-      imgEl.style.display = 'none';
-      const fallback = imgEl.nextElementSibling;
+      img.style.display = 'none';
+      const fallback = img.nextElementSibling;
       if (fallback) fallback.style.display = 'block';
     },
     escapeHtml: escapeHtml,
+    _store: S,
   };
 })();
 </script>

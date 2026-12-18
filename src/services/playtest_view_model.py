@@ -12,7 +12,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from src.services.playtest_engine import (
     CardInstance,
+    PHASE_NAMES,
     PHASE_ORDER,
+    PHASE_SHORT,
     PlayerId,
     PlaytestEngine,
     Zone,
@@ -93,6 +95,34 @@ def resolve_card_image_urls(
     return primary, fallback
 
 
+def card_action_kind(card: CardInstance) -> str:
+    """Classify a card for the context-sensitive action menu.
+
+    One of ``monster``, ``extra_monster``, ``spell``, ``field_spell``, ``trap`` or ``token``.
+    """
+    if card.is_token or card.card_type == "token":
+        return "token"
+    if card.card_type == "spell":
+        return "field_spell" if card.is_field_spell else "spell"
+    if card.card_type == "trap":
+        return "trap"
+    if card.is_extra_deck_monster:
+        return "extra_monster"
+    return "monster"
+
+
+def resolve_large_image_url(
+    image_id: Optional[int],
+    images_dir: str = os.path.join("data", "images"),
+) -> Optional[str]:
+    """Return the cached high-resolution artwork URL for the preview panel, if present."""
+    if not image_id or int(image_id) <= 0:
+        return None
+    if os.path.exists(os.path.join(images_dir, f"{int(image_id)}_high.jpg")):
+        return f"/images/{int(image_id)}_high.jpg"
+    return None
+
+
 def card_accessible_label(card: CardInstance, hide_face: bool = False) -> str:
     """Return a non-leaking accessible title/aria-label for a card tile."""
     if card.face_down or hide_face:
@@ -113,6 +143,7 @@ def _extract_api_details(card: CardInstance, card_lookup: Optional[Dict[int, Any
             "level": None,
             "linkval": None,
             "scale": None,
+            "typeline": None,
             "desc": "Monster Token." if card.is_token else "",
         }
 
@@ -127,6 +158,7 @@ def _extract_api_details(card: CardInstance, card_lookup: Optional[Dict[int, Any
             "level": meta.get("level"),
             "linkval": meta.get("linkval"),
             "scale": meta.get("scale"),
+            "typeline": meta.get("typeline"),
             "desc": str(meta.get("desc") or ""),
         }
 
@@ -140,6 +172,7 @@ def _extract_api_details(card: CardInstance, card_lookup: Optional[Dict[int, Any
         "level": getattr(meta, "level", None),
         "linkval": getattr(meta, "linkval", None),
         "scale": getattr(meta, "scale", None),
+        "typeline": getattr(meta, "typeline", None),
         "desc": str(getattr(meta, "desc", "") or ""),
     }
 
@@ -194,6 +227,9 @@ def _serialize_card(
             "is_token": False,
             "frame": "back",
             "card_type": "hidden",
+            "kind": "hidden",
+            "is_pendulum": False,
+            "typeline": None,
             "api_type": "",
             "attribute": None,
             "race": None,
@@ -214,6 +250,7 @@ def _serialize_card(
 
     details = _extract_api_details(card, card_lookup)
     img, fallback_img = resolve_card_image_urls(card.image_id, card.card_id, images_dir, alt_img_dir)
+    img_large = resolve_large_image_url(card.image_id or card.card_id, images_dir) if img else None
 
     if is_hidden:
         # Own face-down card (or sandbox 'both' perspective): board tile shows card back &
@@ -228,10 +265,14 @@ def _serialize_card(
             "level": details["level"],
             "linkval": details["linkval"],
             "scale": details["scale"],
+            "typeline": details["typeline"],
+            "kind": card_action_kind(card),
+            "is_pendulum": card.is_pendulum,
             "atk": card.atk,
             "def_": card.def_,
             "desc": details["desc"],
             "img": img,
+            "img_large": img_large,
             "fallback_img": fallback_img,
         }
         return {
@@ -250,6 +291,9 @@ def _serialize_card(
             "is_token": card.is_token,
             "frame": "back",
             "card_type": card.card_type,
+            "kind": card_action_kind(card),
+            "is_pendulum": card.is_pendulum,
+            "typeline": None,
             "api_type": "",
             "attribute": None,
             "race": None,
@@ -284,6 +328,9 @@ def _serialize_card(
         "is_token": card.is_token,
         "frame": details["frame"],
         "card_type": card.card_type,
+        "kind": card_action_kind(card),
+        "is_pendulum": card.is_pendulum,
+        "typeline": details["typeline"],
         "api_type": details["api_type"],
         "attribute": details["attribute"],
         "race": details["race"],
@@ -294,6 +341,7 @@ def _serialize_card(
         "def_": card.def_,
         "desc": details["desc"],
         "img": img,
+        "img_large": img_large,
         "fallback_img": fallback_img,
         "xyz_count": len(xyz_mats),
         "xyz_materials": xyz_mats,
@@ -421,6 +469,8 @@ def serialize_playtest_state(
         "active_player": st.active_player,
         "phase": st.phase.value,
         "phase_order": [ph.value for ph in PHASE_ORDER],
+        "phase_labels": {ph.value: PHASE_SHORT[ph] for ph in PHASE_ORDER},
+        "phase_names": {ph.value: PHASE_NAMES[ph] for ph in PHASE_ORDER},
         "is_solo": st.is_solo,
         "perspective": persp,
         "top_player": top_player,
@@ -436,9 +486,9 @@ def serialize_playtest_state(
         "log": [
             {
                 "turn_label": entry.turn_label,
-                "message": entry.message,
+                "message": entry.message_for(viewer),
                 "actor": entry.actor,
             }
-            for entry in st.log[:80]
+            for entry in st.log[:120]
         ],
     }
