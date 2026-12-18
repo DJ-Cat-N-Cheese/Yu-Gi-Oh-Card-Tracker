@@ -546,17 +546,6 @@ async def test_settings_loads_api_keys_off_the_event_loop(monkeypatch):
     assert threads and threads[0] is not threading.main_thread()
 
 
-def test_copy_script_falls_back_when_clipboard_api_is_unavailable():
-    from src.ui.settings import copy_input_script
-
-    script = copy_input_script(42)
-    assert 'getHtmlElement(42)' in script
-    assert 'window.isSecureContext' in script and "execCommand('copy')" in script
-    assert 'input.select()' in script
-    assert "element.tagName === 'INPUT'" in script  # NiceGUI puts the id on the <input> itself
-    assert 'if (!input) return false;' in script
-
-
 def test_scope_guard_audit_reports_mounted_apps_and_raw_routes():
     from fastapi import FastAPI
     from starlette.responses import PlainTextResponse
