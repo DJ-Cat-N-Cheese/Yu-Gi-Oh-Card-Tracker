@@ -18,7 +18,7 @@ same operation. Entries are never edited or deleted. An undo is recorded as a ne
   collection's lock from load to save, so concurrent requests never lose an update.
 - `data/audit/pending.jsonl`: if writing an entry fails (disk full, permissions), the change
   itself still succeeds and the entry goes to this spool. It is retried, in order and with
-  its original timestamp, before the next entry and at startup. While entries are waiting,
+  its original timestamp, before the next entry, at startup and every 60 seconds in the background. While entries are waiting,
   every page shows a warning banner and `GET /api/v1/history/status` reports them.
 - `data/audit/blobs/<id>.json.gz`: deletes and large bulk changes keep their complete
   before/after here (gzip, `sha256` in `metadata.blob`). The entry itself holds the
