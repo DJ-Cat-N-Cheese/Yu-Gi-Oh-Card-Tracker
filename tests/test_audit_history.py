@@ -594,6 +594,16 @@ def test_query_pagination_is_newest_first(seeded):
     assert ids == sorted(ids, reverse=True)
 
 
+def test_history_page_drops_invalid_url_filters():
+    """R1-11: an invalid address filter is reported instead of silently showing everything."""
+    from src.ui.history import validate_initial_filters
+
+    filters, problems = validate_initial_filters({"source": "bogus", "until": "nope", "entity_type": "deck"})
+    assert filters["source"] is None and filters["until"] is None and filters["entity_type"] == "deck"
+    assert any("bogus" in p for p in problems) and any("nope" in p for p in problems)
+    assert validate_initial_filters({"source": "mcp"}) == ({**{k: None for k in filters}, "source": "mcp"}, [])
+
+
 def test_history_page_query_mapping():
     from src.ui.history import build_query
 
@@ -665,6 +675,8 @@ def test_history_endpoint_filters_and_paginates(api_client, seeded):
     page = api_client.get("/api/v1/history", params={"limit": 2, "offset": 2}).json()
     assert len(page["items"]) == 2 and page["has_more"]
     assert api_client.get("/api/v1/history", params={"since": "nope"}).status_code == 400
+    assert api_client.get("/api/v1/history", params={"source": "bogus"}).status_code == 400
+    assert api_client.get("/api/v1/history/status").json()["healthy"] is True
     assert api_client.get("/api/v1/history", params={"limit": 0}).status_code == 422
 
     entry_id = data["items"][0]["id"]

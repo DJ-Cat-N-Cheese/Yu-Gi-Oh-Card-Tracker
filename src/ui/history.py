@@ -4,16 +4,17 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from nicegui import run, ui
 
-from src.core.audit import SOURCES, audit
+from src.core.audit import SOURCES, _normalize_bound, audit
 from src.ui.theme import page_header
 
+# Suggestions only: the select also accepts any other entity type.
 ENTITY_TYPES = [
-    "collection", "storage", "deck", "deck_folder", "card", "catalog",
-    "price", "banlist", "settings", "api_key", "backup",
+    "collection", "storage", "deck", "deck_folder", "card", "catalog", "catalog_set",
+    "price", "banlist", "settings", "api_key", "backup", "purchase",
 ]
 ACTIONS = ["create", "update", "delete", "rename", "move", "import", "undo", "bulk_update"]
 PAGE_SIZE = 50
@@ -43,6 +44,25 @@ def build_query(filters: Mapping[str, Any], offset: int = 0, limit: int = PAGE_S
     }
 
 
+def validate_initial_filters(initial: Optional[Mapping[str, Any]]) -> Tuple[Dict[str, Any], List[str]]:
+    """Keep the URL filters that are valid; describe the ones that were dropped."""
+    filters: Dict[str, Any] = {key: (initial or {}).get(key) for key in FILTER_KEYS}
+    problems: List[str] = []
+    source = filters.get("source")
+    if source and source not in SOURCES:
+        problems.append(f"unknown source '{source}'")
+        filters["source"] = None
+    for key, end in (("since", False), ("until", True)):
+        value = filters.get(key)
+        if value:
+            try:
+                _normalize_bound(str(value), end=end)
+            except ValueError:
+                problems.append(f"invalid date '{value}' for {key}")
+                filters[key] = None
+    return filters, problems
+
+
 def format_timestamp(value: str) -> str:
     try:
         parsed = datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(timezone.utc)
@@ -66,12 +86,16 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
         "Entries are never edited or deleted; an undo is recorded as a new entry.",
     ).classes("q-mb-md")
 
-    filters: Dict[str, Any] = {key: (initial_filters or {}).get(key) for key in FILTER_KEYS}
+    filters, problems = validate_initial_filters(initial_filters)
     state = {"offset": 0}
+    if problems:
+        with ui.card().classes("w-full q-pa-sm q-mb-sm bg-amber-10").props('data-testid="history-url-warning"'):
+            ui.label("Ignored filters from the address: " + "; ".join(problems) + ".").classes("text-sm")
+    health_banner = ui.column().classes("w-full gap-0")
 
     with ui.card().classes("w-full q-pa-md"):
         with ui.row().classes("w-full items-end gap-3 flex-wrap"):
-            ui.select(ENTITY_TYPES, label="Entity type", clearable=True).props(
+            ui.select(ENTITY_TYPES, label="Entity type", clearable=True, new_value_mode="add-unique").props(
                 'outlined dense data-testid="history-filter-entity-type"'
             ).classes("min-w-[150px]").bind_value(filters, "entity_type")
             ui.input("Entity id (prefix)").props(
@@ -100,17 +124,17 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
                 'unelevated data-testid="history-apply"'
             )
             ui.button("Reset", icon="restart_alt", on_click=lambda: reset_filters()).props(
-                'flat data-testid="history-reset"'
+                'flat color=grey-4 data-testid="history-reset"'
             )
 
     status = ui.label("").classes("oy-sub q-mt-md").props('data-testid="history-status"')
     results = ui.column().classes("w-full gap-2 q-mt-sm")
     with ui.row().classes("w-full items-center justify-end gap-2 q-mt-sm"):
         prev_button = ui.button("Newer", icon="chevron_left", on_click=lambda: change_page(-1)).props(
-            'flat data-testid="history-prev"'
+            'flat color=grey-4 data-testid="history-prev"'
         )
         next_button = ui.button("Older", icon="chevron_right", on_click=lambda: change_page(1)).props(
-            'flat icon-right=chevron_right data-testid="history-next"'
+            'flat color=grey-4 data-testid="history-next"'
         )
 
     async def load() -> None:
@@ -122,13 +146,31 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
         if page is None:  # app shutting down
             return
         render(page)
+        render_health(await run.io_bound(audit.status))
+
+    def render_health(health: Optional[Dict[str, Any]]) -> None:
+        health_banner.clear()
+        if not health or health.get("healthy"):
+            return
+        with health_banner:
+            with ui.card().classes("w-full q-pa-sm bg-red-10").props('data-testid="history-health-warning"'):
+                ui.label(
+                    f"{health['pending']} history entries could not be written yet and are waiting to be "
+                    f"retried (last error: {health.get('last_error') or 'unknown'}). "
+                    "Your changes were saved; the entries will appear once writing works again."
+                ).classes("text-sm")
 
     def render(page: Dict[str, Any]) -> None:
         results.clear()
         total = page["total"]
         start = page["offset"] + 1 if page["items"] else 0
         end = page["offset"] + len(page["items"])
-        status.set_text(f"{start}–{end} of {total} entries" if total else "No history entries match these filters.")
+        if not page["items"]:
+            status.set_text("No history entries match these filters.")
+        elif total is None:
+            status.set_text(f"{start}–{end} of many entries")
+        else:
+            status.set_text(f"{start}–{end} of {total} entries")
         prev_button.set_enabled(page["offset"] > 0)
         next_button.set_enabled(page["has_more"])
         with results:
@@ -148,6 +190,8 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
                     ui.label(title).classes("text-sm font-medium")
                     with ui.row().classes("gap-2 items-center"):
                         ui.badge(entry.get("source") or "?", color="grey-8").props('data-testid="history-source"')
+                        if entry.get("via") and entry.get("via") != entry.get("source"):
+                            ui.label(f"via {entry['via']}").classes("text-xs oy-text-muted")
                         ui.label(_actor_label(entry)).classes("text-xs oy-text-muted")
                         if entry.get("operation"):
                             ui.label(entry["operation"]).classes("text-xs oy-text-muted")
@@ -171,6 +215,10 @@ def history_page(initial_filters: Optional[Mapping[str, Any]] = None) -> None:
                     ui.code(json.dumps(entry.get("after"), indent=2, ensure_ascii=False), language="json").classes(
                         "w-full max-h-80 overflow-auto"
                     )
+            if (entry.get("metadata") or {}).get("blob"):
+                ui.link("Full change (JSON)", f"/api/v1/history/{entry.get('id')}/full", new_tab=True).props(
+                    'data-testid="history-full-diff"'
+                )
             if entry.get("correlation_id"):
                 ui.button(
                     "Show related changes",

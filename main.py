@@ -25,12 +25,15 @@ from src.ui.storage import storage_page
 from src.ui.auth import complete_login_callback, login_page
 from src.ui.settings import settings_page
 from src.ui.history import history_page
+from src.core.audit import audit
 from src.ui.theme import install_global_styles
 from src.api.routes import router as api_router
 from src.services.auth_middleware import AuthenticationMiddleware
 from src.services.auth_service import get_storage_secret
 
 app.include_router(api_router)
+# Write any history entries that were spooled because a previous write failed.
+app.on_startup(audit.recover)
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
 
