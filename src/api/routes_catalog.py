@@ -286,6 +286,8 @@ class UpdateApplyRequest(BaseModel):
     include_flagged: bool = Field(False, description="With categories or all: also items flagged as suspicious "
                                                       "or where the sources disagree (not preselected)")
     dry_run: bool = Field(True, description="Default: only show what would be applied")
+    safe_only: bool = Field(False, description="Only safe items: known rarity, confirmed by Yugipedia, released, "
+                                               "sources agree (also among ``ids``)")
 
 
 def _report_summary(report: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -323,7 +325,8 @@ async def update_check(request: UpdateCheckRequest = Body(UpdateCheckRequest()))
 
 @router.get("/db/update/items", response_model=Dict[str, Any])
 async def update_items(category: Optional[str] = Query(None), language: Optional[str] = Query(None),
-                       kind: Literal["items", "conflicts", "unreleased", "local"] = Query("items"),
+                       kind: Literal["items", "conflicts", "unreleased", "local", "not_importable"] = Query("items"),
+                       rarity: Optional[str] = Query(None, description="Rarity (case-insensitive)"),
                        suspicious: Optional[bool] = Query(None),
                        limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> Dict[str, Any]:
     """Items of the last report: proposed changes, conflicts (not proposed) or skipped unreleased cards."""
@@ -333,11 +336,14 @@ async def update_items(category: Optional[str] = Query(None), language: Optional
     if not report:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No report; run a check first")
     rows = report.get({"items": "items", "conflicts": "conflict_items", "unreleased": "unreleased_items",
-                       "local": "local_disagree_items"}[kind]) or []
+                       "local": "local_disagree_items", "not_importable": "not_importable_items"}[kind]) or []
     if category:
         rows = [r for r in rows if r.get("category") == category or r.get("field") == category.split(":")[-1]]
     if language:
         rows = [r for r in rows if r.get("language") == language]
+    if rarity:
+        rows = [r for r in rows if rarity.lower() in {str(r.get("rarity_name") or "").lower(),
+                                                      str(r.get("rarity") or "").lower()}]
     if suspicious is not None:
         rows = [r for r in rows if bool(r.get("suspicious")) == suspicious]
     return {"total": len(rows), "offset": offset, "items": rows[offset:offset + limit]}
@@ -350,7 +356,8 @@ async def update_apply(request: UpdateApplyRequest = Body(UpdateApplyRequest()))
     from src.services.catalog_update import update_job
 
     try:
-        return await update_job.apply(request.ids, request.categories, request.include_flagged, request.dry_run)
+        return await update_job.apply(request.ids, request.categories, request.include_flagged, request.dry_run,
+                                      request.safe_only)
     except LookupError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except RuntimeError as exc:

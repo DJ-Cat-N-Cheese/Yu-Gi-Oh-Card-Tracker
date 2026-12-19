@@ -230,8 +230,8 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `DELETE /api/v1/db/cards/{id}/edits?part=fields` | Forget kept edits of a card (`fields`, `variants` or `all`; `variant_id=` for one variant); the next refresh restores upstream. `400` for custom cards |
 | `GET /api/v1/db/update` | Reviewed update: status and the counts of the last dry-run report (read) |
 | `POST /api/v1/db/update/check` | Fetch Yugipedia and YGOPRODeck (cached, resumable) and write a dry-run report; changes nothing. `{"languages", "refresh", "max_requests", "released_only", "wait"}`; `409` while one runs. See [Catalog.md](Catalog.md#reviewed-update-yugipedia-and-ygoprodeck) |
-| `GET /api/v1/db/update/items` | Report rows: `kind=items` (proposed), `conflicts`, `unreleased`, `local`; `category=`, `language=`, `suspicious=`, `limit`, `offset` (read) |
-| `POST /api/v1/db/update/apply` | Apply report items as local catalog edits (overlay, history): `ids`, or `categories`, or the preselected ones; `include_flagged`; default `dry_run: true`. Items changed since the check are skipped. Returns `undo_id` |
+| `GET /api/v1/db/update/items` | Report rows: `kind=items` (proposed), `conflicts`, `unreleased`, `local`, `not_importable` (unknown rarity); `category=`, `language=`, `rarity=`, `suspicious=`, `limit`, `offset` (read) |
+| `POST /api/v1/db/update/apply` | Apply report items as local catalog edits (overlay, history): `ids`, or `categories`, or the preselected ones; `include_flagged`; `safe_only` (only safe items); default `dry_run: true`. Items changed since the check and unknown rarities are never applied. Returns `undo_id` |
 | `POST /api/v1/db/update/undo` | Undo an apply (`{"apply_id"}`, default the last): values back, added cards and printings removed; cards changed since are `kept`. `404` if nothing to undo |
 | `POST /api/v1/db/refresh` | Advanced: the old raw download (`{"language": "en"}`), not reviewed; local edits are re-applied; `409` if the overlay file is damaged. Prefer `/db/update` |
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
