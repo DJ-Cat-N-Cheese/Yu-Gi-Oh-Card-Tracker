@@ -2677,10 +2677,12 @@ class ScanPage:
             logger.error(f"Hands-free frame ingestion failed: {e}")
 
     def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False):
-        """Capture-gate decision for a hands-free JPEG (None if it cannot be decoded)."""
-        import cv2
-        import numpy as np
-
+        """Capture-gate decision for a hands-free JPEG; None (= capture) if the gate cannot run."""
+        try:
+            import cv2
+            import numpy as np
+        except ImportError:  # scanner extras not installed: the scan itself reports that
+            return None
         frame = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
         if frame is None:
             return None
@@ -2688,7 +2690,11 @@ class ScanPage:
             absent = float(absent_ms) if absent_ms is not None else None
         except (TypeError, ValueError):
             absent = None
-        return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force)
+        try:
+            return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force)
+        except Exception as e:  # never lose a capture to the gate
+            logger.warning(f"Capture gate failed, capturing anyway: {e}")
+            return None
 
     async def force_copy_scan(self):
         """Manual `+1 Force Copy [F]` override for stacked identical copies."""
