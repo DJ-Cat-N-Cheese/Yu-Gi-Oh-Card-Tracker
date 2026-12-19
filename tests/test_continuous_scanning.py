@@ -629,8 +629,9 @@ def test_r1_03_hands_free_zero_raw_disk_churn_and_state_machine_sync(tmp_path):
         },
     }
 
-    with patch("src.ui.scan.scanner_service.scanner_manager", mgr):
+    with patch("src.ui.scan.scanner_service.scanner_manager", mgr), patch("src.ui.scan.ui.run_javascript") as hud:
         asyncio.run(page.handle_hands_free_frame(payload))
+        assert "triggerCapturePulse" in hud.call_args.args[0]
         asyncio.run(page.handle_hands_free_frame(dict(payload, previous_b64=fake_jpeg_b64)))
         prior = base64.b64encode(b"prior").decode("ascii")
         asyncio.run(page.handle_hands_free_frame(dict(payload, previous_b64=prior)))
@@ -638,6 +639,10 @@ def test_r1_03_hands_free_zero_raw_disk_churn_and_state_machine_sync(tmp_path):
         assert first.frames_bytes is None and duplicate.frames_bytes is None
         assert burst.frames_bytes == [b"prior", first.image_bytes]
         assert burst.image_bytes == first.image_bytes
+        mgr.max_queue_size = 3
+        asyncio.run(page.handle_hands_free_frame(payload))
+        assert "Queue full" in hud.call_args.args[0]
+        assert "triggerCapturePulse" not in hud.call_args.args[0]
 
     # Python state machine stays 100% synced across all 3 browser captures
     assert page.state_machine.total_captures == 3

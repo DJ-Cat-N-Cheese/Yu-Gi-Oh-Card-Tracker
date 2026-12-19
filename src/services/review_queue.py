@@ -284,6 +284,11 @@ def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
     alt_art_candidates = scan_result.get("alt_art_candidates") or []
     candidates = scan_result.get("candidates") or []
 
+    if raw_reason == "possible_copy":
+        return REASON_LOW_CONFIDENCE, "Possible extra copy after motion. Confirm a new placement or skip."
+    if raw_reason == "stack_outline":
+        return REASON_LOW_CONFIDENCE, "Recovered a partial card outline. Check the card and printing."
+
     if "rarity" in raw_reason or (len(distinct_rarities) > 1 and not scan_result.get("rarity_auto_accept", False)):
         detail = (
             f"Multiple rarities possible ({', '.join(distinct_rarities[:5])})"

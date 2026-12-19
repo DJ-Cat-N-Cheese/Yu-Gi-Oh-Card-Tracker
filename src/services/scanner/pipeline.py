@@ -780,6 +780,37 @@ class CardScanner:
         except Exception:
             return None
 
+    def _recover_stack(self, frame: Any) -> Optional[Any]:
+        """Retry broken/merged outlines at a finer scale, then on a light desk.
+
+        Only consider large central portraits. A stack can include the shadow
+        and sleeves, so its outer rectangle is suitable for review only.
+        """
+        h, w = frame.shape[:2]
+        if w <= h or h < 360 or np.ptp(frame[::8, ::8]) < 24:
+            return None
+
+        def plausible(box):
+            if box is None:
+                return False
+            (cx, cy), sides, _ = cv2.minAreaRect(box)
+            short, long = sorted(sides)
+            return (abs(cx - w / 2) <= w * .2 and abs(cy - h / 2) <= h * .15
+                    and .70 * h <= long <= 1.10 * h and .55 * long <= short <= .95 * long)
+
+        if h < 1440:
+            # Reduce the effective size of classic's fixed morphological kernel.
+            scale = min(1.5, 1440 / h, 2560 / w)
+            if scale > 1:
+                large = cv2.resize(frame, None, fx=scale, fy=scale)
+                box = self.find_card_contour(large)
+                if box is not None:
+                    box = np.rint(box / scale).astype(np.int32)
+                    if plausible(box):
+                        return box
+        box = self.find_card_contour_white_bg(frame)
+        return box if plausible(box) else None
+
     def detect_and_orient_card(
         self,
         frame: Any,
@@ -804,6 +835,11 @@ class CardScanner:
         else:
             contour = self.find_card_contour(frame)
 
+        recovered = False
+        if contour is None and prep_method == "classic" and not allow_fallback_crop:
+            contour = self._recover_stack(frame)
+            recovered = contour is not None
+
         if contour is None:
             if not allow_fallback_crop:
                 return None, {
@@ -826,7 +862,7 @@ class CardScanner:
         sharpness = self.compute_sharpness(warped)
         return warped, {
             "no_card_detected": False,
-            "reason": None,
+            "reason": "stack_outline" if recovered else None,
             "orientation_angle": final_angle,
             "sharpness": sharpness,
         }
@@ -1005,6 +1041,26 @@ class CardScanner:
             card_name_fuzzy=name_fuzzy,
             card_name_alternatives=name_alternatives,
         )
+
+    def read_print_strip(self, warped: Any, pendulum: bool = False, engine: str = "easyocr") -> Optional[str]:
+        """Read a small, magnified alternate window without guessing characters."""
+        if pendulum:
+            strip = warped[778:843, 12:250]
+        else:
+            # The artwork edge moves when a sleeve or lower card enters the warp.
+            strip = warped[540:697, 314:593]
+        enlarged = cv2.resize(strip, None, fx=2, fy=2, interpolation=cv2.INTER_CUBIC)
+        if engine == "easyocr":
+            hits = self.get_easyocr().readtext(
+                enlarged, detail=1, paragraph=False, allowlist="ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-"
+            )
+            pairs = [(text, conf) for _, text, conf in hits]
+        else:
+            texts, confidences, _ = self._run_ocr_on_crop(enlarged, engine=engine)
+            pairs = list(zip(texts, confidences))
+        codes = {text for text, conf in pairs
+                 if conf >= .35 and re.fullmatch(r"[A-Z0-9]{3,4}-[A-Z]{0,3}[0-9]{2,3}", text)}
+        return next(iter(codes)) if len(codes) == 1 else None
 
     def ocr_scan_tier2(
         self,
