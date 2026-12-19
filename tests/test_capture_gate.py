@@ -75,3 +75,16 @@ def test_blurry_frames_and_cooldown():
     d = gate.decide(_scene(4), now=0.5)
     assert d.reason == "cooldown" and not d.accepted
     assert gate.decide(_scene(4), now=3.0).reason == "new_card"
+
+
+def test_stack_mode_needs_motion_change_and_cooldown():
+    gate = CaptureGate()
+    card = _scene(7)
+    moved = np.roll(card, 2, axis=1)
+    assert gate.decide(card, now=0).accepted
+    assert gate.decide(moved, now=1, trigger="settled_after_motion").reason == "cooldown"
+    assert gate.decide(card, now=3, trigger="settled_after_motion").reason == "duplicate"
+    assert gate.decide(moved, now=3.5, trigger="settled_after_motion").reason == "duplicate"
+    other = cv2.warpAffine(card, cv2.getRotationMatrix2D((640, 360), 3, 1), (1280, 720))
+    assert gate.decide(other, now=4, trigger="settled_after_motion").reason == "possible_copy"
+    assert gate.decide(other, now=7, trigger="settled_after_motion").reason == "duplicate"

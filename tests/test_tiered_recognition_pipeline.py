@@ -858,3 +858,34 @@ def test_geometric_confirmation_can_skip_expensive_second_ocr(tmp_path, monkeypa
     assert report["match_result"]["auto_accept"]
     assert report["art_match_yolo"]["method"] == "orb"
     manager.scanner.ocr_scan_tier2.assert_not_called()
+
+
+@pytest.mark.parametrize("reason", ["stack_outline", "possible_copy"])
+def test_uncertain_capture_always_requires_review(reason):
+    from src.services.review_queue import should_route_to_review
+
+    match = dict(auto_accept=True, candidates=[{"card_id": 1, "set_code": "ABC-EN001"}])
+    ScannerManager._apply_capture_review(match, reason)
+    assert not match["auto_accept"] and match["ambiguity"]
+    assert should_route_to_review(match)[0]
+    assert match["review_reason"] == reason
+
+
+def test_print_strip_only_reorders_verified_review_candidates():
+    mgr = ScannerManager()
+    mgr.scanner = MagicMock()
+    mgr.scanner.read_print_strip.return_value = "ABC-EN002"
+    a = {"card_id": 1, "set_code": "ABC-EN001"}
+    b = {"card_id": 1, "set_code": "ABC-EN002"}
+    c = {"card_id": 2, "set_code": "ABC-EN002"}
+    match = dict(candidates=[a, b, c], auto_accept=False)
+    report = {"steps": []}
+    with patch.object(scanner_manager_module.ygo_service, "lookup_card_by_id_or_image",
+                      return_value=SimpleNamespace(type="Pendulum Effect Monster")):
+        mgr._review_print_strip(None, match, report, "easyocr")
+        mgr.scanner.read_print_strip.assert_not_called()
+        match["identity_confident"] = True
+        mgr._review_print_strip(None, match, report, "easyocr")
+        mgr.scanner.read_print_strip.assert_called_once_with(None, True, "easyocr")
+    assert match["candidates"] == [b, a, c]
+    assert not match["auto_accept"]
