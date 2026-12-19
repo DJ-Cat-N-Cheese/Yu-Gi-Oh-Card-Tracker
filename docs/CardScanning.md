@@ -7,7 +7,7 @@ The OpenYuGi AI Card Scanner is a **local-first, hands-free computer vision syst
 Key architectural pillars:
 
 1. **Tiered Local-First Recognition Pipeline (Tiers 0–2 + Optional Async Tier 3)** — Fast O(1) indexed lookups and targeted Region-of-Interest (ROI) OCR handle clean cards in a single pass, escalating to enhanced verification only when confidence is low.
-2. **Continuous Hands-Free Scanning & Identical-Copy Swap Detection** — A deterministic, 2-frame-debounced state machine (`CardReplacementStateMachine`) automatically captures cards on placement and detects physical card swaps—even for identical copies of the same card.
+2. **Continuous Hands-Free Scanning & Identical-Copy Swap Detection** — The browser waits for focus and the server filters duplicate frames. Use Force Copy for identical cards without a visible swap.
 3. **Multi-Frame Rarity, Edition, Language & Alt-Art Recognition** — Aggregates specular/foil, FFT directional, and LAB color features across a short frame burst, constrained by the card database. Uncertain multi-rarity sets are **never silently guessed**.
 4. **Non-Blocking Uncertainty Review Queue** — Ambiguous rarities, alt-arts, or low-confidence scans route to a persistent, keyboard-driven review queue (`ReviewQueueService`) shared with Import Tools, keeping live capture uninterrupted.
 
@@ -47,28 +47,27 @@ Before matching, `YgoApiService` maintains O(1) lookup tables keyed by:
 | Tier | Stage | Purpose & Escalation Trigger |
 | :--- | :--- | :--- |
 | **Tier 0** | **Card Gate & 4-Way Orientation** | Detects card boundaries (Contour, White-BG Contour, or YOLO-OBB), warps to canonical `600×875` upright space, checks 0°/90°/180°/270° layout orientation, and rejects non-card frames early. |
-| **Tier 1** | **Fast Local Identification** | Runs vectorized cosine-similarity art search against the local `.npz` embedding index (`art_index_yolo.npz`, pickle-free atomic NumPy archive) in parallel with single-pass targeted ROI OCR (`roi_set_id`, `roi_name`, `roi_desc`), multi-frame rarity/edition/language analysis, and O(1) DB scoring. |
+| **Tier 1** | **Fast Local Identification** | Runs vectorized cosine-similarity art search against the memory-mapped art index alongside single-pass targeted ROI OCR (`roi_set_id`, `roi_name`, `roi_desc`), multi-frame rarity/edition/language analysis, and O(1) DB scoring. |
 | **Tier 2** | **High-Accuracy Verification** | Triggered **only** when Tier 1 confidence or margin is below threshold. Applies LAB L-channel CLAHE contrast enhancement, shifted multi-crop ROI OCR, optional secondary OCR engine (`doctr` / `easyocr`), and ORB artwork verification. |
 | **Tier 3** | **Optional Async VLM Fallback** | Pluggable `FallbackRecognizer` protocol (`src/services/scanner/fallback.py`). Defaults to `DisabledFallbackRecognizer` (100% offline, zero downloads). Optional local (e.g., MLX/Ollama) or explicitly opted-in adapters can enrich unresolved review-queue items asynchronously without ever blocking live capture. |
 
-### Safe `.npz` Art Embeddings
-Art embeddings are stored in `art_index_yolo.npz` using standard NumPy `.npz` archives (no `pickle` deserialization) with atomic temp-file writes. Embeddings are extracted from the canonical `roi_art` crop so index entries align directly with Tier 1 query crops.
+### Evidence used for automatic acceptance
+
+The scanner compares the two best distinct artwork IDs. A YOLO score below 0.90 or a gap below 0.06 can suggest a card for review but cannot confirm it. When a scan is unresolved, ORB checks local references for geometrically consistent features across the artwork before running more OCR. The scanner can reuse existing index vectors while adding newly available images on index load.
+
+Set-code format and catalog membership help rank OCR readings. The original OCR confidence must reach 70% for automatic acceptance. Conflicting codes, passcodes, exact names or incompatible artwork go to review. Thresholds are heuristics, not estimates of real-world accuracy.
+
+### Final verification
+
+Both tiers use the existing independent artwork check before accepting a printing. It compares all available candidate artworks at both orientations. It can confirm an identity while leaving the printing in review. The scanner stores normalized reference vectors in memory-mapped NumPy files with an `art_index.json` manifest.
 
 ---
 
-## 4. Continuous Hands-Free Scanning & Identical-Copy Swap Detection
+## 4. Continuous hands-free scanning
 
-Hands-free ingestion is driven by `CardReplacementStateMachine` (`src/services/scanner/session_state.py`), a pure-Python deterministic state machine mirrored by the browser HUD loop.
-
-### Lifecycle States (`ScanSessionState`)
-`IDLE` → `SETTLING` → `CAPTURE_READY` → `LOCKED_STATIONARY` → (`ABSENT_DEBOUNCE` or `SWAP_DETECTED`) → `SETTLING`
-
-1. **Placement & Settle**: When a card enters the frame and remains calm (`motion_mad <= 5.0`) for `settle_frames` (default `2`), the machine emits a capture trigger (`INITIAL_PRESENT` or `PRESENT_AFTER_ABSENT`) and locks onto the card's pose and visual signature.
-2. **Stationary Lock**: Sub-threshold camera jitter while the same card sits undisturbed produces **zero** duplicate triggers.
-3. **2-Frame-Debounced Physical Swap Detection**: While `LOCKED_STATIONARY`, three independent physical signals unlock and re-arm capture so even **identical copies of the same card** (identical `dhash`) are captured reliably without requiring manual clicks:
-   * **Signal 1 — Removal / Motion Burst**: Card absent for `2` consecutive frames (`ABSENT_DEBOUNCE`), or an inter-frame motion burst (`motion_mad >= 14.0` for `2` frames, e.g., hand swipe).
-   * **Signal 2 — Physical Pose Shift (Drop-on-Top)**: Sustained displacement (`>= 10 px` or `>= 2.5%` normalized), rotation (`>= 1.5°`), or scale delta (`>= 5%`) across `2` consecutive frames (`POSE_SHIFT`).
-   * **Signal 3 — Subtle Visual / Illumination Shift**: Sustained aligned crop `1 - NCC >= 0.085`, border MAD delta `>= 8.0`, histogram delta `>= 0.12`, or glare/edge shift across `2` consecutive frames (`SUBTLE_VISUAL_SHIFT`), or large perceptual hash jump (`dhash >= 10/64` bits, `DIFFERENT_CARD_DHASH`).
+1. **Placement**. The browser samples every 100 ms. It waits for three still ticks near peak focus and enforces a two-second cooldown between captures.
+2. **Capture**. The browser sends the two most recent settled frames as one scan before the user swaps cards. The worker aligns the earlier frame using nine artwork regions and discards it if the images disagree. The latest frame supplies the OCR reading. Missing or duplicate samples fall back to a single frame.
+3. **Replacement**. Two absent or high-motion ticks unlock capture. A sustained perceptual hash change can also trigger a new capture. The server checks the primary frame for blur and duplicates before submitting the pair.
 4. **Force Copy Fallback**: If a stack of identical cards is placed with zero measurable pose or illumination change, pressing **Force Copy** (or keyboard shortcut) emits an explicit `FORCE_COPY` capture without interrupting the session.
 5. **Slot Tracking (`SessionSlotTracker`)**: Automatically increments binder page/slot labels (e.g., `Binder 1 / P1-S1` → `P1-S2`) with rewind support on undo.
 
@@ -88,10 +87,11 @@ Database rarity strings are mapped into six visual tiers:
 6. `Textured Holo` (Ultimate, Collector's, Quarter Century Secret, Starlight, Ghost, Pharaoh's, etc.)
 
 ### Multi-Frame Features & Non-Guessing Abstention
-* Extracts per-frame and temporal features across a short burst (typically 3–5 frames): specular highlight centroid travel, 96×96 directional FFT ratios (diagonal Secret Rare crosshatch vs. cardinal texture), LAB chroma/luminance variance across `roi_art`, `roi_name`, and outer border strips.
+* Extracts per-frame and temporal features across a short burst (two frames in hands-free mode, up to five in the worker): specular highlight centroid travel, 96×96 directional FFT ratios (diagonal Secret Rare crosshatch vs. cardinal texture), LAB chroma/luminance variance across `roi_art`, `roi_name`, and outer border strips.
 * **Database-Constrained Resolution (`constrain_with_db_rarities`)**:
   * **Single-rarity printing**: If the matched set code only exists in one rarity in the database, the printing resolves deterministically without guessing.
-  * **Multi-rarity printing (e.g., `RA01` / Rarity Collection sets)**: Auto-accepts **only** when `frame_count >= 3`, top probability `>= 0.95` (`DEFAULT_TAU_CONF`), and margin over runner-up `>= 0.45` (`DEFAULT_TAU_MARGIN`).
+  * **Multi-rarity printing (e.g., `RA01` / Rarity Collection sets)**: Auto-accepts **only** when `frame_count >= 2`, top probability `>= 0.95` (`DEFAULT_TAU_CONF`), and margin over runner-up `>= 0.45` (`DEFAULT_TAU_MARGIN`).
+  * The winning visual tier must also lead before catalog filtering with at least half the total probability. A localized change in name brightness, artwork color or border color must exceed the background change by at least four LAB units in temporal standard deviation. Flat bursts and visual Common predictions stay in review for mixed-rarity printings.
   * **Single-frame safety guard**: Multi-rarity sets never auto-accept from a single frame—they always route to the Review Queue.
 * **Optional Local Calibration**: Users can calibrate a temperature-scaled `CalibratedLogReg` model to their specific webcam and lighting setup, saved locally to `data/rarity_calibration.json`.
 
@@ -120,7 +120,7 @@ Both the Scanner (`source="scan"`) and Import Tools (`source="import"`) feed the
 The **Debug Lab** tab exposes pipeline diagnostics and tuning controls:
 * **Preprocessing Modes**: Classic (dark mat), Classic (White BG), or YOLO-OBB (`yolov8n-obb` / `yolo26l-obb`) for cluttered desks.
 * **OCR Engine**: `EasyOCR` (fast default) or `DocTR` (higher accuracy on small/non-English text).
-* **Art Index Rebuild**: Click **Index Images** to build or refresh `art_index_yolo.npz` from `data/images`.
+* **Art Index Rebuild**: Click **Index Images** to build or refresh the on-disk index from `data/images`.
 * **Visualizations**: Inspect the raw capture, `600×875` perspective warp, and ROI overlay boxes (`roi_name`, `roi_art`, `roi_set_id`, `roi_1st_ed`).
 
 ### Common Issues

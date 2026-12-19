@@ -17,6 +17,7 @@ class OCRResult(BaseModel):
     roi_desc_text: Optional[str] = None
     # The name was matched approximately (OCR slip), not exactly; other real card names
     # within the same fuzzy threshold are listed, so the match is flagged ambiguous (#575).
+    conflicting_reads: bool = False
     card_name_fuzzy: bool = False
     card_name_alternatives: List[str] = Field(default_factory=list)
 

@@ -758,3 +758,16 @@ def test_r1_05_zero_tilt_static_dark_burst_does_not_auto_accept_common_over_foil
     assert res["ambiguity"] is True
     assert res["review_reason"] == "ambiguous_rarity"
     assert set(res["rarity_candidates"]) == {"Common", "Super Rare"}
+
+
+def test_db_narrowing_cannot_override_visual_winner_or_flat_burst():
+    clf = MultiFrameRarityClassifier(calibration_path=None)
+    burst = _make_rarity_burst("Ultra Rare")
+    # Removing the actual winner must not turn a remote runner-up into certainty.
+    probs = np.array([0.019, 0.00001, 0.00001, 0.98, 0.00001, 0.00001])
+    result = scanner_manager_module.constrain_with_db_rarities(probs, ["Common", "Rare"], frame_count=2)
+    assert not result["rarity_auto_accept"]
+    flat = clf.classify_frames([burst[0], burst[0]], ["Common", "Ultra Rare"])
+    assert not flat["temporal_support"] and not flat["rarity_auto_accept"]
+    pair = clf.classify_frames(burst[:2], ["Common", "Ultra Rare"])
+    assert pair["temporal_support"] and pair["pred_rarity"] == "Ultra Rare"

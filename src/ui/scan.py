@@ -423,6 +423,7 @@ function _hammingHex64(a, b) {
 }
 
 function resetHandsFreeState() {
+    window._hfPreviousCapture = null;
     window._hfState = 'idle';
     window._hfLocked = null;
     window._hfSettleCount = 0;
@@ -432,6 +433,9 @@ function resetHandsFreeState() {
 }
 
 function setHandsFreeConfig(enabled, paused, chimeEnabled, rotation) {
+    if (!enabled || paused || rotation !== window.handsFreeRotation) {
+        window._hfPreviousCapture = null;
+    }
     window.handsFreeEnabled = !!enabled;
     window.handsFreePaused = !!paused;
     window.handsFreeChimeEnabled = !!chimeEnabled;
@@ -538,7 +542,20 @@ function startHandsFreeLoop() {
             }
         }
 
+        // Reuse the last settled tick before capture. Never sample after the swap cue.
+        const previous = window._hfPreviousCapture;
+        window._hfPreviousCapture = null;
+        if (!shouldCapture && m.cardPresent && m.motionMad <= 5.0 &&
+            (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
+            performance.now() - (window._hfLastCaptureAt || 0) >= 1850) {
+            window._hfPreviousCapture = {
+                time: performance.now(),
+                image: await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82)
+            };
+        }
         if (shouldCapture) {
+            const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
+            if (!dataUrl) return;
             window._hfLastCaptureAt = performance.now();
             window._hfLocked = m;
             window._hfState = 'locked';
@@ -556,10 +573,10 @@ function startHandsFreeLoop() {
                 }
             }, 350);
 
-            const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
-            if (dataUrl && typeof emitEvent === 'function') {
+            if (typeof emitEvent === 'function') {
                 emitEvent('hands_free_frame', {
                     image_b64: dataUrl,
+                    previous_b64: previous && performance.now() - previous.time < 250 ? previous.image : null,
                     trigger: trigger,
                     metrics: {
                         card_present: m.cardPresent,
@@ -2622,7 +2639,7 @@ class ScanPage:
             self._timers.append(self.consumer_timer)
 
     async def handle_hands_free_frame(self, payload: Dict[str, Any]):
-        """Receives a downscaled 720p/0.82q frame from the browser hands-free loop and submits in memory."""
+        """Receives one or two settled frames from the browser hands-free loop and submits in memory."""
         if not payload or self.hands_free_paused:
             return
         data_url = payload.get('image_b64')
@@ -2663,8 +2680,17 @@ class ScanPage:
             self.hud_state = "Locked — Swap Card"
 
             fname = f"hf_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
-            req_id = scanner_service.scanner_manager.submit_frame_bytes(
-                content,
+            previous = payload.get("previous_b64")
+            prior = None
+            if previous and previous != data_url:
+                try:
+                    prior = base64.b64decode(previous.split(",", 1)[-1], validate=True)
+                except ValueError:
+                    pass  # A malformed optional frame must not discard the primary.
+            manager = scanner_service.scanner_manager
+            submit = manager.submit_frame_burst if prior else manager.submit_frame_bytes
+            req_id = submit(
+                [prior, content] if prior else content,
                 self._build_scan_options(hands_free=True),
                 label=f"Hands-Free ({trigger})",
                 filename=fname,

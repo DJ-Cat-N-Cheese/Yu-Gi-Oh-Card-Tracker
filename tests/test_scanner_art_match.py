@@ -448,3 +448,13 @@ class TestLazyModels(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def test_art_margin_ignores_duplicate_files_and_blocks_near_ties(tmp_path):
+    manager = ScannerManager()
+    vectors = [("1.jpg", [1., 0.]), ("1_high.jpg", [1., 0.]), ("2.jpg", [0., 1.])]
+    manager.art_index = art_store.write_index(str(tmp_path), vectors)
+    query = np.array([1., 0.])
+    assert not manager.search_art_index(query)[0]["suggestion_only"]
+    manager.art_index = art_store.write_index(str(tmp_path), vectors + [("3.jpg", [0.99, 0.1])])
+    assert manager.search_art_index(query)[0]["suggestion_only"]

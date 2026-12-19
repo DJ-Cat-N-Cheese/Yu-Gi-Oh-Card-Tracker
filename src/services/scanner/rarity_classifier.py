@@ -732,6 +732,8 @@ def constrain_with_db_rarities(
     tier_collision = len(tier_to_db.get(top1_tier, [])) > 1
     accepted = bool(
         not tier_collision
+        and top1_tier == visual_tier
+        and probs[best_tier_idx] >= 0.50
         and frame_count >= 2
         and top1_p >= tau_conf
         and margin >= tau_margin
@@ -963,14 +965,41 @@ class MultiFrameRarityClassifier:
         """
         End-to-end multi-frame rarity analysis + optional DB candidate narrowing.
         """
-        probs, _ = self.predict_tier_probs(frames_bgr)
-        return constrain_with_db_rarities(
+        probs, features = self.predict_tier_probs(frames_bgr)
+        result = constrain_with_db_rarities(
             probs,
             db_plausible_rarities=db_plausible_rarities,
             tau_conf=self.tau_conf if tau_conf is None else tau_conf,
             tau_margin=self.tau_margin if tau_margin is None else tau_margin,
             frame_count=max(1, len(frames_bgr)),
         )
+        # Subtract the broad change shared by most pixels. Auto-exposure
+        # and white balance drift alone are not evidence of a changing finish.
+        name_glint = float(features[26] - features[27])
+        art_sweep = float(features[35] - features[34])
+        border_sweep = float(features[41] - features[40])
+        # Motion on text edges can mimic a name glint. Require the signal
+        # in the region appropriate for the predicted finish. No reflection
+        # can prove Common under flat light, so abstain for mixed printings.
+        tier = result["visual_tier"]
+        if tier == "Rare":
+            # Reject subpixel shifts on printed letters. A real broad glint
+            # must survive averaging across roughly 10 x 10 pixel blocks.
+            bands = [_bgr_to_lab(_resize_img(_crop_scaled(f, ROI_NAME), 48, 5))[:, :, 0]
+                     for f in frames_bgr]
+            change = np.std(bands, axis=0) if bands else np.zeros(1)
+            cue = min(name_glint, float(np.percentile(change, 95) - np.mean(change)))
+        elif tier == "Textured Holo":
+            cue = border_sweep
+        else:
+            cue = art_sweep
+        support = len(frames_bgr) >= 2 and tier != "Common" and cue >= 4.0
+        result["temporal_support"] = support
+        if not support and len(result["rarity_candidates"]) > 1:
+            result.update(rarity_auto_accept=False, ambiguity=True, pred_rarity=None,
+                          review_reason="ambiguous_rarity")
+        return result
+
 
 
 # =============================================================================
