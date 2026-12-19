@@ -197,3 +197,34 @@ def test_lead_of_0_048_is_not_confident_without_passcode(tmp_path):
     verdict = v.verify(_card((1, 1, 1)), [(1, [(1, None)]), (2, [(2, None)])])
     assert verdict.card_id == 1 and round(verdict.margin, 3) == 0.048
     assert not verdict.confident
+
+
+@pytest.mark.parametrize("reason,raw", [("low_confidence", 42), ("close_candidates", 98),
+                                        ("fuzzy_name", 98), ("conflicting_evidence", 98)])
+def test_identity_cannot_waive_printing_and_ocr_guards(monkeypatch, reason, raw):
+    from src.services.scanner.models import OCRResult
+
+    m, _ = _manager(monkeypatch, V.Verdict(1, 1, 0.96, 0.3, True))
+    match = dict(_match(), auto_accept=False, ambiguity=True, review_reason=reason, rarity_auto_accept=True)
+    m._verify_identity(_card((1, 1, 1)), match,
+                       {"best_ocr": OCRResult(engine="t", raw_text="", set_id_conf=raw)})
+    assert match["identity_confident"] and not match["auto_accept"]
+    assert match["ambiguity"] and match["review_reason"] == reason
+
+
+@pytest.mark.parametrize("offset", [0.5, 1, 2])
+def test_translation_alone_cannot_confirm_matte_over_foil(offset):
+    from src.services.scanner.manager import _align_burst_frame
+    from src.services.scanner.rarity_classifier import MultiFrameRarityClassifier
+
+    rng = np.random.default_rng(42)
+    frame = cv2.resize(rng.integers(30, 200, (175, 120, 3), dtype=np.uint8), (600, 875))
+    moved = cv2.warpAffine(frame, np.float32([[1, 0, offset], [0, 1, offset]]),
+                           (600, 875), borderMode=cv2.BORDER_REPLICATE)
+    aligned = _align_burst_frame(frame, moved)
+    assert aligned is not None
+    if offset == 1:
+        np.testing.assert_array_equal(aligned[12:-12, 12:-12], frame[12:-12, 12:-12])
+    result = MultiFrameRarityClassifier(None).classify_frames([frame, aligned], ["Common", "Ultra Rare"])
+    assert not result["rarity_auto_accept"]
+    assert _align_burst_frame(frame, np.flip(frame, axis=1)) is None

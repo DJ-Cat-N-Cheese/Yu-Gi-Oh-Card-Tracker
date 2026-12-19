@@ -135,6 +135,37 @@ def parse_image_id_from_filename(filename: Optional[str]) -> Optional[int]:
     except ValueError:
         return None
 
+
+def _align_burst_frame(primary, extra):
+    """Correct small contour jitter before interpreting pixel changes as foil."""
+    if cv2 is None or primary.shape != extra.shape:
+        return None
+    h, w = primary.shape[:2]
+    # Compare interior artwork, excluding the common card frame. Search only
+    # small translations since both images were independently rectified.
+    if (h, w) != (875, 600):
+        return None
+    anchor = cv2.cvtColor(primary, cv2.COLOR_BGR2GRAY)
+    other = cv2.cvtColor(extra, cv2.COLOR_BGR2GRAY)
+    # Median across nine tiles tolerates a localized reflection without
+    # allowing one common logo or a shared border to identify the card.
+    tiles = []
+    for row in (190, 310, 430):
+        for col in (120, 240, 360):
+            tile = anchor[row:row + 120, col:col + 120]
+            if tile.std() < 8:
+                continue
+            search = other[row - 12:row + 132, col - 12:col + 132]
+            tiles.append(cv2.matchTemplate(search, tile, cv2.TM_CCOEFF_NORMED))
+    if len(tiles) < 5:
+        return None
+    _, peak, _, (x, y) = cv2.minMaxLoc(np.median(tiles, axis=0))
+    if peak < 0.90 or x in (0, 24) or y in (0, 24):
+        return None
+    shift = np.float32([[1, 0, 12 - x], [0, 1, 12 - y]])
+    return cv2.warpAffine(extra, shift, (w, h), borderMode=cv2.BORDER_REPLICATE)
+
+
 class ScanAborted(Exception):
     pass
 
@@ -656,6 +687,13 @@ class ScannerManager:
                 "image_url": f"/images/{fname}",
                 "method": "embedding",
             })
+        if top_matches:
+            # Standard and high-res files of the same art are not rivals.
+            best = top_matches[0]
+            rival = next((m for m in top_matches if m["image_id"] != best["image_id"]), None)
+            gap = best["score"] - rival["score"] if rival else 0.0
+            best["art_margin"] = gap
+            best["suggestion_only"] = best["score"] < 0.90 or gap < 0.06
         return top_matches
 
     def _save_debug_image(self, image, prefix="img") -> Optional[str]:
@@ -1173,7 +1211,9 @@ class ScannerManager:
                         allow_fallback_crop=allow_fallback_crop,
                     )
                     if w_extra is not None and not (isinstance(extra_meta, dict) and extra_meta.get("no_card_detected")):
-                        warped_frames.append(w_extra)
+                        aligned = _align_burst_frame(warped, w_extra)
+                        if aligned is not None:
+                            warped_frames.append(aligned)
                 except Exception:
                     pass
         report["warped_frames"] = warped_frames
@@ -1340,22 +1380,59 @@ class ScannerManager:
         report["best_ocr"] = best_ocr
         report["exit_tier"] = 1
 
-        # Off-loop O(1) matching in worker thread when DB cache is loaded
+        def match_current_read():
+            return self.find_best_match_sync(
+                best_ocr or OCRResult(engine="none", raw_text="", language="EN"),
+                report.get("art_match_yolo"),
+                threshold=ambiguity_threshold, art_threshold=art_threshold,
+                visual_rarity=report["visual_rarity"], sharpness=report["sharpness"],
+                rarity_analysis=rarity_analysis, edition_analysis=edition_analysis,
+                language_analysis=language_analysis, warped_frames=warped_frames,
+            )
+
+        checked_paths = set()
+
+        def match_with_geometry():
+            match = match_current_read()
+            if match.get("auto_accept") or match.get("review_reason") == "ambiguous_rarity":
+                return match
+            # Verify local artwork before paying for another OCR pass. Retry
+            # after Tier 2 only when OCR has found additional references.
+            paths = []
+            for cand in match.get("candidates", [])[:5]:
+                image_id = cand.get("image_id") or cand["card_id"]
+                for suffix in ("", "_high", "_cropped"):
+                    path = os.path.join(self.images_dir, f"{image_id}{suffix}.jpg")
+                    if os.path.isfile(path):
+                        paths.append(path)
+                        break
+            if not set(paths).difference(checked_paths):
+                return match
+            checked_paths.update(paths)
+            path, count = self.scanner.match_artwork(warped, sorted(checked_paths))
+            if not path or count <= 10:
+                return match
+            filename = os.path.basename(path)
+            score = min(1.0, count / 35.0)
+            prior = report.get("art_match_yolo") or {}
+            if prior.get("suggestion_only"):
+                prior = {}
+            if score < max(art_threshold, prior.get("score", 0.0)):
+                return match
+            image_id = parse_image_id_from_filename(filename)
+            if prior.get("score", 0.0) >= art_threshold and prior.get("image_id") not in (None, image_id):
+                # Do not let a second method erase a contradicting art read.
+                report["art_match_yolo"] = dict(prior, conflicting_art=True)
+            else:
+                report["art_match_yolo"] = {
+                    "filename": filename, "image_id": image_id, "score": score,
+                    "method": "orb", "image_url": f"/images/{filename}",
+                }
+            return match_current_read()
+
         match_res = None
         if self._has_loaded_db_cache():
-            ocr_for_match = best_ocr or OCRResult(engine="none", raw_text="", language="EN")
-            match_res = self.find_best_match_sync(
-                ocr_for_match,
-                report.get("art_match_yolo"),
-                threshold=ambiguity_threshold,
-                art_threshold=art_threshold,
-                visual_rarity=report["visual_rarity"],
-                sharpness=report["sharpness"],
-                rarity_analysis=rarity_analysis,
-                edition_analysis=edition_analysis,
-                language_analysis=language_analysis,
-                warped_frames=warped_frames,
-            )
+            match_res = match_with_geometry()
             report["match_result"] = match_res
 
         # Check if Tier 1 resolved cleanly (auto_accept OR high-confidence constrained multi-rarity)
@@ -1414,33 +1491,6 @@ class ScannerManager:
             if not report.get('card_type'):
                 report['card_type'] = next((r.card_type for r in ocr_results if r and r.card_type), None)
 
-            # Optional ORB art tie-breaker when top candidates have local reference images
-            art_match_for_t2 = report.get("art_match_yolo")
-            if match_res and match_res.get("candidates"):
-                ref_paths = []
-                for cand in match_res["candidates"][:5]:
-                    img_id = cand.get("image_id")
-                    if img_id:
-                        for suffix in ("", "_high", "_cropped"):
-                            p = os.path.join("data", "images", f"{img_id}{suffix}.jpg")
-                            if os.path.exists(p):
-                                ref_paths.append(p)
-                                break
-                if ref_paths:
-                    orb_path, orb_count = self.scanner.match_artwork(warped, ref_paths)
-                    if orb_path and orb_count > 10:
-                        orb_fname = os.path.basename(orb_path)
-                        orb_score = min(1.0, max(art_threshold + 0.15, orb_count / 60.0))
-                        if not art_match_for_t2 or orb_score > art_match_for_t2.get("score", 0.0):
-                            art_match_for_t2 = {
-                                "filename": orb_fname,
-                                "image_id": parse_image_id_from_filename(orb_fname),
-                                "score": orb_score,
-                                "image_url": f"/images/{orb_fname}",
-                                "method": "orb",
-                            }
-                            report["art_match_yolo"] = art_match_for_t2
-
             best_ocr = self._pick_best_ocr_from_list(ocr_results) or best_ocr
             if hasattr(self.scanner, "detect_language_detailed"):
                 try:
@@ -1465,20 +1515,7 @@ class ScannerManager:
             report["best_ocr"] = best_ocr
 
             if self._has_loaded_db_cache():
-                ocr_for_match = best_ocr or OCRResult(engine="none", raw_text="", language="EN")
-                match_res = self.find_best_match_sync(
-                    ocr_for_match,
-                    art_match_for_t2,
-                    threshold=ambiguity_threshold,
-                    art_threshold=art_threshold,
-                    visual_rarity=report['visual_rarity'],
-                    sharpness=report["sharpness"],
-                    rarity_analysis=rarity_analysis,
-                    edition_analysis=edition_analysis,
-                    language_analysis=language_analysis,
-                    warped_frames=warped_frames,
-                )
-                report["match_result"] = match_res
+                report["match_result"] = match_with_geometry()
 
         # Every match (tier 1 or tier 2) is confirmed by its artwork before it is trusted (#626)
         final_match = report.get("match_result")
@@ -1585,10 +1622,12 @@ class ScannerManager:
             match_res["review_reason"] = "ocr_disagrees"
         match_res["candidates"] = mine + [c for c in candidates if c.get("card_id") != verdict.card_id]
         match_res["card_confidence"] = max(float(match_res.get("card_confidence", 0.0)), verdict.score)
-        if not match_res.get("auto_accept") and match_res.get("review_reason") in (None, "low_confidence", "close_candidates", "fuzzy_name"):
+        if not match_res.get("auto_accept") and match_res.get("review_reason") == "low_confidence":
             # Identity is settled by the art; only the printing (set code) decides auto-accept.
             sc = float(match_res.get("set_code_confidence", 0.0))
-            if sc >= 0.70 and not match_res.get("ambiguous_printing") and match_res.get("rarity_auto_accept", True):
+            raw = float(getattr(report.get("best_ocr"), "set_id_conf", 0.0) or 0.0)
+            if (raw >= 70 and sc >= 0.70 and not match_res.get("ambiguous_printing")
+                    and match_res.get("rarity_auto_accept", False)):
                 match_res["auto_accept"] = True
                 match_res["ambiguity"] = False
                 match_res["review_reason"] = None
@@ -1630,12 +1669,23 @@ class ScannerManager:
         ranked = sorted(valid, key=_rank, reverse=True)
         best = ranked[0].model_copy()
 
+        # Different crops of the same pixels are correlated. Never turn
+        # incompatible reads into a synthetic high-confidence printing.
+        codes = {r.set_id.strip().upper() for r in valid if r.set_id}
+        ids = {r.card_passcode for r in valid if r.card_passcode}
+        names = {normalize_card_name(r.card_name) for r in valid if r.card_name and not r.card_name_fuzzy}
+        best.conflicting_reads = any(r.conflicting_reads for r in valid) or any(
+            len(values) > 1 for values in (codes, ids, names)
+        )
+
         # Enrich missing fields (passcode, card_name, card_type) from corroborating passes
         for other in ranked[1:]:
             if not best.card_passcode and other.card_passcode:
                 best.card_passcode = other.card_passcode
             if not best.card_name and other.card_name:
                 best.card_name = other.card_name
+                best.card_name_fuzzy = other.card_name_fuzzy
+                best.card_name_alternatives = list(other.card_name_alternatives)
             if not best.card_type and other.card_type:
                 best.card_type = other.card_type
             if not best.atk and other.atk:
@@ -2084,12 +2134,14 @@ class ScannerManager:
 
                 # C. Art Match (40 exact variant art / 35 card-level art)
                 art_matched_variant = False
+                art_matched_card = False
                 if art_id is not None:
                     if variant.image_id == art_id:
                         score += 40.0
                         art_matched_variant = True
                     elif (getattr(card, 'card_images', None) and any(img.id == art_id for img in card.card_images)) or card.id == art_id:
                         score += 35.0
+                        art_matched_card = True
 
                 # C2. Card Type Bonus (+10)
                 if ocr_res.card_type and card.type:
@@ -2132,7 +2184,7 @@ class ScannerManager:
                         "_set_score": set_score,
                         "_name_matched": name_matched,
                         "_passcode_matched": passcode_matched,
-                        "_art_matched_variant": art_matched_variant,
+                        "_art_supported": art_matched_variant or art_matched_card,
                     }
                     scored_variants.append(candidate_entry)
 
@@ -2174,7 +2226,6 @@ class ScannerManager:
             v for v in scored_variants
             if v['set_code'] == top['set_code']
             and v['card_id'] == top['card_id']
-            and v['score'] >= top['score'] - 5.0
         ]
 
         distinct_rarities = sorted({v['rarity'] for v in same_code_variants if v.get('rarity')})
@@ -2196,11 +2247,12 @@ class ScannerManager:
             card_signals += 0.35
         if top["_passcode_matched"]:
             card_signals += 0.45
-        if art_id is not None and (top["_art_matched_variant"] or art_score >= art_threshold):
+        art_confirmed = top["_art_supported"] and not (art_match or {}).get("suggestion_only")
+        if art_confirmed:
             card_signals += 0.35 * min(1.0, art_score)
         card_confidence = min(1.0, card_signals)
 
-        if art_id is not None and art_score >= art_threshold:
+        if art_confirmed:
             art_confidence = min(1.0, max(0.0, art_score))
         elif len(distinct_image_ids) <= 1:
             art_confidence = 1.0
@@ -2238,6 +2290,8 @@ class ScannerManager:
                 rarity_confidence = float(constrained.get("rarity_confidence", 0.0))
                 rarity_margin = float(constrained.get("rarity_margin", 0.0))
                 rarity_auto_accept = bool(constrained.get("rarity_auto_accept", False))
+                if rarity_analysis.get("temporal_support") is False:
+                    rarity_auto_accept = False
 
                 if rarity_auto_accept and constrained.get("pred_rarity"):
                     winning_rarity = constrained["pred_rarity"]
@@ -2333,22 +2387,32 @@ class ScannerManager:
                 ambiguous = True
                 if review_reason is None:
                     review_reason = "ambiguous_art"
-        elif len(distinct_image_ids) > 1 and not (art_id is not None and art_score >= art_threshold):
+        elif len(distinct_image_ids) > 1 and (not art_confirmed or art_id != top.get("image_id")):
             ambiguous = True
             if review_reason is None:
                 review_reason = "ambiguous_art"
 
-        # Guard C: Matching Ambiguity (Top 2 distinct set codes have close scores)
-        if len(scored_variants) > 1:
-            second = scored_variants[1]
-            if top['score'] - second['score'] < threshold and top['set_code'] != second['set_code']:
-                ambiguous = True
-                if review_reason is None:
-                    review_reason = "close_candidates"
+        # Compare distinct printings, even when several rarity rows hide the runner-up.
+        rival = next((v for v in scored_variants if
+                      (v["card_id"], v["set_code"]) != (top["card_id"], top["set_code"])), None)
+        if rival and top["score"] - rival["score"] < threshold:
+            ambiguous = True
+            review_reason = review_reason or "close_candidates"
+
+        conflict = (
+            ocr_res.conflicting_reads
+            or (art_match and art_match.get("conflicting_art"))
+            or (passcode_id is not None and passcode_id != top["card_id"])
+            or (ocr_norm_name and not name_fuzzy and not top["_name_matched"])
+            or (art_id is not None and not top["_art_supported"])
+        )
+        if conflict:
+            ambiguous = True
+            review_reason = review_reason or "conflicting_evidence"
 
         # Guard C2: a fuzzy name read is never enough on its own. Another real card name
         # within the fuzzy threshold, or no artwork confirmation, routes to review (#575).
-        if name_fuzzy and (name_alternatives or art_id is None):
+        if name_fuzzy and (name_alternatives or not art_confirmed):
             ambiguous = True
             if review_reason is None:
                 review_reason = "fuzzy_name"
@@ -2395,6 +2459,7 @@ class ScannerManager:
             and not is_blurry
             and overall_confidence >= 0.80
             and card_confidence >= 0.75
+            and ocr_conf_norm >= 0.70
             and set_code_confidence >= 0.70
             and rarity_gate_ok
         )

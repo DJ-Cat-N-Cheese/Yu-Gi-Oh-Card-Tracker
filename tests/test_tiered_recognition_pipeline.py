@@ -803,3 +803,58 @@ def test_fuzzy_name_scores_lower_and_never_auto_accepts_alone():
     # Even with the artwork confirmed, another equally close real name keeps it in review.
     art = {"filename": "53129443_cropped.jpg", "score": 0.92}
     assert match(art, card_name_fuzzy=True, card_name_alternatives=["Dark Hale"])["review_reason"] == "fuzzy_name"
+
+
+def test_conflicting_card_signals_cannot_confirm_printing():
+    manager = ScannerManager()
+    manager.scanner = CardScanner()
+    card = _make_card(53129443, "Dark Hole", [("LOB-EN052", "Super Rare", 53129443)])
+    read = OCRResult(engine="easyocr", raw_text="", set_id="LOB-EN052", set_id_conf=97)
+    wrong_art = {"filename": "11111111.jpg", "score": 0.99}
+    for ocr, art in [
+        (read, wrong_art),
+        (read.model_copy(update={"card_name": card.name}), wrong_art),
+        (read.model_copy(update={"card_name": card.name, "card_passcode": "11111111"}), None),
+    ]:
+        match = manager.find_best_match_sync(ocr, art, cards_override=[card])
+        assert not match["auto_accept"]
+        assert match["review_reason"] == "conflicting_evidence"
+
+    other = read.model_copy(update={"set_id": "LOB-EN053", "card_name": card.name})
+    merged = manager._pick_best_ocr_from_list([read, other])
+    assert not manager.find_best_match_sync(merged, None, cards_override=[card])["auto_accept"]
+    fuzzy = OCRResult(engine="easyocr", raw_text="", card_name=card.name,
+                      card_name_fuzzy=True, card_name_alternatives=["Dark Hale"])
+    merged = manager._pick_best_ocr_from_list([read, fuzzy])
+    assert merged.card_name_fuzzy and merged.card_name_alternatives == ["Dark Hale"]
+
+
+def test_catalog_membership_does_not_inflate_ocr_confidence():
+    scanner = CardScanner()
+    scanner.valid_set_codes = {"LOB-EN052"}
+    assert scanner._parse_set_id(["LOB-EN052"], [0.12]) == ("LOB-EN052", 0.12, "EN")
+
+
+def test_geometric_confirmation_can_skip_expensive_second_ocr(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    images = tmp_path / "data" / "images"
+    images.mkdir(parents=True)
+    (images / "53129443.jpg").touch()
+    card = _make_card(53129443, "Dark Hole", [("LOB-EN052", "Super Rare", 53129443)])
+    service = YugiohService()
+    service._cards_cache["en"] = [card]
+    service._rebuild_card_lookups("en", [card])
+    manager = ScannerManager()
+    manager.scanner = MagicMock()
+    manager.scanner._normalize_card_name = normalize_card_name
+    frame = np.zeros((875, 600, 3), dtype=np.uint8)
+    manager.scanner.detect_and_orient_card.return_value = frame, {"sharpness": 200}
+    manager.paused = False
+    manager.scanner.ocr_scan_rois.return_value = OCRResult(
+        engine="easyocr", raw_text="", set_id="LOB-EN052", set_id_conf=98)
+    manager.scanner.match_artwork.return_value = ("53129443.jpg", 42)
+    with patch.object(scanner_manager_module, "ygo_service", service):
+        report = manager._process_scan(frame, {"tracks": ["easyocr"]})
+    assert report["match_result"]["auto_accept"]
+    assert report["art_match_yolo"]["method"] == "orb"
+    manager.scanner.ocr_scan_tier2.assert_not_called()

@@ -1261,7 +1261,9 @@ class CardScanner:
             else:
                 score -= (list_index * 0.01)
 
-            return raw_code, score
+            # Catalog membership and position rank candidates, but they
+            # cannot make a weak OCR observation more certain.
+            return raw_code, score, min(1.0, max(0.0, base_conf))
 
         # A. Line-by-line Search
         for i, text in enumerate(texts):
@@ -1297,8 +1299,8 @@ class CardScanner:
                 # Basic sanity check: Number part must be digits OR the code must be valid in DB
                 # This allows codes like SHSP-ENSE1 to pass through if they exist in the DB
                 if num_part.isdigit() or code in self.valid_set_codes:
-                    v_code, v_score = validate_and_score(code, region, base_conf, i)
-                    candidates.append((v_code, v_score, region))
+                    v_code, v_score, confidence = validate_and_score(code, region, base_conf, i)
+                    candidates.append((v_code, v_score, region, confidence))
 
         # B. Fallback: Full Text Regex
         if not candidates and full_text:
@@ -1313,8 +1315,8 @@ class CardScanner:
                 # Allows SHSP-ENSE1 if it is valid
                 code_direct = f"{prefix}-{region}{number_raw}" if region else f"{prefix}-{number_raw}"
                 if code_direct in self.valid_set_codes:
-                    v_code, v_score = validate_and_score(code_direct, region, 0.4, 5)
-                    candidates.append((v_code, v_score, region))
+                    v_code, v_score, confidence = validate_and_score(code_direct, region, 0.4, 5)
+                    candidates.append((v_code, v_score, region, confidence))
 
                 # 2. Try Typo Fixes
                 number_fixed = normalize_number_part(number_raw)
@@ -1323,20 +1325,20 @@ class CardScanner:
 
                 if number_fixed.isdigit() or code_fixed in self.valid_set_codes:
                     # Use a moderate index for fallback (e.g., 5) to avoid huge penalties but not boost as "early"
-                    v_code, v_score = validate_and_score(code_fixed, region_fixed, 0.4, 5)
-                    candidates.append((v_code, v_score, region_fixed))
+                    v_code, v_score, confidence = validate_and_score(code_fixed, region_fixed, 0.4, 5)
+                    candidates.append((v_code, v_score, region_fixed, confidence))
 
         if not candidates:
             return None, 0.0, "EN"
 
         candidates.sort(key=lambda x: x[1], reverse=True)
-        best_id, best_score, best_region = candidates[0]
+        best_id, _, best_region, best_confidence = candidates[0]
 
         lang = "EN"
         if best_region in REGION_TO_LANGUAGE_MAP:
             lang = REGION_TO_LANGUAGE_MAP[best_region]
 
-        return best_id, best_score, lang
+        return best_id, best_confidence, lang
 
     def detect_edition_detailed(
         self,
@@ -1536,7 +1538,8 @@ class CardScanner:
         best_match_count = 0
         best_image_path = None
 
-        for ref_path in reference_paths:
+        runner_up = 0
+        for ref_path in dict.fromkeys(reference_paths):
             try:
                 ref_img = cv2.imread(ref_path)
                 if ref_img is None: continue
@@ -1553,7 +1556,24 @@ class CardScanner:
 
                 matches = bf.match(scan_des, des)
                 good_matches = [m for m in matches if m.distance < 60]
-                count = len(good_matches)
+                # Similar-looking textures produce many accidental descriptor
+                # matches. Require one coherent transform across the artwork.
+                if len(good_matches) < 11:
+                    continue
+                src = np.float32([scan_kp[m.queryIdx].pt for m in good_matches])
+                dst = np.float32([kp[m.trainIdx].pt for m in good_matches])
+                transform, mask = cv2.estimateAffinePartial2D(
+                    src, dst, method=cv2.RANSAC, ransacReprojThreshold=4.0
+                )
+                if transform is None or mask is None:
+                    continue
+                inliers = src[mask.ravel() != 0]
+                count = len(inliers)
+                if count < max(11, 0.35 * len(good_matches)):
+                    continue
+                if cv2.contourArea(cv2.convexHull(inliers)) < 0.05 * w * h:
+                    continue
+                runner_up = max(runner_up, min(count, best_match_count))
 
                 if count > best_match_count:
                     best_match_count = count
@@ -1562,7 +1582,7 @@ class CardScanner:
             except Exception as e:
                 logger.error(f"Error matching artwork for {ref_path}: {e}")
 
-        if best_match_count > 10:
+        if best_match_count > 10 and best_match_count >= 1.3 * runner_up:
             return best_image_path, best_match_count
 
         return None, 0

@@ -630,8 +630,14 @@ def test_r1_03_hands_free_zero_raw_disk_churn_and_state_machine_sync(tmp_path):
     }
 
     with patch("src.ui.scan.scanner_service.scanner_manager", mgr):
-        for _ in range(3):
-            asyncio.run(page.handle_hands_free_frame(payload))
+        asyncio.run(page.handle_hands_free_frame(payload))
+        asyncio.run(page.handle_hands_free_frame(dict(payload, previous_b64=fake_jpeg_b64)))
+        prior = base64.b64encode(b"prior").decode("ascii")
+        asyncio.run(page.handle_hands_free_frame(dict(payload, previous_b64=prior)))
+        first, duplicate, burst = mgr.scan_queue
+        assert first.frames_bytes is None and duplicate.frames_bytes is None
+        assert burst.frames_bytes == [b"prior", first.image_bytes]
+        assert burst.image_bytes == first.image_bytes
 
     # Python state machine stays 100% synced across all 3 browser captures
     assert page.state_machine.total_captures == 3
