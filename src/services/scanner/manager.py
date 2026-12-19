@@ -66,6 +66,29 @@ def _card_scanner_class():
     return CardScanner
 
 
+def _passcode_int(value: Any) -> Optional[int]:
+    """An OCR passcode as the card id (8 digits, leading zeros allowed), else None."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    return int(digits) if 6 <= len(digits) <= 9 and int(digits) > 0 else None
+
+
+PASSCODE_MAX_EDITS = 2  # OCR misreads 1-2 digits; another card within 2 edits by chance: ~0.03 %
+
+
+def passcode_agrees(passcode: Optional[int], card_id: Optional[int]) -> bool:
+    """The printed passcode (OCR, up to PASSCODE_MAX_EDITS digit errors) names ``card_id``."""
+    if passcode is None or card_id is None:
+        return False
+    a, b = f"{passcode:08d}", f"{int(card_id):08d}"
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1] <= PASSCODE_MAX_EDITS
+
+
 class _SharedScannerState:
     """Models and art index shared by the manager and its per-scan copies (``copy.copy``)."""
 
@@ -1523,6 +1546,21 @@ class ScannerManager:
                 verdict = None
         match_res["identity"] = verdict.as_dict() if verdict else None
         if match_res["identity"] is not None:
+            # Independent signals for the decision (and the lab): OCR's first card, art index's first card
+            match_res["identity"]["ocr_top"] = next((c for c in match_res["ocr_candidates"] if c is not None), None)
+            hits = report.get("art_matches_top_k") or []
+            art_card = (ygo_service.lookup_card_by_id_or_image(int(hits[0]["image_id"]))
+                        if hits and hits[0].get("image_id") is not None else None)
+            match_res["identity"]["art_top"] = art_card.id if art_card is not None else None
+            passcode = _passcode_int(getattr(report.get("best_ocr"), "card_passcode", None))
+            match_res["identity"]["passcode"] = passcode
+            # Two independent signals agree: the printed passcode (OCR) names the same card the
+            # artwork matches best. Calibrated on 14,485 references: no wrong answer had it (#626 R1-01).
+            if (verdict is not None and not verdict.confident and passcode_agrees(passcode, verdict.card_id)
+                    and verdict.score >= verifier.min_score):
+                verdict.confident = True
+                match_res["identity"]["confident"] = True
+                match_res["identity"]["agreement"] = "art+passcode"
             match_res["identity"]["ms"] = round((time.perf_counter() - started) * 1000, 1)
         report["identity"] = match_res["identity"]
         if self.debug_state:

@@ -8,7 +8,7 @@ features, both 0 and 180 degrees) and compares it with every artwork of each can
 
 A missing reference image is fetched through the app's image manager (a few per scan at
 most), so cards that were never browsed can still be confirmed. Measured on 49 labelled
-real frames (tools/scan_bench): correct matches score >= 0.74, wrong ones <= 0.70.
+real frames against 14,485 references (tools/scan_bench): see VERIFY_MIN_MARGIN.
 """
 from __future__ import annotations
 
@@ -24,9 +24,10 @@ logger = logging.getLogger(__name__)
 
 # Calibrated on the labelled real set (see module docstring and the PR benchmark).
 VERIFY_MIN_SCORE = 0.72
-VERIFY_MIN_MARGIN = 0.04
-VERIFY_STRONG_SCORE = 0.80  # a strong match needs less margin (other printings/reprints sit close)
-VERIFY_STRONG_MARGIN = 0.03
+# Recalibrated on the owner's 14,485 reference images (#626 R1-01): an absolute score is not
+# safe (a wrong card reached 0.85 on a degraded frame), the lead over the next card is. Narrow
+# leads are accepted only when the printed passcode agrees (ScannerManager._verify_identity).
+VERIFY_MIN_MARGIN = 0.045
 MAX_FETCHES_PER_SCAN = 4
 REF_CACHE_SIZE = 512
 CARD_SIZE = (600, 875)
@@ -74,8 +75,6 @@ class ArtVerifier:
         # Thresholds (the Debug Lab can change them until restart)
         self.min_score = VERIFY_MIN_SCORE
         self.min_margin = VERIFY_MIN_MARGIN
-        self.strong_score = VERIFY_STRONG_SCORE
-        self.strong_margin = VERIFY_STRONG_MARGIN
         self._cache: "OrderedDict[str, Any]" = OrderedDict()
         self._lock = threading.Lock()
 
@@ -185,7 +184,6 @@ class ArtVerifier:
         margin = top - (ranked[1][1] if len(ranked) > 1 else 0.0)
         min_score = self.min_score if min_score is None else min_score
         min_margin = self.min_margin if min_margin is None else min_margin
-        confident = (top >= min_score and margin >= min_margin) or (
-            top >= max(min_score, self.strong_score) and margin >= self.strong_margin)
+        confident = top >= min_score and margin >= min_margin
         return Verdict(top_id, best_image[top_id], top, margin, confident, scores=scores,
                        image_ids=best_image, rotation=best_rot[top_id], unverifiable=unverifiable)

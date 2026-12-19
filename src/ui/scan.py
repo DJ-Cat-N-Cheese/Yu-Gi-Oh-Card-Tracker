@@ -3324,9 +3324,7 @@ class ScanPage:
         with ui.row().classes('w-full gap-6 flex-wrap'):
             if verifier is not None:
                 for attr, label, lo, hi, step in (("min_score", "Verify min score", 0.5, 0.95, 0.01),
-                                                  ("min_margin", "Verify min margin", 0.0, 0.2, 0.005),
-                                                  ("strong_score", "Strong score", 0.6, 0.99, 0.01),
-                                                  ("strong_margin", "Strong margin", 0.0, 0.1, 0.005)):
+                                                  ("min_margin", "Verify min margin", 0.0, 0.2, 0.005)):
                     with ui.column().classes('w-48 gap-0'):
                         ui.label(label).classes('text-xs text-gray-400')
                         ui.slider(min=lo, max=hi, step=step, value=getattr(verifier, attr),
@@ -3374,6 +3372,8 @@ class ScanPage:
             ui.label(f"Benchmark failed: {state['error']}").classes('text-negative')
         elif 'top1' in state:
             prec = state['confident_precision']
+            ui.label(f"Settings: {state['frames']} frames at {state['resolution']}, rotation {state['rotation']}°, "
+                     f"{state['references']} reference images indexed (same as `bench --live`)").classes('text-xs text-gray-400')
             ui.label(f"top-1 {state['top1']:.0%} · top-5 {state['top5']:.0%} · confident {state['confident']}/"
                      f"{state['frames']} ({'-' if prec is None else f'{prec:.0%}'} correct) · median "
                      f"{state['median_ms']:.0f} ms · failures exported to {state['export']}").classes('text-sm')

@@ -152,16 +152,36 @@ def save_label(content: bytes, card_id: int, raw_dir: str = RAW_DIR) -> str:
     return path
 
 
+LIVE_SIZE = (1280, 720)  # what hands-free capture sends (JPEG q82); same as the CLI's --live
+LIVE_QUALITY = 82
+
+
+def _as_live_frame(data: bytes) -> bytes:
+    import cv2
+    import numpy as np
+
+    frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None:
+        return data
+    if frame.shape[1] > LIVE_SIZE[0]:
+        frame = cv2.resize(frame, LIVE_SIZE, interpolation=cv2.INTER_AREA)
+    ok, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, LIVE_QUALITY])
+    return buf.tobytes() if ok else data
+
+
 def run_benchmark(rotation: int, progress: Optional[Callable[[int, int], None]] = None,
                   raw_dir: str = RAW_DIR) -> Dict[str, Any]:
-    """The live pipeline on every labelled frame; failures are exported as JSON."""
+    """The live pipeline on every labelled frame at hands-free resolution; failures exported as JSON.
+
+    Same settings as ``python -m tools.scan_bench.bench --methods current --live``.
+    """
     from src.services import scan_api
 
     frames = labelled_frames(raw_dir)
     rows = []
     for i, (path, label) in enumerate(frames):
         with open(path, "rb") as f:
-            data = f.read()
+            data = _as_live_frame(f.read())
         started = time.perf_counter()
         try:
             r = scan_api.identify(data, rotation=rotation)
@@ -184,6 +204,8 @@ def run_benchmark(rotation: int, progress: Optional[Callable[[int, int], None]] 
         "schema_version": 1,
         "frames": len(rows),
         "rotation": rotation,
+        "resolution": f"{LIVE_SIZE[0]}x{LIVE_SIZE[1]} JPEG q{LIVE_QUALITY}",
+        "references": scan_api._manager().art_index_status().get("items", 0),
         "top1": sum(bool(r["top"]) and r["top"][0] == r["label"] for r in rows) / n,
         "top5": sum(r["label"] in r["top"] for r in rows) / n,
         "confident": len(confident),

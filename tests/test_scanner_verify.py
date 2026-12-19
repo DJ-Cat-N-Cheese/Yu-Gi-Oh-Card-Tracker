@@ -157,3 +157,29 @@ def test_lab_labels_get_numbered_names(tmp_path):
     b = lab.save_label(b"two", 32353566, raw_dir=str(tmp_path))
     assert os.path.basename(a) == "32353566.jpg" and os.path.basename(b) == "32353566(1).jpg"
     assert [cid for _, cid in lab.labelled_frames(str(tmp_path))] == [32353566, 32353566]
+
+
+def test_passcode_agreement_tolerates_ocr_digit_errors():
+    from src.services.scanner.manager import passcode_agrees
+
+    assert passcode_agrees(12804813, 12801833)  # two misread digits
+    assert passcode_agrees(9877706, 98777036)  # a dropped digit
+    assert not passcode_agrees(12345678, 87654321)
+    assert not passcode_agrees(None, 12345678)
+
+
+def test_narrow_art_lead_is_confident_only_when_the_passcode_agrees(monkeypatch):
+    from src.services.scanner.models import OCRResult
+
+    narrow = V.Verdict(1, 1, 0.80, 0.01, False)
+    m, _ = _manager(monkeypatch, narrow)
+    m.art_verifier = lambda: types.SimpleNamespace(verify=lambda w, c: narrow, min_score=V.VERIFY_MIN_SCORE)
+    match = _match()
+    m._verify_identity(_card((1, 1, 1)), match, {"best_ocr": OCRResult(engine="t", raw_text="", card_passcode="00000071")})
+    assert match["identity_confident"] is True and match["identity"]["agreement"] == "art+passcode"
+
+    narrow = V.Verdict(1, 1, 0.80, 0.01, False)
+    m.art_verifier = lambda: types.SimpleNamespace(verify=lambda w, c: narrow, min_score=V.VERIFY_MIN_SCORE)
+    match = _match()
+    m._verify_identity(_card((1, 1, 1)), match, {"best_ocr": OCRResult(engine="t", raw_text="", card_passcode=None)})
+    assert match["identity_confident"] is False and match["review_reason"] == "not_sure"
