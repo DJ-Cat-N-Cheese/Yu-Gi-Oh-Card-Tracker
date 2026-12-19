@@ -148,3 +148,12 @@ def test_art_only_identity_lists_the_cards_printings(monkeypatch):
     m._verify_identity(_card((1, 1, 1)), match, {})
     assert match["candidates"][0]["card_id"] == 9 and match["candidates"][0]["set_code"] == "NIN-EN009"
     assert match["review_reason"] == "printing_unread" and match["auto_accept"] is False
+
+
+def test_lab_labels_get_numbered_names(tmp_path):
+    from src.services.scanner import lab
+
+    a = lab.save_label(b"one", 32353566, raw_dir=str(tmp_path))
+    b = lab.save_label(b"two", 32353566, raw_dir=str(tmp_path))
+    assert os.path.basename(a) == "32353566.jpg" and os.path.basename(b) == "32353566(1).jpg"
+    assert [cid for _, cid in lab.labelled_frames(str(tmp_path))] == [32353566, 32353566]
