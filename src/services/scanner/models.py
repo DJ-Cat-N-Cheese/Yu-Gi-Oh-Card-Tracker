@@ -118,6 +118,7 @@ class ScanDebugReport(BaseModel):
 
     # YOLO Art Match
     art_match_yolo: Optional[Dict[str, Any]] = None
+    identity: Optional[Dict[str, Any]] = None  # art verification verdict (#626)
 
     # Metadata
     preprocessing: str = "classic"

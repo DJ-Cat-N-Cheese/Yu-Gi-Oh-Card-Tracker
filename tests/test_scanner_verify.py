@@ -1,0 +1,150 @@
+"""Art verification of scan candidates (#626): calibrated "not sure" and candidate reordering."""
+import os
+import types
+
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+
+from src.services.scanner import verify as V  # noqa: E402
+
+
+def _card(color):
+    img = np.zeros((875, 600, 3), np.uint8)
+    img[:] = color
+    return img
+
+
+def _embed_by_color(img):
+    """Fake embedding: the mean colour of the art crop (distinct colours -> distinct cards)."""
+    return img.reshape(-1, 3).mean(axis=0) + 1.0
+
+
+def _write(dirpath, image_id, color):
+    path = os.path.join(dirpath, f"{image_id}.jpg")
+    cv2.imwrite(path, _card(color))
+    return path
+
+
+def test_confident_when_art_matches_one_candidate(tmp_path):
+    _write(tmp_path, 1, (200, 10, 10))
+    _write(tmp_path, 2, (10, 200, 10))
+    v = V.ArtVerifier(_embed_by_color, images_dir=str(tmp_path), fetch=False)
+    verdict = v.verify(_card((200, 10, 10)), [(2, [(2, None)]), (1, [(1, None)])])
+    assert verdict.card_id == 1 and verdict.confident
+    assert verdict.score > 0.99 and verdict.margin > V.VERIFY_MIN_MARGIN
+
+
+def test_not_sure_when_candidates_are_too_close(tmp_path):
+    _write(tmp_path, 1, (200, 10, 10))
+    _write(tmp_path, 2, (198, 12, 10))
+    v = V.ArtVerifier(_embed_by_color, images_dir=str(tmp_path), fetch=False)
+    verdict = v.verify(_card((200, 10, 10)), [(1, [(1, None)]), (2, [(2, None)])])
+    assert not verdict.confident
+
+
+def test_not_sure_without_references(tmp_path):
+    v = V.ArtVerifier(_embed_by_color, images_dir=str(tmp_path), fetch=False)
+    verdict = v.verify(_card((1, 2, 3)), [(5, [(5, "https://example.invalid/5.jpg")])])
+    assert verdict.card_id is None and not verdict.confident and verdict.unverifiable == [5]
+
+
+def test_upside_down_card_is_matched(tmp_path):
+    ref = np.zeros((875, 600, 3), np.uint8)
+    ref[:400] = (250, 0, 0)
+    cv2.imwrite(str(tmp_path / "7.jpg"), ref)
+    _write(tmp_path, 8, (0, 0, 250))
+
+    def embed(img):  # position-sensitive: top half vs bottom half
+        h = img.shape[0] // 2
+        return np.concatenate([img[:h].mean(axis=(0, 1)), img[h:].mean(axis=(0, 1))]) + 1.0
+
+    v = V.ArtVerifier(embed, images_dir=str(tmp_path), fetch=False)
+    verdict = v.verify(cv2.rotate(ref, cv2.ROTATE_180), [(8, [(8, None)]), (7, [(7, None)])])
+    assert verdict.card_id == 7 and verdict.rotation == 180
+
+
+def test_fetch_is_skipped_inside_an_event_loop(tmp_path, monkeypatch):
+    import asyncio
+
+    called = []
+    monkeypatch.setattr(asyncio, "run", lambda *a, **k: called.append(a))
+    v = V.ArtVerifier(_embed_by_color, images_dir=str(tmp_path))
+
+    async def inside():
+        v._fetch({1: "https://example.invalid/1.jpg"})
+
+    asyncio.new_event_loop().run_until_complete(inside())
+    assert called == []
+
+
+# --------------------------------------------------------------------------- manager integration
+
+class _FakeVerifier:
+    def __init__(self, verdict):
+        self.verdict = verdict
+        self.seen = None
+
+    def verify(self, warped, cands):
+        self.seen = cands
+        return self.verdict
+
+
+def _manager(monkeypatch, verdict):
+    from src.services.scanner.manager import ScannerManager
+
+    m = ScannerManager.__new__(ScannerManager)
+    m.debug_state = None
+    fake = _FakeVerifier(verdict)
+    monkeypatch.setattr(ScannerManager, "art_verifier", lambda self: fake)
+    monkeypatch.setattr(ScannerManager, "_identity_candidates",
+                        lambda self, match, hits: [(c["card_id"], [(c["card_id"], None)]) for c in match["candidates"]])
+    return m, fake
+
+
+def _match():
+    return {
+        "candidates": [
+            {"card_id": 1, "name": "A", "set_code": "AAA-EN001", "score": 90.0},
+            {"card_id": 2, "name": "B", "set_code": "BBB-EN002", "score": 80.0},
+        ],
+        "auto_accept": True, "ambiguity": False, "review_reason": None, "set_code_confidence": 0.9,
+    }
+
+
+def test_unconfirmed_identity_is_never_auto_accepted(monkeypatch):
+    m, _ = _manager(monkeypatch, V.Verdict(1, 1, 0.65, 0.01, False))
+    match, report = _match(), {}
+    m._verify_identity(_card((1, 1, 1)), match, report)
+    assert match["auto_accept"] is False and match["review_reason"] == "not_sure"
+    assert match["identity_confident"] is False and report["identity"]["card_id"] == 1
+
+
+def test_art_moves_the_confirmed_card_first(monkeypatch):
+    m, _ = _manager(monkeypatch, V.Verdict(2, 2, 0.9, 0.2, True))
+    match = _match()
+    m._verify_identity(_card((1, 1, 1)), match, {})
+    assert [c["card_id"] for c in match["candidates"]] == [2, 1]
+    assert match["identity_confident"] is True
+    assert match["auto_accept"] is False and match["review_reason"] == "ocr_disagrees"
+
+
+def test_confirmed_ocr_card_keeps_its_auto_accept(monkeypatch):
+    m, _ = _manager(monkeypatch, V.Verdict(1, 1, 0.9, 0.2, True))
+    match = _match()
+    m._verify_identity(_card((1, 1, 1)), match, {})
+    assert match["auto_accept"] is True and match["candidates"][0]["card_id"] == 1
+
+
+def test_art_only_identity_lists_the_cards_printings(monkeypatch):
+    from src.services.scanner import manager as mgr
+
+    card = types.SimpleNamespace(id=9, name="Nine", card_sets=[
+        types.SimpleNamespace(set_code="NIN-EN009", set_name="Nine Set", set_rarity="Rare", image_id=9, variant_id="v9")])
+    monkeypatch.setattr(mgr.ygo_service, "lookup_card_by_id_or_image", lambda cid, *a, **k: card if cid == 9 else None)
+    m, _ = _manager(monkeypatch, V.Verdict(9, 9, 0.9, 0.2, True))
+    match = _match()
+    m._verify_identity(_card((1, 1, 1)), match, {})
+    assert match["candidates"][0]["card_id"] == 9 and match["candidates"][0]["set_code"] == "NIN-EN009"
+    assert match["review_reason"] == "printing_unread" and match["auto_accept"] is False
