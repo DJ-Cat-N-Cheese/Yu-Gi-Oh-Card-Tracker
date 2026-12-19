@@ -264,12 +264,128 @@ async def put_overlay(doc: Dict[str, Any] = Body(...)) -> Dict[str, Any]:
     return {"languages": summary}
 
 
-# --------------------------------------------------------------------------- refresh
+# --------------------------------------------------------------------------- reviewed update (#632)
+
+
+class UpdateCheckRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    languages: Optional[List[str]] = Field(None, description="Default: all five")
+    refresh: bool = Field(False, description="Download both sources again instead of using the cache")
+    max_requests: Optional[int] = Field(None, ge=0, description="Real-network request budget; 0: cache only")
+    released_only: bool = Field(True, description="New cards only when Yugipedia lists them as released (TCG)")
+    wait: bool = Field(False, description="Wait for the report instead of running in the background")
+
+
+class UpdateApplyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ids: Optional[List[str]] = Field(None, description="Report item ids; picks exactly these")
+    categories: Optional[List[str]] = Field(
+        None, description="new_card, new_printing, rename, text, field, or field:<name> (e.g. field:def)")
+    include_flagged: bool = Field(False, description="With categories or all: also items flagged as suspicious "
+                                                      "or where the sources disagree (not preselected)")
+    dry_run: bool = Field(True, description="Default: only show what would be applied")
+
+
+def _report_summary(report: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    if not report:
+        return None
+    return {k: v for k, v in report.items() if not k.endswith("items")}
+
+
+@router.get("/db/update", response_model=Dict[str, Any])
+async def update_status() -> Dict[str, Any]:
+    """Status of the reviewed catalog update and the counts of the last dry-run report."""
+    from src.services.catalog_update import update_job
+
+    return {"running": update_job.running, "status": update_job.status,
+            "report": _report_summary(await _io_bound(update_job.report)),
+            "applied": (await _io_bound(update_job.applied))[-10:]}
+
+
+@router.post("/db/update/check", response_model=Dict[str, Any], dependencies=ADMIN)
+async def update_check(request: UpdateCheckRequest = Body(UpdateCheckRequest())) -> Dict[str, Any]:
+    """Fetch Yugipedia and YGOPRODeck (cached, resumable) and write a dry-run report. Changes nothing."""
+    from src.services.catalog_update import update_job
+
+    options = request.model_dump(exclude={"wait"})
+    try:
+        if request.wait:
+            return {"running": False, "report": _report_summary(await update_job.check(**options))}
+        update_job.start(**options)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"Check failed: {exc}") from exc
+    return {"running": True, "status": update_job.status}
+
+
+@router.get("/db/update/items", response_model=Dict[str, Any])
+async def update_items(category: Optional[str] = Query(None), language: Optional[str] = Query(None),
+                       kind: Literal["items", "conflicts", "unreleased", "local"] = Query("items"),
+                       suspicious: Optional[bool] = Query(None),
+                       limit: int = Query(100, ge=1, le=1000), offset: int = Query(0, ge=0)) -> Dict[str, Any]:
+    """Items of the last report: proposed changes, conflicts (not proposed) or skipped unreleased cards."""
+    from src.services.catalog_update import update_job
+
+    report = await _io_bound(update_job.report)
+    if not report:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No report; run a check first")
+    rows = report.get({"items": "items", "conflicts": "conflict_items", "unreleased": "unreleased_items",
+                       "local": "local_disagree_items"}[kind]) or []
+    if category:
+        rows = [r for r in rows if r.get("category") == category or r.get("field") == category.split(":")[-1]]
+    if language:
+        rows = [r for r in rows if r.get("language") == language]
+    if suspicious is not None:
+        rows = [r for r in rows if bool(r.get("suspicious")) == suspicious]
+    return {"total": len(rows), "offset": offset, "items": rows[offset:offset + limit]}
+
+
+@router.post("/db/update/apply", response_model=Dict[str, Any], dependencies=ADMIN)
+async def update_apply(request: UpdateApplyRequest = Body(UpdateApplyRequest())) -> Dict[str, Any]:
+    """Apply report items as audited, undoable catalog edits (kept in the overlay). Local edits are never
+    overwritten: fields with a local edit are not in the report. Default ``dry_run: true``."""
+    from src.services.catalog_update import update_job
+
+    try:
+        return await update_job.apply(request.ids, request.categories, request.include_flagged, request.dry_run)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+
+
+class UpdateUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    apply_id: Optional[str] = Field(None, description="An apply's undo id (GET /db/update → applied); default: the last")
+
+
+@router.post("/db/update/undo", response_model=Dict[str, Any], dependencies=ADMIN)
+async def update_undo(request: UpdateUndoRequest = Body(UpdateUndoRequest())) -> Dict[str, Any]:
+    """Undo one apply: values back, added cards and printings removed. Cards changed again since the apply are
+    left alone and listed under ``kept``."""
+    from src.services.catalog_update import update_job
+
+    try:
+        return await update_job.undo(request.apply_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+
+
+# --------------------------------------------------------------------------- raw refresh (advanced)
 
 
 @router.post("/db/refresh", response_model=RefreshResponse, dependencies=ADMIN)
 async def refresh_database(request: RefreshRequest = Body(RefreshRequest())) -> RefreshResponse:
-    """Download the card database again; local edits (the overlay) are re-applied."""
+    """Advanced: the old blind refresh. Downloads YGOPRODeck's database and replaces the catalog with it
+    (local edits are re-applied). Prefer the reviewed update (``/db/update``), see docs/Catalog.md."""
     try:
         await ygo_service.fetch_card_database(request.language)
     except catalog_overlay.OverlayError as exc:

@@ -1276,6 +1276,153 @@ class YugiohService:
         logger.info(f"Edited card {card_id}: {sorted(changed)}")
         return card
 
+    @audited("Reviewed catalog update")
+    @_catalog_mutation
+    async def apply_reviewed_update(self, fields: Dict[int, Dict[str, Any]], new_cards: List[ApiCard],
+                                    new_printings: List[Tuple[int, ApiCardSet]], language: str = "en",
+                                    expected: Optional[Dict[int, Dict[str, Any]]] = None) -> Dict[str, Any]:
+        """Apply selected items of a reviewed catalog update (#632) in one go: one overlay change and one
+        save. Each item is checked against the catalog *now* (under the write lock): a field whose value is
+        no longer ``expected`` or that has a local edit, a printing or card that is already there, is
+        skipped as "changed since check". Returns counts, skipped items and an ``undo`` record for
+        :meth:`undo_reviewed_update`."""
+        cards = await self.load_card_database(language)
+        by_id = {c.id: c for c in cards}
+        lang_now = await self._run_off_loop(self.overlay.language, language)
+        local_fields = {int(cid): set((entry.get("fields") or {}))
+                        for cid, entry in (lang_now.get("cards") or {}).items()}
+        expected = expected or {}
+        changed_fields: Dict[int, Dict[str, Any]] = {}
+        skipped: List[Dict[str, Any]] = []
+        before_cards: Dict[int, Dict[str, Any]] = {}
+
+        def remember(card: ApiCard) -> None:
+            before_cards.setdefault(card.id, card.model_dump(mode="json", by_alias=True))
+
+        for card_id, values in fields.items():
+            card = by_id.get(card_id)
+            unknown = set(values) - set(catalog_overlay.EDITABLE_CARD_FIELDS)
+            if card is None or unknown:
+                skipped.append({"card_id": card_id, "reason": "unknown card" if card is None else "not editable"})
+                continue
+            current = card.model_dump(mode="json", by_alias=True)
+            stale = sorted(k for k in values if k in local_fields.get(card_id, set())
+                           or (k in expected.get(card_id, {})
+                               and (current.get(k) if current.get(k) != "" else None)
+                               != (expected[card_id][k] if expected[card_id][k] != "" else None)))
+            for key in stale:
+                skipped.append({"card_id": card_id, "field": key, "reason": "changed since check"})
+            values = {k: v for k, v in values.items() if k not in stale}
+            if not values:
+                continue
+            try:
+                validated = ApiCard(**{**current, **values})
+            except Exception as exc:
+                skipped.append({"card_id": card_id, "reason": f"invalid: {str(exc)[:120]}"})
+                continue
+            new_values = validated.model_dump(mode="json", by_alias=True)
+            delta = {k: new_values.get(k) for k in values if current.get(k) != new_values.get(k)}
+            if delta:
+                remember(card)
+                changed_fields[card_id] = delta
+                for key in delta:
+                    attr = "def_" if key == "def" else key
+                    setattr(card, attr, getattr(validated, attr))
+        added_cards = []
+        for card in new_cards:
+            if card.id in by_id:
+                skipped.append({"card_id": card.id, "reason": "changed since check: card already there"})
+                continue
+            cards.append(card)
+            by_id[card.id] = card
+            added_cards.append(card)
+        added_printings = []
+        for card_id, variant in new_printings:
+            card = by_id.get(card_id)
+            if card is None:
+                skipped.append({"card_id": card_id, "reason": "unknown card"})
+                continue
+            if any(s.set_code == variant.set_code and (s.set_rarity or "").lower() == (variant.set_rarity or "").lower()
+                   and s.image_id == variant.image_id for s in card.card_sets):
+                skipped.append({"card_id": card_id, "set_code": variant.set_code,
+                                "reason": "changed since check: printing already there"})
+                continue
+            remember(card)
+            card.card_sets.append(variant)
+            added_printings.append((card_id, variant))
+        if not (changed_fields or added_cards or added_printings):
+            return {"fields": 0, "cards": 0, "printings": 0, "skipped": skipped, "undo": None}
+
+        touched = sorted(set(changed_fields) | {c.id for c in added_cards} | {cid for cid, _ in added_printings})
+        overlay_before: Dict[str, Any] = {}
+
+        def record(doc: Dict[str, Any]) -> None:
+            for cid in touched:
+                entry = (doc.get("cards") or {}).get(str(cid))
+                overlay_before[str(cid)] = copy.deepcopy(entry)
+            for card_id, delta in changed_fields.items():
+                catalog_overlay.record_card_fields(doc, card_id, delta)
+            for card in added_cards:
+                catalog_overlay.record_custom_card(doc, card)
+                for variant in card.card_sets:
+                    catalog_overlay.record_variant_add(doc, card.id, variant)
+            for card_id, variant in added_printings:
+                catalog_overlay.record_variant_add(doc, card_id, variant)
+
+        counts = {"fields": sum(len(v) for v in changed_fields.values()), "cards": len(added_cards),
+                  "printings": len(added_printings)}
+        summary = (f"Reviewed catalog update ({language}): {counts['fields']} field(s), "
+                   f"{counts['cards']} card(s), {counts['printings']} printing(s)")
+        lang_after = await self._run_off_loop(lambda: self.overlay.update(language, record, summary=summary))
+        await self.save_card_database(cards, language)
+        logger.info(summary)
+        undo = {"id": str(uuid.uuid4()), "language": language, "summary": summary, **counts,
+                "cards_before": {str(k): v for k, v in before_cards.items()},
+                "added_cards": [c.id for c in added_cards],
+                "overlay_before": overlay_before,
+                "overlay_after": {str(cid): copy.deepcopy((lang_after.get("cards") or {}).get(str(cid)))
+                                  for cid in touched}}
+        return {**counts, "skipped": skipped, "undo": undo}
+
+    @audited("Undo reviewed catalog update")
+    @_catalog_mutation
+    async def undo_reviewed_update(self, undo: Dict[str, Any], language: str = "en") -> Dict[str, Any]:
+        """Revert one :meth:`apply_reviewed_update`: overlay entries and card values back to what they were,
+        added cards and printings removed. A card changed again since the apply is left alone and reported."""
+        cards = await self.load_card_database(language)
+        lang_now = await self._run_off_loop(self.overlay.language, language)
+        now_entries = lang_now.get("cards") or {}
+        reverted, kept = [], []
+        for cid, after in (undo.get("overlay_after") or {}).items():
+            (reverted if now_entries.get(cid) == after else kept).append(cid)
+        if not reverted:
+            return {"reverted": 0, "kept": kept}
+        before = undo.get("overlay_before") or {}
+
+        def record(doc: Dict[str, Any]) -> None:
+            entries = doc.setdefault("cards", {})
+            for cid in reverted:
+                if before.get(cid) is None:
+                    entries.pop(cid, None)
+                else:
+                    entries[cid] = copy.deepcopy(before[cid])
+
+        added = {int(c) for c in undo.get("added_cards") or []}
+        restore = {int(k): v for k, v in (undo.get("cards_before") or {}).items()}
+        wanted = {int(c) for c in reverted}
+        kept_cards = []
+        for card in cards:
+            if card.id in wanted and card.id in added:
+                continue
+            if card.id in wanted and card.id in restore:
+                card = ApiCard(**restore[card.id])
+            kept_cards.append(card)
+        cards[:] = kept_cards
+        await self._run_off_loop(lambda: self.overlay.update(
+            language, record, summary=f"Undo: {undo.get('summary') or 'reviewed catalog update'}"))
+        await self.save_card_database(cards, language)
+        return {"reverted": len(reverted), "kept": kept}
+
     @audited("Add custom card")
     @_catalog_mutation
     async def create_custom_card(self, data: Dict[str, Any], language: str = "en") -> ApiCard:

@@ -1,0 +1,468 @@
+{
+ "query": {
+  "results": {
+   "Parallel Teleport": {
+    "printouts": {
+     "Password": [
+      "00000483"
+     ],
+     "English name": [
+      "Parallel Teleport"
+     ],
+     "Card type": [
+      {
+       "fulltext": "Spell Card",
+       "fullurl": "https://yugipedia.com/wiki/Spell_Card",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Attribute": [],
+     "Level": [],
+     "Rank": [],
+     "Link Rating": [],
+     "Pendulum Scale": [],
+     "ATK string": [],
+     "DEF string": [],
+     "Link Arrows": [],
+     "Archseries": [
+      {
+       "fulltext": "Teleport (archetype)",
+       "fullurl": "https://yugipedia.com/wiki/Teleport_(archetype)",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Types": [],
+     "Lore": [
+      "[[Tribute]] 1 [[Psychic]] [[monster]] with a [[Level]]; [[Special Summon]] 1 Level 7 or lower Psychic monster from your [[Main Deck|Deck]] or [[Extra Deck]], then if the original Level of the Tributed monster is different from that of the Special Summoned monster on the [[field]], you lose [[LP]] equal to the difference x 1000. You cannot Special Summon the [[turn]] you [[activate]] this card, except Psychic monsters. You can only activate 1 \"Parallel Teleport\" [[Once per turn|per turn]]."
+     ],
+     "German name": [
+      "Parallelteleport"
+     ],
+     "French name": [
+      "Téléportation Parallèle"
+     ],
+     "Italian name": [
+      "Teletrasporto Parallelo"
+     ],
+     "Portuguese name": [
+      "Teleporte Paralelo"
+     ],
+     "TCG status": [
+      {
+       "fulltext": "Unlimited",
+       "fullurl": "https://yugipedia.com/wiki/Unlimited",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Property": [
+      "Quick-Play Spell Card"
+     ]
+    },
+    "fulltext": "Parallel Teleport",
+    "fullurl": "https://yugipedia.com/wiki/Parallel_Teleport",
+    "namespace": 0,
+    "exists": "1",
+    "displaytitle": ""
+   },
+   "Ten Thousand Dragon": {
+    "printouts": {
+     "Password": [
+      "00010000"
+     ],
+     "English name": [
+      "Ten Thousand Dragon"
+     ],
+     "Card type": [
+      {
+       "fulltext": "Monster Card",
+       "fullurl": "https://yugipedia.com/wiki/Monster_Card",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Attribute": [
+      {
+       "fulltext": "DARK",
+       "fullurl": "https://yugipedia.com/wiki/DARK",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Level": [
+      10
+     ],
+     "Rank": [],
+     "Link Rating": [],
+     "Pendulum Scale": [],
+     "ATK string": [
+      "?"
+     ],
+     "DEF string": [
+      "?"
+     ],
+     "Link Arrows": [],
+     "Archseries": [],
+     "Types": [
+      "[[Dragon]] / [[Effect Monster|Effect]]"
+     ],
+     "Lore": [
+      "Cannot be [[Normal Summon]]ed/[[Normal Set|Set]]. Must be [[Special Summon]]ed by [[Tributing]] [[Monster Card|monsters]] you [[control]] whose combined [[ATK]] & [[DEF]] is 10,000 or more. If [[Summon]]ed this way, the ATK/DEF of this card becomes 10,000."
+     ],
+     "German name": [
+      "Zehntausend-Drache"
+     ],
+     "French name": [
+      "Dragon Dix-Mille"
+     ],
+     "Italian name": [
+      "Drago Diecimila"
+     ],
+     "Portuguese name": [
+      "Dragão dos Dez Mil"
+     ],
+     "TCG status": [
+      {
+       "fulltext": "Unlimited",
+       "fullurl": "https://yugipedia.com/wiki/Unlimited",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Property": []
+    },
+    "fulltext": "Ten Thousand Dragon",
+    "fullurl": "https://yugipedia.com/wiki/Ten_Thousand_Dragon",
+    "namespace": 0,
+    "exists": "1",
+    "displaytitle": ""
+   },
+   "Limit Reverse": {
+    "printouts": {
+     "Password": [
+      "00027551"
+     ],
+     "English name": [
+      "Limit Reverse"
+     ],
+     "Card type": [
+      {
+       "fulltext": "Trap Card",
+       "fullurl": "https://yugipedia.com/wiki/Trap_Card",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Attribute": [],
+     "Level": [],
+     "Rank": [],
+     "Link Rating": [],
+     "Pendulum Scale": [],
+     "ATK string": [],
+     "DEF string": [],
+     "Link Arrows": [],
+     "Archseries": [],
+     "Types": [],
+     "Lore": [
+      "[[Target]] 1 [[monster]] with 1000 or less [[ATK]] in your [[GY]]; [[Special Summon]] it in [[Attack Position]]. If the target is changed to [[Defense Position]], [[destroy]] it and this card. When this card [[leaves the field]], destroy the target. When the target is destroyed, destroy this card."
+     ],
+     "German name": [
+      "Beschränkungsumkehr"
+     ],
+     "French name": [
+      "Inverseur de Limite"
+     ],
+     "Italian name": [
+      "Inversione di Limite"
+     ],
+     "Portuguese name": [],
+     "TCG status": [
+      {
+       "fulltext": "Unlimited",
+       "fullurl": "https://yugipedia.com/wiki/Unlimited",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Property": [
+      "Continuous Trap Card"
+     ]
+    },
+    "fulltext": "Limit Reverse",
+    "fullurl": "https://yugipedia.com/wiki/Limit_Reverse",
+    "namespace": 0,
+    "exists": "1",
+    "displaytitle": ""
+   },
+   "SPYRAL Sleeper": {
+    "printouts": {
+     "Password": [
+      "00035699"
+     ],
+     "English name": [
+      "SPYRAL Sleeper"
+     ],
+     "Card type": [
+      {
+       "fulltext": "Monster Card",
+       "fullurl": "https://yugipedia.com/wiki/Monster_Card",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Attribute": [
+      {
+       "fulltext": "LIGHT",
+       "fullurl": "https://yugipedia.com/wiki/LIGHT",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Level": [
+      8
+     ],
+     "Rank": [],
+     "Link Rating": [],
+     "Pendulum Scale": [],
+     "ATK string": [
+      "2800"
+     ],
+     "DEF string": [
+      "1200"
+     ],
+     "Link Arrows": [],
+     "Archseries": [
+      {
+       "fulltext": "SPYRAL",
+       "fullurl": "https://yugipedia.com/wiki/SPYRAL",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Types": [
+      "[[Fiend]] / [[Effect Monster|Effect]]"
+     ],
+     "Lore": [
+      "Cannot be [[Normal Summon]]ed/[[Normal Set|Set]]. Must be [[Special Summon]]ed (from your [[hand]]) by [[banish]]ing 3 \"[[SPYRAL]]\" cards from your [[Graveyard]], and [[Nomi|cannot be Special Summoned by other ways]]. [[Once per turn]], during either player's [[turn]]: You can [[target]] 1 \"SPYRAL\" card you [[control]] and up to 2 cards your opponent controls; [[destroy]] them. If this card on the [[field]] is [[destroyed by battle]] or card [[effect]] and [[sent]] to the Graveyard: Destroy as many cards you control as possible, and if you do, Special Summon 1 \"[[SPYRAL Super Agent]]\" from your hand, [[Main Deck|Deck]], or Graveyard."
+     ],
+     "German name": [
+      "SPIORAL-Schläfer"
+     ],
+     "French name": [
+      "Dormeur ESPIRALE"
+     ],
+     "Italian name": [
+      "Dormiente SPIARALE"
+     ],
+     "Portuguese name": [
+      "ESPIRÃO Dormente"
+     ],
+     "TCG status": [
+      {
+       "fulltext": "Unlimited",
+       "fullurl": "https://yugipedia.com/wiki/Unlimited",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Property": []
+    },
+    "fulltext": "SPYRAL Sleeper",
+    "fullurl": "https://yugipedia.com/wiki/SPYRAL_Sleeper",
+    "namespace": 0,
+    "exists": "1",
+    "displaytitle": ""
+   },
+   "D/D Savant Thomas": {
+    "printouts": {
+     "Password": [
+      "00041546"
+     ],
+     "English name": [
+      "D/D Savant Thomas"
+     ],
+     "Card type": [
+      {
+       "fulltext": "Monster Card",
+       "fullurl": "https://yugipedia.com/wiki/Monster_Card",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Attribute": [
+      {
+       "fulltext": "DARK",
+       "fullurl": "https://yugipedia.com/wiki/DARK",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Level": [
+      8
+     ],
+     "Rank": [],
+     "Link Rating": [],
+     "Pendulum Scale": [
+      6
+     ],
+     "ATK string": [
+      "1800"
+     ],
+     "DEF string": [
+      "2600"
+     ],
+     "Link Arrows": [],
+     "Archseries": [
+      {
+       "fulltext": "Prophecy",
+       "fullurl": "https://yugipedia.com/wiki/Prophecy",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      },
+      {
+       "fulltext": "D/D",
+       "fullurl": "https://yugipedia.com/wiki/D/D",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Types": [
+      "[[Fiend]] / [[Pendulum Monster|Pendulum]] / [[Effect Monster|Effect]]"
+     ],
+     "Lore": [
+      "You can [[target]] 1 \"[[D/D]]\" card in your [[Pendulum Zone]]; [[destroy]] that card, and if you do, [[Special Summon]] 1 [[Level]] 8 \"[[D/D/D]]\" [[monster]] from your [[Main Deck|Deck]] in [[Defense Position]], but for the rest of this [[turn]], its [[effect]]s (if any) are [[negate]]d, also any [[battle damage]] your opponent takes becomes halved. You can only use this effect of \"D/D Savant Thomas\" [[once per turn]]."
+     ],
+     "German name": [
+      "D/D-Gelehrter Thomas"
+     ],
+     "French name": [
+      "D/D Savant Thomas"
+     ],
+     "Italian name": [
+      "D/D Thomas il Saggio"
+     ],
+     "Portuguese name": [
+      "D/D Sábio Thomas"
+     ],
+     "TCG status": [
+      {
+       "fulltext": "Unlimited",
+       "fullurl": "https://yugipedia.com/wiki/Unlimited",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Property": []
+    },
+    "fulltext": "D/D Savant Thomas",
+    "fullurl": "https://yugipedia.com/wiki/D/D_Savant_Thomas",
+    "namespace": 0,
+    "exists": "1",
+    "displaytitle": ""
+   },
+   "Double Headed Anger Knuckle": {
+    "printouts": {
+     "Password": [
+      "00146746"
+     ],
+     "English name": [
+      "Double Headed Anger Knuckle"
+     ],
+     "Card type": [
+      {
+       "fulltext": "Monster Card",
+       "fullurl": "https://yugipedia.com/wiki/Monster_Card",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Attribute": [
+      {
+       "fulltext": "EARTH",
+       "fullurl": "https://yugipedia.com/wiki/EARTH",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Level": [],
+     "Rank": [],
+     "Link Rating": [
+      2
+     ],
+     "Pendulum Scale": [],
+     "ATK string": [
+      "1500"
+     ],
+     "DEF string": [],
+     "Link Arrows": [
+      "Bottom-Center",
+      "Middle-Right"
+     ],
+     "Archseries": [
+      {
+       "fulltext": "Train",
+       "fullurl": "https://yugipedia.com/wiki/Train",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Types": [
+      "[[Machine]] / [[Xyz Monster|Link]] / [[Effect Monster|Effect]]"
+     ],
+     "Lore": [
+      "2 [[Machine]] [[Monster Card|monsters]]<br />Cannot be used as [[Link Material]]. You can only use 1 of the following [[effect]]s of \"Double Headed Anger Knuckle\" per [[turn]], and only once that turn.<br />● During the [[Main Phase]] ([[Quick Effect]]): You can [[send]] 1 monster from your [[hand]] or [[field]] to the [[GY]], then [[target]] 1 [[Level]] 10 Machine monster in your GY; Special Summon it in [[Defense Position]], but [[negate]] its effects.<br />● If this card is in your GY: You can send 1 card from your hand or field to the GY; Special Summon this card."
+     ],
+     "German name": [
+      "Zweiköpfiger Ärgerknöchel"
+     ],
+     "French name": [
+      "Attelage de la Colère à Double Traction"
+     ],
+     "Italian name": [
+      "Nocche Rabbiose Doppia Testa"
+     ],
+     "Portuguese name": [
+      "Articulador Furioso de Duas Cabeças"
+     ],
+     "TCG status": [
+      {
+       "fulltext": "Unlimited",
+       "fullurl": "https://yugipedia.com/wiki/Unlimited",
+       "namespace": 0,
+       "exists": "1",
+       "displaytitle": ""
+      }
+     ],
+     "Property": []
+    },
+    "fulltext": "Double Headed Anger Knuckle",
+    "fullurl": "https://yugipedia.com/wiki/Double_Headed_Anger_Knuckle",
+    "namespace": 0,
+    "exists": "1",
+    "displaytitle": ""
+   }
+  }
+ }
+}

@@ -282,12 +282,46 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         r = await call("DELETE", f"/db/sets/{seg(prefix)}", params={"language": language})
         return _changed(r, f"Deleted set {prefix}", count=r.data.get("count"))
 
-    @tool(destructive=True, needs=("POST", "/db/refresh", CATALOG))
-    async def catalog_refresh_database(language: LANGUAGE = "en") -> Dict[str, Any]:
-        """DESTRUCTIVE: replace the card database with a fresh download (admin key). Local catalog edits are
-        re-applied, but upstream changes (texts, removed printings) overwrite the current data. Ask the user first."""
-        r = await call("POST", "/db/refresh", json={"language": language})
-        return _changed(r, "Card database refreshed", result=r.data)
+    @tool(needs=("POST", "/db/update/check", CATALOG))  # writes the cache and report, not the catalog
+    async def catalog_update_check(refresh: bool = False, max_requests: Optional[int] = None,
+                                   wait: bool = True) -> Dict[str, Any]:
+        """Reviewed card database update, step 1 (admin key; changes nothing): fetch Yugipedia and YGOPRODeck
+        (cached; ``refresh`` downloads again) and write a dry-run report with counts per category: new cards and
+        printings, renames, field changes, conflicts, suspicious values. ``max_requests`` caps real requests."""
+        body: Dict[str, Any] = {"refresh": refresh, "wait": wait}
+        if max_requests is not None:
+            body["max_requests"] = max_requests
+        return (await call("POST", "/db/update/check", json=body)).data
+
+    @tool(read_only=True, needs=("GET", "/db/update/items", CATALOG))
+    async def catalog_update_items(category: Optional[str] = None, language: Optional[LANGUAGE] = None,
+                                   kind: Literal["items", "conflicts", "unreleased", "local"] = "items",
+                                   limit: int = 50, offset: int = 0) -> Dict[str, Any]:
+        """Items of the last update report: proposed changes (with catalog, Yugipedia and YGOPRODeck values and
+        flags), conflicts, skipped unreleased cards, or local edits Yugipedia disagrees with."""
+        params: Dict[str, Any] = {"kind": kind, "limit": limit, "offset": offset}
+        if category:
+            params["category"] = category
+        if language:
+            params["language"] = language
+        return (await call("GET", "/db/update/items", params=params)).data
+
+    @tool(destructive=True, needs=("POST", "/db/update/apply", CATALOG))
+    async def catalog_update_apply(ids: Optional[List[str]] = None, categories: Optional[List[str]] = None,
+                                   include_flagged: bool = False, dry_run: bool = True) -> Dict[str, Any]:
+        """DESTRUCTIVE (overwrites catalog fields): reviewed card database update, step 2 (admin key): apply
+        report items as local catalog edits (in the
+        history, undoable; local edits are never overwritten). Pick ``ids``, or ``categories`` (new_card,
+        new_printing, rename, text, field, field:def ...), or neither for every preselected item. Flagged items
+        (suspicious or sources disagree) only by id or with ``include_flagged``. Default ``dry_run``: show what
+        would be applied. Ask the user before ``dry_run=false``."""
+        body: Dict[str, Any] = {"include_flagged": include_flagged, "dry_run": dry_run}
+        if ids is not None:
+            body["ids"] = ids
+        if categories is not None:
+            body["categories"] = categories
+        r = await call("POST", "/db/update/apply", json=body)
+        return r.data if dry_run else _changed(r, "Catalog update applied", result=r.data)
 
     @tool(read_only=True, needs=("GET", "/db/overlay/summary", CATALOG))
     async def catalog_local_edits_summary() -> Dict[str, Any]:

@@ -1,8 +1,74 @@
 # Card database and local edits (catalog overlay)
 
-The card database (`data/db/card_db.json`, `card_db_<lang>.json` for other languages) is a
-cache of [YGOPRODeck](https://db.ygoprodeck.com/api-guide/). **Update card database**
-(Settings) or `POST /api/v1/db/refresh` downloads it again.
+The card database (`data/db/card_db.json`, `card_db_<lang>.json` for other languages) started as a
+cache of [YGOPRODeck](https://db.ygoprodeck.com/api-guide/). It is updated with the **reviewed
+update** below (Settings → **Card database update**), not by downloading it again blindly.
+
+## Reviewed update (Yugipedia and YGOPRODeck)
+
+**Check for updates (dry run)** (`POST /api/v1/db/update/check`) changes nothing. It
+
+1. downloads YGOPRODeck's card list per language into `data/catalog_update/` (the catalog files
+   are not touched; 5 requests);
+2. reads every TCG card from [Yugipedia](https://yugipedia.com) with Semantic MediaWiki `ask`
+   queries: 500 cards per request, paged by passcode, `maxlag=5`, one request per second, the
+   configurable User-Agent of the image sync (`OPENYUGI_IMAGE_SYNC_USER_AGENT`). About 30 requests
+   for the whole TCG; cached in `data/catalog_update/yugipedia_cards.json` and resumed where it
+   stopped. `OPENYUGI_CATALOG_UPDATE_MAX_REQUESTS` (or `max_requests`) caps the real requests of one
+   check (0: cache only); **Download again** (`refresh`) fetches both sources anew;
+3. compares the catalog (local edits applied) with both sources, card by card and field by field,
+   and saves the report (`data/catalog_update/report.json`).
+
+Rules (conservative):
+
+| What | Proposed when | Value from |
+|---|---|---|
+| Name (per language) | Yugipedia's name for that language differs | Yugipedia |
+| Attribute, Level/Rank, ATK, DEF, Link rating, Scale, type/property | Yugipedia's value differs | Yugipedia |
+| Archetype | YGOPRODeck's archetype is in Yugipedia's archetype/series list; preselected only when Yugipedia lists it as an archetype (not a "(series)", "Signature move" and the like) | YGOPRODeck (Yugipedia's list is broader: never set from it alone) |
+| Card text (English) | the texts differ and Yugipedia's says the same as YGOPRODeck's (markup removed) | YGOPRODeck (keeps the formatting) |
+| New card | YGOPRODeck has it and Yugipedia lists it as released in the TCG | YGOPRODeck (ids, images, printings) |
+| New printing | YGOPRODeck lists a set code and rarity the card does not have; preselected only when Yugipedia's set card lists have that code with that rarity, the set is released (English release date today or earlier; Yugipedia's set page, else the app's set list) and the rarity is a known one | YGOPRODeck (image, variant id), rarity spelled as the app knows it |
+
+* **Preselected** items: both sources agree and nothing looks odd.
+* **Sources disagree** (`review`): Yugipedia's value differs from YGOPRODeck's too; proposed with
+  Yugipedia's value, not preselected.
+* **Suspicious**: a value would be removed, a Link monster would get DEF, a Spell/Trap stats; not preselected.
+* **Not proposed** (listed): YGOPRODeck changes Yugipedia does not confirm (`conflicts`), local edits
+  Yugipedia disagrees with (kept; forget them in the DB Editor if Yugipedia is right), unreleased cards.
+* "None" and 0 are the same for a Link monster's DEF/Level, level-less monsters and Spell/Trap
+  stats; an ATK/DEF of `?` on Yugipedia keeps the catalog's value; DEF `None → 0` that Yugipedia
+  confirms for a normal monster is a real 0 (e.g. Uria).
+* **Released only** (#631): a new card is proposed only when Yugipedia's TCG status says it is
+  released (not "Not yet released"), with only its confirmed printings; a new printing of a set whose
+  release date is still ahead (e.g. Maze of Machines) is skipped; both are listed as skipped.
+* **Printings** are checked against Yugipedia's set card lists (`[[Card number::~MZMC-EN*]]`, two set
+  prefixes per request, most needed first; cached in `data/catalog_update/yugipedia_printings.json`).
+  A prefix not asked yet (request budget) leaves its printings "not checked", for review. A rarity the
+  app does not know (`2`, `New`, `New artwork`) is suspicious; a rarity that differs only in spelling
+  (`PLatinum Secret Rare`) is the printing the card already has.
+* When the other languages' files are much older than English (they lack printings English has), the
+  report says so in one sentence; that is expected, not an error. The check takes
+  `released_only: false` for an opt-in.
+* Fields with a local edit are never proposed: **your edits are never overwritten**.
+
+**Apply** (`POST /api/v1/db/update/apply`; Settings: tick rows, **Apply selected**) writes the
+selected items as local catalog edits in one go per language, kept in the overlay, so later updates
+and refreshes keep them. Each item is checked against the catalog right before writing: a field with
+a local edit made after the check, or whose value changed, is skipped as "changed since check" and
+stays in the report. The history shows the apply (an overlay entry plus per-card entries with one
+correlation id).
+
+**Undo** (`POST /api/v1/db/update/undo`, default the last apply; Settings: **Undo last apply**)
+restores the values and overlay entries the apply changed and removes the cards and printings it
+added: the catalog is as before (tested byte for byte). A card changed again after the apply is left
+alone and listed under `kept`. The last 50 applies are kept in `data/catalog_update/applied.json`. Pick `ids`, `categories` (`rename`,
+`field:def`, `new_card`, ...) or nothing for every preselected item; flagged items only by id or with
+`include_flagged`. The API's default is `dry_run: true`.
+
+**Advanced: raw refresh** (Settings, collapsed; `POST /api/v1/db/refresh`) is the old download that
+takes YGOPRODeck's data as it is (local edits are re-applied). It is kept for repairs only. A missing
+database file is still downloaded this way on first start.
 
 Everything you change locally is also kept in **`data/db/overlay.json`**, the catalog
 overlay. It is applied on top of the database on every load and after every refresh, so

@@ -13,6 +13,7 @@ from src.services.sample_generator import generate_sample_collection
 from src.services.ygo_api import ygo_service
 from src.services import backup_service
 from src.services.legacy_history import convert_legacy_history
+from src.ui.catalog_update_card import catalog_update_card
 from src.ui.image_sync_card import image_sync_card
 from src.ui.theme import page_header
 
@@ -166,27 +167,10 @@ def settings_page() -> None:
                 return count
 
             await run_progress_action(
-                'Updating Card Database',
-                'Fetching the latest card metadata...',
+                'Raw refresh of the card database',
+                'Downloading YGOPRODeck\'s card database (not reviewed)...',
                 update,
-                lambda count: f'Database updated. {count} cards loaded.',
-            )
-
-        async def update_all_dbs():
-            async def update(progress_callback):
-                total = 0
-                languages = ['en', 'de', 'fr', 'it', 'pt']
-                progress_callback(0.0)
-                for index, language_code in enumerate(languages, start=1):
-                    total += await ygo_service.fetch_card_database(language_code)
-                    progress_callback(index / len(languages))
-                return total
-
-            await run_progress_action(
-                'Updating All Language Databases',
-                'Fetching card metadata for every supported language...',
-                update,
-                lambda count: f'All databases updated ({count} cards).',
+                lambda count: f'Raw refresh done. {count} cards loaded.',
             )
 
         async def download_set_info():
@@ -217,14 +201,13 @@ def settings_page() -> None:
             )
 
         with ui.grid(columns=1).classes('w-full gap-3 sm:grid-cols-2 lg:grid-cols-3'):
-            ui.button('Update card database', icon='cloud_download', on_click=update_db).classes('w-full')
-            ui.button('Update all languages', icon='cloud_sync', on_click=update_all_dbs).classes('w-full')
             ui.button('Download set info & images', icon='photo_library', on_click=download_set_info).classes('w-full')
             ui.button('Download Yugipedia set images', icon='image', on_click=download_yugipedia_images).classes('w-full')
             ui.button('Generate sample collection', icon='playlist_add', on_click=generate_sample).props(
                 'color=positive'
             ).classes('w-full')
 
+    catalog_update_card(raw_refresh=update_db)
     image_sync_card()
 
 
