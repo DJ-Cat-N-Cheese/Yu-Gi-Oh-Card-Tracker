@@ -217,12 +217,18 @@ class YugipediaCatalog:
 # --------------------------------------------------------------------------- Yugipedia printings
 
 NOT_ARCHETYPES = {"signature move", "recolored counterpart", "cosmic synchro monster"}
+# Yugipedia groupings that are not archetypes: "Zombie counterpart", "... support", "... (series)" (#637).
+NOT_ARCHETYPE_SUFFIXES = (" counterpart", " support", "(series)")
 SET_DATE_PROPS = ["English release date", "Worldwide English release date", "North American English release date",
                   "European English release date", "English (EN) release date", "Oceanic English release date"]
 CODE_PREFIX_RE = re.compile(r"^([A-Za-z0-9]+-[A-Za-z]{0,2})(?=[A-Za-z]?\d)")
 SET_LIST_RE = re.compile(r"^Set Card Lists:(?P<set>.+) \(TCG-(?P<region>[A-Z]+)\)")
 PATTERNS_PER_QUERY = 2  # Yugipedia refuses larger wildcard disjunctions (query size limit)
 NAMES_PER_QUERY = 10
+
+
+# Real rarities the app's lists lack (#640 review): Pharaoh's Rare (25th Anniversary), Grand Master Rare.
+EXTRA_RARITIES = ("Pharaoh's Rare", "Grand Master Rare")
 
 
 def known_rarities() -> Dict[str, str]:
@@ -233,6 +239,8 @@ def known_rarities() -> Dict[str, str]:
     names = {n.lower(): n for n in list(RARITY_ABBREVIATIONS) + list(RARITY_RANKING)}
     for name in RARITY_ABBR:
         names.setdefault(name, name.title().replace("'S", "'s"))
+    for name in EXTRA_RARITIES:
+        names.setdefault(name.lower(), name)
     return names
 
 
@@ -473,8 +481,9 @@ def archetype_review(value: Optional[str], yp: Mapping[str, Any]) -> Optional[st
         return None
     key = _archetype_key(value)
     exact = [a for a in yp.get("archetypes") or [] if _archetype_key(a) == key]
-    if key in NOT_ARCHETYPES or not exact or all(a.strip().lower().endswith("(series)") for a in exact):
-        return "Yugipedia lists it as a series, not an archetype"
+    if key in NOT_ARCHETYPES or key.endswith(NOT_ARCHETYPE_SUFFIXES) or not exact \
+            or all(a.strip().lower().endswith(NOT_ARCHETYPE_SUFFIXES) for a in exact):
+        return "Yugipedia lists it as a series or grouping, not an archetype"
     return None
 
 
@@ -509,7 +518,12 @@ def build_report(current: Mapping[str, Sequence[Any]], ygo: Mapping[str, Sequenc
     items: List[Dict[str, Any]] = []
     today = today or datetime.now(timezone.utc).date().isoformat()
     info = {"conflicts": [], "unreleased_skipped": [], "local_edit_kept": 0, "not_on_yugipedia": 0,
-            "local_disagrees": []}
+            "local_disagrees": [], "not_importable": []}
+
+    def not_importable(language: str, card_id: int, name: str, code: str, rarity: Optional[str]) -> None:
+        # Never importable: a rarity the app does not know ("New", "2", typos the mapping cannot fix) (#638).
+        info["not_importable"].append({"language": language, "card_id": card_id, "name": name, "set_code": code,
+                                       "rarity": rarity, "reason": "Not importable: unknown rarity"})
 
     def local_disagrees(language: str, card_id: int, name: str, field: str, value: Any, yp_value: Any) -> None:
         # A local edit is never overwritten; listed when Yugipedia says otherwise (e.g. an edit that came
@@ -547,6 +561,8 @@ def build_report(current: Mapping[str, Sequence[Any]], ygo: Mapping[str, Sequenc
                     status, reason, canonical = check_printing(s.set_code, s.set_rarity, printings, today)
                     if status == "ok":
                         keep.append([s.set_code, s.set_rarity])
+                    elif status == "unknown_rarity":
+                        not_importable(language, card_id, new.name, s.set_code, s.set_rarity)
                     elif status == "unreleased":
                         unreleased.append(f"{s.set_code} ({reason})")
                 if not keep and unreleased and released_only:
@@ -554,6 +570,7 @@ def build_report(current: Mapping[str, Sequence[Any]], ygo: Mapping[str, Sequenc
                                                        "reason": "printings not released yet: " + ", ".join(unreleased[:3])})
                     continue
                 add("new_card", language, card_id, new.name, printings=len(keep), keep_printings=keep,
+                    rarity_name=", ".join(sorted({normalize_rarity(r) or r for _, r in keep})),
                     **({} if keep else {"review": "no printing confirmed by Yugipedia"}))
                 continue
             local = edited.get(card_id, set())
@@ -619,10 +636,12 @@ def build_report(current: Mapping[str, Sequence[Any]], ygo: Mapping[str, Sequenc
                                                        "set_code": s.set_code, "rarity": s.set_rarity,
                                                        "reason": f"printing not released yet: {reason}"})
                     continue
-                flag = {"suspicious": reason} if status == "unknown_rarity" else (
-                    {"review": reason} if status != "ok" else {})
+                if status == "unknown_rarity":
+                    not_importable(language, card_id, old.name, s.set_code, s.set_rarity)
+                    continue
+                flag = {"review": reason} if status != "ok" else {}
                 add("new_printing", language, card_id, old.name, set_code=s.set_code, rarity=s.set_rarity,
-                    set_name=s.set_name, image_id=s.image_id, **flag)
+                    rarity_name=canonical, set_name=s.set_name, image_id=s.image_id, **flag)
 
     return {
         "created_at": _now(), "released_only": released_only,
@@ -634,6 +653,8 @@ def build_report(current: Mapping[str, Sequence[Any]], ygo: Mapping[str, Sequenc
         "items": items, "conflict_items": info["conflicts"][:2000],
         "unreleased_items": info["unreleased_skipped"][:2000],
         "local_disagree_items": info["local_disagrees"][:2000],
+        "not_importable": len(info["not_importable"]),
+        "not_importable_items": info["not_importable"][:5000],
     }
 
 
@@ -660,7 +681,26 @@ def count_items(items: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
     return {"counts": dict(sorted(counts.items())), "by_language": by_language,
             "suspicious": sum(1 for i in items if i.get("suspicious")),
             "review": sum(1 for i in items if i.get("review")),
-            "preselected": sum(1 for i in items if i.get("selected"))}
+            "preselected": sum(1 for i in items if i.get("selected")),
+            # #638: safe = what "Select only safe" picks (preselected: known rarity, Yugipedia-confirmed,
+            # released, sources agree, nothing suspicious); everything else needs a review.
+            "safe": sum(1 for i in items if is_safe(i)),
+            "needs_review": sum(1 for i in items if not is_safe(i))}
+
+
+def is_safe(item: Mapping[str, Any]) -> bool:
+    if not item.get("selected") or item.get("suspicious") or item.get("review"):
+        return False
+    if item["category"] == "new_printing":
+        return normalize_rarity(item.get("rarity")) is not None
+    return True
+
+
+def importable(item: Mapping[str, Any]) -> bool:
+    """Unknown rarities are never importable, also from an older report (#638)."""
+    if item["category"] == "new_printing":
+        return normalize_rarity(item.get("rarity")) is not None
+    return True
 
 
 def languages_in(*maps: Mapping[str, Any]) -> List[str]:
@@ -695,10 +735,11 @@ def load_report(cache_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
 
 
 def select_items(report: Mapping[str, Any], ids: Optional[Iterable[str]] = None,
-                 categories: Optional[Iterable[str]] = None, include_flagged: bool = False) -> List[Dict[str, Any]]:
+                 categories: Optional[Iterable[str]] = None, include_flagged: bool = False,
+                 safe_only: bool = False) -> List[Dict[str, Any]]:
     """Items to apply: exactly ``ids``; else by category (``field`` or ``field:def`` style) or all, then
     only the preselected ones (not suspicious, sources agree) unless ``include_flagged``."""
-    items = report.get("items") or []
+    items = [i for i in report.get("items") or [] if importable(i) and (not safe_only or is_safe(i))]
     if ids is not None:
         wanted = set(ids)
         return [i for i in items if i["id"] in wanted]
@@ -742,6 +783,8 @@ async def apply_items(items: Sequence[Mapping[str, Any]], ygo: Mapping[str, Sequ
                 for s in copy_.card_sets:
                     s.set_rarity = normalize_rarity(s.set_rarity) or s.set_rarity
                 new_cards.append(copy_)
+            elif item["category"] == "new_printing" and not importable(item):
+                result["skipped"].append({"id": item["id"], "reason": "Not importable: unknown rarity"})
             elif item["category"] == "new_printing":
                 match = next((s for s in card.card_sets if s.set_code == item["set_code"]
                               and s.set_rarity == item["rarity"]), None)
@@ -877,7 +920,7 @@ class UpdateJob:
         return load_report(self.cache_dir)
 
     async def apply(self, ids: Optional[Iterable[str]] = None, categories: Optional[Iterable[str]] = None,
-                    include_flagged: bool = False, dry_run: bool = False) -> Dict[str, Any]:
+                    include_flagged: bool = False, dry_run: bool = False, safe_only: bool = False) -> Dict[str, Any]:
         """Apply items of the saved report. Applied items are removed from the report."""
         from src.services.async_utils import io_bound
 
@@ -886,7 +929,7 @@ class UpdateJob:
         report = await io_bound(load_report, self.cache_dir)
         if not report:
             raise LookupError("No catalog update report; run a check first")
-        picked = select_items(report, ids, categories, include_flagged or ids is not None)
+        picked = select_items(report, ids, categories, include_flagged or ids is not None, safe_only)
         if dry_run:
             return {"dry_run": True, "would_apply": len(picked), "items": picked[:200]}
         languages = sorted({i["language"] for i in picked})

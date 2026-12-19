@@ -308,7 +308,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(destructive=True, needs=("POST", "/db/update/apply", CATALOG))
     async def catalog_update_apply(ids: Optional[List[str]] = None, categories: Optional[List[str]] = None,
-                                   include_flagged: bool = False, dry_run: bool = True) -> Dict[str, Any]:
+                                   include_flagged: bool = False, dry_run: bool = True,
+                                   safe_only: bool = False) -> Dict[str, Any]:
         """DESTRUCTIVE (overwrites catalog fields): reviewed card database update, step 2 (admin key): apply
         report items as local catalog edits (in the
         history, undoable; local edits are never overwritten). Pick ``ids``, or ``categories`` (new_card,
@@ -316,6 +317,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         (suspicious or sources disagree) only by id or with ``include_flagged``. Default ``dry_run``: show what
         would be applied. Ask the user before ``dry_run=false``."""
         body: Dict[str, Any] = {"include_flagged": include_flagged, "dry_run": dry_run}
+        if safe_only:
+            body["safe_only"] = True  # known rarity, Yugipedia-confirmed, released, sources agree
         if ids is not None:
             body["ids"] = ids
         if categories is not None:
