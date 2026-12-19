@@ -27,7 +27,7 @@ VERIFY_MIN_SCORE = 0.72
 # Recalibrated on the owner's 14,485 reference images (#626 R1-01): an absolute score is not
 # safe (a wrong card reached 0.85 on a degraded frame), the lead over the next card is. Narrow
 # leads are accepted only when the printed passcode agrees (ScannerManager._verify_identity).
-VERIFY_MIN_MARGIN = 0.045
+VERIFY_MIN_MARGIN = 0.055  # held-out safe: 0 wrong across 200 random splits (#626 R2-01)
 MAX_FETCHES_PER_SCAN = 4
 REF_CACHE_SIZE = 512
 CARD_SIZE = (600, 875)

@@ -183,3 +183,17 @@ def test_narrow_art_lead_is_confident_only_when_the_passcode_agrees(monkeypatch)
     match = _match()
     m._verify_identity(_card((1, 1, 1)), match, {"best_ocr": OCRResult(engine="t", raw_text="", card_passcode=None)})
     assert match["identity_confident"] is False and match["review_reason"] == "not_sure"
+
+
+def test_lead_of_0_048_is_not_confident_without_passcode(tmp_path):
+    """#626 R2-01: the blurry frame whose wrong top card led by 0.048 must stay "not sure"."""
+    assert V.VERIFY_MIN_MARGIN == pytest.approx(0.055)
+    v = V.ArtVerifier(lambda img: None, images_dir=str(tmp_path), fetch=False)
+    scores = {1: 0.848, 2: 0.800}  # lead 0.048
+    v._ref_path = lambda iid: f"ref-{iid}"
+    v._ref_vec = lambda path: np.array([1.0, 0.0]) if path == "ref-1" else np.array([0.0, 1.0])
+    q = np.array([scores[1], scores[2]])
+    v._vec = lambda img: q
+    verdict = v.verify(_card((1, 1, 1)), [(1, [(1, None)]), (2, [(2, None)])])
+    assert verdict.card_id == 1 and round(verdict.margin, 3) == 0.048
+    assert not verdict.confident
