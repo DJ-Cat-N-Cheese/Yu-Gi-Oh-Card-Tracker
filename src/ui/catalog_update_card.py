@@ -69,6 +69,8 @@ def catalog_update_card(raw_refresh=None) -> None:
             'check again uses the cache unless "Download again" is ticked.'
         ).classes('text-caption text-grey-5 q-mb-md')
 
+        _duplicates_block()
+
         state: Dict[str, Any] = {"report": job.report(), "category": None, "language": None, "flagged": False,
                                  "rarity": None}
 
@@ -248,3 +250,34 @@ def _detail(title: str, rows: Optional[List[Dict[str, Any]]], fmt) -> None:
             ui.label(fmt(row)).classes('text-caption')
         if len(rows) > 100:
             ui.label('… more in GET /api/v1/db/update/items').classes('text-caption text-grey-5')
+
+
+def _duplicates_block() -> None:
+    """#641: passcodes listed twice must be merged before the update can change them."""
+    from src.services.ygo_api import ygo_service
+
+    @ui.refreshable
+    def block() -> None:
+        dups = {lang: ids for lang, ids in ygo_service.duplicate_passcodes.items() if ids}
+        if not dups:
+            return
+        with ui.column().classes('w-full q-pa-sm rounded-borders bg-orange-10 q-mb-md'):
+            ui.label('Duplicate passcodes: ' + ', '.join(f'{lang} {len(ids)}' for lang, ids in dups.items())
+                     + '. These cards are skipped by the update and cannot be edited until they are merged into one '
+                     'card each (every printing and artwork kept, your local edits still apply; undoable).'
+                     ).classes('text-body2 text-white')
+            with ui.row().classes('gap-2'):
+                for lang in dups:
+                    ui.button(f'Merge duplicates ({lang})', icon='merge', on_click=lambda l=lang: merge(l)).props(
+                        'dense unelevated color=white text-color=black')
+
+    async def merge(language: str) -> None:
+        try:
+            result = await ygo_service.merge_duplicate_passcodes(language)
+        except Exception as error:
+            ui.notify(f'Merge failed: {error}', type='negative')
+            return
+        ui.notify(f'Merged {result["merged"]} passcode(s). Undo: POST /api/v1/db/duplicates/undo.', type='positive')
+        block.refresh()
+
+    block()

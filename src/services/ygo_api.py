@@ -32,7 +32,8 @@ from src.core.utils import (
     normalize_card_name,
 )
 from src.core.constants import RARITY_RANKING, RARITY_ABBREVIATIONS
-from src.services import catalog_migration, catalog_overlay
+from src.services import catalog_duplicates, catalog_migration, catalog_overlay
+from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services.catalog_overlay import OverlayStore
 import contextlib
 import contextvars
@@ -138,6 +139,7 @@ def _serialize_cards(cards: List[ApiCard]) -> List[dict]:
 class YugiohService:
     def __init__(self):
         self._cards_cache: Dict[str, List[ApiCard]] = {}
+        self.duplicate_passcodes: Dict[str, List[int]] = {}  # #641: card ids listed more than once, per language
         self._cards_by_id: Dict[str, Dict[int, ApiCard]] = {}
         self._cards_by_name: Dict[str, Dict[str, ApiCard]] = {}
         self._cards_by_normalized_name: Dict[str, Dict[str, ApiCard]] = {}
@@ -813,7 +815,7 @@ class YugiohService:
         Returns True if a new variant was added.
         """
         cards = await self.load_card_database(language)
-        card = next((c for c in cards if c.id == card_id), None)
+        card = catalog_duplicates.single_card(cards, card_id)
         if not card: return False
 
         # Check if exists
@@ -919,7 +921,7 @@ class YugiohService:
         Returns the new ApiCardSet if successful, or None if a duplicate exists.
         """
         cards = await self.load_card_database(language)
-        card = next((c for c in cards if c.id == card_id), None)
+        card = catalog_duplicates.single_card(cards, card_id)
 
         if not card:
             raise ValueError(f"Card with ID {card_id} not found.")
@@ -972,7 +974,7 @@ class YugiohService:
         rarity, artwork) as another variant of the card.
         """
         cards = await self.load_card_database(language)
-        card = next((c for c in cards if c.id == card_id), None)
+        card = catalog_duplicates.single_card(cards, card_id)
 
         if not card:
             logger.error(f"Card {card_id} not found for update.")
@@ -1063,7 +1065,7 @@ class YugiohService:
         If the card has no variants left after deletion, the card itself is removed.
         """
         cards = await self.load_card_database(language)
-        card = next((c for c in cards if c.id == card_id), None)
+        card = catalog_duplicates.single_card(cards, card_id)
 
         if not card:
             logger.error(f"Card {card_id} not found for deletion.")
@@ -1102,7 +1104,7 @@ class YugiohService:
         """Store a variant's Cardmarket URL found by the price tools (derived data, not an
         overlay edit; the refresh keeps it on the local variant)."""
         cards = await self.load_card_database(language)
-        card = next((c for c in cards if c.id == card_id), None)
+        card = catalog_duplicates.single_card(cards, card_id)
         variant = next((v for v in card.card_sets if v.variant_id == variant_id), None) if card else None
         if variant is None or variant.cardmarket_url == url:
             return False
@@ -1255,7 +1257,7 @@ class YugiohService:
         if unknown:
             raise ValueError(f"Fields cannot be edited: {', '.join(unknown)}")
         cards = await self.load_card_database(language)
-        card = next((c for c in cards if c.id == card_id), None)
+        card = catalog_duplicates.single_card(cards, card_id)
         if card is None:
             raise KeyError(card_id)
         current = card.model_dump(mode="json", by_alias=True)
@@ -1289,12 +1291,19 @@ class YugiohService:
         :meth:`undo_reviewed_update`."""
         cards = await self.load_card_database(language)
         by_id = {c.id: c for c in cards}
+        # #641: a passcode listed twice is never changed here (it would reach only one copy).
+        dup = set(catalog_duplicates.duplicate_ids(cards))
+        skipped_dup = [{"card_id": cid, "reason": "duplicate passcode: merge the duplicates first"}
+                       for cid in sorted(dup & (set(fields) | {c for c, _ in new_printings} | {c.id for c in new_cards}))]
+        fields = {k: v for k, v in fields.items() if k not in dup}
+        new_printings = [(c, v) for c, v in new_printings if c not in dup]
+        new_cards = [c for c in new_cards if c.id not in dup]
         lang_now = await self._run_off_loop(self.overlay.language, language)
         local_fields = {int(cid): set((entry.get("fields") or {}))
                         for cid, entry in (lang_now.get("cards") or {}).items()}
         expected = expected or {}
         changed_fields: Dict[int, Dict[str, Any]] = {}
-        skipped: List[Dict[str, Any]] = []
+        skipped: List[Dict[str, Any]] = list(skipped_dup)
         before_cards: Dict[int, Dict[str, Any]] = {}
 
         def remember(card: ApiCard) -> None:
@@ -1394,8 +1403,10 @@ class YugiohService:
         lang_now = await self._run_off_loop(self.overlay.language, language)
         now_entries = lang_now.get("cards") or {}
         reverted, kept = [], []
+        dup = {str(c) for c in catalog_duplicates.duplicate_ids(cards)}
         for cid, after in (undo.get("overlay_after") or {}).items():
-            (reverted if now_entries.get(cid) == after else kept).append(cid)
+            # #641: never restore a passcode that is listed twice (the restore would hit both copies).
+            (reverted if now_entries.get(cid) == after and cid not in dup else kept).append(cid)
         if not reverted:
             return {"reverted": 0, "kept": kept}
         before = undo.get("overlay_before") or {}
@@ -1423,6 +1434,186 @@ class YugiohService:
             language, record, summary=f"Undo: {undo.get('summary') or 'reviewed catalog update'}"))
         await self.save_card_database(cards, language)
         return {"reverted": len(reverted), "kept": kept}
+
+    def _duplicate_merges_path(self) -> str:
+        return os.path.join(DB_DIR, "duplicate_merges.json")
+
+    async def duplicate_report(self, language: str = "en") -> Dict[str, Any]:
+        """#641 dry run: duplicated passcodes, their copies (as in the file, before local edits), differences,
+        printings and the merged card; ``shown_name`` / ``local_edit_shown`` where a local edit wins."""
+        await self.load_card_database(language)
+        raw = await self._read_db_file_async(language)
+        copies = [ApiCard(**raw[i]) for i in self._raw_duplicate_positions(raw, None)]
+        lang_doc = await self._run_off_loop(self.overlay.language, language)
+        referenced = await self._run_off_loop(self._referenced_variant_ids)
+        return await self._run_off_loop(
+            catalog_duplicates.duplicate_report, copies, catalog_duplicates.load_yugipedia_cards(), lang_doc,
+            language, referenced)
+
+    @staticmethod
+    def _raw_duplicate_positions(raw: Any, ids: Optional[List[int]]) -> List[int]:
+        """Positions in the database file of every copy of a duplicated passcode (optionally only ``ids``)."""
+        if not isinstance(raw, list):
+            return []
+        counts: Dict[Any, int] = {}
+        for entry in raw:
+            if isinstance(entry, dict):
+                counts[entry.get("id")] = counts.get(entry.get("id"), 0) + 1
+        wanted = None if ids is None else set(ids)
+        return [i for i, entry in enumerate(raw) if isinstance(entry, dict) and counts.get(entry.get("id"), 0) > 1
+                and (wanted is None or entry.get("id") in wanted)]
+
+    def _referenced_variant_ids(self) -> set:
+        """Variant ids the collections use (a merge never drops one of them)."""
+        ids = set()
+        try:
+            for filename in persistence.list_collections():
+                collection = persistence.load_collection(filename)
+                for card in collection.cards:
+                    ids.update(v.variant_id for v in card.variants if v.variant_id)
+        except Exception as exc:  # a damaged collection must not block the report; it is logged
+            logger.warning(f"Could not read collections for the duplicate merge: {exc}")
+        return ids
+
+    @audited("Merge duplicate passcodes")
+    @_catalog_mutation
+    async def merge_duplicate_passcodes(self, language: str = "en", ids: Optional[List[int]] = None) -> Dict[str, Any]:
+        """#641: one card per passcode (see ``catalog_duplicates``). Works on the database file as stored
+        (before local edits), so the undo record holds the base values; printings and artworks of every
+        copy are kept, local edits in the overlay still apply on top. Overlay printing edits of a dropped
+        printing move to the kept one with the same set code, rarity and artwork (or are reported as
+        removed). Undo with :meth:`undo_duplicate_merge`."""
+        await self.load_card_database(language)
+        raw = await self._read_db_file_async(language)
+        positions_all = self._raw_duplicate_positions(raw, ids)
+        if not positions_all:
+            return {"merged": 0, "merge_id": None}
+        by_id: Dict[int, List[int]] = {}
+        for i in positions_all:
+            by_id.setdefault(raw[i]["id"], []).append(i)
+        yp_cards = catalog_duplicates.load_yugipedia_cards()
+        referenced = await self._run_off_loop(self._referenced_variant_ids)
+        record = {"id": str(uuid.uuid4()), "language": language, "cards": []}
+        for card_id in sorted(by_id):
+            positions = by_id[card_id]
+            copies = [raw[i] for i in positions]
+            merged, decisions = catalog_duplicates.merge_copies(
+                [ApiCard(**c) for c in copies], yp_cards.get(card_id), language, referenced)
+            dropped = decisions.pop("printings_dropped", {})
+            merged_raw = merged.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            record["cards"].append({"card_id": card_id, "positions": positions, "copies": copies,
+                                    "merged": merged_raw, "decisions": decisions,
+                                    "printings_dropped": dropped})
+        drop = {i for entry in record["cards"] for i in entry["positions"][1:]}
+        first = {entry["positions"][0]: entry["merged"] for entry in record["cards"]}
+        new_raw = [first.get(i, c) for i, c in enumerate(raw) if i not in drop]
+        await self._run_off_loop(self._repoint_overlay_variants, language, record)
+        await self._run_off_loop(self._save_db_file, new_raw, language)
+        self._cards_cache.pop(language, None)
+        await self.load_card_database(language)  # local edits apply on top, as on every start
+        records = await self._run_off_loop(self._read_json_list, self._duplicate_merges_path())
+        records.append(record)
+        await self._run_off_loop(self._save_json_file, self._duplicate_merges_path(), records[-20:])
+        dups = [e["card_id"] for e in record["cards"]]
+        audit.record("catalog", f"card_db/{language}", "merge_duplicates", before=None, after=None,
+                     summary=f"Merged {len(dups)} duplicate passcode(s) in the {language} card database",
+                     metadata={"merge_id": record["id"], "card_ids": dups})
+        return {"merged": len(dups), "merge_id": record["id"],
+                "printings": {str(e["card_id"]): len(e["merged"].get("card_sets") or []) for e in record["cards"]},
+                "overlay_printing_edits": {str(e["card_id"]): e["overlay_moves"]
+                                           for e in record["cards"] if e["overlay_moves"]}}
+
+    def _repoint_overlay_variants(self, language: str, record: Dict[str, Any]) -> None:
+        """Move overlay printing edits of dropped variant ids to the kept variant id. An edit moves when the
+        kept printing has none; anything else (an add of a printing the merged card already has, a delete,
+        or a second edit) is removed and reported. Each card's overlay entry is kept before/after for undo."""
+        def mutate(lang_doc: Dict[str, Any]) -> None:
+            cards = lang_doc.setdefault("cards", {})
+            for entry in record["cards"]:
+                key = str(entry["card_id"])
+                entry["overlay_before"] = copy.deepcopy(cards.get(key))
+                entry["overlay_moves"] = []
+                variants = (cards.get(key) or {}).get("variants") or {}
+                for old_vid, kept_vid in entry["printings_dropped"].items():
+                    op = variants.pop(old_vid, None)
+                    if op is None:
+                        continue
+                    if op.get("op") == "edit" and kept_vid not in variants:
+                        variants[kept_vid] = op
+                        action = "moved"
+                    else:
+                        action = "removed"
+                    entry["overlay_moves"].append({"variant_id": old_vid, "kept_variant_id": kept_vid,
+                                                   "op": op.get("op"), "action": action})
+        if not any(e["printings_dropped"] for e in record["cards"]):
+            for entry in record["cards"]:
+                entry["overlay_before"], entry["overlay_moves"] = None, []
+                entry["overlay_after"] = None
+            return
+        lang_doc = self.overlay.update(language, mutate, summary="Merge duplicate passcodes: printing edits")
+        for entry in record["cards"]:
+            entry["overlay_after"] = copy.deepcopy(((lang_doc or {}).get("cards") or {}).get(str(entry["card_id"])))
+            if not entry["overlay_moves"]:
+                entry["overlay_before"] = entry["overlay_after"] = None  # untouched: nothing to undo
+
+    def _restore_overlay_entries(self, language: str, entries: List[Dict[str, Any]]) -> None:
+        def mutate(lang_doc: Dict[str, Any]) -> None:
+            cards = lang_doc.setdefault("cards", {})
+            for entry in entries:
+                key = str(entry["card_id"])
+                if entry.get("overlay_before") is None:
+                    cards.pop(key, None)
+                else:
+                    cards[key] = copy.deepcopy(entry["overlay_before"])
+        self.overlay.update(language, mutate, summary="Undo duplicate passcode merge: printing edits")
+
+    @staticmethod
+    def _read_json_list(path: str) -> List[Any]:
+        try:
+            with open(path, "r", encoding="utf-8") as handle:
+                data = json.load(handle)
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    @audited("Undo duplicate passcode merge")
+    @_catalog_mutation
+    async def undo_duplicate_merge(self, merge_id: Optional[str] = None, language: str = "en") -> Dict[str, Any]:
+        """Put the copies back where they were. A merged card changed since the merge is left alone (``kept``)."""
+        records = await self._run_off_loop(self._read_json_list, self._duplicate_merges_path())
+        open_records = [r for r in records if not r.get("undone") and r.get("language") == language]
+        record = next((r for r in open_records if r["id"] == merge_id), None) if merge_id else (
+            open_records[-1] if open_records else None)
+        if record is None:
+            raise LookupError("No duplicate merge to undo")
+        await self.load_card_database(language)
+        raw = await self._read_db_file_async(language)
+        overlay_cards = (await self._run_off_loop(self.overlay.language, language) or {}).get("cards") or {}
+        restored, kept, overlay_restore = [], [], []
+        inserts: List[Tuple[int, Dict[str, Any]]] = []
+        for entry in record["cards"]:
+            index = next((i for i, c in enumerate(raw) if isinstance(c, dict) and c.get("id") == entry["card_id"]),
+                         None)
+            moved = bool(entry.get("overlay_moves"))
+            if index is None or raw[index] != entry["merged"] or (
+                    moved and overlay_cards.get(str(entry["card_id"])) != entry.get("overlay_after")):
+                kept.append(entry["card_id"])
+                continue
+            raw[index] = entry["copies"][0]
+            inserts.extend(zip(entry["positions"][1:], entry["copies"][1:]))
+            if moved:
+                overlay_restore.append(entry)
+            restored.append(entry["card_id"])
+        for pos, card in sorted(inserts, key=lambda x: x[0]):
+            raw.insert(pos, card)
+        if overlay_restore:
+            await self._run_off_loop(self._restore_overlay_entries, language, overlay_restore)
+        await self._run_off_loop(self._save_db_file, raw, language)
+        self._cards_cache.pop(language, None)
+        await self.load_card_database(language)
+        record["undone"] = catalog_overlay.utc_now()
+        await self._run_off_loop(self._save_json_file, self._duplicate_merges_path(), records)
+        return {"restored": len(restored), "kept": kept, "merge_id": record["id"]}
 
     @audited("Add custom card")
     @_catalog_mutation
@@ -1462,7 +1653,7 @@ class YugiohService:
     async def delete_card(self, card_id: int, language: str = "en") -> bool:
         """Remove a card and all its printings; it stays removed after refreshes."""
         cards = await self.load_card_database(language)
-        card = next((c for c in cards if c.id == card_id), None)
+        card = catalog_duplicates.single_card(cards, card_id)
         if card is None:
             return False
 
@@ -1513,6 +1704,12 @@ class YugiohService:
              # Read asynchronously and parse off the event loop
              data = await self._read_db_file_async(language)
              parsed_cards = await self._run_off_loop(parse_cards_data, data)
+             dups = catalog_duplicates.duplicate_ids(parsed_cards)
+             self.duplicate_passcodes[language] = dups
+             if dups:
+                 logger.warning(f"Card database ({language}) lists {len(dups)} passcode(s) more than once: "
+                                f"{dups[:10]}. Edits and updates of these cards are refused until they are "
+                                "merged (POST /api/v1/db/duplicates/merge).")
              # Local edits win over the file (e.g. a database restored from an old copy).
              stats = await self._run_off_loop(self._apply_overlay_sync, language, parsed_cards)
              if stats and any(stats.values()):

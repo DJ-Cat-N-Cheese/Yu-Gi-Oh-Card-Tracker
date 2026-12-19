@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.common import ADMIN, _io_bound, make_router
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
+from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services import catalog_overlay
 from src.services.banlist_service import banlist_service
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
@@ -386,6 +387,52 @@ async def update_undo(request: UpdateUndoRequest = Body(UpdateUndoRequest())) ->
         raise _overlay_unreadable(exc) from exc
 
 
+# --------------------------------------------------------------------------- duplicate passcodes (#641)
+
+
+class DuplicateMergeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: str = Field("en", pattern=LANGUAGE_PATTERN)
+    ids: Optional[List[int]] = Field(None, description="Card ids to merge; default every duplicated one")
+    dry_run: bool = Field(True, description="Default: only the report")
+
+
+class DuplicateUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: str = Field("en", pattern=LANGUAGE_PATTERN)
+    merge_id: Optional[str] = None
+
+
+@router.get("/db/duplicates", response_model=Dict[str, Any])
+async def duplicates_report(language: str = Depends(_language)) -> Dict[str, Any]:
+    """Passcodes listed more than once in the card database: copies, differences, printings, merged card."""
+    return await ygo_service.duplicate_report(language)
+
+
+@router.post("/db/duplicates/merge", response_model=Dict[str, Any], dependencies=ADMIN)
+async def duplicates_merge(request: DuplicateMergeRequest = Body(DuplicateMergeRequest())) -> Dict[str, Any]:
+    """Merge each duplicated passcode into one card: every printing (variant ids kept) and artwork, per field
+    the Yugipedia-confirmed value; local edits still apply on top. Default ``dry_run``; undo with
+    ``/db/duplicates/undo``."""
+    if request.dry_run:
+        return {"dry_run": True, **await ygo_service.duplicate_report(request.language)}
+    try:
+        return {"dry_run": False, **await ygo_service.merge_duplicate_passcodes(request.language, request.ids)}
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+
+
+@router.post("/db/duplicates/undo", response_model=Dict[str, Any], dependencies=ADMIN)
+async def duplicates_undo(request: DuplicateUndoRequest = Body(DuplicateUndoRequest())) -> Dict[str, Any]:
+    """Undo a duplicate merge (default the last one): the copies are put back."""
+    try:
+        return await ygo_service.undo_duplicate_merge(request.merge_id, request.language)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 # --------------------------------------------------------------------------- raw refresh (advanced)
 
 
@@ -433,7 +480,11 @@ async def update_card_fields(card_id: int, request: CardFieldsUpdate,
 
 @router.delete("/db/cards/{card_id}", response_model=CountResponse, dependencies=ADMIN)
 async def delete_card(card_id: int, language: str = Depends(_language)) -> CountResponse:
-    if not await ygo_service.delete_card(card_id, language):
+    try:
+        deleted = await ygo_service.delete_card(card_id, language)
+    except DuplicatePasscodeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database")
     return CountResponse(count=1, message="Card deleted")
 
@@ -466,6 +517,8 @@ async def add_variant(card_id: int, request: VariantCreate, language: str = Depe
             set_rarity=request.set_rarity, set_rarity_code=request.set_rarity_code,
             set_price=request.set_price, image_id=request.image_id, language=language,
         )
+    except DuplicatePasscodeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     if variant is None:

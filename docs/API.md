@@ -233,6 +233,9 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `GET /api/v1/db/update/items` | Report rows: `kind=items` (proposed), `conflicts`, `unreleased`, `local`, `not_importable` (unknown rarity); `category=`, `language=`, `rarity=`, `suspicious=`, `limit`, `offset` (read) |
 | `POST /api/v1/db/update/apply` | Apply report items as local catalog edits (overlay, history): `ids`, or `categories`, or the preselected ones; `include_flagged`; `safe_only` (only safe items); default `dry_run: true`. Items changed since the check and unknown rarities are never applied. Returns `undo_id` |
 | `POST /api/v1/db/update/undo` | Undo an apply (`{"apply_id"}`, default the last): values back, added cards and printings removed; cards changed since are `kept`. `404` if nothing to undo |
+| `GET /api/v1/db/duplicates` | Passcodes listed more than once (`language=`): copies, differences, printings, merged card (read) |
+| `POST /api/v1/db/duplicates/merge` | Merge them into one card each (`{"language", "ids", "dry_run"}`, default dry run); see [Catalog.md](Catalog.md#duplicate-passcodes) |
+| `POST /api/v1/db/duplicates/undo` | Undo a merge (`{"language", "merge_id"}`, default the last) |
 | `POST /api/v1/db/refresh` | Advanced: the old raw download (`{"language": "en"}`), not reviewed; local edits are re-applied; `409` if the overlay file is damaged. Prefer `/db/update` |
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
 | `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...) |
