@@ -227,6 +227,10 @@ PATTERNS_PER_QUERY = 2  # Yugipedia refuses larger wildcard disjunctions (query 
 NAMES_PER_QUERY = 10
 
 
+# Real rarities the app's lists lack (#640 review): Pharaoh's Rare (25th Anniversary), Grand Master Rare.
+EXTRA_RARITIES = ("Pharaoh's Rare", "Grand Master Rare")
+
+
 def known_rarities() -> Dict[str, str]:
     """lower-case name -> canonical name of every rarity the app knows."""
     from src.core.constants import RARITY_ABBREVIATIONS, RARITY_RANKING
@@ -235,6 +239,8 @@ def known_rarities() -> Dict[str, str]:
     names = {n.lower(): n for n in list(RARITY_ABBREVIATIONS) + list(RARITY_RANKING)}
     for name in RARITY_ABBR:
         names.setdefault(name, name.title().replace("'S", "'s"))
+    for name in EXTRA_RARITIES:
+        names.setdefault(name.lower(), name)
     return names
 
 

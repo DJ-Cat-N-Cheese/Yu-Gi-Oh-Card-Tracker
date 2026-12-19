@@ -465,3 +465,9 @@ def test_update_api_check_items_apply(api, tmp_path, monkeypatch):
     done = c.post("/api/v1/db/update/apply", headers=admin, json={"dry_run": False, "categories": ["new_card"]})
     assert done.json()["cards"] == 1
     assert c.get("/api/v1/db/cards/4", headers=read).status_code == 200
+
+
+def test_pharaohs_and_grand_master_rare_are_known():
+    assert cu.normalize_rarity("pharaoh's rare") == "Pharaoh's Rare"
+    assert cu.normalize_rarity("Grand Master Rare") == "Grand Master Rare"
+    assert cu.normalize_rarity("New") is None
