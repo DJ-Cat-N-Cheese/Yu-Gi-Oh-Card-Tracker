@@ -31,8 +31,12 @@ The table shows each key's prefix, scope, creation, last-used and expiry times. 
 
 ## Data Management
 
-- **Update Card Database**: Fetches the latest card definitions from the online API (Yu-Gi-Oh! API).
-- **Update All Languages**: Updates databases for all supported languages in one go.
+- **Card database update** (card below the buttons, #632): replaces "Update card database" and
+  "Update all languages". **Check for updates (dry run)** compares the catalog with Yugipedia and
+  YGOPRODeck for all languages and lists new cards and printings, renames and field changes per
+  category, with both sources' values; tick rows and **Apply selected**. Applied items are local
+  edits (history, undo). The old blind download is under **Advanced: raw refresh**. Details:
+  [Catalog.md](Catalog.md#reviewed-update-yugipedia-and-ygoprodeck).
 - **Generate Sample Collection**: Creates a dummy collection with random cards for testing purposes.
 
 ## Card images

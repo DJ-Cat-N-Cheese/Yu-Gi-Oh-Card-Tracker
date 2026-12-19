@@ -1276,6 +1276,76 @@ class YugiohService:
         logger.info(f"Edited card {card_id}: {sorted(changed)}")
         return card
 
+    @audited("Reviewed catalog update")
+    @_catalog_mutation
+    async def apply_reviewed_update(self, fields: Dict[int, Dict[str, Any]], new_cards: List[ApiCard],
+                                    new_printings: List[Tuple[int, ApiCardSet]], language: str = "en") -> Dict[str, Any]:
+        """Apply selected items of a reviewed catalog update (#632) in one go: one overlay change (one
+        history entry, undoable) and one save. Field edits are validated like ``update_card_fields``;
+        cards and printings that are already there are skipped."""
+        cards = await self.load_card_database(language)
+        by_id = {c.id: c for c in cards}
+        changed_fields: Dict[int, Dict[str, Any]] = {}
+        skipped: List[Dict[str, Any]] = []
+        for card_id, values in fields.items():
+            card = by_id.get(card_id)
+            unknown = set(values) - set(catalog_overlay.EDITABLE_CARD_FIELDS)
+            if card is None or unknown:
+                skipped.append({"card_id": card_id, "reason": "unknown card" if card is None else "not editable"})
+                continue
+            current = card.model_dump(mode="json", by_alias=True)
+            try:
+                validated = ApiCard(**{**current, **values})
+            except Exception as exc:
+                skipped.append({"card_id": card_id, "reason": f"invalid: {str(exc)[:120]}"})
+                continue
+            new_values = validated.model_dump(mode="json", by_alias=True)
+            delta = {k: new_values.get(k) for k in values if current.get(k) != new_values.get(k)}
+            if delta:
+                changed_fields[card_id] = delta
+                for key in delta:
+                    attr = "def_" if key == "def" else key
+                    setattr(card, attr, getattr(validated, attr))
+        added_cards = []
+        for card in new_cards:
+            if card.id in by_id:
+                skipped.append({"card_id": card.id, "reason": "already in the catalog"})
+                continue
+            cards.append(card)
+            by_id[card.id] = card
+            added_cards.append(card)
+        added_printings = []
+        for card_id, variant in new_printings:
+            card = by_id.get(card_id)
+            if card is None:
+                skipped.append({"card_id": card_id, "reason": "unknown card"})
+                continue
+            if any(s.set_code == variant.set_code and s.set_rarity == variant.set_rarity
+                   and s.image_id == variant.image_id for s in card.card_sets):
+                continue
+            card.card_sets.append(variant)
+            added_printings.append((card_id, variant))
+        if not (changed_fields or added_cards or added_printings):
+            return {"fields": 0, "cards": 0, "printings": 0, "skipped": skipped}
+
+        def record(doc: Dict[str, Any]) -> None:
+            for card_id, delta in changed_fields.items():
+                catalog_overlay.record_card_fields(doc, card_id, delta)
+            for card in added_cards:
+                catalog_overlay.record_custom_card(doc, card)
+                for variant in card.card_sets:
+                    catalog_overlay.record_variant_add(doc, card.id, variant)
+            for card_id, variant in added_printings:
+                catalog_overlay.record_variant_add(doc, card_id, variant)
+
+        summary = (f"Reviewed catalog update ({language}): {sum(len(v) for v in changed_fields.values())} field(s), "
+                   f"{len(added_cards)} card(s), {len(added_printings)} printing(s)")
+        await self._record_overlay(language, record, summary=summary)
+        await self.save_card_database(cards, language)
+        logger.info(summary)
+        return {"fields": sum(len(v) for v in changed_fields.values()), "cards": len(added_cards),
+                "printings": len(added_printings), "skipped": skipped}
+
     @audited("Add custom card")
     @_catalog_mutation
     async def create_custom_card(self, data: Dict[str, Any], language: str = "en") -> ApiCard:

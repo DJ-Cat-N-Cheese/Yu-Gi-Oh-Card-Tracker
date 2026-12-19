@@ -106,7 +106,7 @@ nested folders as `Tournament/2026`). Every file and folder name is checked agai
 | Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**) |
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
-| Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
+| Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), reviewed update (`POST /db/update/check`, `POST /db/update/apply`; reads `GET /db/update`, `GET /db/update/items`: read), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
 | History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`), `POST /history/legacy-import?dry_run=` (**admin**, legacy changelogs into history) |
 | Scan | `GET /scan/status`, `POST /scan`, `POST /scan/{scan_id}/commit` (see "Photo scan" below) |
 | Prices | `GET /prices/history`, `GET /prices/latest`, `POST /prices/points`, `POST /prices/points/batch` (see "Prices" below) |
@@ -228,7 +228,11 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |
 | `POST /api/v1/db/overlay/migration/possible-deletions` | Apply, dismiss or undo possible deletions from the report (`{"action": "apply", "ids": ["c:123"]}`) |
 | `DELETE /api/v1/db/cards/{id}/edits?part=fields` | Forget kept edits of a card (`fields`, `variants` or `all`; `variant_id=` for one variant); the next refresh restores upstream. `400` for custom cards |
-| `POST /api/v1/db/refresh` | Download the card database again (`{"language": "en"}`); local edits are re-applied; `409` if the overlay file is damaged |
+| `GET /api/v1/db/update` | Reviewed update: status and the counts of the last dry-run report (read) |
+| `POST /api/v1/db/update/check` | Fetch Yugipedia and YGOPRODeck (cached, resumable) and write a dry-run report; changes nothing. `{"languages", "refresh", "max_requests", "released_only", "wait"}`; `409` while one runs. See [Catalog.md](Catalog.md#reviewed-update-yugipedia-and-ygoprodeck) |
+| `GET /api/v1/db/update/items` | Report rows: `kind=items` (proposed), `conflicts`, `unreleased`, `local`; `category=`, `language=`, `suspicious=`, `limit`, `offset` (read) |
+| `POST /api/v1/db/update/apply` | Apply report items as local catalog edits (history, undo, overlay): `ids`, or `categories`, or the preselected ones; `include_flagged`; default `dry_run: true` |
+| `POST /api/v1/db/refresh` | Advanced: the old raw download (`{"language": "en"}`), not reviewed; local edits are re-applied; `409` if the overlay file is damaged. Prefer `/db/update` |
 | `POST /api/v1/db/cards` | Add a custom card (`name`, `type`, optional `id`, text and stats) |
 | `PATCH /api/v1/db/cards/{id}` | Edit card fields (`name`, `desc`, `atk`, `def`, `level`, `archetype`, ...) |
 | `DELETE /api/v1/db/cards/{id}` | Delete a card (stays deleted after refreshes) |

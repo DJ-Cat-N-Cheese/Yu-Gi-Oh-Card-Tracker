@@ -335,10 +335,13 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/overlay/migration/possible-deletions", {"action": "apply"}),
     ("GET", "/api/v1/db/overlay/migration/report", None),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
+    ("POST", "/api/v1/db/update/check", {"max_requests": 0, "wait": True}),
+    ("POST", "/api/v1/db/update/apply", {"dry_run": True}),
 ]
 READ_CALLS = [
     ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/migration"),
     ("GET", "/api/v1/banlists"), ("GET", "/api/v1/banlists/TCG"),
+    ("GET", "/api/v1/db/update"), ("GET", "/api/v1/db/update/items"),
 ]
 
 

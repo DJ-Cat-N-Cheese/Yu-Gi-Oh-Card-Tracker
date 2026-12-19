@@ -109,7 +109,7 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
             assert t.annotations.destructive_hint, name
     # R1-06: every tool that can delete or overwrite says so, in the hint and the description.
     can_delete_or_overwrite = {
-        "catalog_delete_card", "catalog_delete_variant", "catalog_delete_set", "catalog_refresh_database",
+        "catalog_delete_card", "catalog_delete_variant", "catalog_delete_set", "catalog_update_apply",
         "catalog_resolve_possible_deletions", "collection_remove_card", "collection_set_quantity",
         "collection_edit_entry", "collection_batch", "deck_save", "deck_import", "settings_update", "backup_export",
     }
@@ -256,7 +256,9 @@ OPTIONAL_ROUTES = {
     "/api/v1/db/sets/{prefix}/rename": ["post"],
     "/api/v1/db/sets/{prefix}/rarities": ["post"],
     "/api/v1/db/sets/{prefix}": ["delete"],
-    "/api/v1/db/refresh": ["post"],
+    "/api/v1/db/update/check": ["post"],
+    "/api/v1/db/update/items": ["get"],
+    "/api/v1/db/update/apply": ["post"],
     "/api/v1/db/overlay/summary": ["get"],
     "/api/v1/db/overlay/migration/report": ["get"],
     "/api/v1/db/overlay/migration/possible-deletions": ["post"],
@@ -304,8 +306,9 @@ def fake():
             return httpx.Response(200, json={"count": 2, "message": "ok"}, headers=headers)
         if path.startswith("/api/v1/prices/points"):
             return httpx.Response(201, json={"accepted": 1, "unchanged": 0, "rejected": []}, headers=headers)
-        if path == "/api/v1/db/refresh":
-            return httpx.Response(200, json={"language": "en", "cards": 3}, headers=headers)
+        if path.startswith("/api/v1/db/update"):
+            return httpx.Response(200, json={"report": {"counts": {"rename": 1}}, "items": [], "total": 0,
+                                             "dry_run": True, "would_apply": 0}, headers=headers)
         if method == "POST":
             return httpx.Response(201, json={"id": "p1"}, headers=headers)
         return httpx.Response(200, json=[{"ok": True}] if "prices" in path or "purchases" in path else {"ok": True})
@@ -336,7 +339,7 @@ def test_catalog_admin_tools_call_the_catalog_api(fake):
         ("catalog_rename_set_prefix", {"prefix": "WC08", "new_prefix": "WC8X"}),
         ("catalog_add_set_rarity", {"prefix": "LOB", "rarity": "Secret Rare"}),
         ("catalog_delete_set", {"prefix": "LOB"}),
-        ("catalog_refresh_database", {}),
+        ("catalog_update_check", {"max_requests": 0}),
         ("catalog_local_edits_summary", {}),
         ("catalog_migration_report", {"kind": "possible_deletions", "state": "pending"}),
         ("catalog_resolve_possible_deletions", {"action": "apply", "ids": ["c:4"]}),
@@ -356,7 +359,14 @@ def test_catalog_admin_tools_call_the_catalog_api(fake):
     assert _sent(seen, "POST", "/api/v1/db/sets/WC08/rename")[0] == {"new_prefix": "WC8X"}
     assert _sent(seen, "POST", "/api/v1/db/sets/LOB/rarities")[0] == {"rarity": "Secret Rare"}
     _sent(seen, "DELETE", "/api/v1/db/sets/LOB")
-    assert _sent(seen, "POST", "/api/v1/db/refresh")[0] == {"language": "en"}
+    assert _sent(seen, "POST", "/api/v1/db/update/check")[0] == {"refresh": False, "wait": True, "max_requests": 0}
+    update = run(_calls(api, ("catalog_update_items", {"category": "field:def", "language": "en"}),
+                        ("catalog_update_apply", {"categories": ["rename"]})))
+    assert _data(update[1])["dry_run"] is True
+    assert _sent(seen, "GET", "/api/v1/db/update/items")[1] == {"kind": "items", "limit": "50", "offset": "0",
+                                                                "category": "field:def", "language": "en"}
+    assert _sent(seen, "POST", "/api/v1/db/update/apply")[0] == {"include_flagged": False, "dry_run": True,
+                                                                 "categories": ["rename"]}
     report = _data(results[11])
     assert report["possible_deletions"]["total"] == 1 and "card" not in report["possible_deletions"]["rows"][0]
     assert _sent(seen, "POST", "/api/v1/db/overlay/migration/possible-deletions")[0] == {"action": "apply", "ids": ["c:4"]}
