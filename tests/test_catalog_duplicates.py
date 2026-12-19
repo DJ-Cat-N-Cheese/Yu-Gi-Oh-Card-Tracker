@@ -137,3 +137,72 @@ def test_update_report_skips_duplicated_passcodes():
                              today="2026-12-19")
     assert {i["card_id"] for i in report["items"]} == {2}
     assert report["duplicate_passcodes"] == {"en": [1]}
+
+
+def _raw_duplicate(svc, extra_sets=None):
+    """Card 2 twice in the file itself, with upstream (base) values; local edits stay in the overlay."""
+    svc._cards_cache.clear()
+    raw = svc._read_db_file("en")
+    original = next(c for c in raw if c["id"] == 2)
+    original.update({"name": "Dark Magician", "frameType": "normal", "desc": "Upstream\r\ntext"})
+    copy = {**original, "name": "Dark Magician (OCG)", "card_sets": [
+        {"variant_id": "ocg-1", "set_name": "Old", "set_code": "OLD-EN001", "set_rarity": "Rare",
+         "card_image_id": 2}] + (extra_sets or [])}
+    raw.append(copy)
+    svc._save_json_file(svc._get_db_file("en"), raw)
+    svc._cards_cache.clear()
+    run(svc.load_card_database("en"))
+    return original
+
+
+def test_undo_restores_the_base_values_under_local_edits(svc):
+    run(svc.update_card_fields(2, {"name": "Local DM", "frameType": "effect", "desc": "Local"}, "en"))
+    _raw_duplicate(svc)
+    raw_before, view_before = svc._read_db_file("en"), _dump(svc)
+    assert next(c for c in run(svc.load_card_database("en")) if c.id == 2).name == "Local DM"
+    run(svc.merge_duplicate_passcodes("en"))
+    merged_raw = [c for c in svc._read_db_file("en") if c["id"] == 2]
+    assert len(merged_raw) == 1 and merged_raw[0]["desc"] == "Upstream\r\ntext"  # base, not the local edit
+    assert merged_raw[0]["frameType"] == "normal"
+    card = next(c for c in run(svc.load_card_database("en")) if c.id == 2)
+    assert (card.name, card.frameType, card.desc) == ("Local DM", "effect", "Local")  # local edits on top
+    assert run(svc.undo_duplicate_merge(language="en"))["restored"] == 1
+    assert svc._read_db_file("en") == raw_before and _dump(svc) == view_before
+
+
+def test_report_shows_the_name_a_local_edit_keeps(svc):
+    run(svc.update_card_fields(2, {"name": "Local DM"}, "en"))
+    _raw_duplicate(svc)
+    row = run(svc.duplicate_report("en"))["items"][0]
+    assert row["merged"]["name"] == "Dark Magician" and row["merged"]["shown_name"] == "Local DM"
+    assert row["differences"]["name"]["local_edit_shown"] == "Local DM"
+
+
+def test_overlay_edits_of_a_dropped_printing_move_to_the_kept_one(svc):
+    base = _raw_duplicate(svc)
+    kept = base["card_sets"][0]
+    twin = {**kept, "variant_id": "twin-1"}
+    svc._cards_cache.clear()
+    raw = svc._read_db_file("en")
+    raw[-1]["card_sets"].append(twin)
+    svc._save_json_file(svc._get_db_file("en"), raw)
+    svc._cards_cache.clear()
+    run(svc.load_card_database("en"))
+    op = {"op": "edit", "match": {"set_code": kept["set_code"], "set_rarity": kept["set_rarity"]},
+          "data": {"cardmarket_url": "https://example.test/c"}}
+    svc.overlay.update("en", lambda doc: doc["cards"].setdefault("2", {}).setdefault("variants", {})
+                       .__setitem__("twin-1", op))
+    overlay_before = svc.overlay.language("en")["cards"]["2"]
+    result = run(svc.merge_duplicate_passcodes("en"))
+    assert result["overlay_printing_edits"]["2"] == [
+        {"variant_id": "twin-1", "kept_variant_id": kept["variant_id"], "op": "edit", "action": "moved"}]
+    variants = svc.overlay.language("en")["cards"]["2"]["variants"]
+    assert "twin-1" not in variants and variants[kept["variant_id"]] == op
+    assert run(svc.undo_duplicate_merge(language="en"))["restored"] == 1
+    assert svc.overlay.language("en")["cards"]["2"] == overlay_before
+
+
+def test_delete_of_a_duplicate_is_a_conflict(api):
+    _with_duplicate(api.svc)
+    response = api.client.delete("/api/v1/db/cards/2", headers=_h(api.keys["admin"]))
+    assert response.status_code == 409 and "merge" in response.json()["detail"]

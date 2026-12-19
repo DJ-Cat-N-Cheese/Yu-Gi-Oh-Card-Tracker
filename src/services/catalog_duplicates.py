@@ -104,16 +104,24 @@ def merge_copies(copies: Sequence[Any], yp: Optional[Mapping[str, Any]] = None,
         index, why = _pick(field, values, yp, language)
         setattr(base, attr, values[index])
         decisions[field] = {"values": values, "kept": values[index], "from_copy": index, "why": why}
-    sets, seen_ids, seen_keys = [], set(), set()
+    sets, seen_ids, seen_keys = [], set(), {}
+    dropped: Dict[str, str] = {}
     for copy in copies:
         for s in copy.card_sets:
             key = (s.set_code, (s.set_rarity or "").lower(), s.image_id)
-            if (s.variant_id and s.variant_id in seen_ids) or (key in seen_keys and s.variant_id not in referenced):
+            if s.variant_id and s.variant_id in seen_ids:
+                continue
+            if key in seen_keys and s.variant_id not in referenced:
+                if s.variant_id and seen_keys[key]:
+                    dropped[s.variant_id] = seen_keys[key]
                 continue
             seen_ids.add(s.variant_id)
-            seen_keys.add(key)
+            seen_keys.setdefault(key, s.variant_id)
             sets.append(s.model_copy(deep=True))
     base.card_sets = sets
+    if dropped:
+        # dropped variant id -> the kept variant id with the same set code, rarity and artwork
+        decisions["printings_dropped"] = dropped
     images, image_ids = [], set()
     for copy in copies:
         for image in copy.card_images or []:
@@ -130,21 +138,28 @@ def duplicate_report(cards: Sequence[Any], yp_cards: Optional[Mapping[int, Mappi
     """Dry run: every duplicated passcode with its copies, the field differences, the printings, and the
     merged result. Changes nothing."""
     yp_cards = yp_cards or {}
-    local = {int(k): sorted((v.get("fields") or {}).keys()) for k, v in ((overlay_lang or {}).get("cards") or {}).items()}
+    local_fields = {int(k): dict(v.get("fields") or {})
+                    for k, v in ((overlay_lang or {}).get("cards") or {}).items()}
     rows = []
     for card_id in duplicate_ids(cards):
         copies = [c for c in cards if c.id == card_id]
         merged, decisions = merge_copies(copies, yp_cards.get(card_id), language, referenced)
+        dropped = decisions.pop("printings_dropped", {})
+        local = local_fields.get(card_id, {})
+        for field, decision in decisions.items():
+            if field in local and local[field] != decision["kept"]:
+                decision["local_edit_shown"] = local[field]  # what the app shows: the local edit wins
         printings = [[_printing(s) for s in c.card_sets] for c in copies]
         total = sum(len(p) for p in printings)
         rows.append({
             "card_id": card_id,
             "copies": [{"name": c.name, "printings": p} for c, p in zip(copies, printings)],
             "differences": decisions,
-            "merged": {"name": merged.name, "printings": len(merged.card_sets),
-                       "images": len(merged.card_images or [])},
+            "merged": {"name": merged.name, "shown_name": local.get("name", merged.name),
+                       "printings": len(merged.card_sets), "images": len(merged.card_images or [])},
             "printings_kept": len(merged.card_sets), "printings_total": total,
-            "local_edits_on_top": local.get(card_id, []),
+            "printings_dropped": dropped,
+            "local_edits_on_top": sorted(local),
             "on_yugipedia": card_id in yp_cards,
         })
     return {"language": language, "duplicates": len(rows), "items": rows}

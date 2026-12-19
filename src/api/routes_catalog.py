@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.common import ADMIN, _io_bound, make_router
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
+from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services import catalog_overlay
 from src.services.banlist_service import banlist_service
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
@@ -479,7 +480,11 @@ async def update_card_fields(card_id: int, request: CardFieldsUpdate,
 
 @router.delete("/db/cards/{card_id}", response_model=CountResponse, dependencies=ADMIN)
 async def delete_card(card_id: int, language: str = Depends(_language)) -> CountResponse:
-    if not await ygo_service.delete_card(card_id, language):
+    try:
+        deleted = await ygo_service.delete_card(card_id, language)
+    except DuplicatePasscodeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database")
     return CountResponse(count=1, message="Card deleted")
 
@@ -512,6 +517,8 @@ async def add_variant(card_id: int, request: VariantCreate, language: str = Depe
             set_rarity=request.set_rarity, set_rarity_code=request.set_rarity_code,
             set_price=request.set_price, image_id=request.image_id, language=language,
         )
+    except DuplicatePasscodeError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     if variant is None:
