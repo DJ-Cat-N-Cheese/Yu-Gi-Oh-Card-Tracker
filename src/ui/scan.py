@@ -2766,6 +2766,9 @@ class ScanPage:
                 raise ValueError("No file content found in event")
 
             content = await file_obj.read()
+            self.lab_upload = (content, getattr(e, 'name', None) or getattr(file_obj, 'name', None) or "upload.jpg")
+            self.lab_result = None
+            self.render_lab_methods.refresh()
 
             # Extract filename safely
             filename = getattr(e, 'name', None)
@@ -3179,12 +3182,216 @@ class ScanPage:
             with ui.card().classes('w-full p-4 flex flex-col gap-4 shadow-lg bg-gray-900 border border-gray-700'):
                 self.render_debug_pipeline_results()
 
+        # --- CARD 4: METHODS, GATING, BENCHMARK, LABELLING (#626) ---
+        with ui.card().classes('w-full p-4 flex flex-col gap-4 shadow-lg bg-gray-900 border border-gray-700 mt-6'):
+            ui.label("4. Methods, capture gate & benchmark").classes('text-2xl font-bold text-secondary')
+            self.render_lab_methods()
+            ui.separator().classes('bg-gray-600')
+            self.render_lab_settings()
+            ui.separator().classes('bg-gray-600')
+            self.render_lab_gate()
+            ui.separator().classes('bg-gray-600')
+            self.render_lab_benchmark()
+            self._timers.append(ui.timer(1.0, self.render_lab_gate.refresh))
+
         ui.run_javascript('initDebugStream()')
         ui.run_javascript(f'setRotation({self.rotation})')
+
+    # ------------------------------------------------------------------ Debug Lab, card 4 (#626)
+    async def lab_analyze(self):
+        upload = getattr(self, 'lab_upload', None)
+        if not upload:
+            ui.notify("Upload an image first", type='warning')
+            return
+        from src.services.scanner import lab
+        self.lab_busy = True
+        self.render_lab_methods.refresh()
+        try:
+            self.lab_result = await asyncio.to_thread(lab.analyze, upload[0], self.lab_rotation)
+        except Exception as err:
+            self.lab_result = None
+            ui.notify(f"Analysis failed: {err}", type='negative')
+        self.lab_busy = False
+        self.render_lab_methods.refresh()
+        self.render_lab_settings.refresh()
+
+    async def lab_save_label(self, value):
+        upload = getattr(self, 'lab_upload', None)
+        if not upload or not value:
+            ui.notify("Upload an image and pick the correct card", type='warning')
+            return
+        from src.services.scanner import lab
+        try:
+            card_id = int(str(value).strip())
+        except ValueError:
+            card = ygo_service.lookup_by_normalized_name(str(value))
+            card_id = card.id if card is not None else None
+        if card_id is None or ygo_service.lookup_card_by_id_or_image(card_id) is None:
+            ui.notify("Unknown card (use the card id or exact name)", type='warning')
+            return
+        content = upload[0]
+        if self.lab_rotation in (90, 180, 270):
+            from src.services import scan_api
+            import cv2
+            ok, buf = cv2.imencode('.jpg', scan_api._rotate(scan_api._decode(content), self.lab_rotation))
+            content = buf.tobytes() if ok else content
+        path = await asyncio.to_thread(lab.save_label, content, card_id)
+        ui.notify(f"Labelled as {card_id}: {os.path.basename(path)}", type='positive')
+
+    async def lab_run_benchmark(self):
+        from src.services.scanner import lab
+        self.lab_bench = {"running": True, "done": 0, "total": 0}
+        self.render_lab_benchmark.refresh()
+
+        def progress(done, total):
+            self.lab_bench.update(done=done, total=total)
+        try:
+            summary = await asyncio.to_thread(lab.run_benchmark, self.lab_rotation, progress)
+            self.lab_bench = {"running": False, **summary}
+        except Exception as err:
+            self.lab_bench = {"running": False, "error": str(err)}
+        self.render_lab_benchmark.refresh()
+
+    @ui.refreshable
+    def render_lab_methods(self):
+        if not hasattr(self, 'lab_rotation'):
+            self.lab_rotation = self.rotation
+        with ui.row().classes('items-center gap-4 w-full'):
+            name = (getattr(self, 'lab_upload', None) or (None, 'no upload yet'))[1]
+            ui.label(f"Image: {name}").classes('text-gray-300')
+            ui.toggle({0: '0°', 180: '180°'}, value=self.lab_rotation if self.lab_rotation in (0, 180) else 0,
+                      on_change=lambda e: setattr(self, 'lab_rotation', e.value)).props('dense toggle-color=accent')
+            ui.button("Compare methods", icon='compare', on_click=self.lab_analyze).props('color=secondary')
+            label_in = ui.input("Correct card (id or exact name)").props('dense dark').classes('w-64')
+            ui.button("Save as labelled frame", icon='label',
+                      on_click=lambda: self.lab_save_label(label_in.value)).props('flat color=accent')
+        art = scanner_service.scanner_manager.art_index_status()
+        catalog = len(getattr(ygo_service, '_cards_cache', {}).get('en') or []) if isinstance(
+            getattr(ygo_service, '_cards_cache', None), dict) else 0
+        with ui.row().classes('items-center gap-2'):
+            ui.label(f"Art references: {art['items']} images indexed"
+                     + (f" for a catalog of {catalog} cards" if catalog else "")
+                     + (" (building…)" if art['building'] else "")).classes('text-sm text-gray-300')
+            if catalog and art['items'] < catalog:
+                ui.label("Cards without a local image can only be found by OCR; Settings > Card images > "
+                         "Download missing images adds them to the index.").classes('text-xs text-amber-400')
+        if getattr(self, 'lab_busy', False):
+            ui.spinner(size='lg')
+            return
+        res = getattr(self, 'lab_result', None)
+        if not res:
+            ui.label("Upload an image in card 1, then Compare methods.").classes('text-gray-500 italic')
+            return
+        steps = res["steps"]
+        with ui.row().classes('w-full gap-3 items-start flex-wrap'):
+            for key, title in (("quad", "Card quad" if steps.get("quad_found") else "No card quad"),
+                               ("warped", "Warped"), ("warped_180", "Warped 180°"), ("art", "Art crop"),
+                               ("set_roi", "Set-code region"), ("name_roi", "Name region")):
+                if steps.get(key):
+                    with ui.column().classes('gap-1'):
+                        ui.label(title).classes('text-xs text-gray-400')
+                        width = 'w-80' if key in ("quad", "set_roi", "name_roi") else 'w-44'
+                        ui.image(steps[key]).classes(f'{width} border rounded').props('fit=contain')
+        o = steps.get("ocr") or {}
+        ui.label(f"OCR: set code {o.get('set_code') or '-'} · name {o.get('name') or '-'} · "
+                 f"passcode {o.get('passcode') or '-'}").classes('text-sm text-gray-300')
+        rows = []
+        for m in res["methods"]:
+            top = m["top"]
+            rows.append({
+                "method": m["method"],
+                "top": " | ".join(f"{t['name']} ({t['card_id']})" + (f" {t['score']}" if t.get('score') is not None else "")
+                                  for t in top) or "-",
+                "confident": {True: "yes", False: "not sure", None: "-"}[m["confident"]],
+                "ms": m.get("ms") or "",
+                "detail": m.get("detail", ""),
+            })
+        ui.table(columns=[{"name": k, "label": k.title(), "field": k, "align": "left"}
+                          for k in ("method", "top", "confident", "ms", "detail")],
+                 rows=rows, row_key="method").classes('w-full').props('dense dark wrap-cells')
+        d = res["decision"]
+        ui.label(f"Decision: {d.get('name') or '-'} ({d.get('card_id') or '-'}) {d.get('set_code') or ''} · "
+                 f"{'card confirmed' if d.get('card_confident') else 'not sure'} · "
+                 f"{'auto-accept' if d.get('auto_accept') else 'review: ' + str(d.get('review_reason'))} · "
+                 f"{res['total_ms']:.0f} ms").classes('font-bold')
+
+    @ui.refreshable
+    def render_lab_settings(self):
+        """Art-verification and capture-gate thresholds; they apply until the app restarts."""
+        ui.label("Thresholds (apply to all scans until restart)").classes('font-bold text-gray-300')
+        verifier = scanner_service.scanner_manager.art_verifier() if scanner_service.scanner_manager.loaded_scanner else None
+        gate = self.capture_gate.config
+        with ui.row().classes('w-full gap-6 flex-wrap'):
+            if verifier is not None:
+                for attr, label, lo, hi, step in (("min_score", "Verify min score", 0.5, 0.95, 0.01),
+                                                  ("min_margin", "Verify min margin", 0.0, 0.2, 0.005),
+                                                  ("strong_score", "Strong score", 0.6, 0.99, 0.01),
+                                                  ("strong_margin", "Strong margin", 0.0, 0.1, 0.005)):
+                    with ui.column().classes('w-48 gap-0'):
+                        ui.label(label).classes('text-xs text-gray-400')
+                        ui.slider(min=lo, max=hi, step=step, value=getattr(verifier, attr),
+                                  on_change=lambda e, a=attr: setattr(verifier, a, float(e.value))).props('label')
+            else:
+                ui.label("Verification thresholds appear once the scanner models are loaded.").classes('text-xs text-gray-500')
+            for attr, label, lo, hi, step in (("min_sharpness", "Gate min sharpness", 0, 400, 5),
+                                              ("dup_bits", "Duplicate pHash bits", 0, 24, 1),
+                                              ("dup_ncc", "Duplicate NCC", 0.8, 1.0, 0.005),
+                                              ("cooldown_s", "Cooldown s", 0, 10, 0.5),
+                                              ("leave_ms", "Card gone ms", 0, 5000, 100)):
+                with ui.column().classes('w-48 gap-0'):
+                    ui.label(label).classes('text-xs text-gray-400')
+                    ui.slider(min=lo, max=hi, step=step, value=getattr(gate, attr),
+                              on_change=lambda e, a=attr: setattr(gate, a, type(getattr(gate, a))(e.value))).props('label')
+
+    @ui.refreshable
+    def render_lab_gate(self):
+        gate = self.capture_gate
+        ui.label(f"Capture gate: {gate.accepted} captured, {gate.rejected} rejected "
+                 f"(hands-free frames this session)").classes('font-bold text-gray-300')
+        hist = list(gate.history)[-12:][::-1]
+        if not hist:
+            ui.label("No hands-free frames yet.").classes('text-gray-500 italic text-sm')
+            return
+        rows = [{"at": time.strftime('%H:%M:%S', time.localtime(d.at)), "result": "captured" if d.accepted else "skipped",
+                 "reason": d.reason, "trigger": d.trigger, "sharpness": d.sharpness, "phash_bits": d.distance,
+                 "ncc": d.ncc, "absent_ms": d.absent_ms, "since_last_s": d.since_last_s} for d in hist]
+        ui.table(columns=[{"name": k, "label": k, "field": k, "align": "left"} for k in rows[0]],
+                 rows=rows, row_key="at").classes('w-full').props('dense dark')
+
+    @ui.refreshable
+    def render_lab_benchmark(self):
+        from src.services.scanner import lab
+        n = len(lab.labelled_frames())
+        state = getattr(self, 'lab_bench', None) or {}
+        with ui.row().classes('items-center gap-4'):
+            ui.label(f"Benchmark: {n} labelled frames in data/scans/raw_images").classes('font-bold text-gray-300')
+            ui.button("Run benchmark", icon='speed', on_click=self.lab_run_benchmark).props(
+                'color=secondary' + (' disable' if state.get('running') or not n else ''))
+        if state.get('running'):
+            ui.label(f"Running… {state.get('done', 0)}/{state.get('total') or n}").classes('text-sm')
+            ui.timer(1.0, self.render_lab_benchmark.refresh, once=True)
+        elif state.get('error'):
+            ui.label(f"Benchmark failed: {state['error']}").classes('text-negative')
+        elif 'top1' in state:
+            prec = state['confident_precision']
+            ui.label(f"top-1 {state['top1']:.0%} · top-5 {state['top5']:.0%} · confident {state['confident']}/"
+                     f"{state['frames']} ({'-' if prec is None else f'{prec:.0%}'} correct) · median "
+                     f"{state['median_ms']:.0f} ms · failures exported to {state['export']}").classes('text-sm')
+            rows = [{"file": f["file"], "label": f"{_lab_name(f['label'])} ({f['label']})",
+                     "got": ", ".join(str(t) for t in f["top"][:3]) or "-",
+                     "reason": f.get("review_reason") or f.get("error") or ""} for f in state.get("failures", [])]
+            if rows:
+                ui.table(columns=[{"name": k, "label": k, "field": k, "align": "left"} for k in rows[0]],
+                         rows=rows, row_key="file").classes('w-full').props('dense dark')
 
     def toggle_track(self, track, enabled):
         # Deprecated logic in favor of single selection radio
         pass
+
+def _lab_name(card_id) -> str:
+    card = ygo_service.lookup_card_by_id_or_image(int(card_id)) if card_id is not None else None
+    return card.name if card is not None else "?"
+
 
 def scan_page():
     page = ScanPage()

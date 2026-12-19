@@ -1505,6 +1505,9 @@ class ScannerManager:
         other than the OCR's first candidate, moves that card's printings to the front.
         A scan whose identity is not confirmed is never auto-accepted.
         """
+        started = time.perf_counter()
+        match_res["ocr_candidates"] = [c.get("card_id") for c in (match_res.get("candidates") or [])]
+        match_res["ocr_auto_accept"] = bool(match_res.get("auto_accept"))
         verifier = self.art_verifier() if warped is not None else None
         cands = self._identity_candidates(match_res, report.get("art_matches_top_k") or [])
         if verifier is None or not cands:
@@ -1516,6 +1519,8 @@ class ScannerManager:
                 logger.warning("Art verification failed: %s", e)
                 verdict = None
         match_res["identity"] = verdict.as_dict() if verdict else None
+        if match_res["identity"] is not None:
+            match_res["identity"]["ms"] = round((time.perf_counter() - started) * 1000, 1)
         report["identity"] = match_res["identity"]
         if self.debug_state:
             self.debug_state.identity = match_res["identity"]

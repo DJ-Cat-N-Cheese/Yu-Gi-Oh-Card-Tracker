@@ -71,6 +71,11 @@ class ArtVerifier:
         self.embed = embed
         self.images_dir = images_dir
         self.fetch = fetch
+        # Thresholds (the Debug Lab can change them until restart)
+        self.min_score = VERIFY_MIN_SCORE
+        self.min_margin = VERIFY_MIN_MARGIN
+        self.strong_score = VERIFY_STRONG_SCORE
+        self.strong_margin = VERIFY_STRONG_MARGIN
         self._cache: "OrderedDict[str, Any]" = OrderedDict()
         self._lock = threading.Lock()
 
@@ -132,7 +137,7 @@ class ArtVerifier:
 
     # ------------------------------------------------------------------ verdict
     def verify(self, warped: Any, candidates: Iterable[Tuple[int, List[Tuple[int, Optional[str]]]]],
-               min_score: float = VERIFY_MIN_SCORE, min_margin: float = VERIFY_MIN_MARGIN) -> Verdict:
+               min_score: Optional[float] = None, min_margin: Optional[float] = None) -> Verdict:
         """``candidates``: ``[(card_id, [(image_id, url), ...])]`` in priority order."""
         import cv2
         import numpy as np
@@ -178,7 +183,9 @@ class ArtVerifier:
         ranked = sorted(scores.items(), key=lambda kv: kv[1], reverse=True)
         top_id, top = ranked[0]
         margin = top - (ranked[1][1] if len(ranked) > 1 else 0.0)
+        min_score = self.min_score if min_score is None else min_score
+        min_margin = self.min_margin if min_margin is None else min_margin
         confident = (top >= min_score and margin >= min_margin) or (
-            top >= max(min_score, VERIFY_STRONG_SCORE) and margin >= VERIFY_STRONG_MARGIN)
+            top >= max(min_score, self.strong_score) and margin >= self.strong_margin)
         return Verdict(top_id, best_image[top_id], top, margin, confident, scores=scores,
                        image_ids=best_image, rotation=best_rot[top_id], unverifiable=unverifiable)
