@@ -20,7 +20,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
-from typing import Any, Deque, Dict, Optional
+from typing import Any, Callable, Deque, Dict, Optional
 
 # The browser reticle (see _computeFrameMetrics in src/ui/scan.py): x 22-78 %, y 8-92 %.
 RETICLE = (0.22, 0.08, 0.78, 0.92)
@@ -155,9 +155,10 @@ class CaptureGate:
             self._last_at = None
 
     def decide(self, frame_bgr: Any, trigger: str = "", absent_ms: Optional[float] = None,
-               now: Optional[float] = None, force: bool = False) -> GateDecision:
+               now: Optional[float] = None, force: bool = False,
+               enqueue: Optional[Callable[[str], bool]] = None) -> GateDecision:
         sharp, h, thumb = frame_signature(frame_bgr)
-        return self.decide_signature(sharp, h, thumb, trigger, absent_ms, now, force)
+        return self.decide_signature(sharp, h, thumb, trigger, absent_ms, now, force, enqueue)
 
     def _same_placement(self, h: int, thumb: Any) -> tuple:
         """``(is_same, min_distance, best_ncc)`` against the frames of the current placement."""
@@ -175,7 +176,9 @@ class CaptureGate:
 
     def decide_signature(self, sharp: float, h: int, thumb: Any = None, trigger: str = "",
                          absent_ms: Optional[float] = None, now: Optional[float] = None,
-                         force: bool = False) -> GateDecision:
+                         force: bool = False,
+                         enqueue: Optional[Callable[[str], bool]] = None) -> GateDecision:
+        """Commit a placement only after the optional nonblocking enqueue succeeds."""
         cfg = self.config
         now = time.monotonic() if now is None else now
         with self._lock:
@@ -199,6 +202,8 @@ class CaptureGate:
                     ok, reason = False, "duplicate"
             else:
                 ok, reason = True, "new_card"
+            if ok and enqueue is not None and not enqueue(reason):
+                ok, reason = False, "queue_full"
             if ok:
                 if reason != "forced_copy":
                     self._placement.clear()

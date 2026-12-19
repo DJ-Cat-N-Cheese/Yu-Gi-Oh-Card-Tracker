@@ -422,7 +422,23 @@ function _hammingHex64(a, b) {
     return pop(hi) + pop(lo);
 }
 
+function retryHandsFreeCapture(attempt, message) {
+    // Ignore a late response if the user moved on or stopped the camera.
+    if (window._hfState !== 'locked' || window._hfAttempt !== attempt ||
+        !window.handsFreeActive || !window.handsFreeEnabled || window.handsFreePaused) return;
+    window._hfState = 'settling';
+    window._hfLocked = null;
+    window._hfPeakEdge = 0;
+    window._hfSettleCount = 0;
+    window._hfPreviousCapture = null;
+    // Keep the original trigger and absence duration. The normal two-second
+    // cooldown bounds retries while the camera refocuses or the queue drains.
+    updateHudDom(message, 'state-settling', 'Hold steady · Retrying automatically', false);
+}
+
 function resetHandsFreeState() {
+    window._hfAttempt = null;
+    window._hfRetryTrigger = null;
     window._hfAbsentSince = null;
     window._hfLastAbsentMs = 0;
     window._hfAfterMotion = false;
@@ -437,6 +453,8 @@ function resetHandsFreeState() {
 
 function setHandsFreeConfig(enabled, paused, chimeEnabled, rotation) {
     if (!enabled || paused || rotation !== window.handsFreeRotation) {
+        window._hfAttempt = null;
+        window._hfRetryTrigger = null;
         window._hfPreviousCapture = null;
         window._hfAfterMotion = false;
         window._hfAbsentSince = null;
@@ -470,6 +488,8 @@ function startHandsFreeLoop() {
 
         if (window._hfState === 'idle' || window._hfState === 'settling') {
             if (!m.cardPresent) {
+                window._hfRetryTrigger = null;
+                window._hfAfterMotion = false;
                 window._hfState = 'idle';
                 window._hfSettleCount = 0;
                 window._hfPeakEdge = 0;
@@ -494,7 +514,7 @@ function startHandsFreeLoop() {
                 const cooled = performance.now() - (window._hfLastCaptureAt || 0) >= 2000;
                 if (window._hfSettleCount >= 3 && cooled) {
                     shouldCapture = true;
-                    trigger = window._hfAfterMotion ? 'settled_after_motion' : 'initial_present';
+                    trigger = window._hfRetryTrigger || (window._hfAfterMotion ? 'settled_after_motion' : 'initial_present');
                 }
             }
         } else {
@@ -506,6 +526,7 @@ function startHandsFreeLoop() {
                 window._hfDisruptionCount++;
                 window._hfSwapCandidateCount = 0;
                 if (window._hfDisruptionCount >= 2) {
+                    window._hfRetryTrigger = null;
                     window._hfLastAbsentMs = 0;
                     window._hfAfterMotion = !isAbsent;
                     window._hfState = isAbsent ? 'idle' : 'settling';
@@ -565,6 +586,8 @@ function startHandsFreeLoop() {
             const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1920, 1080, 0.94);
             if (!dataUrl) return;
             window._hfLastCaptureAt = performance.now();
+            window._hfAttempt = window._hfLastCaptureAt;
+            window._hfRetryTrigger = trigger;
             window._hfLocked = m;
             window._hfState = 'locked';
             window._hfSettleCount = 0;
@@ -575,6 +598,7 @@ function startHandsFreeLoop() {
             updateHudDom('Checking', 'state-settling', 'Checking capture…', false);
             if (typeof emitEvent === 'function') {
                 emitEvent('hands_free_frame', {
+                    attempt: window._hfAttempt,
                     image_b64: dataUrl,
                     previous_b64: previous?.image && performance.now() - previous.time < 250 &&
                                   previous.image.length + dataUrl.length <= 940000 ? previous.image : null,
@@ -2671,13 +2695,6 @@ class ScanPage:
             trigger = payload.get('trigger', SwapTrigger.INITIAL_PRESENT.value)
             if trigger == "settled_after_motion" and not getattr(self, "stack_mode", False):
                 trigger = "initial_present"
-            decision = await asyncio.to_thread(self._gate_frame, content, trigger, metrics.get('absent_ms'))
-            if decision is not None and not decision.accepted:
-                msg = {"duplicate": "Same card · Swap card or press [F] for +1 Force Copy",
-                       "cooldown": "Same card · Swap card or press [F] for +1 Force Copy",
-                       "blurry": "Out of focus · Hold steady"}.get(decision.reason, decision.reason)
-                ui.run_javascript(f"updateHudDom('Locked — Swap Card', 'state-locked', {json.dumps(msg)}, false)")
-                return
             centroid_raw = metrics.get('centroid')
             bbox_raw = metrics.get('bbox')
             obs = FrameObservation(
@@ -2702,15 +2719,36 @@ class ScanPage:
             manager = scanner_service.scanner_manager
             submit = manager.submit_frame_burst if prior else manager.submit_frame_bytes
             options = self._build_scan_options(hands_free=True)
-            options["gate_reason"] = decision.reason if decision else "unavailable"
-            req_id = submit(
-                [prior, content] if prior else content,
-                options,
-                label=f"Hands-Free ({trigger})",
-                filename=fname,
+
+            def enqueue(reason):
+                options["gate_reason"] = reason
+                return submit(
+                    [prior, content] if prior else content,
+                    options,
+                    label=f"Hands-Free ({trigger})",
+                    filename=fname,
+                ) is not None
+
+            decision = await asyncio.to_thread(
+                self._gate_frame, content, trigger, metrics.get('absent_ms'), enqueue=enqueue
             )
-            if req_id is None:
-                ui.run_javascript("updateHudDom('Queue full', 'state-locked', 'Not queued · Retry with F', false)")
+            if decision is None:
+                # A submission exception may occur after appending the request.
+                # Never attempt a second enqueue when the first outcome is unknown.
+                if "gate_reason" in options:
+                    raise RuntimeError("Unable to confirm scan submission")
+                rejected = None if enqueue("unavailable") else "queue_full"
+            else:
+                rejected = None if decision.accepted else decision.reason
+            if rejected in ("blurry", "queue_full", "cooldown"):
+                message = {"blurry": "Out of focus", "queue_full": "Queue full", "cooldown": "Waiting"}[rejected]
+                attempt = payload.get("attempt")
+                if not isinstance(attempt, (float, int)):
+                    attempt = None
+                ui.run_javascript(f"retryHandsFreeCapture({json.dumps(attempt)}, {json.dumps(message)})")
+                return
+            if rejected:
+                ui.run_javascript("updateHudDom('Locked — Swap Card', 'state-locked', 'Same card · Swap card or press [F] for +1 Force Copy', false)")
                 return
             self.state_machine.record_external_capture(obs, trigger=trigger)
             self.hud_state = "Locked — Swap Card"
@@ -2720,7 +2758,7 @@ class ScanPage:
         except Exception as e:
             logger.error(f"Hands-free frame ingestion failed: {e}")
 
-    def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False):
+    def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False, enqueue=None):
         """Capture-gate decision for a hands-free JPEG; None (= capture) if the gate cannot run."""
         try:
             import cv2
@@ -2735,7 +2773,7 @@ class ScanPage:
         except (TypeError, ValueError):
             absent = None
         try:
-            return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force)
+            return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force, enqueue=enqueue)
         except Exception as e:  # never lose a capture to the gate
             logger.warning(f"Capture gate failed, capturing anyway: {e}")
             return None

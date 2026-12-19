@@ -654,6 +654,47 @@ def test_r1_03_hands_free_zero_raw_disk_churn_and_state_machine_sync(tmp_path):
     assert os.listdir(temp_dir) == []
 
 
+def test_queue_rejection_and_refocus_retry_real_jpeg():
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+    from src.services.scanner.capture_gate import CaptureGate
+    from src.ui.scan import ScanPage
+
+    page = ScanPage.__new__(ScanPage)
+    page.hands_free_paused = False
+    page.stack_mode = True
+    page.capture_gate = CaptureGate()
+    page.state_machine = CardReplacementStateMachine()
+    page._build_scan_options = lambda **kwargs: {}
+    page._ensure_consumer_timer = MagicMock()
+    mgr = ScannerManager()
+    mgr.max_queue_size = 1
+    mgr.paused = False
+    assert mgr.submit_frame_bytes(b"occupied", {})
+
+    def send(frame):
+        jpeg = cv2.imencode(".jpg", frame)[1]
+        asyncio.run(page.handle_hands_free_frame({
+            "image_b64": base64.b64encode(jpeg).decode(),
+            "trigger": "settled_after_motion", "attempt": 123,
+        }))
+
+    sharp = np.random.default_rng(42).integers(0, 256, (320, 480, 3), dtype=np.uint8)
+    with patch("src.ui.scan.scanner_service.scanner_manager", mgr), patch("src.ui.scan.ui.run_javascript") as hud:
+        send(np.zeros_like(sharp))
+        assert 'retryHandsFreeCapture(123, "Out of focus")' in hud.call_args.args[0]
+        send(sharp)
+        assert 'retryHandsFreeCapture(123, "Queue full")' in hud.call_args.args[0]
+        assert page.capture_gate.accepted == page.state_machine.total_captures == 0
+        mgr.scan_queue.pop()
+        send(sharp)
+        assert "triggerCapturePulse" in hud.call_args.args[0]
+        assert page.capture_gate.accepted == page.state_machine.total_captures == 1
+        assert len(mgr.scan_queue) == 1
+        assert mgr.scan_queue[0].options["gate_reason"] == "new_card"
+        assert page.capture_gate.history[-1].trigger == "settled_after_motion"
+
+
 def test_r1_05_default_first_ed_and_start_camera_null_device_id(tmp_path):
     from src.ui.scan import ScanPage
 

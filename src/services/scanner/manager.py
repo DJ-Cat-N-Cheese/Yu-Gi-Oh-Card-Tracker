@@ -1239,7 +1239,13 @@ class ScannerManager:
                         prep_method=prep_method,
                         allow_fallback_crop=allow_fallback_crop,
                     )
-                    if w_extra is not None and not (isinstance(extra_meta, dict) and extra_meta.get("no_card_detected")):
+                    # Recovered outlines are review-only. They must never supply
+                    # evidence to an otherwise auto-eligible primary capture.
+                    if isinstance(extra_meta, dict) and (
+                        extra_meta.get("no_card_detected") or extra_meta.get("reason") == "stack_outline"
+                    ):
+                        continue
+                    if w_extra is not None:
                         aligned = _align_burst_frame(warped, w_extra)
                         if aligned is not None:
                             warped_frames.append(aligned)
