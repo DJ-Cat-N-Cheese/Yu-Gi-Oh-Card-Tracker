@@ -47,12 +47,21 @@ Rules (conservative):
 |---|---|---|
 | Name (per language) | Yugipedia's name for that language differs | Yugipedia |
 | Attribute, Level/Rank, ATK, DEF, Link rating, Scale, type/property | Yugipedia's value differs | Yugipedia |
-| Archetype | YGOPRODeck's archetype is in Yugipedia's archetype/series list; preselected only when Yugipedia lists it as an archetype (not a "(series)", "Signature move" and the like) | YGOPRODeck (Yugipedia's list is broader: never set from it alone) |
+| Archetype | YGOPRODeck's archetype is in Yugipedia's archetype/series list; preselected only when Yugipedia lists it as an archetype (not a "(series)", a "... counterpart", a "... support", "Signature move" and the like) | YGOPRODeck (Yugipedia's list is broader: never set from it alone) |
 | Card text (English) | the texts differ and Yugipedia's says the same as YGOPRODeck's (markup removed) | YGOPRODeck (keeps the formatting) |
 | New card | YGOPRODeck has it and Yugipedia lists it as released in the TCG | YGOPRODeck (ids, images, printings) |
 | New printing | YGOPRODeck lists a set code and rarity the card does not have; preselected only when Yugipedia's set card lists have that code with that rarity, the set is released (English release date today or earlier; Yugipedia's set page, else the app's set list) and the rarity is a known one | YGOPRODeck (image, variant id), rarity spelled as the app knows it |
 
-* **Preselected** items: both sources agree and nothing looks odd.
+* **Preselected = safe** items: both sources agree and nothing looks odd; for printings also a known
+  rarity, confirmed by Yugipedia, released. **Select only safe** (Settings) selects exactly these, on
+  all pages of the current filter; `safe_only: true` does the same in the API. The report shows the
+  counts: safe, needs review, not importable. The review list has a **Rarity** column (sortable, with
+  a rarity filter; `GET /db/update/items?rarity=`).
+* **Not importable: unknown rarity** (#638): a printing whose rarity the app does not know (`New`,
+  `New artwork`, `2`, `3`, any typo the rarity mapping cannot fix) is not an item at all: it cannot be
+  selected or applied (also not by id through the API, also from an older report) and is listed with
+  its raw value (`GET /db/update/items?kind=not_importable`). Known spellings (`PLatinum Secret Rare`)
+  are normalised, not dropped.
 * **Sources disagree** (`review`): Yugipedia's value differs from YGOPRODeck's too; proposed with
   Yugipedia's value, not preselected.
 * **Suspicious**: a value would be removed, a Link monster would get DEF, a Spell/Trap stats; not preselected.
@@ -67,7 +76,7 @@ Rules (conservative):
 * **Printings** are checked against Yugipedia's set card lists (`[[Card number::~MZMC-EN*]]`, two set
   prefixes per request, most needed first; cached in `data/catalog_update/yugipedia_printings.json`).
   A prefix not asked yet (request budget) leaves its printings "not checked", for review. A rarity the
-  app does not know (`2`, `New`, `New artwork`) is suspicious; a rarity that differs only in spelling
+  app does not know (`2`, `New`, `New artwork`) is not importable; a rarity that differs only in spelling
   (`PLatinum Secret Rare`) is the printing the card already has.
 * When the other languages' files are much older than English (they lack printings English has), the
   report says so in one sentence; that is expected, not an error. The check takes
@@ -83,7 +92,8 @@ correlation id).
 
 **Undo** (`POST /api/v1/db/update/undo`, default the last apply; Settings: **Undo last apply**)
 restores the values and overlay entries the apply changed and removes the cards and printings it
-added: the catalog is as before (tested byte for byte). A card changed again after the apply is left
+added: the catalog is as before (tested byte for byte; card files keep exactly the keys they had, e.g.
+no `cardmarket_url` in de/pt files). A card changed again after the apply is left
 alone and listed under `kept`. The last 50 applies are kept in `data/catalog_update/applied.json`. Pick `ids`, `categories` (`rename`,
 `field:def`, `new_card`, ...) or nothing for every preselected item; flagged items only by id or with
 `include_flagged`. The API's default is `dry_run: true`.

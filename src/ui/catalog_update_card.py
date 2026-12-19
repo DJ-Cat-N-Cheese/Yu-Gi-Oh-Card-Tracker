@@ -27,12 +27,13 @@ def _short(value: Any, limit: int = 60) -> str:
 def _row(item: Dict[str, Any]) -> Dict[str, Any]:
     what = item.get("field") or ""
     if item["category"] == "new_printing":
-        what = f'{item.get("set_code")} {item.get("rarity")}'
+        what = item.get("set_code") or ""
     elif item["category"] == "new_card":
         what = f'{item.get("printings", 0)} printings'
     return {
         "id": item["id"], "lang": item["language"], "card": f'{item["name"]} ({item["card_id"]})',
-        "what": what, "current": _short(item.get("current")), "proposed": _short(item.get("proposed")),
+        "what": what, "rarity": item.get("rarity_name") or "", "safe": catalog_update.is_safe(item),
+        "current": _short(item.get("current")), "proposed": _short(item.get("proposed")),
         "ygoprodeck": _short(item.get("ygoprodeck")), "flag": item.get("suspicious") or item.get("review") or "",
     }
 
@@ -41,11 +42,18 @@ COLUMNS = [
     {"name": "lang", "label": "Lang", "field": "lang", "align": "left"},
     {"name": "card", "label": "Card", "field": "card", "align": "left"},
     {"name": "what", "label": "What", "field": "what", "align": "left"},
+    {"name": "rarity", "label": "Rarity", "field": "rarity", "align": "left"},
     {"name": "current", "label": "Catalog", "field": "current", "align": "left"},
     {"name": "proposed", "label": "Proposed (Yugipedia)", "field": "proposed", "align": "left"},
     {"name": "ygoprodeck", "label": "YGOPRODeck", "field": "ygoprodeck", "align": "left"},
     {"name": "flag", "label": "Check", "field": "flag", "align": "left"},
 ]
+for _column in COLUMNS:
+    _column["sortable"] = True
+
+# Filter chips: solid colours that read on the dark theme (#637); the active one in the primary colour.
+CHIP_ON = 'dense no-caps unelevated color=primary text-color=white'
+CHIP_OFF = 'dense no-caps unelevated color=blue-grey-8 text-color=white'
 
 
 def catalog_update_card(raw_refresh=None) -> None:
@@ -63,7 +71,8 @@ def catalog_update_card(raw_refresh=None) -> None:
 
         _duplicates_block()
 
-        state: Dict[str, Any] = {"report": job.report(), "category": None, "language": None, "flagged": False}
+        state: Dict[str, Any] = {"report": job.report(), "category": None, "language": None, "flagged": False,
+                                 "rarity": None}
 
         with ui.row().classes('w-full items-center gap-3'):
             refresh_box = ui.checkbox('Download again', value=False)
@@ -92,33 +101,65 @@ def catalog_update_card(raw_refresh=None) -> None:
             counts = report.get("counts") or {}
             with ui.row().classes('gap-2 q-my-sm'):
                 ui.button(f'All ({sum(counts.values())})', on_click=lambda: pick(None)).props(
-                    'dense no-caps color=primary ' + ('unelevated' if state["category"] is None else 'outline'))
+                    CHIP_ON if state["category"] is None else CHIP_OFF)
                 for key, count in counts.items():
                     ui.button(f'{_label(key)} ({count})', on_click=lambda k=key: pick(k)).props(
-                        'dense no-caps color=primary ' + ('unelevated' if state["category"] == key else 'outline'))
+                        CHIP_ON if state["category"] == key else CHIP_OFF)
             with ui.row().classes('items-center gap-3'):
                 ui.select({None: 'All languages', **{lang: lang for lang in report.get("languages") or []}},
                           value=state["language"], label='Language',
                           on_change=lambda e: (state.update(language=e.value), report_view.refresh())).classes('w-40')
+                rarities = sorted({i.get("rarity_name") for i in report.get("items") or [] if i.get("rarity_name")})
+                ui.select({None: 'All rarities', **{r: r for r in rarities}}, value=state["rarity"], label='Rarity',
+                          on_change=lambda e: (state.update(rarity=e.value), report_view.refresh())).classes('w-56')
                 ui.checkbox('Only flagged (check first)', value=state["flagged"],
                             on_change=lambda e: (state.update(flagged=e.value), report_view.refresh()))
             items = [i for i in report.get("items") or []
                      if (state["category"] is None or i["category"] == state["category"]
                          or i["category"] == "field" and f'field:{i["field"]}' == state["category"])
                      and (state["language"] is None or i["language"] == state["language"])
-                     and (not state["flagged"] or not i.get("selected"))]
+                     and (not state["flagged"] or not i.get("selected"))
+                     and (state["rarity"] is None or i.get("rarity_name") == state["rarity"])]
             table = ui.table(columns=COLUMNS, rows=[_row(i) for i in items[:2000]], row_key="id",
                              selection="multiple", pagination=PAGE_ROWS).props('dense flat wrap-cells').classes('w-full')
             table.selected = [r for r, i in zip(table.rows, items) if i.get("selected")][:2000]
+            ui.label(
+                f'Safe {report.get("safe", 0)} · Needs review {report.get("needs_review", 0)} · '
+                f'Not importable (unknown rarity) {report.get("not_importable", 0)}. Safe: known rarity, confirmed '
+                f'by Yugipedia, released, sources agree; a value changed since the check is skipped when applying.'
+            ).classes('text-body2').props('data-testid=update-safe-counts')
             if report.get("language_note"):
                 ui.label(report["language_note"]).classes('text-caption text-grey-5')
             with ui.row().classes('items-center gap-3 q-mt-sm'):
+                safe_ids = [i["id"] for i in items if catalog_update.is_safe(i)]
+
+                def select_safe() -> None:
+                    # Every safe item of the current filter, on all pages (the table shows at most 2000 rows).
+                    table.selected = [r for r in table.rows if r["safe"]]
+                    table.update()
+                    state["safe_ids"] = safe_ids
+                    safe_note.set_text(f'{len(safe_ids)} safe items selected (all pages).')
+
+                def selection_changed(_event) -> None:
+                    if state.get("safe_ids") is not None and \
+                            {r["id"] for r in table.selected} != {r["id"] for r in table.rows if r["safe"]}:
+                        state["safe_ids"] = None
+                        safe_note.set_text('')
+
+                table.on('selection', selection_changed)
+                state["safe_ids"] = None
+
+                ui.button('Select only safe', icon='verified', on_click=select_safe).props('outline color=positive')
                 ui.button('Apply selected', icon='done_all',
-                          on_click=lambda: apply_ids([r["id"] for r in table.selected])).props('color=primary')
+                          on_click=lambda: apply_ids(state["safe_ids"] if state.get("safe_ids") is not None
+                                                     else [r["id"] for r in table.selected],
+                                                     safe_only=state.get("safe_ids") is not None)
+                          ).props('color=primary')
                 if any(not a.get("undone") for a in job.applied()):
                     ui.button('Undo last apply', icon='undo', on_click=undo_last).props('outline color=warning')
                 ui.label(f'{len(items)} items; preselected: not flagged. Flagged rows need a look first.').classes(
                     'text-caption text-grey-5')
+                safe_note = ui.label('').classes('text-caption text-positive')
             _detail('YGOPRODeck changes Yugipedia does not confirm (not proposed)', report.get("conflict_items"),
                     lambda c: f'{c["language"]} · {c.get("name") or c["card_id"]} · {c["field"]}: catalog '
                               f'{_short(c.get("current"))}, YGOPRODeck {_short(c.get("ygoprodeck"))}, Yugipedia '
@@ -127,6 +168,8 @@ def catalog_update_card(raw_refresh=None) -> None:
                     report.get("local_disagree_items"),
                     lambda c: f'{c["language"]} · {c["name"]} · {c["field"]}: local {_short(c.get("local"))}, '
                               f'Yugipedia {_short(c.get("yugipedia"))}')
+            _detail('Not importable: unknown rarity', report.get("not_importable_items"),
+                    lambda c: f'{c["language"]} · {c["name"]} · {c["set_code"]}: rarity {c["rarity"]!r}')
             _detail('Unreleased cards (skipped)', report.get("unreleased_items"),
                     lambda c: f'{c["language"]} · {c["name"]} ({c["card_id"]}): {c["reason"]}')
 
@@ -134,12 +177,12 @@ def catalog_update_card(raw_refresh=None) -> None:
             state["category"] = category
             report_view.refresh()
 
-        async def apply_ids(ids: List[str]) -> None:
+        async def apply_ids(ids: List[str], safe_only: bool = False) -> None:
             if not ids:
                 ui.notify('Nothing selected.', type='warning')
                 return
             try:
-                result = await job.apply(ids=ids)
+                result = await job.apply(ids=ids, safe_only=safe_only)
             except Exception as error:
                 ui.notify(f'Apply failed: {error}', type='negative')
                 return

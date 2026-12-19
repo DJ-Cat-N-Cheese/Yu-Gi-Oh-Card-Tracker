@@ -132,7 +132,8 @@ def _serialize_cards(cards: List[ApiCard]) -> List[dict]:
     if not cards:
         return []
     if hasattr(cards[0], 'model_dump'):
-        return [c.model_dump(mode='json', by_alias=True) for c in cards]
+        # Only the keys a card has: a load-and-save round trip keeps the file byte for byte (#637).
+        return [c.model_dump(mode='json', by_alias=True, exclude_unset=True) for c in cards]
     return [c.dict(by_alias=True) for c in cards]
 
 class YugiohService:
@@ -1306,7 +1307,7 @@ class YugiohService:
         before_cards: Dict[int, Dict[str, Any]] = {}
 
         def remember(card: ApiCard) -> None:
-            before_cards.setdefault(card.id, card.model_dump(mode="json", by_alias=True))
+            before_cards.setdefault(card.id, card.model_dump(mode="json", by_alias=True, exclude_unset=True))
 
         for card_id, values in fields.items():
             card = by_id.get(card_id)

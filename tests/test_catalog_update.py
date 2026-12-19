@@ -210,12 +210,19 @@ def test_new_printings_need_yugipedia_a_release_and_a_known_rarity():
     items = {i.get("set_code"): i for i in report["items"]}
     assert "RA05-EN001" not in items  # only the spelling differs: already there
     assert "MZMC-EN065" not in items and report["unreleased_items"][0]["set_code"] == "MZMC-EN065"
-    assert items["LAVD-ENS14"]["suspicious"] == "unknown rarity '2'" and not items["LAVD-ENS14"]["selected"]
-    assert items["CH01-EN001"]["suspicious"] and not items["CH01-EN001"]["selected"]
+    # #638: unknown rarities are not items at all, only listed as not importable.
+    assert "LAVD-ENS14" not in items and "CH01-EN001" not in items
+    assert {(n["set_code"], n["rarity"]) for n in report["not_importable_items"]} == {
+        ("LAVD-ENS14", "2"), ("CH01-EN001", "New artwork")}
+    assert report["not_importable"] == 2
+    assert items["OLD-EN001"]["rarity_name"] == "Super Rare" and cu.is_safe(items["OLD-EN001"])
     assert items["OLD-EN001"]["selected"]
     assert items["OLD-EN002"]["review"] == "Yugipedia lists Common" and not items["OLD-EN002"]["selected"]
     assert items["UNK-EN001"]["review"] == "not checked against Yugipedia"
     assert items["NOD-EN001"]["review"] == "release date unknown"
+    assert report["safe"] == 1 and report["needs_review"] == 3
+    picked = cu.select_items(report, ids=[i["id"] for i in report["items"]], include_flagged=True, safe_only=True)
+    assert [i["set_code"] for i in picked] == ["OLD-EN001"]
     printings.fallback_dates = {"NOD": "2003-01-01"}
     again = _report(current, fresh, [_yp(1, "Card")], printings=printings)
     assert {i.get("set_code"): i for i in again["items"]}["NOD-EN001"]["selected"]
@@ -223,11 +230,13 @@ def test_new_printings_need_yugipedia_a_release_and_a_known_rarity():
 
 def test_series_archetypes_are_left_for_review():
     current = [_card(1, "A", archetype=None), _card(2, "B", archetype=None), _card(3, "C", archetype=None)]
+    current.append(_card(4, "D", archetype=None))
     fresh = [_card(1, "A", archetype="Cyclone"), _card(2, "B", archetype="Signature move"),
-             _card(3, "C", archetype="SPYRAL")]
+             _card(3, "C", archetype="SPYRAL"), _card(4, "D", archetype="Zombie counterpart")]
     yp = [_yp(1, "A", archetypes=["Cyclone (series)"]), _yp(2, "B", archetypes=["Signature move"]),
-          _yp(3, "C", archetypes=["SPYRAL"])]
+          _yp(3, "C", archetypes=["SPYRAL"]), _yp(4, "D", archetypes=["Zombie counterpart"])]
     items = _by_id(_report(current, fresh, yp))
+    assert not items["field:en:4:archetype"]["selected"]  # #637
     assert items["field:en:3:archetype"]["selected"]
     assert not items["field:en:1:archetype"]["selected"] and items["field:en:1:archetype"]["review"]
     assert not items["field:en:2:archetype"]["selected"]
@@ -370,6 +379,29 @@ def test_apply_then_undo_restores_the_catalog_exactly(svc, tmp_path):
         run(job.undo())  # nothing left to undo
 
 
+def test_saving_keeps_the_keys_a_file_has(svc):
+    """#637: a file without some keys (de/pt: no cardmarket_url) is saved back byte for byte."""
+    import src.services.ygo_api as ygo_api
+
+    raw = [{"id": 5, "name": "X", "type": "Spell Card", "frameType": "spell", "desc": "d",
+            "card_sets": [{"set_name": "S", "set_code": "S-DE001", "set_rarity": "Common", "set_price": "1",
+                           "variant_id": "v"}]}]
+    assert ygo_api._serialize_cards(ygo_api.parse_cards_data(raw)) == raw
+
+
+def test_unknown_rarity_items_from_an_old_report_are_never_applied(svc, tmp_path):
+    cache = str(tmp_path / "update")
+    _seed_cache(cache, FRESH, YP)
+    job = cu.UpdateJob(cache_dir=cache, service=svc)
+    report = run(job.check(languages=["en"], max_requests=0))
+    bad = {"id": "new_printing:en:3:MRD-EN999:New", "category": "new_printing", "language": "en", "card_id": 3,
+           "name": "Kuriboh", "set_code": "MRD-EN999", "rarity": "New", "selected": True}
+    report["items"].append(bad)
+    cu.save_report(report, cache)
+    assert run(job.apply(ids=[bad["id"]]))["selected"] == 0
+    assert bad["id"] not in {i["id"] for i in run(job.apply(dry_run=True, include_flagged=True))["items"]}
+
+
 def test_undo_leaves_cards_changed_after_the_apply(svc, tmp_path):
     cache = str(tmp_path / "update")
     _seed_cache(cache, FRESH, YP)
@@ -426,6 +458,16 @@ def test_update_api_check_items_apply(api, tmp_path, monkeypatch):
     assert c.post("/api/v1/db/update/apply", headers=read, json={}).status_code == 403
     dry = c.post("/api/v1/db/update/apply", headers=admin, json={}).json()
     assert dry["dry_run"] is True and dry["would_apply"] == 3
+    safe = c.post("/api/v1/db/update/apply", headers=admin, json={"safe_only": True}).json()
+    assert safe["would_apply"] == 3 and status["report"]["safe"] == 3
+    rows = c.get("/api/v1/db/update/items", headers=read, params={"rarity": "ultra rare"}).json()
+    assert [r["set_code"] for r in rows["items"]] == ["LC01-EN004"]
     done = c.post("/api/v1/db/update/apply", headers=admin, json={"dry_run": False, "categories": ["new_card"]})
     assert done.json()["cards"] == 1
     assert c.get("/api/v1/db/cards/4", headers=read).status_code == 200
+
+
+def test_pharaohs_and_grand_master_rare_are_known():
+    assert cu.normalize_rarity("pharaoh's rare") == "Pharaoh's Rare"
+    assert cu.normalize_rarity("Grand Master Rare") == "Grand Master Rare"
+    assert cu.normalize_rarity("New") is None
