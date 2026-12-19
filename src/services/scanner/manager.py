@@ -1456,10 +1456,13 @@ class ScannerManager:
                     warped_frames=warped_frames,
                 )
                 report["match_result"] = match_res
-                if match_res is not None:
-                    check_pause()
-                    set_step("Art verification")
-                    self._verify_identity(warped, match_res, report)
+
+        # Every match (tier 1 or tier 2) is confirmed by its artwork before it is trusted (#626)
+        final_match = report.get("match_result")
+        if final_match is not None:
+            check_pause()
+            set_step("Art verification")
+            self._verify_identity(warped, final_match, report)
 
         return report
 
