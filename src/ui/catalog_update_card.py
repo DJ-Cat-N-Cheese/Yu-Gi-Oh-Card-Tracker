@@ -56,7 +56,7 @@ def catalog_update_card(raw_refresh=None) -> None:
         ui.label(
             'Compares the catalog with Yugipedia (preferred for names and stats) and YGOPRODeck (ids, images, '
             'new printings) and lists what would change. Nothing changes until you apply items; applied items '
-            'are local catalog edits: in the history (undo there), kept across updates. Your own edits are never '
+            'are local catalog edits, kept across updates; "Undo last apply" reverts them. Your own edits are never '
             'overwritten. New cards only when Yugipedia lists them as released (TCG). Downloads are cached: a '
             'check again uses the cache unless "Download again" is ticked.'
         ).classes('text-caption text-grey-5 q-mb-md')
@@ -108,9 +108,13 @@ def catalog_update_card(raw_refresh=None) -> None:
             table = ui.table(columns=COLUMNS, rows=[_row(i) for i in items[:2000]], row_key="id",
                              selection="multiple", pagination=PAGE_ROWS).props('dense flat wrap-cells').classes('w-full')
             table.selected = [r for r, i in zip(table.rows, items) if i.get("selected")][:2000]
+            if report.get("language_note"):
+                ui.label(report["language_note"]).classes('text-caption text-grey-5')
             with ui.row().classes('items-center gap-3 q-mt-sm'):
                 ui.button('Apply selected', icon='done_all',
                           on_click=lambda: apply_ids([r["id"] for r in table.selected])).props('color=primary')
+                if any(not a.get("undone") for a in job.applied()):
+                    ui.button('Undo last apply', icon='undo', on_click=undo_last).props('outline color=warning')
                 ui.label(f'{len(items)} items; preselected: not flagged. Flagged rows need a look first.').classes(
                     'text-caption text-grey-5')
             _detail('YGOPRODeck changes Yugipedia does not confirm (not proposed)', report.get("conflict_items"),
@@ -139,7 +143,18 @@ def catalog_update_card(raw_refresh=None) -> None:
                 return
             state["report"] = await io_bound(job.report)
             ui.notify(f'Applied: {result["fields"]} field(s), {result["cards"]} card(s), {result["printings"]} '
-                      f'printing(s). Undo in the history.', type='positive')
+                      f'printing(s). "Undo last apply" reverts it.', type='positive')
+            report_view.refresh()
+
+        async def undo_last() -> None:
+            try:
+                result = await job.undo()
+            except Exception as error:
+                ui.notify(f'Undo failed: {error}', type='negative')
+                return
+            kept = f' ({len(result["kept"])} card(s) changed since then were left alone)' if result["kept"] else ''
+            ui.notify(f'Undone: {result["reverted"]} card(s) restored{kept}. Run a check to list them again.',
+                      type='positive')
             report_view.refresh()
 
         report_view()

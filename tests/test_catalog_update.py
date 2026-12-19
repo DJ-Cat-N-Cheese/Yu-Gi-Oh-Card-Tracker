@@ -125,8 +125,22 @@ def _yp(card_id, name, status="Unlimited", **fields):
     return record
 
 
-def _report(current, fresh, yp, overlay=None):
-    return cu.build_report({"en": current}, {"en": cu.prepare_cards(fresh)}, {r["id"]: r for r in yp}, overlay)
+def _printings(rows, sets=None, tmp=None):
+    """A YugipediaPrintings with cached rows: {code: [(set, [rarities])]}, sets: {set: date}."""
+    printings = cu.YugipediaPrintings(None, os.path.join(tmp or "/nonexistent", "p.json"))
+    printings.data = {"patterns": {cu.code_pattern(c): "x" for c in rows},
+                      "codes": {c.upper(): [{"set": s_, "rarities": r} for s_, r in v] for c, v in rows.items()},
+                      "sets": dict(sets or {})}
+    return printings
+
+
+PRINTINGS = {"NEW-EN001": [("New Set", ["Rare"])], "BBB-EN002": [("Bee Set", ["Common"])]}
+SET_DATES = {"New Set": "2001-01-01", "Bee Set": "2001-01-01"}
+
+
+def _report(current, fresh, yp, overlay=None, printings=None):
+    return cu.build_report({"en": current}, {"en": cu.prepare_cards(fresh)}, {r["id"]: r for r in yp}, overlay,
+                           printings=printings or _printings(PRINTINGS, SET_DATES), today="2026-12-19")
 
 
 def _by_id(report):
@@ -179,6 +193,72 @@ def test_report_prefers_yugipedia_and_flags_what_it_does_not_confirm():
     assert "new_card:en:8" in _by_id(loose)
 
 
+def test_new_printings_need_yugipedia_a_release_and_a_known_rarity():
+    current = [_card(1, "Card", card_sets=[{"set_name": "R", "set_code": "RA05-EN001",
+                                            "set_rarity": "Platinum Secret Rare"}])]
+    new_sets = [("RA05-EN001", "PLatinum Secret Rare"), ("MZMC-EN065", "Ultra Rare"), ("LAVD-ENS14", "2"),
+                ("CH01-EN001", "New artwork"), ("OLD-EN001", "Super Rare"), ("OLD-EN002", "Rare"),
+                ("UNK-EN001", "Rare"), ("NOD-EN001", "Rare")]
+    fresh = [_card(1, "Card", card_sets=[{"set_name": "R", "set_code": "RA05-EN001",
+                                          "set_rarity": "Platinum Secret Rare"}]
+                   + [{"set_name": "X", "set_code": c, "set_rarity": r} for c, r in new_sets])]
+    printings = _printings({"MZMC-EN065": [("Maze of Machines", ["Ultra Rare"])],
+                            "OLD-EN001": [("Old Set", ["Super Rare"])], "OLD-EN002": [("Old Set", ["Common"])],
+                            "NOD-EN001": [("No Date Set", ["Rare"])], "LAVD-ENS14": [("LAVD", ["Common"])]},
+                           {"Maze of Machines": "2027-03-18", "Old Set": "2002-03-08", "No Date Set": None})
+    report = _report(current, fresh, [_yp(1, "Card")], printings=printings)
+    items = {i.get("set_code"): i for i in report["items"]}
+    assert "RA05-EN001" not in items  # only the spelling differs: already there
+    assert "MZMC-EN065" not in items and report["unreleased_items"][0]["set_code"] == "MZMC-EN065"
+    assert items["LAVD-ENS14"]["suspicious"] == "unknown rarity '2'" and not items["LAVD-ENS14"]["selected"]
+    assert items["CH01-EN001"]["suspicious"] and not items["CH01-EN001"]["selected"]
+    assert items["OLD-EN001"]["selected"]
+    assert items["OLD-EN002"]["review"] == "Yugipedia lists Common" and not items["OLD-EN002"]["selected"]
+    assert items["UNK-EN001"]["review"] == "not checked against Yugipedia"
+    assert items["NOD-EN001"]["review"] == "release date unknown"
+    printings.fallback_dates = {"NOD": "2003-01-01"}
+    again = _report(current, fresh, [_yp(1, "Card")], printings=printings)
+    assert {i.get("set_code"): i for i in again["items"]}["NOD-EN001"]["selected"]
+
+
+def test_series_archetypes_are_left_for_review():
+    current = [_card(1, "A", archetype=None), _card(2, "B", archetype=None), _card(3, "C", archetype=None)]
+    fresh = [_card(1, "A", archetype="Cyclone"), _card(2, "B", archetype="Signature move"),
+             _card(3, "C", archetype="SPYRAL")]
+    yp = [_yp(1, "A", archetypes=["Cyclone (series)"]), _yp(2, "B", archetypes=["Signature move"]),
+          _yp(3, "C", archetypes=["SPYRAL"])]
+    items = _by_id(_report(current, fresh, yp))
+    assert items["field:en:3:archetype"]["selected"]
+    assert not items["field:en:1:archetype"]["selected"] and items["field:en:1:archetype"]["review"]
+    assert not items["field:en:2:archetype"]["selected"]
+
+
+def test_printings_fetch_asks_prefixes_and_set_dates(tmp_path):
+    answers = []
+
+    class Fake:
+        async def get(self, url, params=None, max_bytes=0):
+            query = params["query"]
+            answers.append(query)
+            if "Card number" in query.split("|")[0]:
+                rows = {"Set Card Lists:Maze of Machines (TCG-EN)# a": {"printouts": {
+                    "Card number": ["MZMC-EN065"], "Rarity": [{"fulltext": "Ultra Rare"}]}},
+                    "Set Card Lists:Maze of Machines (OCG-JP)# b": {"printouts": {
+                        "Card number": ["MZMC-JP065"], "Rarity": [{"fulltext": "Ultra Rare"}]}}}
+            else:
+                rows = {"Maze of Machines": {"printouts": {"English release date": [
+                    {"timestamp": "1805328000", "raw": "1/2027/3/18"}]}}}
+            return HttpResponse(200, {}, json.dumps({"query": {"results": rows}}).encode())
+
+    printings = cu.YugipediaPrintings(PoliteFetcher(Fake(), sleep=_no_sleep), str(tmp_path / "p.json"))
+    assert run(printings.fetch(["MZMC-EN065", "MZMC-EN066"], budget=5)) is True
+    assert answers[0].startswith("[[Card number::~MZMC-EN*]]") and len(answers) == 2
+    assert printings.lookup("MZMC-EN065") == [{"set": "Maze of Machines", "rarities": ["Ultra Rare"],
+                                               "date": "2027-03-18"}]
+    again = cu.YugipediaPrintings(None, str(tmp_path / "p.json"))
+    assert run(again.fetch(["MZMC-EN001"], budget=0)) is True  # cached: no request
+
+
 def test_local_edits_are_never_proposed_but_listed_when_yugipedia_disagrees():
     current = [_card(1, "My Name", atk=1234)]
     overlay = {"languages": {"en": {"cards": {"1": {"fields": {"name": "My Name", "atk": 1234}}}}}}
@@ -205,6 +285,11 @@ def test_selection_by_id_category_and_default():
 
 def _seed_cache(cache_dir, fresh_cards, yp_records):
     os.makedirs(cache_dir, exist_ok=True)
+    printings = _printings({"LC01-EN004": [("Legendary Collection", ["Ultra Rare"])],
+                            "ZEN-EN001": [("Zenet", ["Secret Rare"])]},
+                           {"Legendary Collection": "2010-10-20", "Zenet": "2020-01-01"}, cache_dir)
+    with open(os.path.join(cache_dir, "yugipedia_printings.json"), "w") as handle:
+        json.dump(printings.data, handle)
     with open(os.path.join(cache_dir, "ygoprodeck_en.json"), "w") as handle:
         json.dump({"data": fresh_cards}, handle)
     with open(os.path.join(cache_dir, "yugipedia_cards.json"), "w") as handle:
@@ -259,6 +344,55 @@ def test_apply_is_selective_audited_undoable_and_kept_on_refresh(svc, tmp_path):
     assert cards[1].name == "Blue-Eyes White Dragon" and 4 in cards
     assert "LC01-EN004" in {s.set_code for s in cards[1].card_sets}
     assert cards[2].name == "Dark Magician (mine)"
+
+
+def _dump(svc):
+    return [c.model_dump(mode="json", by_alias=True) for c in run(svc.load_card_database("en"))]
+
+
+def test_apply_then_undo_restores_the_catalog_exactly(svc, tmp_path):
+    cache = str(tmp_path / "update")
+    _seed_cache(cache, FRESH, YP)
+    job = cu.UpdateJob(cache_dir=cache, service=svc)
+    run(job.check(languages=["en"], max_requests=0))
+    before_cards, before_overlay = _dump(svc), svc.overlay.language("en")
+    with open(svc._get_db_file("en"), "rb") as handle:
+        before_bytes = handle.read()
+    result = run(job.apply())  # all preselected: rename, new printing, new card
+    assert (result["fields"], result["cards"], result["printings"]) == (1, 1, 1) and result["undo_id"]
+    assert _dump(svc) != before_cards
+    undone = run(job.undo())
+    assert undone["reverted"] == 2 and undone["kept"] == []
+    assert _dump(svc) == before_cards and svc.overlay.language("en") == before_overlay
+    with open(svc._get_db_file("en"), "rb") as handle:
+        assert handle.read() == before_bytes
+    with pytest.raises(LookupError):
+        run(job.undo())  # nothing left to undo
+
+
+def test_undo_leaves_cards_changed_after_the_apply(svc, tmp_path):
+    cache = str(tmp_path / "update")
+    _seed_cache(cache, FRESH, YP)
+    job = cu.UpdateJob(cache_dir=cache, service=svc)
+    run(job.check(languages=["en"], max_requests=0))
+    run(job.apply(categories=["rename", "new_card"]))
+    run(svc.update_card_fields(1, {"desc": "Mine now"}, "en"))
+    undone = run(job.undo())
+    cards = {c.id: c for c in run(svc.load_card_database("en"))}
+    assert undone["kept"] == ["en:1"] and cards[1].name == "Blue-Eyes White Dragon" and 4 not in cards
+
+
+def test_apply_skips_items_changed_since_the_check(svc, tmp_path):
+    cache = str(tmp_path / "update")
+    _seed_cache(cache, FRESH, YP)
+    job = cu.UpdateJob(cache_dir=cache, service=svc)
+    run(job.check(languages=["en"], max_requests=0))
+    run(svc.update_card_fields(1, {"name": "My Blue-Eyes"}, "en"))  # local edit after the check
+    result = run(job.apply(categories=["rename"]))
+    assert result["fields"] == 0
+    assert result["skipped"] == [{"card_id": 1, "field": "name", "reason": "changed since check"}]
+    assert {c.id: c for c in run(svc.load_card_database("en"))}[1].name == "My Blue-Eyes"
+    assert any(i["id"] == "rename:en:1:name" for i in job.report()["items"])  # still listed
 
 
 def test_incomplete_yugipedia_list_proposes_nothing(svc, tmp_path):

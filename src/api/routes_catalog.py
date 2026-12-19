@@ -300,7 +300,8 @@ async def update_status() -> Dict[str, Any]:
     from src.services.catalog_update import update_job
 
     return {"running": update_job.running, "status": update_job.status,
-            "report": _report_summary(await _io_bound(update_job.report))}
+            "report": _report_summary(await _io_bound(update_job.report)),
+            "applied": (await _io_bound(update_job.applied))[-10:]}
 
 
 @router.post("/db/update/check", response_model=Dict[str, Any], dependencies=ADMIN)
@@ -354,6 +355,26 @@ async def update_apply(request: UpdateApplyRequest = Body(UpdateApplyRequest()))
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except RuntimeError as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+
+
+class UpdateUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    apply_id: Optional[str] = Field(None, description="An apply's undo id (GET /db/update → applied); default: the last")
+
+
+@router.post("/db/update/undo", response_model=Dict[str, Any], dependencies=ADMIN)
+async def update_undo(request: UpdateUndoRequest = Body(UpdateUndoRequest())) -> Dict[str, Any]:
+    """Undo one apply: values back, added cards and printings removed. Cards changed again since the apply are
+    left alone and listed under ``kept``."""
+    from src.services.catalog_update import update_job
+
+    try:
+        return await update_job.undo(request.apply_id)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except catalog_overlay.OverlayError as exc:
         raise _overlay_unreadable(exc) from exc
 

@@ -282,7 +282,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         r = await call("DELETE", f"/db/sets/{seg(prefix)}", params={"language": language})
         return _changed(r, f"Deleted set {prefix}", count=r.data.get("count"))
 
-    @tool(read_only=True, needs=("POST", "/db/update/check", CATALOG))
+    @tool(needs=("POST", "/db/update/check", CATALOG))  # writes the cache and report, not the catalog
     async def catalog_update_check(refresh: bool = False, max_requests: Optional[int] = None,
                                    wait: bool = True) -> Dict[str, Any]:
         """Reviewed card database update, step 1 (admin key; changes nothing): fetch Yugipedia and YGOPRODeck

@@ -25,10 +25,10 @@ Rules (conservative):
 |---|---|---|
 | Name (per language) | Yugipedia's name for that language differs | Yugipedia |
 | Attribute, Level/Rank, ATK, DEF, Link rating, Scale, type/property | Yugipedia's value differs | Yugipedia |
-| Archetype | YGOPRODeck's archetype is in Yugipedia's archetype/series list | YGOPRODeck (Yugipedia's list is broader: never set from it alone) |
+| Archetype | YGOPRODeck's archetype is in Yugipedia's archetype/series list; preselected only when Yugipedia lists it as an archetype (not a "(series)", "Signature move" and the like) | YGOPRODeck (Yugipedia's list is broader: never set from it alone) |
 | Card text (English) | the texts differ and Yugipedia's says the same as YGOPRODeck's (markup removed) | YGOPRODeck (keeps the formatting) |
 | New card | YGOPRODeck has it and Yugipedia lists it as released in the TCG | YGOPRODeck (ids, images, printings) |
-| New printing | YGOPRODeck lists a set code and rarity the card does not have | YGOPRODeck |
+| New printing | YGOPRODeck lists a set code and rarity the card does not have; preselected only when Yugipedia's set card lists have that code with that rarity, the set is released (English release date today or earlier; Yugipedia's set page, else the app's set list) and the rarity is a known one | YGOPRODeck (image, variant id), rarity spelled as the app knows it |
 
 * **Preselected** items: both sources agree and nothing looks odd.
 * **Sources disagree** (`review`): Yugipedia's value differs from YGOPRODeck's too; proposed with
@@ -40,13 +40,29 @@ Rules (conservative):
   stats; an ATK/DEF of `?` on Yugipedia keeps the catalog's value; DEF `None → 0` that Yugipedia
   confirms for a normal monster is a real 0 (e.g. Uria).
 * **Released only** (#631): a new card is proposed only when Yugipedia's TCG status says it is
-  released (not "Not yet released"); others are listed as skipped. The check takes
+  released (not "Not yet released"), with only its confirmed printings; a new printing of a set whose
+  release date is still ahead (e.g. Maze of Machines) is skipped; both are listed as skipped.
+* **Printings** are checked against Yugipedia's set card lists (`[[Card number::~MZMC-EN*]]`, two set
+  prefixes per request, most needed first; cached in `data/catalog_update/yugipedia_printings.json`).
+  A prefix not asked yet (request budget) leaves its printings "not checked", for review. A rarity the
+  app does not know (`2`, `New`, `New artwork`) is suspicious; a rarity that differs only in spelling
+  (`PLatinum Secret Rare`) is the printing the card already has.
+* When the other languages' files are much older than English (they lack printings English has), the
+  report says so in one sentence; that is expected, not an error. The check takes
   `released_only: false` for an opt-in.
 * Fields with a local edit are never proposed: **your edits are never overwritten**.
 
 **Apply** (`POST /api/v1/db/update/apply`; Settings: tick rows, **Apply selected**) writes the
-selected items as local catalog edits in one go per language: one history entry (undo there), kept
-in the overlay, so later updates and refreshes keep them. Pick `ids`, `categories` (`rename`,
+selected items as local catalog edits in one go per language, kept in the overlay, so later updates
+and refreshes keep them. Each item is checked against the catalog right before writing: a field with
+a local edit made after the check, or whose value changed, is skipped as "changed since check" and
+stays in the report. The history shows the apply (an overlay entry plus per-card entries with one
+correlation id).
+
+**Undo** (`POST /api/v1/db/update/undo`, default the last apply; Settings: **Undo last apply**)
+restores the values and overlay entries the apply changed and removes the cards and printings it
+added: the catalog is as before (tested byte for byte). A card changed again after the apply is left
+alone and listed under `kept`. The last 50 applies are kept in `data/catalog_update/applied.json`. Pick `ids`, `categories` (`rename`,
 `field:def`, `new_card`, ...) or nothing for every preselected item; flagged items only by id or with
 `include_flagged`. The API's default is `dry_run: true`.
 
