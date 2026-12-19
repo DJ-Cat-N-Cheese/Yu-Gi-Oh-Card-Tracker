@@ -407,7 +407,7 @@ function _computeFrameMetrics(video) {
         borderSample[bi++] = gray[ty * W + (rx1 - 1)];
     }
 
-    return { cardPresent, motionMad, cx, cy, bbox, dhashHex, hist, borderSample };
+    return { cardPresent, motionMad, meanEdge, cx, cy, bbox, dhashHex, hist, borderSample };
 }
 
 function _hammingHex64(a, b) {
@@ -462,16 +462,27 @@ function startHandsFreeLoop() {
             if (!m.cardPresent) {
                 window._hfState = 'idle';
                 window._hfSettleCount = 0;
+                window._hfPeakEdge = 0;
+                if (!window._hfAbsentSince) window._hfAbsentSince = performance.now();
                 updateHudDom('Waiting', 'state-waiting', 'Place card inside reticle · Auto-capture ready', false);
             } else {
+                if (window._hfState === 'idle') {
+                    // How long the reticle was empty before this placement (server de-dupe, #626)
+                    window._hfLastAbsentMs = window._hfAbsentSince ? performance.now() - window._hfAbsentSince : 0;
+                    window._hfAbsentSince = null;
+                }
                 window._hfState = 'settling';
-                if (m.motionMad <= 5.0) {
+                // Settled = still AND in focus: edge energy near the best seen for this placement,
+                // so frames while the camera refocuses are skipped (#626).
+                window._hfPeakEdge = Math.max(window._hfPeakEdge || 0, m.meanEdge);
+                if (m.motionMad <= 4.0 && m.meanEdge >= 0.9 * window._hfPeakEdge) {
                     window._hfSettleCount++;
                 } else {
                     window._hfSettleCount = 0;
                 }
                 updateHudDom('Settling', 'state-settling', 'Hold steady… capturing once settled', false);
-                if (window._hfSettleCount >= 2) {
+                const cooled = performance.now() - (window._hfLastCaptureAt || 0) >= 2000;
+                if (window._hfSettleCount >= 3 && cooled) {
                     shouldCapture = true;
                     trigger = 'initial_present';
                 }
@@ -486,6 +497,8 @@ function startHandsFreeLoop() {
                 window._hfSwapCandidateCount = 0;
                 if (window._hfDisruptionCount >= 2) {
                     window._hfState = isAbsent ? 'idle' : 'settling';
+                    window._hfPeakEdge = 0;
+                    if (isAbsent && !window._hfAbsentSince) window._hfAbsentSince = performance.now();
                     window._hfLocked = null;
                     window._hfDisruptionCount = 0;
                     window._hfSettleCount = 0;
@@ -506,12 +519,17 @@ function startHandsFreeLoop() {
                     borderMad = bSum / 64.0;
                     for (let i = 0; i < 16; i++) histDelta += Math.abs(m.hist[i] - base.hist[i]);
 
-                    const swapped = (dhashDist >= 10) || (disp >= 0.025) || (borderMad >= 8.0) || (histDelta >= 0.12);
+                    // Only a clearly different picture counts as a new card. Pose, border and
+                    // histogram shifts also happen when the camera refocuses or re-exposes the
+                    // same card, which flooded the queue with duplicates (#626).
+                    const swapped = dhashDist >= 16;
+                    const cooled = performance.now() - (window._hfLastCaptureAt || 0) >= 2000;
                     if (swapped) {
                         window._hfSwapCandidateCount++;
-                        if (window._hfSwapCandidateCount >= 2) {
+                        if (window._hfSwapCandidateCount >= 3 && cooled) {
                             shouldCapture = true;
-                            trigger = dhashDist >= 10 ? 'different_card_dhash' : (disp >= 0.025 ? 'pose_shift' : 'subtle_visual_shift');
+                            trigger = 'different_card_dhash';
+                            window._hfLastAbsentMs = 0;
                         }
                     } else {
                         window._hfSwapCandidateCount = 0;
@@ -521,6 +539,7 @@ function startHandsFreeLoop() {
         }
 
         if (shouldCapture) {
+            window._hfLastCaptureAt = performance.now();
             window._hfLocked = m;
             window._hfState = 'locked';
             window._hfSettleCount = 0;
@@ -549,7 +568,9 @@ function startHandsFreeLoop() {
                         bbox: m.bbox,
                         dhash_hex: m.dhashHex,
                         border_mad: borderMad,
-                        hist_delta: histDelta
+                        hist_delta: histDelta,
+                        mean_edge: m.meanEdge,
+                        absent_ms: window._hfLastAbsentMs || 0
                     }
                 });
             }
@@ -888,6 +909,8 @@ class ScanPage:
 
         # Hands-Free Continuous Scanning State & #543 Review Queue Hook
         self.state_machine = CardReplacementStateMachine()
+        from src.services.scanner.capture_gate import CaptureGate
+        self.capture_gate = CaptureGate()  # one capture per card placement (#626)
         self.slot_tracker = SessionSlotTracker(
             enabled=bool(ui_state.get('scan_auto_slot', False)),
             page=int(ui_state.get('scan_slot_page', 1)),
@@ -2615,6 +2638,14 @@ class ScanPage:
                 return
 
             metrics = payload.get('metrics') or {}
+            trigger = payload.get('trigger', SwapTrigger.INITIAL_PRESENT.value)
+            decision = await asyncio.to_thread(self._gate_frame, content, trigger, metrics.get('absent_ms'))
+            if decision is not None and not decision.accepted:
+                msg = {"duplicate": "Same card · Swap card or press [F] for +1 Force Copy",
+                       "cooldown": "Same card · Swap card or press [F] for +1 Force Copy",
+                       "blurry": "Out of focus · Hold steady"}.get(decision.reason, decision.reason)
+                ui.run_javascript(f"updateHudDom('Locked — Swap Card', 'state-locked', {json.dumps(msg)}, false)")
+                return
             centroid_raw = metrics.get('centroid')
             bbox_raw = metrics.get('bbox')
             obs = FrameObservation(
@@ -2627,7 +2658,6 @@ class ScanPage:
                 border_mad=float(metrics['border_mad']) if 'border_mad' in metrics else None,
                 hist_delta=float(metrics['hist_delta']) if 'hist_delta' in metrics else None,
             )
-            trigger = payload.get('trigger', SwapTrigger.INITIAL_PRESENT.value)
             # Keep Python state machine baseline & telemetry synced with browser capture
             self.state_machine.record_external_capture(obs, trigger=trigger)
             self.hud_state = "Locked — Swap Card"
@@ -2646,6 +2676,20 @@ class ScanPage:
         except Exception as e:
             logger.error(f"Hands-free frame ingestion failed: {e}")
 
+    def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False):
+        """Capture-gate decision for a hands-free JPEG (None if it cannot be decoded)."""
+        import cv2
+        import numpy as np
+
+        frame = cv2.imdecode(np.frombuffer(content, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            return None
+        try:
+            absent = float(absent_ms) if absent_ms is not None else None
+        except (TypeError, ValueError):
+            absent = None
+        return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force)
+
     async def force_copy_scan(self):
         """Manual `+1 Force Copy [F]` override for stacked identical copies."""
         try:
@@ -2661,6 +2705,7 @@ class ScanPage:
 
             _, encoded = data_url.split(",", 1)
             content = base64.b64decode(encoded)
+            await asyncio.to_thread(self._gate_frame, content, "force_copy", None, True)
             self.state_machine.force_copy()
             ui.run_javascript('triggerCapturePulse(); playScanChime("ok");')
 
