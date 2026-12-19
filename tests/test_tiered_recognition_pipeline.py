@@ -43,6 +43,23 @@ CardScanner = scanner_pipeline.CardScanner
 select_compute_device = scanner_pipeline.select_compute_device
 resolve_yolo_detect_model = scanner_pipeline.resolve_yolo_detect_model
 ScannerManager = scanner_manager_module.ScannerManager
+
+import pytest  # noqa: E402
+
+
+class _ArtAgrees:
+    """Art verification stand-in (#626): the artwork confirms the OCR's first candidate."""
+
+    def verify(self, warped, cands):
+        from src.services.scanner.verify import Verdict
+
+        cid = cands[0][0]
+        return Verdict(cid, cid, 0.9, 0.2, True)
+
+
+@pytest.fixture(autouse=True)
+def _art_verification_agrees(monkeypatch):
+    monkeypatch.setattr(ScannerManager, "art_verifier", lambda self: _ArtAgrees())
 parse_image_id_from_filename = scanner_manager_module.parse_image_id_from_filename
 
 

@@ -1,0 +1,77 @@
+"""Hands-free capture gate (#626): one capture per card placement on simulated frame sequences."""
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+
+from src.services.scanner.capture_gate import CaptureGate  # noqa: E402
+
+
+def _scene(seed):
+    """A 1280x720 desk frame with a textured card in the reticle."""
+    rng = np.random.default_rng(seed)
+    frame = np.full((720, 1280, 3), 235, np.uint8)
+    card = cv2.resize(rng.integers(0, 255, (14, 10, 3), dtype=np.uint8), (420, 600), interpolation=cv2.INTER_CUBIC)
+    frame[60:660, 430:850] = card
+    return frame
+
+
+def _jitter(frame, kind, seed):
+    rng = np.random.default_rng(seed)
+    h, w = frame.shape[:2]
+    if kind == "refocus":
+        return cv2.GaussianBlur(frame, (0, 0), 0.8)
+    if kind == "exposure":
+        return cv2.convertScaleAbs(frame, alpha=float(rng.uniform(0.85, 1.15)), beta=float(rng.uniform(-10, 10)))
+    if kind == "shift":
+        m = np.float32([[1, 0, rng.uniform(-6, 6)], [0, 1, rng.uniform(-4, 4)]])
+        return cv2.warpAffine(frame, m, (w, h), borderMode=cv2.BORDER_REPLICATE)
+    if kind == "blurred":
+        return cv2.GaussianBlur(frame, (0, 0), 6)
+    return frame
+
+
+def _placement(gate, frame, t, absent_ms=1500.0, n=12):
+    """The browser proposes a frame every 0.5 s while the card lies still."""
+    before = gate.accepted
+    kinds = ["none", "refocus", "exposure", "shift"]
+    for k in range(n):
+        f = frame if k == 0 else _jitter(frame, kinds[k % 4], k)
+        gate.decide(f, trigger="initial_present" if k == 0 else "settled",
+                    absent_ms=absent_ms if k == 0 else 0.0, now=t + 0.5 * k)
+    return gate.accepted - before, t + 0.5 * n + 1.0
+
+
+def test_one_capture_per_placement_despite_refocus_and_exposure():
+    gate, t = CaptureGate(), 0.0
+    counts = []
+    for seed in range(5):
+        c, t = _placement(gate, _scene(seed), t)
+        counts.append(c)
+    assert counts == [1, 1, 1, 1, 1]
+
+
+def test_new_card_swapped_without_lifting_is_captured():
+    gate = CaptureGate()
+    c1, t = _placement(gate, _scene(1), 0.0)
+    c2, _ = _placement(gate, _scene(2), t, absent_ms=0.0)  # swapped onto a stack, never left
+    assert (c1, c2) == (1, 1)
+
+
+def test_same_card_needs_to_leave_or_force_copy():
+    gate = CaptureGate()
+    card = _scene(7)
+    c1, t = _placement(gate, card, 0.0)
+    c2, t = _placement(gate, _jitter(card, "exposure", 3), t, absent_ms=100.0)  # flicker, not a removal
+    c3, t = _placement(gate, card, t, absent_ms=1500.0)  # lifted and placed again
+    assert (c1, c2, c3) == (1, 0, 1)
+    assert gate.decide(card, trigger="force_copy", force=True, now=t).reason == "forced_copy"
+
+
+def test_blurry_frames_and_cooldown():
+    gate = CaptureGate()
+    assert gate.decide(_jitter(_scene(3), "blurred", 0), now=0.0).reason == "blurry"
+    assert gate.decide(_scene(3), now=0.1).accepted
+    d = gate.decide(_scene(4), now=0.5)
+    assert d.reason == "cooldown" and not d.accepted
+    assert gate.decide(_scene(4), now=3.0).reason == "new_card"

@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import os
+import re
 import threading
 import time
 
@@ -296,8 +297,29 @@ def test_scans_run_off_the_event_loop(fake_api, monkeypatch):
 
 # --------------------------------------------------------------------------- real pipeline
 
+@pytest.fixture
+def reference_images(api, monkeypatch):
+    """A fixed reference set (#626 R1-02): the three test cards plus the first 60 other images by
+    name, copied to a temporary directory, so results don't depend on how many images a checkout has."""
+    import shutil
+
+    from src.services.image_manager import image_manager
+
+    ref_dir = api.tmp / "ref-images"
+    ref_dir.mkdir()
+    wanted = [f"{cid}.jpg" for cid in (ASH, CAT, ABAKI)]
+    others = sorted(n for n in os.listdir(IMAGES) if re.fullmatch(r"\d+\.jpg", n) and n not in wanted)[:60]
+    for name in wanted + others:
+        shutil.copy(os.path.join(IMAGES, name), ref_dir / name)
+    manager = scan_api._manager()
+    monkeypatch.setattr(manager, "images_dir", str(ref_dir))
+    monkeypatch.setattr(image_manager, "images_dir", str(ref_dir))
+    monkeypatch.setattr(manager._state, "verifier", None)
+    return str(ref_dir)
+
+
 @needs_scanner
-def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monkeypatch):
+def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monkeypatch, reference_images):
     # The pipeline reads data/images and its art-index cache relative to the working directory.
     # Collections, keys and the audit log stay isolated by the fixture.
     monkeypatch.chdir(REPO)
@@ -342,7 +364,7 @@ def test_identifies_real_card_photos_and_commits_the_chosen_candidate(api, monke
     sample = random.Random(616).sample(manager.art_index.filenames, min(25, indexed))
     hits, scores = 0, []
     for name in sample:
-        img = cv2.imread(os.path.join("data", "images", name))
+        img = cv2.imread(os.path.join(reference_images, name))
         h, w = img.shape[:2]
         img = cv2.GaussianBlur(cv2.resize(img, (int(w * 0.7), int(h * 0.7))), (5, 5), 0)
         img = cv2.imdecode(cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 60])[1], cv2.IMREAD_COLOR)

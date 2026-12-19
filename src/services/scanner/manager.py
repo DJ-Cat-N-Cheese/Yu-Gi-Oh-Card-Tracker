@@ -66,6 +66,29 @@ def _card_scanner_class():
     return CardScanner
 
 
+def _passcode_int(value: Any) -> Optional[int]:
+    """An OCR passcode as the card id (8 digits, leading zeros allowed), else None."""
+    digits = re.sub(r"\D", "", str(value or ""))
+    return int(digits) if 6 <= len(digits) <= 9 and int(digits) > 0 else None
+
+
+PASSCODE_MAX_EDITS = 2  # OCR misreads 1-2 digits; another card within 2 edits by chance: ~0.03 %
+
+
+def passcode_agrees(passcode: Optional[int], card_id: Optional[int]) -> bool:
+    """The printed passcode (OCR, up to PASSCODE_MAX_EDITS digit errors) names ``card_id``."""
+    if passcode is None or card_id is None:
+        return False
+    a, b = f"{passcode:08d}", f"{int(card_id):08d}"
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, 1):
+        cur = [i]
+        for j, cb in enumerate(b, 1):
+            cur.append(min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (ca != cb)))
+        prev = cur
+    return prev[-1] <= PASSCODE_MAX_EDITS
+
+
 class _SharedScannerState:
     """Models and art index shared by the manager and its per-scan copies (``copy.copy``)."""
 
@@ -80,6 +103,7 @@ class _SharedScannerState:
         self.art_build_thread: Optional[threading.Thread] = None
         self.art_progress: Tuple[int, int] = (0, 0)
         self.art_checked_at = float("-inf")  # never checked
+        self.verifier: Any = None  # ArtVerifier bound to ``scanner`` (#626)
 
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
@@ -231,6 +255,7 @@ class ScannerManager:
             return False
         try:
             shared.scanner = None
+            shared.verifier = None
         finally:
             self.inference_lock.release()
         import gc
@@ -1455,7 +1480,133 @@ class ScannerManager:
                 )
                 report["match_result"] = match_res
 
+        # Every match (tier 1 or tier 2) is confirmed by its artwork before it is trusted (#626)
+        final_match = report.get("match_result")
+        if final_match is not None:
+            check_pause()
+            set_step("Art verification")
+            self._verify_identity(warped, final_match, report)
+
         return report
+
+    # ------------------------------------------------------------------ art verification (#626)
+    def art_verifier(self):
+        """The shared :class:`ArtVerifier` for the loaded scanner (None without models)."""
+        from src.services.scanner.verify import ArtVerifier
+
+        shared = self._state
+        scanner = self.scanner
+        if scanner is None:
+            return None
+        if shared.verifier is None or shared.verifier.owner is not scanner:
+            # References live where the image manager stores (and fetches) them
+            v = ArtVerifier(scanner.extract_yolo_features, images_dir=image_manager.images_dir)
+            v.owner = scanner
+            shared.verifier = v
+        return shared.verifier
+
+    def _identity_candidates(self, match_res: Dict[str, Any], art_hits: List[Dict[str, Any]]) -> List[Tuple[int, List]]:
+        """Candidate cards from OCR matching (first) and the art index, with every artwork."""
+        ids: List[int] = []
+        for cand in (match_res.get("candidates") or [])[:8]:
+            cid = cand.get("card_id")
+            if cid is not None and cid not in ids:
+                ids.append(int(cid))
+        for hit in art_hits or []:
+            iid = hit.get("image_id")
+            card = ygo_service.lookup_card_by_id_or_image(int(iid)) if iid is not None else None
+            if card is not None and card.id not in ids:
+                ids.append(card.id)
+        out = []
+        for cid in ids[:10]:
+            card = ygo_service.lookup_card_by_id_or_image(cid)
+            images = [(img.id, img.image_url_small or img.image_url) for img in (getattr(card, "card_images", None) or [])]
+            out.append((cid, images or [(cid, None)]))
+        return out
+
+    def _verify_identity(self, warped: Any, match_res: Dict[str, Any], report: Dict[str, Any]) -> None:
+        """Confirm the card's identity by its artwork; otherwise mark the scan "not sure".
+
+        Sets ``match_res["identity"]`` (the verdict) and, when the art confirms a card
+        other than the OCR's first candidate, moves that card's printings to the front.
+        A scan whose identity is not confirmed is never auto-accepted.
+        """
+        started = time.perf_counter()
+        match_res["ocr_candidates"] = [c.get("card_id") for c in (match_res.get("candidates") or [])]
+        match_res["ocr_auto_accept"] = bool(match_res.get("auto_accept"))
+        verifier = self.art_verifier() if warped is not None else None
+        cands = self._identity_candidates(match_res, report.get("art_matches_top_k") or [])
+        if verifier is None or not cands:
+            verdict = None
+        else:
+            try:
+                verdict = verifier.verify(warped, cands)
+            except Exception as e:
+                logger.warning("Art verification failed: %s", e)
+                verdict = None
+        match_res["identity"] = verdict.as_dict() if verdict else None
+        if match_res["identity"] is not None:
+            # Independent signals for the decision (and the lab): OCR's first card, art index's first card
+            match_res["identity"]["ocr_top"] = next((c for c in match_res["ocr_candidates"] if c is not None), None)
+            hits = report.get("art_matches_top_k") or []
+            art_card = (ygo_service.lookup_card_by_id_or_image(int(hits[0]["image_id"]))
+                        if hits and hits[0].get("image_id") is not None else None)
+            match_res["identity"]["art_top"] = art_card.id if art_card is not None else None
+            passcode = _passcode_int(getattr(report.get("best_ocr"), "card_passcode", None))
+            match_res["identity"]["passcode"] = passcode
+            # Two independent signals agree: the printed passcode (OCR) names the same card the
+            # artwork matches best. Calibrated on 14,485 references: no wrong answer had it (#626 R1-01).
+            if (verdict is not None and not verdict.confident and passcode_agrees(passcode, verdict.card_id)
+                    and verdict.score >= verifier.min_score):
+                verdict.confident = True
+                match_res["identity"]["confident"] = True
+                match_res["identity"]["agreement"] = "art+passcode"
+            match_res["identity"]["ms"] = round((time.perf_counter() - started) * 1000, 1)
+        report["identity"] = match_res["identity"]
+        if self.debug_state:
+            self.debug_state.identity = match_res["identity"]
+        if verdict is None or not verdict.confident:
+            match_res["identity_confident"] = False
+            match_res["auto_accept"] = False
+            match_res["ambiguity"] = True
+            match_res["review_reason"] = "not_sure"
+            return
+        match_res["identity_confident"] = True
+        candidates = list(match_res.get("candidates") or [])
+        mine = [c for c in candidates if c.get("card_id") == verdict.card_id]
+        if not mine:
+            # Art-only identity: build printing candidates from the catalog for the verified card
+            card = ygo_service.lookup_card_by_id_or_image(verdict.card_id)
+            mine = self._printing_candidates(card, verdict) if card is not None else []
+            match_res["auto_accept"] = False
+            match_res["review_reason"] = "printing_unread"
+        elif candidates and candidates[0].get("card_id") != verdict.card_id:
+            match_res["auto_accept"] = False
+            match_res["review_reason"] = "ocr_disagrees"
+        match_res["candidates"] = mine + [c for c in candidates if c.get("card_id") != verdict.card_id]
+        match_res["card_confidence"] = max(float(match_res.get("card_confidence", 0.0)), verdict.score)
+        if not match_res.get("auto_accept") and match_res.get("review_reason") in (None, "low_confidence", "close_candidates", "fuzzy_name"):
+            # Identity is settled by the art; only the printing (set code) decides auto-accept.
+            sc = float(match_res.get("set_code_confidence", 0.0))
+            if sc >= 0.70 and not match_res.get("ambiguous_printing") and match_res.get("rarity_auto_accept", True):
+                match_res["auto_accept"] = True
+                match_res["ambiguity"] = False
+                match_res["review_reason"] = None
+
+    @staticmethod
+    def _printing_candidates(card: Any, verdict: Any) -> List[Dict[str, Any]]:
+        out = []
+        for s in (getattr(card, "card_sets", None) or [])[:10]:
+            out.append({
+                "card_id": card.id, "name": card.name, "set_code": s.set_code, "set_name": s.set_name,
+                "rarity": s.set_rarity, "image_id": getattr(s, "image_id", None) or verdict.image_id,
+                "variant_id": getattr(s, "variant_id", None), "score": round(verdict.score * 100, 1),
+                "method": "art_verified",
+            })
+        if not out:
+            out.append({"card_id": card.id, "name": card.name, "set_code": None, "rarity": None,
+                        "image_id": verdict.image_id, "score": round(verdict.score * 100, 1), "method": "art_verified"})
+        return out
 
     def _has_loaded_db_cache(self) -> bool:
         cache = getattr(ygo_service, "_cards_cache", None)
