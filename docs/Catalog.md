@@ -4,6 +4,28 @@ The card database (`data/db/card_db.json`, `card_db_<lang>.json` for other langu
 cache of [YGOPRODeck](https://db.ygoprodeck.com/api-guide/). It is updated with the **reviewed
 update** below (Settings → **Card database update**), not by downloading it again blindly.
 
+## Duplicate passcodes
+
+An old refresh left some cards twice in a card file: the same passcode as an OCG/YGOPRODeck copy and a
+TCG copy, each with its own printings. On load the app logs them, and until they are merged:
+
+* edits of such a card (DB Editor, `PATCH /db/cards/{id}`, variant add/edit/delete) are refused;
+* the reviewed update neither proposes nor applies nor undoes anything for it.
+
+`GET /api/v1/db/duplicates` lists each duplicated passcode with both copies, the field differences and
+the printings. **Merge** (Settings → Card database update shows a warning with "Merge duplicates";
+`POST /api/v1/db/duplicates/merge` with `dry_run: false`) makes one card per passcode:
+
+* every printing of every copy, by variant id; a printing that repeats another one (same set code,
+  rarity and artwork) is dropped only when no collection uses its variant id;
+* every artwork;
+* per field the value Yugipedia confirms (the update's cached Yugipedia list), else the non-empty one,
+  else the first copy's. Local edits (overlay) still apply on top.
+
+The merge is in the history; `POST /api/v1/db/duplicates/undo` puts the copies back where they were (a
+card changed since the merge is left alone and listed under `kept`). Decks reference passcodes and
+collections reference card id + variant id, so both stay valid.
+
 ## Reviewed update (Yugipedia and YGOPRODeck)
 
 **Check for updates (dry run)** (`POST /api/v1/db/update/check`) changes nothing. It

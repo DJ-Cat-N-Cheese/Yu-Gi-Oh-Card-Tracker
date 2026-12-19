@@ -531,8 +531,15 @@ def build_report(current: Mapping[str, Sequence[Any]], ygo: Mapping[str, Sequenc
         edited = {int(cid): set((entry.get("fields") or {}).keys())
                   for cid, entry in ((languages.get(language) or {}).get("cards") or {}).items()}
         now = {c.id: c for c in current.get(language) or []}
+        from src.services.catalog_duplicates import duplicate_ids
+
+        dups = set(duplicate_ids(current.get(language) or []))  # #641: never proposed until merged
+        if dups:
+            info.setdefault("duplicates", {})[language] = sorted(dups)
         fresh = {c.id: c for c in ygo.get(language) or []}
         for card_id, new in sorted(fresh.items()):
+            if card_id in dups:
+                continue
             yp = yp_cards.get(card_id)
             old = now.get(card_id)
             if old is None:
@@ -629,7 +636,7 @@ def build_report(current: Mapping[str, Sequence[Any]], ygo: Mapping[str, Sequenc
         **count_items(items),
         "conflicts": len(info["conflicts"]), "local_disagrees": len(info["local_disagrees"]), "unreleased_skipped": len(info["unreleased_skipped"]),
         "local_edit_kept": info["local_edit_kept"], "not_on_yugipedia": info["not_on_yugipedia"],
-        "yugipedia_cards": len(yp_cards), "printings_checked": printings is not None,
+        "yugipedia_cards": len(yp_cards), "duplicate_passcodes": info.get("duplicates") or {}, "printings_checked": printings is not None,
         "language_note": _language_note(items),
         "items": items, "conflict_items": info["conflicts"][:2000],
         "unreleased_items": info["unreleased_skipped"][:2000],

@@ -379,6 +379,52 @@ async def update_undo(request: UpdateUndoRequest = Body(UpdateUndoRequest())) ->
         raise _overlay_unreadable(exc) from exc
 
 
+# --------------------------------------------------------------------------- duplicate passcodes (#641)
+
+
+class DuplicateMergeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: str = Field("en", pattern=LANGUAGE_PATTERN)
+    ids: Optional[List[int]] = Field(None, description="Card ids to merge; default every duplicated one")
+    dry_run: bool = Field(True, description="Default: only the report")
+
+
+class DuplicateUndoRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: str = Field("en", pattern=LANGUAGE_PATTERN)
+    merge_id: Optional[str] = None
+
+
+@router.get("/db/duplicates", response_model=Dict[str, Any])
+async def duplicates_report(language: str = Depends(_language)) -> Dict[str, Any]:
+    """Passcodes listed more than once in the card database: copies, differences, printings, merged card."""
+    return await ygo_service.duplicate_report(language)
+
+
+@router.post("/db/duplicates/merge", response_model=Dict[str, Any], dependencies=ADMIN)
+async def duplicates_merge(request: DuplicateMergeRequest = Body(DuplicateMergeRequest())) -> Dict[str, Any]:
+    """Merge each duplicated passcode into one card: every printing (variant ids kept) and artwork, per field
+    the Yugipedia-confirmed value; local edits still apply on top. Default ``dry_run``; undo with
+    ``/db/duplicates/undo``."""
+    if request.dry_run:
+        return {"dry_run": True, **await ygo_service.duplicate_report(request.language)}
+    try:
+        return {"dry_run": False, **await ygo_service.merge_duplicate_passcodes(request.language, request.ids)}
+    except catalog_overlay.OverlayError as exc:
+        raise _overlay_unreadable(exc) from exc
+
+
+@router.post("/db/duplicates/undo", response_model=Dict[str, Any], dependencies=ADMIN)
+async def duplicates_undo(request: DuplicateUndoRequest = Body(DuplicateUndoRequest())) -> Dict[str, Any]:
+    """Undo a duplicate merge (default the last one): the copies are put back."""
+    try:
+        return await ygo_service.undo_duplicate_merge(request.merge_id, request.language)
+    except LookupError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+
+
 # --------------------------------------------------------------------------- raw refresh (advanced)
 
 
