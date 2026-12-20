@@ -14,6 +14,7 @@ from src.core.utils import normalize_card_name
 from src.services.scanner.finish_evidence import concrete_rarity, finish_review, finish_for_manual_codes
 from src.services.scanner.local_readers import vision, qwen_read
 from src.services.scanner import localized
+from src.services.scanner import ocr_confusion
 from src.services.scanner.print_rank import PrintRank, identity_points
 
 CODE = re.compile(r"\b[A-Z0-9]{2,6}-(?:[A-Z]{1,3}[0-9]{2,4}|[0-9]{3})\b")
@@ -136,8 +137,7 @@ class Catalog:
         lines, strip = zones
         text = " ".join(lines + strip)
         title = normalize_card_name(lines[0]) if lines else ""
-        codes = set(CODE.findall(text.upper()))
-        digits = {int(p) for p in re.findall(r"\b[0-9]{8}\b", text) if int(p) in self.cards}
+        codes, digits, corrections = self.resolve_reads(text)
         evidence = {"title": set(self.title_ids(title)) if len(title) >= 5 else set(),
                     "passcode": digits,
                     "code": {v[0] for code in codes for v in self.prints.get(code, ())}}
@@ -169,7 +169,43 @@ class Catalog:
             if 0 < len(ids) <= 35:
                 for cid in sorted(ids):
                     scores[cid] += min(15, 35 / len(ids))
-        return evidence, codes, scores
+        return evidence, codes, scores, corrections
+
+    def resolve_reads(self, text):
+        """Print codes and passcodes in ``text`` after OCR confusion correction (#666).
+
+        A read that is not in the catalog but has exactly one real look-alike is
+        corrected. A read with a real look-alike besides itself (or several) adds
+        every real option, so the codes disagree and the scan goes to review.
+        """
+        upper = text.upper()
+        codes = set(CODE.findall(upper))
+        digits = {int(p) for p in re.findall(r"\b[0-9]{8}\b", text) if int(p) in self.cards}
+        corrections = []
+        for fix in ocr_confusion.correct_text(upper, self.prints.__contains__, self.cards.__contains__):
+            if fix.status in ("exact", "unknown"):
+                continue
+            if fix.kind == "code" and _numeric_zero_alias(fix):
+                continue  # #665 owns O/0 in the number's leading digit (exact read + competitor checks)
+            corrections.append(fix)
+            bucket = codes if fix.kind == "code" else digits
+            if fix.kind == "code":
+                codes.discard(fix.read)
+            else:
+                digits.discard(int(fix.read) if fix.read.isdigit() else None)
+            if fix.status == "corrected":
+                bucket.add(fix.value if fix.kind == "code" else int(fix.value))
+            else:  # ambiguous: every real option stays, so the reads conflict
+                bucket.update(fix.options if fix.kind == "code" else (int(o) for o in fix.options))
+        return codes, digits, corrections
+
+
+def _numeric_zero_alias(fix):
+    """A read whose number starts with O read for 0 (``BOX1-ENO23``): _review_numeric_code and
+    catalog_print own that case, with their exact-read and competitor checks (#665)."""
+    read = fix.read
+    return (len(read) >= 3 and read[-3] == "O"
+            and any(len(o) == len(read) and o[-3] == "0" for o in fix.options if o != read))
 
 
 def enhance(frame):
@@ -209,7 +245,7 @@ def same_placement(frame, other):
 class Evidence:
     def __init__(self, catalog, zones):
         self.catalog = catalog
-        self.signals, self.codes, self.scores = catalog.collect(zones)
+        self.signals, self.codes, self.scores, self.corrections = catalog.collect(zones)
         self.print_rank = PrintRank(catalog, self.signals, self.codes)
         self.frames = 1
         self.model = None
@@ -244,7 +280,8 @@ class Evidence:
             for code in self.codes | self._prior_codes))
 
     def add_frame(self, zones, *, same_photo=False):
-        signals, codes, scores = self.catalog.collect(zones)
+        signals, codes, scores, corrections = self.catalog.collect(zones)
+        self.corrections.extend(c for c in corrections if c.as_dict() not in [x.as_dict() for x in self.corrections])
         self.observe_language(zones)
         repeated_prior = self.frames > 1
         if same_photo:
@@ -312,6 +349,11 @@ class Evidence:
             and not self.print_conflict and len(self.codes) == 1
         )
         self.allow_auto = self.pair_verified
+
+    def _corrected(self, value):
+        """``value`` after confusion correction when it has exactly one real look-alike."""
+        fix = ocr_confusion.correct_code(value, self.catalog.prints.__contains__)
+        return fix.value if fix.status == "corrected" else value
 
     def exact_ids(self):
         return set().union(*(self.signals[k] for k in EXACT))
@@ -429,8 +471,11 @@ class Evidence:
         raw = (getattr(read, "set_id", None) or "").strip().upper()
         digits = (getattr(read, "card_passcode", None) or "").strip()
         conflicts = [old.get("set_code"), raw, report.get("strip_code")]
+        # A read that corrects to the chosen code (one real look-alike) agrees with it (#666).
+        # Auto-accept below still compares the literal read, so a correction never adds confidence.
+        fixed = {value: self._corrected(value) for value in conflicts if value}
         if (old.get("card_id") not in (None, cid)
-                or (code and any(value and value != code for value in conflicts))
+                or (code and any(value and fixed[value] != code for value in conflicts))
                 or (digits.isdecimal() and int(digits) != cid)
                 or getattr(read, "conflicting_reads", False)):
             other_conflict = True
@@ -462,6 +507,13 @@ class Evidence:
                 or any(c and c not in self.codes for c in conflicts)):
             print_rank["ranked_print_auto"] = False
         details.update(print_rank)
+        if self.corrections:
+            details["ocr_corrections"] = [c.as_dict() for c in self.corrections]
+            for c in self.corrections:
+                if c.status == "corrected":
+                    details["signals"].append(f"OCR read {c.read} corrected to {c.value} (only real look-alike)")
+                else:
+                    details["signals"].append(f"OCR read {c.read} is ambiguous: {', '.join(c.options)} all exist · choose")
         if numeric and supported:
             details["numeric_code_review"] = True
             details["codes"] = sorted(self.codes | self._prior_codes)
@@ -484,6 +536,7 @@ class Evidence:
                          and edition.get("edition") == "1st Edition" and edition.get("ink_ratio", 0) > 0
                          and report.get("orientation_angle") == 0 and report.get("frame_count") == 2)
         if (not numeric and not repeated and self.allow_auto and not self.needs_local_review()
+                and not self.corrections  # a corrected or ambiguous read never auto-accepts (#666)
                 and (not self.pair_verified or paired_finish) and match.get("auto_accept")
                 and verified and supported and self.corroborated()
                 and len(variants) == 1 and not self.model and not report.get("capture_review")

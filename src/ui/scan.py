@@ -3780,6 +3780,17 @@ class ScanPage:
         o = steps.get("ocr") or {}
         ui.label(f"OCR: set code {o.get('set_code') or '-'} · name {o.get('name') or '-'} · "
                  f"passcode {o.get('passcode') or '-'}").classes('text-sm text-gray-300')
+        fixes = steps.get("corrections") or []
+        if fixes:
+            labels = {"exact": "in catalog", "corrected": "corrected (only real look-alike)",
+                      "ambiguous": "ambiguous: review", "unknown": "not in catalog",
+                      "numeric_zero": "O/0 numeric review"}
+            ui.label("OCR confusion check (5/S, 1/I/L, 0/O/D, 8/B, 2/Z, 6/G, 7/T, E/F)").classes('text-sm font-bold text-gray-300')
+            ui.table(columns=[{"name": k, "label": k, "field": k, "align": "left"}
+                              for k in ("kind", "read", "result", "used", "real options")],
+                     rows=[{"kind": f["kind"], "read": f["read"], "result": labels.get(f["status"], f["status"]),
+                            "used": f["value"] or "-", "real options": ", ".join(f["options"]) or "-"}
+                           for f in fixes], row_key="read").classes('w-full').props('dense dark')
         rows = []
         for m in res["methods"]:
             top = m["top"]

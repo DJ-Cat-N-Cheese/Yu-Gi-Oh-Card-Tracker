@@ -796,7 +796,9 @@ def test_partial_title_checked_against_aligned_strip_without_confirming_print(mo
     cards = {"en": [card(123, "Moonlit Knight", "SET-EN001"), card(234, name, "BOX1-EN002")]}
     catalog = hybrid.Catalog(cards)
     monkeypatch.setattr(manager.ygo_service, "_cards_cache", cards)
-    raw = "SET-EN001" if case == "known_code" else "BOXI-ENO02"
+    # Three look-alike edits from BOX1-EN002: beyond the #666 confusion correction (max 2),
+    # so the strip stays an unreadable fragment for this test.
+    raw = "SET-EN001" if case == "known_code" else "BOXI-ENOO2"
     native = [[], ["XYZ-EN004"]] if case == "other_code" else [[], []]
     evidence = hybrid.Evidence(catalog, native)
     heading = "moonlitknight" if case == "exact" else "moonlitknightf"
