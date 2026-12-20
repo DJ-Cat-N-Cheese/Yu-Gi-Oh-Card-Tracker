@@ -3,6 +3,7 @@
 import re
 
 from src.core.utils import normalize_card_name
+from src.services.scanner.finish_evidence import current_printings
 from src.services.scanner.localized import MODERN, PRINT, language
 
 
@@ -47,7 +48,7 @@ def review_printings(item, cache):
     if not cid and not codes:
         return []
 
-    frozen = finish.get("printings", ()) if cid and cid == finish.get("card_id") else ()
+    frozen = current_printings(finish, cache) if cid and cid == finish.get("card_id") else ()
     saved_codes = {p["set_code"] for p in frozen}
     rows = {}
     art = {}

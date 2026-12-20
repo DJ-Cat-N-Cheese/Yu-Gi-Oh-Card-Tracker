@@ -35,7 +35,7 @@ from src.services.review_queue import (
 from src.services.ygo_api import ygo_service
 from src.services import review_artwork
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
-from src.services.scanner.finish_evidence import concrete_rarity, for_code
+from src.services.scanner.finish_evidence import concrete_rarity, current_printings, for_code
 
 logger = logging.getLogger(__name__)
 
@@ -567,6 +567,7 @@ class UncertaintyReviewPanel:
         if hybrid.get("localized"):
             self.override_printings = []
         if finish:
+            finish = dict(finish, printings=current_printings(finish, ygo_service._cards_cache))
             # Include all exact rows even when the language catalog is no longer loaded.
             codes = {p["set_code"] for p in finish["printings"]}
             self.override_printings = list(finish["printings"]) + [

@@ -22,7 +22,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 from pydantic import BaseModel, Field
 
 from src.services.review_frames import ReviewFrames
-from src.services.scanner.finish_evidence import catalog_rows, concrete_rarity as _is_concrete_rarity
+from src.services.scanner.finish_evidence import catalog_rows, concrete_rarity as _is_concrete_rarity, current_printings
 
 logger = logging.getLogger(__name__)
 
@@ -125,7 +125,7 @@ def _check_finish_choice(item, override):
             # An English comparison row cannot constrain a corrected foreign finish.
             return
         allowed = {(cid, row["rarity"], row["image_id"], row["variant_id"])
-                   for row in finish["printings"] if row["set_code"] == code}
+                   for row in current_printings(finish, ygo_service._cards_cache) if row["set_code"] == code}
         # A reported alternative must be an exact live tuple for the same
         # frozen identity, printing and finish. Never mix variant and art IDs.
         if (all(chosen[2:]) and not local
