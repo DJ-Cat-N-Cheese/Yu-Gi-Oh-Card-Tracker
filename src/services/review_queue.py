@@ -810,6 +810,44 @@ class ReviewQueueService:
     # Queries
     # ------------------------------------------------------------------
 
+    def improve_unknown(self, item_id: str, result: Dict[str, Any]) -> Optional[ReviewItem]:
+        """Upgrade one pending hands-free miss without replacing the capture or user fields."""
+        with self._lock:
+            item = self._find_item_unlocked(item_id)
+            if (not item or item.status != "pending" or item.resolution or item.card_id or item.candidates
+                    or item.source != "scan" or item.source_detail != "hands_free"
+                    or result.get("no_card_detected") or not result.get("card_id")
+                    or not result.get("name") or result["name"] == "Unknown Card"
+                    or (item.set_code and item.set_code != result.get("set_code"))):
+                return None
+
+            # Always confirm a second exposure individually, even if its own scan
+            # would have gone directly to inventory.
+            evidence = result.get("hybrid") or dict(signals=["Second pass"], choices=[],
+                                                    frames=result.get("frame_count", 1), codes=[], conflict=False)
+            fresh = ReviewQueueService(storage_path=None).enqueue_scan_result(
+                dict(result, hybrid=evidence, auto_accept=False, candidates=[]),
+                source_detail="hands_free", default_language=item.language)
+            metadata = {**item.raw_metadata, **fresh.raw_metadata, "first_pass": item.raw_metadata}
+            changes = {key: getattr(fresh, key) for key in (
+                "card_id", "name", "set_code", "reason", "reason_detail", "overall_confidence",
+                "field_confidences", "rarity_candidates")}
+            if result.get("language") not in (None, "", "Unknown"):
+                changes["language"] = fresh.language
+            if item.field_confidences.get("edition", 0) > 0 or item.first_edition:
+                changes["field_confidences"]["edition"] = item.field_confidences.get("edition", 0)
+            elif result.get("edition") not in (None, "", "Unknown"):
+                changes.update(edition=fresh.edition, first_edition=fresh.first_edition)
+            updated = item.model_copy(update=dict(changes, raw_metadata=metadata))
+            index = self._state.items.index(item)
+            self._state.items[index] = updated
+            try:
+                self._maybe_save()
+            except Exception:
+                self._state.items[index] = item
+                raise
+            return updated
+
     def _find_item_unlocked(self, item_id: str) -> Optional[ReviewItem]:
         for item in self._state.items:
             if item.id == item_id:

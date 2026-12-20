@@ -1099,6 +1099,8 @@ class ScannerManager:
                                     )
                                     result.preview_key = preview_key
                                     result.preview_page = task.options.get("preview_page")
+                                    result.placement_index = task.options.get("placement_index")
+                                    result.retry_review_id = task.options.get("retry_review_id")
                                     result.uploaded = task.type == "Image Upload"
                                     result.from_placement = bool(task.options.get("hands_free"))
                                     if self.debug_state:
@@ -1118,6 +1120,8 @@ class ScannerManager:
                                             "precomputed_result": result,
                                             "field_attempt": task.options.get("field_attempt"),
                                             "field_request": task.id,
+                                            "placement_index": result.placement_index,
+                                            "retry_review_id": result.retry_review_id,
                                             "preview_page": task.options.get("preview_page"),
                                             "hands_free": task.options.get("hands_free"),
                                             "preview_key": preview_key,
@@ -1138,6 +1142,8 @@ class ScannerManager:
                                     lookup_data = {
                                         "field_attempt": task.options.get("field_attempt"),
                                         "field_request": task.id,
+                                        "placement_index": task.options.get("placement_index"),
+                                        "retry_review_id": task.options.get("retry_review_id"),
                                         "preview_page": task.options.get("preview_page"),
                                         "hands_free": task.options.get("hands_free"),
                                         "ocr_result": best_res.model_dump(),
@@ -2484,6 +2490,8 @@ class ScannerManager:
 
             result.preview_key = data.get("preview_key")
             result.preview_page = data.get("preview_page")
+            result.placement_index = data.get("placement_index")
+            result.retry_review_id = data.get("retry_review_id")
             result.uploaded = bool(data.get("uploaded"))
             result.from_placement = bool(data.get("hands_free"))
 
@@ -2531,6 +2539,8 @@ class ScannerManager:
                 result = self._build_scan_result_from_match(None, fallback["match_result"])
                 result.preview_key = data.get("preview_key")
                 result.preview_page = data.get("preview_page")
+                result.placement_index = data.get("placement_index")
+                result.retry_review_id = data.get("retry_review_id")
                 result.from_placement = True
                 record_result(data, result)
                 self.result_queue.put(result)
