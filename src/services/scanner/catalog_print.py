@@ -1,0 +1,318 @@
+"""Verify one English catalog printing against two independent camera views."""
+from pathlib import Path
+import re
+
+from src.services.scanner.finish_evidence import concrete_rarity
+from src.services.scanner.hybrid import CODE
+
+_EN = re.compile(r"([A-Z0-9]{2,6})-?EN([0-9]{3})")
+
+
+def _aligned(frame, reference):
+    """Project only from inliers on the illustration, never from generic card text."""
+    import cv2
+    import numpy as np
+
+    scale = 1080 / len(frame)
+    if frame.shape[1] * scale > 2048:
+        return None
+    small = cv2.resize(frame, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    art = cv2.resize(reference, (400, 583))[106:407, 48:350]
+    sift = cv2.SIFT_create(contrastThreshold=.015)
+
+    def describe(image):
+        points, features = sift.detectAndCompute(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), None)
+        return np.float32([p.pt for p in points]), features
+
+    p, descriptors = describe(art)
+    q, target = describe(small)
+    if len(p) < 10 or len(q) < 10:
+        return None
+    matches = [a for a, b in cv2.BFMatcher().knnMatch(descriptors, target, k=2)
+               if a.distance < .81 * b.distance]
+    if len(matches) < 10:
+        return None
+    src = np.float32([p[m.queryIdx] for m in matches])
+    dst = np.float32([q[m.trainIdx] for m in matches])
+    matrix, mask = cv2.findHomography(src, dst, cv2.RANSAC, 4)
+    if matrix is None or mask.sum() < max(10, .25 * len(matches)):
+        return None
+    if cv2.contourArea(cv2.convexHull(src[mask.ravel() != 0])) < 10000:
+        return None
+    corners = cv2.perspectiveTransform(np.float32([[[-48, -106], [352, -106],
+                                                     [352, 477], [-48, 477]]]), matrix)[0]
+    if (not cv2.isContourConvex(corners) or min(corners[1, 0] - corners[0, 0],
+                                                 corners[2, 0] - corners[3, 0]) < 185
+            or min(corners[3, 1] - corners[0, 1], corners[2, 1] - corners[1, 1]) < 300
+            or corners.min() < 0 or (corners >= small.shape[1::-1]).any()):
+        return None
+    to_card = np.array([[2.5, 0, 120], [0, 2.5, 265], [0, 0, 1]])
+    warp = to_card @ np.linalg.inv(matrix) @ np.diag([scale, scale, 1])
+    return cv2.warpPerspective(frame, warp, (1000, 1660)), int(mask.sum())
+
+
+def _read(card, recognize):
+    """Batch narrow words. Multiple filters of a word still count as one exposure."""
+    import cv2
+    import numpy as np
+
+    gray = cv2.cvtColor(card[:1458], cv2.COLOR_BGR2GRAY).astype('f')
+
+    def baseline(y, left, right):
+        stripe = gray[y-35:y+35, left:right]
+        edges = np.abs(np.diff(stripe, axis=1)).mean(1)
+        return y - 25 + np.argmax(np.convolve(edges, np.ones(20), 'valid'))
+
+    footer = baseline(1416, 170, 350)
+    code = baseline(1067, 726, 899)
+    patches = []
+    for y, left, right in ((footer, 172, 221), (footer, 179, 226), (footer, 173, 359),
+                           (footer, 36, 175), (code, 726, 899), (code, 698, 905), (code, 716, 905)):
+        for radius in (13, 17):
+            patch = gray[y-radius:y+radius, left:right]
+            for image in (patch, patch - cv2.GaussianBlur(patch, (0, 0), 4)):
+                low, high = np.percentile(image, (1, 99))
+                value = np.clip((image-low)*255/max(1, high-low), 0, 255).astype('uint8')
+                patches.append(cv2.cvtColor(value, cv2.COLOR_GRAY2RGB))
+    words = [(word.strip().upper(), float(score)) for word, score in recognize(patches)]
+    return words[:8], words[8:12], words[12:16], words[16:]
+
+
+def _first(readings):
+    # The copyright and passcode are deliberately outside the two edition crops.
+    if any(("LIMIT" in w or "2ND" in w or "AUFLAGE" in w) and s > .5
+           for digit, edition, _, _ in readings for w, s in digit + edition):
+        return False
+    digit, edition, _, _ = readings[0]
+    return (any(w in ("1", "1ST") and s >= .85 for w, s in digit)
+            and any("EDITION" in w and s >= .9 for w, s in edition))
+
+
+def _below_card(card, recognize, serial):
+    """Prove the exact reported serial is visible *outside* the top card."""
+    import cv2
+    import numpy as np
+
+    # Leave a gap below the projected bottom edge (1458). Search only the
+    # lower-left corner of the stack, guided by horizontal text gradients.
+    gray = cv2.cvtColor(card[1480:, :340], cv2.COLOR_BGR2GRAY).astype("f")
+    if len(gray) < 40:
+        return False
+    edges = np.abs(np.diff(gray[:, 50:220], axis=1)).mean(1)
+    center = 10 + np.argmax(np.convolve(edges, np.ones(20), "valid"))
+    batch = []
+    for y in range(center - 6, center + 7, 3):
+        if 15 <= y <= len(gray) - 15:
+            for x in range(0, 176, 16):
+                patch = gray[y-15:y+15, x:x+149]
+                low, high = np.percentile(patch, (1, 99))
+                value = np.clip((patch-low)*255/max(1, high-low), 0, 255).astype("uint8")
+                batch.append(cv2.cvtColor(value, cv2.COLOR_GRAY2RGB))
+    return bool(batch) and any(word == f"{serial:08}" and score >= .9
+                               for word, score in recognize(batch))
+
+
+def resolve(catalog, cid, readings, current_codes, previous_codes):
+    """Intersect observed code fragments with the full identity shortlist.
+
+    An exact alternate code or foreign language vetoes a correction. For a
+    missing final digit require the same prefix on both camera exposures.
+    """
+    codes = catalog.codes_by_card[cid]
+    exact = set()
+    veto = set()
+    partial = []
+    for i, (_, _, _, labels) in enumerate(readings):
+        fragments = set()
+        raw = current_codes if i == 0 else previous_codes
+        for word in raw:
+            if word not in catalog.prints and re.fullmatch(r"[A-Z0-9]{3,5}-EN[0-9]{2}", word):
+                continue  # Checked against the final code below, never a vote.
+            veto.add(word)
+        for word, score in labels:
+            if score < .45:
+                continue
+            full = _EN.fullmatch(word)
+            if full:
+                code = "-EN".join(full.groups())
+                # Wide crops can prepend a stray letter from adjacent art.
+                # Unknown, unseparated text is not a printing observation.
+                if code in catalog.prints or score >= .95 or ("-" in word and score >= .9):
+                    veto.add(code)
+                    if i == 0 and score >= .6:
+                        exact.add(code)
+            elif (re.fullmatch(r"[A-Z0-9]{3,5}-EN[0-9]{2}", word)
+                  and word not in catalog.prints):
+                if score >= .85:
+                    fragments.add(word)
+            elif (CODE.fullmatch(word)
+                  or re.fullmatch(r"[A-Z0-9]{2,6}(DE|FR|IT|JP|PT|KR|ES)[0-9]{3}", word)):
+                return None
+        partial.append(fragments)
+    if exact:
+        compatible = exact & codes
+    else:
+        shared = partial[0] & partial[1]
+        compatible = {c for c in codes if c[:-1] in shared}
+    if len(compatible) != 1 or (veto | exact) - compatible:
+        return None
+    code = next(iter(compatible))
+    variants = catalog.prints[code]
+    if any(not code.startswith(prefix) for prefix in partial[0] | partial[1] | set(current_codes) | set(previous_codes)):
+        return None
+    if not _EN.fullmatch(code) or len(variants) != 1:
+        return None
+    owner, rarity, image, variant = next(iter(variants))
+    if owner != cid or not concrete_rarity(rarity) or not image or not variant:
+        return None
+    return code, rarity, image, variant, "read" if exact else "partial"
+
+
+def _record_placement(state, options, cid, image):
+    """Only adjacent verified captures from the same camera page can disprove a copy."""
+    page = options.get("preview_page")
+    index = options.get("placement_index")
+    if state is None or not page or not isinstance(index, int) or index < 1:
+        return False
+    previous = getattr(state, "verified_placement", None)
+    state.verified_placement = (page, index, cid, image)
+    return bool(previous and previous[:2] == (page, index - 1)
+                and previous[2] != cid and previous[3] != image)
+
+
+def verify(report, evidence, frames, scanner, images_dir, *, options=None, state=None):
+    """Upgrade only a supported title. Return nothing on any unresolved field."""
+    options = options or {}
+    match = report.get("match_result") or {}
+    detail = match.get("hybrid") or {}
+    cid = (match.get("suggestion") or {}).get("card_id")
+    outside = evidence.supported_ids() - {cid}
+    stack = (getattr(evidence, "passcode_only_conflict", False) and len(outside) == 1
+             and evidence.headings == {cid} and not evidence.codes)
+    if (not cid or (detail.get("conflict", True) or outside) and not stack or evidence.model
+            or cid not in evidence.supported_ids()
+            or (evidence.headings or evidence.signals["similar title"]) != {cid}
+            or report.get("capture_review") not in (None, "possible_copy")
+            or report.get("incomplete_index")):
+        return
+    catalog = evidence.catalog
+    images = {image for code in catalog.codes_by_card[cid]
+              for owner, _, image, _ in catalog.prints[code] if owner == cid}
+    if len(images) != 1 or not all(images):
+        return
+    path = Path(images_dir) / f"{next(iter(images))}.jpg"
+    if not path.is_file():
+        return
+    import cv2
+
+    reference = cv2.imread(str(path))
+    if reference is None:
+        return
+    pair = [_aligned(frame, reference) for frame in frames]
+    if not all(pair):
+        return
+    readings = [_read(card, scanner.doctr_model.reco_predictor) for card, _ in pair]
+    if any(w.isdecimal() and len(w) == 8 and score >= .85 and int(w) != cid
+           for _, _, digits, _ in readings for w, score in digits):
+        detail["conflict"] = True
+        return
+    if stack:
+        if not any(w == f"{cid:08}" and score >= .85 for w, score in readings[0][2]):
+            return
+        if not _below_card(pair[0][0], scanner.doctr_model.reco_predictor, next(iter(outside))):
+            return
+    distinct = _record_placement(state, options, cid, next(iter(images))) if evidence.headings else False
+    resolution = resolve(catalog, cid, readings, evidence.codes, evidence._prior_codes)
+    if not resolution:
+        # Keep the existing review path, but do not preselect a catalog
+        # printing against a different code seen in the projected strip.
+        if any(s >= .45 and (CODE.fullmatch(w) or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{2,4}", w))
+               for _, _, _, words in readings for w, s in words):
+            detail["print_unresolved"] = True
+        return
+    code, rarity, image, variant, source = resolution
+    read = report.get("best_ocr")
+    edition = report.get("edition_analysis") or {}
+    language = report.get("language_analysis") or {}
+    if (any(v and v != code for v in (getattr(read, "set_id", None), report.get("strip_code")))
+            or language.get("confidence", 0) >= .9 and language.get("language") != "EN"
+            or "LIMIT" in (getattr(read, "roi_1st_ed_text", None) or "").upper()
+            or edition.get("accepted") and edition.get("edition") != "1st Edition"
+            and not (edition.get("edition") == "Unlimited" and edition.get("ink_ratio") == 0)):
+        return
+    serial = max((s for w, s in readings[0][2] if w == f"{cid:08}"), default=0.)
+    if not evidence.headings and serial < .9:
+        return
+    # Use the strongest read per physical region. Retries are never votes.
+    observed = code if source == "read" else code[:-1]
+    strength = max((s for w, s in readings[0][3]
+                    if w in (observed, observed.replace("-", ""))), default=0.)
+    if source == "read" and strength < .9 and serial < .85:
+        return
+    if stack and source != "read":
+        return
+    if not stack:
+        match["suggestion"]["set_code"] = code
+        detail["catalog_source"] = source
+    detail["signals"].append(f"Artwork on both frames · {code} ({source}) · catalog rarity {rarity}")
+    copy = options.get("gate_reason") == "possible_copy" or report.get("capture_review") == "possible_copy"
+    if copy and (not distinct or stack):
+        return
+    if not _first(readings):
+        return
+    marker = max(s for w, s in readings[0][0] if w in ("1", "1ST"))
+    phrase = max(s for w, s in readings[0][1] if "EDITION" in w)
+    edition_score = min(marker, phrase)
+    print_score = strength if source == "read" else min(
+        strength, max(s for w, s in readings[1][3] if w == observed))
+    confidence = min(edition_score, print_score)
+    candidate = dict(card_id=cid, name=catalog.cards[cid], image_id=image, variant_id=variant,
+                     set_code=code, rarity=rarity, score=round(confidence * 100), confidence=confidence)
+    proof = dict(code_source=source, rarity_source="catalog", lower_card_excluded=stack,
+                 distinct_placement=copy, inliers=[n for _, n in pair])
+    if copy:
+        report.pop("capture_review", None)
+        report["distinct_placement"] = True
+    report.update(first_edition=True, review_reason=None, edition_analysis=dict(
+        first_edition=True, edition="1st Edition", confidence=edition_score, accepted=True),
+        match_result=dict(candidates=[candidate], hybrid_verified=True, catalog_evidence=proof,
+                          ambiguity=False, identity_confident=True, auto_accept=True,
+                          language="EN", language_source="set_code", language_confidence=1.,
+                          card_confidence=1. if evidence.headings else serial, rarity_auto_accept=True,
+                          rarity_confidence=1., set_code_confidence=print_score,
+                          frame_count=2, edition="1st Edition", edition_confidence=edition_score,
+                          overall_confidence=confidence))
+
+
+def prefill_review(report, evidence):
+    """Offer one editable catalog row without treating a missing code as read."""
+    match = report.get("match_result") or {}
+    detail = match.get("hybrid") or {}
+    suggestion = match.get("suggestion") or {}
+    cid = suggestion.get("card_id")
+    if (not cid or detail.get("conflict", True) or detail.get("finish") or evidence.model
+            or evidence.supported_ids() != {cid} or report.get("incomplete_index")
+            or not (evidence.headings == {cid} or evidence.signals["similar title"] == {cid})):
+        return
+    catalog = evidence.catalog
+    code = suggestion.get("set_code")
+    source = "Partial code · catalog completion" if detail.get("catalog_source") == "partial" else "Read code"
+    if not code and not (evidence.codes or evidence._prior_codes) and len(catalog.codes_by_card[cid]) == 1:
+        code = next(iter(catalog.codes_by_card[cid]))
+        source = "Code not read · only local printing"
+    language = report.get("language_analysis") or {}
+    if (not code or len(catalog.prints.get(code, ())) != 1 or detail.get("print_unresolved")
+            or language.get("confidence", 0) >= .9 and not code.partition("-")[2].startswith(
+                str(language.get("language", "")).upper())):
+        return
+    owner, rarity, image, variant = next(iter(catalog.prints[code]))
+    if owner != cid or not concrete_rarity(rarity) or not image or not variant:
+        return
+    read = report.get("best_ocr")
+    if any(v and v != code for v in (getattr(read, "set_id", None), report.get("strip_code"))):
+        return
+    # Keep catalog-only suggestions out of observed codes and collection defaults.
+    row = dict(set_code=code, rarity=rarity, image_id=image, variant_id=variant)
+    detail["finish"] = dict(card_id=cid, set_code=code, catalog_prefill=True, printings=[row],
+                            signals=[source, f"Catalog rarity {rarity}"], suggested=[],
+                            reason="Check the prefilled printing, then choose language and edition.")

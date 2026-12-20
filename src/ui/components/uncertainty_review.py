@@ -384,6 +384,15 @@ class UncertaintyReviewPanel:
             codes = {p["set_code"] for p in finish["printings"]}
             self.override_printings = list(finish["printings"]) + [
                 p for p in self.override_printings if p["set_code"].strip().upper() not in codes]
+            if (finish.get("catalog_prefill") and len(finish["printings"]) == 1
+                    and finish["card_id"] == self.override_card_id
+                    and self.override_set_code in ("", finish["set_code"])):
+                row = finish["printings"][0]
+                self.override_set_code = row["set_code"]
+                self.override_rarity = row["rarity"]
+                self.override_image_id = row["image_id"]
+                self.override_variant_id = row["variant_id"]
+                self.override_language = "Unknown"
             self._order_printings(finish)
 
     def _order_printings(self, finish):

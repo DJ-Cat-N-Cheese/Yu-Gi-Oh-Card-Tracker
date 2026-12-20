@@ -325,7 +325,8 @@ class CaptureGate:
                        or (trigger == "settled_after_motion" and dist <= cfg.near_bits))):
                 # Similar framing with conflicting local texture. Always
                 # review a hash collision. Stack mode extends this to near
-                # matches after motion. Neither can authorize an auto-add.
+                # matches after motion. The worker may subsequently prove a
+                # different identity and artwork on adjacent page captures.
                 ok, reason = True, "possible_copy"
             else:
                 ok, reason = True, "new_card"

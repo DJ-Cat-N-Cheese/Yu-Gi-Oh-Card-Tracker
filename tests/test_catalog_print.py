@@ -1,0 +1,164 @@
+from types import SimpleNamespace
+
+import pytest
+
+from src.services.scanner import catalog_print as cp
+from src.services.scanner.hybrid import Catalog, Evidence
+
+CID = 12345678
+ROW = (CID, "Ultra Rare", CID, "variant")
+CODE = "BOX1-EN123"
+
+
+@pytest.fixture
+def catalog():
+    variant = SimpleNamespace(set_code=CODE, set_rarity=ROW[1], image_id=CID, variant_id=ROW[3])
+    card = SimpleNamespace(id=CID, name="Sample Monster", desc="", card_sets=[variant])
+    return Catalog({"en": [card]})
+
+
+def words(*codes, digit="1", edition="Edition", serial="", confidence=.98):
+    return ([(digit, .97)], [(edition.upper(), .96)], [(serial, .95)],
+            [(c, confidence) for c in codes])
+
+
+def test_agreeing_fragment_requires_unique_print_and_both_photos(catalog):
+    prefix = CODE[:-1]
+    pair = [words(prefix), words(prefix)]
+    assert cp.resolve(catalog, CID, pair, {prefix}, {prefix})[-1] == "partial"
+    assert not cp.resolve(catalog, CID, [words(), words(CODE)], set(), {CODE})
+    assert not cp.resolve(catalog, CID, [words(prefix), words()], set(), set())
+    catalog.codes_by_card[CID].add(prefix + "0")
+    assert not cp.resolve(catalog, CID, pair, set(), set())
+
+
+@pytest.mark.parametrize("alternate", [
+    "BOX1-DE123", "BOX1DE123", "BOX1-EN129", "BOX1-EN22", "MVP1-ENG50",
+])
+def test_alternate_or_foreign_code_vetoes_print(catalog, alternate):
+    assert not cp.resolve(catalog, CID, [words(CODE), words(alternate)], {CODE}, set())
+
+
+@pytest.mark.parametrize("row", [
+    (CID, "Secret Rare", CID, "secret"), (CID, "Ultra Rare", CID, "other"),
+    (CID, "Ultra Rare", CID + 1, "other"), (CID, "New", CID, "unknown"),
+    (CID + 1, "Ultra Rare", CID, "same"),
+])
+def test_catalog_collisions_and_unknowns(catalog, row):
+    catalog.prints[CODE].add(row)
+    assert not cp.resolve(catalog, CID, [words(CODE)] * 2, set(), set())
+
+
+@pytest.mark.parametrize("edition", ["LIMITED EDITION", "2ND EDITION", "1. AUFLAGE"])
+def test_conflicting_footer_veto(edition):
+    assert not cp._first([words(), words(edition=edition)])
+    assert not cp._first([words(digit=""), words(edition="")])
+    assert not cp._first([words(digit=""), words()])
+
+
+def test_placement_history_requires_adjacent_same_page_different_identity_and_art():
+    state = SimpleNamespace()
+
+    def observe(page, index, card, art):
+        return cp._record_placement(state, dict(preview_page=page, placement_index=index), card, art)
+
+    assert not observe("first", 1, 1, 1)
+    assert not observe("second", 2, 2, 2)
+    assert not observe("second", 4, 3, 3)
+    assert not observe("second", 5, 3, 4)
+    assert not observe("second", 6, 4, 4)
+    assert observe("second", 7, 5, 5)
+
+
+@pytest.mark.parametrize("scenario", [
+    "positive", "weak", "foreign", "alternate", "limited", "missing_edition",
+    "wrong_serial", "copy", "outside", "unexplained", "wrong_footer",
+])
+def test_positive_and_negative_consensus(catalog, scenario, monkeypatch, tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    other = 87654321
+    catalog.cards[other] = "Different Monster"
+    exposed = scenario in {"outside", "unexplained", "wrong_footer"}
+    evidence = Evidence(catalog, [["Sample Monster"], [str(other)] if exposed else []])
+    evidence.add_frame([["Sample Monster"], []])
+    report = {}
+    if scenario == "foreign":
+        report["language_analysis"] = dict(language="DE", confidence=.99)
+    elif scenario == "alternate":
+        report["strip_code"] = "BOX1-EN024"
+    elif scenario == "limited":
+        report["edition_analysis"] = dict(accepted=True, edition="Limited Edition")
+    elif scenario == "copy":
+        report["capture_review"] = "possible_copy"
+    elif scenario == "weak":
+        evidence.add_camera_pair(([["Sample Monster"], [CODE]], {CODE: .01}), None)
+    evidence.fuse(report)
+    (tmp_path / f"{CID}.jpg").touch()
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: (1, 30))
+    monkeypatch.setattr(cp, "_below_card", lambda *_: scenario != "unexplained")
+    serial = str(other if scenario in ("wrong_footer", "wrong_serial") else CID)
+    data = words(CODE, confidence=.01 if scenario == "weak" else .95, serial=serial,
+                 digit="" if scenario == "missing_edition" else "1")
+    monkeypatch.setattr(cp, "_read", lambda *_: data)
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    cp.verify(report, evidence, [1, 2], scanner, tmp_path)
+    match = report["match_result"]
+    if scenario in ("positive", "outside"):
+        assert match["auto_accept"] and match["hybrid_verified"] and not match.get("hybrid")
+        assert match["catalog_evidence"]["rarity_source"] == "catalog"
+        assert match["candidates"][0]["variant_id"] == ROW[3]
+        assert report["first_edition"]
+        from src.services.scanner.manager import ScannerManager
+        from src.services.scanner.models import OCRResult
+
+        result = ScannerManager()._build_scan_result_from_match(OCRResult(engine="none", raw_text=""), match)
+        assert result.first_edition and result.language == "EN"
+        assert result.rarity == "Ultra Rare" and result.visual_rarity == "Unknown"
+    else:
+        assert not match["auto_accept"] and match["hybrid"] and not match["candidates"]
+
+
+def test_catalog_prefill_only_in_editor_and_no_batch(catalog, tmp_path, monkeypatch):
+    from src.services.review_queue import ReviewQueueService
+    from src.services.scanner.manager import ScannerManager
+    from src.ui.components import uncertainty_review as panel_module
+
+    evidence = Evidence(catalog, [["Sample Monster"], []])
+    report = {}
+    evidence.fuse(report)
+    cp.prefill_review(report, evidence)
+    match = report["match_result"]
+    assert match["hybrid"]["codes"] == [] and not match["suggestion"]["set_code"]
+    assert match["hybrid"]["finish"]["catalog_prefill"]
+    result = ScannerManager()._build_scan_result_from_match(None, match).model_dump()
+    path = str(tmp_path / "reviews.json")
+    item = ReviewQueueService(path).enqueue_scan_result(result, default_first_ed=True)
+    queue = ReviewQueueService(path)
+    panel = panel_module.UncertaintyReviewPanel(queue)
+    monkeypatch.setattr(panel_module, "card_printings", lambda *args: [])
+    panel._sync_override_from_item(queue.get_item(item.id))
+    assert panel.override_set_code == CODE and panel.override_rarity == ROW[1]
+    assert panel.override_variant_id == ROW[3] and panel.override_image_id == CID
+    assert panel.override_language == "Unknown" and panel.override_first_ed is None
+    assert not queue.batch_accept_above_threshold(0)
+    with pytest.raises(ValueError):
+        queue.resolve_item(item.id, manual_override=dict(card_id=CID, set_code=CODE, rarity=ROW[1]))
+
+
+@pytest.mark.parametrize("reason", ["language", "code", "multiple", "projected"])
+def test_prefill_suppressed_on_conflict_or_ambiguity(catalog, reason):
+    evidence = Evidence(catalog, [["Sample Monster"], []])
+    report = {}
+    evidence.fuse(report)
+    detail = report["match_result"]["hybrid"]
+    if reason == "language":
+        report["language_analysis"] = dict(language="DE", confidence=.99)
+    elif reason == "code":
+        report["strip_code"] = "BOX1-EN025"
+    elif reason == "multiple":
+        catalog.prints[CODE].add((CID, "Secret Rare", CID, "alternate"))
+    else:
+        detail["print_unresolved"] = True
+    cp.prefill_review(report, evidence)
+    assert "finish" not in detail
