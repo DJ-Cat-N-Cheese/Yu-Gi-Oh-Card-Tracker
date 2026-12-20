@@ -23,6 +23,7 @@ from src.services.scanner import lazy_module
 cv2 = lazy_module("cv2")  # imported on first use (#613); None when not installed
 
 from src.services.scanner.previews import CapturePreviews
+from src.services.scanner.field_recording import record_result
 from src.services.scanner.title_review import read_title
 from src.services.scanner import hybrid
 from src.services.scanner.finish_evidence import catalog_rows, concrete_rarity, finish_review
@@ -423,6 +424,8 @@ class ScannerManager:
             image_bytes=bytes(image_bytes),
         )
 
+        if request.options.get("field_attempt"):
+            request.options["field_request"] = request.id
         dropped_queue_len: Optional[int] = None
         max_q = getattr(self, "max_queue_size", 128)
         with self.queue_lock:
@@ -474,6 +477,8 @@ class ScannerManager:
             frames_bytes=valid_frames,
         )
 
+        if request.options.get("field_attempt"):
+            request.options["field_request"] = request.id
         dropped_queue_len: Optional[int] = None
         max_q = getattr(self, "max_queue_size", 128)
         with self.queue_lock:
@@ -614,6 +619,7 @@ class ScannerManager:
                 os.remove(removed.filepath)
             except OSError:
                 pass
+        record_result(removed.options, failure="removed")
         self._log_debug(f"Removed item {removed.id} from queue")
         self._emit("status_update", {"queue_len": remaining})
         return True
@@ -1044,6 +1050,7 @@ class ScannerManager:
                                 orientation_angle=int(report.get("orientation_angle", 0)),
                             )
                             no_card_res.preview_page = task.options.get("preview_page")
+                            record_result(task.options, no_card_res)
                             self.result_queue.put(no_card_res)
                             self._emit("result_ready", {"set_code": None, "ambiguous": False, "no_card_detected": True})
                         else:
@@ -1108,6 +1115,8 @@ class ScannerManager:
                                     if needs_tier3:
                                         self.lookup_queue.put({
                                             "precomputed_result": result,
+                                            "field_attempt": task.options.get("field_attempt"),
+                                            "field_request": task.id,
                                             "preview_page": task.options.get("preview_page"),
                                             "hands_free": task.options.get("hands_free"),
                                             "preview_key": preview_key,
@@ -1115,6 +1124,7 @@ class ScannerManager:
                                             "ocr_result": best_res.model_dump(),
                                         })
                                     else:
+                                        record_result(task.options, result)
                                         self.result_queue.put(result)
                                         self._emit("result_ready", {
                                             "set_code": result.set_code,
@@ -1125,6 +1135,8 @@ class ScannerManager:
                                 else:
                                     # Fallback path if DB cache was not yet loaded in worker thread
                                     lookup_data = {
+                                        "field_attempt": task.options.get("field_attempt"),
+                                        "field_request": task.id,
                                         "preview_page": task.options.get("preview_page"),
                                         "hands_free": task.options.get("hands_free"),
                                         "ocr_result": best_res.model_dump(),
@@ -1173,6 +1185,7 @@ class ScannerManager:
 
                     else:
                         self._log_debug(f"Frame read failed for {filepath or filename}")
+                        record_result(task.options, failure="decode")
                         # Remove bad item
                         with self.queue_lock:
                              if self.scan_queue and self.scan_queue[0].id == task.id:
@@ -1192,6 +1205,7 @@ class ScannerManager:
                 except Exception as e:
                     logger.error(f"Task Execution Error: {e}", exc_info=True)
                     self._log_debug(f"Error: {str(e)}")
+                    record_result(task.options, failure="recognition")
                     # On error, remove to prevent infinite loop and release memory
                     with self.queue_lock:
                         if self.scan_queue and self.scan_queue[0].id == task.id:
@@ -2234,6 +2248,7 @@ class ScannerManager:
                     warped_image=data.get("warped_image"),
                     ocr_res=ocr_res,
                 )
+                record_result(data, precomputed)
                 self.result_queue.put(precomputed)
                 delivered = True
                 self._emit("result_ready", {
@@ -2319,6 +2334,7 @@ class ScannerManager:
 
             logger.info(f"Matching finished in {time.time() - start_time:.3f}s. Ambiguity: {result.ambiguity_flag}")
 
+            record_result(data, result)
             self.result_queue.put(result)
             delivered = True
             self._emit("result_ready", {
@@ -2337,9 +2353,11 @@ class ScannerManager:
                 result.preview_key = data.get("preview_key")
                 result.preview_page = data.get("preview_page")
                 result.from_placement = True
+                record_result(data, result)
                 self.result_queue.put(result)
                 self._emit("result_ready", {"review_reason": result.review_reason, "auto_accept": False})
             else:
+                record_result(data, failure="lookup")
                 logger.error(f"Error in process_pending_lookups: {e}", exc_info=True)
 
     def _score_set_code_match(self, ocr_code: Optional[str], db_code: Optional[str]) -> float:
