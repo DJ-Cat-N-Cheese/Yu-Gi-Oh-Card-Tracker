@@ -93,7 +93,7 @@ def test_localized_exact_title_and_code_preserve_reference_options_only():
               localized=dict(language="DE", title_language="DE"))
     item = ReviewItem(card_id=123, name="Test", language="DE", raw_metadata={"hybrid": ev})
     sets = [NS(set_code="ABC-EN023", set_rarity=r, image_id=123, variant_id=r) for r in ("Rare", "Common")]
-    cache = {"en": [NS(id=123, name="Test", card_sets=sets)]}
+    cache = {"en": [NS(id=123, name="Test", card_images=[], card_sets=sets)]}
     rows = review_options(item, cache)
     assert len(rows) == 2 and recommended_index(item, rows) is None
     assert all(r["set_code"] == "ABC-DE023" and r["variant_id"] is None
@@ -101,3 +101,36 @@ def test_localized_exact_title_and_code_preserve_reference_options_only():
     for token in ("ABC-G023", "ABC-FR023", "ABC-DE02", "ABC-DE024"):
         item.raw_metadata["hybrid"]["codes"] = [token]
         assert not review_options(item, cache)
+
+
+@pytest.mark.parametrize("codes", [[], ["ABC-DE023"]])
+@pytest.mark.parametrize("index", [0, 1])
+def test_localized_reference_round_trip(codes, index, monkeypatch, tmp_path):
+    from unittest.mock import MagicMock
+    from src.services.review_queue import ReviewItem, ReviewQueueService
+    from src.services.ygo_api import ygo_service
+    from src.ui.components.uncertainty_review import _ScanChoice
+    from src.ui.scan import ScanPage
+    from src.core.models import Collection
+
+    ev = dict(signals=["title"], codes=codes, localized=dict(language="DE", title_language="DE"))
+    item = ReviewItem(card_id=123, name="Test", language="DE", raw_metadata={"hybrid": ev})
+    sets = [NS(set_code="ABC-EN023", set_rarity=r, image_id=123, variant_id=r) for r in ("Rare", "Common")]
+    monkeypatch.setattr(ygo_service, "_cards_cache", {"en": [NS(id=123, name="Test", card_images=[], card_sets=sets)]})
+    choice = _ScanChoice(item)
+    assert choice.index is None and len(choice.rows) == 2
+    choice.choose(index)
+    choice.edition = "1st Edition"
+    assert choice.row["display_image_id"] == 123 and choice.row["image_id"] is None
+    queue = ReviewQueueService(storage_path=tmp_path / "review.json")
+    queue._state.items = [item]
+    result = queue.resolve_item(item.id, manual_override=choice.payload())
+    page = ScanPage.__new__(ScanPage)
+    page.slot_tracker = MagicMock()
+    page._update_entry_timestamp = MagicMock()
+    page.recent_collection = Collection(name="test")
+    assert page._apply_review_resolution(result, "ADD")
+    variant = page.recent_collection.cards[0].variants[0]
+    assert variant.set_code == "ABC-DE023" and variant.entries[0].language == "DE"
+    assert variant.rarity == choice.row["rarity"]
+    assert page._apply_review_resolution(result, "REMOVE")

@@ -29,7 +29,7 @@ class PrintRank:
             return {}
         # Group by source, not count. A dozen enhancements cannot overturn the
         # primary title, or arbitrate between two real printings of this card.
-        for key in ("title", "similar title", "stats + effect", "passcode"):
+        for key in ("title", "stats + effect", "passcode"):
             if evidence.signals[key] - {cid}:
                 return {}
         observed = evidence.codes | evidence._prior_codes
@@ -37,7 +37,7 @@ class PrintRank:
         if not matches and len(observed) == 1:
             token = next(iter(observed))
             family, _, suffix = token.partition("-")
-            if suffix.startswith("EN") and token not in evidence.catalog.prints:
+            if suffix.startswith("EN") and token in self.native:
                 family_codes = [c for c in self.printings if c.startswith(family + "-EN")]
                 if len(family_codes) == 1:
                     return {"catalog_print_hint": family_codes[0]}
@@ -58,6 +58,7 @@ class PrintRank:
         ranking = identity_points(evidence.signals)
         margin = ranking[0][1] - (ranking[1][1] if len(ranking) > 1 else 0)
         eligible = (ranking[0][0] == cid and margin >= POINTS["passcode"]
+                    and not (evidence.signals["similar title"] - {cid})
                     and self.serial and code in self.native and not evidence.model
                     and not evidence.signals.get("model"))
         return {"ranked_print": code, "ranked_print_auto": eligible,
