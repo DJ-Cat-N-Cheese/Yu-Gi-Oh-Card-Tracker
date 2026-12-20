@@ -222,11 +222,17 @@ def review(report, evidence, frame, prior, scanner, images_dir):
             support = {t for t, score in other.items()
                        if len(t) == len(code) and t.replace("O", "0") == code.replace("O", "0")
                        and t.startswith(code[:-3]) and (score is None or score >= .8)}
-            if (not support or _conflict(code, other, catalog)
-                    or any(t.startswith(code[:-3]) and len(t) == len(code)
-                           and t[-3:].replace("O", "0").isdigit()
-                           and t[-3:].replace("O", "0") != code[-3:]
-                           for t in observed | set(other))):
+            # A clipped numeric prefix can still disprove the proposed suffix.
+            # Expand common OCR glyphs, reserving looser aliases for scored reads.
+            for word in observed | set(other):
+                if not word.startswith(code[:-3]):
+                    continue
+                measured = max(tokens.get(word) or 0, other.get(word) or 0)
+                digits = _DIGITS if measured >= .8 else str.maketrans("OIS", "015")
+                number = word[len(code) - 3:].translate(digits)
+                if number.isdigit() and not code[-3:].startswith(number):
+                    return
+            if not support or _conflict(code, other, catalog):
                 return
             signals.append("Prior print line and foreground artwork on both frames")
         elif code not in tokens or (tokens[code] is not None and tokens[code] < .65):

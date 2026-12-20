@@ -224,7 +224,16 @@ def _moving_border_glints(cards, cv, np):
             fine = image - cv.GaussianBlur(image, (0, 0), 2)
             if (fine > 28).mean() < .001:
                 return 0
-            fractions.append(((fine > 28) & (image > 160) & (image - other > 15)).mean())
+            # A one-pixel registration error moves sleeve seams and printed
+            # borders. Search the other exposure locally and exclude long edges.
+            nearby = cv.dilate(other, np.ones((3, 3), np.uint8))
+            peaks = (fine > 28) & (image > 160) & (image - nearby > 15)
+            _, _, stats, _ = cv.connectedComponentsWithStats(peaks.astype(np.uint8))
+            spots = stats[1:]
+            compact = spots[(spots[:, cv.CC_STAT_WIDTH] <= 12) & (spots[:, cv.CC_STAT_HEIGHT] <= 12)]
+            if len(compact) < 3:
+                return 0
+            fractions.append(compact[:, cv.CC_STAT_AREA].sum() / peaks.size)
         return min(fractions)
 
     left = activity(np.s_[195:679, 24:56])

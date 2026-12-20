@@ -289,3 +289,14 @@ def test_temporal_foil_advice_never_resolves_a_printing(tmp_path, monkeypatch, c
     assert evidence["suggested"] == (labels[1:] if case == "both" else [])
     assert match["suggestion"] == dict(card_id=123, set_code="SET-EN001")
     assert match["auto_accept"] == (case == "auto")
+
+
+def test_registered_static_borders_are_not_changing_reflections():
+    cv = pytest.importorskip("cv2")
+    face, _ = _glint_faces()
+    assert not finish._moving_border_glints([face, np.roll(face, 1, axis=1)], cv, np)
+    face[:] = 90
+    for x in (36, 630):
+        face[205:643, x] = 220
+    for offset in (1, 4):
+        assert not finish._moving_border_glints([face, np.roll(face, offset, axis=1)], cv, np)

@@ -121,7 +121,8 @@ def test_tilted_border_and_blank_frame():
     assert np.ptp(np.argwhere(strip[:, :220, 0] > 170)[:, 0]) < 8
 
 
-@pytest.mark.parametrize("case", ["ok", "other_art", "region", "number", "weak", "no_family", "no_exact", "numeric_alias"])
+@pytest.mark.parametrize("case", ["ok", "other_art", "region", "number", "weak", "no_family", "no_exact", "numeric_alias",
+                                  "incompatible_prefix", "letter_digits"])
 def test_prior_complements_exact_primary_read_for_review_only(monkeypatch, catalog, case):
     evidence = hybrid.Evidence(catalog, [["Silver Dragon"], []])
     report = {}
@@ -133,6 +134,10 @@ def test_prior_complements_exact_primary_read_for_review_only(monkeypatch, catal
     previous = {"TEST-ENO42": .5 if case == "weak" else None}
     if case == "region":
         previous["TEST-DE042"] = .9
+    if case == "incompatible_prefix":
+        current = {"TEST-EN79": .94}
+    if case == "letter_digits":
+        current = {"TEST-ENI23": .98}
     if case == "numeric_alias":
         previous["TEST-ENO43"] = .9
     if case == "number":
