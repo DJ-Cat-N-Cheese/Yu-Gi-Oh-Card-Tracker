@@ -1338,6 +1338,18 @@ class ScannerManager:
                 if cid is not None:
                     evidence.signals["Partial title and local artwork"] = {cid}
                     evidence.scores[cid] += 100
+            if prior is None and not evidence.supported_ids() and len(zones[1]) == 1:
+                from src.services.scanner.camera_read import identity_from_strip
+                cid = identity_from_strip(frame, evidence.catalog, zones[1][0], image_manager.images_dir)
+                if cid is not None:
+                    evidence.signals["Print fragment and local artwork"] = {cid}
+                    evidence.scores[cid] += 100
+            if not evidence.supported_ids() and not evidence.codes and not evidence._prior_codes:
+                from src.services.scanner.camera_read import recover_heading
+                cid = recover_heading(scanner, frame, evidence.catalog, zones[0][0], image_manager.images_dir)
+                if cid is not None:
+                    evidence.signals["Partial title and local artwork"] = {cid}
+                    evidence.scores[cid] += 100
             return True
         except Exception as exc:
             evidence.allow_auto = False
@@ -1391,8 +1403,11 @@ class ScannerManager:
                         if evidence.supported_ids():
                             enhanced = retry_frame
             prior = extra_frames[0] if extra_frames and hybrid.same_placement(frame, extra_frames[0]) else None
-            camera_pair = (prior is not None and options.get("hands_free") and options.get("camera_title_review")
-                           and (options.get("tracks") or [None])[0] == "doctr")
+            camera_reader = (options.get("hands_free") and options.get("camera_title_review")
+                             and (options.get("tracks") or [None])[0] == "doctr")
+            camera_pair = prior is not None and camera_reader
+            single = (camera_reader and not extra_frames and
+                      (zones is None or hybrid.vision.used_fast or not evidence.codes or not evidence.supported_ids()))
             if camera_pair:
                 from src.services.scanner.camera_read import independent
                 if not independent(frame, prior):
@@ -1405,7 +1420,7 @@ class ScannerManager:
                     evidence.add_frame(extra)
                 if hybrid.vision.used_fast or not extra:
                     evidence.allow_auto = False
-            if camera_pair:
+            if camera_pair or single:
                 cache_miss = not self._read_camera_pair(frame, prior, evidence)
         except Exception as exc:
             logger.warning("Hybrid camera reader unavailable (%s)", type(exc).__name__)
@@ -1444,10 +1459,12 @@ class ScannerManager:
                     evidence.scores.setdefault(cid, 25)
             evidence.ask_model(enhanced)
         evidence.fuse(report, frame=frame, images_dir=image_manager.images_dir)
-        if camera_pair and prior is not None and not cache_miss:
+        if (single or (camera_pair and prior is not None)) and not cache_miss:
             from src.services.scanner import catalog_print
             try:
-                if not options.get("dim_hint") and options.get("gate_reason") in ("new_card", "possible_copy"):
+                if single:
+                    catalog_print.read_single(report, evidence, frame, self.scanner, image_manager.images_dir)
+                elif not options.get("dim_hint") and options.get("gate_reason") in ("new_card", "possible_copy"):
                     catalog_print.verify(report, evidence, (frame, prior), self.scanner, image_manager.images_dir,
                                          options=options, state=self._state)
                 catalog_print.prefill_review(report, evidence)

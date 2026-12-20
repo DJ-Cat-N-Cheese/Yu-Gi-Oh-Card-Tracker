@@ -162,3 +162,75 @@ def test_prefill_suppressed_on_conflict_or_ambiguity(catalog, reason):
         detail["print_unresolved"] = True
     cp.prefill_review(report, evidence)
     assert "finish" not in detail
+
+
+@pytest.mark.parametrize("raw, projected, language, expected", [
+    ("BOX1-DE123", [("BOX1-DE123", .99)], None, "BOX1-DE123"),
+    ("BOX1-DE123", [("BOX1-DE123", .99)], "EN", None),
+    ("BOX1-DE123", [(CODE, .99)], None, None),
+    ("DIFF-DE124", [("DIFF-DE124", .99)], None, None),
+    (CODE, [(CODE, .99), ("BOX1DE123", .99)], None, None),
+    ("BOX1-ENI23", [(CODE, .98)], None, CODE),
+    ("BOX1-ENI23", [("BOX1-ENI23", .98)], None, None),
+    (None, [(CODE, .98)], "DE", None),
+    (None, [(CODE, .50)], None, None),
+    (None, [(CODE, .98)], None, CODE),
+])
+def test_review_only_projection(catalog, tmp_path, monkeypatch, raw, projected, language, expected):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    from src.services.scanner import finish_evidence
+
+    catalog.prints["DIFF-EN124"].add((222, "Rare", 222, "other"))
+    evidence = Evidence(catalog, [["Sample Monster"], [raw] if raw else []])
+    evidence.print_supported = False
+    report = {}
+    if language:
+        report["language_analysis"] = dict(language=language, confidence=.99)
+    evidence.fuse(report)
+    (tmp_path / f"{CID}.jpg").touch()
+    image = np.zeros((60, 40, 3), np.uint8)
+    monkeypatch.setattr(finish_evidence, "_align", lambda *_: image)
+    monkeypatch.setattr(cp, "_read", lambda *_: ([], [], [], projected))
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    cp.read_single(report, evidence, image, scanner, tmp_path)
+    cp.prefill_review(report, evidence)
+    match = report["match_result"]
+    assert match["suggestion"]["set_code"] == expected
+    assert match["hybrid"] and not match["candidates"] and not match["auto_accept"]
+    if expected is None and raw is None and language is None:
+        # The unique local printing is an editable default, never an OCR read.
+        assert "Code not read" in match["hybrid"]["finish"]["signals"][0]
+    elif expected != CODE:
+        assert not match["hybrid"].get("finish")
+
+
+def test_localized_lookup_requires_unique_artwork(catalog, tmp_path, monkeypatch):
+    pytest.importorskip("cv2")
+    from src.services.scanner import camera_read, finish_evidence
+
+    (tmp_path / f"{CID}.jpg").touch()
+    monkeypatch.setattr(finish_evidence, "_align", lambda *_: None)
+    lookup = camera_read.identity_from_strip
+    assert lookup(None, catalog, "BOX1-DE123", tmp_path) is None
+    monkeypatch.setattr(finish_evidence, "_align", lambda *_: object())
+    assert lookup(None, catalog, "BOX1-DE123", tmp_path) == CID
+    assert lookup(None, catalog, "BOX1-DEI23", tmp_path) == CID
+    assert lookup(None, catalog, CODE, tmp_path) is None
+    catalog.prints["B0X1-EN123"].add((222, "Rare", 222, "other"))
+    assert lookup(None, catalog, "BOX1-DE123", tmp_path) is None
+
+
+def test_partial_heading_needs_geometric_confirmation(catalog, tmp_path, monkeypatch):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    from src.services.scanner import camera_read, finish_evidence
+
+    image = np.zeros((640, 480, 3), np.uint8)
+    (tmp_path / f"{CID}.jpg").touch()
+    scanner = SimpleNamespace(_run_ocr_on_crop=lambda *_: ([], [], SimpleNamespace(pages=[])))
+    monkeypatch.setattr(finish_evidence, "_align", lambda *_: None)
+    assert camera_read.recover_heading(scanner, image, catalog, "monster", tmp_path) is None
+    monkeypatch.setattr(finish_evidence, "_align", lambda *_: image)
+    assert camera_read.recover_heading(scanner, image, catalog, "monster", tmp_path) == CID
+    assert camera_read.recover_heading(scanner, image, catalog, "unrelated", tmp_path) is None

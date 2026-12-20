@@ -316,3 +316,96 @@ def prefill_review(report, evidence):
     detail["finish"] = dict(card_id=cid, set_code=code, catalog_prefill=True, printings=[row],
                             signals=[source, f"Catalog rarity {rarity}"], suggested=[],
                             reason="Check the prefilled printing, then choose language and edition.")
+
+
+def _glyph_alias(code, other):
+    if len(code) != len(other) or code.partition("-")[2][:2] != other.partition("-")[2][:2]:
+        return False
+    differences = [(a, b) for a, b in zip(code, other) if a != b]
+    return len(differences) == 1 and "".join(differences[0]) in ("O0", "0O", "1I", "I1", "5S", "S5")
+
+
+def read_single(report, evidence, frame, scanner, images_dir):
+    """Retry one unreadable strip for review only, including alternate rarities."""
+    from src.services.scanner.finish_evidence import _align, finish_review
+
+    match = report.get("match_result") or {}
+    detail = match.get("hybrid") or {}
+    suggestion = match.get("suggestion") or {}
+    cid = suggestion.get("card_id")
+    if (not cid or detail.get("conflict", True) or evidence.model or suggestion.get("set_code")
+            or evidence.supported_ids() - {cid} or report.get("capture_review")):
+        return
+    catalog = evidence.catalog
+    images = {image for code in catalog.codes_by_card[cid]
+              for owner, _, image, _ in catalog.prints[code] if owner == cid}
+    if len(images) != 1 or not all(images):
+        return
+    path = Path(images_dir) / f"{next(iter(images))}.jpg"
+    if not path.is_file():
+        return
+    import cv2
+    import numpy as np
+
+    # Photo edges and titles may be cropped. Only this review path can
+    # project the strip when the artwork is visible but a corner is missing.
+    aligned = _align(frame, path, cv2, np)
+    if aligned is None:
+        return
+    card = cv2.resize(aligned, (1000, 1458))
+    _, _, digits, labels = _read(card, scanner.doctr_model.reco_predictor)
+    if any(w.isdecimal() and len(w) == 8 and score >= .85 and int(w) != cid for w, score in digits):
+        detail["conflict"] = True
+        return
+    raw_codes = {code for code in (getattr(report.get("best_ocr"), "set_id", None),
+                                   report.get("strip_code")) if code}
+    observed = set(evidence.codes) | raw_codes
+    for word, confidence in labels:
+        if confidence < .45:
+            continue
+        if CODE.fullmatch(word):
+            observed.add(word)
+        else:
+            unseparated = re.fullmatch(r"([A-Z0-9]{2,6})(EN|DE|FR|IT|JP|PT|KR|ES)([0-9]{3})", word)
+            if unseparated:
+                observed.add(f"{unseparated[1]}-{unseparated[2]}{unseparated[3]}")
+    if not observed:
+        return
+    detail["codes"] = sorted(observed)[:3]
+    # Require an exact read. Only an uncatalogued glyph confusion can
+    # coexist with it. Never convert a region or repair a missing digit.
+    exact = observed.intersection(catalog.codes_by_card[cid])
+    if not exact and len(observed) == 1:
+        # Keep an independently repeated raw German code visible for
+        # review without substituting an English printing or its rarity.
+        raw = next(iter(observed))
+        equivalent = catalog.prints.get(raw.replace("-DE", "-EN"), ())
+        if (re.fullmatch(r"[A-Z0-9]{2,6}-DE[0-9]{3}", raw)
+                and all(owner == cid for owner, *_ in equivalent)
+                and raw in evidence.codes and raw not in catalog.prints
+                and any(w == raw and s >= .8 for w, s in labels)):
+            language = report.get("language_analysis") or {}
+            if language.get("confidence", 0) < .9 or language.get("language") == "DE":
+                detail["signals"].append("German code read twice · verify uncatalogued printing")
+                suggestion["set_code"] = raw
+                detail.pop("finish", None)
+                return
+    if len(exact) != 1:
+        detail["print_unresolved"] = True
+        return
+    code = next(iter(exact))
+    for other in observed - exact:
+        if other in catalog.prints or other in raw_codes or not _glyph_alias(code, other):
+            detail["print_unresolved"] = True
+            return
+    language = report.get("language_analysis") or {}
+    if language.get("confidence", 0) >= .9 and not code.partition("-")[2].startswith(
+            str(language.get("language", "")).upper()):
+        detail["conflict"] = True
+        return
+    if not any(w == code and s >= (.45 if code in evidence.codes else .75) for w, s in labels):
+        return
+    detail["signals"].append("Projected code and local artwork")
+    suggestion["set_code"] = code
+    detail.pop("finish", None)
+    finish_review(match, catalog.prints[code], frame, images_dir)

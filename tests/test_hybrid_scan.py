@@ -712,3 +712,31 @@ def test_discarded_duplicate_does_not_promote_weak_strip():
     report = {}
     hit.fuse(report)
     assert not report["match_result"]["suggestion"]["set_code"]
+
+
+@pytest.mark.parametrize("native,fast", [(None, False), ([[], []], True), ([["Master of Chaos"], []], False)])
+def test_single_live_frame_uses_local_strips_for_review_only(monkeypatch, tmp_path, native, fast):
+    pytest.importorskip("cv2")
+    from src.services.scanner import camera_read, catalog_print
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    monkeypatch.setattr(hybrid, "vision", NS(read=lambda _: native, used_fast=fast))
+    strip = MagicMock(return_value=([["masterofchaos"], ["SET-EN001"]], {"SET-EN001": .99}))
+    monkeypatch.setattr(camera_read, "read", strip)
+    verify = MagicMock()
+    monkeypatch.setattr(catalog_print, "verify", verify)
+    scanner = manager.ScannerManager()
+    scanner.paused = False
+    local = MagicMock()
+    monkeypatch.setattr(scanner._state, "scanner", NS(get_doctr=local))
+    image = np.zeros((720, 1280, 3), np.uint8)
+    opts = dict(hands_free=True, hybrid_scan=True, tracks=["doctr"], camera_title_review=True,
+                gate_reason="new_card")
+    result = scanner._process_scan(image, opts)["match_result"]
+    strip.assert_called_once()
+    local.assert_called_once_with(local_only=True)
+    verify.assert_not_called()
+    assert result["suggestion"]["set_code"] == "SET-EN001"
+    assert result["hybrid"]["frames"] == 1
+    assert not result["auto_accept"] and not result["candidates"]
