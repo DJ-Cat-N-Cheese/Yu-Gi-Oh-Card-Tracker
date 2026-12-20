@@ -2713,6 +2713,7 @@ class ScanPage:
             "save_raw_scan": False if hands_free else self.save_raw_scan,
             "art_match_threshold": self.art_match_threshold,
             "rotation": self.rotation,
+            "camera_title_review": True,
             "preview_page": getattr(getattr(self, "capture_previews", None), "page_id", None),
         }
 

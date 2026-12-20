@@ -23,6 +23,7 @@ from src.services.scanner import lazy_module
 cv2 = lazy_module("cv2")  # imported on first use (#613); None when not installed
 
 from src.services.scanner.previews import CapturePreviews
+from src.services.scanner.title_review import read_title
 from src.services.scanner.models import (
     ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent,
     CandidatePrinting, FallbackSuggestion,
@@ -1044,6 +1045,7 @@ class ScannerManager:
                                     needs_tier3 = (
                                         not isinstance(self.fallback_recognizer, DisabledFallbackRecognizer)
                                         and not result.auto_accept
+                                        and not match_res.get("title_review")
                                         and result.review_reason != "ambiguous_rarity"
                                     )
                                     if needs_tier3:
@@ -1227,6 +1229,7 @@ class ScannerManager:
             report["no_card_detected"] = True
             report["exit_tier"] = 0
             report["review_reason"] = "no_card_detected"
+            self._recover_camera_title(frame, options, report)
             return report
 
         sharp_str = f"{report['sharpness']:.1f}" if report["sharpness"] is not None else "n/a"
@@ -1574,7 +1577,31 @@ class ScannerManager:
             if not final_match.get("auto_accept"):
                 self._review_print_strip(warped, final_match, report, primary_engine)
 
+        if not final_match or not final_match.get("identity_confident"):
+            self._recover_camera_title(frame, options, report)
         return report
+
+    def _recover_camera_title(self, frame, options, report):
+        """Use raw upright camera pixels only on unresolved live scans."""
+        if not options.get("camera_title_review") or not self._has_loaded_db_cache():
+            return
+        engine = (options.get("tracks") or ["easyocr"])[0]
+        try:
+            title = read_title(self.scanner, frame, engine, ygo_service._cards_cache)
+        except Exception as exc:
+            logger.warning("Camera title reading unavailable: %s", exc)
+            return
+        if not title:
+            return
+        candidates = (report.get("match_result") or {}).get("candidates") or []
+        if candidates and candidates[0].get("card_id") == title["card_id"]:
+            return  # Keep existing review options for the same identity.
+        reason = "possible_copy" if report.get("capture_review") == "possible_copy" else "camera_title"
+        report.update(no_card_detected=False, review_reason=reason, match_result={
+            "title_review": title, "auto_accept": False, "ambiguity": True,
+            "review_reason": reason, "candidates": [],
+        })
+        report["steps"].append(ScanStep(name="Camera title", status="SUCCESS", details="Review identity only"))
 
     @staticmethod
     def _apply_capture_review(match, reason, incomplete_index=False):
@@ -1801,6 +1828,12 @@ class ScannerManager:
         language_analysis: Optional[Dict[str, Any]] = None,
         frame_count: int = 1,
     ) -> ScanResult:
+        title = (match_res or {}).get("title_review")
+        if title:
+            # Discard all printing evidence from the unrelated or missing warp.
+            return ScanResult(**title, ambiguity_flag=True, review_reason=match_res["review_reason"],
+                              language="Unknown", edition="Unknown", visual_rarity="Unknown",
+                              exit_tier=exit_tier, frame_count=frame_count, title_only=True)
         result = ScanResult()
         result.language = ocr_res.language
         result.ocr_conf = ocr_res.set_id_conf

@@ -374,7 +374,8 @@ class UncertaintyReviewPanel:
         self.override_condition = item.condition or "Near Mint"
         self.override_image_id = item.candidates[0].image_id if item.candidates else None
         self.override_variant_id = item.candidates[0].variant_id if item.candidates else None
-        self.override_printings = card_printings(item.card_id, (item.language or "en").lower())
+        catalog_language = "en" if item.raw_metadata.get("title_only") else (item.language or "en").lower()
+        self.override_printings = card_printings(item.card_id, catalog_language)
 
     def move_focus(self, delta: int) -> Optional[ReviewItem]:
         items = self.get_visible_items()
@@ -1074,7 +1075,7 @@ class UncertaintyReviewPanel:
 
                 with ui.row().classes("w-full items-center gap-2 flex-wrap"):
                     ui.select(
-                        ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
+                        (["Unknown"] if item.raw_metadata.get("title_only") else []) + ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
                         label="Lang",
                         value=self.override_language,
                         on_change=lambda e: setattr(self, "override_language", e.value),
