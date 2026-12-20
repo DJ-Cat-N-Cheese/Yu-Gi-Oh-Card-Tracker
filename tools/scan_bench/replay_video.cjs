@@ -45,7 +45,9 @@ async function run() {
                     absent_ms: m.absent_ms, has_previous: !!data.previous_b64, jpeg: data.image_b64
                 }).then(reason => {
                     if (['blurry', 'cooldown', 'queue_full'].includes(reason))
-                        retryHandsFreeCapture(data.attempt, reason);
+                        retryHandsFreeCapture(data.attempt, {
+                            blurry: 'Out of focus', cooldown: 'Waiting', queue_full: 'Queue full'
+                        }[reason]);
                 });
                 pending.add(job);
                 job.finally(() => pending.delete(job));

@@ -477,7 +477,10 @@ function retryHandsFreeCapture(attempt, message) {
     window._hfSettleCount = 0;
     window._hfPreviousCapture = null;
     // Retry soft focus promptly. Back off longer when the bounded queue fills.
-    window._hfRetryDelay = (message === 'Queue full' ? [750, 1500, 2500] : [300, 450, 700])[window._hfRetries - 1];
+    window._hfRetryFocus = message === 'Out of focus';
+    const delays = message === 'Queue full' ? [750, 1500, 2500]
+        : [window._hfRetryFocus ? 225 : 300, 450, 700];
+    window._hfRetryDelay = delays[window._hfRetries - 1];
     updateHudDom(message, 'state-settling', 'Hold steady · Retrying automatically', false);
 }
 
@@ -638,13 +641,20 @@ function startHandsFreeLoop() {
                     // A bright hand over a dim card should cost at most one extra steady tick.
                     window._hfPeakEdge = Math.min(window._hfPeakEdge, focusEdge * 1.12);
                 }
-                if (m.motionMad <= 4.0 && focusEdge >= 0.9 * window._hfPeakEdge) {
+                // Autofocus can raise pixel MAD just as the picture resolves.
+                // Keep settling credit only for a matching, increasingly detailed
+                // retry, never for a sweep or an unrelated replacement.
+                const retry = window._hfRetryBase;
+                const refocused = retry && window._hfRetryFocus && m.motionMad <= 8 && !weak &&
+                    m.fineDetail >= 1.2 * retry.fineDetail &&
+                    _hammingHex64(m.dhashHex, retry.dhashHex) <= 6;
+                if ((m.motionMad <= 4.0 || refocused) && focusEdge >= 0.9 * window._hfPeakEdge) {
                     window._hfSettleCount++;
                 } else {
                     window._hfSettleCount = 0;
                 }
                 updateHudDom('Settling', 'state-settling', 'Hold steady… capturing once settled', false);
-                if (window._hfSettleCount >= 3 && cooled) {
+                if (window._hfSettleCount >= 3 && (cooled || (refocused && attemptGap >= 180))) {
                     shouldCapture = true;
                     trigger = window._hfRetryTrigger || (window._hfAfterMotion ? 'settled_after_motion' : 'initial_present');
                 }
@@ -712,7 +722,7 @@ function startHandsFreeLoop() {
         window._hfPreviousCapture = null;
         if (!shouldCapture && m.cardPresent && m.motionMad <= 5.0 &&
             (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
-            attemptGap >= delay - 150 && stillMs >= settleMs - 90) {
+            (attemptGap >= delay - 150 || (window._hfRetryBase && window._hfRetryFocus)) && stillMs >= settleMs - 90) {
             const session = window._fieldRecording?.activeId();
             const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
             if (generation !== window._hfGeneration || epoch !== window._hfEpoch) return;

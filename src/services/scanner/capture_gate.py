@@ -258,6 +258,7 @@ class CaptureGate:
         self.config = config or GateConfig()
         self.history: Deque[GateDecision] = deque(maxlen=history)
         self._placement: Optional[tuple] = None  # accepted (phash, thumbnail, landmarks)
+        self._soft = None
         self._last_at: Optional[float] = None
         self._lock = threading.Lock()
         self.accepted = 0
@@ -265,6 +266,7 @@ class CaptureGate:
 
     def reset(self) -> None:
         with self._lock:
+            self._soft = None
             self._placement = None
             self._last_at = None
 
@@ -308,6 +310,22 @@ class CaptureGate:
         with self._lock:
             same, dist, ncc = self._same_placement(h, thumb, landmarks)
             since = (now - self._last_at) if self._last_at is not None else None
+            # A brief placement may stay soft through the entire focus cycle.
+            # Require two matching, well-lit proposals clearly distinct from
+            # the accepted placement. Neither rejection moves the duplicate lock.
+            previous = self._soft
+            self._soft = None
+            if (not force and not same and dist is not None and dist > cfg.near_bits
+                    and ncc is not None and ncc < .94 and 20 <= sharp < cfg.min_sharpness <= 60
+                    and mean is not None and mean >= 75 and detail is not None and detail >= 3.5
+                    and not dim_usable and trigger == "settled_after_motion"):
+                self._soft = now, h, thumb
+                if (previous is not None and .12 <= now - previous[0] <= .6
+                        and hamming(h, previous[1]) <= 4
+                        and float((thumb * previous[2]).sum()) >= .985):
+                    # Use the existing mandatory review path for weak detail.
+                    dim_usable = True
+                    self._soft = None
             if force:
                 ok, reason = True, "forced_copy"
             elif (sharp < cfg.min_sharpness and not (dim_usable and cfg.min_sharpness <= 60)) or (
