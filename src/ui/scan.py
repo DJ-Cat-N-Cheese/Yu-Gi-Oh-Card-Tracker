@@ -345,7 +345,7 @@ function _computeFrameMetrics(video) {
     let cxSum = 0, cySum = 0, wSum = 0;
     let minX = rx1, maxX = rx0, minY = ry1, maxY = ry0;
     const hist = new Float32Array(16);
-    let roiPixels = 0;
+    let roiPixels = 0, graySum = 0, graySquares = 0;
 
     for (let y = ry0 + 1; y < ry1 - 1; y++) {
         for (let x = rx0 + 1; x < rx1 - 1; x++) {
@@ -353,6 +353,8 @@ function _computeFrameMetrics(video) {
             const g = gray[idx];
             hist[g >> 4] += 1;
             roiPixels += 1;
+            graySum += g;
+            graySquares += g * g;
             const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
             const gy = Math.abs(gray[idx + W] - gray[idx - W]);
             const grad = gx + gy;
@@ -414,7 +416,8 @@ function _computeFrameMetrics(video) {
         borderSample[bi++] = gray[ty * W + (rx1 - 1)];
     }
 
-    return { cardPresent, motionMad, meanEdge, cx, cy, bbox, dhashHex, hist, borderSample };
+    const contrast = Math.sqrt(Math.max(0, graySquares / roiPixels - (graySum / roiPixels) ** 2));
+    return { cardPresent, motionMad, meanEdge, contrast, cx, cy, bbox, dhashHex, hist, borderSample };
 }
 
 function _hammingHex64(a, b) {
@@ -433,24 +436,38 @@ function retryHandsFreeCapture(attempt, message) {
     // Ignore a late response if the user moved on or stopped the camera.
     if (window._hfState !== 'locked' || window._hfAttempt !== attempt ||
         !window.handsFreeActive || !window.handsFreeEnabled || window.handsFreePaused) return;
+    if (window._hfRetries >= 3) {
+        window._hfRetryTrigger = null;
+        updateHudDom(message, 'state-locked', 'Move the card or try a manual capture', false);
+        return;
+    }
+    window._hfRetries++;
     window._hfState = 'settling';
     window._hfLocked = null;
     window._hfPeakEdge = 0;
     window._hfSettleCount = 0;
     window._hfPreviousCapture = null;
-    // Keep the original trigger and absence duration. The normal two-second
-    // cooldown bounds retries while the camera refocuses or the queue drains.
+    // Keep the original trigger and absence duration. A separate two-second
+    // delay bounds retries while the camera refocuses or the queue drains.
     updateHudDom(message, 'state-settling', 'Hold steady · Retrying automatically', false);
 }
 
-function resetHandsFreeState() {
-    window._hfPeakEdge = 0;
-    window._hfAttempt = null;
-    window._hfRetryTrigger = null;
+function consumeManualPlacement() {
+    // A successful manual scan already consumed any preceding removal.
+    // Invalidate outstanding retry callbacks without unlocking a stationary card.
+    window._hfLastEmptyTick = null;
     window._hfAbsentSince = null;
     window._hfLastAbsentMs = 0;
+    window._hfAttempt = null;
+    window._hfRetryTrigger = null;
+    window._hfRetries = 0;
     window._hfAfterMotion = false;
     window._hfPreviousCapture = null;
+}
+
+function resetHandsFreeState() {
+    consumeManualPlacement();
+    window._hfPeakEdge = 0;
     window._hfState = 'idle';
     window._hfLocked = null;
     window._hfSettleCount = 0;
@@ -461,12 +478,7 @@ function resetHandsFreeState() {
 
 function setHandsFreeConfig(enabled, paused, chimeEnabled, rotation) {
     if (!enabled || paused || rotation !== window.handsFreeRotation) {
-        window._hfAttempt = null;
-        window._hfRetryTrigger = null;
-        window._hfPreviousCapture = null;
-        window._hfAfterMotion = false;
-        window._hfAbsentSince = null;
-        window._hfLastAbsentMs = 0;
+        consumeManualPlacement();
     }
     window.handsFreeEnabled = !!enabled;
     window.handsFreePaused = !!paused;
@@ -494,6 +506,27 @@ function startHandsFreeLoop() {
         let borderMad = 0;
         let histDelta = 0;
 
+        // Low edge energy alone can be autofocus or a dim card. Count only
+        // consecutive observations of a still, nearly uniform empty reticle.
+        const now = performance.now();
+        const empty = !m.cardPresent && m.meanEdge < 8 && m.contrast < 20 && m.motionMad <= 4;
+        if (empty) {
+            if (window._hfAbsentSince === null || window._hfLastEmptyTick === null || now - window._hfLastEmptyTick > 250) {
+                window._hfAbsentSince = now;
+            }
+            window._hfLastEmptyTick = now;
+            if (now - window._hfAbsentSince >= 800) {
+                window._hfLastAbsentMs = now - window._hfAbsentSince;
+                window._hfState = 'idle';
+                window._hfLocked = null;
+                window._hfRetries = 0;
+            }
+        } else {
+            window._hfLastEmptyTick = null;
+            window._hfAbsentSince = null;
+        }
+        const delay = window._hfRetries ? 2000 : 1200;
+        const cooled = now - (window._hfLastCaptureAt || 0) >= delay;
         if (window._hfState === 'idle' || window._hfState === 'settling') {
             if (!m.cardPresent) {
                 window._hfRetryTrigger = null;
@@ -501,14 +534,8 @@ function startHandsFreeLoop() {
                 window._hfState = 'idle';
                 window._hfSettleCount = 0;
                 window._hfPeakEdge = 0;
-                if (!window._hfAbsentSince) window._hfAbsentSince = performance.now();
                 updateHudDom('Waiting', 'state-waiting', 'Place card inside reticle · Auto-capture ready', false);
             } else {
-                if (window._hfState === 'idle') {
-                    // How long the reticle was empty before this placement (server de-dupe, #626)
-                    window._hfLastAbsentMs = window._hfAbsentSince ? performance.now() - window._hfAbsentSince : 0;
-                    window._hfAbsentSince = null;
-                }
                 window._hfState = 'settling';
                 // Decay the focus reference by 4% per tick. A single high-contrast
                 // hand or previous card must not block a steady placement forever.
@@ -520,39 +547,33 @@ function startHandsFreeLoop() {
                     window._hfSettleCount = 0;
                 }
                 updateHudDom('Settling', 'state-settling', 'Hold steady… capturing once settled', false);
-                const cooled = performance.now() - (window._hfLastCaptureAt || 0) >= 2000;
                 if (window._hfSettleCount >= 3 && cooled) {
                     shouldCapture = true;
                     trigger = window._hfRetryTrigger || (window._hfAfterMotion ? 'settled_after_motion' : 'initial_present');
                 }
             }
         } else {
-            // Locked stationary state: unified disruption counter (absent OR motion >= 14.0)
-            // so interleaved hand-occlusion + 1-frame absence unlocks reliably across 2 frames.
-            const isAbsent = !m.cardPresent;
+            // Keep the lock through focus and exposure dips. Motion can
+            // propose a different card, but cannot prove a removal.
             const isMotionBurst = m.motionMad >= 14.0;
-            if (isAbsent || isMotionBurst) {
+            if (isMotionBurst) {
                 window._hfDisruptionCount++;
                 window._hfSwapCandidateCount = 0;
                 if (window._hfDisruptionCount >= 2) {
                     window._hfRetryTrigger = null;
                     window._hfLastAbsentMs = 0;
-                    window._hfAfterMotion = !isAbsent;
-                    window._hfState = isAbsent ? 'idle' : 'settling';
+                    window._hfAfterMotion = true;
+                    window._hfRetries = 0;
+                    window._hfState = 'settling';
                     window._hfPeakEdge = 0;
-                    if (isAbsent && !window._hfAbsentSince) window._hfAbsentSince = performance.now();
                     window._hfLocked = null;
                     window._hfDisruptionCount = 0;
                     window._hfSettleCount = 0;
-                    if (isAbsent) {
-                        updateHudDom('Waiting', 'state-waiting', 'Card removed · Place next card', false);
-                    } else {
-                        updateHudDom('Settling', 'state-settling', 'Motion detected · Settling next card…', false);
-                    }
+                    updateHudDom('Settling', 'state-settling', 'Motion detected · Settling next card…', false);
                 }
             } else {
                 window._hfDisruptionCount = 0;
-                if (m.motionMad <= 5.0 && window._hfLocked) {
+                if (m.cardPresent && m.motionMad <= 5.0 && window._hfLocked) {
                     const base = window._hfLocked;
                     const disp = Math.hypot(m.cx - base.cx, m.cy - base.cy);
                     const dhashDist = _hammingHex64(m.dhashHex, base.dhashHex);
@@ -565,12 +586,12 @@ function startHandsFreeLoop() {
                     // histogram shifts also happen when the camera refocuses or re-exposes the
                     // same card, which flooded the queue with duplicates (#626).
                     const swapped = dhashDist >= 16;
-                    const cooled = performance.now() - (window._hfLastCaptureAt || 0) >= 2000;
                     if (swapped) {
                         window._hfSwapCandidateCount++;
                         if (window._hfSwapCandidateCount >= 3 && cooled) {
                             shouldCapture = true;
                             trigger = 'different_card_dhash';
+                            window._hfRetries = 0;
                             window._hfLastAbsentMs = 0;
                         }
                     } else {
@@ -585,7 +606,7 @@ function startHandsFreeLoop() {
         window._hfPreviousCapture = null;
         if (!shouldCapture && m.cardPresent && m.motionMad <= 5.0 &&
             (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
-            performance.now() - (window._hfLastCaptureAt || 0) >= 1850) {
+            performance.now() - (window._hfLastCaptureAt || 0) >= delay - 150) {
             window._hfPreviousCapture = {
                 time: performance.now(),
                 image: await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82)
@@ -921,6 +942,7 @@ document.addEventListener('keydown', (e) => {
         return;
     }
 
+    if (e.repeat) return;
     if (e.code === 'Space') {
         const pauseBtn = document.getElementById('btn-handsfree-pause');
         if (window.handsFreeActive && pauseBtn && pauseBtn.offsetParent !== null) {
@@ -1000,6 +1022,7 @@ class ScanPage:
         # Hands-Free Continuous Scanning State & #543 Review Queue Hook
         self.state_machine = CardReplacementStateMachine()
         from src.services.scanner.capture_gate import CaptureGate
+        self._hf_last_attempt = -1.0
         self.capture_gate = CaptureGate()  # one capture per card placement (#626)
         self.slot_tracker = SessionSlotTracker(
             enabled=bool(ui_state.get('scan_auto_slot', False)),
@@ -1221,7 +1244,7 @@ class ScanPage:
                 )
                 ui.switch('Stack mode', value=self.stack_mode,
                           on_change=lambda e: setattr(self, 'stack_mode', bool(e.value))).props('dense color=purple').tooltip(
-                    'After motion, send possible repeat copies to review. A hand or glare can also trigger a review.'
+                    'After motion, review uncertain replacements. For same-art copies, clear the reticle or press F.'
                 )
                 ui.switch('Hands-Free', value=self.hands_free_enabled, on_change=self.on_hands_free_toggle).props('dense color=purple').classes('text-xs text-white')
 
@@ -2740,8 +2763,15 @@ class ScanPage:
 
     async def handle_hands_free_frame(self, payload: Dict[str, Any]):
         """Receives one or two settled frames from the browser hands-free loop and submits in memory."""
-        if not payload or self.hands_free_paused:
+        if not payload or self.hands_free_paused or not getattr(self, "hands_free_enabled", True):
             return
+        # The browser sends a monotonic capture timestamp. Drop stale events
+        # before any await, including a replay that carries a previous removal.
+        attempt = payload.get("attempt")
+        if isinstance(attempt, (float, int)):
+            if attempt <= getattr(self, "_hf_last_attempt", -1):
+                return
+            self._hf_last_attempt = attempt
         data_url = payload.get('image_b64')
         if not data_url:
             return
@@ -2800,7 +2830,8 @@ class ScanPage:
                 # Never attempt a second enqueue when the first outcome is unknown.
                 if "gate_reason" in options:
                     raise RuntimeError("Unable to confirm scan submission")
-                rejected = None if enqueue("unavailable") else "queue_full"
+                ui.run_javascript("updateHudDom('Capture unavailable', 'state-locked', 'Check camera or try a manual capture', false)")
+                return
             else:
                 rejected = None if decision.accepted else decision.reason
             if rejected in ("blurry", "queue_full", "cooldown"):
@@ -2822,7 +2853,7 @@ class ScanPage:
             logger.error(f"Hands-free frame ingestion failed: {e}")
 
     def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False, enqueue=None):
-        """Capture-gate decision for a hands-free JPEG; None (= capture) if the gate cannot run."""
+        """Capture-gate decision for a hands-free JPEG; None if the gate cannot run."""
         try:
             import cv2
             import numpy as np
@@ -2837,8 +2868,8 @@ class ScanPage:
             absent = None
         try:
             return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force, enqueue=enqueue)
-        except Exception as e:  # never lose a capture to the gate
-            logger.warning(f"Capture gate failed, capturing anyway: {e}")
+        except Exception as e:
+            logger.warning(f"Capture gate failed: {e}")
             return None
 
     async def force_copy_scan(self):
@@ -2858,13 +2889,19 @@ class ScanPage:
             content = base64.b64decode(encoded)
             options = self._build_scan_options(hands_free=True)
             options["gate_reason"] = "forced_copy"
-            req_id = scanner_service.scanner_manager.submit_frame_bytes(
-                content, options, label="Force Copy", filename=f"force_{uuid.uuid4().hex[:8]}.jpg",
-            )
-            if req_id is None:
+            def enqueue(_reason):
+                return scanner_service.scanner_manager.submit_frame_bytes(
+                    content, options, label="Force Copy", filename=f"force_{uuid.uuid4().hex[:8]}.jpg",
+                ) is not None
+
+            decision = await asyncio.to_thread(self._gate_frame, content, "force_copy", None, True, enqueue)
+            if decision is None:
+                ui.notify("Unable to confirm capture", type='warning')
+                return
+            if not decision.accepted:
                 ui.notify("Queue full · Copy not queued", type='warning')
                 return
-            await asyncio.to_thread(self._gate_frame, content, "force_copy", None, True)
+            ui.run_javascript('consumeManualPlacement()')
             self.state_machine.force_copy()
             ui.run_javascript('triggerCapturePulse(); playScanChime("ok");')
             self._ensure_consumer_timer()
@@ -2890,12 +2927,24 @@ class ScanPage:
             content = base64.b64decode(encoded)
 
             fname = f"scan_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
-            scanner_service.scanner_manager.submit_frame_bytes(
-                content,
-                self._build_scan_options(),
-                label="Live Scan",
-                filename=fname,
-            )
+            options = self._build_scan_options()
+
+            def enqueue(reason):
+                options["gate_reason"] = reason
+                return scanner_service.scanner_manager.submit_frame_bytes(
+                    content, options, label="Live Scan", filename=fname,
+                ) is not None
+
+            if self.hands_free_enabled:
+                decision = await asyncio.to_thread(self._gate_frame, content, "manual", None, enqueue=enqueue)
+                if decision is None or not decision.accepted:
+                    reason = decision.reason if decision else "capture unavailable"
+                    ui.notify(f"Not queued ({reason}) · Press F for another copy", type="warning")
+                    return
+                ui.run_javascript('consumeManualPlacement()')
+            elif not enqueue("manual"):
+                ui.notify("Queue full · Scan not queued", type="warning")
+                return
             self._ensure_consumer_timer()
             ui.notify("Captured to Queue", type='positive')
         except Exception as e:
