@@ -1470,6 +1470,8 @@ class ScannerManager:
                         cid = matches.pop()
                         match["suggestion"].update(card_id=cid, name=catalog.cards[cid])
                         detail["signals"].append("Foreground artwork")
+                    elif options.get("hybrid_qwen"):
+                        hybrid.model_review(report, evidence, frame, prior, self.scanner, image_manager.images_dir)
                     return report
                 if camera_pair and not cache_miss and evidence.primary_passcodes:
                     from src.services.scanner.camera_read import foreground_print
@@ -1514,7 +1516,8 @@ class ScannerManager:
         if self.paused:
             raise ScanAborted()
         match = report.get("match_result") or {}
-        if options.get("hybrid_qwen") and not fast and not evidence.corroborated() and not match.get("identity_confident"):
+        if (options.get("hybrid_qwen") and not camera_reader and not fast
+                and not evidence.corroborated() and not match.get("identity_confident")):
             if status_cb:
                 status_cb("Hybrid · Local Qwen review")
             for candidate in (match.get("candidates") or [])[:3]:
@@ -1533,6 +1536,10 @@ class ScannerManager:
                 elif not options.get("dim_hint") and options.get("gate_reason") in ("new_card", "possible_copy"):
                     catalog_print.verify(report, evidence, (frame, prior), self.scanner, image_manager.images_dir,
                                          options=options, state=self._state)
+                from src.services.scanner import line_review
+                line_review.review(report, evidence, frame, prior, self.scanner, image_manager.images_dir)
+                if options.get("hybrid_qwen"):
+                    hybrid.model_review(report, evidence, frame, prior, self.scanner, image_manager.images_dir)
                 catalog_print.prefill_review(report, evidence)
             except Exception as exc:
                 logger.debug("Catalog print unavailable (%s)", type(exc).__name__)

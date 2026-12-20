@@ -91,7 +91,7 @@ def _read(card, recognize):
     patches = []
     groups = []
     for group, region, y, left, right in (
-        (0, "edition", footer, 172, 221), (0, "edition", footer, 179, 226),
+        (0, "edition", footer, 177, 212), (0, "edition", footer, 172, 221), (0, "edition", footer, 179, 226),
         (1, "edition", footer, 173, 359), (2, "serial", footer, 36, 175),
         (3, "code", code, 726, 899), (3, "code", code, 698, 905), (3, "code", code, 716, 905),
     ):
@@ -324,6 +324,19 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     distinct = bool(visible and evidence.headings and not stack
                     and _record_placement(state, options, cid, next(iter(images))))
     resolution = resolve(catalog, cid, readings, evidence.codes, evidence._prior_codes)
+    line = None
+    prior_edition = report.get("edition_analysis") or {}
+    if (not resolution and visible and not stack and _first(readings)
+            and (not prior_edition.get("accepted") or prior_edition.get("edition") == "1st Edition")):
+        from src.services.scanner.line_review import corroborated_line
+        line = corroborated_line(frames[0], scanner, evidence, readings, cid)
+        if line:
+            key, _ = line
+            variants = catalog.prints[key]
+            if len(variants) == 1:
+                owner, rarity, image, variant = next(iter(variants))
+                if owner == cid and concrete_rarity(rarity) and image and variant:
+                    resolution = key, rarity, image, variant, "read"
     if not resolution:
         if not stack and _projected_review(report, evidence, readings, frames[0], images_dir):
             return
@@ -332,6 +345,8 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         if any(s >= .45 and (CODE.fullmatch(w) or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{2,4}", w))
                for _, _, _, words in readings for w, s in words):
             detail["print_unresolved"] = True
+            detail["projected_words"] = sorted({w for _, _, _, words in readings
+                                                for w, s in words if s >= .45 and len(w) <= 16})
         return
     code, rarity, image, variant, source = resolution
     read = report.get("best_ocr")
@@ -350,6 +365,8 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     observed = code if source == "read" else code[:-1]
     strength = max((s for w, s in readings[0][3]
                     if w in (observed, observed.replace("-", ""))), default=0.)
+    if line:
+        strength = line[1]
     if source == "read" and strength < .9 and serial < .85:
         return
     if stack and source != "read":
@@ -375,6 +392,8 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
                      set_code=code, rarity=rarity, score=round(confidence * 100), confidence=confidence)
     proof = dict(code_source=source, rarity_source="catalog", lower_card_excluded=stack,
                  distinct_placement=copy, inliers=[n for _, n in pair])
+    if line:
+        proof["line_verified"] = True
     if copy:
         report.pop("capture_review", None)
         report["distinct_placement"] = True
