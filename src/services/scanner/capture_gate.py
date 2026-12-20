@@ -46,6 +46,9 @@ class GateDecision:
     since_last_s: Optional[float]
     absent_ms: Optional[float]
     at: float = field(default_factory=time.time)
+    native_sharpness: Optional[float] = None
+    luminance: Optional[float] = None
+    detail: Optional[float] = None
 
     def as_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -57,14 +60,47 @@ def _reticle(gray: Any) -> Any:
     return gray[int(h * y0):int(h * y1), int(w * x0):int(w * x1)]
 
 
-def sharpness(gray_roi: Any) -> float:
-    """Variance of the Laplacian at a fixed 480 px width (resolution-independent)."""
+def _scaled(gray_roi):
     import cv2
 
     h, w = gray_roi.shape[:2]
     if w > 0 and w != 480:
-        gray_roi = cv2.resize(gray_roi, (480, max(1, int(h * 480 / w))), interpolation=cv2.INTER_AREA)
-    return float(cv2.Laplacian(gray_roi, cv2.CV_64F).var())
+        return cv2.resize(gray_roi, (480, max(1, int(h * 480 / w))), interpolation=cv2.INTER_AREA)
+    return gray_roi
+
+
+def sharpness(gray_roi: Any) -> float:
+    """Variance of the Laplacian at a fixed 480 px width (resolution-independent)."""
+    import cv2
+
+    return float(cv2.Laplacian(_scaled(gray_roi), cv2.CV_32F).var())
+
+
+def _quality(roi):
+    """Distinguish a dim, detailed image from low contrast, sensor noise or blur.
+
+    Laplacian variance drops quadratically with exposure. Compare it to gradient
+    energy after light smoothing to measure fine detail independently of gain.
+    All measurements use unenhanced camera pixels.
+    """
+    import cv2
+    import numpy as np
+
+    native = float(cv2.Laplacian(roi, cv2.CV_32F).var())
+    small = _scaled(roi)
+    sharp = float(cv2.Laplacian(small, cv2.CV_32F).var())
+    mean = float(small.mean())
+    detail = None
+    weak = False
+    if mean < 130:
+        smooth = cv2.GaussianBlur(small.astype(np.float32), (5, 5), .8)
+        dx = cv2.Sobel(smooth, cv2.CV_32F, 1, 0)
+        dy = cv2.Sobel(smooth, cv2.CV_32F, 0, 1)
+        energy = float(np.mean(dx * dx + dy * dy))
+        detail = 1000 * float(cv2.Laplacian(smooth, cv2.CV_32F).var()) / max(energy, 1)
+        weak = (sharp >= 5 and energy >= 42 and detail >= 6 and
+                float(cv2.resize(small, (64, 64), interpolation=cv2.INTER_AREA).std()) >= 6)
+    return sharp, native, mean, detail, weak
 
 
 def phash64(gray_roi: Any) -> int:
@@ -174,8 +210,14 @@ class CaptureGate:
     def decide(self, frame_bgr: Any, trigger: str = "", absent_ms: Optional[float] = None,
                now: Optional[float] = None, force: bool = False,
                enqueue: Optional[Callable[[str], bool]] = None) -> GateDecision:
-        sharp, h, thumb = frame_signature(frame_bgr)
-        return self.decide_signature(sharp, h, thumb, trigger, absent_ms, now, force, enqueue)
+        import cv2
+
+        gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
+        roi = _reticle(gray)
+        sharp, native, mean, detail, usable = _quality(roi)
+        return self.decide_signature(sharp, phash64(roi), thumbnail(roi), trigger, absent_ms,
+                                     now, force, enqueue, native=native, mean=mean, detail=detail,
+                                     dim_usable=usable)
 
     def _same_placement(self, h: int, thumb: Any) -> tuple:
         """Compare only to the accepted frame, never a chain of rejected proposals."""
@@ -195,7 +237,8 @@ class CaptureGate:
     def decide_signature(self, sharp: float, h: int, thumb: Any = None, trigger: str = "",
                          absent_ms: Optional[float] = None, now: Optional[float] = None,
                          force: bool = False,
-                         enqueue: Optional[Callable[[str], bool]] = None) -> GateDecision:
+                         enqueue: Optional[Callable[[str], bool]] = None, *,
+                         native=None, mean=None, detail=None, dim_usable=False) -> GateDecision:
         """Commit a placement only after the optional nonblocking enqueue succeeds."""
         cfg = self.config
         now = time.monotonic() if now is None else now
@@ -204,7 +247,8 @@ class CaptureGate:
             since = (now - self._last_at) if self._last_at is not None else None
             if force:
                 ok, reason = True, "forced_copy"
-            elif sharp < cfg.min_sharpness:
+            elif (sharp < cfg.min_sharpness and not (dim_usable and cfg.min_sharpness <= 60)) or (
+                    mean is not None and mean < 75 and not dim_usable):
                 ok, reason = False, "blurry"
             elif since is not None and since < cfg.cooldown_s:
                 ok, reason = False, "cooldown"
@@ -220,6 +264,8 @@ class CaptureGate:
                     ok, reason = False, "duplicate"
             else:
                 ok, reason = True, "new_card"
+            if ok and (sharp < cfg.min_sharpness or (mean is not None and mean < 60)):
+                reason = "dim_possible_copy" if reason == "possible_copy" else "dim_review"
             if ok and enqueue is not None and not enqueue(reason):
                 ok, reason = False, "queue_full"
             if ok:
@@ -230,6 +276,9 @@ class CaptureGate:
                 self.rejected += 1
             d = GateDecision(ok, reason, trigger, round(sharp, 1), f"{h:016x}", dist,
                              None if ncc is None else round(ncc, 3),
-                             None if since is None else round(since, 2), absent_ms)
+                             None if since is None else round(since, 2), absent_ms,
+                             native_sharpness=None if native is None else round(native, 1),
+                             luminance=None if mean is None else round(mean, 1),
+                             detail=None if detail is None else round(detail, 2))
             self.history.append(d)
             return d

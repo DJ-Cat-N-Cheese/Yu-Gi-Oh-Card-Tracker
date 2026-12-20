@@ -1054,6 +1054,8 @@ class ScannerManager:
                                     if needs_tier3:
                                         self.lookup_queue.put({
                                             "precomputed_result": result,
+                                            "hands_free": task.options.get("hands_free"),
+                                            "preview_key": preview_key,
                                             "warped_image": warped,
                                             "ocr_result": best_res.model_dump(),
                                         })
@@ -1068,6 +1070,7 @@ class ScannerManager:
                                 else:
                                     # Fallback path if DB cache was not yet loaded in worker thread
                                     lookup_data = {
+                                        "hands_free": task.options.get("hands_free"),
                                         "ocr_result": best_res.model_dump(),
                                         "art_match": art_match,
                                         "visual_rarity": report.get('visual_rarity', 'Common'),
@@ -1161,6 +1164,11 @@ class ScannerManager:
     def _record_decision(self, task, report, started, wait_ms):
         """Bounded worker diagnostics. No images, paths or recognized text."""
         match = report.get("match_result") or {}
+        if task.options.get("hands_free"):
+            logger.info("Hands-free recognition gate=%s decision=%s work_ms=%d wait_ms=%d",
+                        task.options.get("gate_reason"),
+                        "auto" if match.get("auto_accept") else match.get("review_reason") or "review",
+                        round((time.perf_counter() - started) * 1000), wait_ms)
         with self.queue_lock:
             self._decisions.append({
                 "request": task.id, "gate": task.options.get("gate_reason", "manual"),
@@ -1172,6 +1180,41 @@ class ScannerManager:
             })
 
     def _process_scan(self, frame, options, status_cb=None, extra_frames=None):
+        """Keep accepted camera placements reviewable even if recognition fails."""
+        gate = options.get("gate_reason")
+        dim = gate in ("dim_review", "dim_possible_copy") or options.get("dim_hint")
+        dim_reason = "dim_possible_copy" if gate in ("possible_copy", "dim_possible_copy") else "dim_review"
+        retain = options.get("hands_free") or dim
+        try:
+            report = self._recognize(frame, options, status_cb, extra_frames)
+        except ScanAborted:
+            raise
+        except Exception as exc:
+            if not retain:
+                raise
+            logger.warning("Camera recognition failed (%s), keeping placement for review", type(exc).__name__)
+            report = {"capture_review": "capture_error"}
+        if not retain:
+            return report
+        match = report.get("match_result")
+        pending = match is None and (report.get("best_ocr") or report.get("art_match_yolo"))
+        if report.get("no_card_detected") or (not match and not pending):
+            reason = report.get("capture_review") or (dim_reason if dim else "unrecognized_capture")
+            report.update(no_card_detected=False, capture_review=reason, match_result={})
+            hybrid.require_review(report)
+            report["match_result"]["hybrid"]["signals"] = ["Camera frame"]
+        elif dim:
+            report["capture_review"] = dim_reason
+            if (match or {}).get("hybrid"):
+                match.update(auto_accept=False, ambiguity=True, review_reason=dim_reason)
+            else:
+                # The same manual-only constraints must survive deferred DB lookup.
+                hybrid.require_review(report)
+        if report.get("capture_review"):
+            report["review_reason"] = report["capture_review"]
+        return report
+
+    def _recognize(self, frame, options, status_cb=None, extra_frames=None):
         def classic():
             return self._classic_scan(frame, options, status_cb, extra_frames)
 
@@ -2061,6 +2104,8 @@ class ScannerManager:
         Lightweight async consumer for any queued lookups or Tier 3 fallback enrichment.
         Heavy matching is offloaded off the UI event loop via asyncio.to_thread / worker thread.
         """
+        data = None
+        delivered = False
         try:
             try:
                 data = self.lookup_queue.get_nowait()
@@ -2081,6 +2126,7 @@ class ScannerManager:
                     ocr_res=ocr_res,
                 )
                 self.result_queue.put(precomputed)
+                delivered = True
                 self._emit("result_ready", {
                     "set_code": precomputed.set_code,
                     "ambiguous": precomputed.ambiguity_flag,
@@ -2159,6 +2205,7 @@ class ScannerManager:
             logger.info(f"Matching finished in {time.time() - start_time:.3f}s. Ambiguity: {result.ambiguity_flag}")
 
             self.result_queue.put(result)
+            delivered = True
             self._emit("result_ready", {
                 "set_code": result.set_code,
                 "ambiguous": result.ambiguity_flag,
@@ -2167,7 +2214,16 @@ class ScannerManager:
             })
 
         except Exception as e:
-            logger.error(f"Error in process_pending_lookups: {e}", exc_info=True)
+            if data and data.get("hands_free") and not delivered:
+                logger.warning("Camera lookup failed (%s), keeping placement for review", type(e).__name__)
+                fallback = {"capture_review": "capture_error", "match_result": {}}
+                hybrid.require_review(fallback)
+                result = self._build_scan_result_from_match(None, fallback["match_result"])
+                result.preview_key = data.get("preview_key")
+                self.result_queue.put(result)
+                self._emit("result_ready", {"review_reason": result.review_reason, "auto_accept": False})
+            else:
+                logger.error(f"Error in process_pending_lookups: {e}", exc_info=True)
 
     def _score_set_code_match(self, ocr_code: Optional[str], db_code: Optional[str]) -> float:
         if not ocr_code or not db_code:

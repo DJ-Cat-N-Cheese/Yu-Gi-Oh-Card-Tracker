@@ -372,7 +372,14 @@ function _computeFrameMetrics(video) {
         }
     }
     const meanEdge = edgeCount > 0 ? (edgeSum / edgeCount) : 0;
-    const cardPresent = meanEdge >= 14.0 && wSum > 0;
+    const luminance = graySum / roiPixels;
+    const contrast = Math.sqrt(Math.max(0, graySquares / roiPixels - luminance ** 2));
+    // Bounded gain on the edge measurement only. Retain the original
+    // image, motion, hash and exposure floor for de-duplication.
+    const focusEdge = meanEdge * Math.max(1, Math.min(3, 110 / Math.max(1, luminance)));
+    const boosted = meanEdge < 14 || !wSum;
+    const cardPresent = !boosted ||
+        (focusEdge >= 14 && contrast >= 7 && luminance >= 12);
     const cx = wSum > 0 ? (cxSum / wSum) / W : 0.5;
     const cy = wSum > 0 ? (cySum / wSum) / H : 0.5;
     const bbox = cardPresent
@@ -416,8 +423,7 @@ function _computeFrameMetrics(video) {
         borderSample[bi++] = gray[ty * W + (rx1 - 1)];
     }
 
-    const contrast = Math.sqrt(Math.max(0, graySquares / roiPixels - (graySum / roiPixels) ** 2));
-    return { cardPresent, motionMad, meanEdge, contrast, cx, cy, bbox, dhashHex, hist, borderSample };
+    return { cardPresent, motionMad, meanEdge, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
 }
 
 function _hammingHex64(a, b) {
@@ -442,6 +448,7 @@ function retryHandsFreeCapture(attempt, message) {
         return;
     }
     window._hfRetries++;
+    window._hfRetryBase = window._hfLocked;
     window._hfState = 'settling';
     window._hfLocked = null;
     window._hfPeakEdge = 0;
@@ -461,6 +468,7 @@ function consumeManualPlacement() {
     window._hfAttempt = null;
     window._hfRetryTrigger = null;
     window._hfRetries = 0;
+    window._hfRetryBase = null;
     window._hfAfterMotion = false;
     window._hfPreviousCapture = null;
 }
@@ -509,7 +517,17 @@ function startHandsFreeLoop() {
         // Low edge energy alone can be autofocus or a dim card. Count only
         // consecutive observations of a still, nearly uniform empty reticle.
         const now = performance.now();
-        const empty = !m.cardPresent && m.meanEdge < 8 && m.contrast < 20 && m.motionMad <= 4;
+        const empty = !m.cardPresent && m.meanEdge < 8 && m.contrast < 20 &&
+            (m.luminance ?? 255) >= 40 && m.motionMad <= 4;
+        const focusEdge = m.focusEdge ?? m.meanEdge;
+        // A genuine replacement during a retry gets the normal cadence.
+        // Never carry absence credit or stack intent to the next picture.
+        if (window._hfRetries && window._hfRetryBase && m.cardPresent && m.motionMad <= 5 &&
+                _hammingHex64(m.dhashHex, window._hfRetryBase.dhashHex) >= 16) {
+            consumeManualPlacement();
+            window._hfPeakEdge = 0;
+            window._hfSettleCount = 0;
+        }
         if (empty) {
             if (window._hfAbsentSince === null || window._hfLastEmptyTick === null || now - window._hfLastEmptyTick > 250) {
                 window._hfAbsentSince = now;
@@ -520,6 +538,7 @@ function startHandsFreeLoop() {
                 window._hfState = 'idle';
                 window._hfLocked = null;
                 window._hfRetries = 0;
+                window._hfRetryBase = null;
             }
         } else {
             window._hfLastEmptyTick = null;
@@ -534,14 +553,20 @@ function startHandsFreeLoop() {
                 window._hfState = 'idle';
                 window._hfSettleCount = 0;
                 window._hfPeakEdge = 0;
-                updateHudDom('Waiting', 'state-waiting', 'Place card inside reticle · Auto-capture ready', false);
+                const hint = m.luminance < 40 ? 'Very low light · Brighten the card or capture manually'
+                    : 'Place card inside reticle · Auto-capture ready';
+                updateHudDom('Waiting', 'state-waiting', hint, false);
             } else {
                 window._hfState = 'settling';
                 // Decay the focus reference by 4% per tick. A single high-contrast
                 // hand or previous card must not block a steady placement forever.
                 // The server still checks absolute sharpness before accepting.
-                window._hfPeakEdge = Math.max((window._hfPeakEdge || 0) * 0.96, m.meanEdge);
-                if (m.motionMad <= 4.0 && m.meanEdge >= 0.9 * window._hfPeakEdge) {
+                window._hfPeakEdge = Math.max((window._hfPeakEdge || 0) * 0.96, focusEdge);
+                if (m.motionMad <= 4 && window._hfSettleCount === 0) {
+                    // A bright hand over a dim card should cost at most one extra steady tick.
+                    window._hfPeakEdge = Math.min(window._hfPeakEdge, focusEdge * 1.12);
+                }
+                if (m.motionMad <= 4.0 && focusEdge >= 0.9 * window._hfPeakEdge) {
                     window._hfSettleCount++;
                 } else {
                     window._hfSettleCount = 0;
@@ -615,6 +640,7 @@ function startHandsFreeLoop() {
         if (shouldCapture) {
             const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1920, 1080, 0.94);
             if (!dataUrl) return;
+            window._hfRetryBase = null;
             window._hfLastCaptureAt = performance.now();
             window._hfAttempt = window._hfLastCaptureAt;
             window._hfRetryTrigger = trigger;
@@ -642,6 +668,8 @@ function startHandsFreeLoop() {
                         border_mad: borderMad,
                         hist_delta: histDelta,
                         mean_edge: m.meanEdge,
+                        luminance: m.luminance,
+                        boosted: m.boosted,
                         absent_ms: window._hfLastAbsentMs || 0
                     }
                 });
@@ -2749,6 +2777,7 @@ class ScanPage:
             "ambiguity_threshold": self.ambiguity_threshold,
             "save_warped_scan": self.save_warped_scan,
             # Zero per-frame raw_hf_*.jpg disk churn during continuous hands-free bursts
+            "hands_free": hands_free,
             "save_raw_scan": False if hands_free else self.save_raw_scan,
             "art_match_threshold": self.art_match_threshold,
             "rotation": self.rotation,
@@ -2812,8 +2841,11 @@ class ScanPage:
             manager = scanner_service.scanner_manager
             submit = manager.submit_frame_burst if prior else manager.submit_frame_bytes
             options = self._build_scan_options(hands_free=True)
+            options["dim_hint"] = bool(metrics.get("boosted"))
 
             def enqueue(reason):
+                if options["dim_hint"]:
+                    reason = "dim_possible_copy" if reason in ("possible_copy", "dim_possible_copy") else "dim_review"
                 options["gate_reason"] = reason
                 return submit(
                     [prior, content] if prior else content,
@@ -2834,6 +2866,12 @@ class ScanPage:
                 return
             else:
                 rejected = None if decision.accepted else decision.reason
+                if hasattr(decision, "sharpness"):
+                    logger.info("Hands-free gate accepted=%s reason=%s sharpness=%s native=%s light=%s "
+                                "detail=%s queued=%s skipped=%s", decision.accepted,
+                                options["gate_reason"] if decision.accepted else decision.reason,
+                                decision.sharpness, decision.native_sharpness, decision.luminance,
+                                decision.detail, self.capture_gate.accepted, self.capture_gate.rejected)
             if rejected in ("blurry", "queue_full", "cooldown"):
                 message = {"blurry": "Out of focus", "queue_full": "Queue full", "cooldown": "Waiting"}[rejected]
                 attempt = payload.get("attempt")
@@ -2846,7 +2884,10 @@ class ScanPage:
                 return
             self.state_machine.record_external_capture(obs, trigger=trigger)
             self.hud_state = "Locked — Swap Card"
-            message = "Possible copy queued for review" if options["gate_reason"] == "possible_copy" else "Queued · Swap card or press F for another copy"
+            message = {"possible_copy": "Possible copy queued for review",
+                       "dim_possible_copy": "Dim possible copy queued for review",
+                       "dim_review": "Dim capture queued for review"}.get(
+                           options["gate_reason"], "Queued · Swap card or press F for another copy")
             ui.run_javascript(f"triggerCapturePulse(); playScanChime('ok'); updateHudDom('Queued', 'state-locked', {json.dumps(message)}, false)")
             self._ensure_consumer_timer()
         except Exception as e:
@@ -2888,8 +2929,8 @@ class ScanPage:
             _, encoded = data_url.split(",", 1)
             content = base64.b64decode(encoded)
             options = self._build_scan_options(hands_free=True)
-            options["gate_reason"] = "forced_copy"
-            def enqueue(_reason):
+            def enqueue(reason):
+                options["gate_reason"] = reason
                 return scanner_service.scanner_manager.submit_frame_bytes(
                     content, options, label="Force Copy", filename=f"force_{uuid.uuid4().hex[:8]}.jpg",
                 ) is not None
@@ -3576,7 +3617,8 @@ class ScanPage:
             ui.label("No hands-free frames yet.").classes('text-gray-500 italic text-sm')
             return
         rows = [{"at": time.strftime('%H:%M:%S', time.localtime(d.at)), "result": "captured" if d.accepted else "skipped",
-                 "reason": d.reason, "trigger": d.trigger, "sharpness": d.sharpness, "phash_bits": d.distance,
+                 "reason": d.reason, "trigger": d.trigger, "sharpness": d.sharpness, "native": d.native_sharpness,
+                 "light": d.luminance, "detail": d.detail, "phash_bits": d.distance,
                  "ncc": d.ncc, "absent_ms": d.absent_ms, "since_last_s": d.since_last_s} for d in hist]
         ui.table(columns=[{"name": k, "label": k, "field": k, "align": "left"} for k in rows[0]],
                  rows=rows, row_key="at").classes('w-full').props('dense dark')
@@ -3714,8 +3756,15 @@ def scan_page():
                         vision.warm()
                     hybrid_label = ui.label().classes("text-sm text-purple-200")
                     art_label = ui.label().classes("text-sm text-amber-200")
+                    gate_label = ui.label().classes("text-sm text-gray-300")
 
                     def update_art_status():
+                        gate = page.capture_gate
+                        label = f"{gate.accepted} queued · {gate.rejected} skipped · {page.pending_review_count} pending review"
+                        if gate.history:
+                            last = gate.history[-1]
+                            label += f" · {last.reason} · sharpness {last.sharpness} (native {last.native_sharpness})"
+                        gate_label.set_text(label)
                         mode = "Thorough" if page.hybrid_thorough else "Live"
                         reader = vision.detail if vision.status == "ready" else f"{page.selected_track} · {vision.detail}"
                         model = f" · Local Qwen {qwen.status}" if page.hybrid_qwen else ""

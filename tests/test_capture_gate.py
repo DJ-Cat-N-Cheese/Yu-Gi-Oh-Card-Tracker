@@ -109,3 +109,34 @@ def test_one_per_placement_with_tilt_glare_hand_and_dark_jitter(trigger):
     assert gate.decide(_scene(2), now=10.5, trigger=trigger).accepted
     assert gate.decide(_scene(2), now=12, absent_ms=1000).reason == "same_card_again"
     assert gate.accepted == 4
+
+
+def _dim_text_frame():
+    image = np.full((720, 1280, 3), 46, np.uint8)
+    cv2.rectangle(image, (430, 60), (850, 660), (10, 10, 10), -1)
+    for y in range(100, 640, 45):
+        cv2.putText(image, "Vanity's Fiend", (450, y), cv2.FONT_HERSHEY_SIMPLEX, .9, (54, 54, 54), 2)
+    return cv2.imdecode(cv2.imencode(".jpg", image, [1, 94])[1], cv2.IMREAD_COLOR)
+
+
+def test_dim_card_keeps_structural_detail_and_original_placement():
+    image = cv2.convertScaleAbs(_dim_text_frame(), alpha=.59)
+    gate = CaptureGate()
+    reasons = []
+    first = gate.decide(image, now=0, enqueue=lambda why: reasons.append(why) or True)
+    assert 35 < first.sharpness < 47 and first.native_sharpness > first.sharpness
+    assert first.accepted and reasons == ["dim_review"] and first.detail > 6
+    assert gate.decide(_dim_text_frame(), now=2).reason == "duplicate"
+    assert gate.decide(cv2.convertScaleAbs(image, alpha=4), now=4).reason == "duplicate"
+
+
+def test_reject_dim_blank_noise_and_blur_without_losing_next_placement():
+    image = _dim_text_frame()
+    blank = np.full_like(image, 30)
+    noise = np.random.default_rng(42).integers(0, 60, image.shape, dtype=np.uint8)
+    blur = cv2.GaussianBlur(image, (0, 0), 6)
+    gate = CaptureGate()
+    for frame in (blank, noise, blur):
+        assert gate.decide(frame, now=0).reason == "blurry"
+    assert gate.decide(image, now=1, enqueue=lambda _: False).reason == "queue_full"
+    assert gate.decide(image, now=1.1).reason == "dim_review"

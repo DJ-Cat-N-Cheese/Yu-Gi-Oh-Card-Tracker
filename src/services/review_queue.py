@@ -288,7 +288,11 @@ def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
     candidates = scan_result.get("candidates") or []
 
     if scan_result.get("hybrid"):
-        prefix = {"possible_copy": "Possible extra copy. ", "stack_outline": "Recovered outline. "}.get(raw_reason, "")
+        prefix = {"possible_copy": "Possible extra copy. ", "stack_outline": "Recovered outline. ",
+                  "dim_review": "Dim or low-contrast frame. ",
+                  "dim_possible_copy": "Possible extra copy in low light. ",
+                  "unrecognized_capture": "Card not recognized. ",
+                  "capture_error": "Recognition failed. "}.get(raw_reason, "")
         if scan_result["hybrid"].get("conflict"):
             prefix += "Evidence disagrees. "
         return REASON_LOW_CONFIDENCE, prefix + "Check the identity and choose the printed variant, language and edition."

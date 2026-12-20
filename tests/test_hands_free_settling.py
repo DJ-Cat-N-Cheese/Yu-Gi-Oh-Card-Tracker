@@ -25,8 +25,8 @@ const updateHudDom = () => {};
 const captureSingleFrame = async () => 'jpeg';
 const _computeFrameMetrics = () => state;
 
-async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123456789abcdef') {
-    state = {meanEdge, motionMad, cardPresent: meanEdge >= 14, cx: .5, cy: .5,
+async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123456789abcdef', luminance=80) {
+    state = {meanEdge, motionMad, luminance, cardPresent: meanEdge >= 14, cx: .5, cy: .5,
              contrast, dhashHex: hash, borderSample: Array(64).fill(0), hist: Array(16).fill(0)};
     for (let i = 0; i < count; i++) {
         now += 100;
@@ -91,6 +91,44 @@ async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123
     assert.equal(events.at(-1).trigger, 'different_card_dhash');
     assert.ok(events.at(-1).attempt-first.attempt <= 1500);
     assert.equal(events.at(-1).previous_b64, 'jpeg');
+    const pending = events.at(-1);
+    retryHandsFreeCapture(pending.attempt, 'Out of focus');
+    await observe(12, 72, 18);
+    await observe(5, 15, 0);
+    assert.ok(events.at(-1).attempt - pending.attempt <= 1800);
+    assert.equal(events.at(-1).trigger, 'initial_present');
+    const count = events.length;
+    await observe(18, 5, 0, 7, '0123456789abcdef', 25);
+    await observe(25, 30, 0);
+    assert.equal(events.length, count);
 })().catch(err => {console.error(err); process.exitCode = 1;});
 """
     subprocess.run([node, "-"], input=loop + harness, text=True, timeout=10, check=True)
+
+
+def test_real_browser_metrics_recover_dim_edges_but_not_dark_noise():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for the browser metrics test")
+    source = (Path(__file__).resolve().parents[1] / "src/ui/scan.py").read_text(encoding="utf-8")
+    metrics = source[source.index("function _computeFrameMetrics"):source.index("function _hammingHex64")]
+    harness = """
+const assert = require('node:assert/strict');
+const data = new Uint8ClampedArray(96 * 64 * 4);
+const window = {_hfCanvas:{}, _hfCtx:{drawImage(){}, getImageData(){return {data}}}};
+function sample(low, high) {
+    for(let i=0; i<data.length; i+=4) {
+        const col = (i / 4) % 96;
+        const g = col % 8 < 4 ? low : high;
+        data[i] = data[i+1] = data[i+2] = g;
+    }
+    return _computeFrameMetrics({});
+}
+const dim = sample(17, 39);
+assert.ok(dim.meanEdge < 14 && dim.focusEdge >= 14);
+assert.ok(dim.boosted && dim.cardPresent);
+assert.ok(!sample(20, 24).cardPresent);
+assert.ok(!sample(0, 0).cardPresent);
+assert.ok(!sample(25, 165).boosted);
+"""
+    subprocess.run([node, "-"], input=metrics + harness, text=True, timeout=10, check=True)

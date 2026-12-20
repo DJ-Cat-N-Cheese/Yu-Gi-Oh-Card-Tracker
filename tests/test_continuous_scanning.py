@@ -679,11 +679,12 @@ def test_queue_rejection_and_refocus_retry_real_jpeg():
     mgr.paused = False
     assert mgr.submit_frame_bytes(b"occupied", {})
 
-    def send(frame, attempt):
+    def send(frame, attempt, boosted=False):
         jpeg = cv2.imencode(".jpg", frame)[1]
         asyncio.run(page.handle_hands_free_frame({
             "image_b64": base64.b64encode(jpeg).decode(),
             "trigger": "settled_after_motion", "attempt": attempt,
+            "metrics": {"boosted": boosted},
         }))
 
     sharp = np.random.default_rng(42).integers(0, 256, (320, 480, 3), dtype=np.uint8)
@@ -706,8 +707,10 @@ def test_queue_rejection_and_refocus_retry_real_jpeg():
         send(np.flip(sharp, axis=1), 125)
         send(np.flip(sharp, axis=1), 124)
         assert not mgr.scan_queue
-        send(np.flip(sharp, axis=1), 126)
+        send(np.flip(sharp, axis=1), 126, boosted=True)
         assert len(mgr.scan_queue) == 1
+        assert mgr.scan_queue[0].options["gate_reason"] == "dim_review"
+        assert "Dim capture queued for review" in hud.call_args.args[0]
 
 
 @pytest.mark.parametrize("hybrid_verified", [False, True])
