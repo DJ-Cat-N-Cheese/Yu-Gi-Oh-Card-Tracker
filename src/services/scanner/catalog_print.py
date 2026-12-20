@@ -278,6 +278,58 @@ def _record_placement(state, options, cid, image):
                 and previous[2] != cid and previous[3] != image)
 
 
+def _clean_veto(word):
+    """Clean punctuation for negative checks only. Never creates a vote."""
+    return "".join(word.split()).strip(".,:")
+
+
+def _prior_print(frames, scanner, evidence, readings, cid):
+    """Use a literal previous-frame print for a blurred current suffix.
+
+    Require agreement between accurate Vision and the foreground projection.
+    The current frame must independently bind that same family and suffix
+    to its own illustration, identity, serial, edition and effect.
+    """
+    from src.services.scanner.line_review import _tokens
+
+    if (evidence.codes or evidence._prior_codes or evidence.print_conflict
+            or evidence.headings != {cid} or evidence.title_languages - {"EN"}
+            or evidence.signals["stats + effect"] != {cid}
+            or not any(w == f"{cid:08}" and s >= .95 for w, s in readings[0][2])
+            or not _first(readings[::-1])):
+        return
+    catalog = evidence.catalog
+    exact = {w for w, score in readings[1][3]
+             if score >= .6 and w in catalog.codes_by_card[cid] and _EN.fullmatch(w)}
+    if len(exact) != 1:
+        return
+    code = exact.pop()
+    glyphs = str.maketrans("OIS", "015")
+
+    def supports(word):
+        return (word[:-3] == code[:-3] and word[-3:].translate(glyphs) == code[-3:]
+                and (word == code or word not in catalog.prints))
+
+    def contradicts(word):
+        word = _clean_veto(word)
+        return (not supports(word) and (word in catalog.prints or CODE.fullmatch(word)
+                or re.fullmatch(r"[A-Z0-9]{2,6}-?[A-Z]{1,3}[0-9]{2,4}", word)
+                or re.fullmatch(r"[A-Z0-9]{2,6}-?(?:EN|DE|FR|IT|JP|PT|KR|ES|SP)[0-9OIS]{3}", word)))
+
+    for index, (_, _, _, labels) in enumerate(readings):
+        if (not any(score >= .8 and supports(word) for word, score in labels)
+                or any(contradicts(word) for word, score in labels if score >= .45)):
+            return
+        proof = []
+        tokens = _tokens(frames[index], scanner.doctr_model.reco_predictor, proof)
+        native = {w for w, score in proof if score is None}
+        if (any(contradicts(w) for w in set(tokens) | native)
+                or not any(supports(w) for w in native)
+                or (index == 1 and code not in native)):
+            return
+    return code, max(s for w, s in readings[1][3] if w == code)
+
+
 def verify(report, evidence, frames, scanner, images_dir, *, options=None, state=None):
     """Upgrade only a supported title. Return nothing on any unresolved field."""
     if evidence.needs_local_review():
@@ -290,13 +342,17 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     stack = (getattr(evidence, "passcode_only_conflict", False) and len(outside) == 1
              and evidence.headings == {cid} and not evidence.codes)
     heading = (evidence.headings or evidence.signals["similar title"]) == {cid}
+    # An isolated literal print can be rechecked for a review suggestion.
+    # It is never enough to count as a title for automatic acceptance.
+    check_code = (evidence.recheck_print or (len(evidence.codes) == 1
+                  and evidence.signals["code"] == {cid} and not evidence._prior_codes))
     # A print-only conflict may still identify the preceding placement.
     # This never permits a write for that placement.
     history_only = detail.get("numeric_code_review") or (detail.get("conflict", True) and not stack)
     if (not cid or evidence.model or (outside and not stack)
             or (history_only and not (state is not None and heading and evidence.signals["code"] == {cid}))
             or cid not in evidence.supported_ids()
-            or not (heading or evidence.recheck_print and not match["suggestion"].get("set_code"))
+            or not (heading or check_code and not match["suggestion"].get("set_code"))
             or report.get("capture_review") not in (None, "possible_copy")
             or report.get("incomplete_index")):
         return
@@ -337,7 +393,9 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     if not heading:
         # A repeated code, even when backed by the same artwork twice, is
         # only a review suggestion without a corroborating title.
-        if all(_visible(card, "code") for card, _ in pair):
+        repeated = any(w in evidence.codes and score >= .7
+                       for w, score in readings[1][3])
+        if (evidence.recheck_print or repeated) and all(_visible(card, "code") for card, _ in pair):
             _projected_review(report, evidence, readings, frames[0], images_dir)
         return
     if stack:
@@ -374,6 +432,8 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
             and (not prior_edition.get("accepted") or prior_edition.get("edition") == "1st Edition")):
         from src.services.scanner.line_review import corroborated_line
         line = corroborated_line(frames[0], scanner, evidence, readings, cid)
+        if not line and options.get("gate_reason") == "new_card" and not report.get("capture_review"):
+            line = _prior_print(frames, scanner, evidence, readings, cid)
         if line:
             key, _ = line
             variants = catalog.prints[key]
@@ -393,6 +453,13 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
                                                 for w, s in words if s >= .45 and len(w) <= 16})
         return
     code, rarity, image, variant, source = resolution
+    for _, _, _, labels in readings:
+        for word, score in labels:
+            clean = _clean_veto(word)
+            if (score >= .45 and word != clean and clean not in {code, code.replace("-", "")}
+                    and (clean in catalog.prints or CODE.fullmatch(clean)
+                         or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{3}", clean))):
+                return
     read = report.get("best_ocr")
     edition = report.get("edition_analysis") or {}
     language = report.get("language_analysis") or {}

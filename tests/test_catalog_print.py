@@ -318,11 +318,11 @@ def test_conflicting_letter_does_not_inflate_exact_digit_score(catalog, heading,
     assert not match["auto_accept"]
 
 
-@pytest.mark.parametrize("score,requires_art", [(.95, False), (.65, True)])
+@pytest.mark.parametrize("score,requires_art", [(.95, False), (.65, True), (.8, True)])
 def test_agreeing_code_without_title_stays_manual(catalog, score, requires_art, monkeypatch, tmp_path):
     cv2 = pytest.importorskip("cv2")
     evidence = Evidence(catalog, [[], []])
-    evidence.add_camera_pair(([[""], [CODE]], {CODE: score}), ([[""], [CODE]], {CODE: .93}))
+    evidence.add_camera_pair(([[""], [CODE]], {CODE: score}), None if score == .8 else ([[""], [CODE]], {CODE: .93}))
     report = {}
     evidence.fuse(report)
     match = report["match_result"]
@@ -376,7 +376,7 @@ def test_unlisted_prior_family_never_overrides_real_competitor(catalog, prior, s
 
 @pytest.mark.parametrize("case", [
     "adjacent", "same", "gap", "other_page", "weak_serial", "weak_prior",
-    "alternate", "listed_alias", "louder_alias", "native_alias", "wrong_language", "two_rarities",
+    "alternate", "listed_alias", "louder_alias", "native_alias", "wrong_language", "two_rarities", "punctuated_foreign", "punctuated_number",
 ])
 def test_paired_literal_after_verified_placement(case, catalog, tmp_path, monkeypatch):
     cv2 = pytest.importorskip("cv2")
@@ -403,6 +403,10 @@ def test_paired_literal_after_verified_placement(case, catalog, tmp_path, monkey
         prior[3].append((CODE, .8))
     if case == "wrong_language":
         prior[3].append(("BOX1-DE023", .8))
+    if case == "punctuated_foreign":
+        prior[3].append(("BOX1- DE023:", .98))
+    if case == "punctuated_number":
+        prior[3].append(("BOX1-EN024.", .98))
     sequence = iter((primary, prior))
     (tmp_path / f"{CID}.jpg").touch()
     monkeypatch.setattr(cv2, "imread", lambda _: 1)
@@ -444,3 +448,50 @@ def test_print_only_ambiguity_can_anchor_next_placement_but_never_write(case, ca
               options=dict(preview_page="page", placement_index=1))
     assert not report["match_result"]["auto_accept"]
     assert bool(state.verified_placement) == (case == "ok")
+
+
+@pytest.mark.parametrize("case", [
+    "ok", "missing_serial", "weak", "no_title", "no_effect", "no_edition", "competing",
+    "foreign", "bad_number", "absent_native", "no_literal", "printed_conflict", "prior_native_conflict", "foreign_punctuation", "punctuation_only",
+])
+def test_literal_prior_print_corroborated_by_two_independent_readers(case, catalog, monkeypatch):
+    from src.services.scanner import line_review
+
+    code = "BOX1-EN050"
+    fragment = "BOX1-ENOSO"
+    catalog.codes_by_card[CID].add(code)
+    catalog.prints[code].add(ROW)
+    evidence = Evidence(catalog, [["Sample Monster"], []])
+    if case != "no_effect":
+        evidence.signals["stats + effect"] = {CID}
+    if case == "no_title":
+        evidence.headings.clear()
+    if case == "competing":
+        catalog.prints[fragment].add(ROW)
+    if case == "printed_conflict":
+        evidence.codes.add(CODE)
+    primary = words(fragment, serial="" if case == "missing_serial" else str(CID))
+    prior = words(fragment, digit="" if case == "no_edition" else "1")
+    if case != "no_literal":
+        prior[3].append((code, .5 if case == "weak" else .7))
+    if case == "foreign_punctuation":
+        prior[3].append(("BOX1-DE050:", .95))
+    if case == "punctuation_only":
+        prior[3][-1] = (code + ".", .95)
+    if case == "foreign":
+        prior[3].append(("BOX1-DE050", .9))
+    if case == "bad_number":
+        primary[3].append(("BOX1-EN051", .8))
+
+    def native(frame, reader, proof):
+        word = fragment if frame == 1 else code
+        if case != "absent_native":
+            proof.append((word, None))
+        if case == "prior_native_conflict" and frame == 2:
+            proof.append((CODE, None))
+        return {word: None}
+
+    monkeypatch.setattr(line_review, "_tokens", native)
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    result = cp._prior_print([1, 2], scanner, evidence, [primary, prior], CID)
+    assert result == ((code, .7) if case == "ok" else None)
