@@ -60,7 +60,7 @@ def _aligned(frame, reference):
 _REGIONS = {
     "art": (180, 328, 820, 955),
     "title": (75, 58, 831, 134),
-    "code": (698, 1024, 905, 1111),
+    "code": (684, 1024, 916, 1111),
     "serial": (36, 1373, 175, 1458),
     "edition": (170, 1373, 359, 1458),
 }
@@ -74,7 +74,7 @@ def _visible(card, region):
             and bool((card[top:bottom, left:right, 3] == 255).all()))
 
 
-def _read(card, recognize):
+def _read(card, recognize, paired=False):
     """Batch narrow words. Multiple filters of a word still count as one exposure."""
     import cv2
     import numpy as np
@@ -90,11 +90,20 @@ def _read(card, recognize):
     code = baseline(1067, 726, 899)
     patches = []
     groups = []
-    for group, region, y, left, right in (
+    windows = [
         (0, "edition", footer, 177, 212), (0, "edition", footer, 172, 221), (0, "edition", footer, 179, 226),
-        (1, "edition", footer, 173, 359), (2, "serial", footer, 36, 175),
-        (3, "code", code, 726, 899), (3, "code", code, 698, 905), (3, "code", code, 716, 905),
-    ):
+        (1, "edition", footer, 173, 359), (2, "serial", footer, 36, 175), (3, "code", code, 698, 905),
+    ]
+    if paired:
+        # Keep the numeral separate from the superscript. Account for
+        # projection drift without cutting off the family prefix.
+        windows.extend((0, "edition", footer, x, x + width)
+                       for width, starts in ((26, (173, 177, 181, 185)), (20, (181, 185))) for x in starts)
+        windows.append((1, "edition", footer, 195, 359))
+        windows.extend((3, "code", code, x, x + 211) for x in (684, 691, 698, 705))
+    else:
+        windows.extend(((3, "code", code, 726, 899), (3, "code", code, 716, 905)))
+    for group, region, y, left, right in windows:
         if not _visible(card, region) or (region == "serial" and not _visible(card, "edition")):
             continue
         for radius in (13, 17):
@@ -281,8 +290,11 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     stack = (getattr(evidence, "passcode_only_conflict", False) and len(outside) == 1
              and evidence.headings == {cid} and not evidence.codes)
     heading = (evidence.headings or evidence.signals["similar title"]) == {cid}
-    if (not cid or detail.get("numeric_code_review") or evidence.model
-            or (detail.get("conflict", True) or outside) and not stack
+    # A print-only conflict may still identify the preceding placement.
+    # This never permits a write for that placement.
+    history_only = detail.get("numeric_code_review") or (detail.get("conflict", True) and not stack)
+    if (not cid or evidence.model or (outside and not stack)
+            or (history_only and not (state is not None and heading and evidence.signals["code"] == {cid}))
             or cid not in evidence.supported_ids()
             or not (heading or evidence.recheck_print and not match["suggestion"].get("set_code"))
             or report.get("capture_review") not in (None, "possible_copy")
@@ -304,10 +316,23 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     pair = [_aligned(frame, reference) for frame in frames]
     if not all(pair):
         return
-    readings = [_read(card, scanner.doctr_model.reco_predictor) for card, _ in pair]
+    readings = [_read(card, scanner.doctr_model.reco_predictor, True) for card, _ in pair]
     if any(w.isdecimal() and len(w) == 8 and score >= .85 and int(w) != cid
            for _, _, digits, _ in readings for w, score in digits):
         detail["conflict"] = True
+        return
+    if history_only:
+        exact = (evidence.codes | evidence._prior_codes) & catalog.codes_by_card[cid]
+        if len(exact) != 1:
+            return
+        printing = next(iter(exact))
+        alias = printing[:-3] + "O" + printing[-2:]
+        if (re.fullmatch(r"[A-Z0-9]{2,6}-EN0[0-9]{2}", printing) and alias not in catalog.prints
+                and evidence.codes | evidence._prior_codes == {printing, alias}
+                and all(n >= 30 and all(_visible(card, key) for key in _REGIONS) for card, n in pair)
+                and any(word == printing and score >= .6
+                        for _, _, _, labels in readings for word, score in labels)):
+            _record_placement(state, options, cid, next(iter(images)))
         return
     if not heading:
         # A repeated code, even when backed by the same artwork twice, is
@@ -321,8 +346,27 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         if not _below_card(pair[0][0], scanner.doctr_model.reco_predictor, next(iter(outside))):
             return
     visible = all(_visible(card, key) for card, _ in pair for key in _REGIONS)
-    distinct = bool(visible and evidence.headings and not stack
+    # A fuzzy heading alone cannot establish that the stack changed.
+    # Require the printed serial and a literal print on both aligned cards.
+    paired_codes = [
+        {w for w, score in labels if score >= .7 and w in catalog.codes_by_card[cid]}
+        for _, _, _, labels in readings
+    ]
+    serial_match = any(w == f"{cid:08}" and score >= .9 for w, score in readings[0][2])
+    shared = paired_codes[0] & paired_codes[1]
+    identified = evidence.headings or (serial_match and len(shared) == 1)
+    distinct = bool(visible and identified and not stack
                     and _record_placement(state, options, cid, next(iter(images))))
+    if serial_match and len(shared) == 1:
+        # An inferior O/0 retry of the same pixels is not an alternate
+        # printing. Keep both original frame reads and any real competitor.
+        literal = next(iter(shared))
+        alias = literal[:-3] + "O" + literal[-2:]
+        if (literal[-3:].startswith("0") and alias not in catalog.prints
+                and _EN.fullmatch(literal)):
+            for _, _, _, labels in readings:
+                best = max(score for word, score in labels if word == literal)
+                labels[:] = [(w, s) for w, s in labels if w != alias or s >= best]
     resolution = resolve(catalog, cid, readings, evidence.codes, evidence._prior_codes)
     line = None
     prior_edition = report.get("edition_analysis") or {}

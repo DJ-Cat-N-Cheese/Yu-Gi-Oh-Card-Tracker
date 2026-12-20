@@ -372,3 +372,75 @@ def test_unlisted_prior_family_never_overrides_real_competitor(catalog, prior, s
     assert bool(match["suggestion"]["set_code"]) == expected
     assert prior in evidence._prior_codes and evidence.print_conflict
     assert not match["auto_accept"]
+
+
+@pytest.mark.parametrize("case", [
+    "adjacent", "same", "gap", "other_page", "weak_serial", "weak_prior",
+    "alternate", "listed_alias", "louder_alias", "native_alias", "wrong_language", "two_rarities",
+])
+def test_paired_literal_after_verified_placement(case, catalog, tmp_path, monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    code = "BOX1-EN023"
+    alias = "BOX1-ENO23"
+    catalog.codes_by_card[CID].add(code)
+    catalog.prints[code].add(ROW)
+    if case == "listed_alias":
+        catalog.prints[alias].add(ROW)
+    if case == "two_rarities":
+        catalog.prints[code].add((CID, "Secret Rare", CID, "other"))
+    evidence = Evidence(catalog, [[], [code]])
+    evidence.signals["similar title"] = {CID}
+    report = {"capture_review": "possible_copy"}
+    evidence.fuse(report)
+    if case == "native_alias":
+        evidence._prior_codes.add(alias)
+    primary = words(code, serial=str(CID))
+    if case == "weak_serial":
+        primary[2][:] = [(str(CID), .8)]
+    prior = words(code, confidence=.6 if case == "weak_prior" else .85)
+    prior[3].append((alias, .9 if case == "louder_alias" else .7))
+    if case == "alternate":
+        prior[3].append((CODE, .8))
+    if case == "wrong_language":
+        prior[3].append(("BOX1-DE023", .8))
+    sequence = iter((primary, prior))
+    (tmp_path / f"{CID}.jpg").touch()
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: (1, 50))
+    monkeypatch.setattr(cp, "_visible", lambda *_: True)
+    monkeypatch.setattr(cp, "_read", lambda *_: next(sequence))
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    old = CID if case == "same" else 98765432
+    state = SimpleNamespace(verified_placement=("page", 1, old, old))
+    options = dict(gate_reason="possible_copy", preview_page="else" if case == "other_page" else "page",
+                   placement_index=3 if case == "gap" else 2)
+    cp.verify(report, evidence, [1, 2], scanner, tmp_path, options=options, state=state)
+    assert report["match_result"]["auto_accept"] == (case == "adjacent")
+    if case == "adjacent":
+        assert report["distinct_placement"]
+        assert report["match_result"]["candidates"][0]["set_code"] == code
+
+
+@pytest.mark.parametrize("case", ["ok", "foreign", "listed", "missing", "weak", "occluded"])
+def test_print_only_ambiguity_can_anchor_next_placement_but_never_write(case, catalog, tmp_path, monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    code = "BOX1-EN023"
+    alias = "BOX1-DE023" if case == "foreign" else "BOX1-ENO23"
+    catalog.codes_by_card[CID].add(code)
+    catalog.prints[code].add(ROW)
+    if case == "listed":
+        catalog.prints[alias].add(ROW)
+    evidence = Evidence(catalog, [["Sample Monster"], [code, alias]])
+    report = {}
+    evidence.fuse(report)
+    (tmp_path / f"{CID}.jpg").touch()
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: (1, 15 if case == "weak" else 60))
+    monkeypatch.setattr(cp, "_visible", lambda *_: case != "occluded")
+    monkeypatch.setattr(cp, "_read", lambda *_: words("" if case == "missing" else code))
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    state = SimpleNamespace(verified_placement=None)
+    cp.verify(report, evidence, [1, 2], scanner, tmp_path, state=state,
+              options=dict(preview_page="page", placement_index=1))
+    assert not report["match_result"]["auto_accept"]
+    assert bool(state.verified_placement) == (case == "ok")
