@@ -57,7 +57,7 @@ def test_idle_expiry_and_crash_cleanup(tmp_path):
     with patch('src.services.scanner.field_preview.threading.Timer') as timer:
         assert p.start(a) and p.save(a, frame(), 0)
         delay, expire = timer.call_args.args
-        assert delay == 600
+        assert delay == 3600
         timer.return_value.start.assert_called_once()
         args = timer.call_args.kwargs['args']
         second = FieldPreview(p.directory)
@@ -70,3 +70,39 @@ def test_idle_expiry_and_crash_cleanup(tmp_path):
         assert p.latest.exists()
         p.stop(b)
         assert not p.latest.exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.skipif(os.name != 'posix', reason='Mac lab')
+async def test_background_interruption_resumes_without_rearming(tmp_path):
+    from unittest.mock import AsyncMock, MagicMock
+
+    from src.ui.components import field_preview as component
+
+    p = FieldPreview(tmp_path / 'lab')
+    p.directory.mkdir(mode=0o700)
+    ui = MagicMock()
+    client = ui.context.client
+    client.run_javascript = AsyncMock(side_effect=[frame(), TimeoutError(), 'waiting', frame(), None])
+    angle = 180
+    with patch.object(component, 'preview', p), patch.object(component, 'ui', ui):
+        component.mount_field_preview(lambda: angle)
+        start = ui.button.call_args_list[0].kwargs['on_click']
+        tick = ui.timer.call_args_list[0].args[1]
+        await start()
+        await tick()
+        assert json.loads(p.latest.read_text())['rotation'] == 180
+        deadline = p._deadline
+        await tick()
+        assert not p.latest.exists()
+        await tick()
+        assert not p.latest.exists()
+        angle = 270
+        await tick()
+        assert json.loads(p.latest.read_text())['rotation'] == 270
+        assert p._deadline == deadline
+        await tick()
+        assert not p.latest.exists() and p._owner is None
+        await start()
+        await client.on_disconnect.call_args.args[0]()
+        assert p._owner is None

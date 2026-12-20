@@ -3,14 +3,23 @@ import asyncio
 
 from nicegui import ui
 
-from src.services.scanner.field_preview import preview
+from src.services.scanner.field_preview import MAX_SECONDS, preview
+
+_DURATION = f'{MAX_SECONDS // 60} min max'
+_OFF = f'Preview off · If enabled, sharing continues in the background · Latest frame only · {_DURATION}'
+_LIVE = f'● Sharing scanner video with Mac, including in the background · No audio · {_DURATION}'
+_WAITING = f'● Sharing enabled in background · Waiting for fresh video · {_DURATION}'
+
 
 # Poll the owning client only. There is no queued stream of frames to replay after Stop.
 _FRAME = """(() => {
     const video = document.getElementById('scanner-video');
-    if (document.hidden || !video?.getClientRects().length || video.paused ||
-        video.readyState < 2 || !video.srcObject?.getVideoTracks().some(t => t.readyState === 'live'))
-        return null;
+    const track = video?.srcObject?.getVideoTracks().find(t => t.readyState === 'live');
+    if (!track || video.ended) return null;
+    if (track.muted || !track.enabled || video.paused || video.readyState < 2 ||
+        !video.videoWidth || !video.videoHeight || video.currentTime === video._lastPreviewTime)
+        return 'waiting';
+    video._lastPreviewTime = video.currentTime;
     const c = document.createElement('canvas');
     const scale = Math.min(1, 1280 / video.videoWidth, 720 / video.videoHeight);
     c.width = Math.round(video.videoWidth * scale);
@@ -30,7 +39,7 @@ def mount_field_preview(rotation):
         timer.deactivate()
         start_button.enable()
         stop_button.disable()
-        status.set_text('Preview off · Mac keeps only the latest frame during sharing (10 min max)')
+        status.set_text(_OFF)
         if token is not None:
             await asyncio.to_thread(preview.stop, token)
 
@@ -46,7 +55,7 @@ def mount_field_preview(rotation):
             if owner is not token:
                 await asyncio.to_thread(preview.stop, token)
             elif granted:
-                status.set_text('● Sharing scanner video with Mac · No audio · 10 min max')
+                status.set_text(_LIVE)
                 timer.activate()
             else:
                 await stop()
@@ -60,10 +69,22 @@ def mount_field_preview(rotation):
             return
         try:
             angle = int(rotation())
-            url = await client.run_javascript(_FRAME, timeout=2)
-            if token is owner and await asyncio.to_thread(preview.save, token, url, angle):
+            try:
+                url = await client.run_javascript(_FRAME, timeout=2)
+            except TimeoutError:
+                url = 'waiting'
+            if token is not owner:
                 return
-        except (TimeoutError, OSError, RuntimeError, ValueError):
+            if url == 'waiting':
+                active = await asyncio.to_thread(preview.pause, token)
+                label = _WAITING
+            else:
+                active = await asyncio.to_thread(preview.save, token, url, angle)
+                label = _LIVE
+            if active and token is owner:
+                status.set_text(label)
+                return
+        except (OSError, RuntimeError, ValueError):
             pass
         if owner is token:
             await stop()
@@ -80,7 +101,9 @@ def mount_field_preview(rotation):
             start_button = ui.button('Share scanner video with Mac', on_click=start)
             stop_button = ui.button('Stop sharing', on_click=stop)
             stop_button.disable()
-        status = ui.label('Preview off · Mac keeps only the latest frame during sharing (10 min max)')
+        status = ui.label(_OFF)
     timer = ui.timer(0.5, tick, active=False)
     ui.timer(0.1, check, once=True)
     client.on_disconnect(stop)
+    ui.on('hands_free_camera_error', stop)
+    return stop

@@ -2550,6 +2550,8 @@ class ScanPage:
             self.on_camera_error({'reason': str(e)})
 
     async def stop_camera(self):
+        if getattr(self, 'stop_field_preview', None):
+            await self.stop_field_preview()
         await ui.run_javascript('stopCamera()')
         self.camera_running = False
         self.hud_state = "Waiting"
@@ -3619,7 +3621,7 @@ def scan_page():
                     page.render_hands_free_hud_bar()
 
                     from src.ui.components.field_preview import mount_field_preview
-                    mount_field_preview(lambda: page.rotation)
+                    page.stop_field_preview = mount_field_preview(lambda: page.rotation)
                     art_label = ui.label().classes("text-sm text-amber-200")
 
                     def update_art_status():

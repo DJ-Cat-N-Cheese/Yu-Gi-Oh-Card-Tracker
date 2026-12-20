@@ -8,7 +8,7 @@ import stat
 import threading
 import time
 
-MAX_SECONDS = 600
+MAX_SECONDS = 60 * 60
 
 
 class FieldPreview:
@@ -98,6 +98,17 @@ class FieldPreview:
         with self._lock:
             if owner is not None and self._owner is owner:
                 self._release()
+
+    def pause(self, owner):
+        """Remove a stale frame while retaining the original, non-renewable lease."""
+        with self._lock:
+            if owner is None or self._owner is not owner:
+                return False
+            if time.monotonic() >= self._deadline or not self.enabled():
+                self._release()
+                return False
+            self._purge(self._fd)
+            return True
 
     def save(self, owner, url, rotation):
         from PIL import Image
