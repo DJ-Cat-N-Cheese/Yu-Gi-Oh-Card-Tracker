@@ -36,7 +36,14 @@ def _rows(raw, engine, width, height, full_height):
                 and ((len(token) <= 3 and token[:1] in ("(", "[", "{"))
                      or (len(token) <= 2 and confidence < .5))):
             names.add(normalize_card_name(" ".join(word[4] for word in row[:-1])))
-        yield names
+        # Short names need a complete, prominent line with reliable word
+        # boundaries. Do not trim an icon or punctuation to manufacture one.
+        tokens = tuple(token.casefold() for word in row for token in word[4].split())
+        short_words = ()
+        if (len(tokens) >= 2 and all(token.isalpha() for token in tokens)
+                and all(word[3] >= .025 * full_height and word[5] >= .60 for word in row)):
+            short_words = tokens
+        yield names, short_words
 
 
 def read_title(scanner, frame, engine, catalog):
@@ -49,7 +56,7 @@ def read_title(scanner, frame, engine, catalog):
         rows = list(_rows(raw, engine, w, len(crop), h))
         if not rows:
             return None
-        names = {name for row in rows for name in row if len(name) >= 10}
+        names = {name for row, _ in rows for name in row if len(name) >= 8}
         if not names:
             return None
         matches = {card.id: card for cards in catalog.values() for card in cards
@@ -60,7 +67,11 @@ def read_title(scanner, frame, engine, catalog):
             card = next(iter(matches.values()))
             # The first prominent row must itself be the title. Never recover
             # a card mentioned by name farther down a block of rules text.
-            if normalize_card_name(card.name) not in rows[0]:
+            first_names, short_words = rows[0]
+            key = normalize_card_name(card.name)
+            if key not in first_names:
+                return None
+            if len(key) < 10 and tuple(card.name.casefold().split()) != short_words:
                 return None
             return {"card_id": card.id, "name": card.name}
         # EasyOCR may segment the band differently with full-frame context.

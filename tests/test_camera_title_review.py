@@ -120,3 +120,38 @@ def test_attribute_cannot_hide_a_second_catalog_identity_or_a_confident_word():
     assert read_title(scanner, frame, "doctr", catalog) is None
     result[-1].pages[0].blocks[0].lines[0].words[-1].confidence = .99
     assert read_title(scanner, frame, "doctr", CATALOG) is None
+
+
+def test_short_title_under_glare_requires_complete_prominent_words():
+    scanner = MagicMock()
+    result = doctr("FISH", "SONAR")
+    fish, sonar = result[-1].pages[0].blocks[0].lines[0].words
+    fish.geometry, fish.confidence = ((.1699, .33946), (.30859, .45986)), .65
+    sonar.geometry, sonar.confidence = ((.30664, .37067), (.49707, .51189)), .81
+    scanner._run_ocr_on_crop.return_value = result
+    frame = np.zeros((1280, 720, 3), dtype=np.uint8)
+    catalog = {"en": [NS(id=3, name="Fish Sonar")]}
+    assert read_title(scanner, frame, "doctr", catalog) == {"card_id": 3, "name": "Fish Sonar"}
+    fish.confidence = .42
+    assert read_title(scanner, frame, "doctr", catalog) is None
+    fish.confidence = .65
+    fish.geometry = ((.1699, .37), (.30859, .42))
+    assert read_title(scanner, frame, "doctr", catalog) is None
+
+
+@pytest.mark.parametrize("line", ["Fishsonar", "Fi Shsonar", '"Fish Sonar"', "Add Fish Sonar"])
+def test_short_title_rejects_resegmentation_and_mentions(line):
+    scanner = MagicMock()
+    scanner._run_ocr_on_crop.return_value = easy((line, 80))
+    catalog = {"en": [NS(id=3, name="Fish Sonar")]}
+    assert read_title(scanner, np.zeros((1000, 600, 3)), "easyocr", catalog) is None
+
+
+def test_short_multiword_title_is_not_unique_if_second_line_matches():
+    scanner = MagicMock()
+    catalog = {"en": [NS(id=4, name="Dark Hole"), MASTER]}
+    frame = np.zeros((1000, 600, 3))
+    scanner._run_ocr_on_crop.return_value = easy(("DARK HOLE", 80))
+    assert read_title(scanner, frame, "easyocr", catalog)["card_id"] == 4
+    scanner._run_ocr_on_crop.return_value = easy(("Master of Chaos", 40), ("Dark Hole", 100))
+    assert read_title(scanner, frame, "easyocr", catalog) is None
