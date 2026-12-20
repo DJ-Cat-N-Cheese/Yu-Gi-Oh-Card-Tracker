@@ -381,7 +381,7 @@ def read_single(report, evidence, frame, scanner, images_dir):
         raw = next(iter(observed))
         equivalent = catalog.prints.get(raw.replace("-DE", "-EN"), ())
         if (re.fullmatch(r"[A-Z0-9]{2,6}-DE[0-9]{3}", raw)
-                and all(owner == cid for owner, *_ in equivalent)
+                and equivalent and all(owner == cid for owner, *_ in equivalent)
                 and raw in evidence.codes and raw not in catalog.prints
                 and any(w == raw and s >= .8 for w, s in labels)):
             language = report.get("language_analysis") or {}

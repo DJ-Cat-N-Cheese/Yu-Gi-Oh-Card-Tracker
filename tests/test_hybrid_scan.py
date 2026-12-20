@@ -740,3 +740,44 @@ def test_single_live_frame_uses_local_strips_for_review_only(monkeypatch, tmp_pa
     assert result["suggestion"]["set_code"] == "SET-EN001"
     assert result["hybrid"]["frames"] == 1
     assert not result["auto_accept"] and not result["candidates"]
+
+
+@pytest.mark.parametrize("case", ["fast", "accurate", "frozen", "mixed", "native_error", "missing_cache"])
+def test_rejected_camera_prior_is_isolated_even_in_thorough_mode(monkeypatch, tmp_path, case):
+    pytest.importorskip("cv2")
+    from src.services.scanner import camera_read, catalog_print
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    image = np.full((720, 480, 3), 130, np.uint8)
+    prior = image.copy() if case == "frozen" else 255 - image
+    extras = [prior, image] if case == "mixed" else [prior]
+    monkeypatch.setattr(hybrid, "same_placement", lambda *_: case in ("frozen", "mixed"))
+    monkeypatch.setattr(camera_read, "independent", lambda *_: case != "frozen")
+    native = MagicMock(return_value=None if case == "fast" else MASTER)
+    if case == "native_error":
+        native.side_effect = RuntimeError()
+    monkeypatch.setattr(hybrid, "vision", NS(read=native, used_fast=case == "fast"))
+    strip = MagicMock(return_value=([["masterofchaos"], ["SET-EN001"]], {"SET-EN001": .99}))
+    monkeypatch.setattr(camera_read, "read", strip)
+    verify = MagicMock()
+    monkeypatch.setattr(catalog_print, "verify", verify)
+    scanner = manager.ScannerManager()
+    scanner.paused = False
+    local = MagicMock(side_effect=FileNotFoundError() if case == "missing_cache" else None)
+    monkeypatch.setattr(scanner._state, "scanner", NS(get_doctr=local))
+    scanner._classic_scan = MagicMock(return_value=classic())
+    opts = dict(hands_free=True, hybrid_scan=True, tracks=["doctr"], camera_title_review=True,
+                gate_reason="new_card", hybrid_thorough=True)
+    match = scanner._process_scan(image, opts, extra_frames=extras)["match_result"]
+    native.assert_called_once()
+    assert native.call_args.args[0] is image
+    if case not in ("native_error", "missing_cache"):
+        strip.assert_called_once()
+        assert strip.call_args.args[1] is image
+    if case != "missing_cache":
+        scanner._classic_scan.assert_called_once()
+        assert scanner._classic_scan.call_args.args[3] is None
+    verify.assert_not_called()
+    assert match["suggestion"]["card_id"] == 123 and match["hybrid"]["frames"] == 1
+    assert not match["auto_accept"] and not match["candidates"]

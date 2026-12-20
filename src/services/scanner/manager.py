@@ -1357,8 +1357,10 @@ class ScannerManager:
             return False
 
     def _recognize(self, frame, options, status_cb=None, extra_frames=None):
+        classic_frames = extra_frames
+
         def classic():
-            return self._classic_scan(frame, options, status_cb, extra_frames)
+            return self._classic_scan(frame, options, status_cb, classic_frames)
 
         def fallback():
             report = classic()
@@ -1369,6 +1371,12 @@ class ScannerManager:
             raise ScanAborted()
         if not options.get("hybrid_scan"):
             return classic()
+        camera_reader = (options.get("hands_free") and options.get("camera_title_review")
+                         and (options.get("tracks") or [None])[0] == "doctr")
+        # A prior can belong to a different placement. Keep even the
+        # conventional error path primary-only until both checks pass.
+        if camera_reader:
+            classic_frames = None
         if not self._has_loaded_db_cache():
             return fallback()
         if status_cb:
@@ -1403,15 +1411,19 @@ class ScannerManager:
                         if evidence.supported_ids():
                             enhanced = retry_frame
             prior = extra_frames[0] if extra_frames and hybrid.same_placement(frame, extra_frames[0]) else None
-            camera_reader = (options.get("hands_free") and options.get("camera_title_review")
-                             and (options.get("tracks") or [None])[0] == "doctr")
-            camera_pair = prior is not None and camera_reader
-            single = (camera_reader and not extra_frames and
-                      (zones is None or hybrid.vision.used_fast or not evidence.codes or not evidence.supported_ids()))
-            if camera_pair:
+            if camera_reader and prior is not None:
                 from src.services.scanner.camera_read import independent
-                if not independent(frame, prior):
+                if len(extra_frames) != 1 or not independent(frame, prior):
                     prior = None
+                else:
+                    classic_frames = extra_frames
+            camera_pair = camera_reader and prior is not None
+            rejected_prior = camera_reader and bool(extra_frames) and prior is None
+            if rejected_prior:
+                evidence.allow_auto = False
+            single = (camera_reader and prior is None and
+                      (rejected_prior or zones is None or hybrid.vision.used_fast
+                       or not evidence.codes or not evidence.supported_ids()))
             if zones is not None and prior is not None:
                 # Even a completely unreadable primary can have a sharp,
                 # aligned predecessor. It can supply identity, never a print.

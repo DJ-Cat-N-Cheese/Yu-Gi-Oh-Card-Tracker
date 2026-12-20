@@ -169,6 +169,7 @@ def test_prefill_suppressed_on_conflict_or_ambiguity(catalog, reason):
     ("BOX1-DE123", [("BOX1-DE123", .99)], "EN", None),
     ("BOX1-DE123", [(CODE, .99)], None, None),
     ("DIFF-DE124", [("DIFF-DE124", .99)], None, None),
+    ("B0X1-DE123", [("B0X1-DE123", .99)], None, None),
     (CODE, [(CODE, .99), ("BOX1DE123", .99)], None, None),
     ("BOX1-ENI23", [(CODE, .98)], None, CODE),
     ("BOX1-ENI23", [("BOX1-ENI23", .98)], None, None),
