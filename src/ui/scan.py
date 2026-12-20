@@ -34,6 +34,7 @@ from src.services.collection_editor import CollectionEditor
 from src.services.undo_service import UndoService
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
+from src.services.scanner.previews import CapturePreviews
 from src.services.review_queue import (
     ReviewQueueService,
     ReviewResolution,
@@ -246,6 +247,7 @@ window._hfSwapCandidateCount = 0;
 window._hfAudioCtx = null;
 
 function initScanner() {
+    setRotation(window.handsFreeRotation);
     window.scannerVideo = document.getElementById('scanner-video');
     window.overlayCanvas = document.getElementById('overlay-canvas');
     if (window.overlayCanvas) {
@@ -839,13 +841,14 @@ function showScanOverlay(imageData, duration, rotation) {
         }, duration);
     };
 
-    overlay.style.transform = 'rotate(' + rotation + 'deg)';
+    fitCameraMedia(overlay, rotation);
 
     // Set the new image data, which will trigger onload
     overlay.src = imageData;
 }
 
 function reattachScannerVideo() {
+    setRotation(window.handsFreeRotation);
     window.scannerVideo = document.getElementById('scanner-video');
     window.overlayCanvas = document.getElementById('overlay-canvas');
     if (window.overlayCanvas) {
@@ -862,15 +865,25 @@ function reattachScannerVideo() {
     }
 }
 
+function fitCameraMedia(element, deg) {
+    if (!element) return;
+    // Swap the box before rotating it. Container units follow a resize or
+    // hidden tab becoming visible without measuring a zero-size viewport.
+    const sideways = deg === 90 || deg === 270;
+    Object.assign(element.style, {
+        position: 'absolute', top: '50%', left: '50%', objectFit: 'contain',
+        width: sideways ? '100cqh' : '100cqw',
+        height: sideways ? '100cqw' : '100cqh',
+        maxWidth: 'none', maxHeight: 'none',
+        transform: 'translate(-50%, -50%) rotate(' + deg + 'deg)'
+    });
+}
+
 function setRotation(deg) {
     window.handsFreeRotation = deg;
-    const v1 = document.getElementById('scanner-video');
-    const v2 = document.getElementById('debug-video');
-    const overlay = document.getElementById('scan-overlay');
-    const transform = 'rotate(' + deg + 'deg)';
-    if (v1) v1.style.transform = transform;
-    if (v2) v2.style.transform = transform;
-    if (overlay) overlay.style.transform = transform;
+    for (const id of ['scanner-video', 'debug-video', 'scan-overlay', 'overlay-canvas']) {
+        fitCameraMedia(document.getElementById(id), deg);
+    }
 }
 
 // Global Hotkeys: Space (Pause/Resume or Live Scan), F (+1 Force Copy), Z (Undo Last)
@@ -973,6 +986,7 @@ class ScanPage:
         self.camera_error: Optional[str] = None
         self.hud_state: str = "Waiting"
         self.last_ack_message: str = "Place a card inside the reticle to auto-capture."
+        self.capture_previews = CapturePreviews()
         self.review_queue = ReviewQueueService(storage_path="data/review_queue.json")
         self.pending_review_count: int = self.review_queue.pending_count()
         self.review_panel: Optional[UncertaintyReviewPanel] = None
@@ -2280,6 +2294,8 @@ class ScanPage:
             res.get('auto_accept'),
         )
 
+        previews = getattr(self, "capture_previews", None)
+        thumbnail = previews.take(res.pop("preview_key", None)) if previews else None
         if res.get('no_card_detected'):
             self.hud_state = "Waiting"
             try:
@@ -2298,6 +2314,7 @@ class ScanPage:
             item = await run.io_bound(
                 lambda: rq.enqueue_scan_result(
                     res,
+                    thumbnail_bytes=thumbnail,
                     source_detail="hands_free" if getattr(self, 'hands_free_enabled', False) else "live_scan",
                     default_condition=getattr(self, 'default_condition', 'Near Mint'),
                     default_storage=getattr(self, 'default_storage', None),
@@ -2668,6 +2685,7 @@ class ScanPage:
             "save_raw_scan": False if hands_free else self.save_raw_scan,
             "art_match_threshold": self.art_match_threshold,
             "rotation": self.rotation,
+            "preview_page": getattr(getattr(self, "capture_previews", None), "page_id", None),
         }
 
     def _ensure_consumer_timer(self):
@@ -3248,7 +3266,7 @@ class ScanPage:
 
                 # Camera Preview
                 ui.label("Camera Preview").classes('font-bold text-lg mt-4')
-                with ui.element('div').classes('w-full aspect-video bg-black rounded relative overflow-hidden'):
+                with ui.element('div').classes('w-full aspect-video bg-black rounded relative overflow-hidden').style('container-type: size'):
                     ui.html('<video id="debug-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: contain;"></video>', sanitize=False)
 
                 # Controls
@@ -3576,8 +3594,29 @@ def scan_page():
                     # Hands-Free HUD Bar (State badge, Chime, Pause [Space], +1 Force Copy [F], Undo [Z])
                     page.render_hands_free_hud_bar()
 
+                    from src.ui.components.field_preview import mount_field_preview
+                    mount_field_preview(lambda: page.rotation)
+                    art_label = ui.label().classes("text-sm text-amber-200")
+
+                    def update_art_status():
+                        state = scanner_service.scanner_manager.art_index_status()
+                        progress = state["progress"]
+                        if state["building"]:
+                            text = (f"Building art index · {state['items']:,} images available · "
+                                    f"{progress['done']:,} of {progress['total']:,} updates processed")
+                        elif state.get("partial"):
+                            text = f"Partial art index · {state['items']:,} of {state['files']:,} images available"
+                        elif state["ready"]:
+                            text = f"Art index ready · {state['items']:,} images"
+                        else:
+                            text = "Art index unavailable"
+                        art_label.set_text(text if page.art_match_yolo else "Art matching off")
+
+                    update_art_status()
+                    page._timers.append(ui.timer(2, update_art_status))
+
                     # Camera Feed + Reticle + Live Ack Toast
-                    with ui.card().classes('w-full aspect-video p-0 overflow-hidden relative bg-black border border-gray-700 scan-hud-viewport'):
+                    with ui.card().classes('w-full aspect-video p-0 overflow-hidden relative bg-black border border-gray-700 scan-hud-viewport').style('container-type: size'):
                         ui.html('<video id="scanner-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: contain;"></video>', sanitize=False)
                         ui.html('<canvas id="overlay-canvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>', sanitize=False)
                         ui.html('<div id="scan-reticle" class="scan-reticle" aria-hidden="true"></div>', sanitize=False)

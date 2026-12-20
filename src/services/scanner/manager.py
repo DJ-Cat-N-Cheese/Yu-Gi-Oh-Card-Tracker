@@ -22,6 +22,7 @@ from src.services.scanner import lazy_module
 
 cv2 = lazy_module("cv2")  # imported on first use (#613); None when not installed
 
+from src.services.scanner.previews import CapturePreviews
 from src.services.scanner.models import (
     ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent,
     CandidatePrinting, FallbackSuggestion,
@@ -102,6 +103,7 @@ class _SharedScannerState:
         self.art_index: Optional[art_store.ArtIndex] = None
         self.art_lock = threading.Lock()
         self.art_build_thread: Optional[threading.Thread] = None
+        self.art_file_count = 0
         self.art_progress: Tuple[int, int] = (0, 0)
         self.art_checked_at = float("-inf")  # never checked
         self.verifier: Any = None  # ArtVerifier bound to ``scanner`` (#626)
@@ -636,7 +638,9 @@ class ScannerManager:
         shared = self._state
         building = shared.art_build_thread is not None and shared.art_build_thread.is_alive()
         done, total = shared.art_progress
-        return {"ready": bool(shared.art_index), "items": len(shared.art_index or ()),
+        items = len(shared.art_index or ())
+        return {"ready": bool(shared.art_index), "items": items,
+                "partial": items < shared.art_file_count, "files": shared.art_file_count,
                 "building": building, "progress": {"done": done, "total": total}}
 
     def _art_building(self) -> bool:
@@ -793,6 +797,7 @@ class ScannerManager:
             if existing:
                 shared.art_index = existing
             return
+        shared.art_file_count = len(files)
         mtimes = {f: self._mtime_ns(os.path.join(img_dir, f)) for f in files}
 
         reusable: set = set()
@@ -996,6 +1001,7 @@ class ScannerManager:
                                 if not best_res:
                                     best_res = OCRResult(engine="none", raw_text="", language="EN")
 
+                                preview_key = CapturePreviews.deliver(task.options.get("preview_page"), frame)
                                 warped = report.get('warped_image_data')
                                 ambiguity_threshold = task.options.get("ambiguity_threshold", 10.0)
                                 art_threshold = task.options.get("art_match_threshold", 0.42)
@@ -1029,6 +1035,7 @@ class ScannerManager:
                                         language_analysis=report.get("language_analysis"),
                                         frame_count=int(report.get("frame_count", 1)),
                                     )
+                                    result.preview_key = preview_key
                                     if self.debug_state:
                                         self.debug_state.match_candidates = result.candidates
                                         self.debug_state.review_reason = result.review_reason
@@ -1064,6 +1071,8 @@ class ScannerManager:
                                         "warped_image_url": report.get("warped_image_url"),
                                         "raw_image_path": temp_raw_path,
                                         "capture_review": report.get("capture_review"),
+                                        "incomplete_index": report.get("incomplete_index"),
+                                        "preview_key": preview_key,
                                         "threshold": ambiguity_threshold,
                                         "art_threshold": art_threshold,
                                         "sharpness": report.get("sharpness"),
@@ -1283,6 +1292,9 @@ class ScannerManager:
                            if state["building"] else "Index empty (no images found)")
                 report["steps"].append(ScanStep(name="Art Match", status="SKIP", details=details))
             else:
+                index_state = self.art_index_status()
+                if index_state["building"] or index_state.get("partial"):
+                    report["incomplete_index"] = True
                 art_crop = self.scanner.get_roi_crop(warped, "art")
                 art_input = art_crop if art_crop is not None and getattr(art_crop, "size", 0) > 0 else warped
                 feat = self.scanner.extract_yolo_features(art_input)
@@ -1558,14 +1570,16 @@ class ScannerManager:
             check_pause()
             set_step("Art verification")
             self._verify_identity(warped, final_match, report)
-            self._apply_capture_review(final_match, report.get("capture_review"))
+            self._apply_capture_review(final_match, report.get("capture_review"), report.get("incomplete_index"))
             if not final_match.get("auto_accept"):
                 self._review_print_strip(warped, final_match, report, primary_engine)
 
         return report
 
     @staticmethod
-    def _apply_capture_review(match, reason):
+    def _apply_capture_review(match, reason, incomplete_index=False):
+        if incomplete_index and match and not match.get("identity_confident"):
+            reason = reason or "partial_index"
         if reason and match is not None:
             match.update(auto_accept=False, ambiguity=True, review_reason=reason)
 
@@ -1984,7 +1998,7 @@ class ScannerManager:
                 warped_frames=data.get('warped_frames'),
             )
 
-            self._apply_capture_review(match_res, data.get("capture_review"))
+            self._apply_capture_review(match_res, data.get("capture_review"), data.get("incomplete_index"))
             result = self._build_scan_result_from_match(
                 ocr_res=ocr_res,
                 match_res=match_res,
@@ -1998,6 +2012,8 @@ class ScannerManager:
                 language_analysis=data.get('language_analysis'),
                 frame_count=int(data.get('frame_count', 1)),
             )
+
+            result.preview_key = data.get("preview_key")
 
             # Resolve image path asynchronously if candidate has image_id
             if result.candidates and result.candidates[0].get('image_id') and result.card_id is not None:

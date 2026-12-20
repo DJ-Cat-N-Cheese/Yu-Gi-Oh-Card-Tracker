@@ -284,6 +284,8 @@ def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
     alt_art_candidates = scan_result.get("alt_art_candidates") or []
     candidates = scan_result.get("candidates") or []
 
+    if raw_reason == "partial_index":
+        return REASON_LOW_CONFIDENCE, "Art index incomplete. Verify the suggested identity and printing."
     if raw_reason == "possible_copy":
         return REASON_LOW_CONFIDENCE, "Possible extra copy after motion. Confirm a new placement or skip."
     if raw_reason == "stack_outline":
@@ -676,7 +678,6 @@ class ReviewQueueService:
             "raw_image_path": scan_result.get("raw_image_path"),
         }
 
-        thumb_path = scan_result.get("scan_image_path") or scan_result.get("image_path")
         return self.enqueue(
             source="scan",
             source_detail=source_detail,
@@ -695,7 +696,6 @@ class ReviewQueueService:
             field_confidences=field_confidences,
             rarity_candidates=list(scan_result.get("rarity_candidates") or []),
             candidates=candidates,
-            thumbnail_path=thumb_path,
             thumbnail_bytes=thumbnail_bytes,
             raw_metadata=raw_metadata,
         )
