@@ -1,6 +1,8 @@
 from nicegui import ui, app, run, events
 from src.core.audit import audit, audited
 import logging
+import sys
+from src.services.scanner.local_readers import vision, qwen
 import os
 import shutil
 import asyncio
@@ -1025,6 +1027,9 @@ class ScanPage:
         self.config = config_manager.load_config()
 
         # Initialize UI state from config
+        self.hybrid_scan = self.config.get('hybrid_scan', sys.platform == 'darwin')
+        self.hybrid_thorough = self.config.get('hybrid_thorough', False)
+        self.hybrid_qwen = False  # Explicit opt-in on each page. Never persist image sharing.
         self.ocr_tracks = self.config.get('ocr_tracks', ['doctr'])
         if not self.ocr_tracks:
             self.ocr_tracks = ['doctr']
@@ -2059,6 +2064,8 @@ class ScanPage:
 
     def save_settings(self):
         """Saves current settings to config."""
+        self.config['hybrid_scan'] = self.hybrid_scan
+        self.config['hybrid_thorough'] = self.hybrid_thorough
         self.config['ocr_tracks'] = [self.selected_track]
         self.config['preprocessing_mode'] = self.preprocessing_mode
         self.config['art_match_yolo'] = self.art_match_yolo
@@ -2236,7 +2243,8 @@ class ScanPage:
             # The scan timestamp goes to CollectionEntry.scanned_at (#573); purchase_date
             # is left for real purchase data. _update_entry_timestamp sets it after apply_change.
 
-            first_ed = bool(result_dict.get('first_edition', False) or self.default_first_ed)
+            first_ed = bool(result_dict.get('first_edition') or
+                            (self.default_first_ed and not result_dict.get('hybrid_verified')))
             cond = result_dict.get('condition') or self.default_condition
             storage_loc = (
                 result_dict['storage_location']
@@ -2341,7 +2349,8 @@ class ScanPage:
                 lambda: rq.enqueue_scan_result(
                     res,
                     thumbnail_bytes=thumbnail,
-                    source_detail="hands_free" if getattr(self, 'hands_free_enabled', False) else "live_scan",
+                    source_detail="upload" if res.get("uploaded") else (
+                        "hands_free" if getattr(self, 'hands_free_enabled', False) else "live_scan"),
                     default_condition=getattr(self, 'default_condition', 'Near Mint'),
                     default_storage=getattr(self, 'default_storage', None),
                     default_language=getattr(self, 'default_language', 'EN'),
@@ -2702,6 +2711,13 @@ class ScanPage:
             logger.error(f"Error saving collection: {e}")
             ui.notify(f"Error saving collection: {e}", type='negative')
 
+    def _hybrid_options(self, queued=False):
+        enabled = getattr(self, "hybrid_scan", False)
+        return {"hybrid_scan": enabled,
+                "preview_page": getattr(getattr(self, "capture_previews", None), "page_id", None),
+                "hybrid_thorough": queued or getattr(self, "hybrid_thorough", False),
+                "hybrid_qwen": enabled and getattr(self, "hybrid_qwen", False)}
+
     def _build_scan_options(self, hands_free: bool = False) -> Dict[str, Any]:
         return {
             "tracks": [self.selected_track],
@@ -2713,8 +2729,8 @@ class ScanPage:
             "save_raw_scan": False if hands_free else self.save_raw_scan,
             "art_match_threshold": self.art_match_threshold,
             "rotation": self.rotation,
+            **self._hybrid_options(),
             "camera_title_review": True,
-            "preview_page": getattr(getattr(self, "capture_previews", None), "page_id", None),
         }
 
     def _ensure_consumer_timer(self):
@@ -2913,6 +2929,7 @@ class ScanPage:
                 filename = "upload.jpg"
 
             options = {
+                **self._hybrid_options(queued=True),
                 "tracks": [self.selected_track],
                 "preprocessing": self.preprocessing_mode,
                 "art_match_yolo": self.art_match_yolo,
@@ -2974,6 +2991,7 @@ class ScanPage:
             self.refresh_debug_ui()
 
             options = {
+                **self._hybrid_options(queued=True),
                 "tracks": [self.selected_track],
                 "preprocessing": self.preprocessing_mode,
                 "art_match_yolo": self.art_match_yolo,
@@ -3250,6 +3268,24 @@ class ScanPage:
                 with ui.row():
                     ui.radio(['classic', 'classic_white_bg', 'yolo', 'yolo26'], value=self.preprocessing_mode,
                             on_change=lambda e: (setattr(self, 'preprocessing_mode', e.value), self.save_settings())).props('inline')
+
+                def configure_hybrid(key, value):
+                    setattr(self, key, value)
+                    if self.hybrid_scan:
+                        vision.warm()
+                    self.save_settings()
+
+                ui.switch("Hybrid recognition", value=self.hybrid_scan,
+                          on_change=lambda e: configure_hybrid("hybrid_scan", e.value))
+                ui.switch("Thorough live scans · also run conventional OCR and artwork checks",
+                          value=self.hybrid_thorough,
+                          on_change=lambda e: configure_hybrid("hybrid_thorough", e.value))
+                ui.switch("Send unresolved frames to local Qwen for this page",
+                          value=self.hybrid_qwen,
+                          on_change=lambda e: setattr(self, "hybrid_qwen", e.value))
+                ui.label("Hybrid uses Apple Vision on macOS and falls back to the selected OCR engine. "
+                         "Uploads always use thorough mode. Optional Qwen receives camera images and "
+                         "catalog suggestions at 127.0.0.1:18093.").classes("text-sm text-gray-300")
 
                 # Rotation
                 ui.label("Camera Rotation:").classes('font-bold text-gray-300 text-sm')
@@ -3625,9 +3661,16 @@ def scan_page():
 
                     from src.ui.components.field_preview import mount_field_preview
                     page.stop_field_preview = mount_field_preview(lambda: page.rotation)
+                    if page.hybrid_scan:
+                        vision.warm()
+                    hybrid_label = ui.label().classes("text-sm text-purple-200")
                     art_label = ui.label().classes("text-sm text-amber-200")
 
                     def update_art_status():
+                        mode = "Thorough" if page.hybrid_thorough else "Live"
+                        reader = vision.detail if vision.status == "ready" else f"{page.selected_track} · {vision.detail}"
+                        model = f" · Local Qwen {qwen.status}" if page.hybrid_qwen else ""
+                        hybrid_label.set_text(f"{mode} hybrid · {reader}{model}" if page.hybrid_scan else "Conventional recognition")
                         state = scanner_service.scanner_manager.art_index_status()
                         progress = state["progress"]
                         if state["building"]:
