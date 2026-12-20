@@ -1471,6 +1471,19 @@ class ScannerManager:
                         match["suggestion"].update(card_id=cid, name=catalog.cards[cid])
                         detail["signals"].append("Foreground artwork")
                     return report
+                if camera_pair and not cache_miss and evidence.primary_passcodes:
+                    from src.services.scanner.camera_read import foreground_print
+                    foreground = foreground_print(self.scanner, frame, prior, evidence, image_manager.images_dir)
+                    if foreground:
+                        cid, code = foreground
+                        report = {"match_result": {}, "frame_count": evidence.frames}
+                        hybrid.require_review(report, abstain=True)
+                        match = report["match_result"]
+                        match["suggestion"].update(card_id=cid, name=catalog.cards[cid], set_code=code)
+                        match["hybrid"].update(
+                            signals=["Conflicting serial", "Foreground artwork, serial and code on both frames"],
+                            codes=sorted({code} | evidence._prior_codes), conflict=True, frames=evidence.frames)
+                        return report
         except Exception as exc:
             logger.warning("Hybrid camera reader unavailable (%s)", type(exc).__name__)
             return fallback()

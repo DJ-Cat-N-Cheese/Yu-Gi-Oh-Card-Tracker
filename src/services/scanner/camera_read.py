@@ -309,3 +309,57 @@ def recover_pair_identity(scanner, frame, catalog, images_dir):
     candidates = {cid for cid, count in ranked[:3] if count >= 3 and count == ranked[0][1]}
     matches = aligned_headings(frame, catalog, images_dir, candidates)
     return (matches.pop(), "Effect text and local artwork") if len(matches) == 1 else None
+
+
+def foreground_print(scanner, frame, prior, evidence, images_dir):
+    """Check a suspected exposed footer against both projected foregrounds."""
+    from pathlib import Path
+    import cv2
+    from src.services.scanner import catalog_print
+
+    # Only a stray serial may disagree. Never override another heading,
+    # effect, language or a genuine competing print.
+    if (len(evidence.codes) != 1 or len(evidence.primary_passcodes) != 1
+            or len(evidence.signals["code"]) != 1 or evidence.needs_local_review()):
+        return None
+    catalog = evidence.catalog
+    code = next(iter(evidence.codes))
+    cid = next(iter(evidence.signals["code"]))
+    if (cid in evidence.primary_passcodes or (evidence.headings | evidence.signals["similar title"]) != {cid}
+            or any(ids - {cid} for key, ids in evidence.signals.items() if key != "passcode")
+            or evidence.signals["passcode"] != evidence.primary_passcodes):
+        return None
+    accepted = {code}
+    alias = code[:-3] + "O" + code[-2:]
+    if code[-3] == "0" and alias not in catalog.prints:
+        accepted.add(alias)
+    if evidence._prior_codes - accepted:
+        return None
+    rows = catalog.prints.get(code, ())
+    if ({owner for owner, *_ in rows} != {cid}
+            or not catalog_print._EN.fullmatch(code)):
+        return None
+    images = {image for _, _, image, _ in rows}
+    if len(images) != 1 or None in images:
+        return None
+    path = Path(images_dir) / f"{images.pop()}.jpg"
+    reference = cv2.imread(str(path)) if path.is_file() else None
+    if reference is None:
+        return None
+    # Filters of the same pixels are alternatives, never independent votes.
+    for original, minimum in ((frame, .8), (prior, .6)):
+        pair = catalog_print._aligned(original, reference)
+        if pair is None:
+            return None
+        _, _, digits, labels = catalog_print._read(pair[0], scanner.doctr_model.reco_predictor)
+        serials = {word for word, score in digits if score >= .85 and len(word) == 8 and word.isdecimal()}
+        if serials != {f"{cid:08}"} or not any(word == f"{cid:08}" and score >= .9 for word, score in digits):
+            return None
+        if not any(word == code and score >= minimum for word, score in labels):
+            return None
+        for word, score in labels:
+            if score < .45 or word in accepted or word == code.replace("-", ""):
+                continue
+            if CODE.fullmatch(word) or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{1,3}[0-9]{2,4}", word):
+                return None
+    return cid, code

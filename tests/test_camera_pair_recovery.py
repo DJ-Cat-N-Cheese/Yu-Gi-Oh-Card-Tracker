@@ -133,3 +133,40 @@ def test_primary_catalog_code_with_prior_letter_o_stays_manual(tmp_path, monkeyp
     assert match["suggestion"]["card_id"] == 123 and match["suggestion"]["set_code"] == "ABC-EN001"
     assert not match["auto_accept"]
     scanner._classic_scan.assert_not_called()
+
+
+@pytest.mark.parametrize("case", [
+    "stack", "missing_art", "wrong_serial", "weak_serial", "missing_prior_code", "other_print",
+    "foreign", "foreign_compact", "rival_heading", "rival_prior", "rival_effect", "prior_only",
+])
+def test_exposed_footer_requires_independent_projected_evidence(tmp_path, monkeypatch, case):
+    catalog = hybrid.Catalog(cards())
+    catalog.cards[234] = "Other Knight"
+    code, alias = "ABC-EN001", "ABC-ENO01"
+    evidence = hybrid.Evidence(catalog, [["Moonlight Knight", "00000234"], [code]])
+    evidence.add_frame([[], [alias]])
+    if case == "rival_heading":
+        evidence.headings.add(234)
+    if case == "rival_prior":
+        evidence._prior_codes.add("ABC-EN002")
+    if case == "rival_effect":
+        evidence.signals["stats + effect"].add(234)
+    if case == "prior_only":
+        evidence.codes.clear()
+    frame = np.zeros((720, 480, 3), np.uint8)
+    scanner = NS(doctr_model=NS(reco_predictor=None))
+    (tmp_path / "123.jpg").touch()
+    monkeypatch.setattr(cv2, "imread", lambda _: frame)
+    pair = (frame, 36)
+    monkeypatch.setattr(catalog_print, "_aligned", MagicMock(
+        side_effect=[pair, None if case == "missing_art" else pair]))
+    primary = ([], [], [("00000123", .99)], [(code, .92), (alias, .82)])
+    serial = "00000234" if case == "wrong_serial" else "00000123"
+    labels = [] if case == "missing_prior_code" else [(code, .71)]
+    rivals = {"foreign": "ABC-DE001", "foreign_compact": "ABCSP001", "other_print": "ABCEN002"}
+    if case in rivals:
+        labels.append((rivals[case], .94))
+    previous = ([], [], [(serial, .78 if case == "weak_serial" else .95)], labels)
+    monkeypatch.setattr(catalog_print, "_read", MagicMock(side_effect=[primary, previous]))
+    result = camera_read.foreground_print(scanner, frame, frame + 1, evidence, tmp_path)
+    assert result == ((123, code) if case == "stack" else None)
