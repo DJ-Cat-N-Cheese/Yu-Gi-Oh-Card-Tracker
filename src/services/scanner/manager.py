@@ -108,6 +108,7 @@ class _SharedScannerState:
         self.art_lock = threading.Lock()
         self.art_build_thread: Optional[threading.Thread] = None
         self.art_file_count = 0
+        self.verified_placement = None
         self.art_progress: Tuple[int, int] = (0, 0)
         self.art_checked_at = float("-inf")  # never checked
         self.verifier: Any = None  # ArtVerifier bound to ``scanner`` (#626)
@@ -1275,7 +1276,8 @@ class ScannerManager:
             report.update(no_card_detected=False, capture_review=reason, match_result={})
             hybrid.require_review(report)
             report["match_result"]["hybrid"]["signals"] = ["Camera frame"]
-        elif dim or gate in ("possible_copy", "same_card_again"):
+        elif dim or gate == "same_card_again" or (
+                gate == "possible_copy" and not report.get("distinct_placement")):
             reason = dim_reason if dim else gate
             report["capture_review"] = reason
             if (match or {}).get("hybrid"):
@@ -1442,6 +1444,15 @@ class ScannerManager:
                     evidence.scores.setdefault(cid, 25)
             evidence.ask_model(enhanced)
         evidence.fuse(report, frame=frame, images_dir=image_manager.images_dir)
+        if camera_pair and prior is not None and not cache_miss:
+            from src.services.scanner import catalog_print
+            try:
+                if not options.get("dim_hint") and options.get("gate_reason") in ("new_card", "possible_copy"):
+                    catalog_print.verify(report, evidence, (frame, prior), self.scanner, image_manager.images_dir,
+                                         options=options, state=self._state)
+                catalog_print.prefill_review(report, evidence)
+            except Exception as exc:
+                logger.debug("Catalog print unavailable (%s)", type(exc).__name__)
         return report
 
     def _classic_scan(self, frame, options, status_cb=None, extra_frames=None) -> Dict[str, Any]:
@@ -2158,6 +2169,10 @@ class ScannerManager:
             result.overall_confidence = float(match_res.get('overall_confidence', 0.0))
             result.auto_accept = bool(match_res.get('auto_accept', False))
             result.hybrid_verified = bool(match_res.get("hybrid_verified"))
+            result.catalog_evidence = match_res.get("catalog_evidence")
+            if result.catalog_evidence:
+                result.visual_rarity = "Unknown"
+                result.first_edition = match_res.get("edition") == "1st Edition"
             result.review_reason = match_res.get('review_reason')
             result.rarity_candidates = list(match_res.get('rarity_candidates', []))
             if match_res.get("edition"):

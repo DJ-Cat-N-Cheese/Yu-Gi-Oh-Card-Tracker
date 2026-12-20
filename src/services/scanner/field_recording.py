@@ -264,6 +264,10 @@ def record_result(options, result=None, failure=None):
         fields = {k: getattr(result, k, None) for k in (
             "card_id", "name", "set_code", "rarity", "image_id", "variant_id", "auto_accept",
             "review_reason", "language", "edition", "first_edition", "overall_confidence")}
+        proof = getattr(result, "catalog_evidence", None)
+        if proof:
+            fields["catalog_evidence"] = {k: proof[k] for k in (
+                "code_source", "rarity_source", "lower_card_excluded", "distinct_placement", "inliers") if k in proof}
         finish = (getattr(result, "hybrid", None) or {}).get("finish")
         if finish:
             # Keep visual observations separate from the catalog result. A surface

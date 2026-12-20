@@ -175,7 +175,7 @@ class VisionPair:
             return "Apple Vision accurate"
         fallback = "Apple Vision fast" if self.fast.status == "ready" else "Conventional OCR"
         status = "warming (1–3 min)" if self.status == "warming" else self.status
-        return f"{fallback} · accurate Vision {status} · review only"
+        return f"{fallback} · accurate Vision {status} · verified catalog prints may auto-add"
 
     def read(self, frame):
         self.warm()

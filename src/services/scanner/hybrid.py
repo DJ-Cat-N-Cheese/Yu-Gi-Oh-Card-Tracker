@@ -308,8 +308,8 @@ class Evidence:
         code = next(iter(self.codes)) if len(self.codes) == 1 else None
         variants = self.catalog.prints.get(code, ())
         lang = code.split("-")[1][:2] if code else None
-        conflict = bool(title.get("card_id") not in (None, cid)
-                        or match.get("conflicting_evidence") or supported_ids - {cid} or self.print_conflict or len(self.codes) > 1
+        other_conflict = bool(title.get("card_id") not in (None, cid)
+                        or match.get("conflicting_evidence") or self.print_conflict or len(self.codes) > 1
                         or self.model == "conflict" or (ranked and ranked[0] != cid))
         read = report.get("best_ocr")
         raw = (getattr(read, "set_id", None) or "").strip().upper()
@@ -319,9 +319,13 @@ class Evidence:
                 or (code and any(value and value != code for value in conflicts))
                 or (digits.isdecimal() and int(digits) != cid)
                 or getattr(read, "conflicting_reads", False)):
-            conflict = True
+            other_conflict = True
         if variants and not any(v[0] == cid for v in variants):
-            conflict = True
+            other_conflict = True
+        conflict = bool(other_conflict or supported_ids - {cid})
+        self.passcode_only_conflict = (conflict and not other_conflict
+                                       and all(not ids - {cid} for key, ids in self.signals.items()
+                                               if key != "passcode"))
         supported = self.print_supported and code and variants and not conflict and lang in LANGS
         reason = report.get("capture_review") or ("hybrid_conflict" if conflict else "hybrid_review")
         details = dict(signals=sorted(k for k, v in self.signals.items() if v),

@@ -78,6 +78,7 @@ class ScanResult(BaseModel):
     title_only: bool = False
     hybrid: Optional[Dict[str, Any]] = None
     hybrid_verified: bool = False
+    catalog_evidence: Optional[Dict[str, Any]] = None
     uploaded: bool = False
     from_placement: bool = False
     scan_image_path: Optional[str] = None # Path to the temporary warped image
@@ -114,7 +115,7 @@ def require_individual_confirmation(result: dict, reason: str) -> None:
                                             codes=[], conflict=False)
     evidence = {k: v for k, v in evidence.items() if k != "finish"}
     result.update(ambiguity_flag=True, auto_accept=False, review_reason=reason,
-                  hybrid=evidence, hybrid_verified=False, candidates=[], set_code=None, rarity="Unknown",
+                  hybrid=evidence, hybrid_verified=False, catalog_evidence=None, candidates=[], set_code=None, rarity="Unknown",
                   language="Unknown", edition="Unknown", first_edition=False, image_id=None, variant_id=None,
                   rarity_candidates=[], alt_art_candidates=[], rarity_auto_accept=False)
 

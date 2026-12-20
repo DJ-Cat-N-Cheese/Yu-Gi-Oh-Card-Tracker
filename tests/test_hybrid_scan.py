@@ -261,6 +261,17 @@ def test_queued_upload_preview_and_manual_print_change():
         assert panel.override_variant_id is None and panel.override_image_id is None
 
 
+@pytest.mark.parametrize("fast, reader", [("ready", "Apple Vision fast"), ("unavailable", "Conventional OCR")])
+@pytest.mark.parametrize("status", ["warming", "unavailable"])
+def test_hybrid_fallback_discloses_catalog_auto_adds(fast, reader, status):
+    pair = local_readers.VisionPair()
+    pair.fast.status = fast
+    pair.accurate.status = status
+    assert reader in pair.detail and status in pair.detail
+    assert "verified catalog prints may auto-add" in pair.detail
+    assert "review only" not in pair.detail
+
+
 def test_accurate_reader_warming_and_failure_leave_fast_available():
     pair = local_readers.VisionPair()
     pair.fast = MagicMock(status="ready")

@@ -2551,7 +2551,10 @@ class ScanPage:
             )
             return "queued_review"
 
-        ui.notify("Scan Successful!", type='positive', timeout=3000)
+        proof = res.get("catalog_evidence")
+        message = (f"{res['set_code']} ({proof['code_source']}) · Catalog rarity: {res['rarity']}"
+                   if proof else "Scan Successful!")
+        ui.notify(message, type='positive', timeout=3000)
         await self.on_card_confirmed(res)
         return "auto_accepted"
 
@@ -2974,6 +2977,10 @@ class ScanPage:
                 if options["dim_hint"]:
                     reason = "dim_possible_copy" if reason in ("possible_copy", "dim_possible_copy") else "dim_review"
                 options["gate_reason"] = reason
+                # The gate holds its per-page lock until submission succeeds.
+                gate = getattr(self, "capture_gate", None)
+                if gate is not None:
+                    options["placement_index"] = gate.accepted + 1
                 return submit(
                     [prior, content] if prior else content,
                     options,
