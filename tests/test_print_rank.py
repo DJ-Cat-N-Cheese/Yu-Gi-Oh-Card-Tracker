@@ -134,3 +134,14 @@ def test_localized_reference_round_trip(codes, index, monkeypatch, tmp_path):
     assert variant.set_code == "ABC-DE023" and variant.entries[0].language == "DE"
     assert variant.rarity == choice.row["rarity"]
     assert page._apply_review_resolution(result, "REMOVE")
+
+
+@pytest.mark.parametrize("other_owner", [123, 234])
+def test_never_fold_an_alias_listed_for_any_card(other_owner):
+    db = catalog()
+    alias = "ABC-ENO29"
+    db.prints[alias].add((other_owner, "Rare", other_owner, "other"))
+    db.codes_by_card[other_owner].add(alias)
+    evidence = Evidence(db, [["Professor of Frost", "00000123"], ["ABC-EN029"]])
+    evidence.add_frame([[], [alias]])
+    assert not evidence.print_rank.resolve(evidence, 123).get("ranked_print_auto")

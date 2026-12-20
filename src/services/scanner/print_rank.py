@@ -52,6 +52,7 @@ class PrintRank:
             # competing codes for this identity or invent a missing digit.
             if (other[:-3] != code[:-3] or not re.fullmatch("[0-9O]{3}", other[-3:])
                     or sum(a != b for a, b in zip(other[-3:], code[-3:])) != 1
+                    or ("O" in other[-3:] and evidence.catalog.prints.get(other))
                     or any(r[0] == cid for r in evidence.catalog.prints.get(other, ()))):
                 return {}
         # Eligibility for an independent spatial check, never authority to add.

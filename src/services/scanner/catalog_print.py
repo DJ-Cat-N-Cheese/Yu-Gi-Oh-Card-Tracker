@@ -528,14 +528,22 @@ def _accept(report, catalog, cid, resolution, proof, edition_score, print_score,
                           overall_confidence=confidence))
 
 
-def _aligned_scores(reading, catalog, cid, code):
+def _aligned_scores(reading, catalog, cid, code, allow_zero=False):
     """Retries improve legibility but never constitute independent votes."""
     digit, edition, serial, labels = reading
     serial_score = max((s for w, s in serial if w == f"{cid:08}"), default=0.)
     phrase = max((s for w, s in edition if re.fullmatch(r"(?:1|1ST|ST|S)?EDITION", w)), default=0.)
     marker = max((s for w, s in digit if w in ("1", "1ST")), default=0.)
     strength = max((s for w, s in labels if w == code), default=0.)
-    if (serial_score < .95 or strength < .85 or not (phrase >= .95 or marker >= .95 and phrase >= .7)
+    # Native OCR already read the literal catalog code. A second reader can
+    # corroborate its numeric suffix with O only when that spelling is absent
+    # across all catalog owners. Never convert a prefix or language marker.
+    alias = code[:-3] + "O" + code[-2:] if allow_zero and code[-3] == "0" else None
+    alias_score = max((s for w, s in labels if w == alias), default=0.)
+    if alias_score and catalog.prints.get(alias):
+        return
+    if (serial_score < .95 or (strength < .85 and alias_score < .8)
+            or not (phrase >= .95 or marker >= .95 and phrase >= .7)
             or any(w.isdecimal() and len(w) == 8 and int(w) != cid and s >= .8 for w, s in serial)
             or any(re.search(r"LIMIT|2ND|AUFLAGE", w) and s > .5 for w, s in digit + edition)):
         return
@@ -543,12 +551,16 @@ def _aligned_scores(reading, catalog, cid, code):
         clean = _clean_veto(word)
         if score < .45 or clean == code:
             continue
+        if catalog.prints.get(clean):
+            return
+        if word == alias:
+            continue
         if clean not in catalog.prints and (code.endswith(clean) or (
                 code[-3] == "0" and clean == code[:-3] + "O" + code[-2:] and score < strength)):
             continue
         if CODE.fullmatch(clean) or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{2,4}", clean):
             return
-    return strength, max(marker, phrase)
+    return max(strength, alias_score), max(marker, phrase)
 
 
 def edition_conflict(*exposures):
@@ -603,12 +615,18 @@ def verify_ranked(report, evidence, frames, zones, scanner, images_dir):
         return
     scanner.get_doctr(local_only=True)
     inliers, strengths, editions = [], [], []
+    consistent = (not detail.get("conflict")
+                  and (evidence.codes | evidence._prior_codes) <= {code, code[:-3] + "O" + code[-2:]})
     for frame in frames:
         aligned = _aligned(frame, reference)
         if not aligned or aligned[1] < 30 or not all(_visible(aligned[0], k) for k in _REGIONS):
             return
         reading = _read(aligned[0], scanner.doctr_model.reco_predictor, True, wide=True)
-        scores = _aligned_scores(reading, catalog, cid, code)
+        # A fuzzy heading needs a literal projected reading alongside the alias.
+        literal = any(w == code and s >= .45 for w, s in reading[3])
+        allow_zero = consistent and (evidence.signals["title"] == {cid}
+                                     or (literal and evidence.signals["similar title"] == {cid}))
+        scores = _aligned_scores(reading, catalog, cid, code, allow_zero)
         if not scores:
             return
         inliers.append(aligned[1])

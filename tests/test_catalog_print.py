@@ -573,3 +573,22 @@ def test_review_edition_requires_matching_footer(catalog, text, expected):
     assert bool(cp.review_edition(evidence, zones, None, CID)) == expected
     assert cp.review_edition(evidence, zones, None, CID + 1) is None
     assert cp.review_edition(evidence, zones, [["LIMITED", "Edition"], []], CID) is None
+
+
+@pytest.mark.parametrize("case", ["match", "listed", "wrong_digit", "language", "weak", "serial",
+                                  "edition", "other_print", "prefix", "no_alias_permission"])
+def test_ranked_zero_requires_unique_physical_suffix(catalog, case):
+    code, alias = "BOX1-EN057", "BOX1-ENO57"
+    catalog.prints[code].add(ROW)
+    if case == "listed":
+        catalog.prints[alias].add((CID + 1, "Rare", CID + 1, "other"))
+    label = {"wrong_digit": "BOX1-ENO58", "language": "BOX1-DEO57",
+             "prefix": "B0X1-ENO57"}.get(case, alias)
+    reading = words(label, serial=str(CID + (case == "serial")),
+                    edition="Limited Edition" if case == "edition" else "Edition",
+                    confidence=.4 if case == "weak" else .83)
+    reading[3].append((code, .59))
+    if case == "other_print":
+        reading[3].append((CODE, .97))
+    result = cp._aligned_scores(reading, catalog, CID, code, case != "no_alias_permission")
+    assert bool(result) == (case == "match")
