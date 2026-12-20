@@ -211,6 +211,7 @@ class Evidence:
         self.signals, self.codes, self.scores = catalog.collect(zones)
         self.frames = 1
         self.model = None
+        self.model_attempted = False
         self.print_conflict = False
         self.primary = self.exact_ids()
         self.native_title = set(self.signals["title"])
@@ -323,6 +324,9 @@ class Evidence:
         return [cid for cid, score in self.scores.most_common(3) if score >= 25]
 
     def ask_model(self, frame):
+        if self.model_attempted:
+            return
+        self.model_attempted = True
         names = {self.catalog.cards[k]: k for k in self.ranked()}
         reply = qwen_read(frame, list(names))
         self.model = "unavailable"
@@ -511,3 +515,94 @@ def require_review(report, abstain=False):
         "suggestion": {"card_id": old.get("card_id"), "name": old.get("name") or "Unknown Card"},
         "candidates": [], "auto_accept": False, "ambiguity": True, "review_reason": reason,
     }
+
+
+def _model_view(frame):
+    """Keep title pixels and magnify up to three candidate print lines in one request."""
+    import cv2
+    import numpy as np
+    from src.services.scanner.line_review import _strips
+
+    h, w = frame.shape[:2]
+    if w >= h or h < 960:
+        return frame
+    parts = [cv2.resize(frame[:int(h * .32)], (560, 320), interpolation=cv2.INTER_AREA)]
+    for strip in _strips(frame):
+        band = strip[22:99]
+        strong = cv2.addWeighted(band, 2, cv2.GaussianBlur(band, (0, 0), 2), -1, 0)
+        parts.append(cv2.resize(strong, (560, 154), interpolation=cv2.INTER_CUBIC))
+    return np.vstack(parts) if len(parts) > 1 else frame
+
+
+def model_review(report, evidence, frame, prior, scanner, images_dir):
+    """Opt-in, manual only. No shortlist to echo, no model-only printing."""
+    match = report.get("match_result") or {}
+    detail = match.get("hybrid") or {}
+    suggestion = match.get("suggestion") or {}
+    current = suggestion.get("card_id")
+    if (evidence.model_attempted or evidence.model or report.get("incomplete_index")
+            or match.get("auto_accept")
+            or match.get("hybrid_verified") or match.get("identity_confident")
+            or match.get("candidates") or suggestion.get("set_code")
+            or detail.get("finish") or detail.get("localized")):
+        return
+    catalog = evidence.catalog
+    token = next(iter(evidence.codes)) if len(evidence.codes) == 1 else None
+    language = report.get("language_analysis") or {}
+    # Only revisit a known identity when a single observed code is missing
+    # a second reader. A competing printing can never be settled by the model.
+    check_code = (current and token and not detail.get("conflict") and not detail.get("print_unresolved")
+                  and not evidence.print_conflict and not evidence.needs_local_review()
+                  and re.fullmatch(r"[A-Z0-9]{2,6}-EN[0-9]{3}", token)
+                  and evidence._strip_scores.get(token, 1.) >= .45
+                  and evidence.supported_ids() == {current}
+                  and {row[0] for row in catalog.prints.get(token, ())} == {current}
+                  and not evidence._prior_codes - {token} and not set(detail.get("codes", [])) - {token}
+                  and not set(detail.get("projected_words", [])) - {token}
+                  and not any(v and v != token for v in (report.get("strip_code"),
+                                                         getattr(report.get("best_ocr"), "set_id", None)))
+                  and (language.get("confidence", 0) < .9 or language.get("language") == "EN"))
+    if current and not detail.get("conflict") and not check_code:
+        return
+    evidence.model_attempted = True
+    reply = qwen_read(_model_view(frame), [])
+    if not reply:
+        return
+    title, code, _ = reply
+    key = normalize_card_name(title)
+    ids = set(catalog.title_ids(key))
+    if len(key) < 5 or len(ids) != 1:
+        return
+    cid = next(iter(ids))
+    if cid not in catalog.cards or any(owner != cid for owner, *_ in catalog.prints.get(code, ())):
+        return
+    if check_code:
+        if cid != current or token != code:
+            return
+    elif current == cid:
+        return
+    from src.services.scanner.camera_read import aligned_headings
+
+    candidates = ids | evidence.supported_ids()
+    if current:
+        candidates.add(current)
+    if aligned_headings(frame, catalog, images_dir, candidates) != ids:
+        return
+    if current and cid != current and (
+            prior is None or aligned_headings(prior, catalog, images_dir, candidates) != ids):
+        return
+
+    evidence.model = "suggestion"
+    evidence.allow_auto = False
+    reason = report.get("capture_review") or match.get("review_reason") or "hybrid_review"
+    details = dict(detail, frames=evidence.frames, model=evidence.model,
+                   conflict=bool(detail.get("conflict") or candidates - ids),
+                   signals=[*detail.get("signals", ()), "Local model title and foreground artwork"])
+    details.setdefault("codes", sorted(evidence.codes)[:3])
+    details["choices"] = list(dict.fromkeys([catalog.cards[cid], *detail.get("choices", ())]))[:3]
+    report.update(no_card_detected=False, review_reason=reason, match_result=dict(
+        hybrid=details, suggestion=dict(card_id=cid, name=catalog.cards[cid], set_code=token if check_code else None),
+        auto_accept=False, candidates=[], ambiguity=True, review_reason=reason))
+    if check_code:
+        details["signals"].append("Primary print code corroborated by local model")
+        finish_review(report["match_result"], catalog.prints[token], frame, images_dir)
