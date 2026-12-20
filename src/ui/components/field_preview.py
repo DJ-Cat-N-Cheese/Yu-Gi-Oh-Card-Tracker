@@ -21,11 +21,15 @@ _FRAME = """(() => {
         return 'waiting';
     video._lastPreviewTime = video.currentTime;
     const c = document.createElement('canvas');
-    const scale = Math.min(1, 1280 / video.videoWidth, 720 / video.videoHeight);
+    const scale = Math.min(1, 1920 / video.videoWidth, 1080 / video.videoHeight);
     c.width = Math.round(video.videoWidth * scale);
     c.height = Math.round(video.videoHeight * scale);
     c.getContext('2d').drawImage(video, 0, 0, c.width, c.height);
-    return c.toDataURL('image/jpeg', 0.87);
+    for (const q of [0.92, 0.82, 0.65, 0.48, 0.3]) {
+        const url = c.toDataURL('image/jpeg', q);
+        if (url.length <= 940000) return url;
+    }
+    return 'waiting';
 })()"""
 
 
