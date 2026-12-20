@@ -241,6 +241,29 @@ def _moving_border_glints(cards, cv, np):
     return min(left, right) >= .0005 and max(left, right) >= .002
 
 
+def _diagonal_surface(cards, cv, np):
+    """Confirm repeated diagonal texture outside the art in both exposures.
+
+    A steady card may not move enough to show shifting reflections. Compare
+    opposite diagonals at two spacings and require the same orientation in
+    the illustration and on both rails. Plain borders give no evidence.
+    """
+    for card in cards:
+        for x0, x1 in ((24, 56), (614, 646), (98, 578)):
+            image = cv.cvtColor(card[195:679, x0:x1], cv.COLOR_BGR2GRAY).astype("float32")
+            fine = image - cv.GaussianBlur(image, (0, 0), 2)
+            if (fine > 28).mean() < .001:
+                return False
+            middle = fine[9:-9, 9:-9]
+            power = max(1., float(np.sum(middle ** 2)))
+            for d in (4, 8):
+                left = fine[9+d:d-9, 9-d:-9-d]
+                right = fine[9+d:d-9, 9+d:d-9]
+                if np.sum(middle * (left - right)) / power < .04:
+                    return False
+    return True
+
+
 def compare_finish(match, frame, prior, images_dir):
     """Narrow a review shortlist only. Never assign a variant from reflections."""
     detail = match.get("hybrid") or {}
@@ -273,11 +296,17 @@ def compare_finish(match, frame, prior, images_dir):
         cards = [_align(sample, path, cv2, np) for sample in (frame, prior)]
         if any(card is None for card in cards):
             continue
-        if _moving_border_glints(cards, cv2, np):
-            finish["signals"].append("Changing reflections on both card borders")
-            single = set(finish.get("suggested") or ())
-            if single and single.isdisjoint(candidates):
-                finish.update(suggested=[], reason="Conflicting foil cues. Check the finish in person.")
-            else:
-                finish.update(suggested=candidates, reason="Check the foil pattern beyond the artwork.")
+        if _diagonal_surface(cards, cv2, np):
+            signal = "Diagonal texture across artwork and both borders in both frames"
+            candidates = [label for label in candidates if label.casefold() == "platinum secret rare"]
+        elif _moving_border_glints(cards, cv2, np):
+            signal = "Changing reflections on both card borders"
+        else:
+            return
+        finish["signals"].append(signal)
+        single = set(finish.get("suggested") or ())
+        if not candidates or (single and single.isdisjoint(candidates)):
+            finish.update(suggested=[], reason="Conflicting foil cues. Check the finish in person.")
+        else:
+            finish.update(suggested=candidates, reason="Check the foil pattern beyond the artwork.")
         return

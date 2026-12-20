@@ -300,3 +300,17 @@ def test_registered_static_borders_are_not_changing_reflections():
         face[205:643, x] = 220
     for offset in (1, 4):
         assert not finish._moving_border_glints([face, np.roll(face, offset, axis=1)], cv, np)
+
+
+def test_diagonal_surface_requires_both_borders_artwork_and_both_exposures():
+    cv = pytest.importorskip("cv2")
+    y, x = np.indices((978, 670))
+    bright = ((x + y) % 12 == 0)
+    a = np.repeat(np.where(bright, 240, 110).astype(np.uint8)[:, :, None], 3, axis=2)
+    b = cv.convertScaleAbs(a, alpha=.9)
+    assert finish._diagonal_surface((a, b), cv, np)
+    for start, end in [(24, 56), (614, 646), (98, 578)]:
+        smooth = b.copy()
+        smooth[:, start:end] = 100
+        assert not finish._diagonal_surface((a, smooth), cv, np)
+    assert not finish._diagonal_surface((a, cv.flip(b, 1)), cv, np)
