@@ -69,7 +69,10 @@ def mount_field_preview(rotation):
             await stop()
 
     async def check():
-        controls.set_visibility(await asyncio.to_thread(preview.enabled))
+        try:
+            controls.set_visibility(await asyncio.to_thread(preview.prepare))
+        except OSError:
+            controls.set_visibility(False)
 
     with ui.column().classes('gap-1 w-full').style('color: #fbbf24') as controls:
         controls.set_visibility(False)

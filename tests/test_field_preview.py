@@ -42,3 +42,31 @@ def test_private_preview(tmp_path):
     assert not p.latest.exists()
     p.directory.chmod(0o755)
     assert not p.start(a)
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='Mac lab')
+def test_idle_expiry_and_crash_cleanup(tmp_path):
+    p = FieldPreview(tmp_path / 'lab')
+    p.directory.mkdir(mode=0o700)
+    p.latest.write_text('stale')
+    (p.directory / '.pending').write_text('interrupted')
+    assert p.prepare()
+    assert not list(p.directory.iterdir())
+
+    a, b = object(), object()
+    with patch('src.services.scanner.field_preview.threading.Timer') as timer:
+        assert p.start(a) and p.save(a, frame(), 0)
+        delay, expire = timer.call_args.args
+        assert delay == 600
+        timer.return_value.start.assert_called_once()
+        args = timer.call_args.kwargs['args']
+        second = FieldPreview(p.directory)
+        assert second.prepare() and not second.start(b)
+        assert p.latest.exists()
+        expire(*args)  # No next poll or save required.
+        assert not p.latest.exists()
+        assert p.start(b) and p.save(b, frame(), 180)
+        expire(*args)
+        assert p.latest.exists()
+        p.stop(b)
+        assert not p.latest.exists()

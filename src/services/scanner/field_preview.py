@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import stat
-import tempfile
 import threading
 import time
 
@@ -21,6 +20,8 @@ class FieldPreview:
         self._lock = threading.Lock()
         self._owner = None
         self._deadline = 0.0
+        self._fd = None
+        self._expiry = None
 
     def enabled(self):
         if os.name != 'posix':
@@ -32,23 +33,71 @@ class FieldPreview:
         return (stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
                 and stat.S_IMODE(info.st_mode) == 0o700)
 
+    def _claim(self):
+        """Hold an advisory lock across scanner processes, including during cleanup."""
+        import fcntl
+
+        fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self._purge(fd)
+            return fd
+        except BlockingIOError:
+            os.close(fd)
+            return None
+        except Exception:
+            os.close(fd)
+            raise
+
+    def _purge(self, fd):
+        for name in (self.latest.name, '.pending'):
+            try:
+                os.unlink(name, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+
+    def prepare(self):
+        """After a hard crash a frame may remain until the next scan page opens."""
+        with self._lock:
+            if not self.enabled():
+                return False
+            if self._owner is None:
+                fd = self._claim()
+                if fd is not None:
+                    os.close(fd)
+            return True
+
     def start(self, owner):
         with self._lock:
             if owner is None or not self.enabled():
                 return False
-            if self._owner is not None and time.monotonic() < self._deadline:
+            if self._owner is not None:
+                if time.monotonic() < self._deadline:
+                    return False
+                self._release()
+            self._fd = self._claim()
+            if self._fd is None:
                 return False
-            self.latest.unlink(missing_ok=True)
             self._owner = owner
             self._deadline = time.monotonic() + MAX_SECONDS
+            self._expiry = threading.Timer(MAX_SECONDS, self.stop, args=(owner,))
+            self._expiry.daemon = True
+            self._expiry.start()
             return True
+
+    def _release(self):
+        self._expiry.cancel()
+        self._owner = None
+        try:
+            self._purge(self._fd)
+        finally:
+            os.close(self._fd)
+            self._fd = None
 
     def stop(self, owner):
         with self._lock:
             if owner is not None and self._owner is owner:
-                self._owner = None
-                if self.enabled():
-                    self.latest.unlink(missing_ok=True)
+                self._release()
 
     def save(self, owner, url, rotation):
         from PIL import Image
@@ -71,16 +120,16 @@ class FieldPreview:
             if self._owner is not owner or not self.enabled():
                 return False
             if time.monotonic() >= self._deadline:
-                self._owner = None
-                self.latest.unlink(missing_ok=True)
+                self._release()
                 return False
-            with tempfile.NamedTemporaryFile('w', dir=self.directory, delete=False) as f:
-                try:
+            fd = os.open('.pending', os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=self._fd)
+            try:
+                with os.fdopen(fd, 'w') as f:
                     json.dump(dict(jpeg=jpeg, rotation=rotation, captured_at=time.time()), f)
-                    f.close()
-                    os.replace(f.name, self.latest)
-                finally:
-                    Path(f.name).unlink(missing_ok=True)
+                os.replace('.pending', self.latest.name, src_dir_fd=self._fd, dst_dir_fd=self._fd)
+            except OSError:
+                self._release()
+                raise
             return True
 
 
