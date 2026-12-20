@@ -355,7 +355,7 @@ function _computeFrameMetrics(video) {
     // Reticle ROI (center 56% x 84%)
     const rx0 = Math.floor(W * 0.22), rx1 = Math.floor(W * 0.78);
     const ry0 = Math.floor(H * 0.08), ry1 = Math.floor(H * 0.92);
-    let edgeSum = 0, edgeCount = 0;
+    let edgeSum = 0, edgeCount = 0, fineSum = 0;
     let cxSum = 0, cySum = 0, wSum = 0;
     let minX = rx1, maxX = rx0, minY = ry1, maxY = ry0;
     const hist = new Float32Array(16);
@@ -372,6 +372,8 @@ function _computeFrameMetrics(video) {
             const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
             const gy = Math.abs(gray[idx + W] - gray[idx - W]);
             const grad = gx + gy;
+            // A broad shadow or a hand can have strong edges but little fine texture.
+            fineSum += Math.abs(4 * g - gray[idx - 1] - gray[idx + 1] - gray[idx - W] - gray[idx + W]);
             edgeSum += grad;
             edgeCount += 1;
             if (grad > 28) {
@@ -386,6 +388,7 @@ function _computeFrameMetrics(video) {
         }
     }
     const meanEdge = edgeCount > 0 ? (edgeSum / edgeCount) : 0;
+    const fineDetail = fineSum / roiPixels;
     const luminance = graySum / roiPixels;
     const contrast = Math.sqrt(Math.max(0, graySquares / roiPixels - luminance ** 2));
     // Bounded gain on the edge measurement only. Retain the original
@@ -437,7 +440,7 @@ function _computeFrameMetrics(video) {
         borderSample[bi++] = gray[ty * W + (rx1 - 1)];
     }
 
-    return { cardPresent, motionMad, rawMotionMad, meanEdge, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
+    return { cardPresent, motionMad, rawMotionMad, meanEdge, fineDetail, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
 }
 
 function _hammingHex64(a, b) {
@@ -484,6 +487,9 @@ function consumeManualPlacement() {
     window._hfRetries = 0;
     window._hfRetryBase = null;
     window._hfAfterMotion = false;
+    window._hfStillSince = null;
+    window._hfLastMotion = null;
+    window._hfSawSweep = false;
     window._hfEpoch = (window._hfEpoch || 0) + 1;
     window._hfSettleCount = window._hfSwapCandidateCount = window._hfDisruptionCount = 0;
     window._hfPeakEdge = 0;
@@ -588,7 +594,25 @@ function startHandsFreeLoop() {
         }
         const delay = window._hfRetryBase ? window._hfRetryDelay : 650;
         const attemptGap = now - (window._hfLastCaptureAt ?? -Infinity);
-        const cooled = attemptGap >= delay;
+        // Let a dim, low-detail transition clear before locking this placement.
+        // Sharp, well-exposed replacements keep the three-observation fast path.
+        if (gap > 350) {
+            window._hfLastMotion = null;
+            window._hfSawSweep = false;
+        }
+        if (m.motionMad > 5) {
+            window._hfSawSweep = window._hfLastMotion !== null && now - window._hfLastMotion <= 300;
+            window._hfLastMotion = now;
+        }
+        if (gap > 350 || !m.cardPresent || m.motionMad > 5) window._hfStillSince = null;
+        else if (window._hfStillSince === null) window._hfStillSince = now;
+        const stillMs = now - (window._hfStillSince ?? now);
+        const weak = m.luminance < 30 || (m.luminance < 40 && m.fineDetail < 22);
+        // After a visible sweep, three normal timer intervals suffice. At
+        // startup or after a single jump, allow a longer pause for the hand
+        // to clear. Strong fine detail immediately restores normal cadence.
+        const settleMs = weak ? (window._hfSawSweep ? 225 : 500) : 0;
+        const cooled = attemptGap >= delay && stillMs >= settleMs;
         if (window._hfState === 'idle' || window._hfState === 'settling') {
             if (!m.cardPresent) {
                 window._hfRetryTrigger = null;
@@ -674,7 +698,7 @@ function startHandsFreeLoop() {
         window._hfPreviousCapture = null;
         if (!shouldCapture && m.cardPresent && m.motionMad <= 5.0 &&
             (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
-            attemptGap >= delay - 150) {
+            attemptGap >= delay - 150 && stillMs >= settleMs - 90) {
             const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
             if (generation !== window._hfGeneration || epoch !== window._hfEpoch) return;
             window._hfPreviousCapture = {image, time: now, hash: m.dhashHex};
@@ -694,6 +718,8 @@ function startHandsFreeLoop() {
             window._hfAttempt = window._hfLastCaptureAt;
             window._hfRetryTrigger = trigger;
             window._hfLocked = m;
+            window._hfLastMotion = null;
+            window._hfSawSweep = false;
             window._hfState = 'locked';
             window._hfSettleCount = 0;
             window._hfDisruptionCount = 0;

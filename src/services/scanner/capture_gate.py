@@ -232,17 +232,18 @@ class CaptureGate:
     def _same_placement(self, h: int, thumb: Any) -> tuple:
         """Compare only to the accepted frame, never a chain of rejected proposals."""
         if self._placement is None:
-            return False, None, None, False
+            return False, None, None
         previous_hash, previous_thumb = self._placement
         distance = hamming(h, previous_hash)
         ncc = None
         if previous_thumb is not None and thumb is not None:
             ncc = float((thumb * previous_thumb).sum())
-        # A hash collision with very different texture should not hide a swap.
-        same_hash = distance <= self.config.dup_bits and (ncc is None or ncc >= .75)
+        # Glare and a common card frame can dominate the hash. With texture
+        # available, require strong correlation or registered local agreement.
+        same_hash = distance <= self.config.dup_bits and ncc is None
         near = distance <= self.config.near_bits and ncc is not None and ncc >= self.config.dup_ncc
         registered = not near and _matching_art(previous_thumb, thumb)
-        return same_hash or near or registered, distance, ncc, registered
+        return same_hash or near or registered, distance, ncc
 
     def decide_signature(self, sharp: float, h: int, thumb: Any = None, trigger: str = "",
                          absent_ms: Optional[float] = None, now: Optional[float] = None,
@@ -253,7 +254,7 @@ class CaptureGate:
         cfg = self.config
         now = time.monotonic() if now is None else now
         with self._lock:
-            same, dist, ncc, registered = self._same_placement(h, thumb)
+            same, dist, ncc = self._same_placement(h, thumb)
             since = (now - self._last_at) if self._last_at is not None else None
             if force:
                 ok, reason = True, "forced_copy"
@@ -265,13 +266,14 @@ class CaptureGate:
             elif same:
                 if absent_ms is not None and absent_ms >= cfg.leave_ms:
                     ok, reason = True, "same_card_again"
-                elif (trigger == "settled_after_motion" and not registered
-                      and ncc is not None and ncc < .90):
-                    # Opt-in stack mode. Motion can be a passing hand. Require
-                    # human review, never convert a repeated frame into an add.
-                    ok, reason = True, "possible_copy"
                 else:
                     ok, reason = False, "duplicate"
+            elif (ncc is not None and ncc >= .75 and dist is not None
+                  and (dist <= cfg.dup_bits or (trigger == "settled_after_motion" and dist <= cfg.near_bits))):
+                # Similar framing with conflicting local texture. Always
+                # review a hash collision. Stack mode extends this to near
+                # matches after motion. Neither can authorize an auto-add.
+                ok, reason = True, "possible_copy"
             else:
                 ok, reason = True, "new_card"
             if ok and (sharp < cfg.min_sharpness or (mean is not None and mean < 60)):

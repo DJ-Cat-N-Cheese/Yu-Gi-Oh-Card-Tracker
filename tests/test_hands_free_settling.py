@@ -170,6 +170,7 @@ function sample(low, high) {
     return _computeFrameMetrics({});
 }
 const dim = sample(17, 39);
+assert.ok(Number.isFinite(dim.fineDetail) && dim.fineDetail > 0);
 assert.ok(dim.meanEdge < 14 && dim.focusEdge >= 14);
 assert.ok(dim.boosted && dim.cardPresent);
 assert.ok(!sample(20, 24).cardPresent);
@@ -180,3 +181,65 @@ assert.ok(flicker.rawMotionMad > 4 && flicker.motionMad < 1);
 assert.ok(sample(155,23).motionMad > 14);
 """
     subprocess.run([node, "-"], input=metrics + harness, text=True, timeout=10, check=True)
+
+
+def test_dim_occlusion_requires_continuous_stability_but_sharp_swap_stays_fast():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for the browser loop test")
+    source = (Path(__file__).resolve().parents[1] / "src/ui/scan.py").read_text(encoding="utf-8")
+    loop = source[source.index("function _hammingHex64"):source.index("async function startCamera")]
+    harness = """
+const assert = require('node:assert/strict');
+const window = {handsFreeEnabled:true, scannerVideo:{readyState:4}};
+let tick, now=4000;
+const performance = {now:()=>now}, setInterval = fn=>{tick=fn; return 1}, clearInterval=()=>{};
+const events = [], emitEvent=(_,p)=>events.push(p), updateHudDom=()=>{};
+const captureSingleFrame=async()=>'jpeg';
+const state = {cardPresent:true, luminance:35, meanEdge:20, fineDetail:10, motionMad:0,
+               dhashHex:'0123456789abcdef', borderSample:Array(64).fill(0), hist:Array(16).fill(0)};
+const _computeFrameMetrics=()=>({...state});
+async function advance(n) {
+    for(let i=0;i<n;i++) { now+=75; await tick() }
+}
+(async()=>{
+    startHandsFreeLoop();
+    await advance(6);  // stationary hand with strong outline but little detail
+    assert.equal(events.length,0);
+    setHandsFreeConfig(true,true,false,0);
+    await advance(1);
+    setHandsFreeConfig(true,false,false,0);
+    await advance(3);
+    assert.equal(events.length,0);
+    state.motionMad=16;
+    await advance(1);
+    state.motionMad=0;
+    state.fineDetail=30;
+    await advance(3);
+    assert.equal(events.length,1);
+    await advance(12);
+    state.dhashHex='fedcba9876543210';
+    state.motionMad=12;
+    state.luminance=23;
+    await advance(1);
+    state.motionMad=0;
+    await advance(6);
+    assert.equal(events.length,1);
+    await advance(3);
+    assert.equal(events.length,2);
+    assert.equal(events[1].trigger,'different_card_dhash');
+    await advance(40);
+    assert.equal(events.length,2);
+    // A visible sweep earns a shorter confirmation for the dim replacement.
+    state.dhashHex='0123456789abcdef';
+    state.motionMad=18;
+    await advance(2);
+    state.motionMad=0;
+    await advance(3);
+    assert.equal(events.length,2);
+    await advance(1);
+    assert.equal(events.length,3);
+    assert.equal(events[2].trigger,'settled_after_motion');
+})().catch(err=>{console.error(err); process.exitCode=1});
+"""
+    subprocess.run([node, "-"], input=loop + harness, text=True, timeout=10, check=True)

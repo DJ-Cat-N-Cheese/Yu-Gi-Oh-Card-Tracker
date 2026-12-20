@@ -162,3 +162,37 @@ def test_shared_desk_strip_does_not_count_as_matching_art():
         frame = desk.copy()
         frame[128:593, 538:883] = cv2.resize(rng.integers(0, 255, (52, 48, 3), dtype=np.uint8), (345, 465))
         assert gate.decide(frame, now=i).accepted
+
+
+def test_common_glare_and_desk_do_not_hide_a_replacement():
+    rng = np.random.default_rng(42)
+
+    def card():
+        frame = np.full((720, 1280), 225, np.uint8)
+        art = rng.integers(10, 200, (36, 28), np.uint8)
+        frame[90:630, 410:870] = cv2.resize(art, (460, 540))
+        cv2.rectangle(frame, (725, 200), (932, 410), 255, -1)  # fixed reflection
+        cv2.rectangle(frame, (380, 484), (460, 603), 30, -1)
+        return frame
+
+    first, replacement = card(), card()
+    gate = CaptureGate()
+    assert gate.decide(first, now=0).accepted
+    decision = gate.decide(replacement, now=1, trigger="different_card_dhash")
+    assert decision.distance <= gate.config.dup_bits
+    assert .75 <= decision.ncc < gate.config.dup_ncc
+    assert decision.accepted and decision.reason == "possible_copy"
+    assert gate.decide(replacement, now=2, trigger="settled_after_motion").reason == "duplicate"
+
+
+def test_stack_mode_extends_review_to_near_hash_after_motion():
+    from src.services.scanner.capture_gate import thumbnail
+
+    first, second = (thumbnail(cv2.cvtColor(_scene(seed), cv2.COLOR_BGR2GRAY)) for seed in range(2))
+    # Shared framing, distinct central texture. Supply a controlled near hash.
+    assert .75 < (first * second).sum() < .95
+    for trigger, reason in [("initial_present", "new_card"), ("settled_after_motion", "possible_copy")]:
+        gate = CaptureGate()
+        assert gate.decide_signature(100, 0, first, now=0).accepted
+        result = gate.decide_signature(100, (1 << 14) - 1, second, trigger=trigger, now=1)
+        assert result.accepted and result.reason == reason
