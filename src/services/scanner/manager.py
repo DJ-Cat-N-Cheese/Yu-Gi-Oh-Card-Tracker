@@ -1542,6 +1542,11 @@ class ScannerManager:
             evidence.allow_auto = False
         evidence.fuse(report, frame=frame, images_dir=image_manager.images_dir)
         ranked = (report.get("match_result") or {}).get("hybrid", {})
+        if ranked:
+            cid = report["match_result"].get("suggestion", {}).get("card_id")
+            edition = catalog_print.review_edition(evidence, zones, extra, cid)
+            if edition:
+                ranked["edition"] = edition
         verify_rank = ranked_live and fast and ranked.get("ranked_print_auto")
         if (single or camera_pair or verify_rank) and not cache_miss:
             try:
@@ -2234,11 +2239,13 @@ class ScannerManager:
         frame_count: int = 1,
     ) -> ScanResult:
         if (match_res or {}).get("hybrid"):
+            first = match_res["hybrid"].get("edition") == "1st Edition"
             return ScanResult(**match_res["suggestion"], hybrid=match_res["hybrid"],
                               ambiguity_flag=True, review_reason=match_res["review_reason"],
                               rarity_candidates=match_res.get("rarity_candidates", []),
                               language=match_res["hybrid"].get("localized", {}).get("language", "Unknown"),
-                              edition="Unknown", visual_rarity="Unknown",
+                              edition="1st Edition" if first else "Unknown", first_edition=first,
+                              edition_confidence=.95 if first else 0., visual_rarity="Unknown",
                               exit_tier=exit_tier, frame_count=frame_count)
         title = (match_res or {}).get("title_review")
         if title:

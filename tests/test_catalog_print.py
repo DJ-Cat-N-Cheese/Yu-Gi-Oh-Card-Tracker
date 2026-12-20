@@ -561,3 +561,15 @@ def test_prior_edition_conflict_detects_split_label_without_blocking_effect_text
     assert not cp.edition_conflict(primary, None)
     assert cp.edition_conflict(primary, [["12345678 Limited", "Edition"], []])
     assert cp.edition_conflict(primary, [[], ["2nd Edition"]])
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Edition", True), ("1st Edition", True), ("1. Auflage", True),
+    ("LIMITED EDITION", False), ("", False), ("2nd Edition", False),
+])
+def test_review_edition_requires_matching_footer(catalog, text, expected):
+    zones = [["Sample Monster", f"{CID} {text}"], []]
+    evidence = Evidence(catalog, zones)
+    assert bool(cp.review_edition(evidence, zones, None, CID)) == expected
+    assert cp.review_edition(evidence, zones, None, CID + 1) is None
+    assert cp.review_edition(evidence, zones, [["LIMITED", "Edition"], []], CID) is None

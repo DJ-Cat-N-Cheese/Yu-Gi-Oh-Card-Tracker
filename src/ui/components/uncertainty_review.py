@@ -400,6 +400,7 @@ class _ScanChoice:
 
     def __init__(self, item):
         self.item_id = item.id
+        self.item = item
         self.rows = self.available(item)
         evidence = item.raw_metadata.get("hybrid") or {}
         codes = set(evidence.get("codes") or [])
@@ -414,7 +415,6 @@ class _ScanChoice:
         self.best = recommended_index(item, self.rows)
         if self.best is not None:
             self.choose(self.best)
-            self.edition = recommended_edition(item, self.row)
 
     @staticmethod
     def available(item):
@@ -426,11 +426,15 @@ class _ScanChoice:
         return self.rows[self.index] if self.index is not None else None
 
     def choose(self, index):
+        previous = self.row
         self.index = index if index is not None and 0 <= index < len(self.rows) else None
         # Accept confirms this visible printing including its language.
         # Never infer the physical language from the app locale.
         self.language = self.row.get("language_hint") if self.row else None
-        self.edition = None
+        # A foil change does not change the physical card or its edition.
+        if not (previous and self.row and all(previous.get(k) == self.row.get(k)
+                                             for k in ("card_id", "set_code", "image_id"))):
+            self.edition = recommended_edition(self.item, self.row)
 
     def payload(self):
         if not self.row or not self.language or self.edition not in ("1st Edition", "Unlimited"):
@@ -548,7 +552,10 @@ class UncertaintyReviewPanel:
         self.override_rarity = top.rarity if top else ""
         self.override_language = item.language or "EN"
         self._confirm_printing = bool(item.raw_metadata.get("hybrid"))
-        self.override_first_ed = None if self._confirm_printing else bool(item.first_edition)
+        self.override_first_ed = bool(item.first_edition)
+        if self._confirm_printing and not recommended_edition(
+                item, {"card_id": item.card_id, "set_code": item.set_code}):
+            self.override_first_ed = None
         self.override_condition = item.condition or "Near Mint"
         self.override_image_id = top.image_id if top else None
         self.override_variant_id = top.variant_id if top else None
@@ -581,11 +588,12 @@ class UncertaintyReviewPanel:
     def _choose_code(self, code, finish):
         if not code or self.override_card_id != finish["card_id"]:
             return
+        if self.override_set_code != code:
+            self.override_first_ed = None
         self.override_set_code = code
         self.override_image_id = self.override_variant_id = None
         self.override_rarity = ""
         self.override_language = "Unknown"
-        self.override_first_ed = None
         self._order_printings(for_code(finish, self.override_card_id, code) or finish)
         self.render_body.refresh()
 
@@ -1623,7 +1631,8 @@ class UncertaintyReviewPanel:
         self._manual_override_active = True
         if getattr(self, "_confirm_printing", False):
             self.override_language = "Unknown"
-            self.override_first_ed = None
+            if self.override_card_id != hit.get("card_id") or self.override_set_code != hit.get("set_code"):
+                self.override_first_ed = None
         self.override_card_id = hit.get("card_id")
         self.override_name = str(hit.get("name") or "")
         self.override_set_code = str(hit.get("set_code") or "")

@@ -244,3 +244,21 @@ def test_reference_and_info_follow_printing_changes(review, review_ui):
         assert not info(rebuild()).value
     finally:
         root.delete()
+
+
+def test_known_edition_survives_same_print_rarity_changes(review):
+    item, widget, root = review([printing(), printing(rarity="Rare", variant="r2")])
+    try:
+        item.edition, item.first_edition = "1st Edition", True
+        item.field_confidences["edition"] = .95
+        widget._sync_override_from_item(item)
+        assert widget.override_first_ed is True
+        choice = panel._ScanChoice(item)
+        choice.choose(0)
+        assert choice.edition == "1st Edition"
+        choice.edition = "Unlimited"
+        choice.choose(1)
+        assert choice.edition == "Unlimited"
+        assert not choice.payload()["first_edition"]
+    finally:
+        root.delete()

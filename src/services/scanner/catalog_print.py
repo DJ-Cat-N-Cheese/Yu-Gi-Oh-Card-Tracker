@@ -557,6 +557,19 @@ def edition_conflict(*exposures):
                for zones in exposures if zones for zone in zones)
 
 
+def review_edition(evidence, zones, extra, cid):
+    """Retain a printed first-edition footer for confirmation, never an absence of ink."""
+    if (not cid or not zones or evidence.primary_passcodes != {cid}
+            or evidence.signals["passcode"] != {cid}
+            or re.search(r"(?:UN)?LIMITED\s*EDITION|2ND\s*EDITION",
+                         " ".join(line for view in (zones, extra) if view for zone in view
+                                  for line in zone).upper())):
+        return None
+    pattern = rf"{cid:08}\s+(?:(?:1(?:ST)?\s*)?EDITION|1\s*\.?\s*AUFLAGE)"
+    if any(re.fullmatch(pattern, line.strip(), re.I) for zone in zones for line in zone):
+        return "1st Edition"
+
+
 def verify_ranked(report, evidence, frames, zones, scanner, images_dir):
     """An identity shortlist never replaces independent, foreground printing evidence."""
     match = report.get("match_result") or {}
