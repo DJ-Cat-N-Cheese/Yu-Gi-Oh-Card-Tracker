@@ -781,3 +781,41 @@ def test_rejected_camera_prior_is_isolated_even_in_thorough_mode(monkeypatch, tm
     verify.assert_not_called()
     assert match["suggestion"]["card_id"] == 123 and match["hybrid"]["frames"] == 1
     assert not match["auto_accept"] and not match["candidates"]
+
+
+@pytest.mark.parametrize("case", ["shared", "unrelated", "exact", "prior", "known_code", "other_code"])
+def test_partial_title_checked_against_aligned_strip_without_confirming_print(monkeypatch, tmp_path, case):
+    pytest.importorskip("cv2")
+    from src.services.scanner import camera_read
+
+    monkeypatch.chdir(tmp_path)
+    name = "Hidden Fortress" if case == "unrelated" else "Moonlit Knight Dragon"
+    cards = {"en": [card(123, "Moonlit Knight", "SET-EN001"), card(234, name, "BOX1-EN002")]}
+    catalog = hybrid.Catalog(cards)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", cards)
+    raw = "SET-EN001" if case == "known_code" else "BOXI-ENO02"
+    native = [[], ["XYZ-EN004"]] if case == "other_code" else [[], []]
+    evidence = hybrid.Evidence(catalog, native)
+    heading = "moonlitknight" if case == "exact" else "moonlitknightf"
+    scanner = manager.ScannerManager()
+    monkeypatch.setattr(scanner._state, "scanner", NS(get_doctr=MagicMock()))
+    monkeypatch.setattr(camera_read, "read", lambda *_: ([[heading], [raw]], {raw: .95}))
+    lookup = MagicMock(return_value=234)
+    monkeypatch.setattr(camera_read, "identity_from_strip", lookup)
+    frame = np.zeros((720, 480, 3), np.uint8)
+    prior = frame.copy() if case == "prior" else None
+    assert scanner._read_camera_pair(frame, prior, evidence)
+    report = {"match_result": {}}
+    evidence.fuse(report)
+    match = report["match_result"]
+    if case in ("shared", "unrelated"):
+        lookup.assert_called_once()
+        if case == "shared":
+            assert match["suggestion"]["card_id"] == 234 and match["hybrid"]["conflict"]
+        else:
+            assert match["suggestion"]["card_id"] is None
+        assert not match["suggestion"].get("set_code") and not match["hybrid"].get("finish")
+    else:
+        lookup.assert_not_called()
+        assert match["suggestion"]["card_id"] == 123
+    assert not match["auto_accept"] and not match["candidates"]

@@ -1338,10 +1338,14 @@ class ScannerManager:
                 if cid is not None:
                     evidence.signals["Partial title and local artwork"] = {cid}
                     evidence.scores[cid] += 100
-            if prior is None and not evidence.supported_ids() and len(zones[1]) == 1:
+            supported = evidence.supported_ids()
+            fuzzy_only = (len(supported) == 1 and
+                          {key for key, ids in evidence.signals.items() if ids} == {"similar title"})
+            if (prior is None and len(zones[1]) == 1
+                    and (not supported or (fuzzy_only and not evidence.codes.difference(zones[1])))):
                 from src.services.scanner.camera_read import identity_from_strip
                 cid = identity_from_strip(frame, evidence.catalog, zones[1][0], image_manager.images_dir)
-                if cid is not None:
+                if cid is not None and cid not in supported:
                     evidence.signals["Print fragment and local artwork"] = {cid}
                     evidence.scores[cid] += 100
             if not evidence.supported_ids() and not evidence.codes and not evidence._prior_codes:
