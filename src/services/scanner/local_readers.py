@@ -3,6 +3,7 @@ import atexit
 import base64
 import http.client
 import json
+import logging
 import os
 from pathlib import Path
 import selectors
@@ -11,6 +12,9 @@ import subprocess
 import sys
 import threading
 import time
+
+
+logger = logging.getLogger(__name__)
 
 
 def _jpeg(frame, longest, quality):
@@ -32,18 +36,31 @@ class VisionReader:
         self._retry = 0.
         self._lock = threading.Lock()
         self._warming = threading.Lock()
+        self.warm_deadline = 0.
         self.status = "idle" if sys.platform == "darwin" else "unsupported"
 
     def warm(self):
         if (sys.platform != "darwin" or self.status == "ready" or time.monotonic() < self._retry
                 or not self._warming.acquire(False)):
             return
+        self.warm_deadline = time.monotonic() + (210 if self.accurate else 20)
         self.status = "warming"
 
         def run():
             try:
+                # A blank image can bypass recognition and leave the language
+                # model cold until the first real scan's much shorter deadline.
+                import cv2
                 import numpy as np
-                self.read(np.zeros((480, 320, 3), dtype="uint8"), cold=True)
+                probe = np.full((960, 640, 3), 235, dtype="uint8")
+                for y in (90, 690):
+                    cv2.putText(probe, "CARD READER TEST", (45, y), cv2.FONT_HERSHEY_SIMPLEX,
+                                1.7, (15, 15, 15), 3, cv2.LINE_AA)
+                self.read(probe, cold=True)
+            except Exception:
+                self.status = "unavailable"
+                self._retry = time.monotonic() + 60
+                logger.warning("Vision probe unavailable", exc_info=True)
             finally:
                 self._warming.release()
         threading.Thread(target=run, daemon=True, name="vision-warm").start()
@@ -101,12 +118,22 @@ class VisionReader:
                 return None
             try:
                 zones = self._exchange(_jpeg(frame, 1920, 96))
+                # The Swift protocol returns [] for an individual recognition
+                # error. Keep the warm process for the next frame and avoid
+                # treating this failed read as independent verification.
+                if zones == [] and not cold:
+                    logger.warning("Vision could not read this frame")
+                    return None
                 if len(zones) != 2 or not all(isinstance(z, list) and all(isinstance(s, str) for s in z)
                                                for z in zones):
                     raise ValueError("Invalid Vision zones")
+                if cold and not any(zones):
+                    raise ValueError("Vision warmup did not recognize the text probe")
                 self.status = "ready"
                 return zones
-            except (OSError, ValueError, TypeError):
+            except (OSError, ValueError, TypeError) as exc:
+                logger.warning("Apple Vision %s unavailable (%s)", "accurate" if self.accurate else "fast",
+                               type(exc).__name__)
                 self.status = "unavailable"
                 self.close()
                 self._retry = time.monotonic() + 60
@@ -116,6 +143,7 @@ class VisionReader:
 class VisionPair:
     """Keep live recognition available during the first accurate Vision model load."""
     def __init__(self):
+        self._active = threading.local()
         self.fast = VisionReader()
         self.accurate = VisionReader(accurate=True)
 
@@ -125,24 +153,33 @@ class VisionPair:
 
     @property
     def status(self):
-        if self.accurate.status == "ready" or self.fast.status == "ready":
-            return "ready"
-        return "warming" if self.accurate.status == "warming" else self.fast.status
+        return self.accurate.status
+
+    @property
+    def holding_placements(self):
+        # A single shared deadline, not another cold-start wait per card.
+        return self.status == "warming" and time.monotonic() < self.accurate.warm_deadline
+
+    @property
+    def used_fast(self):
+        return getattr(self._active, "fast", False)
 
     @property
     def detail(self):
         if self.accurate.status == "ready":
             return "Apple Vision accurate"
-        if self.fast.status == "ready":
-            return f"Apple Vision fast · accurate {self.accurate.status}"
-        return f"Vision {self.status}"
+        fallback = "Apple Vision fast" if self.fast.status == "ready" else "Conventional OCR"
+        status = "warming (1–3 min)" if self.status == "warming" else self.status
+        return f"{fallback} · accurate Vision {status} · review only"
 
     def read(self, frame):
         self.warm()
+        self._active.fast = False
         if self.accurate.status == "ready":
             zones = self.accurate.read(frame)
             if zones is not None:
                 return zones
+        self._active.fast = True
         return self.fast.read(frame)
 
     def close(self):

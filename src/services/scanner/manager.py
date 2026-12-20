@@ -586,24 +586,36 @@ class ScannerManager:
                 self.result_queue.empty() and
                 not self.is_processing)
 
+    def capture_capacity(self):
+        """Actual shared camera backlog, without serializing image requests."""
+        with self.queue_lock:
+            return len(self.scan_queue), self.max_queue_size
+
     def get_queue_snapshot(self) -> List[Dict[str, Any]]:
         with self.queue_lock:
             if SCANNER_AVAILABLE:
                 return [req.model_dump() for req in self.scan_queue]
             return []
 
-    def remove_scan_request(self, index: int):
+    def remove_scan_request(self, request_id: str):
         with self.queue_lock:
-            if 0 <= index < len(self.scan_queue):
-                removed = self.scan_queue.pop(index)
-                filepath = removed.filepath
-                if filepath and os.path.exists(filepath):
-                    try:
-                        os.remove(filepath)
-                    except OSError:
-                        pass
-                self._log_debug(f"Removed item {removed.id} from queue")
-                self._emit("status_update", {"queue_len": len(self.scan_queue)})
+            # A bypassing manual scan or a completed job may have moved
+            # every row since the UI last rendered the queue.
+            index = next((i for i, task in enumerate(self.scan_queue) if task.id == request_id), None)
+            if index is None or (index == 0 and self.is_processing):
+                return False
+            removed = self.scan_queue.pop(index)
+            remaining = len(self.scan_queue)
+        # _emit takes the queue lock to snapshot the backlog. The user
+        # can remove a waiting placement during a long model warmup.
+        if removed.filepath and os.path.exists(removed.filepath):
+            try:
+                os.remove(removed.filepath)
+            except OSError:
+                pass
+        self._log_debug(f"Removed item {removed.id} from queue")
+        self._emit("status_update", {"queue_len": remaining})
+        return True
 
     def get_debug_snapshot(self) -> Dict[str, Any]:
         with self.queue_lock:
@@ -889,6 +901,20 @@ class ScannerManager:
         logger.info(f"Art Index complete: {len(index)} items, {done} extracted in "
                     f"{time.monotonic() - started:.0f}s ({failures} without features)")
 
+    def _next_ready_request(self):
+        """Hold live bursts during Vision warmup without occupying the inference lock."""
+        with self.queue_lock:
+            for index, request in enumerate(self.scan_queue):
+                if (request.options.get("wait_for_vision") and hybrid.vision.holding_placements
+                        and time.time() - request.timestamp < 210):
+                    continue
+                # Manual work may bypass the waiting burst. Preserve FIFO
+                # within each group and the worker's existing front removal.
+                if index:
+                    self.scan_queue.insert(0, self.scan_queue.pop(index))
+                return request
+        return None
+
     def _worker(self):
         logger.info(f"Scanner worker thread started (Manager ID: {self.instance_id})")
         while self.running:
@@ -902,15 +928,12 @@ class ScannerManager:
                     continue
 
                 # 2. Peek Queue
-                task: Optional[ScanRequest] = None
-                with self.queue_lock:
-                    if self.scan_queue:
-                        task = self.scan_queue[0] # Peek
-
+                task = self._next_ready_request()
                 if not task:
-                    if self.status_message != "Idle":
-                        self.status_message = "Idle"
-                        self._emit("status_update", {"status": "Idle"})
+                    status = "Waiting for accurate Vision" if self.capture_capacity()[0] else "Idle"
+                    if self.status_message != status:
+                        self.status_message = status
+                        self._emit("status_update", {"status": status})
                     time.sleep(0.1)
                     continue
 
@@ -927,7 +950,12 @@ class ScannerManager:
                      self._emit("status_update", {})
                      continue
 
-                self.is_processing = True
+                # A stale UI callback may have removed the selected request
+                # after peeking. Claim it atomically before decoding.
+                with self.queue_lock:
+                    if not self.scan_queue or self.scan_queue[0] is not task:
+                        continue
+                    self.is_processing = True
                 self.status_message = f"Processing: {filename}"
                 logger.info(f"Starting scan for: {filename}")
                 self._log_debug(f"Started: {filename}")
@@ -1108,6 +1136,7 @@ class ScannerManager:
                                         "capture_review": report.get("capture_review"),
                                         "incomplete_index": report.get("incomplete_index"),
                                         "hybrid_pending": report.get("hybrid_pending"),
+                                        "hybrid_abstain": report.get("hybrid_abstain"),
                                         "preview_key": preview_key,
                                         "uploaded": task.type == "Image Upload",
                                         "threshold": ambiguity_threshold,
@@ -1260,28 +1289,43 @@ class ScannerManager:
         if status_cb:
             status_cb("Hybrid · Reading camera evidence")
         try:
-            enhanced = hybrid.enhance(frame)
-            zones = hybrid.vision.read(enhanced)
+            # Accurate Vision handles dim text natively. Preserve highlights
+            # first and reserve contrast expansion for an unresolved read.
+            zones = hybrid.vision.read(frame)
             if zones is None and not options.get("hybrid_qwen"):
                 raise RuntimeError("Vision not available")
+            enhanced = hybrid.enhance(frame)
             cache = ygo_service._cards_cache
             catalog = getattr(self._state, "hybrid_catalog", None)
             sources = tuple((lang, id(cards), len(cards)) for lang, cards in cache.items())
             if not catalog or catalog.sources != sources:
                 catalog = self._state.hybrid_catalog = hybrid.Catalog(cache)
             evidence = hybrid.Evidence(catalog, zones or ([], []))
-            if zones is not None and not evidence.exact_ids():
-                # Upside-down desk uploads may have no usable upright contour.
-                reversed_frame = cv2.rotate(enhanced, cv2.ROTATE_180)
-                retry = hybrid.vision.read(reversed_frame)
-                if retry:
-                    alternate = hybrid.Evidence(catalog, retry)
-                    if alternate.exact_ids() or (alternate.ranked() and not evidence.ranked()):
-                        enhanced, evidence = reversed_frame, alternate
-            elif zones is not None and extra_frames and hybrid.same_placement(frame, extra_frames[0]):
-                extra = hybrid.vision.read(hybrid.enhance(extra_frames[0]))
+            evidence.allow_auto = zones is not None and not hybrid.vision.used_fast
+            if zones is not None:
+                # The live camera is already upright. A second exposure can
+                # expose small print even when the native title is legible.
+                live = options.get("hands_free")
+                retry_frame = None
+                if live and not evidence.codes and enhanced is not frame:
+                    retry_frame = enhanced
+                elif not live and not evidence.supported_ids():
+                    retry_frame = cv2.rotate(enhanced, cv2.ROTATE_180)
+                if retry_frame is not None:
+                    retry = hybrid.vision.read(retry_frame)
+                    evidence.allow_auto = False
+                    if retry:
+                        evidence.add_frame(retry, same_photo=True)
+                        if evidence.supported_ids():
+                            enhanced = retry_frame
+            if zones is not None and extra_frames and hybrid.same_placement(frame, extra_frames[0]):
+                # Even a completely unreadable primary can have a sharp,
+                # aligned predecessor. It can supply identity, never a print.
+                extra = hybrid.vision.read(extra_frames[0])
                 if extra:
                     evidence.add_frame(extra)
+                if hybrid.vision.used_fast or not extra:
+                    evidence.allow_auto = False
         except Exception as exc:
             logger.warning("Hybrid camera reader unavailable (%s)", type(exc).__name__)
             return fallback()
@@ -1289,7 +1333,9 @@ class ScannerManager:
             raise ScanAborted()
         # Live provisional identity saves an expensive conventional pass.
         # Only thorough scans can retain a classic automatic acceptance.
-        fast = evidence.corroborated() and not options.get("hybrid_thorough")
+        live_identity = (options.get("hands_free") and len(evidence.supported_ids()) == 1
+                         and not evidence.print_conflict)
+        fast = (evidence.corroborated() or live_identity) and not options.get("hybrid_thorough")
         if fast:
             report = {"steps": [], "exit_tier": 0, "frame_count": evidence.frames}
             if options.get("gate_reason") == "possible_copy":
@@ -1299,7 +1345,7 @@ class ScannerManager:
         if self.paused:
             raise ScanAborted()
         match = report.get("match_result") or {}
-        if options.get("hybrid_qwen") and not evidence.corroborated() and not match.get("identity_confident"):
+        if options.get("hybrid_qwen") and not fast and not evidence.corroborated() and not match.get("identity_confident"):
             if status_cb:
                 status_cb("Hybrid · Local Qwen review")
             for candidate in (match.get("candidates") or [])[:3]:
@@ -2187,7 +2233,7 @@ class ScannerManager:
             self._apply_capture_review(match_res, data.get("capture_review"), data.get("incomplete_index"))
             if data.get("hybrid_pending"):
                 data["match_result"] = match_res
-                hybrid.require_review(data)
+                hybrid.require_review(data, abstain=data.get("hybrid_abstain"))
                 match_res = data["match_result"]
             result = self._build_scan_result_from_match(
                 ocr_res=ocr_res,

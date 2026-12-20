@@ -355,7 +355,7 @@ function _computeFrameMetrics(video) {
     // Reticle ROI (center 56% x 84%)
     const rx0 = Math.floor(W * 0.22), rx1 = Math.floor(W * 0.78);
     const ry0 = Math.floor(H * 0.08), ry1 = Math.floor(H * 0.92);
-    let edgeSum = 0, edgeCount = 0;
+    let edgeSum = 0, edgeCount = 0, fineSum = 0;
     let cxSum = 0, cySum = 0, wSum = 0;
     let minX = rx1, maxX = rx0, minY = ry1, maxY = ry0;
     const hist = new Float32Array(16);
@@ -372,6 +372,8 @@ function _computeFrameMetrics(video) {
             const gx = Math.abs(gray[idx + 1] - gray[idx - 1]);
             const gy = Math.abs(gray[idx + W] - gray[idx - W]);
             const grad = gx + gy;
+            // A broad shadow or a hand can have strong edges but little fine texture.
+            fineSum += Math.abs(4 * g - gray[idx - 1] - gray[idx + 1] - gray[idx - W] - gray[idx + W]);
             edgeSum += grad;
             edgeCount += 1;
             if (grad > 28) {
@@ -386,6 +388,7 @@ function _computeFrameMetrics(video) {
         }
     }
     const meanEdge = edgeCount > 0 ? (edgeSum / edgeCount) : 0;
+    const fineDetail = fineSum / roiPixels;
     const luminance = graySum / roiPixels;
     const contrast = Math.sqrt(Math.max(0, graySquares / roiPixels - luminance ** 2));
     // Bounded gain on the edge measurement only. Retain the original
@@ -437,7 +440,7 @@ function _computeFrameMetrics(video) {
         borderSample[bi++] = gray[ty * W + (rx1 - 1)];
     }
 
-    return { cardPresent, motionMad, rawMotionMad, meanEdge, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
+    return { cardPresent, motionMad, rawMotionMad, meanEdge, fineDetail, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
 }
 
 function _hammingHex64(a, b) {
@@ -484,6 +487,9 @@ function consumeManualPlacement() {
     window._hfRetries = 0;
     window._hfRetryBase = null;
     window._hfAfterMotion = false;
+    window._hfStillSince = null;
+    window._hfLastMotion = null;
+    window._hfSawSweep = false;
     window._hfEpoch = (window._hfEpoch || 0) + 1;
     window._hfSettleCount = window._hfSwapCandidateCount = window._hfDisruptionCount = 0;
     window._hfPeakEdge = 0;
@@ -588,7 +594,25 @@ function startHandsFreeLoop() {
         }
         const delay = window._hfRetryBase ? window._hfRetryDelay : 650;
         const attemptGap = now - (window._hfLastCaptureAt ?? -Infinity);
-        const cooled = attemptGap >= delay;
+        // Let a dim, low-detail transition clear before locking this placement.
+        // Sharp, well-exposed replacements keep the three-observation fast path.
+        if (gap > 350) {
+            window._hfLastMotion = null;
+            window._hfSawSweep = false;
+        }
+        if (m.motionMad > 5) {
+            window._hfSawSweep = window._hfLastMotion !== null && now - window._hfLastMotion <= 300;
+            window._hfLastMotion = now;
+        }
+        if (gap > 350 || !m.cardPresent || m.motionMad > 5) window._hfStillSince = null;
+        else if (window._hfStillSince === null) window._hfStillSince = now;
+        const stillMs = now - (window._hfStillSince ?? now);
+        const weak = m.luminance < 30 || (m.luminance < 40 && m.fineDetail < 22);
+        // After a visible sweep, three normal timer intervals suffice. At
+        // startup or after a single jump, allow a longer pause for the hand
+        // to clear. Strong fine detail immediately restores normal cadence.
+        const settleMs = weak ? (window._hfSawSweep ? 225 : 500) : 0;
+        const cooled = attemptGap >= delay && stillMs >= settleMs;
         if (window._hfState === 'idle' || window._hfState === 'settling') {
             if (!m.cardPresent) {
                 window._hfRetryTrigger = null;
@@ -674,7 +698,7 @@ function startHandsFreeLoop() {
         window._hfPreviousCapture = null;
         if (!shouldCapture && m.cardPresent && m.motionMad <= 5.0 &&
             (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
-            attemptGap >= delay - 150) {
+            attemptGap >= delay - 150 && stillMs >= settleMs - 90) {
             const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
             if (generation !== window._hfGeneration || epoch !== window._hfEpoch) return;
             window._hfPreviousCapture = {image, time: now, hash: m.dhashHex};
@@ -694,6 +718,8 @@ function startHandsFreeLoop() {
             window._hfAttempt = window._hfLastCaptureAt;
             window._hfRetryTrigger = trigger;
             window._hfLocked = m;
+            window._hfLastMotion = null;
+            window._hfSawSweep = false;
             window._hfState = 'locked';
             window._hfSettleCount = 0;
             window._hfDisruptionCount = 0;
@@ -2893,6 +2919,7 @@ class ScanPage:
             manager = scanner_service.scanner_manager
             submit = manager.submit_frame_burst if prior else manager.submit_frame_bytes
             options = self._build_scan_options(hands_free=True)
+            options["wait_for_vision"] = bool(options.get("hybrid_scan"))
             options["dim_hint"] = bool(metrics.get("boosted"))
 
             def enqueue(reason):
@@ -3332,16 +3359,17 @@ class ScanPage:
                  ui.label("Queue is empty.").classes('p-4 text-gray-500 italic')
              else:
                  with ui.column().classes('w-full gap-1 p-2'):
-                     for i, item in enumerate(queue_items):
+                     for item in queue_items:
                          with ui.row().classes('w-full items-center justify-between bg-gray-800 p-2 rounded border border-gray-700'):
                              with ui.column().classes('gap-0'):
                                  ui.label(item.get('filename') or item.get('type')).classes('text-sm font-bold')
                                  ui.label(time.strftime("%H:%M:%S", time.localtime(item['timestamp']))).classes('text-xs text-gray-400')
                              ui.button(icon='delete', color='negative',
-                                       on_click=lambda idx=i: self.delete_queue_item(idx)).props('flat size=sm')
+                                       on_click=lambda rid=item["id"]: self.delete_queue_item(rid)).props('flat size=sm')
 
-    def delete_queue_item(self, index):
-        scanner_service.scanner_manager.remove_scan_request(index)
+    def delete_queue_item(self, request_id):
+        if not scanner_service.scanner_manager.remove_scan_request(request_id):
+            ui.notify("Scan already started or removed.", type="warning")
         self.render_scan_queue.refresh()
 
     @ui.refreshable
@@ -3813,14 +3841,22 @@ def scan_page():
                         label = (f"{gate.accepted} captured · {page._processed_captures} processed · "
                                  f"{pending} in progress or waiting · {gate.rejected} skipped attempts · "
                                  f"{page.pending_review_count} pending review")
-                        backlog_label.set_text("Recognition backlog. Pause swapping and keep this tab open."
-                                               if pending >= 5 else "")
+                        depth, capacity = scanner_service.scanner_manager.capture_capacity()
+                        if capacity and depth >= .75 * capacity:
+                            backlog_label.set_text(f"Pause now. Camera queue {depth}/{capacity}. "
+                                                   "New scans may be skipped when full.")
+                        else:
+                            backlog_label.set_text("Recognition backlog. Pause swapping and keep this tab open."
+                                                   if pending >= 5 else "")
                         if gate.history:
                             last = gate.history[-1]
                             label += f" · {last.reason} · sharpness {last.sharpness} (native {last.native_sharpness})"
                         gate_label.set_text(label)
                         mode = "Thorough" if page.hybrid_thorough else "Live"
-                        reader = vision.detail if vision.status == "ready" else f"{page.selected_track} · {vision.detail}"
+                        if page.hybrid_scan and vision.holding_placements:
+                            reader = f"Accurate Vision warming (1–3 min) · hands-free queued {depth}/{capacity}"
+                        else:
+                            reader = vision.detail
                         model = f" · Local Qwen {qwen.status}" if page.hybrid_qwen else ""
                         hybrid_label.set_text(f"{mode} hybrid · {reader}{model}" if page.hybrid_scan else "Conventional recognition")
                         state = scanner_service.scanner_manager.art_index_status()
