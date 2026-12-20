@@ -1646,7 +1646,7 @@ class UncertaintyReviewPanel:
             box.clear()
             with box:
                 self._render_scan_choice(self.get_focused_item())
-        elif self._reference_box is not None:
+        elif getattr(self, "_reference_box", None) is not None:
             self._show_reference(self.override_name, self.override_image_id)
 
     def _edit_print_field(self, field: str, value: str) -> None:
