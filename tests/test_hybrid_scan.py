@@ -190,6 +190,10 @@ def test_vision_warm_is_single_and_nonblocking(monkeypatch):
     import threading
     reader = local_readers.VisionReader()
     monkeypatch.setattr(local_readers.sys, "platform", "darwin")
+    # Exercise the actual warmup thread without requiring the optional
+    # OpenCV renderer on lightweight CI.
+    renderer = NS(putText=MagicMock(), FONT_HERSHEY_SIMPLEX=0, LINE_AA=16)
+    monkeypatch.setitem(local_readers.sys.modules, "cv2", renderer)
     done = threading.Event()
     exchange = MagicMock(side_effect=lambda _: done.wait(1) and MASTER)
     monkeypatch.setattr(reader, "_exchange", exchange)
@@ -200,6 +204,7 @@ def test_vision_warm_is_single_and_nonblocking(monkeypatch):
     assert reader._warming.acquire(timeout=2)
     reader._warming.release()
     assert reader.status == "ready" and exchange.call_count == 1
+    assert renderer.putText.called
     exchange.side_effect = TimeoutError
     assert reader.read(None) is None and reader.status == "unavailable"
     assert reader.read(None) is None and exchange.call_count == 2
@@ -445,6 +450,10 @@ def test_per_image_failure_vetoes_auto_even_with_an_exact_fast_read(monkeypatch,
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
     monkeypatch.setattr(local_readers.sys, "platform", "darwin")
+    # Only image codecs are optional here. Keep real reader selection,
+    # response validation, catalog fusion and auto-acceptance policy.
+    monkeypatch.setattr(local_readers, "_jpeg", lambda *_: b"AAA")
+    monkeypatch.setattr(hybrid, "enhance", lambda frame: frame)
     pair = local_readers.VisionPair()
     pair.fast.status = pair.accurate.status = "ready"
     monkeypatch.setattr(pair.fast, "_exchange", MagicMock(return_value=MASTER))
@@ -457,8 +466,9 @@ def test_per_image_failure_vetoes_auto_even_with_an_exact_fast_read(monkeypatch,
     frame = np.zeros((500, 300, 3), np.uint8)
     failed = m._process_scan(frame, opts)["match_result"]
     assert not failed["auto_accept"] and failed["hybrid"]
-    assert pair.accurate.status == "ready"
+    assert pair.accurate.status == "ready" and pair.used_fast
     assert m._process_scan(frame, opts)["match_result"]["auto_accept"]
+    assert not pair.used_fast
     assert not m._process_scan(frame, opts)["match_result"]["auto_accept"]
     assert pair.accurate.status == "unavailable"
 
