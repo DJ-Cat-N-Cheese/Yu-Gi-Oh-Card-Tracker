@@ -191,6 +191,10 @@ class Evidence:
         self.model = None
         self.print_conflict = False
         self.primary = self.exact_ids()
+        self.native_title = set(self.signals["title"])
+        self.headings = set(self.native_title)
+        self.pair_verified = False
+        self.primary_passcodes = set(self.signals["passcode"])
         self.primary_sources = sum(bool(self.signals[k]) for k in EXACT)
         self.allow_auto = True
         self.print_supported = True
@@ -198,10 +202,12 @@ class Evidence:
 
     def add_frame(self, zones, *, same_photo=False):
         signals, codes, scores = self.catalog.collect(zones)
+        repeated_prior = self.frames > 1
         if same_photo:
             # Enhancement of the primary is not another observation. Only
             # suggest a recovered code when a separate identity cue agrees.
             self.allow_auto = False
+            self.headings.update(signals["title"])
             if codes and not self.codes:
                 anchors = set().union(*(s[k] for s in (self.signals, signals)
                                         for k in ("title", "passcode", "stats + effect", "similar title")))
@@ -210,14 +216,38 @@ class Evidence:
         else:
             # Never source a print from a prior photo, even on identical art.
             self._prior_codes.update(codes)
-            self.frames += 1
+            self.frames = 2
         if self.codes and self._prior_codes - self.codes:
             self.print_conflict = True
         for key, ids in signals.items():
             self.signals[key].update(ids)
         for cid, score in scores.items():
-            bonus = 0 if same_photo else min(self.scores[cid], score, 25)
+            bonus = 0 if same_photo or repeated_prior else min(self.scores[cid], score, 25)
             self.scores[cid] = max(self.scores[cid], score) + bonus
+
+    def add_camera_pair(self, current, previous):
+        """Two distinct, aligned exposures. Never infer a missing digit or a language."""
+        eligible = self.allow_auto
+        existing_codes = bool(self.codes)
+        zones, codes = current
+        self.add_frame(zones, same_photo=True)
+        if not existing_codes and (not codes or max(codes.values()) < .45):
+            self.print_supported = False
+        if previous is None:
+            return
+        prior, other = previous
+        self.add_frame(prior)
+        # A retry cannot independently verify its own pixels. Require the
+        # exact title and code on both originals and accurate native heading.
+        self.pair_verified = bool(
+            eligible and len(codes) == 1 and codes.keys() == other.keys()
+            and min(*codes.values(), *other.values()) >= .9
+            and zones[0] == prior[0] and len(self.native_title) == 1
+            and self.catalog.names.get(zones[0][0]) == self.native_title
+            and self.native_title == self.supported_ids() == self.signals["code"]
+            and not self.print_conflict and len(self.codes) == 1
+        )
+        self.allow_auto = self.pair_verified
 
     def exact_ids(self):
         return set().union(*(self.signals[k] for k in EXACT))
@@ -226,8 +256,7 @@ class Evidence:
         return set().union(*self.signals.values())
 
     def corroborated(self):
-        # Soft matches and additional exposures never authorize a printing.
-        return self.primary_sources >= 2 and len(self.supported_ids()) == 1 and not self.print_conflict
+        return (self.primary_sources >= 2 or self.pair_verified) and len(self.supported_ids()) == 1 and not self.print_conflict
 
     def ranked(self):
         return [cid for cid, score in self.scores.most_common(3) if score >= 25]
@@ -264,7 +293,14 @@ class Evidence:
         primary_id = next(iter(self.primary)) if len(self.primary) == 1 else None
         supported_ids = self.supported_ids()
         unique = next(iter(supported_ids)) if len(supported_ids) == 1 else None
-        cid = verified or title.get("card_id") or primary_id or unique
+        # A stack can expose the previous card's footer. Never let a lone
+        # passcode win over the current heading. Disagreement always vetoes
+        # printing and automation, even with a clear title for review.
+        heading = next(iter(self.headings)) if len(self.headings) == 1 else None
+        if self.primary_passcodes and self.signals["similar title"] - self.primary_passcodes and not heading:
+            require_review(report, abstain=True)
+            return
+        cid = heading or verified or title.get("card_id") or primary_id or unique
         if cid not in self.catalog.cards:
             # A weak conventional winner or unresolved tie is not a suggestion.
             require_review(report, abstain=True)
@@ -272,7 +308,8 @@ class Evidence:
         code = next(iter(self.codes)) if len(self.codes) == 1 else None
         variants = self.catalog.prints.get(code, ())
         lang = code.split("-")[1][:2] if code else None
-        conflict = bool(match.get("conflicting_evidence") or supported_ids - {cid} or self.print_conflict or len(self.codes) > 1
+        conflict = bool(title.get("card_id") not in (None, cid)
+                        or match.get("conflicting_evidence") or supported_ids - {cid} or self.print_conflict or len(self.codes) > 1
                         or self.model == "conflict" or (ranked and ranked[0] != cid))
         read = report.get("best_ocr")
         raw = (getattr(read, "set_id", None) or "").strip().upper()
@@ -291,9 +328,22 @@ class Evidence:
                        conflict=conflict, frames=self.frames, model=self.model,
                        codes=sorted(self.codes)[:3],
                        choices=[self.catalog.cards[k] for k in ranked])
-        # Preserve a classic auto result only with an independent print check.
+        if self.pair_verified and supported:
+            details["signals"].append("Title and code confirmed on both frames")
+            details["confirmed_code"] = code
+        # Never turn the only rarity in the catalog into a visual observation.
+        visual = report.get("rarity_analysis") or {}
         edition = report.get("edition_analysis") or {}
-        if (self.allow_auto and match.get("auto_accept") and verified and supported and self.corroborated()
+        # Absence of ink cannot distinguish Unlimited from a clipped footer.
+        phrase = {"EN": r"1ST\s*EDITION", "DE": r"1\.\s*AUFLAGE"}.get(lang)
+        edition_text = (getattr(read, "roi_1st_ed_text", None) or "").strip().upper()
+        paired_finish = (phrase and re.fullmatch(phrase, edition_text)
+                         and visual.get("visual_tier") == old.get("rarity")
+                         and visual.get("rarity_auto_accept") and not visual.get("ambiguity")
+                         and visual.get("temporal_support") and visual.get("rarity_confidence", 0) >= .95
+                         and edition.get("edition") == "1st Edition" and edition.get("ink_ratio", 0) > 0
+                         and report.get("orientation_angle") == 0 and report.get("frame_count") == 2)
+        if (self.allow_auto and (not self.pair_verified or paired_finish) and match.get("auto_accept") and verified and supported and self.corroborated()
                 and len(variants) == 1 and not self.model and not report.get("capture_review")
                 and not report.get("incomplete_index") and not match.get("ambiguity")
                 and old.get("set_code") == raw == code and match.get("language") == lang

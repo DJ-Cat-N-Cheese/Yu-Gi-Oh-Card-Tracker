@@ -2,7 +2,7 @@
 from src.core.utils import normalize_card_name
 
 
-def _rows(raw, engine, width, height, full_height):
+def _rows(raw, engine, width, height, full_height, *, tilted=False):
     # Both engines can split the title into several boxes. Join spatial peers,
     # never search substrings of an effect or concatenate unrelated lines.
     if engine == "doctr":
@@ -20,7 +20,12 @@ def _rows(raw, engine, width, height, full_height):
 
     rows = []
     for word in sorted(words):
-        if not rows or word[0] - rows[-1][0][0] > .55 * max(word[3], rows[-1][0][3]):
+        # A long title can slant by more than one letter height across a
+        # handheld image. Follow small successive offsets, with a total cap.
+        first = rows[-1][0] if rows else word
+        tolerance = .55 * max(word[3], first[3])
+        if (not rows or word[0] - first[0] > tolerance * (2 if tilted else 1)
+                or word[0] - rows[-1][-1][0] > tolerance):
             rows.append([])
         rows[-1].append(word)
     for row in rows:

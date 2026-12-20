@@ -33,6 +33,7 @@ class VisionReader:
     def __init__(self, accurate=False):
         self.accurate = accurate
         self._process = None
+        self._image_errors = 0
         self._retry = 0.
         self._lock = threading.Lock()
         self._warming = threading.Lock()
@@ -122,13 +123,17 @@ class VisionReader:
                 # error. Keep the warm process for the next frame and avoid
                 # treating this failed read as independent verification.
                 if zones == [] and not cold:
-                    logger.warning("Vision could not read this frame")
+                    self._image_errors += 1
+                    if self._image_errors >= 3:
+                        raise ValueError("Repeated Vision image errors")
+                    logger.warning("Vision %s could not read this frame", "accurate" if self.accurate else "fast")
                     return None
                 if len(zones) != 2 or not all(isinstance(z, list) and all(isinstance(s, str) for s in z)
                                                for z in zones):
                     raise ValueError("Invalid Vision zones")
                 if cold and not any(zones):
                     raise ValueError("Vision warmup did not recognize the text probe")
+                self._image_errors = 0
                 self.status = "ready"
                 return zones
             except (OSError, ValueError, TypeError) as exc:
