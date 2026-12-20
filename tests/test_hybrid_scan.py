@@ -271,6 +271,7 @@ def test_accurate_reader_warming_and_failure_leave_fast_available():
 
 @pytest.mark.parametrize("outcome,reason", [
     ("classic", "dim_review"), ("hybrid", "dim_review"), ("boost", "dim_review"),
+    ("repeat", "same_card_again"), ("possible", "possible_copy"),
     ("copy", "dim_possible_copy"), ("deferred", "dim_review"),
     ("no_card", "unrecognized_capture"), ("empty", "unrecognized_capture"),
     ("error", "capture_error"), ("lookup_error", "capture_error"),
@@ -291,6 +292,8 @@ def test_accepted_placement_survives_worker_and_requires_manual_review(monkeypat
                 hybrid_scan=outcome == "hybrid", hybrid_thorough=True, gate_reason="new_card")
     if outcome in ("classic", "hybrid", "deferred"):
         opts["gate_reason"] = "dim_review"
+    elif outcome in ("repeat", "possible"):
+        opts["gate_reason"] = reason
     elif outcome in ("boost", "copy"):
         opts.update(dim_hint=True, gate_reason="possible_copy" if outcome == "copy" else "new_card")
     if outcome in ("deferred", "lookup_error"):
@@ -316,6 +319,7 @@ def test_accepted_placement_survives_worker_and_requires_manual_review(monkeypat
     m._worker()
     asyncio.run(m.process_pending_lookups())
     res = m.get_latest_result()
+    assert res["from_placement"]
     assert res["review_reason"] == reason and not res["auto_accept"]
     assert m.get_latest_result() is None
     assert res["hybrid"] and res["language"] == res["edition"] == "Unknown"

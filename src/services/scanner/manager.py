@@ -27,7 +27,7 @@ from src.services.scanner.title_review import read_title
 from src.services.scanner import hybrid
 from src.services.scanner.models import (
     ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent,
-    CandidatePrinting, FallbackSuggestion,
+    CandidatePrinting, FallbackSuggestion, require_individual_confirmation,
 )
 from src.services.scanner.fallback import FallbackRecognizer, DisabledFallbackRecognizer
 try:
@@ -174,6 +174,25 @@ def _align_burst_frame(primary, extra):
 class ScanAborted(Exception):
     pass
 
+
+class _PageQueue(queue.Queue):
+    """Preserve FIFO per camera page without blocking on other pages."""
+
+    def get_for_page(self, page_id):
+        if not page_id:
+            return self.get_nowait()
+        with self.mutex:
+            for index, item in enumerate(self.queue):
+                owner = item.get("preview_page") if isinstance(item, dict) else item.preview_page
+                if owner and owner != page_id and CapturePreviews.active(owner):
+                    continue
+                # An unowned task or a deleted page can be drained on reopen.
+                del self.queue[index]
+                self.not_full.notify()
+                return item
+        raise queue.Empty
+
+
 class ScannerManager:
     def __init__(self):
         self.running = False
@@ -188,8 +207,8 @@ class ScannerManager:
         # Scan page worker and by the scan API (src/services/scan_api.py).
         self.inference_lock = threading.Lock()
 
-        self.lookup_queue = queue.Queue() # Best result -> DB Lookup
-        self.result_queue = queue.Queue() # Finished results (ScanResult) -> UI
+        self.lookup_queue = _PageQueue() # Best result -> DB Lookup
+        self.result_queue = _PageQueue() # Finished results (ScanResult) -> UI
         self.notification_queue = queue.Queue() # Notifications -> UI
 
         self.thread: Optional[threading.Thread] = None
@@ -605,13 +624,16 @@ class ScannerManager:
     def get_status(self) -> str:
         return self.status_message
 
-    def get_latest_result(self) -> Optional[Dict[str, Any]]:
+    def get_latest_result(self, page_id=None) -> Optional[Dict[str, Any]]:
         # Returns dict for UI consumption
         try:
-            res = self.result_queue.get_nowait()
-            if hasattr(res, 'model_dump'):
-                return res.model_dump()
-            return res
+            res = self.result_queue.get_for_page(page_id) if page_id else self.result_queue.get_nowait()
+            result = res.model_dump() if hasattr(res, "model_dump") else res
+            if page_id and getattr(res, "preview_page", None) not in (None, page_id):
+                # Never auto-add a recovered result using a different session.
+                require_individual_confirmation(result, "recovered_scan")
+                result["from_placement"] = False
+            return result
         except queue.Empty:
             return None
 
@@ -992,6 +1014,7 @@ class ScannerManager:
                                 exit_tier=0,
                                 orientation_angle=int(report.get("orientation_angle", 0)),
                             )
+                            no_card_res.preview_page = task.options.get("preview_page")
                             self.result_queue.put(no_card_res)
                             self._emit("result_ready", {"set_code": None, "ambiguous": False, "no_card_detected": True})
                         else:
@@ -1038,7 +1061,9 @@ class ScannerManager:
                                         frame_count=int(report.get("frame_count", 1)),
                                     )
                                     result.preview_key = preview_key
+                                    result.preview_page = task.options.get("preview_page")
                                     result.uploaded = task.type == "Image Upload"
+                                    result.from_placement = bool(task.options.get("hands_free"))
                                     if self.debug_state:
                                         self.debug_state.match_candidates = result.candidates
                                         self.debug_state.review_reason = result.review_reason
@@ -1054,6 +1079,7 @@ class ScannerManager:
                                     if needs_tier3:
                                         self.lookup_queue.put({
                                             "precomputed_result": result,
+                                            "preview_page": task.options.get("preview_page"),
                                             "hands_free": task.options.get("hands_free"),
                                             "preview_key": preview_key,
                                             "warped_image": warped,
@@ -1070,6 +1096,7 @@ class ScannerManager:
                                 else:
                                     # Fallback path if DB cache was not yet loaded in worker thread
                                     lookup_data = {
+                                        "preview_page": task.options.get("preview_page"),
                                         "hands_free": task.options.get("hands_free"),
                                         "ocr_result": best_res.model_dump(),
                                         "art_match": art_match,
@@ -1203,10 +1230,11 @@ class ScannerManager:
             report.update(no_card_detected=False, capture_review=reason, match_result={})
             hybrid.require_review(report)
             report["match_result"]["hybrid"]["signals"] = ["Camera frame"]
-        elif dim:
-            report["capture_review"] = dim_reason
+        elif dim or gate in ("possible_copy", "same_card_again"):
+            reason = dim_reason if dim else gate
+            report["capture_review"] = reason
             if (match or {}).get("hybrid"):
-                match.update(auto_accept=False, ambiguity=True, review_reason=dim_reason)
+                match.update(auto_accept=False, ambiguity=True, review_reason=reason)
             else:
                 # The same manual-only constraints must survive deferred DB lookup.
                 hybrid.require_review(report)
@@ -2099,7 +2127,7 @@ class ScannerManager:
 
         return None
 
-    async def process_pending_lookups(self):
+    async def process_pending_lookups(self, page_id=None):
         """
         Lightweight async consumer for any queued lookups or Tier 3 fallback enrichment.
         Heavy matching is offloaded off the UI event loop via asyncio.to_thread / worker thread.
@@ -2108,7 +2136,7 @@ class ScannerManager:
         delivered = False
         try:
             try:
-                data = self.lookup_queue.get_nowait()
+                data = self.lookup_queue.get_for_page(page_id) if page_id else self.lookup_queue.get_nowait()
             except queue.Empty:
                 return
 
@@ -2176,7 +2204,9 @@ class ScannerManager:
             )
 
             result.preview_key = data.get("preview_key")
+            result.preview_page = data.get("preview_page")
             result.uploaded = bool(data.get("uploaded"))
+            result.from_placement = bool(data.get("hands_free"))
 
             # Resolve image path asynchronously if candidate has image_id
             if result.candidates and result.candidates[0].get('image_id') and result.card_id is not None:
@@ -2220,6 +2250,8 @@ class ScannerManager:
                 hybrid.require_review(fallback)
                 result = self._build_scan_result_from_match(None, fallback["match_result"])
                 result.preview_key = data.get("preview_key")
+                result.preview_page = data.get("preview_page")
+                result.from_placement = True
                 self.result_queue.put(result)
                 self._emit("result_ready", {"review_reason": result.review_reason, "auto_accept": False})
             else:

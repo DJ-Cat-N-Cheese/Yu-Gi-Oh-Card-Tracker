@@ -74,10 +74,12 @@ class ScanResult(BaseModel):
     ambiguity_flag: bool = False
     candidates: List[Dict[str, Any]] = Field(default_factory=list) # List of potential matches
     preview_key: Optional[str] = None
+    preview_page: Optional[str] = Field(default=None, exclude=True)
     title_only: bool = False
     hybrid: Optional[Dict[str, Any]] = None
     hybrid_verified: bool = False
     uploaded: bool = False
+    from_placement: bool = False
     scan_image_path: Optional[str] = None # Path to the temporary warped image
     raw_image_path: Optional[str] = None # Path to the temporary raw image
     # Calibrated per-field confidence & routing metadata (Arch C)
@@ -104,6 +106,17 @@ class ScanResult(BaseModel):
     fallback_suggestion: Optional[Dict[str, Any]] = None
     # For UI display
     raw_ocr: Optional[List[OCRResult]] = None
+
+def require_individual_confirmation(result: dict, reason: str) -> None:
+    """Keep the identity, withhold print defaults and prohibit batch acceptance."""
+    signal = "Repeated identity" if reason == "same_card_again" else "Recovered scan"
+    evidence = result.get("hybrid") or dict(signals=[signal], choices=[], frames=result.get("frame_count", 1),
+                                            codes=[], conflict=False)
+    result.update(ambiguity_flag=True, auto_accept=False, review_reason=reason,
+                  hybrid=evidence, hybrid_verified=False, candidates=[], set_code=None, rarity="Unknown",
+                  language="Unknown", edition="Unknown", first_edition=False, image_id=None, variant_id=None,
+                  rarity_candidates=[], alt_art_candidates=[], rarity_auto_accept=False)
+
 
 class ScanDebugReport(BaseModel):
     """Comprehensive state for the Debug Lab"""

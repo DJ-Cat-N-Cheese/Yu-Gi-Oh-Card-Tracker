@@ -17,6 +17,16 @@ class CapturePreviews:
         with self._lock:
             self._pages[self.page_id] = self
 
+    def close(self):
+        with self._lock:
+            self._pages.pop(self.page_id, None)
+            self._pending.clear()
+
+    @classmethod
+    def active(cls, page_id):
+        with cls._lock:
+            return page_id in cls._pages
+
     @classmethod
     def deliver(cls, page_id, frame):
         """Encode the rotated primary camera frame, never the detected warp."""
