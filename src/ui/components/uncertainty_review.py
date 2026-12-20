@@ -13,6 +13,7 @@ import inspect
 import logging
 import math
 import os
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from nicegui import ui, run
@@ -405,8 +406,13 @@ class _ScanChoice:
         self.rows = self.available(item)
         evidence = item.raw_metadata.get("hybrid") or {}
         codes = set(evidence.get("codes") or [])
-        self.conflict = bool(evidence.get("conflict") or len(codes) > 1
-                             or any(r.get("manual_identity") for r in self.rows))
+        conflicting_identity = evidence.get("conflict") or any(r.get("manual_identity") for r in self.rows)
+        self.conflict = bool(conflicting_identity or len(codes) > 1)
+        code = item.set_code or ""
+        self.zero_ambiguity = (evidence.get("numeric_code_review") and not conflicting_identity
+                               and not evidence.get("print_unresolved")
+                               and re.fullmatch(r"[A-Z0-9]{2,6}-EN0[0-9]{2}", code)
+                               and codes == {code, code[:-3] + "O" + code[-2:]})
         self.observed = (bool(item.set_code) and codes == {item.set_code}
                          and not self.conflict and not evidence.get("print_unresolved")
                          and not (evidence.get("localized") or {}).get("partial"))
@@ -1611,6 +1617,8 @@ class UncertaintyReviewPanel:
                       on_click=lambda: self._choose_artwork(item, choice, selected)).props("flat dense")
         if choice.conflict or (selected and not choice.observed):
             note = "Conflicting reads. " if choice.conflict else ""
+            if choice.zero_ambiguity:
+                note = f"Check the set code {item.set_code}. The scanner read both 0 and O. "
             note += ("Accept confirms this printing and language." if selected
                      else "Check the card and printing.")
             ui.label(note).classes("text-sm text-amber-300")

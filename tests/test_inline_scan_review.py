@@ -30,7 +30,8 @@ def review(monkeypatch, review_ui):
         item = queue.enqueue_scan_result(dict(
             card_id=123, name=card.name, language="Unknown", edition="Unknown",
             review_reason="possible_copy", set_code=code,
-            hybrid=dict(signals=["title"], codes=[code] if code else [], conflict=prior_conflict, **extra)))
+            hybrid=dict(signals=["title"], codes=extra.pop("codes", [code] if code else []),
+                        conflict=prior_conflict, **extra)))
         widget = panel.UncertaintyReviewPanel(queue, on_resolve=AsyncMock(), on_undo_resolutions=AsyncMock())
         widget.get_focused_item()
         with review_ui.column() as parent:
@@ -260,5 +261,23 @@ def test_known_edition_survives_same_print_rarity_changes(review):
         choice.choose(1)
         assert choice.edition == "Unlimited"
         assert not choice.payload()["first_edition"]
+    finally:
+        root.delete()
+
+
+@pytest.mark.parametrize("other,conflict,specific", [
+    ("BOX1-ENO41", False, True),
+    ("BOX1-ENO41", True, False),
+    ("BOX1-EN042", False, False),
+])
+def test_numeric_alias_explains_only_a_zero_disagreement(review, other, conflict, specific):
+    item, widget, root = review([printing()], codes=["BOX1-EN041", other],
+                                 prior_conflict=conflict, numeric_code_review=True)
+    try:
+        labels = " ".join(str(getattr(e, "text", "")) for e in root.descendants())
+        assert ("Check the set code BOX1-EN041" in labels) == specific
+        assert ("Conflicting reads" in labels) != specific
+        assert widget._scan_choice.conflict and not widget._scan_choice.observed
+        assert item.status == "pending"
     finally:
         root.delete()
