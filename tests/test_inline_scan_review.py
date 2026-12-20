@@ -1,0 +1,141 @@
+"""One-item catalog confirmation must keep the queue's existing validation and undo."""
+
+import asyncio
+from types import SimpleNamespace as NS
+from unittest.mock import AsyncMock
+
+import pytest
+from nicegui import ui
+
+from src.services.review_queue import ReviewQueueService
+from src.ui.components import uncertainty_review as panel
+
+
+def printing(code="BOX1-EN041", rarity="Ultra Rare", variant="u1", art=123):
+    return NS(set_code=code, set_rarity=rarity, image_id=art, variant_id=variant, set_name="Example")
+
+
+@pytest.fixture
+def review(monkeypatch):
+    async def inline(fn, *args):
+        return fn(*args)
+
+    monkeypatch.setattr(panel.run, "io_bound", inline)
+    monkeypatch.setattr(panel, "card_printings", lambda *_: [])
+    monkeypatch.setattr(panel.ui, "notify", lambda *_, **kw: None)
+
+    def setup(rows, *, code="BOX1-EN041", prior_conflict=False, **extra):
+        card = NS(id=123, name="Test Knight", card_sets=rows)
+        monkeypatch.setattr(panel.ygo_service, "_cards_cache", {"en": [card]})
+        queue = ReviewQueueService(None)
+        item = queue.enqueue_scan_result(dict(
+            card_id=123, name=card.name, language="Unknown", edition="Unknown",
+            review_reason="possible_copy", set_code=code,
+            hybrid=dict(signals=["title"], codes=[code] if code else [], conflict=prior_conflict, **extra)))
+        widget = panel.UncertaintyReviewPanel(queue, on_resolve=AsyncMock(), on_undo_resolutions=AsyncMock())
+        widget.get_focused_item()
+        with ui.column() as parent:
+            widget._render_focused_inspector(item)
+        return item, widget, parent
+
+    return setup
+
+
+@pytest.mark.parametrize("edition", ["Unlimited", "1st Edition"])
+def test_observed_single_print_asks_only_edition_and_uses_validated_resolution(review, edition):
+    item, widget, root = review([printing()])
+    try:
+        children = list(root.descendants())
+        accept, = [e for e in children if e.props.get("label") == "Accept"]
+        radios, = [e for e in children if e.tag == "q-option-group"]
+        assert radios.value is None and not accept.enabled
+        assert widget._scan_choice.language == "EN"
+        assert not widget.manual_expanded and not widget._scan_choice.payload()
+        assert widget.queue_service.batch_accept_above_threshold(0) == []
+        assert any("Possible duplicate" in str(getattr(e, "text", "")) for e in children)
+        radios.set_value(edition)
+        assert accept.enabled
+        result = asyncio.run(widget._accept_scan_choice(widget._scan_choice))
+        assert (result.set_code, result.variant_id, result.image_id, result.rarity) == ("BOX1-EN041", "u1", 123, "Ultra Rare")
+        assert result.language == "EN" and result.first_edition == (edition == "1st Edition")
+        assert result.resolution_mode == "manual_override"
+        widget.on_resolve.assert_awaited_once_with([result])
+        assert asyncio.run(widget._accept_scan_choice(widget._scan_choice)) is None
+        asyncio.run(widget.undo_last())
+        widget.on_undo_resolutions.assert_awaited_once_with([result])
+        assert item.status == "pending"
+    finally:
+        root.delete()
+
+
+@pytest.mark.parametrize("code,conflict", [(None, False), ("BOX1-EN041", True)])
+def test_unread_or_conflicting_code_requires_explicit_print_confirmation(review, code, conflict):
+    item, widget, root = review([printing()], code=code, prior_conflict=conflict)
+    try:
+        choice = widget._scan_choice
+        assert choice.row is None and choice.language is None
+        choice.edition = "Unlimited"
+        assert not asyncio.run(widget._accept_scan_choice(choice))
+        choice.choose(0)
+        assert choice.language == "EN" and choice.edition is None
+        choice.edition = "1st Edition"
+        widget._sync_override_from_item(item)
+        assert not asyncio.run(widget._accept_scan_choice(choice))
+        assert item.status == "pending"
+    finally:
+        root.delete()
+
+
+def test_explicit_art_rarity_and_language_and_catalog_invalidation(review):
+    rows = [printing("BOX-001"), printing("BOX-001", variant="u2", art=987),
+            printing("BOX-001", "New", "placeholder")]
+    item, widget, root = review(rows, code="BOX-001")
+    try:
+        choice = widget._scan_choice
+        assert len(choice.rows) == 2 and choice.row is None
+        choice.choose(0)
+        choice.edition = "1st Edition"
+        assert choice.payload() is None
+        choice.language = "FR"
+        assert choice.payload()["variant_id"] == "u1"
+        choice.choose(1)
+        assert choice.language is None and choice.edition is None
+        choice.language, choice.edition = "IT", "Unlimited"
+        assert choice.payload()["image_id"] == 987
+        rows.clear()
+        assert asyncio.run(widget._accept_scan_choice(choice)) is None
+        assert item.status == "pending"
+        widget.on_resolve.assert_not_awaited()
+    finally:
+        root.delete()
+
+
+def test_catalog_comparison_keeps_physical_language_and_drops_english_variant(review):
+    code = "BOX1-SP041"
+    local = dict(language="ES", physical_code=code, reference_code="BOX1-EN041")
+    row = dict(set_code=code, image_id=123, variant_id=None, rarity="Rare")
+    finish = dict(card_id=123, set_code=code, printings=[row], suggested=[])
+    item, widget, root = review([printing()], code=code, localized=local, finish=finish)
+    try:
+        choice = widget._scan_choice
+        assert choice.language == "ES"
+        choice.edition = "Unlimited"
+        result = asyncio.run(widget._accept_scan_choice(choice))
+        assert result.item_id == item.id and result.variant_id is None
+        assert (result.set_code, result.language, result.rarity) == (code, "ES", "Rare")
+    finally:
+        root.delete()
+
+
+def test_placeholder_rarity_never_enables_accept_and_row_shows_only_code(review):
+    item, widget, root = review([printing(rarity="Unknown"), printing(rarity="New")])
+    try:
+        assert not widget._scan_choice.rows
+        assert not any(e.props.get("label") == "Accept" for e in root.descendants())
+        with root:
+            with ui.column() as rail:
+                widget._render_queue_row(item, is_focused=True)
+        text = [getattr(e, "text", "") for e in rail.descendants()]
+        assert item.set_code in text and not any("0%" in (t or "") for t in text)
+    finally:
+        root.delete()

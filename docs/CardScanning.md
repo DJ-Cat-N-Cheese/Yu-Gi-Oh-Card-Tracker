@@ -113,7 +113,7 @@ The camera status shows queued and skipped proposals, pending reviews, the last 
 
 When the same card and exact printed set code have multiple catalog variants, the scanner sends the item to individual review. **Check first** shows a visual suggestion when available. Choose **Printing** to select a specific catalog row, including its artwork and variant ID. Confirm language and edition before applying the override. Changing the code clears the selected rarity and IDs. If the catalog only has placeholders, type the actual rarity manually. The local queue keeps the suggestion and the confirmed choice separately.
 
-If the hybrid reader identifies a single-art card but cannot read its set code, use **Confirm printed set code to check finish**. The code starts blank. Choosing a code shows only hints for that exact printing group. Changing it clears the selected printing, language and edition. No code is inferred from foil or catalog availability.
+If the hybrid reader identifies a single-art card but cannot read its set code, choose the printing that matches the physical card. Finish hints appear only for that code. A visual hint never selects a rarity automatically. Changing the printing resets the edition choice.
 
 The hybrid and conventional workers align the original frame to locally cached artwork using OpenCV SIFT. This step performs no downloads. It checks for repeating diagonal sparkles, whether they appear confined to the artwork, and whether warm lettering accompanies fine regular texture or a smooth highlight. Foil patterns depend on lighting and angle. Tilt the card under diffuse light and inspect the frame, lettering and surface before choosing. A shared visual family may have more than one suggested rarity. All catalog choices remain accessible, including finishes the detector cannot identify.
 
@@ -151,6 +151,12 @@ Database rarity strings are mapped into six visual tiers:
 ## 6. Non-Blocking Uncertainty Review Queue
 
 Instead of halting live scanning with modal popups, any scan with `ambiguous_rarity`, `ambiguous_art`, `ambiguous_variant`, or `low_confidence` is enqueued in `ReviewQueueService` (`src/services/review_queue.py`) and persisted atomically to `data/review_queue.json`.
+
+### Confirming a scan
+
+Compare the photo with the detected title and the **Catalog match** beside it. When a single matching print and language are known from the printed code, choose the edition and press **Accept**. Check any possible duplicate warning before adding a second copy.
+
+If the scanner only read a title, or readings disagree, explicitly confirm the suggested printing or choose the correct code, rarity and artwork in **Printing**. A language marker on a confirmed code supplies the language. Choose it separately for unmarked codes. **Info** shows the scan evidence. If the suggested identity or printing is wrong or missing, open **Manual Search / Override Picker** to correct it. Confirmations use the normal review queue and can be undone.
 
 ### Inspecting review frames
 

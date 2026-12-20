@@ -33,6 +33,7 @@ from src.services.review_queue import (
     has_unresolved_rarity_or_printing,
 )
 from src.services.ygo_api import ygo_service
+from src.services.review_catalog import review_printings
 from src.services.scanner.finish_evidence import concrete_rarity, for_code
 
 logger = logging.getLogger(__name__)
@@ -294,6 +295,48 @@ def _thumbnail_data_uri(item: ReviewItem, cache: Optional[Dict[str, Optional[str
     return None
 
 
+class _ScanChoice:
+    """An explicit choice for one queue row, isolated from the editable override form."""
+
+    def __init__(self, item):
+        self.item_id = item.id
+        self.rows = self.available(item)
+        evidence = item.raw_metadata.get("hybrid") or {}
+        codes = set(evidence.get("codes") or [])
+        self.conflict = bool(evidence.get("conflict") or len(codes) > 1)
+        self.observed = (bool(item.set_code) and codes == {item.set_code}
+                         and not self.conflict and not evidence.get("print_unresolved")
+                         and not (evidence.get("localized") or {}).get("partial"))
+        self.index = None
+        self.language = None
+        self.edition = None
+        if self.observed and len(self.rows) == 1 and self.rows[0]["card_id"] == item.card_id:
+            self.choose(0)
+
+    @staticmethod
+    def available(item):
+        return [p for p in review_printings(item, ygo_service._cards_cache)
+                if concrete_rarity(p["rarity"])]
+
+    @property
+    def row(self):
+        return self.rows[self.index] if self.index is not None else None
+
+    def choose(self, index):
+        self.index = index if index is not None and 0 <= index < len(self.rows) else None
+        # A printed region is usable only after direct observation or a
+        # positive choice of that physical code. Never use the UI locale.
+        self.language = self.row.get("language_hint") if self.row else None
+        self.edition = None
+
+    def payload(self):
+        if not self.row or not self.language or self.edition not in ("1st Edition", "Unlimited"):
+            return None
+        fields = ("card_id", "name", "set_code", "rarity", "image_id", "variant_id")
+        return dict({key: self.row[key] for key in fields}, language=self.language,
+                    edition=self.edition, first_edition=self.edition == "1st Edition")
+
+
 class UncertaintyReviewPanel:
     """
     Standalone NiceGUI component for triaging uncertain Scan & Import items.
@@ -339,6 +382,7 @@ class UncertaintyReviewPanel:
         self.manual_results: List[Dict[str, Any]] = []
         # The body is rebuilt on every refresh (search, pick): remember whether the picker is open (#625).
         self.manual_expanded: bool = False
+        self._scan_choice: Optional[_ScanChoice] = None
         self.override_card_id: Optional[int] = None
         self.override_name: str = ""
         self.override_set_code: str = ""
@@ -386,6 +430,10 @@ class UncertaintyReviewPanel:
     def _sync_override_from_item(self, item: Optional[ReviewItem]) -> None:
         if item is None:
             return
+        self._scan_choice = None
+        self.manual_expanded = False
+        self.manual_results = []
+        self.manual_query = ""
         self.override_card_id = item.card_id
         self.override_name = item.name
         self.override_set_code = item.set_code or ""
@@ -590,6 +638,23 @@ class UncertaintyReviewPanel:
             "image_id": self.override_image_id,
             "variant_id": self.override_variant_id,
         }
+        return await self._confirm_override(item_id, override)
+
+    async def _accept_scan_choice(self, choice: _ScanChoice) -> Optional[ReviewResolution]:
+        if choice is not self._scan_choice or self.focused_item_id != choice.item_id:
+            return None
+        override = choice.payload()
+        item = self.queue_service.get_item(choice.item_id)
+        if not override or not item or item.status != "pending":
+            return None
+        if choice.rows != choice.available(item):
+            self._scan_choice = None
+            self.refresh()
+            ui.notify("The catalog changed. Check this printing again.", type="warning")
+            return None
+        return await self._confirm_override(choice.item_id, override)
+
+    async def _confirm_override(self, item_id: str, override: Dict[str, Any]) -> Optional[ReviewResolution]:
         try:
             res = await run.io_bound(
                 lambda: self.queue_service.resolve_item(item_id, manual_override=override)
@@ -1077,41 +1142,30 @@ class UncertaintyReviewPanel:
 
                 with ui.column().classes("gap-0 min-w-0"):
                     ui.label(item.name).classes("text-sm font-bold text-white truncate")
-                    ui.label(
-                        f"{item.set_code or 'No Set'} · {item.source.upper()} · {conf_pct}%"
-                    ).classes("text-xs text-gray-400")
+                    detail = item.set_code or "No code read"
+                    if item.source != "scan":
+                        detail = f"{item.set_code or 'No Set'} · {item.source.upper()} · {conf_pct}%"
+                    ui.label(detail).classes("text-xs text-gray-400")
 
-            ui.badge(reason_lbl, color="warning" if item.reason == REASON_AMBIGUOUS_RARITY else "purple").classes(
-                "text-[11px] shrink-0"
-            )
+            if item.source != "scan":
+                ui.badge(reason_lbl, color="warning" if item.reason == REASON_AMBIGUOUS_RARITY else "purple").classes(
+                    "text-[11px] shrink-0"
+                )
 
     def _render_focused_inspector(self, item: ReviewItem) -> None:
         reason_lbl = REASON_LABELS.get(item.reason, item.reason)
         is_ambig_rarity = item.reason == REASON_AMBIGUOUS_RARITY
 
-        # Header & Reason Banner
-        with ui.row().classes("w-full items-start justify-between gap-3 flex-wrap mb-3"):
-            with ui.column().classes("gap-1"):
-                with ui.row().classes("items-center gap-2 flex-wrap"):
-                    ui.label(item.name).classes("text-lg font-bold text-white")
+        evidence = item.raw_metadata.get("hybrid") or {}
+        inline = item.source == "scan" and not item.candidates
+        with ui.row().classes("w-full items-center justify-between gap-3 flex-wrap"):
+            with ui.row().classes("items-center gap-2 flex-wrap"):
+                ui.label(item.name).classes("text-lg font-bold text-white")
+                if item.set_code:
+                    ui.badge(item.set_code, color="grey-8").classes("text-sm font-mono")
+                if not inline:
                     ui.badge(reason_lbl, color="warning" if is_ambig_rarity else "purple")
                     ui.badge(item.source.upper(), color="grey-8")
-                ui.label(item.reason_detail or "Verify printing details before committing.").classes(
-                    "text-xs text-amber-200" if is_ambig_rarity else "text-xs text-gray-300"
-                )
-                evidence = item.raw_metadata.get("hybrid")
-                if evidence:
-                    signals = ", ".join(evidence["signals"]) or "Approximate match"
-                    codes = ", ".join(evidence["codes"]) or "Unreadable print"
-                    ui.label(f"{signals} · {codes} · {evidence['frames']} frame(s)").classes("text-xs text-gray-300")
-                    if evidence["choices"]:
-                        ui.label(" / ".join(evidence["choices"])).classes("text-sm text-purple-200")
-                    if evidence.get("model"):
-                        ui.label(f"Local Qwen · {evidence['model']}").classes("text-xs text-gray-300")
-                if is_ambig_rarity and item.candidates:
-                    ui.label("Enter shortcut disabled for ambiguous rarity — press 1–5 or click an explicit rarity.").classes(
-                        "text-[11px] text-amber-300"
-                    )
 
             with ui.row().classes("items-center gap-2"):
                 ui.button(
@@ -1156,40 +1210,41 @@ class UncertaintyReviewPanel:
                         ui.icon("image_not_supported", size="lg")
                         ui.label(f"{source_label} unavailable" if scan else "No preview").classes("text-xs")
 
-            # Candidate Printings (1..5)
             with ui.column().classes("w-full md:w-2/3 min-w-0 gap-2"):
-                ui.label("Catalog suggestions").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
-                stored = (item.raw_metadata.get("hybrid") or {}).get("finish")
                 self._finish_box = None
-                if stored and not stored["set_code"] and stored["card_id"] == self.override_card_id:
-                    codes = sorted({row["set_code"] for row in stored["printings"]})
-                    ui.select(codes, label="Confirm printed set code to check finish",
-                              value=self.override_set_code if self.override_set_code in codes else None,
-                              on_change=lambda e: self._choose_code(e.value, stored)).classes("w-full")
-                finish = for_code(stored, self.override_card_id, self.override_set_code)
-                if finish:
-                    with ui.column().classes("w-full gap-1") as self._finish_box:
-                        ui.label(f"{finish['set_code']} · choose a printing below").classes("font-bold text-white")
-                        if finish["signals"]:
-                            ui.label(" · ".join(finish["signals"])).classes("text-xs text-gray-300")
-                        if finish["suggested"]:
-                            ui.label("Check first · " + " / ".join(finish["suggested"])).classes("text-amber-200")
-                        ui.label(finish["reason"]).classes("text-xs text-gray-300")
-                        labels = sorted({p["rarity"] for p in finish["printings"] if concrete_rarity(p["rarity"])})
-                        ui.label(" · ".join(labels)).classes("text-xs text-purple-200")
-                elif not item.candidates:
-                    ui.label("No automatic candidates — use Manual Search / Override below.").classes(
-                        "text-xs text-gray-400 italic"
-                    )
-                else:
+                if inline:
+                    self._render_scan_choice(item)
+                elif item.candidates:
+                    ui.label("Catalog suggestions").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
                     for idx, cand in enumerate(item.candidates[:5]):
                         self._render_candidate_card(item, cand, idx)
+                else:
+                    ui.label("Search for a card below.").classes("text-xs text-gray-400")
+
+        with ui.expansion("Info", icon="info_outline", value=False).classes("w-full bg-gray-800/40 rounded"):
+            if item.source == "scan":
+                confidence = f" · {item.overall_confidence:.0%}" if item.overall_confidence > 0 else ""
+                ui.label(f"{reason_lbl}{confidence}").classes("text-xs text-gray-400")
+            ui.label(item.reason_detail or "Verify the printing before accepting.").classes("text-sm text-gray-300")
+            if evidence:
+                signals = ", ".join(evidence.get("signals") or []) or "Approximate match"
+                codes = ", ".join(evidence.get("codes") or []) or "No code read"
+                ui.label(f"{signals} · {codes} · {evidence.get('frames', 1)} frame(s)").classes("text-xs text-gray-300")
+                if evidence.get("choices"):
+                    ui.label(" / ".join(evidence["choices"])).classes("text-sm text-purple-200")
+                if evidence.get("model"):
+                    ui.label(f"Local Qwen · {evidence['model']}").classes("text-xs text-gray-300")
+                finish = evidence.get("finish") or {}
+                if finish.get("signals"):
+                    ui.label(" · ".join(finish["signals"])).classes("text-xs text-gray-300")
+                if finish.get("reason"):
+                    ui.label(finish["reason"]).classes("text-xs text-gray-400")
 
         # Manual Search & Override Picker
         with ui.expansion(
             "Manual Search / Override Picker",
             icon="search",
-            value=self.manual_expanded or bool(item.raw_metadata.get("hybrid")),
+            value=self.manual_expanded,
             on_value_change=lambda e: setattr(self, "manual_expanded", bool(e.value)),
         ).classes("w-full mt-3 bg-gray-800/60 rounded border border-gray-700"):
             with ui.column().classes("w-full gap-2 p-2"):
@@ -1272,6 +1327,78 @@ class UncertaintyReviewPanel:
                         icon="check",
                         on_click=lambda: self.apply_manual_override(item.id),
                     ).props("dense color=positive").classes("oy-review-touch px-4 font-bold")
+
+    def _render_scan_choice(self, item: ReviewItem) -> None:
+        if not self._scan_choice or self._scan_choice.item_id != item.id:
+            self._scan_choice = _ScanChoice(item)
+        choice = self._scan_choice
+        if not choice.rows:
+            ui.label("No matching printing. Use manual search below.").classes("text-sm text-gray-300")
+            return
+
+        ui.label("Catalog match").classes("text-xs uppercase tracking-wider text-gray-400")
+        if choice.conflict:
+            ui.label("Conflicting reads. Check the title and code on the card.").classes("text-sm text-amber-300")
+        elif not choice.observed:
+            ui.label("Confirm the title and printed code against the photo.").classes("text-sm text-amber-300")
+
+        def select(index):
+            if self._scan_choice is choice:
+                choice.choose(index)
+                self.refresh()
+
+        def label(row):
+            parts = [row["set_code"], row["rarity"]]
+            if row["card_id"] != item.card_id:
+                parts.insert(0, row["name"])
+            if row.get("language_hint"):
+                parts.append(row["language_hint"])
+            if sum((r["set_code"], r["rarity"]) == (row["set_code"], row["rarity"])
+                   for r in choice.rows) > 1:
+                parts.append(f"Art {row['image_id'] or '?'} · {row['variant_id'] or 'no variant ID'}")
+            return " · ".join(parts)
+
+        if len(choice.rows) == 1:
+            row = choice.rows[0]
+            if choice.observed and row["card_id"] == item.card_id:
+                ui.label(label(row)).classes("font-semibold text-white")
+            else:
+                ui.checkbox(label(row), value=choice.row is not None,
+                            on_change=lambda e: select(0 if e.value else None)).classes("text-white")
+        else:
+            ui.select({i: label(row) for i, row in enumerate(choice.rows)}, label="Printing",
+                      value=choice.index, with_input=True,
+                      on_change=lambda e: select(e.value)).props("outlined dense").classes("w-full")
+
+        selected = choice.row
+        if selected and selected.get("set_name"):
+            ui.label(selected["set_name"]).classes("text-xs text-gray-300")
+        if selected and selected.get("provenance") == "reference":
+            ui.label("Comparison rarity. Confirm it on the card.").classes("text-sm text-amber-300")
+        evidence = item.raw_metadata.get("hybrid") or {}
+        code = selected["set_code"] if selected else item.set_code
+        finish = for_code(evidence.get("finish"), item.card_id, code)
+        if finish and finish.get("suggested"):
+            ui.label("Check first · " + " / ".join(finish["suggested"])).classes("text-sm text-purple-200")
+
+        def update(field, value):
+            if choice is self._scan_choice:
+                setattr(choice, field, value)
+                accept.set_enabled(choice.payload() is not None)
+
+        if selected:
+            if not selected.get("language_hint"):
+                ui.select(["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"], label="Language",
+                          value=choice.language, on_change=lambda e: update("language", e.value)
+                          ).props("outlined dense").classes("w-full")
+            ui.radio(["1st Edition", "Unlimited"], value=choice.edition,
+                     on_change=lambda e: update("edition", e.value)).props("inline dense").classes("gap-4 py-2")
+
+        if "copy" in item.reason_detail.lower() or "Repeated identity" in evidence.get("signals", ()):
+            ui.label("Possible duplicate. Only accept another physical copy.").classes("text-sm text-amber-300")
+        accept = ui.button("Accept", icon="check", on_click=lambda: self._accept_scan_choice(choice)
+                           ).props("color=positive").classes("oy-review-touch font-bold")
+        accept.set_enabled(choice.payload() is not None)
 
     def _render_candidate_card(self, item: ReviewItem, cand: ReviewCandidate, idx: int) -> None:
         conf_pct = int(round(cand.confidence * 100))
