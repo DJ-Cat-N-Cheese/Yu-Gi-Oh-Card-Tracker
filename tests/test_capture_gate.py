@@ -286,3 +286,22 @@ def test_soft_retry_requires_stack_motion(trigger):
         d = gate.decide_signature(24, (1 << 24) - 1, np.array([.8, .6]),
                                   trigger=trigger, now=t, mean=100, detail=4)
         assert d.reason == "blurry"
+
+
+@pytest.mark.parametrize("rounding", [0., 1.5])
+def test_pile_shift_needs_registered_texture_not_just_a_moving_border(rounding):
+    from src.services.scanner.capture_gate import _matching_art, thumbnail
+
+    rng = np.random.default_rng(42)
+    previous = rng.integers(30, 230, (144, 144), dtype=np.uint8)
+    pose = np.float32([[1, .1, -17], [-.1, 1, 48]])
+    moved = cv2.warpAffine(previous, pose, (144, 144))
+    # Only a thin band of landmarks survives the glare. A card with the
+    # same frame on top of the same stack would share those features too.
+    src = np.float32([[x, 65] for x in range(40, 100, 8)])
+    descriptors = rng.integers(0, 256, (len(src), 32), dtype=np.uint8)
+    first = src, descriptors
+    second = src @ pose[:, :2].T + pose[:, 2] + rounding, descriptors
+    assert _matching_art(thumbnail(previous), thumbnail(moved), first, second)
+    replacement = rng.integers(30, 230, (144, 144), dtype=np.uint8)
+    assert not _matching_art(thumbnail(previous), thumbnail(replacement), first, second)

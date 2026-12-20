@@ -281,6 +281,28 @@ async function advance(n) {
     await advance(1);
     assert.equal(events.length,3);
     assert.equal(events[2].trigger,'settled_after_motion');
+    // A lens sharpening the same scene may temporarily raise MAD.
+    // Rising detail alone, changed picture, and motion alone are insufficient.
+    state.luminance=90;
+    await advance(12);
+    state.motionMad=18;
+    await advance(2);
+    for(const [delta, hash, motion] of [
+        [-1,'0123456789abcdef',4.9], [4,'fedcba9876543210',4.9],
+        [4,'0123456789abcdef',8], [4,'0123456789abcdee',4.9],
+    ]) {
+        assert.equal(events.length,3);
+        state.dhashHex='0123456789abcdef';
+        state.motionMad=2;
+        state.fineDetail=35;
+        await advance(2);
+        state.fineDetail+=delta;
+        state.motionMad=motion;
+        state.dhashHex=hash;
+        await advance(1);
+    }
+    assert.equal(events.length,4);
+    assert.ok(events[3].previous_b64);
 })().catch(err=>{console.error(err); process.exitCode=1});
 """
     subprocess.run([node, "-"], input=loop + harness, text=True, timeout=10, check=True)

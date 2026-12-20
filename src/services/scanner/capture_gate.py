@@ -157,27 +157,36 @@ def _landmarks(image):
     return np.float32([p.pt for p in points]) * scale, descriptors
 
 
-def _landmark_pose(first, second):
+def _landmark_poses(first, second):
     """Estimate a larger rotation or shift than optical flow can follow."""
     import cv2
     import numpy as np
 
     if first is None or second is None:
-        return None
+        return
     points, features = first
     other, targets = second
     pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(features, targets, k=2)
     matches = [a for a, b in pairs if a.distance < .80 * b.distance]
-    if len(matches) < 10:
-        return None
+    if len(matches) < 6:
+        return
     src = np.float32([points[m.queryIdx] for m in matches])
     dst = np.float32([other[m.trainIdx] for m in matches])
+    # A translated stack may expose only a narrow band of features.
+    # A similarity pose cannot shear that band into a different picture.
+    # It still has to pass the same multi-tile texture comparison below.
+    rigid, support = cv2.estimateAffinePartial2D(src, dst, ransacReprojThreshold=1.5)
+    if (rigid is not None and support.sum() >= 6
+            and np.max(np.abs(rigid[:2, :2] - np.eye(2))) < .35
+            and 24 <= np.max(np.abs(rigid[:, 2])) < 55):
+        yield rigid
+    if len(matches) < 10:
+        return
     warp, inliers = cv2.estimateAffine2D(src, dst, ransacReprojThreshold=1.5)
     if (warp is not None and inliers.sum() >= 10
             and np.max(np.abs(warp[:, :2] - np.eye(2))) < .45
             and np.max(np.abs(warp[:, 2])) < 55):
-        return warp
-    return None
+        yield warp
 
 
 def _matching_art(previous: Any, current: Any, first=None, second=None) -> bool:
@@ -211,9 +220,25 @@ def _matching_art(previous: Any, current: Any, first=None, second=None) -> bool:
                     and np.max(np.abs(warp[:, 2])) < 42):
                 poses.append(cv2.warpAffine(b, warp, (144, 144), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
 
-    warp = _landmark_pose(first, second)
-    if warp is not None:
+    for warp in _landmark_poses(first, second):
         poses.append(cv2.warpAffine(b, warp, (144, 144), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
+        if points is None or len(points) < 10 or np.max(np.abs(warp[:, 2])) < 24:
+            continue
+        # Coarse descriptor coordinates may be off by a few pixels on
+        # lower-resolution feeds. Refine only local tracks near that pose.
+        predicted = cv2.transform(points, warp)
+        tracked, valid, _ = cv2.calcOpticalFlowPyrLK(
+            a, b, points, predicted.copy(), flags=cv2.OPTFLOW_USE_INITIAL_FLOW,
+            winSize=(11, 11), maxLevel=0)
+        error = np.linalg.norm((tracked - predicted).reshape(-1, 2), axis=1)
+        keep = (valid.ravel() > 0) & (error < 4)
+        if keep.sum() < 10:
+            continue
+        refined, inliers = cv2.estimateAffine2D(points[keep], tracked[keep], ransacReprojThreshold=1.5)
+        if (refined is not None and inliers.sum() >= 10
+                and np.max(np.abs(refined[:, :2] - np.eye(2))) < .35
+                and np.max(np.abs(refined[:, 2])) < 55):
+            poses.append(cv2.warpAffine(b, refined, (144, 144), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
 
     def tiles(image, floor=3.):
         cells = image[16:128, 32:112].reshape(7, 16, 5, 16).astype(np.float32)

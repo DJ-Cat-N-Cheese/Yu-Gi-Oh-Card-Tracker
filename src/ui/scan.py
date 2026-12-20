@@ -651,7 +651,14 @@ function startHandsFreeLoop() {
                 const refocused = retry && window._hfRetryFocus && m.motionMad <= 8 && !weak &&
                     m.fineDetail >= 1.2 * retry.fineDetail &&
                     _hammingHex64(m.dhashHex, retry.dhashHex) <= 6;
-                if ((m.motionMad <= 4.0 || refocused) && focusEdge >= 0.9 * window._hfPeakEdge) {
+                // A resolving lens can briefly raise pixel differences on the
+                // third steady tick. Require both the preceding picture and
+                // rising fine detail before allowing this narrow exception.
+                const last = window._hfPreviousCapture;
+                const sharpening = !weak && window._hfSettleCount >= 2 && last?.image &&
+                    now - last.time <= 180 && m.motionMad <= 5 && m.fineDetail > last.detail &&
+                    _hammingHex64(m.dhashHex, last.hash) <= 6;
+                if ((m.motionMad <= 4.0 || refocused || sharpening) && focusEdge >= 0.9 * window._hfPeakEdge) {
                     window._hfSettleCount++;
                 } else {
                     window._hfSettleCount = 0;
@@ -736,7 +743,7 @@ function startHandsFreeLoop() {
             const session = window._fieldRecording?.activeId();
             const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
             if (generation !== window._hfGeneration || epoch !== window._hfEpoch) return;
-            window._hfPreviousCapture = {image, session, time: now, hash: m.dhashHex};
+            window._hfPreviousCapture = {image, session, time: now, hash: m.dhashHex, detail: m.fineDetail};
         }
         if (shouldCapture) {
             const session = window._fieldRecording?.activeId();
