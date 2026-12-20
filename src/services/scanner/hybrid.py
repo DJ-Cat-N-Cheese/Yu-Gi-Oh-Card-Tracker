@@ -301,6 +301,16 @@ class Evidence:
             require_review(report, abstain=True)
             return
         cid = heading or verified or title.get("card_id") or primary_id or unique
+        # A cropped title may closely resemble a shorter, different name.
+        # Keep both votes so the disagreement still vetoes any print.
+        aligned = self.signals.get("Print fragment and local artwork")
+        if (not cid and aligned and len(aligned) == 1 and len(self.signals["similar title"]) == 1
+                and {k for k, ids in self.signals.items() if ids} == {"similar title", "Print fragment and local artwork"}):
+            candidate = next(iter(aligned))
+            fuzzy = next(iter(self.signals["similar title"]))
+            names = [normalize_card_name(self.catalog.cards[k]) for k in (candidate, fuzzy)]
+            if SequenceMatcher(None, *names).find_longest_match().size >= 6:
+                cid = candidate
         if cid not in self.catalog.cards:
             # A weak conventional winner or unresolved tie is not a suggestion.
             require_review(report, abstain=True)
