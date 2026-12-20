@@ -374,7 +374,8 @@ class UncertaintyReviewPanel:
         self.override_condition = item.condition or "Near Mint"
         self.override_image_id = item.candidates[0].image_id if item.candidates else None
         self.override_variant_id = item.candidates[0].variant_id if item.candidates else None
-        self.override_printings = card_printings(item.card_id, (item.language or "en").lower())
+        catalog_language = "en" if item.raw_metadata.get("title_only") else (item.language or "en").lower()
+        self.override_printings = card_printings(item.card_id, catalog_language)
 
     def move_focus(self, delta: int) -> Optional[ReviewItem]:
         items = self.get_visible_items()
@@ -980,9 +981,12 @@ class UncertaintyReviewPanel:
         # Crop Preview + Candidates Split
         with ui.row().classes("w-full gap-4 flex-wrap md:flex-nowrap items-start"):
             # Preview Image (non-blocking: disk reads offloaded via run.io_bound)
-            thumb_src = _thumbnail_data_uri(item, cache=self._thumb_uri_cache)
+            # Older persisted scans could store catalog or warped paths as
+            # thumbnails. Only session bytes are proof of a camera placement.
+            scan = item.source == "scan"
+            thumb_src = None if scan and not item.thumbnail_bytes else _thumbnail_data_uri(item, cache=self._thumb_uri_cache)
             if (
-                thumb_src is None
+                not scan and thumb_src is None
                 and item.thumbnail_path
                 and not item.thumbnail_path.startswith(("http://", "https://", "data:"))
                 and item.id not in self._thumb_uri_cache
@@ -994,17 +998,17 @@ class UncertaintyReviewPanel:
                 except RuntimeError:
                     pass
             with ui.column().classes("w-full md:w-1/3 items-center bg-black/50 rounded p-2 border border-gray-800"):
-                ui.label("Captured Crop").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
+                ui.label("Camera frame" if scan else "Import preview").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
                 if thumb_src:
-                    ui.image(thumb_src).classes("w-full max-h-72 object-contain rounded")
+                    ui.image(thumb_src).props("fit=contain").classes("w-full max-h-72 object-contain rounded")
                 else:
                     with ui.column().classes("h-48 items-center justify-center text-gray-500"):
                         ui.icon("image_not_supported", size="lg")
-                        ui.label("No preview crop").classes("text-xs")
+                        ui.label("Camera frame unavailable" if scan else "No preview").classes("text-xs")
 
             # Candidate Printings (1..5)
             with ui.column().classes("w-full md:w-2/3 gap-2"):
-                ui.label("Top Candidate Printings").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
+                ui.label("Catalog suggestions").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
                 if not item.candidates:
                     ui.label("No automatic candidates — use Manual Search / Override below.").classes(
                         "text-xs text-gray-400 italic"
@@ -1071,7 +1075,7 @@ class UncertaintyReviewPanel:
 
                 with ui.row().classes("w-full items-center gap-2 flex-wrap"):
                     ui.select(
-                        ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
+                        (["Unknown"] if item.raw_metadata.get("title_only") else []) + ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
                         label="Lang",
                         value=self.override_language,
                         on_change=lambda e: setattr(self, "override_language", e.value),
@@ -1097,6 +1101,8 @@ class UncertaintyReviewPanel:
     def _render_candidate_card(self, item: ReviewItem, cand: ReviewCandidate, idx: int) -> None:
         conf_pct = int(round(cand.confidence * 100))
         with ui.row().classes("w-full oy-review-cand-card items-center justify-between gap-2 flex-wrap"):
+            if cand.image_id:
+                ui.image(f"/images/{cand.image_id}.jpg").props("fit=contain").classes("w-12 h-16")
             with ui.column().classes("gap-0 min-w-0 flex-grow"):
                 with ui.row().classes("items-center gap-2 flex-wrap"):
                     ui.badge(str(idx + 1), color="purple").classes("text-xs font-bold")

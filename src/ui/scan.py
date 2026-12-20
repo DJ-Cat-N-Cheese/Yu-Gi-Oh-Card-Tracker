@@ -34,6 +34,7 @@ from src.services.collection_editor import CollectionEditor
 from src.services.undo_service import UndoService
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
+from src.services.scanner.previews import CapturePreviews
 from src.services.review_queue import (
     ReviewQueueService,
     ReviewResolution,
@@ -158,7 +159,10 @@ JS_CAMERA_CODE = """
 
 .scan-reticle {
     position: absolute;
-    inset: 8% 22%;
+    top: 50%;
+    left: 50%;
+    box-sizing: border-box;
+    transform: translate(-50%, -50%);
     border: 2px dashed rgba(203, 166, 247, 0.72);
     border-radius: 12px;
     pointer-events: none;
@@ -246,6 +250,7 @@ window._hfSwapCandidateCount = 0;
 window._hfAudioCtx = null;
 
 function initScanner() {
+    setRotation(window.handsFreeRotation);
     window.scannerVideo = document.getElementById('scanner-video');
     window.overlayCanvas = document.getElementById('overlay-canvas');
     if (window.overlayCanvas) {
@@ -437,6 +442,7 @@ function retryHandsFreeCapture(attempt, message) {
 }
 
 function resetHandsFreeState() {
+    window._hfPeakEdge = 0;
     window._hfAttempt = null;
     window._hfRetryTrigger = null;
     window._hfAbsentSince = null;
@@ -502,9 +508,10 @@ function startHandsFreeLoop() {
                     window._hfAbsentSince = null;
                 }
                 window._hfState = 'settling';
-                // Settled = still AND in focus: edge energy near the best seen for this placement,
-                // so frames while the camera refocuses are skipped (#626).
-                window._hfPeakEdge = Math.max(window._hfPeakEdge || 0, m.meanEdge);
+                // Decay the focus reference by 4% per tick. A single high-contrast
+                // hand or previous card must not block a steady placement forever.
+                // The server still checks absolute sharpness before accepting.
+                window._hfPeakEdge = Math.max((window._hfPeakEdge || 0) * 0.96, m.meanEdge);
                 if (m.motionMad <= 4.0 && m.meanEdge >= 0.9 * window._hfPeakEdge) {
                     window._hfSettleCount++;
                 } else {
@@ -839,13 +846,14 @@ function showScanOverlay(imageData, duration, rotation) {
         }, duration);
     };
 
-    overlay.style.transform = 'rotate(' + rotation + 'deg)';
+    fitCameraMedia(overlay, rotation);
 
     // Set the new image data, which will trigger onload
     overlay.src = imageData;
 }
 
 function reattachScannerVideo() {
+    setRotation(window.handsFreeRotation);
     window.scannerVideo = document.getElementById('scanner-video');
     window.overlayCanvas = document.getElementById('overlay-canvas');
     if (window.overlayCanvas) {
@@ -862,15 +870,46 @@ function reattachScannerVideo() {
     }
 }
 
+function fitCameraMedia(element, deg) {
+    if (!element) return;
+    // Swap the box before rotating it. Container units follow a resize or
+    // hidden tab becoming visible without measuring a zero-size viewport.
+    const sideways = deg === 90 || deg === 270;
+    Object.assign(element.style, {
+        position: 'absolute', top: '50%', left: '50%', objectFit: 'contain',
+        width: sideways ? '100cqh' : '100cqw',
+        height: sideways ? '100cqw' : '100cqh',
+        maxWidth: 'none', maxHeight: 'none',
+        transform: 'translate(-50%, -50%) rotate(' + deg + 'deg)'
+    });
+}
+
+function fitCameraReticle() {
+    const video = document.getElementById('scanner-video');
+    const reticle = document.getElementById('scan-reticle');
+    if (!video || !reticle) return;
+    // The gate samples the unrotated source. Fit its central 56% by 84%
+    // inside the visible image, excluding letterboxing at any viewport size.
+    const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+    const sideways = window.handsFreeRotation === 90 || window.handsFreeRotation === 270;
+    const aspect = sideways ? 1 / ratio : ratio;
+    const width = sideways ? 84 : 56;
+    const height = sideways ? 56 : 84;
+    reticle.style.width = 'min(' + width + 'cqw, ' + (width * aspect) + 'cqh)';
+    reticle.style.height = 'min(' + height + 'cqh, ' + (height / aspect) + 'cqw)';
+}
+
 function setRotation(deg) {
     window.handsFreeRotation = deg;
-    const v1 = document.getElementById('scanner-video');
-    const v2 = document.getElementById('debug-video');
-    const overlay = document.getElementById('scan-overlay');
-    const transform = 'rotate(' + deg + 'deg)';
-    if (v1) v1.style.transform = transform;
-    if (v2) v2.style.transform = transform;
-    if (overlay) overlay.style.transform = transform;
+    for (const id of ['scanner-video', 'debug-video', 'scan-overlay', 'overlay-canvas']) {
+        fitCameraMedia(document.getElementById(id), deg);
+    }
+    const video = document.getElementById('scanner-video');
+    if (video) {
+        video.addEventListener('resize', fitCameraReticle);
+        video.addEventListener('loadedmetadata', fitCameraReticle);
+        fitCameraReticle();
+    }
 }
 
 // Global Hotkeys: Space (Pause/Resume or Live Scan), F (+1 Force Copy), Z (Undo Last)
@@ -973,6 +1012,7 @@ class ScanPage:
         self.camera_error: Optional[str] = None
         self.hud_state: str = "Waiting"
         self.last_ack_message: str = "Place a card inside the reticle to auto-capture."
+        self.capture_previews = CapturePreviews()
         self.review_queue = ReviewQueueService(storage_path="data/review_queue.json")
         self.pending_review_count: int = self.review_queue.pending_count()
         self.review_panel: Optional[UncertaintyReviewPanel] = None
@@ -2280,6 +2320,8 @@ class ScanPage:
             res.get('auto_accept'),
         )
 
+        previews = getattr(self, "capture_previews", None)
+        thumbnail = previews.take(res.pop("preview_key", None)) if previews else None
         if res.get('no_card_detected'):
             self.hud_state = "Waiting"
             try:
@@ -2298,6 +2340,7 @@ class ScanPage:
             item = await run.io_bound(
                 lambda: rq.enqueue_scan_result(
                     res,
+                    thumbnail_bytes=thumbnail,
                     source_detail="hands_free" if getattr(self, 'hands_free_enabled', False) else "live_scan",
                     default_condition=getattr(self, 'default_condition', 'Near Mint'),
                     default_storage=getattr(self, 'default_storage', None),
@@ -2509,6 +2552,8 @@ class ScanPage:
             self.on_camera_error({'reason': str(e)})
 
     async def stop_camera(self):
+        if getattr(self, 'stop_field_preview', None):
+            await self.stop_field_preview()
         await ui.run_javascript('stopCamera()')
         self.camera_running = False
         self.hud_state = "Waiting"
@@ -2668,6 +2713,8 @@ class ScanPage:
             "save_raw_scan": False if hands_free else self.save_raw_scan,
             "art_match_threshold": self.art_match_threshold,
             "rotation": self.rotation,
+            "camera_title_review": True,
+            "preview_page": getattr(getattr(self, "capture_previews", None), "page_id", None),
         }
 
     def _ensure_consumer_timer(self):
@@ -3248,7 +3295,7 @@ class ScanPage:
 
                 # Camera Preview
                 ui.label("Camera Preview").classes('font-bold text-lg mt-4')
-                with ui.element('div').classes('w-full aspect-video bg-black rounded relative overflow-hidden'):
+                with ui.element('div').classes('w-full aspect-video bg-black rounded relative overflow-hidden').style('container-type: size'):
                     ui.html('<video id="debug-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: contain;"></video>', sanitize=False)
 
                 # Controls
@@ -3576,8 +3623,29 @@ def scan_page():
                     # Hands-Free HUD Bar (State badge, Chime, Pause [Space], +1 Force Copy [F], Undo [Z])
                     page.render_hands_free_hud_bar()
 
+                    from src.ui.components.field_preview import mount_field_preview
+                    page.stop_field_preview = mount_field_preview(lambda: page.rotation)
+                    art_label = ui.label().classes("text-sm text-amber-200")
+
+                    def update_art_status():
+                        state = scanner_service.scanner_manager.art_index_status()
+                        progress = state["progress"]
+                        if state["building"]:
+                            text = (f"Building art index · {state['items']:,} images available · "
+                                    f"{progress['done']:,} of {progress['total']:,} updates processed")
+                        elif state.get("partial"):
+                            text = f"Partial art index · {state['items']:,} of {state['files']:,} images available"
+                        elif state["ready"]:
+                            text = f"Art index ready · {state['items']:,} images"
+                        else:
+                            text = "Art index unavailable"
+                        art_label.set_text(text if page.art_match_yolo else "Art matching off")
+
+                    update_art_status()
+                    page._timers.append(ui.timer(2, update_art_status))
+
                     # Camera Feed + Reticle + Live Ack Toast
-                    with ui.card().classes('w-full aspect-video p-0 overflow-hidden relative bg-black border border-gray-700 scan-hud-viewport'):
+                    with ui.card().classes('w-full aspect-video p-0 overflow-hidden relative bg-black border border-gray-700 scan-hud-viewport').style('container-type: size'):
                         ui.html('<video id="scanner-video" autoplay playsinline muted style="width: 100%; height: 100%; object-fit: contain;"></video>', sanitize=False)
                         ui.html('<canvas id="overlay-canvas" style="position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none;"></canvas>', sanitize=False)
                         ui.html('<div id="scan-reticle" class="scan-reticle" aria-hidden="true"></div>', sanitize=False)

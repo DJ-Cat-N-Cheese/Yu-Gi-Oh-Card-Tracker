@@ -284,6 +284,11 @@ def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
     alt_art_candidates = scan_result.get("alt_art_candidates") or []
     candidates = scan_result.get("candidates") or []
 
+    if scan_result.get("title_only"):
+        prefix = "Possible extra copy. " if raw_reason == "possible_copy" else ""
+        return REASON_LOW_CONFIDENCE, prefix + "Camera title only. Confirm identity, printing and language manually."
+    if raw_reason == "partial_index":
+        return REASON_LOW_CONFIDENCE, "Art index incomplete. Verify the suggested identity and printing."
     if raw_reason == "possible_copy":
         return REASON_LOW_CONFIDENCE, "Possible extra copy after motion. Confirm a new placement or skip."
     if raw_reason == "stack_outline":
@@ -343,7 +348,7 @@ def should_route_to_review(scan_result: Optional[Dict[str, Any]]) -> Tuple[bool,
     multi_rarity_uncertain = len(set(rarity_candidates)) > 1 and not bool(scan_result.get("rarity_auto_accept", False))
 
     if not candidates:
-        return True, REASON_LOW_CONFIDENCE, "No confident match found — use manual search"
+        return True, *classify_review_reason(scan_result)
 
     if ambiguity_flag or multi_rarity_uncertain or bool(review_reason):
         reason, detail = classify_review_reason(scan_result)
@@ -650,7 +655,7 @@ class ReviewQueueService:
             scan_result.get("edition"),
             scan_result.get("first_edition") if "first_edition" in scan_result else default_first_ed,
         )
-        if default_first_ed:
+        if default_first_ed and not scan_result.get("title_only"):
             first_ed = True
             edition = "1st Edition"
 
@@ -664,6 +669,7 @@ class ReviewQueueService:
         }
 
         raw_metadata = {
+            "title_only": bool(scan_result.get("title_only")),
             "visual_rarity": scan_result.get("visual_rarity"),
             "rarity_margin": scan_result.get("rarity_margin", 0.0),
             "frame_count": scan_result.get("frame_count", 1),
@@ -676,7 +682,6 @@ class ReviewQueueService:
             "raw_image_path": scan_result.get("raw_image_path"),
         }
 
-        thumb_path = scan_result.get("scan_image_path") or scan_result.get("image_path")
         return self.enqueue(
             source="scan",
             source_detail=source_detail,
@@ -695,7 +700,6 @@ class ReviewQueueService:
             field_confidences=field_confidences,
             rarity_candidates=list(scan_result.get("rarity_candidates") or []),
             candidates=candidates,
-            thumbnail_path=thumb_path,
             thumbnail_bytes=thumbnail_bytes,
             raw_metadata=raw_metadata,
         )
@@ -811,6 +815,12 @@ class ReviewQueueService:
             chosen_cand = item.candidates[candidate_index]
 
         override = dict(manual_override or {})
+
+        if item.raw_metadata.get("title_only") and (
+            not override.get("set_code") or not _is_concrete_rarity(override.get("rarity"))
+            or not override.get("language") or override["language"] == "Unknown"
+        ):
+            raise ValueError("Confirm the printing, rarity and language for this camera title.")
 
         # Strict guard: never silently guess ambiguous rarity
         if item.reason == REASON_AMBIGUOUS_RARITY:
