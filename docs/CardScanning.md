@@ -167,3 +167,64 @@ The **Debug Lab** tab exposes pipeline diagnostics and tuning controls:
 * **Repeated Review Queue routing on foil sets**: This is intentional safety behavior when lighting is flat or single-frame mode is active. Use diffused angled light, enable multi-frame burst capture, or calibrate `data/rarity_calibration.json` for your webcam.
 * **No card detected / Tier 0 rejection**: Ensure high contrast between the card border and desk surface, or switch Preprocessing Mode to **Classic (White BG)** or **YOLO**.
 * **Art Match unavailable**: Run **Index Images** in Debug Lab to generate `art_index_yolo.npz`.
+
+## Private field recording on a development Mac
+
+This diagnostic is off by default. On the Mac running the scanner, opt in by creating
+`~/.openyugi-field-preview` as a private directory owned by the scanner user with
+mode `0700` (`mkdir -m 700 ~/.openyugi-field-preview`), then reload the scan page.
+Use an authenticated scanner session over a trusted, secure connection. Camera access
+still requires the browser's permission. Recording uses the same scanner connection
+and adds no upload or download endpoint.
+
+* **Share scanner video with Mac** updates just the latest JPEG for up to 60 minutes, at native
+  resolution up to 1920×1080 with compression adjusted to fit the connection.
+  Stop sharing to remove that frame.
+* **Record scanner on Mac** independently saves a video-only camera stream plus
+  the original JPEGs submitted by this page. Start the camera first. Aim for
+  1080p at 15–30 fps. Actual resolution and rate depend on the camera and browser.
+  Keep private material out of view. Capture can continue in a background tab,
+  where browsers can throttle or suspend the stream.
+* **Stop recording** drains the encoder and pending video. Wait for **Saved**
+  before closing. A disconnect, full disk, stalled connection or failed encoder
+  can leave an incomplete run with `camera.partial`. Continue scanning normally
+  and check the status before starting another run.
+
+One recording runs at a time for up to 30 minutes. Budget 4 Mbit/s for the video
+plus transfer overhead and scan JPEGs. Recording can end sooner at 2 GiB per run,
+4 GiB across runs, or 1 GiB remaining disk space. Excess buffering stops recording
+instead of delaying the scanner. Runs stay in
+`~/.openyugi-field-preview/recordings/<session>/` until manually removed. Files
+are private to the Mac user. Removing the preview or stopping preview sharing
+does not delete recordings.
+
+### Inspect and replay a run
+
+The unrotated stream is in `camera.webm` or `camera.mp4`. In `events.jsonl`,
+`start` and `chunk` include dimensions, scanner rotation and, when available,
+source fps, displayed fps and encoder timecode. Displayed fps measures browser
+playback and can drop in a hidden tab. Check encoded frames with
+`ffprobe -count_frames -show_streams camera.webm`. Multiple transport chunks can
+share one video blob timestamp. Use `browser_ms` minus the start value to align
+captures, `previous_ms` for the preceding JPEG, and `epoch_ms` for the client wall
+clock. Server timestamps and gate times are Unix seconds.
+
+An `attempt` records the gate decision and reason for each submitted camera
+capture, including rejects. The optional previous frame must belong to this run.
+Join to `result` by `attempt_id` and `request_id`. Results can arrive after the
+video ends. These are recognition outputs, not the final collection edits.
+The optional `finish` object records visual signals, suggestions and the reason
+separately from the scanner's rarity. It excludes the full OCR response.
+
+Run locally from the checkout with scanner extras installed. Gate replay starts
+fresh and only sees submitted attempts. Video replay needs Chrome and Node
+Playwright and can also examine placements that never produced an attempt.
+Use the rotation from the recording for the segment being tested.
+
+```sh
+python -m tools.scan_bench.replay_gate SESSION_DIR
+python -m tools.scan_bench.replay_video SESSION_DIR/camera.webm --rotation 90
+```
+
+For a synthetic loopback transport check with Chrome, Node Playwright and
+ffprobe, run `PYTHONPATH=. python tests/field_recording_browser.py`.

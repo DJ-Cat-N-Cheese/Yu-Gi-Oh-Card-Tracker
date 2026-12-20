@@ -30,7 +30,7 @@ class GateConfig:
     cooldown_s: float = 0.55
     dup_bits: int = 10  # of 64; refocus <= 2, exposure/jitter <= 14, other cards median 24
     near_bits: int = 18  # between dup_bits and this, the thumbnail correlation decides
-    dup_ncc: float = 0.95  # same card >= 0.93 (p1 0.98); other cards <= 0.96 (p99 0.935)
+    dup_ncc: float = 0.985  # shortcut for near-identical frames; glare alone can exceed .95
     leave_ms: float = 800.0
 
 
@@ -100,7 +100,7 @@ def _quality(roi):
         detail = 1000 * float(cv2.Laplacian(smooth, cv2.CV_32F).var()) / max(energy, 1)
         weak = (sharp >= 5 and energy >= 42 and detail >= 6 and
                 float(cv2.resize(small, (64, 64), interpolation=cv2.INTER_AREA).std()) >= 6)
-    return sharp, native, mean, detail, weak
+    return sharp, native, mean, detail, weak, small
 
 
 def phash64(gray_roi: Any) -> int:
@@ -141,7 +141,46 @@ def frame_signature(frame_bgr: Any) -> tuple:
     return sharpness(roi), phash64(roi), thumbnail(roi)
 
 
-def _matching_art(previous: Any, current: Any) -> bool:
+def _landmarks(image):
+    """Retain only compact, rotation-invariant landmarks of a scaled reticle."""
+    import cv2
+    import numpy as np
+
+    if image is None or min(image.shape[:2]) < 128:
+        return None
+    image = cv2.resize(image, None, fx=.5, fy=.5, interpolation=cv2.INTER_AREA)
+    detector = cv2.ORB_create(300, nlevels=4, fastThreshold=9)
+    points, descriptors = detector.detectAndCompute(image, None)
+    if len(points) < 10:
+        return None
+    scale = np.float32([144 / image.shape[1], 144 / image.shape[0]])
+    return np.float32([p.pt for p in points]) * scale, descriptors
+
+
+def _landmark_pose(first, second):
+    """Estimate a larger rotation or shift than optical flow can follow."""
+    import cv2
+    import numpy as np
+
+    if first is None or second is None:
+        return None
+    points, features = first
+    other, targets = second
+    pairs = cv2.BFMatcher(cv2.NORM_HAMMING).knnMatch(features, targets, k=2)
+    matches = [a for a, b in pairs if a.distance < .80 * b.distance]
+    if len(matches) < 10:
+        return None
+    src = np.float32([points[m.queryIdx] for m in matches])
+    dst = np.float32([other[m.trainIdx] for m in matches])
+    warp, inliers = cv2.estimateAffine2D(src, dst, ransacReprojThreshold=1.5)
+    if (warp is not None and inliers.sum() >= 10
+            and np.max(np.abs(warp[:, :2] - np.eye(2))) < .45
+            and np.max(np.abs(warp[:, 2])) < 55):
+        return warp
+    return None
+
+
+def _matching_art(previous: Any, current: Any, first=None, second=None) -> bool:
     """Compare local contrast after registering the central picture.
 
     Desk edges and the shared card frame can dominate a global hash. Track
@@ -172,12 +211,23 @@ def _matching_art(previous: Any, current: Any) -> bool:
                     and np.max(np.abs(warp[:, 2])) < 42):
                 poses.append(cv2.warpAffine(b, warp, (144, 144), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
 
-    def tiles(image):
+    warp = _landmark_pose(first, second)
+    if warp is not None:
+        poses.append(cv2.warpAffine(b, warp, (144, 144), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP))
+
+    def tiles(image, floor=3.):
         cells = image[16:128, 32:112].reshape(7, 16, 5, 16).astype(np.float32)
         cells -= cells.mean(axis=(1, 3), keepdims=True)
-        return cells / np.maximum(cells.std(axis=(1, 3), keepdims=True), 3.)
+        return cells / np.maximum(cells.std(axis=(1, 3), keepdims=True), floor)
+
+    def texture(image):
+        # A fixed reflection can light up most of the picture. Compare
+        # high-frequency detail independently of the broad illumination.
+        gray = image.astype(np.float32)
+        return tiles(gray - cv2.GaussianBlur(gray, (0, 0), 1.2), floor=1.)
 
     baseline = tiles(a)
+    edges = texture(a)
     for pose in poses:
         correlation = (baseline * tiles(pose)).mean(axis=(1, 3))
         # Near-identical texture around a localized occlusion survives
@@ -187,7 +237,10 @@ def _matching_art(previous: Any, current: Any) -> bool:
         # interior texture too, so a stationary desk edge is insufficient.
         strip = (correlation > .98).sum(axis=0)
         aligned = agreement.sum(axis=0)
-        if (correlation > .94).sum() >= 12:
+        fine = (edges * texture(pose)).mean(axis=(1, 3))
+        if (fine > .50).sum() >= 12 and (fine[1:-1, 1:-1] > .50).sum() >= 5:
+            return True
+        if (correlation > .94).sum() >= 12 and (fine > .35).sum() >= 12:
             return True
         if ((strip[0] >= 6 and aligned[1] >= 5) or (strip[-1] >= 6 and aligned[-2] >= 5)):
             # An occluder hides detail near the center. A new picture on
@@ -195,8 +248,6 @@ def _matching_art(previous: Any, current: Any) -> bool:
             center = np.s_[32:112, 64:80]
             if pose[center].std() < .35 * a[center].std():
                 return True
-        if agreement.sum() >= 12 and agreement[1:-1, 1:-1].sum() >= 6:
-            return True
     return False
 
 
@@ -206,7 +257,7 @@ class CaptureGate:
     def __init__(self, config: Optional[GateConfig] = None, history: int = 50):
         self.config = config or GateConfig()
         self.history: Deque[GateDecision] = deque(maxlen=history)
-        self._placement: Optional[tuple] = None  # accepted (phash, thumbnail)
+        self._placement: Optional[tuple] = None  # accepted (phash, thumbnail, landmarks)
         self._last_at: Optional[float] = None
         self._lock = threading.Lock()
         self.accepted = 0
@@ -224,16 +275,16 @@ class CaptureGate:
 
         gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY) if frame_bgr.ndim == 3 else frame_bgr
         roi = _reticle(gray)
-        sharp, native, mean, detail, usable = _quality(roi)
+        sharp, native, mean, detail, usable, scaled = _quality(roi)
         return self.decide_signature(sharp, phash64(roi), thumbnail(roi), trigger, absent_ms,
                                      now, force, enqueue, native=native, mean=mean, detail=detail,
-                                     dim_usable=usable)
+                                     dim_usable=usable, landmarks=_landmarks(scaled))
 
-    def _same_placement(self, h: int, thumb: Any) -> tuple:
+    def _same_placement(self, h: int, thumb: Any, landmarks) -> tuple:
         """Compare only to the accepted frame, never a chain of rejected proposals."""
         if self._placement is None:
             return False, None, None
-        previous_hash, previous_thumb = self._placement
+        previous_hash, previous_thumb, previous_landmarks = self._placement
         distance = hamming(h, previous_hash)
         ncc = None
         if previous_thumb is not None and thumb is not None:
@@ -241,20 +292,21 @@ class CaptureGate:
         # Glare and a common card frame can dominate the hash. With texture
         # available, require strong correlation or registered local agreement.
         same_hash = distance <= self.config.dup_bits and ncc is None
-        near = distance <= self.config.near_bits and ncc is not None and ncc >= self.config.dup_ncc
-        registered = not near and _matching_art(previous_thumb, thumb)
+        near = (distance <= self.config.near_bits and ncc is not None
+                and ncc >= self.config.dup_ncc)
+        registered = not near and _matching_art(previous_thumb, thumb, previous_landmarks, landmarks)
         return same_hash or near or registered, distance, ncc
 
     def decide_signature(self, sharp: float, h: int, thumb: Any = None, trigger: str = "",
                          absent_ms: Optional[float] = None, now: Optional[float] = None,
                          force: bool = False,
                          enqueue: Optional[Callable[[str], bool]] = None, *,
-                         native=None, mean=None, detail=None, dim_usable=False) -> GateDecision:
+                         native=None, mean=None, detail=None, dim_usable=False, landmarks=None) -> GateDecision:
         """Commit a placement only after the optional nonblocking enqueue succeeds."""
         cfg = self.config
         now = time.monotonic() if now is None else now
         with self._lock:
-            same, dist, ncc = self._same_placement(h, thumb)
+            same, dist, ncc = self._same_placement(h, thumb, landmarks)
             since = (now - self._last_at) if self._last_at is not None else None
             if force:
                 ok, reason = True, "forced_copy"
@@ -269,7 +321,8 @@ class CaptureGate:
                 else:
                     ok, reason = False, "duplicate"
             elif (ncc is not None and ncc >= .75 and dist is not None
-                  and (dist <= cfg.dup_bits or (trigger == "settled_after_motion" and dist <= cfg.near_bits))):
+                  and (ncc >= .90 or dist <= cfg.dup_bits
+                       or (trigger == "settled_after_motion" and dist <= cfg.near_bits))):
                 # Similar framing with conflicting local texture. Always
                 # review a hash collision. Stack mode extends this to near
                 # matches after motion. Neither can authorize an auto-add.
@@ -281,7 +334,7 @@ class CaptureGate:
             if ok and enqueue is not None and not enqueue(reason):
                 ok, reason = False, "queue_full"
             if ok:
-                self._placement = (h, thumb)
+                self._placement = (h, thumb, landmarks)
                 self._last_at = now
                 self.accepted += 1
             else:

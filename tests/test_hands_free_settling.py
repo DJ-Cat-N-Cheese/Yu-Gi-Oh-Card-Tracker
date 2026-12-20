@@ -27,8 +27,8 @@ const updateHudDom = () => {};
 const captureSingleFrame = async () => 'jpeg';
 const _computeFrameMetrics = () => state;
 
-async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123456789abcdef', luminance=80) {
-    state = {meanEdge, motionMad, luminance, cardPresent: meanEdge >= 14, cx: .5, cy: .5,
+async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123456789abcdef', luminance=80, texture=null) {
+    state = {meanEdge, motionMad, luminance, texture, cardPresent: meanEdge >= 14, cx: .5, cy: .5,
              contrast, dhashHex: hash, borderSample: Array(64).fill(0), hist: Array(16).fill(0)};
     for (let i = 0; i < count; i++) {
         now += 100;
@@ -146,6 +146,18 @@ async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123
     await stale();
     assert.equal(next, null);
     assert.equal(warning.textContent, '');
+    // Similar glare can preserve much of the sparse hash. A small hash
+    // change alone is insufficient, but corroborating texture can retry.
+    delete window.scannerVideo.requestVideoFrameCallback;
+    delete window.scannerVideo.currentTime;
+    startHandsFreeLoop();
+    await observe(12, 30, 0, 30, '0000000000000000', 80, Array(100).fill(1));
+    const firstPlacement = events.length;
+    await observe(12, 30, 0, 30, 'ff00000000000000', 80, Array(100).fill(1));
+    assert.equal(events.length, firstPlacement);
+    await observe(12, 30, 0, 30, 'ff00000000000000', 80, Array(100).fill(-1));
+    assert.equal(events.length, firstPlacement + 1);
+    stopHandsFreeLoop();
 })().catch(err => {console.error(err); process.exitCode = 1;});
 """
     subprocess.run([node, "-"], input=loop + harness, text=True, timeout=10, check=True)

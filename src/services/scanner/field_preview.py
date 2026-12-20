@@ -121,7 +121,7 @@ class FieldPreview:
         try:
             raw = base64.b64decode(jpeg, validate=True)
             with Image.open(io.BytesIO(raw), formats=['JPEG']) as image:
-                if image.width > 1280 or image.height > 720 or not raw.endswith(b'\xff\xd9'):
+                if image.width > 1920 or image.height > 1080 or not raw.endswith(b'\xff\xd9'):
                     return False
                 image.load()
         except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):

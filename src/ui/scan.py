@@ -360,12 +360,17 @@ function _computeFrameMetrics(video) {
     let minX = rx1, maxX = rx0, minY = ry1, maxY = ry0;
     const hist = new Float32Array(16);
     let roiPixels = 0, graySum = 0, graySquares = 0;
+    // Keep signed local edges in memory only. A fixed glare stripe can
+    // dominate the sparse horizontal hash even after a complete swap.
+    const texture = new Int8Array((rx1 - rx0 - 2) * (ry1 - ry0 - 2));
 
     for (let y = ry0 + 1; y < ry1 - 1; y++) {
         for (let x = rx0 + 1; x < rx1 - 1; x++) {
             const idx = y * W + x;
             const g = gray[idx];
             hist[g >> 4] += 1;
+            const edge = gray[idx + W] - gray[idx - W];
+            texture[roiPixels] = edge > 10 ? 1 : edge < -10 ? -1 : 0;
             roiPixels += 1;
             graySum += g;
             graySquares += g * g;
@@ -440,7 +445,7 @@ function _computeFrameMetrics(video) {
         borderSample[bi++] = gray[ty * W + (rx1 - 1)];
     }
 
-    return { cardPresent, motionMad, rawMotionMad, meanEdge, fineDetail, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
+    return { cardPresent, motionMad, rawMotionMad, meanEdge, fineDetail, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample, texture };
 }
 
 function _hammingHex64(a, b) {
@@ -677,7 +682,16 @@ function startHandsFreeLoop() {
                     // Only a clearly different picture counts as a new card. Pose, border and
                     // histogram shifts also happen when the camera refocuses or re-exposes the
                     // same card, which flooded the queue with duplicates (#626).
-                    const swapped = dhashDist >= 16;
+                    // Opposing edge directions survive a change of exposure
+                    // or focus far less often than a genuine new picture.
+                    let opposite = 0;
+                    if (m.texture && base.texture) {
+                        for (let i = 0; i < m.texture.length; i++) {
+                            if (m.texture[i] * base.texture[i] < 0) opposite++;
+                        }
+                    }
+                    const swapped = dhashDist >= 16 ||
+                        (dhashDist >= 8 && opposite > .04 * (m.texture?.length ?? 0));
                     if (swapped) {
                         window._hfSwapCandidateCount++;
                         if (window._hfSwapCandidateCount >= 3 && cooled) {
@@ -699,11 +713,13 @@ function startHandsFreeLoop() {
         if (!shouldCapture && m.cardPresent && m.motionMad <= 5.0 &&
             (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
             attemptGap >= delay - 150 && stillMs >= settleMs - 90) {
+            const session = window._fieldRecording?.activeId();
             const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
             if (generation !== window._hfGeneration || epoch !== window._hfEpoch) return;
-            window._hfPreviousCapture = {image, time: now, hash: m.dhashHex};
+            window._hfPreviousCapture = {image, session, time: now, hash: m.dhashHex};
         }
         if (shouldCapture) {
+            const session = window._fieldRecording?.activeId();
             const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1920, 1080, 0.94);
             if (generation !== window._hfGeneration || epoch !== window._hfEpoch ||
                 !window.handsFreeEnabled || window.handsFreePaused) return;
@@ -736,6 +752,8 @@ function startHandsFreeLoop() {
                                   previous.image.length + dataUrl.length <= 940000 ? previous.image : null,
                     trigger: trigger,
                     metrics: {
+                        browser_ms: now, epoch_ms: Date.now(), previous_ms: previous?.time,
+                        recording_session: session, previous_session: previous?.session,
                         card_present: m.cardPresent,
                         hidden: !!hidden, gap_ms: Math.round(gap), max_gap_ms: Math.round(gapMax),
                         attempt_gap_ms: Number.isFinite(attemptGap) ? Math.round(attemptGap) : null,
@@ -861,6 +879,7 @@ function initDebugStream() {
 }
 
 function stopCamera() {
+    window._fieldRecording?.stop("camera_stop");
     stopHandsFreeLoop();
     window.isStreaming = false;
     if (window.streamInterval) {
@@ -916,7 +935,9 @@ async function getVideoDevices() {
     }
 }
 
-async function captureSingleFrame(showOverlay = false, duration = 1000, rotation = 0, maxWidth = 1280, maxHeight = 720, quality = 0.82) {
+async function captureSingleFrame(showOverlay = false, duration = 1000, rotation = 0, maxWidth = 1280, maxHeight = 720, quality = 0.82, telemetry = false) {
+    const metrics = telemetry ? {recording_session: window._fieldRecording?.activeId(),
+        browser_ms: performance.now(), epoch_ms: Date.now()} : null;
     let videoSource = window.scannerVideo;
 
     if (!videoSource || videoSource.readyState < 2) {
@@ -964,6 +985,7 @@ async function captureSingleFrame(showOverlay = false, duration = 1000, rotation
         showScanOverlay(dataUrl, duration, rotation);
     }
 
+    if (telemetry) return {image_b64: dataUrl, metrics};
     return dataUrl;
 }
 
@@ -2868,6 +2890,32 @@ class ScanPage:
             "camera_title_review": True,
         }
 
+    async def _submit_camera(self, content, trigger, options, submit, *, metrics=None, prior=None,
+                             force=False, gated=True):
+        """Keep the original JPEGs and gate outcome together without awaiting media I/O."""
+        session = getattr(getattr(self, "field_recorder", None), "session", None)
+        metrics = metrics or {}
+        attempt = session.begin(options, trigger, metrics, force) if session and session.owns_capture(metrics) else None
+        request_id = decision = None
+
+        def enqueue(reason):
+            nonlocal request_id
+            request_id = submit(reason)
+            return request_id is not None
+
+        try:
+            if gated:
+                kwargs = {"force": True} if force else {}
+                decision = await asyncio.to_thread(self._gate_frame, content, trigger,
+                                                   (metrics or {}).get("absent_ms"), enqueue=enqueue, **kwargs)
+            else:
+                enqueue("manual")
+            return decision, request_id
+        finally:
+            if attempt:
+                previous = prior if session.owns_capture(metrics, previous=True) else None
+                session.finish(attempt, content, previous, decision, request_id, options)
+
     async def handle_hands_free_frame(self, payload: Dict[str, Any]):
         """Receives one or two settled frames from the browser hands-free loop and submits in memory."""
         if not payload or self.hands_free_paused or not getattr(self, "hands_free_enabled", True):
@@ -2931,12 +2979,10 @@ class ScanPage:
                     options,
                     label=f"Hands-Free ({trigger})",
                     filename=fname,
-                ) is not None
+                )
 
             started = time.perf_counter()
-            decision = await asyncio.to_thread(
-                self._gate_frame, content, trigger, metrics.get('absent_ms'), enqueue=enqueue
-            )
+            decision, _ = await self._submit_camera(content, trigger, options, enqueue, metrics=metrics, prior=prior)
             timing = {k: metrics[k] for k in ("hidden", "gap_ms", "max_gap_ms", "attempt_gap_ms",
                       "stable_ticks", "mean_edge", "motion_mad", "raw_motion") if isinstance(metrics.get(k), (int, float))}
             logger.info("Hands-free gate and enqueue %.1f ms, sampling=%s", (time.perf_counter() - started) * 1000, timing)
@@ -3003,8 +3049,11 @@ class ScanPage:
                 scanner_service.scanner_manager.resume()
 
             data_url = await ui.run_javascript(
-                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1920, 1080, 0.94)'
+                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1920, 1080, 0.94, true)'
             )
+            metrics = data_url.get("metrics") if isinstance(data_url, dict) else None
+            if metrics:
+                data_url = data_url["image_b64"]
             if not data_url:
                 ui.notify("Camera not active or ready", type='warning')
                 return
@@ -3016,9 +3065,9 @@ class ScanPage:
                 options["gate_reason"] = reason
                 return scanner_service.scanner_manager.submit_frame_bytes(
                     content, options, label="Force Copy", filename=f"force_{uuid.uuid4().hex[:8]}.jpg",
-                ) is not None
+                )
 
-            decision = await asyncio.to_thread(self._gate_frame, content, "force_copy", None, True, enqueue)
+            decision, _ = await self._submit_camera(content, "force_copy", options, enqueue, force=True, metrics=metrics)
             if decision is None:
                 ui.notify("Unable to confirm capture", type='warning')
                 return
@@ -3040,8 +3089,11 @@ class ScanPage:
                 scanner_service.scanner_manager.resume()
 
             data_url = await ui.run_javascript(
-                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1920, 1080, 0.94)'
+                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1920, 1080, 0.94, true)'
             )
+            metrics = data_url.get("metrics") if isinstance(data_url, dict) else None
+            if metrics:
+                data_url = data_url["image_b64"]
             if not data_url:
                 ui.notify("Camera not active or ready", type='warning')
                 return
@@ -3056,16 +3108,17 @@ class ScanPage:
                 options["gate_reason"] = reason
                 return scanner_service.scanner_manager.submit_frame_bytes(
                     content, options, label="Live Scan", filename=fname,
-                ) is not None
+                )
 
+            decision, request_id = await self._submit_camera(content, "manual", options, enqueue,
+                                                              gated=self.hands_free_enabled, metrics=metrics)
             if self.hands_free_enabled:
-                decision = await asyncio.to_thread(self._gate_frame, content, "manual", None, enqueue=enqueue)
                 if decision is None or not decision.accepted:
                     reason = decision.reason if decision else "capture unavailable"
                     ui.notify(f"Not queued ({reason}) · Press F for another copy", type="warning")
                     return
                 ui.run_javascript('consumeManualPlacement()')
-            elif not enqueue("manual"):
+            elif request_id is None:
                 ui.notify("Queue full · Scan not queued", type="warning")
                 return
             ui.notify("Captured to Queue", type='positive')
@@ -3827,6 +3880,8 @@ def scan_page():
 
                     from src.ui.components.field_preview import mount_field_preview
                     page.stop_field_preview = mount_field_preview(lambda: page.rotation)
+                    from src.ui.components.field_recording import FieldRecorder
+                    page.field_recorder = FieldRecorder(lambda: page.rotation)
                     if page.hybrid_scan:
                         vision.warm()
                     hybrid_label = ui.label().classes("text-sm text-purple-200")
