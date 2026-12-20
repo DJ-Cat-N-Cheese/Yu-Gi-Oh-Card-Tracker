@@ -115,6 +115,24 @@ REVIEW_QUEUE_CSS_JS = """
     outline: 2px solid #b491ff !important;
     outline-offset: 2px !important;
 }
+.oy-review-frame {
+    display: block;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    cursor: zoom-in;
+    width: fit-content;
+    max-width: 100%;
+    overflow: hidden;
+    border-radius: 0.5rem;
+}
+.oy-review-frame img {
+    display: block;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: 390px;
+}
 .oy-review-item-row {
     min-height: 48px;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -506,9 +524,17 @@ class UncertaintyReviewPanel:
         finally:
             dialog.delete()
 
-    async def _delete_frames(self, item_id: Optional[str] = None) -> None:
-        message = ("Delete this frame permanently? The review item stays in the queue." if item_id else
-                   "Delete all committed, skipped and discarded scan frames? Undo cannot restore these images.")
+    def _frame_button(self, source: str, label: str) -> None:
+        # A native button handles pointer, Enter and Space without extra controls.
+        with ui.element("button").classes("oy-review-frame").props(
+            'type="button" aria-haspopup="dialog" aria-label="View full ' + label.lower() + '"'
+        ).on("click", lambda: self._inspect_frame(source, label)):
+            image = ui.element("img")
+            image.props["src"] = source
+            image.props["alt"] = label
+
+    async def _delete_completed_frames(self) -> None:
+        message = "Delete all committed, skipped and discarded scan frames? Undo cannot restore these images."
         with ui.dialog() as dialog, ui.card():
             ui.label(message)
             with ui.row():
@@ -517,10 +543,7 @@ class UncertaintyReviewPanel:
         try:
             if not await dialog:
                 return
-            if item_id:
-                await run.io_bound(self.queue_service.delete_scan_frame, item_id)
-            else:
-                await run.io_bound(self.queue_service.delete_completed_frames)
+            await run.io_bound(self.queue_service.delete_completed_frames)
         except (OSError, ValueError):
             ui.notify("Some review images could not be removed.", type="warning")
         finally:
@@ -856,7 +879,7 @@ class UncertaintyReviewPanel:
                             ui.button("Latest frame", icon="photo_camera",
                                       on_click=self._jump_to_latest_frame).props("outline dense color=info")
                             ui.button("Delete completed frames", icon="delete_outline",
-                                      on_click=lambda: self._delete_frames()).props("flat dense color=grey-4")
+                                      on_click=self._delete_completed_frames).props("flat dense color=grey-4")
                         if self.last_feedback:
                             ui.label(self.last_feedback).classes("text-xs text-purple-200")
                         undo_desc = self.queue_service.last_undo_description()
@@ -1117,18 +1140,15 @@ class UncertaintyReviewPanel:
                     )
                 except RuntimeError:
                     loading = False
-            with ui.column().classes("w-full md:w-1/3 items-center bg-black/50 rounded p-2 border border-gray-800"):
+            with ui.column().classes("w-full md:w-1/3 items-center gap-1 min-w-0"):
                 source_label = "Uploaded image" if item.source_detail == "upload" else "Camera frame"
-                ui.label(source_label if scan else "Import preview").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
+                if not scan or item.source_detail == "upload":
+                    ui.label(source_label if scan else "Import preview").classes("text-[11px] uppercase tracking-wider text-gray-400")
                 if thumb_src:
-                    preview = ui.image(thumb_src).props("fit=contain").classes("w-full h-72 object-contain rounded")
                     if scan:
-                        preview.classes("cursor-zoom-in").on("click", lambda: self._inspect_frame(thumb_src, source_label))
-                        with ui.row().classes("items-center"):
-                            ui.button("Inspect frame", icon="zoom_in",
-                                      on_click=lambda: self._inspect_frame(thumb_src, source_label)).props("flat dense")
-                            ui.button(icon="delete_outline", on_click=lambda: self._delete_frames(item.id)).props(
-                                "flat dense color=grey-4").tooltip("Delete this frame")
+                        self._frame_button(thumb_src, source_label)
+                    else:
+                        ui.image(thumb_src).props("fit=contain").classes("w-full h-72 object-contain rounded")
                 elif loading:
                     ui.spinner()
                 else:
@@ -1137,7 +1157,7 @@ class UncertaintyReviewPanel:
                         ui.label(f"{source_label} unavailable" if scan else "No preview").classes("text-xs")
 
             # Candidate Printings (1..5)
-            with ui.column().classes("w-full md:w-2/3 gap-2"):
+            with ui.column().classes("w-full md:w-2/3 min-w-0 gap-2"):
                 ui.label("Catalog suggestions").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
                 stored = (item.raw_metadata.get("hybrid") or {}).get("finish")
                 self._finish_box = None

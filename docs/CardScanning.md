@@ -154,11 +154,11 @@ Instead of halting live scanning with modal popups, any scan with `ambiguous_rar
 
 ### Inspecting review frames
 
-**Latest frame** clears filters and jumps to the newest pending camera capture with a saved image. **Inspect frame** opens the full primary photo in the orientation used by the scanner. Use **Actual size** or **2×** and scroll to check small text. Catalog artwork stays separate. Older entries without a saved capture show an unavailable frame.
+**Latest frame** clears filters and jumps to the newest pending camera capture with a saved image. Click or tap the picture, or focus it and press **Enter** or **Space**, to open the full uncropped camera frame. Use **Actual size** or **2×** and scroll to check small text. Catalog artwork stays separate. Older entries without a saved capture show an unavailable frame.
 
 Only scans and uploads queued for review save a JPEG in `data/review_queue.json.frames/` (up to 1920 pixels on the long side and 1 MiB per item). This includes the surroundings in the frame. The folder is private to the scanner host, excluded from app backup exports and never served as a public image directory. Users with access to the shared review queue can inspect the images. Keep the queue file together with this folder when moving it privately.
 
-Use the trash icon below a frame to remove just its image. **Delete completed frames** clears images for committed, skipped and discarded scans. Purging completed items also removes their images. Images remain available for undo until deleted. Image deletion is permanent and leaves the review decisions intact.
+Use **Discard** to remove the whole item from pending review. **Undo Last** restores the item and its picture. **Delete completed frames** clears images for committed, skipped and discarded scans. Purging completed items also removes their images. Images remain available for undo until deleted. Image deletion is permanent and leaves the review decisions intact.
 
 ### Shared with Import Tools
 Both the Scanner (`source="scan"`) and Import Tools (`source="import"`) feed the same reusable `UncertaintyReviewPanel` component (`src/ui/components/uncertainty_review.py`):

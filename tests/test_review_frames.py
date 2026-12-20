@@ -146,3 +146,34 @@ def test_large_jpeg_and_mismatched_sidecar(tmp_path):
     assert ReviewQueueService(path).read_scan_frame(item.id) == data
     (queue._frames.directory / (item.id + ".jpg")).write_bytes(jpeg())
     assert not ReviewQueueService(path).read_scan_frame(item.id)
+
+
+def test_frame_is_single_keyboard_accessible_inspection_control(tmp_path):
+    from nicegui import ui
+
+    queue = ReviewQueueService(tmp_path / "review_queue.json")
+    item = queue.enqueue_scan_result({"name": "Original"}, thumbnail_bytes=jpeg())
+    source = "data:image/jpeg;base64," + base64.b64encode(jpeg()).decode("ascii")
+    panel = UncertaintyReviewPanel(queue)
+    panel._thumb_uri_cache[item.id] = source
+    with ui.column() as root:
+        panel._render_focused_inspector(item)
+    try:
+        children = list(root.descendants())
+        button, = [e for e in children if "oy-review-frame" in e.classes]
+        assert button.tag == button.props["type"] == "button"
+        assert button.props["aria-haspopup"] == "dialog"
+        assert button.props["aria-label"] == "View full camera frame"
+        image, = list(button)
+        assert image.tag == "img" and image.props["src"] == source
+        with patch.object(panel, "_inspect_frame") as inspect:
+            click, = [event for event in button._event_listeners.values() if event.type == "click"]
+            asyncio.run(click.handler())
+            inspect.assert_awaited_once_with(source, "Camera frame")
+        labels = [element.props.get("label") for element in children]
+        assert "Inspect frame" not in labels
+        assert "Discard [Del]" in labels
+        assert sum(e.props.get("icon") == "delete" for e in children) == 1
+        assert all(e.props.get("icon") != "delete_outline" for e in children)
+    finally:
+        root.delete()
