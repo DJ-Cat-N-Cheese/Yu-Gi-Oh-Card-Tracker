@@ -97,7 +97,7 @@ Both tiers use the existing independent artwork check before accepting a printin
 
 Aim for one card every 1–2 seconds. Wait for the queued message before swapping. Recognition may take several seconds longer, especially with thorough mode or local Qwen enabled. The live counters distinguish captured placements, processed results, skipped attempts and items awaiting review. A skipped attempt may still succeed on retry. Pause swapping if five or more placements are outstanding and keep the page open until they finish. If retries run out, check the queue before presenting a missed card again.
 
-The capture queue holds up to 128 requests by default. Review keeps up to **64 thumbnails** in memory. Resolve smaller batches while the previews are still available. The review entries persist, but camera thumbnails do not survive a restart.
+The capture queue holds up to 128 requests by default. Review caches up to **64 thumbnails** in memory. Saved scan frames remain available after eviction, reload and restart.
 
 ### Dim captures and recovery
 
@@ -105,7 +105,7 @@ The browser compensates for low light when measuring edges. A dark interval alon
 
 The server checks spatial contrast and fine detail on the original camera frame before rotation. When those checks support a dim card below the normal sharpness cutoff, or the browser needed exposure compensation to detect it, the card goes to **manual review**. It cannot be accepted in bulk. A placement that passed the gate but failed recognition also appears in review, where you can identify it from the session preview or discard it. Blank and severely blurred frames still need a new capture.
 
-The camera status shows queued and skipped proposals, pending reviews, the last gate decision and sharpness. Sharpness is the variance of the Laplacian within the reticle, both at a standard 480-pixel width and at the native capture resolution. Debug Lab also reports luminance and the ratio of fine detail to gradient energy. Gate logs contain diagnostic numbers and reasons. Session previews are memory-only and should be checked before closing the page.
+The camera status shows queued and skipped proposals, pending reviews, the last gate decision and sharpness. Sharpness is the variance of the Laplacian within the reticle, both at a standard 480-pixel width and at the native capture resolution. Debug Lab also reports luminance and the ratio of fine detail to gradient energy. Gate logs contain diagnostic numbers and reasons. If a frame cannot be saved, the review item is still queued and the scanner warns you.
 
 ## 5. Multi-Frame Rarity, Edition, Language & Alt-Art Recognition
 
@@ -113,7 +113,7 @@ The camera status shows queued and skipped proposals, pending reviews, the last 
 
 When the same card and exact printed set code have multiple catalog variants, the scanner sends the item to individual review. **Check first** shows a visual suggestion when available. Choose **Printing** to select a specific catalog row, including its artwork and variant ID. Confirm language and edition before applying the override. Changing the code clears the selected rarity and IDs. If the catalog only has placeholders, type the actual rarity manually. The local queue keeps the suggestion and the confirmed choice separately.
 
-If the hybrid reader identifies a single-art card but cannot read its set code, use **Confirm printed set code to check finish**. The code starts blank. Choosing a code shows only hints for that exact printing group. Changing it clears the selected printing, language and edition. No code is inferred from foil or catalog availability.
+If the hybrid reader identifies a single-art card but cannot read its set code, choose the printing that matches the physical card. Finish hints appear only for that code. A visual hint never selects a rarity automatically. Changing the printing resets the edition choice.
 
 The hybrid and conventional workers align the original frame to locally cached artwork using OpenCV SIFT. This step performs no downloads. It checks for repeating diagonal sparkles, whether they appear confined to the artwork, and whether warm lettering accompanies fine regular texture or a smooth highlight. Foil patterns depend on lighting and angle. Tilt the card under diffuse light and inspect the frame, lettering and surface before choosing. A shared visual family may have more than one suggested rarity. All catalog choices remain accessible, including finishes the detector cannot identify.
 
@@ -151,6 +151,20 @@ Database rarity strings are mapped into six visual tiers:
 ## 6. Non-Blocking Uncertainty Review Queue
 
 Instead of halting live scanning with modal popups, any scan with `ambiguous_rarity`, `ambiguous_art`, `ambiguous_variant`, or `low_confidence` is enqueued in `ReviewQueueService` (`src/services/review_queue.py`) and persisted atomically to `data/review_queue.json`.
+
+### Confirming a scan
+
+Compare the photo with the detected title and the **Catalog match** beside it. When a single matching print and language are known from the printed code, choose the edition and press **Accept**. Check any possible duplicate warning before adding a second copy.
+
+If the scanner only read a title, or readings disagree, explicitly confirm the suggested printing or choose the correct code, rarity and artwork in **Printing**. A language marker on a confirmed code supplies the language. Choose it separately for unmarked codes. **Info** shows the scan evidence. If the suggested identity or printing is wrong or missing, open **Manual Search / Override Picker** to correct it. Confirmations use the normal review queue and can be undone.
+
+### Inspecting review frames
+
+**Latest frame** clears filters and jumps to the newest pending camera capture with a saved image. Click or tap the picture, or focus it and press **Enter** or **Space**, to open the full uncropped camera frame. Use **Actual size** or **2×** and scroll to check small text. Catalog artwork stays separate. Older entries without a saved capture show an unavailable frame.
+
+Only scans and uploads queued for review save a JPEG in `data/review_queue.json.frames/` (up to 1920 pixels on the long side and 1 MiB per item). This includes the surroundings in the frame. The folder is private to the scanner host, excluded from app backup exports and never served as a public image directory. Users with access to the shared review queue can inspect the images. Keep the queue file together with this folder when moving it privately.
+
+Use **Discard** to remove the whole item from pending review. **Undo Last** restores the item and its picture. **Delete completed frames** clears images for committed, skipped and discarded scans. Purging completed items also removes their images. Images remain available for undo until deleted. Image deletion is permanent and leaves the review decisions intact.
 
 ### Shared with Import Tools
 Both the Scanner (`source="scan"`) and Import Tools (`source="import"`) feed the same reusable `UncertaintyReviewPanel` component (`src/ui/components/uncertainty_review.py`):

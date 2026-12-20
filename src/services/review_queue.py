@@ -8,6 +8,7 @@ so it runs deterministically in lightweight CI and headless tests.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -20,6 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from pydantic import BaseModel, Field
 
+from src.services.review_frames import ReviewFrames
 from src.services.scanner.finish_evidence import catalog_rows, concrete_rarity as _is_concrete_rarity
 
 logger = logging.getLogger(__name__)
@@ -242,6 +244,8 @@ class ReviewItem(BaseModel):
 
     # Preview crop / thumbnail (in-memory bytes excluded from JSON persistence)
     thumbnail_path: Optional[str] = None
+    frame_digest: Optional[str] = None
+    frame_save_failed: bool = Field(default=False, exclude=True)
     thumbnail_bytes: Optional[bytes] = Field(default=None, exclude=True)
 
     # Raw diagnostic/import provenance
@@ -506,6 +510,7 @@ class ReviewQueueService:
         max_undo_entries: int = 100,
     ) -> None:
         self.storage_path = storage_path
+        self._frames = ReviewFrames(storage_path) if storage_path else None
         self.auto_save = auto_save
         self.max_in_memory_thumbnails = max(1, int(max_in_memory_thumbnails))
         self.max_thumbnail_bytes = max(1024, int(max_thumbnail_bytes))
@@ -589,6 +594,48 @@ class ReviewQueueService:
             if evict_item is not None:
                 evict_item.thumbnail_bytes = None
 
+    def read_scan_frame(self, item_id: str) -> Optional[bytes]:
+        """Run off-loop. A historical catalog or warp path is never camera evidence."""
+        with self._lock:
+            item = self._find_item_unlocked(item_id)
+            if not item or item.source != "scan":
+                return None
+            if not self._frames or item.frame_save_failed or (not self.auto_save and item.thumbnail_bytes):
+                return item.thumbnail_bytes
+            digest = item.frame_digest
+        data = self._frames.read(item_id)
+        if data and (not digest or hashlib.sha256(data).hexdigest() == digest):
+            return data
+        return None
+
+    def latest_camera_frame(self) -> Optional[str]:
+        """Find the most recent pending live placement without decoding the queue."""
+        items = self.list_items(source="scan")
+        for item in reversed(items):
+            if item.source_detail != "upload" and self.read_scan_frame(item.id):
+                return item.id
+        return None
+
+    def _delete_frame(self, item: ReviewItem) -> bool:
+        removed = self._frames.delete(item.id) if self._frames else False
+        present = item.thumbnail_bytes is not None
+        item.thumbnail_bytes = None
+        if item.id in self._thumb_order:
+            self._thumb_order.remove(item.id)
+        return removed or present
+
+    def delete_scan_frame(self, item_id: str) -> bool:
+        """Delete a preview permanently, preserving the queue entry and resolution."""
+        with self._lock:
+            item = self._find_item_unlocked(item_id)
+            return bool(item and item.source == "scan" and self._delete_frame(item))
+
+    def delete_completed_frames(self) -> int:
+        with self._lock:
+            return sum(self._delete_frame(item) for item in self._state.items
+                       if item.source == "scan" and (item.status in {"discarded", "skipped"} or
+                           (item.status == "resolved" and item.resolution and item.resolution.committed)))
+
     def in_memory_thumbnail_count(self) -> int:
         with self._lock:
             return sum(1 for it in self._state.items if it.thumbnail_bytes is not None)
@@ -671,8 +718,18 @@ class ReviewQueueService:
                     item.reason = REASON_LOW_CONFIDENCE
 
             self._register_in_memory_thumbnail(item, thumbnail_bytes if thumbnail_bytes is not None else item.thumbnail_bytes)
+            save_frame = self._frames and self.auto_save and item.source == "scan" and thumbnail_bytes
+            if save_frame:
+                item.frame_digest = hashlib.sha256(thumbnail_bytes).hexdigest()
             self._state.items.append(item)
             self._maybe_save()
+            if save_frame:
+                try:
+                    self._frames.write(item.id, thumbnail_bytes)
+                except (OSError, ValueError) as exc:
+                    # Disk pressure or a damaged JPEG must never lose a review item.
+                    logger.warning("Review frame unavailable for %s (%s)", item.id, type(exc).__name__)
+                    item.frame_save_failed = True
             return item
 
     def enqueue_scan_result(
@@ -1381,14 +1438,22 @@ class ReviewQueueService:
         with self._lock:
             before = len(self._state.items)
             kept: List[ReviewItem] = []
+            removed_scans = []
             for it in self._state.items:
                 if it.status == "pending" or (it.status == "resolved" and it.resolution and not it.resolution.committed):
                     kept.append(it)
                 else:
+                    if it.source == "scan":
+                        removed_scans.append(it)
                     if it.id in self._thumb_order:
                         self._thumb_order.remove(it.id)
             self._state.items = kept
             removed = before - len(kept)
             if removed > 0:
                 self._maybe_save()
+                for item in removed_scans:
+                    try:
+                        self._delete_frame(item)
+                    except (OSError, ValueError) as exc:
+                        logger.warning("Could not purge review frame (%s)", type(exc).__name__)
             return removed

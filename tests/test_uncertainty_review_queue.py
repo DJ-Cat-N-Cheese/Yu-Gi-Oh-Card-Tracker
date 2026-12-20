@@ -913,7 +913,8 @@ def test_r1_03_panel_offloads_mutations_and_thumbnail_reads_via_io_bound(tmp_pat
     """
     q = ReviewQueueService(storage_path=str(tmp_path / "rq.json"))
     thumb_file = tmp_path / "crop.jpg"
-    thumb_file.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg-bytes")
+    from PIL import Image
+    Image.new("RGB", (20, 20), "red").save(thumb_file)
 
     it = q.enqueue(
         source="scan",
@@ -921,7 +922,7 @@ def test_r1_03_panel_offloads_mutations_and_thumbnail_reads_via_io_bound(tmp_pat
         card_id=97268402,
         name="Effect Veiler",
         set_code="DREV-EN002",
-        thumbnail_path=str(thumb_file),
+        thumbnail_bytes=thumb_file.read_bytes(),
         candidates=[
             ReviewCandidate(card_id=97268402, name="Effect Veiler", set_code="DREV-EN002", rarity="Ultra Rare", confidence=0.90)
         ],

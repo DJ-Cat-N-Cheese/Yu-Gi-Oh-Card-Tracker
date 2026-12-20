@@ -3,6 +3,8 @@ import shutil
 import sys
 import tempfile
 
+import pytest
+
 
 def pytest_configure(config):
     """Isolate test CWD into a temp directory so tests never mutate repo data/ or config.json."""
@@ -24,3 +26,20 @@ def pytest_unconfigure(config):
     isolated_cwd = getattr(config, "_openyugi_isolated_cwd", None)
     if isolated_cwd and os.path.isdir(isolated_cwd):
         shutil.rmtree(isolated_cwd, ignore_errors=True)
+
+
+@pytest.fixture
+def review_ui(monkeypatch):
+    """Render real review widgets despite other tests replacing NiceGUI during collection."""
+    from types import ModuleType
+
+    for name in ("nicegui", "nicegui.ui", "nicegui.run", "nicegui.events"):
+        if name in sys.modules and not isinstance(sys.modules[name], ModuleType):
+            monkeypatch.delitem(sys.modules, name)
+
+    from nicegui import run, ui
+    from src.ui.components import uncertainty_review
+
+    monkeypatch.setattr(uncertainty_review, "ui", ui)
+    monkeypatch.setattr(uncertainty_review, "run", run)
+    return ui

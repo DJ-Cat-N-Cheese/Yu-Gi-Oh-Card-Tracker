@@ -76,17 +76,26 @@ def test_review_gets_each_rotated_full_camera_frame(rotation, tmp_path, monkeypa
     reloaded = ReviewQueueService(storage_path="data/review_queue.json")
     assert reloaded.pending_count() == 2
     assert reloaded.in_memory_thumbnail_count() == 0
+    for item in items:
+        assert reloaded.read_scan_frame(item.id) == item.thumbnail_bytes
 
 
-def test_preview_handoff_is_bounded_and_page_private():
+def test_preview_handoff_is_bounded_and_page_private(monkeypatch):
+    monkeypatch.setattr(CapturePreviews, "_max_entries", 16)
     owner, other = CapturePreviews(), CapturePreviews()
     large = np.zeros((1080, 1920, 3), np.uint8)
-    keys = [CapturePreviews.deliver(owner.page_id, large) for _ in range(17)]
+    keys = [CapturePreviews.deliver(owner.page_id, large[:120, :100]) for _ in range(16)]
+    keys.append(CapturePreviews.deliver(owner.page_id, large))
     assert owner.take(keys[0]) is None
     assert other.take(keys[-1]) is None
+    assert other.take(keys[-1], recovered=True) is None
     payload = owner.take(keys[-1])
     assert owner.take(keys[-1]) is None
-    assert cv2.imdecode(np.frombuffer(payload, np.uint8), 1).shape[:2] == (540, 960)
+    assert cv2.imdecode(np.frombuffer(payload, np.uint8), 1).shape[:2] == (1080, 1920)
+    owner.close()
+    assert other.take(keys[-2]) is None
+    assert other.take(keys[-2], recovered=True)
+    assert other.take(keys[-2], recovered=True) is None
 
 
 def test_partial_index_requires_independent_confirmation():
