@@ -105,9 +105,46 @@ def review_printings(item, cache):
         p["image_id"] or 0, p["variant_id"] or ""))
 
 
+def review_options(item, cache):
+    """Offer conflicting identities as separate, explicit manual corrections.
+
+    Never join an observed name to a different card's saved printing. Each
+    owner gets its own catalog query, using saved rows only for their owner.
+    """
+    rows = review_printings(item, cache)
+    hybrid = item.raw_metadata.get("hybrid") or {}
+    if not item.card_id or not hybrid or hybrid.get("localized"):
+        return rows
+    codes = {c.strip().upper() for c in [item.set_code, *(hybrid.get("codes") or ())]
+             if isinstance(c, str) and c.strip()}
+    if rows and not hybrid.get("conflict") and codes <= {r["set_code"] for r in rows}:
+        return rows
+
+    title = normalize_card_name(item.name)
+    owners = {}
+    for group in cache.values():
+        for card in group:
+            if (card.id == item.card_id or
+                    (title and title != "unknowncard" and normalize_card_name(card.name) == title) or
+                    any((s.set_code or "").strip().upper() in codes for s in card.card_sets or ())):
+                owners.setdefault(card.id, card.name)
+    if len(owners) < 2:
+        return rows
+
+    options = []
+    for cid, name in owners.items():
+        # A conflicting title may not have the same set code. Offer its
+        # printings alongside the separate exact code match.
+        query = item.model_copy(update={"card_id": cid, "name": name, "set_code": None,
+                                        "raw_metadata": {"hybrid": dict(hybrid, codes=list(codes))}})
+        for row in review_printings(query, cache):
+            options.append(dict(row, manual_identity=True))
+    return sorted(options, key=lambda row: row["set_code"] not in codes)
+
+
 def recommended_index(item, rows):
     """Suggest one whole tuple for human review, never break ties by list order."""
-    if not rows:
+    if not rows or any(row.get("manual_identity") for row in rows):
         return None
     hybrid = item.raw_metadata.get("hybrid") or {}
     finish = hybrid.get("finish") or {}

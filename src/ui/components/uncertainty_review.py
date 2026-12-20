@@ -33,7 +33,7 @@ from src.services.review_queue import (
     has_unresolved_rarity_or_printing,
 )
 from src.services.ygo_api import ygo_service
-from src.services.review_catalog import review_printings
+from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.scanner.finish_evidence import concrete_rarity, for_code
 
 logger = logging.getLogger(__name__)
@@ -134,6 +134,41 @@ REVIEW_QUEUE_CSS_JS = """
     height: auto;
     max-height: 390px;
 }
+.oy-print-hero, .oy-print-option {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: 12px;
+    border-radius: 12px;
+    text-align: left;
+    color: #f5f2fb;
+    overflow-wrap: anywhere;
+}
+.oy-print-hero {
+    padding: 12px;
+    border: 1px solid #695490;
+    background: linear-gradient(110deg, #332751, #201e36);
+}
+.oy-print-option {
+    padding: 8px 10px;
+    background: #1b2233;
+    border: 1px solid #404961;
+    cursor: pointer;
+}
+.oy-print-option:hover { background: #302844; border-color: #ba9af5; }
+.oy-print-art {
+    position: relative;
+    flex: none;
+    width: 46px;
+    aspect-ratio: 59/86;
+    background: #101522;
+    border-radius: 4px;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+}
+.oy-print-hero .oy-print-art { width: clamp(84px, 30%, 128px); }
+.oy-print-art img { position: absolute; width: 100%; height: 100%; object-fit: contain; }
 .oy-review-item-row {
     min-height: 48px;
     border: 1px solid rgba(255, 255, 255, 0.14);
@@ -295,6 +330,53 @@ def _thumbnail_data_uri(item: ReviewItem, cache: Optional[Dict[str, Optional[str
     return None
 
 
+def _catalog_art(image_id, name, *, eager=False):
+    """Only numeric local artwork URLs are eligible for catalog comparisons."""
+    with ui.element("div").classes("oy-print-art"):
+        ui.icon("image_not_supported", size="sm").classes("text-gray-500").tooltip("Artwork unavailable")
+        if isinstance(image_id, int) and image_id > 0:
+            image = ui.element("img").props("loading=eager" if eager else "loading=lazy")
+            image.props["alt"] = f"Catalog image of {name}"
+            image.props["src"] = f"/images/{image_id}.jpg"
+            image.on("error", js_handler="e => { e.target.hidden = true }")
+
+
+def _filter_printings(options, query):
+    needle = (query or "").strip().casefold()
+    for option, row in options:
+        option.set_visibility(any(needle in (row.get(k) or "").casefold()
+                                  for k in ("name", "set_code", "set_name", "rarity")))
+
+
+def _has_variants(rows, row):
+    return sum((p["card_id"], p["set_code"], p["rarity"]) ==
+               (row["card_id"], row["set_code"], row["rarity"]) for p in rows) > 1
+
+
+def _catalog_details(row, *, heading=None, show_print=True, variant=False):
+    """Share the same visual identity between the suggestion and its alternatives."""
+    _catalog_art(row.get("display_image_id") or row.get("image_id"), row["name"], eager=bool(heading))
+    with ui.column().classes("min-w-0 flex-1 gap-1"):
+        if heading:
+            with ui.row().classes("items-center gap-1 text-purple-200"):
+                ui.icon("check_circle" if heading in ("Best guess", "Selected", "Manual selection")
+                        else "collections_bookmark", size="xs")
+                ui.label(heading).classes("text-xs font-semibold uppercase tracking-wider")
+        ui.label(row["name"]).classes("font-bold leading-tight " + ("text-lg" if heading else "text-sm"))
+        if show_print:
+            if row.get("set_name"):
+                ui.label(row["set_name"]).classes("text-xs text-gray-300")
+            with ui.row().classes("gap-1 items-center flex-wrap"):
+                ui.label(row.get("set_code") or "No code").classes(
+                    "rounded bg-black/30 px-2 py-1 font-mono text-xs")
+                ui.label(row.get("rarity") or "Unknown").classes("text-sm font-semibold text-amber-200")
+                if row.get("language_hint"):
+                    ui.label(row["language_hint"]).classes("text-xs text-gray-300")
+            if variant:
+                ui.label(f"Art {row.get('image_id') or '?'} · {row.get('variant_id') or 'No variant ID'}"
+                         ).classes("text-xs text-gray-400")
+
+
 class _ScanChoice:
     """An explicit choice for one queue row, isolated from the editable override form."""
 
@@ -303,19 +385,22 @@ class _ScanChoice:
         self.rows = self.available(item)
         evidence = item.raw_metadata.get("hybrid") or {}
         codes = set(evidence.get("codes") or [])
-        self.conflict = bool(evidence.get("conflict") or len(codes) > 1)
+        self.conflict = bool(evidence.get("conflict") or len(codes) > 1
+                             or any(r.get("manual_identity") for r in self.rows))
         self.observed = (bool(item.set_code) and codes == {item.set_code}
                          and not self.conflict and not evidence.get("print_unresolved")
                          and not (evidence.get("localized") or {}).get("partial"))
         self.index = None
         self.language = None
         self.edition = None
-        if self.observed and len(self.rows) == 1 and self.rows[0]["card_id"] == item.card_id:
-            self.choose(0)
+        self.best = recommended_index(item, self.rows)
+        if self.best is not None:
+            self.choose(self.best)
+            self.edition = recommended_edition(item, self.row)
 
     @staticmethod
     def available(item):
-        return [p for p in review_printings(item, ygo_service._cards_cache)
+        return [p for p in review_options(item, ygo_service._cards_cache)
                 if concrete_rarity(p["rarity"])]
 
     @property
@@ -324,8 +409,8 @@ class _ScanChoice:
 
     def choose(self, index):
         self.index = index if index is not None and 0 <= index < len(self.rows) else None
-        # A printed region is usable only after direct observation or a
-        # positive choice of that physical code. Never use the UI locale.
+        # Accept confirms this visible printing including its language.
+        # Never infer the physical language from the app locale.
         self.language = self.row.get("language_hint") if self.row else None
         self.edition = None
 
@@ -383,6 +468,7 @@ class UncertaintyReviewPanel:
         # The body is rebuilt on every refresh (search, pick): remember whether the picker is open (#625).
         self.manual_expanded: bool = False
         self._scan_choice: Optional[_ScanChoice] = None
+        self._manual_override_active = False
         self.override_card_id: Optional[int] = None
         self.override_name: str = ""
         self.override_set_code: str = ""
@@ -431,6 +517,7 @@ class UncertaintyReviewPanel:
         if item is None:
             return
         self._scan_choice = None
+        self._manual_override_active = False
         self.manual_expanded = False
         self.manual_results = []
         self.manual_query = ""
@@ -1212,8 +1299,10 @@ class UncertaintyReviewPanel:
 
             with ui.column().classes("w-full md:w-2/3 min-w-0 gap-2"):
                 self._finish_box = None
+                self._choice_container = None
                 if inline:
-                    self._render_scan_choice(item)
+                    with ui.column().classes("w-full gap-2") as self._choice_container:
+                        self._render_scan_choice(item)
                 elif item.candidates:
                     ui.label("Catalog suggestions").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
                     for idx, cand in enumerate(item.candidates[:5]):
@@ -1261,13 +1350,13 @@ class UncertaintyReviewPanel:
                     ).props("dense color=purple").classes("oy-review-touch px-3")
 
                 if self.manual_results:
-                    with ui.column().classes("w-full gap-1 max-h-40 overflow-y-auto"):
+                    with ui.column().classes("w-full gap-1 max-h-64 overflow-y-auto"):
                         for hit in self.manual_results:
-                            ui.button(
-                                f"{hit['name']} ({hit.get('set_code') or 'No Set'} · {hit.get('rarity') or 'Unknown'}"
-                                f"{' · ' + hit['set_name'] if hit.get('set_name') else ''})",
-                                on_click=lambda _=None, h=hit: self._select_manual_hit(h),
-                            ).props("flat dense align=left color=white").classes("w-full oy-review-touch text-xs")
+                            with ui.element("button").props("type=button").classes(
+                                    "oy-print-option oy-manual-hit").on(
+                                        "click", lambda _, h=hit: self._select_manual_hit(h)):
+                                _catalog_details(hit)
+                                ui.icon("chevron_right", size="sm")
 
                 if self.override_printings:
                     options = {i: self._printing_label(p) for i, p in enumerate(self.override_printings)}
@@ -1283,7 +1372,7 @@ class UncertaintyReviewPanel:
                     ui.input(
                         label="Card Name",
                         value=self.override_name,
-                        on_change=lambda e: setattr(self, "override_name", e.value or ""),
+                        on_change=lambda e: self._edit_override("override_name", e.value or ""),
                     ).props("dense outlined").classes("flex-grow min-w-[180px]")
                     ui.input(
                         label="Set Code",
@@ -1301,25 +1390,25 @@ class UncertaintyReviewPanel:
                         (["Unknown"] if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else []) + ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
                         label="Lang",
                         value=self.override_language,
-                        on_change=lambda e: setattr(self, "override_language", e.value),
+                        on_change=lambda e: self._edit_override("override_language", e.value),
                     ).props("dense outlined").classes("w-24")
                     ui.select(
                         CARD_CONDITIONS,
                         label="Condition",
                         value=self.override_condition,
-                        on_change=lambda e: setattr(self, "override_condition", e.value),
+                        on_change=lambda e: self._edit_override("override_condition", e.value),
                     ).props("dense outlined").classes("w-36")
                     if item.raw_metadata.get("hybrid"):
                         self._review_edition = ui.select(
                             {False: "Unlimited", True: "1st Edition"}, label="Edition",
                             value=self.override_first_ed,
-                            on_change=lambda e: setattr(self, "override_first_ed", e.value),
+                            on_change=lambda e: self._edit_override("override_first_ed", e.value),
                         ).props("dense outlined").classes("w-40")
                     else:
                         ui.checkbox(
                             "1st Edition",
                             value=self.override_first_ed,
-                            on_change=lambda e: setattr(self, "override_first_ed", bool(e.value)),
+                            on_change=lambda e: self._edit_override("override_first_ed", bool(e.value)),
                         ).props("dense")
                     ui.space()
                     ui.button(
@@ -1329,56 +1418,92 @@ class UncertaintyReviewPanel:
                     ).props("dense color=positive").classes("oy-review-touch px-4 font-bold")
 
     def _render_scan_choice(self, item: ReviewItem) -> None:
+        if self._manual_override_active:
+            def restore():
+                if self.focused_item_id == item.id:
+                    self._sync_override_from_item(item)
+                    self.refresh()
+
+            with ui.element("div").classes("oy-print-hero"):
+                _catalog_details(dict(name=self.override_name, image_id=self.override_image_id,
+                                      set_code=self.override_set_code, rarity=self.override_rarity),
+                                 heading="Manual selection")
+            ui.label("Use Apply Override below to save this card.").classes("text-sm text-gray-300")
+            ui.button("Return to suggestions", on_click=restore).props("outline no-caps")
+            return
+
         if not self._scan_choice or self._scan_choice.item_id != item.id:
             self._scan_choice = _ScanChoice(item)
         choice = self._scan_choice
+        selected = choice.row
         if not choice.rows:
+            card = _card_index().get(item.card_id)
+            arts = getattr(card, "card_images", None) or []
+            if card:
+                with ui.element("div").classes("oy-print-hero"):
+                    _catalog_details(dict(name=card.name, image_id=arts[0].id if len(arts) == 1 else None),
+                                     heading="Catalog reference", show_print=False)
             ui.label("No matching printing. Use manual search below.").classes("text-sm text-gray-300")
             return
-
-        ui.label("Catalog match").classes("text-xs uppercase tracking-wider text-gray-400")
-        if choice.conflict:
-            ui.label("Conflicting reads. Check the title and code on the card.").classes("text-sm text-amber-300")
-        elif not choice.observed:
-            ui.label("Confirm the title and printed code against the photo.").classes("text-sm text-amber-300")
 
         def select(index):
             if self._scan_choice is choice:
                 choice.choose(index)
                 self.refresh()
 
-        def label(row):
-            parts = [row["set_code"], row["rarity"]]
-            if row["card_id"] != item.card_id:
-                parts.insert(0, row["name"])
-            if row.get("language_hint"):
-                parts.append(row["language_hint"])
-            if sum((r["set_code"], r["rarity"]) == (row["set_code"], row["rarity"])
-                   for r in choice.rows) > 1:
-                parts.append(f"Art {row['image_id'] or '?'} · {row['variant_id'] or 'no variant ID'}")
-            return " · ".join(parts)
+        same_art = len({(p["card_id"], p.get("display_image_id") or p["image_id"])
+                        for p in choice.rows}) == 1
+        rarity_only = (same_art and len({p["set_code"] for p in choice.rows}) == 1
+                       and len({p["rarity"] for p in choice.rows}) == len(choice.rows))
+        if selected or same_art:
+            with ui.element("div").classes("oy-print-hero"):
+                if selected:
+                    heading = "Best guess" if choice.index == choice.best else "Selected"
+                    _catalog_details(selected, heading=heading, variant=_has_variants(choice.rows, selected))
+                else:
+                    preview = dict(choice.rows[0], rarity="Choose rarity")
+                    _catalog_details(preview, heading="Catalog match", show_print=rarity_only)
+        if choice.conflict or (selected and not choice.observed):
+            note = "Conflicting reads. " if choice.conflict else ""
+            note += ("Accept confirms this printing and language." if selected
+                     else "Check the card and printing.")
+            ui.label(note).classes("text-sm text-amber-300")
 
-        if len(choice.rows) == 1:
-            row = choice.rows[0]
-            if choice.observed and row["card_id"] == item.card_id:
-                ui.label(label(row)).classes("font-semibold text-white")
+        others = [(i, p) for i, p in enumerate(choice.rows) if i != choice.index]
+        if others and rarity_only:
+            with ui.row().classes("w-full items-center gap-2"):
+                if selected:
+                    ui.label("Other rarities").classes("text-xs text-gray-300")
+                for i, row in others:
+                    ui.button(row["rarity"], on_click=lambda _, index=i: select(index)).props(
+                        "outline no-caps color=purple-2").classes("oy-review-touch")
+        elif others:
+            if selected and len(others) > 2:
+                section = ui.expansion(f"Other printings ({len(others)})", icon="compare_arrows").props(
+                    "dense").classes("w-full rounded bg-gray-800/60")
             else:
-                ui.checkbox(label(row), value=choice.row is not None,
-                            on_change=lambda e: select(0 if e.value else None)).classes("text-white")
-        else:
-            ui.select({i: label(row) for i, row in enumerate(choice.rows)}, label="Printing",
-                      value=choice.index, with_input=True,
-                      on_change=lambda e: select(e.value)).props("outlined dense").classes("w-full")
+                ui.label("Other printings" if selected else "Choose a printing").classes("text-sm font-semibold")
+                section = ui.column().classes("w-full gap-1")
+            with section:
+                with ui.column().classes("w-full gap-1 max-h-64 overflow-y-auto"):
+                    options = []
+                    if len(others) > 5:
+                        ui.input("Filter printings").props("outlined dense clearable").classes(
+                            "sticky top-0 w-full bg-gray-900 z-10").on_value_change(
+                                lambda e: _filter_printings(options, e.value))
+                    for i, row in others:
+                        with ui.element("button").props("type=button").classes("oy-print-option").on(
+                                "click", lambda _, index=i: select(index)) as option:
+                            _catalog_details(row, variant=_has_variants(choice.rows, row))
+                            ui.icon("chevron_right", size="sm")
+                            options.append((option, row))
 
-        selected = choice.row
-        if selected and selected.get("set_name"):
-            ui.label(selected["set_name"]).classes("text-xs text-gray-300")
         if selected and selected.get("provenance") == "reference":
             ui.label("Comparison rarity. Confirm it on the card.").classes("text-sm text-amber-300")
         evidence = item.raw_metadata.get("hybrid") or {}
         code = selected["set_code"] if selected else item.set_code
         finish = for_code(evidence.get("finish"), item.card_id, code)
-        if finish and finish.get("suggested"):
+        if finish and finish.get("suggested") and (not selected or selected["card_id"] == item.card_id):
             ui.label("Check first · " + " / ".join(finish["suggested"])).classes("text-sm text-purple-200")
 
         def update(field, value):
@@ -1403,8 +1528,7 @@ class UncertaintyReviewPanel:
     def _render_candidate_card(self, item: ReviewItem, cand: ReviewCandidate, idx: int) -> None:
         conf_pct = int(round(cand.confidence * 100))
         with ui.row().classes("w-full oy-review-cand-card items-center justify-between gap-2 flex-wrap"):
-            if cand.image_id:
-                ui.image(f"/images/{cand.image_id}.jpg").props("fit=contain").classes("w-12 h-16")
+            _catalog_art(cand.image_id, cand.name)
             with ui.column().classes("gap-0 min-w-0 flex-grow"):
                 with ui.row().classes("items-center gap-2 flex-wrap"):
                     ui.badge(str(idx + 1), color="purple").classes("text-xs font-bold")
@@ -1443,6 +1567,8 @@ class UncertaintyReviewPanel:
 
     def _select_manual_hit(self, hit: Dict[str, Any]) -> None:
         self.manual_expanded = True
+        self._scan_choice = None
+        self._manual_override_active = True
         if getattr(self, "_confirm_printing", False):
             self.override_language = "Unknown"
             self.override_first_ed = None
@@ -1455,9 +1581,22 @@ class UncertaintyReviewPanel:
         self.override_printings = list(hit.get("sets") or [])
         self.render_body.refresh()
 
+    def _edit_override(self, field: str, value: Any) -> None:
+        if getattr(self, field) == value:
+            return
+        setattr(self, field, value)
+        # Editing the manual form invalidates even a previously enabled
+        # suggestion. Refresh the summary only, keeping input focus intact.
+        box = getattr(self, "_choice_container", None)
+        if box is not None:
+            self._scan_choice = None
+            self._manual_override_active = True
+            box.clear()
+            with box:
+                self._render_scan_choice(self.get_focused_item())
+
     def _edit_print_field(self, field: str, value: str) -> None:
         if getattr(self, field) != value:
-            setattr(self, field, value)
             self.override_variant_id = None
             self.override_image_id = None
             if getattr(self, "_printing_select", None):
@@ -1475,12 +1614,15 @@ class UncertaintyReviewPanel:
                     self._rarity_input.set_value("")
                 if getattr(self, "_finish_box", None):
                     self._finish_box.set_visibility(False)
+            self._edit_override(field, value)
 
     def _select_printing(self, index: Optional[int]) -> None:
         """Fills set code, rarity and image from one printing of the chosen card (#629)."""
         if index is None or not (0 <= index < len(self.override_printings)):
             return
         p = self.override_printings[index]
+        self._scan_choice = None
+        self._manual_override_active = True
         if getattr(self, "_confirm_printing", False) and self.override_set_code != p["set_code"]:
             self.override_language = "Unknown"
             self.override_first_ed = None
