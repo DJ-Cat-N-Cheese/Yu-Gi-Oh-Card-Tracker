@@ -203,3 +203,44 @@ def test_long_printing_list_searches_visible_details(review):
         assert all(option.visible for option in options)
     finally:
         root.delete()
+
+
+def test_reference_and_info_follow_printing_changes(review, review_ui):
+    item, widget, root = review([printing(), printing(code="ALT-EN001", variant="a1", art=456)], code=None)
+
+    def info(tree):
+        return next(e for e in tree.descendants() if e.props.get("label") == "Info")
+
+    def reference(tree):
+        pair = next(e for e in tree.descendants() if "oy-review-pair" in e.classes)
+        panel = next(e for e in pair.descendants() if "oy-review-reference" in e.classes)
+        return [e.props.get("src") for e in panel.descendants() if e.tag == "img"]
+
+    def rebuild():
+        with root:
+            with review_ui.column() as updated:
+                widget._render_focused_inspector(item)
+        return updated
+
+    try:
+        assert not info(root).value
+        info(root).set_value(True)
+        choice = widget._scan_choice
+        for index, row in enumerate(choice.rows):
+            choice.choose(index)
+            tree = rebuild()
+            assert info(tree).value
+            assert reference(tree) == [f"/images/{row['image_id']}.jpg"]
+        assert len(choice.rows) == 2
+
+        widget.override_printings = [dict(set_code="SET-EN001", rarity="Common", image_id=888)]
+        with patch.object(panel.UncertaintyReviewPanel, "render_body"):
+            widget._select_printing(0)
+        tree = rebuild()
+        assert info(tree).value and reference(tree) == ["/images/888.jpg"]
+        info(tree).set_value(False)
+        widget._edit_print_field("override_set_code", "OTHER-EN001")
+        assert reference(tree) == []
+        assert not info(rebuild()).value
+    finally:
+        root.delete()
