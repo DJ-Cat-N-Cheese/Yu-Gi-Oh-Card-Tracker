@@ -55,6 +55,9 @@ def test_retry_routes_only_to_original_review(tmp_path):
                       retry_review_id=item_id, set_code="EX-EN001", edition="1st Edition", first_edition=True)
         page.review_panel = Mock(focused_item_id=item_id, manual_expanded=True)
         assert asyncio.run(page.handle_scan_result(better)) == "ignored_retry"
+        page.review_panel = Mock(focused_item_id=item_id, manual_expanded=False, _manual_override_active=False,
+                                 _scan_choice=object())
+        assert asyncio.run(page.handle_scan_result(better)) == "ignored_retry"
         page.review_panel = None
         for stale in (dict(placement_index=2), dict(from_placement=False), dict(card_id=None)):
             assert asyncio.run(page.handle_scan_result({**better, **stale})) == "ignored_retry"
@@ -74,7 +77,7 @@ def test_discarded_miss_never_reopened():
     rq = ReviewQueueService(storage_path=None)
     item = rq.enqueue_scan_result({}, source_detail="hands_free")
     rq.discard_item(item.id)
-    assert not rq.improve_unknown(item.id, dict(name="Better", card_id=42))
+    assert not rq.improve_from_retry(item.id, dict(name="Better", card_id=42))
     assert rq.pending_count() == 0
 
 
@@ -96,3 +99,56 @@ def test_browser_proposal_reuses_placement():
         assert options["retry_review_id"] == "review"
         assert options["placement_index"] == page.capture_gate.accepted == 1
         assert options["hybrid_thorough"]
+
+
+def test_partial_review_requires_agreement_and_a_real_gain():
+    rq = ReviewQueueService(storage_path=None)
+    original = dict(card_id=12, name="Example", language="Unknown", edition="Unknown",
+                    hybrid=dict(signals=["title"], codes=[]))
+    item = rq.enqueue_scan_result(original, source_detail="hands_free")
+    assert rq.can_retry(item)
+    assert not rq.improve_from_retry(item.id, original)
+    new = dict(original, set_code="EX-EN001", edition="1st Edition", first_edition=True,
+               edition_confidence=.95, hybrid=dict(codes=["EX-EN001"], signals=["code"]))
+    assert not rq.improve_from_retry(item.id, dict(new, card_id=13))
+    assert not rq.improve_from_retry(item.id, dict(new, hybrid=dict(conflict=True)))
+    assert not rq.improve_from_retry(item.id, dict(new, hybrid=dict(codes=["EX-EN002"])))
+    saved = rq.improve_from_retry(item.id, new)
+    assert saved.id == item.id and saved.set_code == "EX-EN001" and saved.first_edition
+    assert saved.raw_metadata["hybrid"]["signals"] == ["title", "code", "Second pass"]
+    assert rq.pending_count() == 1 and not rq.can_retry(saved)
+
+
+def test_partial_retry_can_add_verified_print_but_never_replace_one():
+    rq = ReviewQueueService(storage_path=None)
+    original = dict(card_id=12, name="Example", language="Unknown", set_code="EX-EN001",
+                    hybrid=dict(signals=["title"], codes=["EX-EN001"]))
+    item = rq.enqueue_scan_result(original, source_detail="hands_free")
+    new = dict(original, hybrid=None, auto_accept=True, image_id=12, variant_id="a", rarity="Common",
+               catalog_evidence={"rarity_source": "catalog"})
+    assert not rq.improve_from_retry(item.id, dict(new, set_code="EX-EN002"))
+    saved = rq.improve_from_retry(item.id, new)
+    assert saved.status == "pending" and saved.raw_metadata["hybrid"]["finish"]["printings"][0]["variant_id"] == "a"
+    second = rq.enqueue_scan_result(dict(original, hybrid=saved.raw_metadata["hybrid"]), source_detail="hands_free")
+    assert not rq.improve_from_retry(second.id, dict(new, variant_id="b", edition_confidence=.95))
+
+
+def test_manual_capture_consumes_retry_without_new_row():
+    pytest.importorskip("nicegui")
+    from src.ui.scan import ScanPage
+    page = ScanPage.__new__(ScanPage)
+    page.capture_gate = CaptureGate()
+    page.capture_gate.decide_signature(100, 1, now=1)
+    assert page.capture_gate.arm_unknown(1, "review")
+    page.hands_free_enabled = True
+    page.scan_overlay_duration = 0
+    page.rotation = 0
+    page._build_scan_options = Mock(return_value={"hands_free": True})
+    page._gate_frame = lambda *a, **kwargs: page.capture_gate.decide_signature(100, 1, now=5, **kwargs)
+    with patch("src.ui.scan.scanner_service.scanner_manager") as manager, \
+            patch("src.ui.scan.ui.run_javascript", return_value=asyncio.sleep(0, result="jpg,YWJj")), \
+            patch("src.ui.scan.ui.notify"):
+        asyncio.run(page.trigger_live_scan())
+        options = manager.submit_frame_bytes.call_args.args[1]
+        assert options["retry_review_id"] == "review"
+        assert options["placement_index"] == page.capture_gate.accepted == 1

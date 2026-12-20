@@ -2549,12 +2549,15 @@ class ScanPage:
 
             def editing():
                 return (panel and panel.focused_item_id == retry and
-                        (panel.manual_expanded or panel._manual_override_active))
+                        (panel.manual_expanded or panel._manual_override_active or
+                         getattr(panel, "_scan_choice", None) is not None or
+                         getattr(getattr(self, "tabs", None), "value", None) ==
+                         getattr(self, "review_tab_name", "Review Queue")))
 
             if (not res.get("from_placement") or editing() or
                     res.get("placement_index") != self.capture_gate.accepted):
                 return "ignored_retry"
-            item = await run.io_bound(lambda: self.review_queue.improve_unknown(retry, res))
+            item = await run.io_bound(lambda: self.review_queue.improve_from_retry(retry, res))
             if not item:
                 return "ignored_retry"
             if panel and not editing():
@@ -2604,7 +2607,7 @@ class ScanPage:
                 )
             )
             if (res.get("from_placement") and res.get("placement_index") and
-                    not item.card_id and not item.candidates and
+                    ReviewQueueService.can_retry(item) and
                     self.capture_gate.arm_unknown(res["placement_index"], item.id)):
                 attempt = getattr(self, "_hf_last_attempt", -1)
                 ui.run_javascript(f"retryHandsFreeCapture({json.dumps(attempt)}, 'Reading again')")
@@ -3193,6 +3196,11 @@ class ScanPage:
 
             def enqueue(reason):
                 options["gate_reason"] = reason
+                if reason == "unknown_retry":
+                    options.update(placement_index=self.capture_gate.accepted,
+                                   retry_review_id=self.capture_gate.retry_target, hybrid_thorough=True)
+                elif self.hands_free_enabled:
+                    options["placement_index"] = self.capture_gate.accepted + 1
                 return scanner_service.scanner_manager.submit_frame_bytes(
                     content, options, label="Live Scan", filename=fname,
                 )

@@ -817,34 +817,110 @@ class ReviewQueueService:
     # Queries
     # ------------------------------------------------------------------
 
-    def improve_unknown(self, item_id: str, result: Dict[str, Any]) -> Optional[ReviewItem]:
-        """Upgrade one pending hands-free miss without replacing the capture or user fields."""
+    @staticmethod
+    def can_retry(item: ReviewItem) -> bool:
+        """Only unresolved camera suggestions, never completed or user-created rows."""
+        if (not item or item.status != "pending" or item.resolution or item.candidates
+                or item.source != "scan" or item.source_detail != "hands_free"
+                or "first_pass" in item.raw_metadata):
+            return False
+        detail = item.raw_metadata.get("hybrid") or {}
+        finish = detail.get("finish") or {}
+        return not detail.get("conflict") and (
+            not item.card_id or not item.set_code or item.language == "Unknown"
+            or not item.field_confidences.get("edition") or len(finish.get("printings", [])) != 1
+        )
+
+    def improve_from_retry(self, item_id: str, result: Dict[str, Any]) -> Optional[ReviewItem]:
+        """Fill gaps from one compatible exposure; keep the original frame and user fields."""
         with self._lock:
             item = self._find_item_unlocked(item_id)
-            if (not item or item.status != "pending" or item.resolution or item.card_id or item.candidates
-                    or item.source != "scan" or item.source_detail != "hands_free"
-                    or result.get("no_card_detected") or not result.get("card_id")
-                    or not result.get("name") or result["name"] == "Unknown Card"
-                    or (item.set_code and item.set_code != result.get("set_code"))):
+            cid = result.get("card_id")
+            evidence = result.get("hybrid") or {}
+            if (not self.can_retry(item) or result.get("no_card_detected") or not cid
+                    or (item.card_id and item.card_id != cid) or evidence.get("conflict")
+                    or not result.get("name") or result["name"] == "Unknown Card"):
                 return None
 
-            # Always confirm a second exposure individually, even if its own scan
-            # would have gone directly to inventory.
-            evidence = result.get("hybrid") or dict(signals=["Second pass"], choices=[],
-                                                    frames=result.get("frame_count", 1), codes=[], conflict=False)
+            # Never splice a new code, variant or edition into a different printing.
+            prior = item.raw_metadata.get("hybrid") or {}
+            code = result.get("set_code")
+            codes = {c for c in (item.set_code, code) if c}
+            codes.update(evidence.get("codes") or [])
+            if (item.card_id and not evidence and not result.get("catalog_evidence")
+                    and result.get("ambiguity_flag")):
+                return None
+            if (code and result.get("catalog_evidence") and _is_concrete_rarity(result.get("rarity"))
+                    and result.get("image_id") and result.get("variant_id") and not evidence.get("finish")):
+                row = {k: result[k] for k in ("set_code", "rarity", "image_id", "variant_id")}
+                evidence = dict(evidence, codes=[code], finish=dict(
+                    card_id=cid, set_code=code, printings=[row], catalog_prefill=True,
+                    signals=["Second pass"], suggested=[], reason="Check the prefilled printing."))
+            for data in (prior, evidence):
+                finish = data.get("finish") or {}
+                if finish.get("card_id", cid) != cid:
+                    return None
+                codes.update(data.get("codes") or [])
+                codes.update(p["set_code"] for p in finish.get("printings", ()))
+                codes.update(c for c in (finish.get("set_code"), data.get("ranked_print"),
+                                         (data.get("localized") or {}).get("physical_code")) if c)
+            if len(codes) > 1 or (item.set_code and code != item.set_code):
+                return None
+            if prior.get("finish") and evidence.get("finish"):
+                def variants(detail):
+                    return {(p.get("variant_id"), p.get("image_id"), p.get("rarity"))
+                            for p in detail["finish"]["printings"]}
+                if variants(prior).isdisjoint(variants(evidence)):
+                    return None
+
+            # Preserve the first pass unless the new frame actually fills a gap.
+            merged = dict(prior)
+            added = not item.card_id or (code and not item.set_code)
+            for key, value in evidence.items():
+                if value and not prior.get(key):
+                    merged[key] = value
+                    if key in ("finish", "localized", "codes"):
+                        added = True
+            if merged:
+                merged["signals"] = list(dict.fromkeys([*(prior.get("signals") or ()),
+                                                        *(evidence.get("signals") or ()), "Second pass"]))
+            else:
+                merged = dict(signals=["Second pass"], choices=[], frames=result.get("frame_count", 1),
+                              codes=[], conflict=False)
             fresh = ReviewQueueService(storage_path=None).enqueue_scan_result(
-                dict(result, hybrid=evidence, auto_accept=False, candidates=[]),
+                dict(result, hybrid=merged, auto_accept=False, candidates=[]),
                 source_detail="hands_free", default_language=item.language)
-            metadata = {**item.raw_metadata, **fresh.raw_metadata, "first_pass": item.raw_metadata}
-            changes = {key: getattr(fresh, key) for key in (
-                "card_id", "name", "set_code", "reason", "reason_detail", "overall_confidence",
-                "field_confidences", "rarity_candidates")}
-            if result.get("language") not in (None, "", "Unknown"):
-                changes["language"] = fresh.language
-            if item.field_confidences.get("edition", 0) > 0 or item.first_edition:
-                changes["field_confidences"]["edition"] = item.field_confidences.get("edition", 0)
-            elif result.get("edition") not in (None, "", "Unknown"):
-                changes.update(edition=fresh.edition, first_edition=fresh.first_edition)
+            changes = dict(card_id=cid, name=item.name if item.card_id else fresh.name,
+                           set_code=code, reason=fresh.reason, reason_detail=fresh.reason_detail,
+                           overall_confidence=max(item.overall_confidence, fresh.overall_confidence))
+            confidence = dict(item.field_confidences)
+            for field in ("card", "set_code", "art"):
+                confidence[field] = max(confidence.get(field, 0), fresh.field_confidences[field])
+            if not item.rarity_candidates and fresh.rarity_candidates:
+                changes.update(rarity_candidates=fresh.rarity_candidates)
+                confidence["rarity"] = max(confidence.get("rarity", 0), fresh.field_confidences["rarity"])
+                added = True
+            if (result.get("language") not in (None, "", "Unknown") and
+                    (fresh.field_confidences["language"] or evidence.get("localized"))):
+                if item.language != "Unknown" and item.language != fresh.language and item.card_id:
+                    return None
+                if item.language != fresh.language:
+                    changes["language"] = fresh.language
+                    confidence["language"] = fresh.field_confidences["language"]
+                    added = True
+            if fresh.field_confidences["edition"] and fresh.edition in ("1st Edition", "Unlimited"):
+                if confidence.get("edition") or item.first_edition:
+                    if item.first_edition != fresh.first_edition:
+                        return None
+                else:
+                    changes.update(edition=fresh.edition, first_edition=fresh.first_edition)
+                    confidence["edition"] = fresh.field_confidences["edition"]
+                    added = True
+            if not added:
+                return None
+            changes["field_confidences"] = confidence
+            metadata = {**item.raw_metadata, "hybrid": merged, "first_pass": item.raw_metadata,
+                        "title_only": not bool(code)}
             updated = item.model_copy(update=dict(changes, raw_metadata=metadata))
             index = self._state.items.index(item)
             self._state.items[index] = updated
