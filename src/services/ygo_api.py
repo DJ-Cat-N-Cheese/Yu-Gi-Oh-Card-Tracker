@@ -34,6 +34,7 @@ from src.core.utils import (
 from src.core.constants import RARITY_RANKING, RARITY_ABBREVIATIONS
 from src.services import catalog_duplicates, catalog_migration, catalog_overlay
 from src.services.catalog_duplicates import DuplicatePasscodeError
+from src.services.catalog_corrections import correct_preview_rarities
 from src.services.catalog_overlay import OverlayStore
 import contextlib
 import contextvars
@@ -119,7 +120,11 @@ def overlay_path() -> str:
 
 
 def parse_cards_data(data: List[dict]) -> List[ApiCard]:
-    return [ApiCard(**c) for c in data]
+    # Normalize cached and downloaded rows alike before merging and applying owner edits.
+    cards = [ApiCard(**c) for c in data]
+    for card in cards:
+        correct_preview_rarities(card)
+    return cards
 
 
 def _parse_json_bytes(raw: bytes) -> Any:

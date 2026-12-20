@@ -495,3 +495,100 @@ def test_literal_prior_print_corroborated_by_two_independent_readers(case, catal
     scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
     result = cp._prior_print([1, 2], scanner, evidence, [primary, prior], CID)
     assert result == ((code, .7) if case == "ok" else None)
+
+
+@pytest.mark.parametrize("scenario", [
+    "edition_only", "first", "limited", "missing", "other_serial", "foreign", "bad_marker",
+    "wrong_variant", "partial", "weak", "not_ranked", "copy", "clip", "weak_alignment",
+    "pair", "conflicting_pair", "effect_limit", "wrong_footer", "other_finish",
+])
+def test_ranked_foreground_verification(catalog, scenario, monkeypatch, tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    footer = {
+        "first": "1st Edition", "limited": "Limited Edition", "missing": "",
+        "wrong_footer": "2nd Edition",
+    }.get(scenario, "Edition")
+    zones = [["Sample Monster", f"{CID} {footer}"], [CODE]]
+    if scenario == "effect_limit":
+        zones[0].append("Limit the number of cards")
+    evidence = Evidence(catalog, zones)
+    frames = [1]
+    if scenario in ("pair", "conflicting_pair"):
+        evidence.add_frame(zones)
+        frames.append(2)
+    if scenario == "other_finish":
+        catalog.prints[CODE].add((CID, "Secret Rare", CID, "alternate"))
+    report = {}
+    evidence.fuse(report)
+    detail = report["match_result"]["hybrid"]
+    if scenario == "not_ranked":
+        detail["ranked_print_auto"] = False
+    if scenario == "copy":
+        report["capture_review"] = "possible_copy"
+    (tmp_path / f"{CID}.jpg").touch()
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda f, _: (f, 20 if scenario == "weak_alignment" else 60))
+    monkeypatch.setattr(cp, "_visible", lambda *_: scenario != "clip")
+
+    def read(frame, *_args, **_kwargs):
+        codes = [CODE]
+        if scenario == "conflicting_pair" and frame == 2:
+            codes = ["BOX1-EN124"]
+        if scenario == "partial":
+            codes = [CODE[:-1]]
+        if scenario == "foreign":
+            codes.append("BOX1-DE123:")
+        if scenario == "wrong_variant":
+            codes.append("BOX1-EN124")
+        return words(*codes, digit="", serial=str(CID + (scenario == "other_serial")),
+                     edition="LIMITED EDITION" if scenario == "bad_marker" else "EDITION",
+                     confidence=.4 if scenario == "weak" else .99)
+
+    monkeypatch.setattr(cp, "_read", read)
+    scanner = SimpleNamespace(get_doctr=lambda **_: None, doctr_model=SimpleNamespace(reco_predictor=None))
+    cp.verify_ranked(report, evidence, frames, zones, scanner, tmp_path)
+    result = report["match_result"]
+    expected = scenario in ("edition_only", "first", "pair", "effect_limit")
+    assert result["auto_accept"] is expected
+    if expected:
+        assert result["frame_count"] == len(frames)
+        assert result["edition"] == "1st Edition"
+        assert result["candidates"][0]["variant_id"] == ROW[3]
+
+
+def test_prior_edition_conflict_detects_split_label_without_blocking_effect_text():
+    primary = [["Limit the number of cards", "12345678 Edition"], []]
+    assert not cp.edition_conflict(primary, None)
+    assert cp.edition_conflict(primary, [["12345678 Limited", "Edition"], []])
+    assert cp.edition_conflict(primary, [[], ["2nd Edition"]])
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("Edition", True), ("1st Edition", True), ("1. Auflage", True),
+    ("LIMITED EDITION", False), ("", False), ("2nd Edition", False),
+])
+def test_review_edition_requires_matching_footer(catalog, text, expected):
+    zones = [["Sample Monster", f"{CID} {text}"], []]
+    evidence = Evidence(catalog, zones)
+    assert bool(cp.review_edition(evidence, zones, None, CID)) == expected
+    assert cp.review_edition(evidence, zones, None, CID + 1) is None
+    assert cp.review_edition(evidence, zones, [["LIMITED", "Edition"], []], CID) is None
+
+
+@pytest.mark.parametrize("case", ["match", "listed", "wrong_digit", "language", "weak", "serial",
+                                  "edition", "other_print", "prefix", "no_alias_permission"])
+def test_ranked_zero_requires_unique_physical_suffix(catalog, case):
+    code, alias = "BOX1-EN057", "BOX1-ENO57"
+    catalog.prints[code].add(ROW)
+    if case == "listed":
+        catalog.prints[alias].add((CID + 1, "Rare", CID + 1, "other"))
+    label = {"wrong_digit": "BOX1-ENO58", "language": "BOX1-DEO57",
+             "prefix": "B0X1-ENO57"}.get(case, alias)
+    reading = words(label, serial=str(CID + (case == "serial")),
+                    edition="Limited Edition" if case == "edition" else "Edition",
+                    confidence=.4 if case == "weak" else .83)
+    reading[3].append((code, .59))
+    if case == "other_print":
+        reading[3].append((CODE, .97))
+    result = cp._aligned_scores(reading, catalog, CID, code, case != "no_alias_permission")
+    assert bool(result) == (case == "match")

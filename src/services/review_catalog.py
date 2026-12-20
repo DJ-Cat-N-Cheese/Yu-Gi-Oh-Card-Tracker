@@ -3,7 +3,8 @@
 import re
 
 from src.core.utils import normalize_card_name
-from src.services.scanner.localized import language
+from src.services.scanner.finish_evidence import current_printings
+from src.services.scanner.localized import MODERN, PRINT, language
 
 
 def review_printings(item, cache):
@@ -47,7 +48,7 @@ def review_printings(item, cache):
     if not cid and not codes:
         return []
 
-    frozen = finish.get("printings", ()) if cid and cid == finish.get("card_id") else ()
+    frozen = current_printings(finish, cache) if cid and cid == finish.get("card_id") else ()
     saved_codes = {p["set_code"] for p in frozen}
     rows = {}
     art = {}
@@ -90,10 +91,41 @@ def review_printings(item, cache):
             code = (printing.set_code or "").strip().upper()
             if getattr(printing, "set_name", ""):
                 set_names.setdefault((card.id, code), printing.set_name)
-            if code not in saved_codes:
+            # Keep frozen tuples authoritative for their artwork. Additional
+            # artwork reported since capture is a separate manual choice.
+            alternate = (not local and printing.image_id and printing.variant_id
+                         and any(p["set_code"] == code and p["rarity"] == printing.set_rarity and p["image_id"] for p in frozen)
+                         and not any(p["set_code"] == code and p["rarity"] == printing.set_rarity
+                                     and p["image_id"] == printing.image_id for p in frozen))
+            if code not in saved_codes or alternate:
                 add(card.id, card.name, code, printing.set_rarity or "Unknown",
                     printing.image_id, printing.variant_id, "catalog", getattr(printing, "set_name", "") or "")
 
+    # A translated heading and a literal full code may survive even when a
+    # secondary crop disagrees. Offer only comparison rows, never an English
+    # variant ID or an inferred physical code. Keep legacy numbering separate.
+    if (not rows and cid and cards and local and not physical and len(codes) <= 1
+            and "title" in (hybrid.get("signals") or ())):
+        # Show modern comparison codes only when the translated heading
+        # and language agree. Never invent legacy, unmarked or special codes.
+        region = next((k for k, v in MODERN.items() if v == locale and v != "EN"), None)
+        if region and local.get("title_language") == locale:
+            references = {}
+            for card in cards:
+                for p in card.card_sets or ():
+                    parsed = PRINT.fullmatch((p.set_code or "").strip().upper())
+                    if parsed and parsed[2] == "EN" and len(parsed[3]) == 3:
+                        token = f"{parsed[1]}-{region}{parsed[3]}"
+                        if not codes or token in codes:
+                            references.setdefault(token, []).append((card, p))
+            blocked = {p.set_code for group in groups for c in group if c.id != cid
+                       for p in c.card_sets or () if p.set_code in references}
+            for token, candidates in references.items():
+                if token in blocked:
+                    continue
+                for card, p in candidates:
+                    add(cid, card.name, token, p.set_rarity or "Unknown",
+                        None, None, "reference", getattr(p, "set_name", "") or "")
     for row in rows.values():
         owner = row["card_id"]
         images = art.get(owner, ())
@@ -144,11 +176,21 @@ def review_options(item, cache):
 
 def recommended_index(item, rows):
     """Suggest one whole tuple for human review, never break ties by list order."""
-    if not rows or any(row.get("manual_identity") for row in rows):
+    if not rows:
         return None
     hybrid = item.raw_metadata.get("hybrid") or {}
     finish = hybrid.get("finish") or {}
     codes = {c.strip().upper() for c in hybrid.get("codes") or () if isinstance(c, str) and c.strip()}
+    # Preserve alternate identities for explicit correction, but a corroborated
+    # foreground reading can preselect its own row for human confirmation.
+    literal = hybrid.get("ranked_print")
+    if any(row.get("manual_identity") for row in rows) and not (hybrid.get("catalog_print_hint") or (
+            hybrid.get("ranked_print_auto") and literal and literal in codes
+            and any(row["card_id"] == item.card_id and row["set_code"] == literal for row in rows))):
+        return None
+    hint = hybrid.get("catalog_print_hint") if not item.set_code and not hybrid.get("localized") else None
+    if not codes and any(r.get("provenance") == "reference" for r in rows):
+        return None
     confirmed = hybrid.get("confirmed_code") or item.set_code
     choices = hybrid.get("choices") or ()
     leading_title = normalize_card_name(choices[0]) if choices else ""
@@ -168,7 +210,7 @@ def recommended_index(item, rows):
         similar = owner == item.card_id and code in numeric
         finish_match = (finish.get("card_id") == owner and finish.get("set_code") == code
                         and row["rarity"] in (finish.get("suggested") or ()))
-        return (owner == item.card_id, code == confirmed, code in codes, similar,
+        return (owner == item.card_id, code == confirmed, code in codes, similar, code == hint,
                 bool(leading_title and normalize_card_name(row["name"]) == leading_title),
                 finish_match)
 
@@ -180,7 +222,7 @@ def recommended_index(item, rows):
     selected = rows[index]
     if regions and regions != {selected["language_hint"]}:
         return None
-    if codes and selected["set_code"] not in (codes | numeric | {confirmed}):
+    if codes and selected["set_code"] not in (codes | numeric | {confirmed, hint}):
         # A conflicting, unmatched code may indicate a different language
         # or printing. Keep the title options visible for a manual choice.
         return None

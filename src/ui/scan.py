@@ -469,6 +469,7 @@ function retryHandsFreeCapture(attempt, message) {
         updateHudDom(message, 'state-locked', 'Move the card or try a manual capture', false);
         return;
     }
+    if (message === "Reading again") window._hfLastAbsentMs = 0;
     window._hfRetries++;
     window._hfRetryBase = window._hfLocked;
     window._hfState = 'settling';
@@ -482,7 +483,7 @@ function retryHandsFreeCapture(attempt, message) {
     window._hfRetryFocus = message === 'Out of focus';
     const delays = message === 'Queue full' ? [750, 1500, 2500]
         : [window._hfRetryFocus ? 225 : 300, 450, 700];
-    window._hfRetryDelay = delays[window._hfRetries - 1];
+    window._hfRetryDelay = message === "Reading again" ? 650 : delays[window._hfRetries - 1];
     updateHudDom(message, 'state-settling', 'Hold steady · Retrying automatically', false);
 }
 
@@ -2538,6 +2539,34 @@ class ScanPage:
             res.get('auto_accept'),
         )
 
+        retry = res.get("retry_review_id")
+        if retry:
+            # Even a successful retry belongs exclusively to its original row.
+            previews = getattr(self, "capture_previews", None)
+            if previews:
+                previews.take(res.pop("preview_key", None))
+            panel = getattr(self, "review_panel", None)
+
+            def editing():
+                return (panel and panel.focused_item_id == retry and
+                        (panel.manual_expanded or panel._manual_override_active or
+                         getattr(panel, "_scan_choice", None) is not None or
+                         getattr(getattr(self, "tabs", None), "value", None) ==
+                         getattr(self, "review_tab_name", "Review Queue")))
+
+            if (not res.get("from_placement") or editing() or
+                    res.get("placement_index") != self.capture_gate.accepted):
+                return "ignored_retry"
+            item = await run.io_bound(lambda: self.review_queue.improve_from_retry(retry, res))
+            if not item:
+                return "ignored_retry"
+            if panel and not editing():
+                if panel.focused_item_id == retry:
+                    panel._sync_override_from_item(item)
+                panel.refresh()
+            ui.notify(f"Second pass · {item.name} updated in review", type="info")
+            return "updated_review"
+
         if res.get("from_placement"):
             current = res.get("card_id")
             if current and current == getattr(self, "_last_placement_id", None) and not res.get("hybrid"):
@@ -2577,6 +2606,11 @@ class ScanPage:
                     default_first_ed=bool(getattr(self, 'default_first_ed', False)),
                 )
             )
+            if (res.get("from_placement") and res.get("placement_index") and
+                    ReviewQueueService.can_retry(item) and
+                    self.capture_gate.arm_unknown(res["placement_index"], item.id)):
+                attempt = getattr(self, "_hf_last_attempt", -1)
+                ui.run_javascript(f"retryHandsFreeCapture({json.dumps(attempt)}, 'Reading again')")
             self.pending_review_count = rq.pending_count()
             self.last_ack_message = (
                 f"Queued for Review ({self.pending_review_count}): {item.name} ({reason})"
@@ -2631,7 +2665,7 @@ class ScanPage:
             res = manager.get_latest_result(page_id)
             if res:
                 await self.handle_scan_result(res)
-                if res.get("from_placement"):
+                if res.get("from_placement") and not res.get("retry_review_id"):
                     self._processed_captures += 1
             if (changed or res) and self.tabs.value == "Debug Lab":
                 self.refresh_debug_ui()
@@ -3017,12 +3051,15 @@ class ScanPage:
             options["dim_hint"] = bool(metrics.get("boosted"))
 
             def enqueue(reason):
-                if options["dim_hint"]:
+                if options["dim_hint"] and reason != "unknown_retry":
                     reason = "dim_possible_copy" if reason in ("possible_copy", "dim_possible_copy") else "dim_review"
                 options["gate_reason"] = reason
                 # The gate holds its per-page lock until submission succeeds.
                 gate = getattr(self, "capture_gate", None)
-                if gate is not None:
+                if reason == "unknown_retry":
+                    options.update(placement_index=gate.accepted, retry_review_id=gate.retry_target,
+                                   hybrid_thorough=True)
+                elif gate is not None:
                     options["placement_index"] = gate.accepted + 1
                 return submit(
                     [prior, content] if prior else content,
@@ -3060,6 +3097,9 @@ class ScanPage:
                 return
             if rejected:
                 ui.run_javascript("updateHudDom('Locked — Swap Card', 'state-locked', 'Same card · Swap card or press [F] for +1 Force Copy', false)")
+                return
+            if options.get("retry_review_id"):
+                ui.run_javascript("updateHudDom('Reading again', 'state-locked', 'Second look · Swap card', false)")
                 return
             self.state_machine.record_external_capture(obs, trigger=trigger)
             self.hud_state = "Locked — Swap Card"
@@ -3156,6 +3196,11 @@ class ScanPage:
 
             def enqueue(reason):
                 options["gate_reason"] = reason
+                if reason == "unknown_retry":
+                    options.update(placement_index=self.capture_gate.accepted,
+                                   retry_review_id=self.capture_gate.retry_target, hybrid_thorough=True)
+                elif self.hands_free_enabled:
+                    options["placement_index"] = self.capture_gate.accepted + 1
                 return scanner_service.scanner_manager.submit_frame_bytes(
                     content, options, label="Live Scan", filename=fname,
                 )

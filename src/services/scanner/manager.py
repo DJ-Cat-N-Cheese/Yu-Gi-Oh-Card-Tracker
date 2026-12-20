@@ -1099,6 +1099,8 @@ class ScannerManager:
                                     )
                                     result.preview_key = preview_key
                                     result.preview_page = task.options.get("preview_page")
+                                    result.placement_index = task.options.get("placement_index")
+                                    result.retry_review_id = task.options.get("retry_review_id")
                                     result.uploaded = task.type == "Image Upload"
                                     result.from_placement = bool(task.options.get("hands_free"))
                                     if self.debug_state:
@@ -1118,6 +1120,8 @@ class ScannerManager:
                                             "precomputed_result": result,
                                             "field_attempt": task.options.get("field_attempt"),
                                             "field_request": task.id,
+                                            "placement_index": result.placement_index,
+                                            "retry_review_id": result.retry_review_id,
                                             "preview_page": task.options.get("preview_page"),
                                             "hands_free": task.options.get("hands_free"),
                                             "preview_key": preview_key,
@@ -1138,6 +1142,8 @@ class ScannerManager:
                                     lookup_data = {
                                         "field_attempt": task.options.get("field_attempt"),
                                         "field_request": task.id,
+                                        "placement_index": task.options.get("placement_index"),
+                                        "retry_review_id": task.options.get("retry_review_id"),
                                         "preview_page": task.options.get("preview_page"),
                                         "hands_free": task.options.get("hands_free"),
                                         "ocr_result": best_res.model_dump(),
@@ -1442,9 +1448,13 @@ class ScannerManager:
             rejected_prior = camera_reader and bool(extra_frames) and prior is None
             if rejected_prior:
                 evidence.allow_auto = False
+            # A clear sole native exposure normally skips the local reader.
+            # Never reinterpret a discarded companion as a clean single shot.
+            accurate_primary = evidence.allow_auto
             single = (camera_reader and prior is None and
                       (rejected_prior or zones is None or hybrid.vision.used_fast
                        or not evidence.codes or not evidence.supported_ids()))
+            extra = None
             if zones is not None and prior is not None:
                 # Even a completely unreadable primary can have a sharp,
                 # aligned predecessor. It can supply identity, never a print.
@@ -1453,6 +1463,7 @@ class ScannerManager:
                     evidence.add_frame(extra)
                 if hybrid.vision.used_fast or not extra:
                     evidence.allow_auto = False
+                    accurate_primary = False
             if camera_pair or single:
                 cache_miss = not self._read_camera_pair(frame, prior, evidence)
                 competing = evidence.signals.get("Competing headings")
@@ -1498,6 +1509,11 @@ class ScannerManager:
         live_identity = (options.get("hands_free") and len(supported) == 1
                          and (not evidence.print_conflict or
                               (camera_pair and bool(evidence._review_numeric_code(next(iter(supported)))))))
+        # A stray digit for a different card need not force classic recognition
+        # when both the heading and serial independently identify this card.
+        ranked_live = (camera_reader and accurate_primary and not single and not options.get("dim_hint")
+                       and options.get("gate_reason") == "new_card"
+                       and evidence.print_rank.resolve(evidence, evidence.print_rank.owner).get("ranked_print_auto"))
         # An eligible live print needs the same independent verification as
         # a queued one. Only skip it for provisional review suggestions.
         verify = (live_identity and evidence.pair_verified
@@ -1505,7 +1521,7 @@ class ScannerManager:
                   and options.get("gate_reason") == "new_card")
         if options.get("hands_free") and not options.get("hybrid_thorough") and not verify:
             evidence.allow_auto = False
-        fast = (evidence.corroborated() or live_identity) and not options.get("hybrid_thorough") and not verify
+        fast = (evidence.corroborated() or live_identity or ranked_live) and not options.get("hybrid_thorough") and not verify
         # Do not let a missing local checkpoint trigger a conventional download.
         if fast or cache_miss:
             report = {"steps": [], "exit_tier": 0, "frame_count": evidence.frames}
@@ -1525,10 +1541,28 @@ class ScannerManager:
                 if cid in catalog.cards:
                     evidence.scores.setdefault(cid, 25)
             evidence.ask_model(enhanced)
+        from src.services.scanner import catalog_print
+        edition_veto = (camera_reader and not evidence.needs_local_review()
+                        and catalog_print.edition_conflict(zones, extra))
+        if edition_veto:
+            evidence.allow_auto = False
         evidence.fuse(report, frame=frame, images_dir=image_manager.images_dir)
-        if (single or (camera_pair and prior is not None)) and not cache_miss:
-            from src.services.scanner import catalog_print
+        ranked = (report.get("match_result") or {}).get("hybrid", {})
+        if ranked:
+            cid = report["match_result"].get("suggestion", {}).get("card_id")
+            edition = catalog_print.review_edition(evidence, zones, extra, cid)
+            if edition:
+                ranked["edition"] = edition
+        verify_rank = ranked_live and fast and ranked.get("ranked_print_auto")
+        if (single or camera_pair or verify_rank) and not cache_miss:
             try:
+                if edition_veto:
+                    return report
+                if verify_rank:
+                    frames = (frame, prior) if camera_pair else (frame,)
+                    catalog_print.verify_ranked(report, evidence, frames, zones, self.scanner, image_manager.images_dir)
+                    if not camera_pair or report["match_result"].get("hybrid_verified"):
+                        return report
                 if evidence.needs_local_review():
                     localized.review(report, evidence, frame, self.scanner, image_manager.images_dir)
                 elif single:
@@ -2211,11 +2245,13 @@ class ScannerManager:
         frame_count: int = 1,
     ) -> ScanResult:
         if (match_res or {}).get("hybrid"):
+            first = match_res["hybrid"].get("edition") == "1st Edition"
             return ScanResult(**match_res["suggestion"], hybrid=match_res["hybrid"],
                               ambiguity_flag=True, review_reason=match_res["review_reason"],
                               rarity_candidates=match_res.get("rarity_candidates", []),
                               language=match_res["hybrid"].get("localized", {}).get("language", "Unknown"),
-                              edition="Unknown", visual_rarity="Unknown",
+                              edition="1st Edition" if first else "Unknown", first_edition=first,
+                              edition_confidence=.95 if first else 0., visual_rarity="Unknown",
                               exit_tier=exit_tier, frame_count=frame_count)
         title = (match_res or {}).get("title_review")
         if title:
@@ -2454,6 +2490,8 @@ class ScannerManager:
 
             result.preview_key = data.get("preview_key")
             result.preview_page = data.get("preview_page")
+            result.placement_index = data.get("placement_index")
+            result.retry_review_id = data.get("retry_review_id")
             result.uploaded = bool(data.get("uploaded"))
             result.from_placement = bool(data.get("hands_free"))
 
@@ -2501,6 +2539,8 @@ class ScannerManager:
                 result = self._build_scan_result_from_match(None, fallback["match_result"])
                 result.preview_key = data.get("preview_key")
                 result.preview_page = data.get("preview_page")
+                result.placement_index = data.get("placement_index")
+                result.retry_review_id = data.get("retry_review_id")
                 result.from_placement = True
                 record_result(data, result)
                 self.result_queue.put(result)

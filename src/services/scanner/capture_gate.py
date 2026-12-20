@@ -196,11 +196,11 @@ def _matching_art(previous: Any, current: Any, first=None, second=None) -> bool:
     texture in the middle, constrain the pose change, then require agreement
     across several tiles so a reflection or a hand can obscure part of the art.
     """
-    import cv2
-    import numpy as np
-
     if previous is None or current is None or current.shape != (144, 144):
         return False
+
+    import cv2
+    import numpy as np
 
     def gray(image):
         return np.clip(image * (144 * 42) + 128, 0, 255).astype(np.uint8)
@@ -288,11 +288,23 @@ class CaptureGate:
         self._lock = threading.Lock()
         self.accepted = 0
         self.rejected = 0
+        self.retry_target = None
+        self._retried_index = None
+
+    def arm_unknown(self, index, item_id):
+        """One additional exposure of the current placement, never a new copy."""
+        with self._lock:
+            if (self._placement is None or index != self.accepted or not item_id
+                    or self.retry_target or self._retried_index == index):
+                return False
+            self.retry_target = item_id
+            return True
 
     def reset(self) -> None:
         with self._lock:
             self._soft = None
             self._placement = None
+            self.retry_target = None
             self._last_at = None
 
     def decide(self, frame_bgr: Any, trigger: str = "", absent_ms: Optional[float] = None,
@@ -361,6 +373,8 @@ class CaptureGate:
             elif same:
                 if absent_ms is not None and absent_ms >= cfg.leave_ms:
                     ok, reason = True, "same_card_again"
+                elif self.retry_target and enqueue is not None:
+                    ok, reason = True, "unknown_retry"
                 else:
                     ok, reason = False, "duplicate"
             elif (ncc is not None and ncc >= .75 and dist is not None
@@ -373,11 +387,16 @@ class CaptureGate:
                 ok, reason = True, "possible_copy"
             else:
                 ok, reason = True, "new_card"
-            if ok and (sharp < cfg.min_sharpness or (mean is not None and mean < 60)):
+            if ok and reason != "unknown_retry" and (sharp < cfg.min_sharpness or (mean is not None and mean < 60)):
                 reason = "dim_possible_copy" if reason == "possible_copy" else "dim_review"
             if ok and enqueue is not None and not enqueue(reason):
                 ok, reason = False, "queue_full"
-            if ok:
+            if ok and reason == "unknown_retry":
+                # Keep the original spatial anchor and physical count.
+                self._retried_index = self.accepted
+                self.retry_target = None
+            elif ok:
+                self.retry_target = None
                 self._placement = (h, thumb, landmarks)
                 self._last_at = now
                 self.accepted += 1

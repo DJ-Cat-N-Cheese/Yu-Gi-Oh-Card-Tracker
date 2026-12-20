@@ -152,6 +152,24 @@ def catalog_rows(cache, cid, code):
             for variant in card.card_sets or () if variant.set_code.strip().upper() == code}
 
 
+def current_printings(finish, cache):
+    """Fill saved placeholders only for an unchanged, unambiguous variant and artwork.
+
+    Never mutate the saved evidence or reinterpret a concrete finish.
+    """
+    cid = finish.get("card_id")
+    rows = []
+    for row in finish.get("printings", ()):
+        image, variant = row.get("image_id"), row.get("variant_id")
+        if cid and image and variant and not concrete_rarity(row.get("rarity")):
+            matches = {rarity for _, rarity, art, vid in catalog_rows(cache, cid, row["set_code"])
+                       if (art, vid) == (image, variant) and concrete_rarity(rarity)}
+            if len(matches) == 1:
+                row = dict(row, rarity=next(iter(matches)))
+        rows.append(row)
+    return rows
+
+
 def finish_review(match, variants, frame, images_dir):
     """Freeze real variant tuples together. Neither votes nor art IDs are interchangeable."""
     identity = match["suggestion"]

@@ -73,6 +73,8 @@ class ScanResult(BaseModel):
     match_score: int = 0
     ambiguity_flag: bool = False
     candidates: List[Dict[str, Any]] = Field(default_factory=list) # List of potential matches
+    placement_index: Optional[int] = None
+    retry_review_id: Optional[str] = None
     preview_key: Optional[str] = None
     preview_page: Optional[str] = Field(default=None, exclude=True)
     title_only: bool = False

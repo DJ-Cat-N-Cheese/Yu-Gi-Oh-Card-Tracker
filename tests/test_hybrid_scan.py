@@ -590,7 +590,7 @@ def test_camera_reader_tilted_title_and_non_numeric_catalog_suffix():
 
 
 @pytest.mark.parametrize("case", [
-    "verified", "identity_only", "passcode_only", "missing", "duplicate", "mismatch", "offset",
+    "verified", "limited_prior", "identity_only", "passcode_only", "missing", "duplicate", "mismatch", "offset",
     "dim_review", "possible_copy", "same_card_again", "conflict", "low_score", "unlimited",
     "catalog_only", "calibrated_veto", "bare_edition", "wrong_finish", "single_warp", "misoriented", "prior_only", "fallback",
 ])
@@ -616,6 +616,9 @@ def test_actual_pair_dispatch_keeps_weak_fields_manual(case, tmp_path, monkeypat
     elif case == "fallback":
         native = None
     monkeypatch.setattr(hybrid, "vision", NS(read=lambda _: native, used_fast=False))
+    if case == "limited_prior":
+        reads = iter([native, [["Master of Chaos", "LIMITED", "EDITION"], []]])
+        monkeypatch.setattr(hybrid, "vision", NS(read=lambda _: next(reads), used_fast=False))
     primary_code = "SET-EN001"
 
     def read(_scanner, image, _catalog):

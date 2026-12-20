@@ -1,4 +1,4 @@
-"""Verify one English catalog printing against two independent camera views."""
+"""Verify one English catalog printing against foreground camera evidence."""
 from pathlib import Path
 import re
 
@@ -74,7 +74,7 @@ def _visible(card, region):
             and bool((card[top:bottom, left:right, 3] == 255).all()))
 
 
-def _read(card, recognize, paired=False):
+def _read(card, recognize, paired=False, *, wide=False):
     """Batch narrow words. Multiple filters of a word still count as one exposure."""
     import cv2
     import numpy as np
@@ -103,6 +103,9 @@ def _read(card, recognize, paired=False):
         windows.extend((3, "code", code, x, x + 211) for x in (684, 691, 698, 705))
     else:
         windows.extend(((3, "code", code, 726, 899), (3, "code", code, 716, 905)))
+    if wide and (card.shape[2] == 3 or (card[1024:1111, 620:916, 3] == 255).all()):
+        # Link cards can start the set family further left.
+        windows.extend((3, "code", code, x, 901) for x in (620, 630, 640, 650))
     for group, region, y, left, right in windows:
         if not _visible(card, region) or (region == "serial" and not _visible(card, "edition")):
             continue
@@ -498,9 +501,6 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     edition_score = min(marker, phrase)
     print_score = strength if source == "read" else min(
         strength, max(s for w, s in readings[1][3] if w == observed))
-    confidence = min(edition_score, print_score)
-    candidate = dict(card_id=cid, name=catalog.cards[cid], image_id=image, variant_id=variant,
-                     set_code=code, rarity=rarity, score=round(confidence * 100), confidence=confidence)
     proof = dict(code_source=source, rarity_source="catalog", lower_card_excluded=stack,
                  distinct_placement=copy, inliers=[n for _, n in pair])
     if line:
@@ -508,15 +508,133 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     if copy:
         report.pop("capture_review", None)
         report["distinct_placement"] = True
+    _accept(report, catalog, cid, resolution, proof, edition_score, print_score,
+            1. if evidence.headings else serial)
+
+
+def _accept(report, catalog, cid, resolution, proof, edition_score, print_score, identity_score):
+    code, rarity, image, variant, _ = resolution
+    confidence = min(edition_score, print_score)
+    candidate = dict(card_id=cid, name=catalog.cards[cid], image_id=image, variant_id=variant,
+                     set_code=code, rarity=rarity, score=round(confidence * 100), confidence=confidence)
     report.update(first_edition=True, review_reason=None, edition_analysis=dict(
         first_edition=True, edition="1st Edition", confidence=edition_score, accepted=True),
         match_result=dict(candidates=[candidate], hybrid_verified=True, catalog_evidence=proof,
                           ambiguity=False, identity_confident=True, auto_accept=True,
                           language="EN", language_source="set_code", language_confidence=1.,
-                          card_confidence=1. if evidence.headings else serial, rarity_auto_accept=True,
+                          card_confidence=identity_score, rarity_auto_accept=True,
                           rarity_confidence=1., set_code_confidence=print_score,
-                          frame_count=2, edition="1st Edition", edition_confidence=edition_score,
+                          frame_count=len(proof["inliers"]), edition="1st Edition", edition_confidence=edition_score,
                           overall_confidence=confidence))
+
+
+def _aligned_scores(reading, catalog, cid, code, allow_zero=False):
+    """Retries improve legibility but never constitute independent votes."""
+    digit, edition, serial, labels = reading
+    serial_score = max((s for w, s in serial if w == f"{cid:08}"), default=0.)
+    phrase = max((s for w, s in edition if re.fullmatch(r"(?:1|1ST|ST|S)?EDITION", w)), default=0.)
+    marker = max((s for w, s in digit if w in ("1", "1ST")), default=0.)
+    strength = max((s for w, s in labels if w == code), default=0.)
+    # Native OCR already read the literal catalog code. A second reader can
+    # corroborate its numeric suffix with O only when that spelling is absent
+    # across all catalog owners. Never convert a prefix or language marker.
+    alias = code[:-3] + "O" + code[-2:] if allow_zero and code[-3] == "0" else None
+    alias_score = max((s for w, s in labels if w == alias), default=0.)
+    if alias_score and catalog.prints.get(alias):
+        return
+    if (serial_score < .95 or (strength < .85 and alias_score < .8)
+            or not (phrase >= .95 or marker >= .95 and phrase >= .7)
+            or any(w.isdecimal() and len(w) == 8 and int(w) != cid and s >= .8 for w, s in serial)
+            or any(re.search(r"LIMIT|2ND|AUFLAGE", w) and s > .5 for w, s in digit + edition)):
+        return
+    for word, score in labels:
+        clean = _clean_veto(word)
+        if score < .45 or clean == code:
+            continue
+        if catalog.prints.get(clean):
+            return
+        if word == alias:
+            continue
+        if clean not in catalog.prints and (code.endswith(clean) or (
+                code[-3] == "0" and clean == code[:-3] + "O" + code[-2:] and score < strength)):
+            continue
+        if CODE.fullmatch(clean) or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{2,4}", clean):
+            return
+    return max(strength, alias_score), max(marker, phrase)
+
+
+def edition_conflict(*exposures):
+    """Native OCR can split an edition label across lines, including on the prior."""
+    return any(re.search(r"(?:LIMITED|UNLIMITED|2ND)\s*EDITION|AUFLAGE", " ".join(zone).upper())
+               for zones in exposures if zones for zone in zones)
+
+
+def review_edition(evidence, zones, extra, cid):
+    """Retain a printed first-edition footer for confirmation, never an absence of ink."""
+    if (not cid or not zones or evidence.primary_passcodes != {cid}
+            or evidence.signals["passcode"] != {cid}
+            or re.search(r"(?:UN)?LIMITED\s*EDITION|2ND\s*EDITION",
+                         " ".join(line for view in (zones, extra) if view for zone in view
+                                  for line in zone).upper())):
+        return None
+    pattern = rf"{cid:08}\s+(?:(?:1(?:ST)?\s*)?EDITION|1\s*\.?\s*AUFLAGE)"
+    if any(re.fullmatch(pattern, line.strip(), re.I) for zone in zones for line in zone):
+        return "1st Edition"
+
+
+def verify_ranked(report, evidence, frames, zones, scanner, images_dir):
+    """An identity shortlist never replaces independent, foreground printing evidence."""
+    match = report.get("match_result") or {}
+    detail = match.get("hybrid") or {}
+    cid = (match.get("suggestion") or {}).get("card_id")
+    code = detail.get("ranked_print")
+    if (not cid or not code or not _EN.fullmatch(code) or not zones
+            or not detail.get("ranked_print_auto") or report.get("capture_review")
+            or report.get("incomplete_index") or evidence.model or evidence.frames != len(frames)
+            or evidence.needs_local_review() or evidence.primary_passcodes != {cid}):
+        return
+    # Bind Edition to the printed serial, not to an effect or another card.
+    # A missing superscript is fine. Limited and other prefixes are not.
+    lines = [text.upper().strip() for zone in zones for text in zone]
+    footer = rf"{cid:08}\s+(?:1(?:ST)?\s*)?EDITION"
+    if (not any(re.fullmatch(footer, text) for text in lines)
+            or edition_conflict(zones) or code not in lines):
+        return
+    catalog = evidence.catalog
+    variants = catalog.prints.get(code, ())
+    if len(variants) != 1:
+        return
+    owner, rarity, image, variant = next(iter(variants))
+    if owner != cid or not concrete_rarity(rarity) or not image or not variant:
+        return
+    import cv2
+
+    path = Path(images_dir) / f"{image}.jpg"
+    reference = cv2.imread(str(path)) if path.is_file() else None
+    if reference is None:
+        return
+    scanner.get_doctr(local_only=True)
+    inliers, strengths, editions = [], [], []
+    consistent = (not detail.get("conflict")
+                  and (evidence.codes | evidence._prior_codes) <= {code, code[:-3] + "O" + code[-2:]})
+    for frame in frames:
+        aligned = _aligned(frame, reference)
+        if not aligned or aligned[1] < 30 or not all(_visible(aligned[0], k) for k in _REGIONS):
+            return
+        reading = _read(aligned[0], scanner.doctr_model.reco_predictor, True, wide=True)
+        # A fuzzy heading needs a literal projected reading alongside the alias.
+        literal = any(w == code and s >= .45 for w, s in reading[3])
+        allow_zero = consistent and (evidence.signals["title"] == {cid}
+                                     or (literal and evidence.signals["similar title"] == {cid}))
+        scores = _aligned_scores(reading, catalog, cid, code, allow_zero)
+        if not scores:
+            return
+        inliers.append(aligned[1])
+        strengths.append(scores[0])
+        editions.append(scores[1])
+    proof = dict(code_source="read", rarity_source="catalog", inliers=inliers)
+    _accept(report, catalog, cid, (code, rarity, image, variant, "read"), proof,
+            min(editions), min(strengths), 1.)
 
 
 def prefill_review(report, evidence):

@@ -13,6 +13,7 @@ import inspect
 import logging
 import math
 import os
+import re
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from nicegui import ui, run
@@ -33,8 +34,9 @@ from src.services.review_queue import (
     has_unresolved_rarity_or_printing,
 )
 from src.services.ygo_api import ygo_service
+from src.services import review_artwork
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
-from src.services.scanner.finish_evidence import concrete_rarity, for_code
+from src.services.scanner.finish_evidence import concrete_rarity, current_printings, for_code
 
 logger = logging.getLogger(__name__)
 
@@ -400,11 +402,17 @@ class _ScanChoice:
 
     def __init__(self, item):
         self.item_id = item.id
+        self.item = item
         self.rows = self.available(item)
         evidence = item.raw_metadata.get("hybrid") or {}
         codes = set(evidence.get("codes") or [])
-        self.conflict = bool(evidence.get("conflict") or len(codes) > 1
-                             or any(r.get("manual_identity") for r in self.rows))
+        conflicting_identity = evidence.get("conflict") or any(r.get("manual_identity") for r in self.rows)
+        self.conflict = bool(conflicting_identity or len(codes) > 1)
+        code = item.set_code or ""
+        self.zero_ambiguity = (evidence.get("numeric_code_review") and not conflicting_identity
+                               and not evidence.get("print_unresolved")
+                               and re.fullmatch(r"[A-Z0-9]{2,6}-EN0[0-9]{2}", code)
+                               and codes == {code, code[:-3] + "O" + code[-2:]})
         self.observed = (bool(item.set_code) and codes == {item.set_code}
                          and not self.conflict and not evidence.get("print_unresolved")
                          and not (evidence.get("localized") or {}).get("partial"))
@@ -414,7 +422,6 @@ class _ScanChoice:
         self.best = recommended_index(item, self.rows)
         if self.best is not None:
             self.choose(self.best)
-            self.edition = recommended_edition(item, self.row)
 
     @staticmethod
     def available(item):
@@ -426,11 +433,15 @@ class _ScanChoice:
         return self.rows[self.index] if self.index is not None else None
 
     def choose(self, index):
+        previous = self.row
         self.index = index if index is not None and 0 <= index < len(self.rows) else None
         # Accept confirms this visible printing including its language.
         # Never infer the physical language from the app locale.
         self.language = self.row.get("language_hint") if self.row else None
-        self.edition = None
+        # A foil change does not change the physical card or its edition.
+        if not (previous and self.row and all(previous.get(k) == self.row.get(k)
+                                             for k in ("card_id", "set_code", "image_id"))):
+            self.edition = recommended_edition(self.item, self.row)
 
     def payload(self):
         if not self.row or not self.language or self.edition not in ("1st Edition", "Unlimited"):
@@ -548,7 +559,10 @@ class UncertaintyReviewPanel:
         self.override_rarity = top.rarity if top else ""
         self.override_language = item.language or "EN"
         self._confirm_printing = bool(item.raw_metadata.get("hybrid"))
-        self.override_first_ed = None if self._confirm_printing else bool(item.first_edition)
+        self.override_first_ed = bool(item.first_edition)
+        if self._confirm_printing and not recommended_edition(
+                item, {"card_id": item.card_id, "set_code": item.set_code}):
+            self.override_first_ed = None
         self.override_condition = item.condition or "Near Mint"
         self.override_image_id = top.image_id if top else None
         self.override_variant_id = top.variant_id if top else None
@@ -559,6 +573,7 @@ class UncertaintyReviewPanel:
         if hybrid.get("localized"):
             self.override_printings = []
         if finish:
+            finish = dict(finish, printings=current_printings(finish, ygo_service._cards_cache))
             # Include all exact rows even when the language catalog is no longer loaded.
             codes = {p["set_code"] for p in finish["printings"]}
             self.override_printings = list(finish["printings"]) + [
@@ -581,11 +596,12 @@ class UncertaintyReviewPanel:
     def _choose_code(self, code, finish):
         if not code or self.override_card_id != finish["card_id"]:
             return
+        if self.override_set_code != code:
+            self.override_first_ed = None
         self.override_set_code = code
         self.override_image_id = self.override_variant_id = None
         self.override_rarity = ""
         self.override_language = "Unknown"
-        self.override_first_ed = None
         self._order_printings(for_code(finish, self.override_card_id, code) or finish)
         self.render_body.refresh()
 
@@ -1463,6 +1479,87 @@ class UncertaintyReviewPanel:
                 ui.label("Artwork unavailable").classes("oy-no-art text-xs text-gray-400 text-center")
                 ui.label("Artwork only · verify the finish").classes("oy-art-note text-xs text-gray-400 text-center")
 
+    async def _choose_artwork(self, item, choice, row):
+        card = review_artwork.source_card(ygo_service._cards_cache, row)
+        if not card:
+            ui.notify("Choose an exact local printing first.", type="warning")
+            return
+
+        def current():
+            return (self._scan_choice is choice and self.focused_item_id == item.id
+                    and choice.row is row)
+
+        async def submit():
+            if not current():
+                dialog.close()
+                return
+            save.disable()
+            try:
+                art = selection["id"]
+                if art not in mapped:
+                    art = await review_artwork.add_reference(
+                        ygo_service, row, art, upload=selection["upload"])
+                if not current():
+                    dialog.close()
+                    return
+                rows = choice.available(item)
+                index = next(i for i, p in enumerate(rows)
+                             if same_print(p) and p["image_id"] == art)
+                choice.rows = rows
+                choice.best = recommended_index(item, rows)
+                choice.index = index
+                dialog.close()
+                self.refresh()
+            except Exception:
+                logger.exception("Could not select alternate artwork")
+                ui.notify("Could not select artwork. Check the local catalog.", type="negative")
+                save.enable()
+
+        def same_print(other):
+            return all(row[k] == other[k] for k in ("card_id", "set_code", "rarity"))
+
+        mapped = {p["image_id"] for p in choice.rows if same_print(p) and p["image_id"]}
+        selection = {}
+
+        def preview(art, upload=None):
+            selection.update(id=art, upload=upload)
+            image.set_source(f"/images/{art}.jpg" if art else
+                             "data:image/jpeg;base64," + base64.b64encode(upload).decode())
+            image.set_visibility(True)
+            save.set_text("Use for this copy" if art in mapped else "Add to local catalog and use")
+            save.enable()
+
+        async def upload_reference(event):
+            try:
+                data = await event.file.read()
+                jpeg = await run.io_bound(review_artwork.prepare_reference, data)
+                if current():
+                    preview(None, jpeg)
+            except Exception:
+                ui.notify("Choose a valid card JPEG or PNG up to 5 MB.", type="warning")
+
+        with ui.dialog() as dialog, ui.card().classes("w-[680px] max-w-full"):
+            ui.label(card.name).classes("text-lg font-bold")
+            ui.label(f'{row["set_code"]} · {row["rarity"]}').classes("font-mono")
+            ui.label("Choose artwork for this copy. Adding a new option keeps all existing versions "
+                     "and makes it available for future scans.").classes("text-sm")
+            with ui.row().classes("w-full gap-2"):
+                for art in review_artwork.artworks(card):
+                    with ui.element("button").classes("w-28 border rounded p-1").on(
+                            "click", lambda _, a=art: preview(a)):
+                        ui.image(f"/images/{art}.jpg").props("fit=contain").classes("w-full h-36")
+                        ui.label("This printing" if art in mapped else "Other artwork").classes("text-xs")
+            ui.upload(label="Missing art? Upload a card reference", auto_upload=True,
+                      max_file_size=review_artwork.LIMIT, on_upload=upload_reference
+                      ).props('accept=".jpg,.jpeg,.png" dense').classes("w-full")
+            image = ui.image().props("fit=contain").classes("w-full h-52")
+            image.set_visibility(False)
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=dialog.close).props("flat")
+                save = ui.button("Use for this copy", on_click=submit)
+                save.disable()
+        dialog.open()
+
     def _render_scan_choice(self, item: ReviewItem) -> None:
         if self._manual_override_active:
             self._show_reference(self.override_name, self.override_image_id)
@@ -1515,8 +1612,13 @@ class UncertaintyReviewPanel:
                 else:
                     preview = dict(choice.rows[0], rarity="Choose rarity")
                     _catalog_details(preview, heading="Catalog match", show_print=rarity_only)
+        if selected and review_artwork.source_card(ygo_service._cards_cache, selected):
+            ui.button("Choose or report artwork", icon="collections",
+                      on_click=lambda: self._choose_artwork(item, choice, selected)).props("flat dense")
         if choice.conflict or (selected and not choice.observed):
             note = "Conflicting reads. " if choice.conflict else ""
+            if choice.zero_ambiguity:
+                note = f"Check the set code {item.set_code}. The scanner read both 0 and O. "
             note += ("Accept confirms this printing and language." if selected
                      else "Check the card and printing.")
             ui.label(note).classes("text-sm text-amber-300")
@@ -1623,7 +1725,8 @@ class UncertaintyReviewPanel:
         self._manual_override_active = True
         if getattr(self, "_confirm_printing", False):
             self.override_language = "Unknown"
-            self.override_first_ed = None
+            if self.override_card_id != hit.get("card_id") or self.override_set_code != hit.get("set_code"):
+                self.override_first_ed = None
         self.override_card_id = hit.get("card_id")
         self.override_name = str(hit.get("name") or "")
         self.override_set_code = str(hit.get("set_code") or "")
