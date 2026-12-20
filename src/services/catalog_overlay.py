@@ -57,6 +57,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
 from src.core.file_locks import lock_for
 from src.core.models import ApiCard, ApiCardSet
 from src.core.utils import generate_variant_id
+from src.services.catalog_corrections import verified_ultra
 
 logger = logging.getLogger(__name__)
 
@@ -575,13 +576,16 @@ def _variant_key(variant: ApiCardSet) -> Tuple[str, str, str]:
     return _identity_key(variant.set_code, variant.set_rarity, variant.image_id, variant.set_name)
 
 
-def _match_keys(match: Optional[Mapping[str, Any]], rules: _RuleMapper) -> Set[Tuple[str, str, str]]:
+def _match_keys(cid: int, match: Optional[Mapping[str, Any]], rules: _RuleMapper) -> Set[Tuple[str, str, str]]:
     if not match:
         return set()
     code = match.get("set_code")
     rarity = match.get("set_rarity")
     image_id = match.get("card_image_id", match.get("image_id"))
     keys = {_identity_key(code, rarity, image_id, match.get("set_name"))}
+    # Old edits and tombstones can still refer to the upstream placeholder.
+    if rarity == "New" and verified_ultra(cid, code):
+        keys.add(_identity_key(code, "Ultra Rare", image_id))
     mapped = rules.code(code)
     if mapped:
         keys.add(_identity_key(mapped, rarity, image_id))
@@ -696,7 +700,7 @@ def apply_overlay(
         for vid, op in variants_ops.items():
             if op.get("op") != "delete":
                 continue
-            keys = _match_keys(op.get("match"), rules)
+            keys = _match_keys(cid, op.get("match"), rules)
             before = len(sets)
             sets = [s for s in sets if s.variant_id != vid and _variant_key(s) not in keys]
             stats["variants_deleted"] += before - len(sets)
@@ -706,9 +710,13 @@ def apply_overlay(
                 continue
             data = op.get("data") or {}
             targets = [s for s in sets if s.variant_id == vid]
-            if not targets:
-                keys = _match_keys(op.get("match"), rules)
-                targets = [s for s in sets if _variant_key(s) in keys]
+            match = op.get("match") or {}
+            # A corrected upstream copy can have a new ID alongside the
+            # already-edited local copy. Apply the same edit before deduping.
+            if not targets or (verified_ultra(cid, match.get("set_code"))
+                               and match.get("set_rarity") in {"New", "Ultra Rare"}):
+                keys = _match_keys(cid, match, rules)
+                targets = [s for s in sets if s.variant_id == vid or _variant_key(s) in keys]
             for variant in targets:
                 changed = False
                 for key, value in data.items():

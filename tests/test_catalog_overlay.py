@@ -579,3 +579,36 @@ def test_forget_card_edits_restores_upstream_at_next_refresh(api):
         assert api.client.post("/api/v1/db/refresh", headers=h, json={}).status_code == 200
     assert _cards(api.svc)[1].desc == "Original text."
     assert api.client.delete("/api/v1/db/cards/1/edits", headers=_h(api.keys["write"])).status_code == 403
+
+
+def test_blgg_preview_load_and_refresh_preserve_inventory_and_edits(svc):
+    bear = _api_card(21501961, "Pair Bear Scare!!", [("BLGG-EN047", "New", "0")])
+    printing = bear["card_sets"][0]
+    printing.update(variant_id="owner-id", card_image_id=21501961, set_rarity_code="")
+    with open(svc._get_db_file(), "w") as f:
+        json.dump([bear], f)
+    _reload(svc)
+    current, = _cards(svc)[21501961].card_sets
+    assert (current.variant_id, current.set_rarity, current.set_rarity_code) == (
+        "owner-id", "Ultra Rare", "(UR)")
+    upstream = _api_card(21501961, "Pair Bear Scare!!", [("BLGG-EN047", "New", "1")])
+    svc.test_refresh([upstream])
+    _reload(svc)
+    refreshed, = _cards(svc)[21501961].card_sets
+    assert (refreshed.variant_id, refreshed.set_rarity) == ("owner-id", "Ultra Rare")
+    asyncio.run(svc.update_card_variant(21501961, "owner-id", "BLGG-EN047", "Secret Rare", 21501961))
+    svc.test_refresh([upstream])
+    _reload(svc)
+    assert _codes(_cards(svc)[21501961]) == [("BLGG-EN047", "Secret Rare")]
+
+
+def test_preview_correction_requires_verified_passcode_code_and_placeholder():
+    bear = _api_card(21501961, "Preview title", [
+        ("BLGG-EN047", "New", "0"), ("BLGG-EN047", "Secret Rare", "1"),
+        ("BLGG-EN046", "New", "0"), ("BLGG-DE047", "New", "0")])
+    other = _api_card(1, "Pair Bear Scare!!", [("BLGG-EN047", "New", "0")])
+    dragunity = _api_card(8039562, "Dragunity Falchion", [("BLGG-EN012", "New", "0")])
+    parsed = ygo_api.parse_cards_data([bear, other, dragunity])
+    assert [[v.set_rarity for v in c.card_sets] for c in parsed] == [
+        ["Ultra Rare", "Secret Rare", "New", "New"], ["New"], ["Ultra Rare"]]
+    assert bear["card_sets"][0]["set_rarity"] == "New"
