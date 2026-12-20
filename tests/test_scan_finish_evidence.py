@@ -248,3 +248,69 @@ def test_local_sift_registration_rejects_blank_and_matches_reference(tmp_path):
     registered = finish._align(capture, path, cv, np)
     assert registered is not None
     assert np.abs(cv.resize(registered, (268, 391)).astype(float) - reference).mean() < 7
+
+
+def _glint_faces():
+    faces = [np.full((978, 670, 3), 110, np.uint8) for _ in range(2)]
+    for i, face in enumerate(faces):
+        for x in (24, 614):
+            face[210+i*4:660:10, x+3:x+30:8] = 220
+    return faces
+
+
+def test_two_rail_motion_requires_changing_fine_highlights():
+    cv = pytest.importorskip("cv2")
+    a, b = _glint_faces()
+    assert finish._moving_border_glints([a, b], cv, np)
+    assert not finish._moving_border_glints([a, a], cv, np)
+    assert not finish._moving_border_glints([a, a + 20], cv, np)
+    b[:, :60] = a[:, :60]
+    assert not finish._moving_border_glints([a, b], cv, np)
+
+
+@pytest.mark.parametrize("case", ["both", "none", "unaligned", "multiple_art", "auto", "conflict", "foreign"])
+def test_temporal_foil_advice_never_resolves_a_printing(tmp_path, monkeypatch, case):
+    pytest.importorskip("cv2")
+    labels = ["Ultra Rare", "PLatinum Secret Rare", "Quarter Century Secret Rare"]
+    rows = [dict(set_code="SET-EN001", image_id=123, rarity=r) for r in labels]
+    evidence = dict(printings=rows, card_id=123, set_code="SET-EN001", signals=[], suggested=[])
+    match = dict(hybrid=dict(finish=evidence), suggestion=dict(card_id=123, set_code="SET-EN001"),
+                 auto_accept=case == "auto")
+    if case == "multiple_art":
+        rows[0]["image_id"] = 456
+    if case == "conflict":
+        evidence["suggested"] = ["Ultra Rare"]
+    if case == "foreign":
+        match["hybrid"]["localized"] = dict(language="DE")
+    a, b = _glint_faces()
+    (tmp_path / "123.jpg").touch()
+    monkeypatch.setattr(finish, "_align", lambda sample, *_: None if case == "unaligned" else sample)
+    finish.compare_finish(match, a, None if case == "none" else b, tmp_path)
+    assert evidence["suggested"] == (labels[1:] if case == "both" else [])
+    assert match["suggestion"] == dict(card_id=123, set_code="SET-EN001")
+    assert match["auto_accept"] == (case == "auto")
+
+
+def test_registered_static_borders_are_not_changing_reflections():
+    cv = pytest.importorskip("cv2")
+    face, _ = _glint_faces()
+    assert not finish._moving_border_glints([face, np.roll(face, 1, axis=1)], cv, np)
+    face[:] = 90
+    for x in (36, 630):
+        face[205:643, x] = 220
+    for offset in (1, 4):
+        assert not finish._moving_border_glints([face, np.roll(face, offset, axis=1)], cv, np)
+
+
+def test_diagonal_surface_requires_both_borders_artwork_and_both_exposures():
+    cv = pytest.importorskip("cv2")
+    y, x = np.indices((978, 670))
+    bright = ((x + y) % 12 == 0)
+    a = np.repeat(np.where(bright, 240, 110).astype(np.uint8)[:, :, None], 3, axis=2)
+    b = cv.convertScaleAbs(a, alpha=.9)
+    assert finish._diagonal_surface((a, b), cv, np)
+    for start, end in [(24, 56), (614, 646), (98, 578)]:
+        smooth = b.copy()
+        smooth[:, start:end] = 100
+        assert not finish._diagonal_surface((a, smooth), cv, np)
+    assert not finish._diagonal_surface((a, cv.flip(b, 1)), cv, np)

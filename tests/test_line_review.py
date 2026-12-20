@@ -119,3 +119,33 @@ def test_tilted_border_and_blank_frame():
     strip, = lines._strips(image)
     assert strip.shape == (160, 280, 3)
     assert np.ptp(np.argwhere(strip[:, :220, 0] > 170)[:, 0]) < 8
+
+
+@pytest.mark.parametrize("case", ["ok", "other_art", "region", "number", "weak", "no_family", "no_exact", "numeric_alias",
+                                  "incompatible_prefix", "letter_digits"])
+def test_prior_complements_exact_primary_read_for_review_only(monkeypatch, catalog, case):
+    evidence = hybrid.Evidence(catalog, [["Silver Dragon"], []])
+    report = {}
+    evidence.fuse(report)
+    if case != "no_exact":
+        evidence.codes = {KEY}
+    frame, prior = NS(shape=(1920, 1080)), object()
+    current = {"OTHER-ENO4G" if case == "no_family" else "TEST-ENO4G": .8}
+    previous = {"TEST-ENO42": .5 if case == "weak" else None}
+    if case == "region":
+        previous["TEST-DE042"] = .9
+    if case == "incompatible_prefix":
+        current = {"TEST-EN79": .94}
+    if case == "letter_digits":
+        current = {"TEST-ENI23": .98}
+    if case == "numeric_alias":
+        previous["TEST-ENO43"] = .9
+    if case == "number":
+        current["TEST-EN043"] = .89
+    monkeypatch.setattr(lines, "_tokens", Mock(side_effect=[current, previous]))
+    monkeypatch.setattr(lines, "aligned_headings",
+                        lambda x, *_: set() if case == "other_art" and x is prior else {NUM})
+    lines.review(report, evidence, frame, prior, NS(doctr_model=NS(reco_predictor=None)), ".")
+    result = report["match_result"]
+    assert result["suggestion"]["set_code"] == (KEY if case == "ok" else None)
+    assert not result["auto_accept"]

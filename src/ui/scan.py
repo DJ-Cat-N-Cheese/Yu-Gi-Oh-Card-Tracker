@@ -741,7 +741,9 @@ function startHandsFreeLoop() {
             (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
             (attemptGap >= delay - 150 || (window._hfRetryBase && window._hfRetryFocus)) && stillMs >= settleMs - 90) {
             const session = window._fieldRecording?.activeId();
-            const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
+            // Retain the native settled pixels for one tick. Only encode a second
+            // JPEG when a placement fires, against the remaining wire budget.
+            const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1920, 1080, 0.94, false, true);
             if (generation !== window._hfGeneration || epoch !== window._hfEpoch) return;
             window._hfPreviousCapture = {image, session, time: now, hash: m.dhashHex, detail: m.fineDetail};
         }
@@ -777,7 +779,7 @@ function startHandsFreeLoop() {
                     image_b64: dataUrl,
                     previous_b64: previous?.image && _hammingHex64(previous.hash, m.dhashHex) <= 10 &&
                                   performance.now() - previous.time < 250 &&
-                                  previous.image.length + dataUrl.length <= 940000 ? previous.image : null,
+                                  dataUrl.length < 940000 ? previous.image(940000 - dataUrl.length) : null,
                     trigger: trigger,
                     metrics: {
                         browser_ms: now, epoch_ms: Date.now(), previous_ms: previous?.time,
@@ -963,7 +965,7 @@ async function getVideoDevices() {
     }
 }
 
-async function captureSingleFrame(showOverlay = false, duration = 1000, rotation = 0, maxWidth = 1280, maxHeight = 720, quality = 0.82, telemetry = false) {
+async function captureSingleFrame(showOverlay = false, duration = 1000, rotation = 0, maxWidth = 1280, maxHeight = 720, quality = 0.82, telemetry = false, deferEncoding = false) {
     const metrics = telemetry ? {recording_session: window._fieldRecording?.activeId(),
         browser_ms: performance.now(), epoch_ms: Date.now()} : null;
     let videoSource = window.scannerVideo;
@@ -1002,12 +1004,17 @@ async function captureSingleFrame(showOverlay = false, duration = 1000, rotation
     canvas.getContext('2d').drawImage(videoSource, 0, 0, dstW, dstH);
     // Socket.IO accepts 1 MB per message. Leave room for event metadata,
     // compressing the same settled pixels instead of sampling another frame.
-    let dataUrl = canvas.toDataURL('image/jpeg', quality);
-    for (const q of [0.86, 0.74, 0.55, 0.35, 0.2]) {
-        if (dataUrl.length <= 940000) break;
-        if (q < quality) dataUrl = canvas.toDataURL('image/jpeg', q);
-    }
-    if (dataUrl.length > 940000) return null;
+    const encode = budget => {
+        for (const q of [quality, 0.86, 0.74, 0.55, 0.35, 0.2]) {
+            if (q > quality) continue;
+            const jpeg = canvas.toDataURL('image/jpeg', q);
+            if (jpeg.length <= budget) return jpeg;
+        }
+        return null;
+    };
+    if (deferEncoding) return encode;
+    const dataUrl = encode(940000);
+    if (!dataUrl) return null;
 
     if (showOverlay) {
         showScanOverlay(dataUrl, duration, rotation);

@@ -24,7 +24,10 @@ const performance = {now: () => now};
 const events = [];
 const emitEvent = (_, payload) => events.push(payload);
 const updateHudDom = () => {};
-const captureSingleFrame = async () => 'jpeg';
+const captureSingleFrame = async (...args) => {
+    assert.deepEqual(args.slice(3, 6), [1920, 1080, 0.94]);
+    return args[7] ? budget => { assert.equal(budget, 939996); return 'jpeg'; } : 'jpeg';
+};
 const _computeFrameMetrics = () => state;
 
 async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123456789abcdef', luminance=80, texture=null) {
@@ -236,7 +239,7 @@ const window = {handsFreeEnabled:true, scannerVideo:{readyState:4}};
 let tick, now=4000;
 const performance = {now:()=>now}, setInterval = fn=>{tick=fn; return 1}, clearInterval=()=>{};
 const events = [], emitEvent=(_,p)=>events.push(p), updateHudDom=()=>{};
-const captureSingleFrame=async()=>'jpeg';
+const captureSingleFrame=async(...args)=>args[7] ? () => 'jpeg' : 'jpeg';
 const state = {cardPresent:true, luminance:35, meanEdge:20, fineDetail:10, motionMad:0,
                dhashHex:'0123456789abcdef', borderSample:Array(64).fill(0), hist:Array(16).fill(0)};
 const _computeFrameMetrics=()=>({...state});
@@ -306,3 +309,35 @@ async function advance(n) {
 })().catch(err=>{console.error(err); process.exitCode=1});
 """
     subprocess.run([node, "-"], input=loop + harness, text=True, timeout=10, check=True)
+
+
+def test_full_size_prior_uses_only_remaining_budget_without_resampling_video():
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("Node is required for the browser loop test")
+    source = (Path(__file__).resolve().parents[1] / "src/ui/scan.py").read_text(encoding="utf-8")
+    capture = source[source.index("async function captureSingleFrame"):source.index("function showScanOverlay")]
+    subprocess.run([node, "-e", capture + """
+const assert = require('node:assert/strict');
+const window = {scannerVideo: {readyState: 2, videoWidth: 1920, videoHeight: 1080}};
+let draws = 0, encodes = 0;
+const document = {createElement: () => ({
+    getContext: () => ({drawImage(video, x, y, w, h) {
+        assert.deepEqual([w, h], [1920, 1080]);
+        draws++;
+    }}),
+    toDataURL: (_, quality) => {
+        encodes++;
+        return 'x'.repeat(Math.round(600000 * quality));
+    }
+})};
+(async () => {
+    const prior = await captureSingleFrame(false, 0, 0, 1920, 1080, .94, false, true);
+    assert.equal(encodes, 0);
+    const primary = await captureSingleFrame(false, 0, 0, 1920, 1080, .94);
+    assert.equal(primary.length, 564000);
+    assert.equal(prior(940000 - primary.length).length, 330000);
+    assert.equal(prior(1000), null);
+    assert.equal(draws, 2);
+})();
+"""], check=True, timeout=10)
