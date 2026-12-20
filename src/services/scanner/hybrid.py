@@ -17,6 +17,15 @@ CODE = re.compile(r"\b[A-Z0-9]{2,6}-[A-Z]{1,3}[0-9]{2,4}\b")
 LANGS = {"DE", "EN", "FR", "IT", "ES", "PT", "JP", "KR"}
 
 
+STATS = re.compile(r"\bATK\s*/?\s*(\d{1,4})\s+DEF\s*/?\s*(\d{1,4})\b")
+EXACT = ("title", "code", "passcode")
+
+
+def _grams(text):
+    # Short runs survive isolated OCR errors, wrapping and punctuation changes.
+    return {text[i:i + 7] for i in range(len(text) - 6)}
+
+
 def _words(text):
     return set(re.findall(r"[A-Z]{5,}", text.upper()))
 
@@ -28,6 +37,8 @@ class Catalog:
         self.prints = defaultdict(set)
         self.cards = {}
         self.words = defaultdict(set)
+        self.stats = defaultdict(set)
+        self.descriptions = defaultdict(list)
         for group in list(cache.values()):
             for card in group:
                 self.cards.setdefault(card.id, card.name)
@@ -35,6 +46,10 @@ class Catalog:
                 for variant in card.card_sets or ():
                     self.prints[variant.set_code.upper()].add(
                         (card.id, variant.set_rarity, variant.image_id, variant.variant_id))
+                atk, defense = getattr(card, "atk", None), getattr(card, "def_", None)
+                if atk is not None and defense is not None:
+                    self.stats[atk, defense].add(card.id)
+                    self.descriptions[card.id].append(normalize_card_name(card.desc))
                 for word in _words(card.desc or ""):
                     self.words[word].add(card.id)
 
@@ -59,6 +74,35 @@ class Catalog:
             if score >= 74:
                 yield key, score
 
+    def _effect_match(self, lines):
+        """Compare effect text only within a matching printed ATK/DEF cohort.
+
+        Stats are not an identity. Demand a long, distinctive match and a
+        clear lead over other monsters with the same stats.
+        """
+        pairs = set(STATS.findall(" ".join(lines).upper()))
+        if len(pairs) != 1:
+            return set()
+        pair = tuple(map(int, pairs.pop()))
+        candidates = self.stats.get(pair, ())
+        body = _grams(normalize_card_name(" ".join(lines[1:])[:2000]))
+        if len(body) < 30 or not candidates:
+            return set()
+        matches = {cid: max((body & _grams(desc) for desc in self.descriptions[cid]), key=len)
+                   for cid in candidates}
+        counts = Counter(gram for grams in matches.values() for gram in grams)
+        first, *rest = sorted(matches, key=lambda cid: len(matches[cid]), reverse=True)
+        winner = matches[first]
+        lead = len(winner) - (len(matches[rest[0]]) if rest else 0)
+        if len(winner) < 28 or lead < 14:
+            return set()
+        # Shared boilerplate alone is insufficient even for a unique stat line.
+        fragment = normalize_card_name(lines[0])
+        title = normalize_card_name(self.cards[first])
+        overlap = SequenceMatcher(None, fragment, title).find_longest_match().size
+        distinctive = sum(1 / counts[g] for g in winner)
+        return {first} if overlap >= 5 and distinctive >= 10 else set()
+
     def collect(self, zones):
         lines, strip = zones
         text = " ".join(lines + strip)
@@ -72,10 +116,25 @@ class Catalog:
         for source, ids in evidence.items():
             for cid in sorted(ids):
                 scores[cid] += {"title": 100, "passcode": 105, "code": 125}[source]
-        if 5 <= len(title) <= 62 and not evidence["title"]:
+        evidence["stats + effect"] = self._effect_match(lines)
+        for cid in evidence["stats + effect"]:
+            scores[cid] += 100
+        evidence["similar title"] = set()
+        if 8 <= len(title) <= 62 and not evidence["title"]:
+            # Collapse aliases by ID before measuring the margin. A short
+            # fragment of a common name must not select an arbitrary card.
+            titles = Counter()
             for key, score in self.approximate(title):
+                if len(title) >= 14 and len(title) >= .65 * len(key) and (key.endswith(title) or key.startswith(title)):
+                    score = max(score, 91)
                 for cid in self.names[key]:
-                    scores[cid] += score * .8
+                    titles[cid] = max(titles[cid], score)
+            for cid, score in titles.items():
+                scores[cid] += score * .8
+            if titles:
+                (best, score), *others = titles.most_common(2)
+                if score >= 89 and (not others or score - others[0][1] >= 5):
+                    evidence["similar title"].add(best)
         for word in sorted(_words(text)):
             ids = self.words.get(word, ())
             if 0 < len(ids) <= 35:
@@ -107,7 +166,15 @@ def same_placement(frame, other):
     a, b = grid(frame), grid(other)
     if min(a.std(), b.std()) < 10:
         return False
-    return np.mean(((a-a.mean())/a.std() - (b-b.mean())/b.std()) ** 2) < .035
+    # A shared desk and border can dominate the full frame. Also require
+    # local texture agreement in the central artwork across a focus change.
+    if np.mean(((a-a.mean())/a.std() - (b-b.mean())/b.std()) ** 2) >= .035:
+        return False
+    def detail(grid):
+        center = grid[10:54, 4:-4]
+        return center - cv2.GaussianBlur(center, (0, 0), 2)
+    x, y = detail(a), detail(b)
+    return min(x.std(), y.std()) >= 1 and np.mean(x*y) >= .85 * x.std() * y.std()
 
 
 class Evidence:
@@ -118,24 +185,30 @@ class Evidence:
         self.model = None
         self.print_conflict = False
         self.primary = self.exact_ids()
+        self.primary_sources = sum(bool(self.signals[k]) for k in EXACT)
+        self.allow_auto = True
 
     def add_frame(self, zones):
         signals, codes, scores = self.catalog.collect(zones)
         # A previous frame can corroborate an identity but never supply a
         # printing on its own. Include disagreements even on nearly identical art.
-        self.print_conflict = self.print_conflict or bool(codes - self.codes)
+        self.print_conflict = self.print_conflict or bool(self.codes and codes - self.codes)
         for key, ids in signals.items():
             if ids:
                 self.signals[key].update(ids)
-        for cid in self.scores:
-            self.scores[cid] += min(scores[cid], 25)
+        for cid, score in scores.items():
+            self.scores[cid] = max(self.scores[cid], score) + min(self.scores[cid], score, 25)
         self.frames += 1
 
     def exact_ids(self):
+        return set().union(*(self.signals[k] for k in EXACT))
+
+    def supported_ids(self):
         return set().union(*self.signals.values())
 
     def corroborated(self):
-        return bool(self.primary) and len(self.exact_ids()) == 1 and sum(bool(s) for s in self.signals.values()) >= 2
+        # Soft matches and additional exposures never authorize a printing.
+        return self.primary_sources >= 2 and len(self.supported_ids()) == 1 and not self.print_conflict
 
     def ranked(self):
         return [cid for cid, score in self.scores.most_common(3) if score >= 25]
@@ -170,15 +243,17 @@ class Evidence:
         title = match.get("title_review") or {}
         ranked = self.ranked()
         primary_id = next(iter(self.primary)) if len(self.primary) == 1 else None
-        cid = (verified or title.get("card_id") or primary_id
-               or (ranked[0] if ranked else old.get("card_id")))
+        supported_ids = self.supported_ids()
+        unique = next(iter(supported_ids)) if len(supported_ids) == 1 else None
+        cid = verified or title.get("card_id") or primary_id or unique
         if cid not in self.catalog.cards:
-            require_review(report)
+            # A weak conventional winner or unresolved tie is not a suggestion.
+            require_review(report, abstain=True)
             return
         code = next(iter(self.codes)) if len(self.codes) == 1 else None
         variants = self.catalog.prints.get(code, ())
         lang = code.split("-")[1][:2] if code else None
-        conflict = bool(self.exact_ids() - {cid} or self.print_conflict or len(self.codes) > 1
+        conflict = bool(supported_ids - {cid} or self.print_conflict or len(self.codes) > 1
                         or self.model == "conflict" or (ranked and ranked[0] != cid))
         read = report.get("best_ocr")
         raw = (getattr(read, "set_id", None) or "").strip().upper()
@@ -199,7 +274,7 @@ class Evidence:
                        choices=[self.catalog.cards[k] for k in ranked])
         # Preserve a classic auto result only with an independent print check.
         edition = report.get("edition_analysis") or {}
-        if (match.get("auto_accept") and verified and supported and self.corroborated()
+        if (self.allow_auto and match.get("auto_accept") and verified and supported and self.corroborated()
                 and len(variants) == 1 and not self.model and not report.get("capture_review")
                 and not report.get("incomplete_index") and not match.get("ambiguity")
                 and old.get("set_code") == raw == code and match.get("language") == lang
@@ -221,13 +296,16 @@ class Evidence:
         })
 
 
-def require_review(report):
+def require_review(report, abstain=False):
     """Keep the original OCR/art identity but never inherit unverified print metadata."""
     report["hybrid_pending"] = True
+    report["hybrid_abstain"] = bool(abstain or report.get("hybrid_abstain"))
     match = report.get("match_result")
     if match is None:
         return
     old = match.get("title_review") or (match.get("candidates") or [{}])[0]
+    if abstain or not (match.get("title_review") or match.get("identity_confident")):
+        old = {}
     reason = report.get("capture_review") or "hybrid_review"
     report["match_result"] = {
         "hybrid": dict(signals=["conventional OCR"], frames=1, codes=[], choices=[], conflict=False),

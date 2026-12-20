@@ -2893,6 +2893,7 @@ class ScanPage:
             manager = scanner_service.scanner_manager
             submit = manager.submit_frame_burst if prior else manager.submit_frame_bytes
             options = self._build_scan_options(hands_free=True)
+            options["wait_for_vision"] = bool(options.get("hybrid_scan"))
             options["dim_hint"] = bool(metrics.get("boosted"))
 
             def enqueue(reason):
@@ -3813,14 +3814,22 @@ def scan_page():
                         label = (f"{gate.accepted} captured · {page._processed_captures} processed · "
                                  f"{pending} in progress or waiting · {gate.rejected} skipped attempts · "
                                  f"{page.pending_review_count} pending review")
-                        backlog_label.set_text("Recognition backlog. Pause swapping and keep this tab open."
-                                               if pending >= 5 else "")
+                        depth, capacity = scanner_service.scanner_manager.capture_capacity()
+                        if capacity and depth >= .75 * capacity:
+                            backlog_label.set_text(f"Pause now. Camera queue {depth}/{capacity}. "
+                                                   "New scans may be skipped when full.")
+                        else:
+                            backlog_label.set_text("Recognition backlog. Pause swapping and keep this tab open."
+                                                   if pending >= 5 else "")
                         if gate.history:
                             last = gate.history[-1]
                             label += f" · {last.reason} · sharpness {last.sharpness} (native {last.native_sharpness})"
                         gate_label.set_text(label)
                         mode = "Thorough" if page.hybrid_thorough else "Live"
-                        reader = vision.detail if vision.status == "ready" else f"{page.selected_track} · {vision.detail}"
+                        if page.hybrid_scan and vision.holding_placements:
+                            reader = f"Accurate Vision warming (1–3 min) · hands-free queued {depth}/{capacity}"
+                        else:
+                            reader = vision.detail
                         model = f" · Local Qwen {qwen.status}" if page.hybrid_qwen else ""
                         hybrid_label.set_text(f"{mode} hybrid · {reader}{model}" if page.hybrid_scan else "Conventional recognition")
                         state = scanner_service.scanner_manager.art_index_status()

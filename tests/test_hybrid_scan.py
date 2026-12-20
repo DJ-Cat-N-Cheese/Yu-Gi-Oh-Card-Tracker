@@ -330,3 +330,134 @@ def test_accepted_placement_survives_worker_and_requires_manual_review(monkeypat
         assert not item.card_id and not item.set_code
     else:
         assert item.card_id == 123
+
+
+def test_effect_and_stat_retrieval_needs_distinctive_text_and_title_fragment():
+    winner = card(123, "Silent Chain Dragon", "SET-EN001")
+    rival = card(234, "Violet Chain Dragon", "SET-EN002")
+    for item in (winner, rival):
+        item.atk, item.def_ = 2700, 1300
+    winner.desc = "Return two floating lanterns to your deck, then discard a card to draw two new cards."
+    rival.desc = "Reveal three treasures from your hand to destroy an opposing spell."
+    catalog = hybrid.Catalog({"en": [winner, rival]})
+    lines = ["CHAIN DRAG", "Return two floating lanterns", "to your Deck, then discard a card to draw",
+             "ATK/2700 DEF/1300"]
+    hit = hybrid.Evidence(catalog, [lines, []])
+    assert hit.supported_ids() == {123} and not hit.exact_ids()
+    report = classic()
+    hit.fuse(report)
+    assert not report["match_result"]["auto_accept"]
+    assert report["match_result"]["suggestion"]["set_code"] is None
+    for weak in (lines[:-1], lines[:1] + lines[-1:], ["Unreadable"] + lines[1:],
+                 lines + ["ATK/3000 DEF/2500"]):
+        assert not hybrid.Evidence(catalog, [weak, []]).supported_ids()
+    rival.desc = winner.desc
+    ambiguous = hybrid.Catalog({"en": [winner, rival]})
+    assert not hybrid.Evidence(ambiguous, [lines, []]).supported_ids()
+
+
+def test_shared_title_suffix_and_unverified_art_abstain():
+    report = classic()
+    report["match_result"].update(identity_confident=False, auto_accept=False)
+    hit = hybrid.Evidence(hybrid.Catalog(CARDS), [["OF CHAOS"], []])
+    hit.fuse(report)
+    assert not report["match_result"]["suggestion"]["card_id"]
+    assert not report["match_result"]["auto_accept"]
+    assert not report["match_result"]["candidates"]
+
+
+def test_dim_auxiliary_recovers_identity_only_after_alignment(tmp_path, monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    m = manager.ScannerManager()
+    m.paused = False
+    m._classic_scan = MagicMock(side_effect=AssertionError("unexpected classic pass"))
+    prev = cv2.resize(np.random.default_rng(16).integers(0, 90, (30, 20, 3), dtype=np.uint8), (480, 720))
+    primary = cv2.GaussianBlur(prev, (15, 15), 3)
+    native = MagicMock(side_effect=[[[], []], MASTER])
+    monkeypatch.setattr(hybrid.vision, "read", native)
+    report = m._process_scan(primary, dict(hybrid_scan=True, hands_free=True), extra_frames=[prev])
+    match = report["match_result"]
+    assert native.call_args_list[0].args[0] is primary
+    assert native.call_args_list[1].args[0] is prev
+    assert match["hybrid"]["frames"] == 2 and not match["auto_accept"]
+    assert match["suggestion"]["card_id"] == 123 and not match["suggestion"]["set_code"]
+
+
+def test_fast_fallback_never_authorizes_classic_add(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    pair = local_readers.VisionPair()
+    pair.fast = MagicMock(status="ready")
+    pair.fast.read.return_value = MASTER
+    pair.accurate = MagicMock(status="unavailable")
+    monkeypatch.setattr(hybrid, "vision", pair)
+    m = manager.ScannerManager()
+    m.paused = False
+    m._classic_scan = MagicMock(return_value=classic())
+    opts = dict(hybrid_scan=True, hybrid_thorough=True)
+    match = m._process_scan(np.zeros((500, 300, 3), np.uint8), opts)["match_result"]
+    assert pair.used_fast and pair.status != "ready"
+    assert not match["auto_accept"] and match["hybrid"]
+
+
+def test_worker_holds_camera_fifo_only_while_warming(monkeypatch, tmp_path):
+    import time
+    monkeypatch.chdir(tmp_path)
+    pair = local_readers.VisionPair()
+    monkeypatch.setattr(hybrid, "vision", pair)
+    pair.accurate.status = "warming"
+    pair.accurate.warm_deadline = time.monotonic() + 10
+    m = manager.ScannerManager()
+    m.max_queue_size = 3
+    opts = dict(hands_free=True, hybrid_scan=True, wait_for_vision=True)
+    first, second = [m.submit_frame_bytes(b"jpeg", opts) for _ in range(2)]
+    assert m._next_ready_request() is None
+    assert m.inference_lock.acquire(False)
+    m.inference_lock.release()
+    manual = m.submit_frame_bytes(b"jpeg", {})
+    assert m.capture_capacity() == (3, 3)
+    assert m.submit_frame_bytes(b"jpeg", opts) is None
+    assert m._next_ready_request().id == manual
+    assert m.scan_queue.pop(0).id == manual
+    assert m._next_ready_request() is None
+    pair.accurate.warm_deadline = time.monotonic() - 1
+    assert m._next_ready_request().id == first
+    pair.accurate.warm_deadline = time.monotonic() + 10
+    for status in ("unsupported", "unavailable", "ready"):
+        pair.accurate.status = status
+        assert m._next_ready_request().id == first
+        assert [x.id for x in m.scan_queue] == [first, second]
+
+
+def test_individual_vision_error_does_not_discard_warm_reader(monkeypatch):
+    reader = local_readers.VisionReader(accurate=True)
+    reader.status = "ready"
+    monkeypatch.setattr(local_readers.sys, "platform", "darwin")
+    monkeypatch.setattr(local_readers, "_jpeg", lambda *_: b"AAA")
+    monkeypatch.setattr(reader, "_exchange", MagicMock(side_effect=[[], MASTER]))
+    assert reader.read(None) is None
+    assert reader.status == "ready" and reader.read(None) == MASTER
+
+
+def test_per_image_failure_vetoes_auto_even_with_an_exact_fast_read(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    monkeypatch.setattr(local_readers.sys, "platform", "darwin")
+    pair = local_readers.VisionPair()
+    pair.fast.status = pair.accurate.status = "ready"
+    monkeypatch.setattr(pair.fast, "_exchange", MagicMock(return_value=MASTER))
+    monkeypatch.setattr(pair.accurate, "_exchange", MagicMock(side_effect=[[], MASTER, ["invalid"]]))
+    monkeypatch.setattr(hybrid, "vision", pair)
+    m = manager.ScannerManager()
+    m.paused = False
+    m._classic_scan = MagicMock(side_effect=lambda *_: classic())
+    opts = dict(hybrid_scan=True, hybrid_thorough=True)
+    frame = np.zeros((500, 300, 3), np.uint8)
+    failed = m._process_scan(frame, opts)["match_result"]
+    assert not failed["auto_accept"] and failed["hybrid"]
+    assert pair.accurate.status == "ready"
+    assert m._process_scan(frame, opts)["match_result"]["auto_accept"]
+    assert not m._process_scan(frame, opts)["match_result"]["auto_accept"]
+    assert pair.accurate.status == "unavailable"
