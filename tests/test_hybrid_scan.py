@@ -267,3 +267,62 @@ def test_accurate_reader_warming_and_failure_leave_fast_available():
     pair.accurate.read.side_effect = [[["Chaos Sorcerer"], []], None]
     assert pair.read(None) == [["Chaos Sorcerer"], []]
     assert pair.read(None) == MASTER
+
+
+@pytest.mark.parametrize("outcome,reason", [
+    ("classic", "dim_review"), ("hybrid", "dim_review"), ("boost", "dim_review"),
+    ("copy", "dim_possible_copy"), ("deferred", "dim_review"),
+    ("no_card", "unrecognized_capture"), ("empty", "unrecognized_capture"),
+    ("error", "capture_error"), ("lookup_error", "capture_error"),
+])
+def test_accepted_placement_survives_worker_and_requires_manual_review(monkeypatch, tmp_path, outcome, reason):
+    cv2 = pytest.importorskip("cv2")
+    from src.services.scanner.previews import CapturePreviews
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    m = manager.ScannerManager()
+    previews = CapturePreviews()
+    m.debug_state = ScanDebugReport()
+    m.running, m.paused = True, False
+    m._classic_scan = MagicMock(return_value=classic())
+    monkeypatch.setattr(hybrid.vision, "read", lambda _: MASTER)
+    opts = dict(hands_free=True, preview_page=previews.page_id, save_raw_scan=False,
+                hybrid_scan=outcome == "hybrid", hybrid_thorough=True, gate_reason="new_card")
+    if outcome in ("classic", "hybrid", "deferred"):
+        opts["gate_reason"] = "dim_review"
+    elif outcome in ("boost", "copy"):
+        opts.update(dim_hint=True, gate_reason="possible_copy" if outcome == "copy" else "new_card")
+    if outcome in ("deferred", "lookup_error"):
+        m._classic_scan.return_value = {"best_ocr": classic()["best_ocr"]}
+        m.find_best_match = AsyncMock(return_value=classic()["match_result"])
+        if outcome == "lookup_error":
+            m.find_best_match.side_effect = RuntimeError("lookup")
+    if outcome == "no_card":
+        m._classic_scan.return_value = {"no_card_detected": True}
+    if outcome == "empty":
+        m._classic_scan.return_value = {}
+    if outcome == "error":
+        m._classic_scan.side_effect = RuntimeError("recognizer")
+
+    frame = np.full((480, 640, 3), 40, np.uint8)
+    m.submit_frame_bytes(cv2.imencode(".jpg", frame)[1].tobytes(), opts)
+
+    def stop(event, *_):
+        if event == "scan_finished":
+            m.running = False
+
+    m._emit = stop
+    m._worker()
+    asyncio.run(m.process_pending_lookups())
+    res = m.get_latest_result()
+    assert res["review_reason"] == reason and not res["auto_accept"]
+    assert m.get_latest_result() is None
+    assert res["hybrid"] and res["language"] == res["edition"] == "Unknown"
+    queue = ReviewQueueService(storage_path=None)
+    item = queue.enqueue_scan_result(res, thumbnail_bytes=previews.take(res["preview_key"]))
+    assert item.thumbnail_bytes and not queue.batch_accept_above_threshold(0)
+    if outcome in ("error", "lookup_error", "no_card", "empty"):
+        assert not item.card_id and not item.set_code
+    else:
+        assert item.card_id == 123

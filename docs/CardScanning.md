@@ -85,6 +85,14 @@ Both tiers use the existing independent artwork check before accepting a printin
 
 ---
 
+### Dim captures and recovery
+
+The browser compensates for low light when measuring edges. A dark interval alone cannot confirm that the card was removed. Use **F** for an extra copy when the empty surface is too dark. A new picture during a retry returns to the normal capture cadence.
+
+The server checks spatial contrast and fine detail on the original camera frame before rotation. When those checks support a dim card below the normal sharpness cutoff, or the browser needed exposure compensation to detect it, the card goes to **manual review**. It cannot be accepted in bulk. A placement that passed the gate but failed recognition also appears in review, where you can identify it from the session preview or discard it. Blank and severely blurred frames still need a new capture.
+
+The camera status shows queued and skipped proposals, pending reviews, the last gate decision and sharpness. Sharpness is the variance of the Laplacian within the reticle, both at a standard 480-pixel width and at the native capture resolution. Debug Lab also reports luminance and the ratio of fine detail to gradient energy. Gate logs contain diagnostic numbers and reasons. Session previews are memory-only and should be checked before closing the page.
+
 ## 5. Multi-Frame Rarity, Edition, Language & Alt-Art Recognition
 
 `MultiFrameRarityClassifier` (`src/services/scanner/rarity_classifier.py`) operates in canonical `600×875` warped card space using pure NumPy (with optional OpenCV acceleration):
