@@ -1,4 +1,5 @@
 """Last-resort primary evidence must stay outside the print consensus."""
+from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest.mock import MagicMock
 
@@ -63,3 +64,72 @@ def test_recovery_cannot_supply_print_or_bulk_add(tmp_path, monkeypatch):
     assert match["suggestion"]["card_id"] == 123 and not match["suggestion"]["set_code"]
     assert not match["auto_accept"] and not match["candidates"]
     assert not (match["hybrid"].get("finish") or {}).get("catalog_prefill")
+
+
+@pytest.mark.parametrize("visible", [set(), {234}, {123, 234}])
+def test_exposed_background_heading_needs_unique_foreground_art(monkeypatch, tmp_path, visible):
+    source = cards()
+    printing = NS(set_code="ABC-EN002", set_rarity="Rare", image_id=234, variant_id="w")
+    source["en"].append(NS(id=234, name="Nightfall Knight", card_sets=[printing], desc=""))
+    catalog = hybrid.Catalog(source)
+    catalog.register_title(234, "Ritter der Nacht", "de")
+    rows = [({"moonlightknight"}, ()), ({"ritterdernacht"}, ())]
+    monkeypatch.setattr(camera_read, "_rows", lambda *_a, **_kw: rows)
+    scanner = NS(_run_ocr_on_crop=lambda *_: ([], [], None))
+    for image_id in (123, 234):
+        (tmp_path / f"{image_id}.jpg").touch()
+    monkeypatch.setattr(cv2, "imread", lambda path: int(Path(path).stem))
+    monkeypatch.setattr(catalog_print, "_aligned", lambda _, ref: (None, 42) if ref in visible else None)
+    image = np.zeros((720, 480, 3), np.uint8)
+    result = camera_read.recover_pair_identity(scanner, image, catalog, tmp_path)
+    if visible == {234}:
+        assert result == (234, "Heading and foreground artwork", {"DE"})
+    else:
+        assert result is None
+
+
+@pytest.mark.parametrize("stack", ["current", "prior"])
+def test_competing_headings_block_native_print_and_auto(tmp_path, monkeypatch, stack):
+    monkeypatch.chdir(tmp_path)
+    scanner = manager.ScannerManager()
+    scanner.paused = False
+    monkeypatch.setattr(scanner._state, "scanner", NS(get_doctr=MagicMock()))
+    source = cards()
+    source["en"].append(NS(id=234, name="Nightfall Knight", card_sets=[], desc=""))
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", source)
+    native = [["Nightfall Knight"], ["ABC-EN001"]]
+    monkeypatch.setattr(hybrid, "vision", NS(read=lambda _: native, used_fast=False))
+    monkeypatch.setattr(hybrid, "same_placement", lambda *_: True)
+    monkeypatch.setattr(camera_read, "independent", lambda *_: True)
+    clear = ([["moonlightknight"], ["ABC-EN001"]], {"ABC-EN001": .99})
+    mixed = ([["", "nightfallknight", "moonlightknight"], []], {})
+    reads = [mixed, clear] if stack == "current" else [clear, mixed]
+    monkeypatch.setattr(camera_read, "read", MagicMock(side_effect=reads))
+    monkeypatch.setattr(camera_read, "aligned_headings", lambda *_: {123})
+    image = np.zeros((720, 480, 3), np.uint8)
+    opts = dict(hands_free=True, hybrid_scan=True, tracks=["doctr"], camera_title_review=True,
+                gate_reason="new_card")
+    match = scanner._process_scan(image, opts, extra_frames=[image + 1])["match_result"]
+    assert match["suggestion"]["card_id"] == 123 and not match["suggestion"].get("set_code")
+    assert match["hybrid"]["conflict"] and not match["auto_accept"]
+
+
+def test_primary_catalog_code_with_prior_letter_o_stays_manual(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    scanner = manager.ScannerManager()
+    scanner.paused = False
+    monkeypatch.setattr(scanner._state, "scanner", NS(get_doctr=MagicMock()))
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", cards())
+    reads = [[[], ["ABC-EN001"]], [[], ["ABC-ENO01"]]]
+    monkeypatch.setattr(hybrid, "vision", NS(read=MagicMock(side_effect=reads), used_fast=False))
+    monkeypatch.setattr(hybrid, "same_placement", lambda *_: True)
+    monkeypatch.setattr(camera_read, "independent", lambda *_: True)
+    monkeypatch.setattr(camera_read, "read", lambda *_: ([["moonlightknlght"], []], {}))
+    monkeypatch.setattr(scanner, "_classic_scan", MagicMock(side_effect=AssertionError))
+    image = np.zeros((720, 480, 3), np.uint8)
+    opts = dict(hands_free=True, hybrid_scan=True, tracks=["doctr"], camera_title_review=True,
+                gate_reason="new_card")
+    match = scanner._process_scan(image, opts, extra_frames=[image + 1])["match_result"]
+    assert match["suggestion"]["card_id"] == 123 and match["suggestion"]["set_code"] == "ABC-EN001"
+    assert not match["auto_accept"]
+    scanner._classic_scan.assert_not_called()

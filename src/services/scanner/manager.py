@@ -1331,6 +1331,13 @@ class ScannerManager:
             previous = read(scanner, prior, evidence.catalog) if prior is not None else None
             evidence.add_camera_pair(current, previous)
             zones, codes = current
+            if len(zones[0]) > 1 or (previous and len(previous[0][0]) > 1):
+                # A prior stack blocks verification but cannot nominate a
+                # foreground identity. Only the current rows can do that.
+                evidence.signals["Competing headings"] = {
+                    cid for key in zones[0] for cid in evidence.catalog.title_ids(key)
+                }
+                return True
             if (not evidence.supported_ids() and len(codes) == 1 and len(evidence.codes) == 1
                     and not evidence.print_conflict):
                 cid = aligned_identity(frame, image_manager.images_dir, evidence.catalog,
@@ -1448,6 +1455,22 @@ class ScannerManager:
                     evidence.allow_auto = False
             if camera_pair or single:
                 cache_miss = not self._read_camera_pair(frame, prior, evidence)
+                competing = evidence.signals.get("Competing headings")
+                if competing is not None:
+                    # An exposed row can win even an exact native title vote.
+                    # Never inherit a printing from another card in the stack.
+                    from src.services.scanner.camera_read import aligned_headings
+                    report = {"match_result": {}, "frame_count": evidence.frames}
+                    hybrid.require_review(report, abstain=True)
+                    match = report["match_result"]
+                    detail = match["hybrid"]
+                    detail.update(signals=["Competing headings"], conflict=True, frames=evidence.frames)
+                    matches = aligned_headings(frame, catalog, image_manager.images_dir, competing)
+                    if len(matches) == 1:
+                        cid = matches.pop()
+                        match["suggestion"].update(card_id=cid, name=catalog.cards[cid])
+                        detail["signals"].append("Foreground artwork")
+                    return report
         except Exception as exc:
             logger.warning("Hybrid camera reader unavailable (%s)", type(exc).__name__)
             return fallback()
@@ -1456,8 +1479,10 @@ class ScannerManager:
         if not cache_miss and zones is None and not options.get("hybrid_qwen") and not evidence.supported_ids():
             return fallback()
         # Live provisional identity saves an expensive conventional pass.
-        live_identity = (options.get("hands_free") and len(evidence.supported_ids()) == 1
-                         and not evidence.print_conflict)
+        supported = evidence.supported_ids()
+        live_identity = (options.get("hands_free") and len(supported) == 1
+                         and (not evidence.print_conflict or
+                              (camera_pair and bool(evidence._review_numeric_code(next(iter(supported)))))))
         # An eligible live print needs the same independent verification as
         # a queued one. Only skip it for provisional review suggestions.
         verify = (live_identity and evidence.pair_verified
