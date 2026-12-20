@@ -1591,7 +1591,12 @@ class ScanPage:
         for res in resolutions:
             if not res.card_id:
                 continue
-            await self._ensure_global_variant_exists(res.to_collection_payload())
+            queue = getattr(self, "review_queue", None)
+            item = queue.get_item(res.item_id) if queue is not None else None
+            # A local-language reference is a comparison, not authority to
+            # publish a new printing to the global catalog.
+            if not (item and (item.raw_metadata.get("hybrid") or {}).get("localized")):
+                await self._ensure_global_variant_exists(res.to_collection_payload())
             self._apply_review_resolution(res, mode="ADD")
             added_names.append(res.name)
         await self.save_recent_scans_async()

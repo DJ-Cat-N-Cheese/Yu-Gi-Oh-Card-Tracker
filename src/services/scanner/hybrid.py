@@ -13,8 +13,9 @@ except ImportError:
 from src.core.utils import normalize_card_name
 from src.services.scanner.finish_evidence import concrete_rarity, finish_review, finish_for_manual_codes
 from src.services.scanner.local_readers import vision, qwen_read
+from src.services.scanner import localized
 
-CODE = re.compile(r"\b[A-Z0-9]{2,6}-[A-Z]{1,3}[0-9]{2,4}\b")
+CODE = re.compile(r"\b[A-Z0-9]{2,6}-(?:[A-Z]{1,3}[0-9]{2,4}|[0-9]{3})\b")
 LANGS = {"DE", "EN", "FR", "IT", "ES", "PT", "JP", "KR"}
 
 
@@ -34,6 +35,9 @@ def _words(text):
 class Catalog:
     def __init__(self, cache):
         self.sources = tuple((lang, id(cards), len(cards)) for lang, cards in cache.items())
+        self.title_files = ()
+        self.aliases = {}
+        self.locales = set()
         self.names = defaultdict(set)
         self.prints = defaultdict(set)
         self.codes_by_card = defaultdict(set)
@@ -41,10 +45,11 @@ class Catalog:
         self.words = defaultdict(set)
         self.stats = defaultdict(set)
         self.descriptions = defaultdict(list)
-        for group in list(cache.values()):
+        for lang, group in list(cache.items()):
             for card in group:
                 self.cards.setdefault(card.id, card.name)
                 self.names[normalize_card_name(card.name)].add(card.id)
+                self.register_title(card.id, card.name, lang)
                 for variant in card.card_sets or ():
                     code = variant.set_code.strip().upper()
                     if not code:
@@ -65,6 +70,21 @@ class Catalog:
             for title in self.names:
                 for key in set(zip(title, title[1:], title[2:])):
                     self.trigrams[key].append(title)
+
+    def register_title(self, cid, name, lang):
+        key = normalize_card_name(name)
+        if not key:
+            return
+        lang = lang.upper()
+        self.locales.add(lang)
+        owner, locale = self.aliases.get(key, (cid, lang))
+        self.aliases[key] = (cid if owner == cid else None, lang if locale == lang else None)
+
+    def title_ids(self, key):
+        owner = self.aliases.get(key)
+        if owner is None:
+            return self.names.get(key, ())
+        return (owner[0],) if owner[0] is not None else ()
 
     def approximate(self, title):
         if process:
@@ -115,7 +135,7 @@ class Catalog:
         title = normalize_card_name(lines[0]) if lines else ""
         codes = set(CODE.findall(text.upper()))
         digits = {int(p) for p in re.findall(r"\b[0-9]{8}\b", text) if int(p) in self.cards}
-        evidence = {"title": set(self.names.get(title, ())) if len(title) >= 5 else set(),
+        evidence = {"title": set(self.title_ids(title)) if len(title) >= 5 else set(),
                     "passcode": digits,
                     "code": {v[0] for code in codes for v in self.prints.get(code, ())}}
         scores = Counter()
@@ -126,14 +146,14 @@ class Catalog:
         for cid in evidence["stats + effect"]:
             scores[cid] += 100
         evidence["similar title"] = set()
-        if 8 <= len(title) <= 62 and not evidence["title"]:
+        if 8 <= len(title) <= 62 and not evidence["title"] and title not in self.aliases:
             # Collapse aliases by ID before measuring the margin. A short
             # fragment of a common name must not select an arbitrary card.
             titles = Counter()
             for key, score in self.approximate(title):
                 if len(title) >= 14 and len(title) >= .65 * len(key) and (key.endswith(title) or key.startswith(title)):
                     score = max(score, 91)
-                for cid in self.names[key]:
+                for cid in self.title_ids(key):
                     titles[cid] = max(titles[cid], score)
             for cid, score in titles.items():
                 scores[cid] += score * .8
@@ -199,9 +219,24 @@ class Evidence:
         self.allow_auto = True
         self.print_supported = True
         self._prior_codes = set()
+        self.title_languages = set()
+        self.observe_language(zones)
+
+    def observe_language(self, zones):
+        if zones[0]:
+            key = normalize_card_name(zones[0][0])
+            cid, lang = self.catalog.aliases.get(key, (None, None))
+            if cid and lang and len(key) >= 5:
+                self.title_languages.add(lang)
+
+    def needs_local_review(self):
+        return bool(self.title_languages - {"EN"} or any(
+            localized.PRINT.fullmatch(code) and not code.split("-")[1].startswith("EN")
+            for code in self.codes | self._prior_codes))
 
     def add_frame(self, zones, *, same_photo=False):
         signals, codes, scores = self.catalog.collect(zones)
+        self.observe_language(zones)
         repeated_prior = self.frames > 1
         if same_photo:
             # Enhancement of the primary is not another observation. Only
@@ -243,7 +278,7 @@ class Evidence:
             eligible and len(codes) == 1 and codes.keys() == other.keys()
             and min(*codes.values(), *other.values()) >= .9
             and zones[0] == prior[0] and len(self.native_title) == 1
-            and self.catalog.names.get(zones[0][0]) == self.native_title
+            and set(self.catalog.title_ids(zones[0][0])) == self.native_title
             and self.native_title == self.supported_ids() == self.signals["code"]
             and not self.print_conflict and len(self.codes) == 1
         )
@@ -268,7 +303,7 @@ class Evidence:
         if not reply:
             return
         title, code, pick = reply
-        ids = self.catalog.names.get(normalize_card_name(title), set())
+        ids = set(self.catalog.title_ids(normalize_card_name(title)))
         known = {v[0] for v in self.catalog.prints.get(code, ())} if CODE.fullmatch(code) else set()
         votes = [s for s in (ids, known, {names[pick]} if pick in names else set()) if s]
         if CODE.fullmatch(code) and self.codes and code not in self.codes:
@@ -357,7 +392,7 @@ class Evidence:
                          and visual.get("temporal_support") and visual.get("rarity_confidence", 0) >= .95
                          and edition.get("edition") == "1st Edition" and edition.get("ink_ratio", 0) > 0
                          and report.get("orientation_angle") == 0 and report.get("frame_count") == 2)
-        if (self.allow_auto and (not self.pair_verified or paired_finish) and match.get("auto_accept") and verified and supported and self.corroborated()
+        if (self.allow_auto and not self.needs_local_review() and (not self.pair_verified or paired_finish) and match.get("auto_accept") and verified and supported and self.corroborated()
                 and len(variants) == 1 and not self.model and not report.get("capture_review")
                 and not report.get("incomplete_index") and not match.get("ambiguity")
                 and old.get("set_code") == raw == code and match.get("language") == lang
@@ -377,7 +412,9 @@ class Evidence:
             "suggestion": {"name": self.catalog.cards[cid], "card_id": cid,
                            "set_code": code if supported else None},
         })
-        if supported:
+        if self.needs_local_review():
+            localized.prepare(report, self)
+        elif supported:
             finish_review(report["match_result"], variants, frame, images_dir)
         elif (not conflict and not self.codes and not raw and not report.get("strip_code")
               and not self._prior_codes and (verified == cid or cid in supported_ids)):

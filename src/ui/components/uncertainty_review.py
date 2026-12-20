@@ -378,7 +378,10 @@ class UncertaintyReviewPanel:
         self.override_variant_id = top.variant_id if top else None
         catalog_language = "en" if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else (item.language or "en").lower()
         self.override_printings = card_printings(item.card_id, catalog_language)
-        finish = (item.raw_metadata.get("hybrid") or {}).get("finish")
+        hybrid = item.raw_metadata.get("hybrid") or {}
+        finish = hybrid.get("finish")
+        if hybrid.get("localized"):
+            self.override_printings = []
         if finish:
             # Include all exact rows even when the language catalog is no longer loaded.
             codes = {p["set_code"] for p in finish["printings"]}
@@ -392,7 +395,7 @@ class UncertaintyReviewPanel:
                 self.override_rarity = row["rarity"]
                 self.override_image_id = row["image_id"]
                 self.override_variant_id = row["variant_id"]
-                self.override_language = "Unknown"
+                self.override_language = item.language if hybrid.get("localized") else "Unknown"
             self._order_printings(finish)
 
     def _order_printings(self, finish):
@@ -1140,7 +1143,7 @@ class UncertaintyReviewPanel:
                     ).props("dense outlined").classes("w-40")
 
                 with ui.row().classes("w-full items-center gap-2 flex-wrap"):
-                    ui.select(
+                    self._review_language = ui.select(
                         (["Unknown"] if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else []) + ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
                         label="Lang",
                         value=self.override_language,
@@ -1153,10 +1156,11 @@ class UncertaintyReviewPanel:
                         on_change=lambda e: setattr(self, "override_condition", e.value),
                     ).props("dense outlined").classes("w-36")
                     if item.raw_metadata.get("hybrid"):
-                        ui.select({False: "Unlimited", True: "1st Edition"}, label="Edition",
-                                  value=self.override_first_ed,
-                                  on_change=lambda e: setattr(self, "override_first_ed", e.value)
-                                  ).props("dense outlined").classes("w-40")
+                        self._review_edition = ui.select(
+                            {False: "Unlimited", True: "1st Edition"}, label="Edition",
+                            value=self.override_first_ed,
+                            on_change=lambda e: setattr(self, "override_first_ed", e.value),
+                        ).props("dense outlined").classes("w-40")
                     else:
                         ui.checkbox(
                             "1st Edition",
@@ -1233,6 +1237,13 @@ class UncertaintyReviewPanel:
             if getattr(self, "_printing_select", None):
                 self._printing_select.set_value(None)
             if field == "override_set_code":
+                if getattr(self, "_confirm_printing", False):
+                    self.override_language = "Unknown"
+                    self.override_first_ed = None
+                    if getattr(self, "_review_language", None) is not None:
+                        self._review_language.set_value("Unknown")
+                    if getattr(self, "_review_edition", None) is not None:
+                        self._review_edition.set_value(None)
                 self.override_rarity = ""
                 if getattr(self, "_rarity_input", None):
                     self._rarity_input.set_value("")

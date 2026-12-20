@@ -23,6 +23,7 @@ REGION_TO_LANGUAGE_MAP = {
     'FR': 'FR',
     'IT': 'IT',
     'ES': 'ES',
+    'SP': 'ES',
     'PT': 'PT',
     'JP': 'JP',
     'KR': 'KR',

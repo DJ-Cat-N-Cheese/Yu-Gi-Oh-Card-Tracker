@@ -56,7 +56,7 @@ except ImportError:
     # Fallback if utils not available in test context
     REGION_TO_LANGUAGE_MAP = {
         'E': 'EN', 'G': 'DE', 'F': 'FR', 'I': 'IT', 'S': 'ES', 'P': 'PT', 'J': 'JP', 'K': 'KR',
-        'AE': 'EN', 'EN': 'EN', 'DE': 'DE', 'FR': 'FR', 'IT': 'IT', 'ES': 'ES', 'PT': 'PT', 'JP': 'JP', 'KR': 'KR'
+        'AE': 'EN', 'EN': 'EN', 'DE': 'DE', 'FR': 'FR', 'IT': 'IT', 'ES': 'ES', 'SP': 'ES', 'PT': 'PT', 'JP': 'JP', 'KR': 'KR'
     }
     LANGUAGE_TO_LEGACY_REGION_MAP = {
         'EN': 'E', 'DE': 'G', 'FR': 'F', 'IT': 'I', 'ES': 'S', 'PT': 'P', 'JP': 'J', 'KR': 'K'
@@ -229,7 +229,7 @@ class CardScanner:
 
             # Helper to generate localized codes
             # Standard 2-letter regions
-            supported_2_letter = ['EN', 'DE', 'FR', 'IT', 'ES', 'PT', 'JP', 'KR', 'AE']
+            supported_2_letter = ['EN', 'DE', 'FR', 'IT', 'ES', 'SP', 'PT', 'JP', 'KR', 'AE']
 
             files = [f for f in os.listdir(db_dir) if f.startswith("card_db") and f.endswith(".json")]
 

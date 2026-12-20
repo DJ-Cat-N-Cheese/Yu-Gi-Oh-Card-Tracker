@@ -1358,7 +1358,10 @@ class ScannerManager:
                 from src.services.scanner.camera_read import recover_pair_identity
                 recovery = recover_pair_identity(scanner, frame, evidence.catalog, image_manager.images_dir)
                 if recovery:
-                    cid, signal = recovery
+                    cid, signal, *locales = recovery
+                    if locales:
+                        evidence.title_languages.update(locales[0])
+                        evidence.headings.add(cid)
                     evidence.signals[signal] = {cid}
                     evidence.scores[cid] += 100
                     evidence.allow_auto = False
@@ -1400,11 +1403,9 @@ class ScannerManager:
             # first and reserve contrast expansion for an unresolved read.
             zones = hybrid.vision.read(frame)
             enhanced = hybrid.enhance(frame)
-            cache = ygo_service._cards_cache
-            catalog = getattr(self._state, "hybrid_catalog", None)
-            sources = tuple((lang, id(cards), len(cards)) for lang, cards in cache.items())
-            if not catalog or catalog.sources != sources:
-                catalog = self._state.hybrid_catalog = hybrid.Catalog(cache)
+            from src.services.scanner import localized
+            catalog = localized.scanner_catalog(ygo_service, getattr(self._state, "hybrid_catalog", None))
+            self._state.hybrid_catalog = catalog
             evidence = hybrid.Evidence(catalog, zones or ([], []))
             evidence.allow_auto = zones is not None and not hybrid.vision.used_fast
             if zones is not None:
@@ -1487,7 +1488,9 @@ class ScannerManager:
         if (single or (camera_pair and prior is not None)) and not cache_miss:
             from src.services.scanner import catalog_print
             try:
-                if single:
+                if evidence.needs_local_review():
+                    localized.review(report, evidence, frame, self.scanner, image_manager.images_dir)
+                elif single:
                     catalog_print.read_single(report, evidence, frame, self.scanner, image_manager.images_dir)
                 elif not options.get("dim_hint") and options.get("gate_reason") in ("new_card", "possible_copy"):
                     catalog_print.verify(report, evidence, (frame, prior), self.scanner, image_manager.images_dir,
@@ -2163,7 +2166,8 @@ class ScannerManager:
             return ScanResult(**match_res["suggestion"], hybrid=match_res["hybrid"],
                               ambiguity_flag=True, review_reason=match_res["review_reason"],
                               rarity_candidates=match_res.get("rarity_candidates", []),
-                              language="Unknown", edition="Unknown", visual_rarity="Unknown",
+                              language=match_res["hybrid"].get("localized", {}).get("language", "Unknown"),
+                              edition="Unknown", visual_rarity="Unknown",
                               exit_tier=exit_tier, frame_count=frame_count)
         title = (match_res or {}).get("title_review")
         if title:

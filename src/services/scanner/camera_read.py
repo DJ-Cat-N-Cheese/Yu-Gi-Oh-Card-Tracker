@@ -18,16 +18,16 @@ def read(scanner, frame, catalog):
     band = frame[:int(h * .36)]
     _, _, raw = scanner._run_ocr_on_crop(band, "doctr")
     rows = list(_rows(raw, "doctr", w, len(band), h, tilted=True))
-    names = {key for row, _ in rows for key in row if len(key) >= 8 and key in catalog.names}
+    names = {key for row, _ in rows for key in row if len(key) >= 5 and catalog.title_ids(key)}
     title = ""
     if rows and len(names) <= 1:
         first, words = rows[0]
         if names & first:
             key = next(iter(names))
-            ids = catalog.names[key]
+            ids = catalog.title_ids(key)
             if len(ids) == 1:
                 name = catalog.cards[next(iter(ids))]
-                if len(key) >= 10 or tuple(name.casefold().split()) == words:
+                if len(key) >= 10 or tuple(name.casefold().split()) == words or (len(key) >= 8 and key not in catalog.names):
                     title = key
         elif not names:
             title = min(first, key=lambda x: (len(x), x))
@@ -49,7 +49,7 @@ def read(scanner, frame, catalog):
     # Keep incomplete printed tokens apart from exact codes. They can
     # shortlist art for manual review but cannot vote on the printing.
     fragments = {word.upper() for word, score in zip(texts, scores)
-                 if score >= .5 and re.fullmatch(r"[A-Z0-9]{2,6}-(?:EN|DE)[A-Z0-9]{3}", word.upper())}
+                 if score >= .5 and re.fullmatch(r"[A-Z0-9]{2,6}-(?:EN|DE|FR|IT|SP|PT)[A-Z0-9]{3}", word.upper())}
     return [[title], sorted(codes or fragments)], codes
 
 
@@ -131,13 +131,13 @@ def recover_heading(scanner, frame, catalog, heading, images_dir):
     # contiguous overlap, but use full similarity to rank common fragments.
     runs = {text[i:i + 6] for text in fragments for i in range(len(text) - 5)}
     scores = {}
-    for name, ids in catalog.names.items():
+    for name in catalog.names:
         if not any(run in name for run in runs):
             continue
         score = max(SequenceMatcher(None, name, word).ratio() for word in fragments)
         if score < .5:
             continue
-        for cid in ids:
+        for cid in catalog.title_ids(name):
             scores[cid] = max(score, scores.get(cid, 0))
     ranked = sorted(scores, key=lambda cid: (-scores[cid], cid))
     if len(ranked) > 3 and scores[ranked[3]] == scores[ranked[2]]:
@@ -165,10 +165,10 @@ def identity_from_strip(frame, catalog, token, images_dir):
     import numpy as np
     from src.services.scanner.finish_evidence import _align
 
-    if not re.fullmatch(r"[A-Z0-9]{2,6}-(?:EN|DE)[A-Z0-9]{3}", token) or token in catalog.prints:
+    if not re.fullmatch(r"[A-Z0-9]{2,6}-(?:EN|DE|FR|IT|SP|PT)[A-Z0-9]{3}", token) or token in catalog.prints:
         return None
     glyphs = str.maketrans("OIS", "015")
-    key = token.replace("-DE", "-EN").translate(glyphs)
+    key = re.sub(r"-(DE|FR|IT|SP|PT)", "-EN", token).translate(glyphs)
     matches = {(cid, image) for code, rows in catalog.prints.items()
                if code.translate(glyphs) == key for cid, _, image, _ in rows}
     if len(matches) != 1:
@@ -199,6 +199,14 @@ def recover_pair_identity(scanner, frame, catalog, images_dir):
     clahe = cv2.createCLAHE(clipLimit=5.)
     residual = top.astype(float) - cv2.GaussianBlur(top, (0, 0), 6)
     titles = set()
+    locales = set()
+
+    def add_title(key):
+        ids = catalog.title_ids(key)
+        if ids:
+            titles.update(ids)
+            locales.add(catalog.aliases.get(key, (None, None))[1])
+
     headings = []
     for crop in (clahe.apply(top), np.clip(residual * 4 + 128, 0, 255).astype("uint8")):
         _, _, raw = scanner._run_ocr_on_crop(cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR), "doctr")
@@ -206,15 +214,17 @@ def recover_pair_identity(scanner, frame, catalog, images_dir):
             headings.append(keys)
             for key in keys:
                 if len(key) >= 10:
-                    titles.update(catalog.names.get(key, ()))
+                    add_title(key)
             break
     if not titles and len(headings) == 2:
         # A clipped attribute icon can leave one extra character. Require
         # the same distinctive start and end on the other filtered view.
         for key in headings[0]:
             if len(key) >= 13 and any(k.startswith(key[:5]) and k.endswith(key[-6:-1]) for k in headings[1]):
-                titles.update(catalog.names.get(key[:-1], ()))
+                add_title(key[:-1])
     if titles:
+        if len(titles) == 1 and locales - {None, "EN"}:
+            return next(iter(titles)), "Contrast-enhanced title", locales - {None}
         return (next(iter(titles)), "Contrast-enhanced title") if len(titles) == 1 else None
 
     # Only use uncommon rules words to shortlist illustrations. An effect
