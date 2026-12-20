@@ -86,5 +86,26 @@ def test_stack_mode_needs_motion_change_and_cooldown():
     assert gate.decide(card, now=3, trigger="settled_after_motion").reason == "duplicate"
     assert gate.decide(moved, now=3.5, trigger="settled_after_motion").reason == "duplicate"
     other = cv2.warpAffine(card, cv2.getRotationMatrix2D((640, 360), 3, 1), (1280, 720))
-    assert gate.decide(other, now=4, trigger="settled_after_motion").reason == "possible_copy"
+    assert gate.decide(other, now=4, trigger="settled_after_motion").reason == "duplicate"
     assert gate.decide(other, now=7, trigger="settled_after_motion").reason == "duplicate"
+
+
+@pytest.mark.parametrize("trigger", ["settled_after_motion", "different_card_dhash", "initial_present"])
+def test_one_per_placement_with_tilt_glare_hand_and_dark_jitter(trigger):
+    rng = np.random.default_rng(42)
+    card = _scene(42)
+    gate = CaptureGate()
+    assert gate.decide(card, now=0).accepted
+    warp = cv2.getRotationMatrix2D((640, 360), 5, 1)
+    warp[0, 2] += 40
+    tilt = cv2.warpAffine(card, warp, (1280, 720), borderMode=cv2.BORDER_REPLICATE)
+    dark = np.clip(tilt * .55 + rng.normal(0, 4, tilt.shape), 0, 255).astype(np.uint8)
+    glare = cv2.circle(card.copy(), (640, 370), 115, (255, 255, 255), -1)
+    hand = cv2.rectangle(card.copy(), (420, 120), (595, 410), (127, 131, 165), -1)
+    for i, frame in enumerate((tilt, glare, hand, dark, card), 1):
+        decision = gate.decide(frame, now=i * 1.5, trigger=trigger)
+        assert decision.reason in {"duplicate", "blurry"}, (i, decision)
+    assert gate.decide(_scene(1), now=9, trigger=trigger).accepted
+    assert gate.decide(_scene(2), now=10.5, trigger=trigger).accepted
+    assert gate.decide(_scene(2), now=12, absent_ms=1000).reason == "same_card_again"
+    assert gate.accepted == 4

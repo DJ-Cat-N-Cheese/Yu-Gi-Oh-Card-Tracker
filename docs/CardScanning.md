@@ -67,8 +67,8 @@ Both tiers use the existing independent artwork check before accepting a printin
 
 1. **Placement**. The browser samples every 100 ms. It waits for three still ticks near peak focus and enforces a two-second cooldown between captures.
 2. **Capture**. The browser sends the two most recent settled frames as one scan before the user swaps cards. The worker aligns the earlier frame using nine artwork regions and discards it if the images disagree. The latest frame supplies the OCR reading. Missing or duplicate samples fall back to a single frame.
-3. **Replacement**. Two absent or high-motion ticks unlock capture. A sustained perceptual hash change can also trigger a new capture. The server checks the primary frame for blur and duplicates before submitting the pair.
-4. **Force Copy Fallback**: If a stack of identical cards is placed with zero measurable pose or illumination change, pressing **Force Copy** (or keyboard shortcut) emits an explicit `FORCE_COPY` capture without interrupting the session.
+3. **Replacement**. After two high-motion ticks or a sustained picture change, the browser proposes a settled frame. The server aligns the center of the image with the last accepted placement and checks local texture. This keeps small movements, reflections and exposure changes from counting as new placements. The browser allows proposals 1.2 seconds apart, independently of recognition speed. Blurry frames and a full queue can retry up to three times at two-second intervals. A rejected request leaves the previous placement intact.
+4. **Same artwork and additional copies**. Reprints can share artwork across languages, sets and rarities. To count another copy, leave the reticle clear over a plain surface for about a second before placing it, or press **F** once. Stack mode can send uncertain replacements to review. A matching image stays locked even in stack mode. The **Capture & Scan** button shares the placement check while hands-free is enabled.
 5. **Slot Tracking (`SessionSlotTracker`)**: Automatically increments binder page/slot labels (e.g., `Binder 1 / P1-S1` → `P1-S2`) with rewind support on undo.
 
 ---

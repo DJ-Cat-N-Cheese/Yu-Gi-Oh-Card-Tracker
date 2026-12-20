@@ -614,6 +614,13 @@ def test_r1_03_hands_free_zero_raw_disk_churn_and_state_machine_sync(tmp_path):
     page.consumer_timer = MagicMock()
     page._timers = []
 
+    # This transport test bypasses image decoding. The real JPEG gate is tested below.
+    from types import SimpleNamespace
+    def accept_frame(content, trigger, absent, enqueue):
+        accepted = enqueue("new_card")
+        return SimpleNamespace(accepted=accepted, reason="new_card" if accepted else "queue_full")
+    page._gate_frame = accept_frame
+
     fake_jpeg_b64 = "data:image/jpeg;base64," + base64.b64encode(b"\xff\xd8\xff\xe0TEST\xff\xd9").decode("ascii")
     payload = {
         "image_b64": fake_jpeg_b64,
@@ -672,27 +679,35 @@ def test_queue_rejection_and_refocus_retry_real_jpeg():
     mgr.paused = False
     assert mgr.submit_frame_bytes(b"occupied", {})
 
-    def send(frame):
+    def send(frame, attempt):
         jpeg = cv2.imencode(".jpg", frame)[1]
         asyncio.run(page.handle_hands_free_frame({
             "image_b64": base64.b64encode(jpeg).decode(),
-            "trigger": "settled_after_motion", "attempt": 123,
+            "trigger": "settled_after_motion", "attempt": attempt,
         }))
 
     sharp = np.random.default_rng(42).integers(0, 256, (320, 480, 3), dtype=np.uint8)
     with patch("src.ui.scan.scanner_service.scanner_manager", mgr), patch("src.ui.scan.ui.run_javascript") as hud:
-        send(np.zeros_like(sharp))
+        send(np.zeros_like(sharp), 123)
         assert 'retryHandsFreeCapture(123, "Out of focus")' in hud.call_args.args[0]
-        send(sharp)
-        assert 'retryHandsFreeCapture(123, "Queue full")' in hud.call_args.args[0]
+        send(sharp, 124)
+        assert 'retryHandsFreeCapture(124, "Queue full")' in hud.call_args.args[0]
         assert page.capture_gate.accepted == page.state_machine.total_captures == 0
         mgr.scan_queue.pop()
-        send(sharp)
+        send(sharp, 125)
         assert "triggerCapturePulse" in hud.call_args.args[0]
         assert page.capture_gate.accepted == page.state_machine.total_captures == 1
         assert len(mgr.scan_queue) == 1
         assert mgr.scan_queue[0].options["gate_reason"] == "new_card"
         assert page.capture_gate.history[-1].trigger == "settled_after_motion"
+        mgr.scan_queue.clear()
+        page.capture_gate.config.cooldown_s = 0
+        # A delayed/replayed event cannot enqueue another placement.
+        send(np.flip(sharp, axis=1), 125)
+        send(np.flip(sharp, axis=1), 124)
+        assert not mgr.scan_queue
+        send(np.flip(sharp, axis=1), 126)
+        assert len(mgr.scan_queue) == 1
 
 
 def test_r1_05_default_first_ed_and_start_camera_null_device_id(tmp_path):
@@ -782,3 +797,49 @@ def test_r1_06_submit_frame_bytes_bounded_backpressure(tmp_path):
     assert len(mgr.scan_queue) == 3
     notif = mgr.get_latest_notification()
     assert notif is not None and notif[0] == "warning"
+
+
+def test_manual_and_force_copy_share_hands_free_placement():
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+    from src.services.scanner.capture_gate import CaptureGate
+    from src.ui.scan import ScanPage
+
+    page = ScanPage.__new__(ScanPage)
+    page.hands_free_enabled = True
+    page.hands_free_paused = False
+    page.capture_gate = CaptureGate()
+    page.capture_gate.config.cooldown_s = 0
+    page.state_machine = CardReplacementStateMachine()
+    page._build_scan_options = lambda **kwargs: {}
+    page._ensure_consumer_timer = MagicMock()
+    page.scan_overlay_duration = 0
+    page.rotation = 0
+    mgr = ScannerManager()
+    mgr.paused = False
+    mgr.max_queue_size = 1
+    frame = np.random.default_rng(42).integers(0, 256, (320, 480, 3), dtype=np.uint8)
+    data = "data:image/jpeg;base64," + base64.b64encode(cv2.imencode(".jpg", frame)[1]).decode()
+
+    def javascript(code):
+        if code.startswith("captureSingleFrame("):
+            return asyncio.sleep(0, result=data)
+
+    with patch("src.ui.scan.scanner_service.scanner_manager", mgr), \
+         patch("src.ui.scan.ui.run_javascript", side_effect=javascript) as browser, \
+         patch("src.ui.scan.ui.notify"):
+        asyncio.run(page.trigger_live_scan())
+        assert len(mgr.scan_queue) == 1
+        assert browser.call_args.args[0] == "consumeManualPlacement()"
+        browser.reset_mock()
+        asyncio.run(page.force_copy_scan())
+        assert page.capture_gate.accepted == 1
+        assert not any("consumeManualPlacement" in c.args[0] for c in browser.call_args_list)
+        mgr.scan_queue.clear()
+        asyncio.run(page.handle_hands_free_frame(dict(image_b64=data, attempt=100)))
+        asyncio.run(page.trigger_live_scan())
+        asyncio.run(page.handle_hands_free_frame(dict(image_b64="YmFkCg==", attempt=101)))
+        assert len(mgr.scan_queue) == 0
+        asyncio.run(page.force_copy_scan())
+        assert page.capture_gate.accepted == 2 and len(mgr.scan_queue) == 1
+        assert any("consumeManualPlacement" in c.args[0] for c in browser.call_args_list)
