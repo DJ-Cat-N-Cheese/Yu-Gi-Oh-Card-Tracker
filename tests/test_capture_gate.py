@@ -196,3 +196,62 @@ def test_stack_mode_extends_review_to_near_hash_after_motion():
         assert gate.decide_signature(100, 0, first, now=0).accepted
         result = gate.decide_signature(100, (1 << 14) - 1, second, trigger=trigger, now=1)
         assert result.accepted and result.reason == reason
+
+
+def _lit_artwork(seed, angle=0):
+    """A fixed vertical lamp reflection covers independently rotated art."""
+    rng = np.random.default_rng(seed)
+    art = cv2.resize(rng.integers(10, 180, (96, 120), dtype=np.uint8), (960, 640)).astype(np.float32)
+    if angle:
+        art = cv2.warpAffine(art, cv2.getRotationMatrix2D((480, 320), angle, 1), (960, 640))
+    y, x = np.mgrid[:640, :960]
+    reflection = 135 * np.exp(-((x - 430 - y * .1) / 104) ** 2)
+    frame = np.full((720, 1280), 205, np.uint8)
+    frame[40:680, 160:1120] = np.clip(art * .45 + reflection + 15, 0, 255)
+    return frame
+
+
+def test_stripe_of_glare_does_not_hide_new_art_or_requeue_a_turn():
+    gate = CaptureGate()
+    for seed in range(5):
+        original = _lit_artwork(seed)
+        first = gate.decide(original, now=seed * 3)
+        assert first.accepted
+        if seed:
+            assert first.ncc > .95
+            assert first.reason in {"possible_copy", "dim_possible_copy"}
+        moved = _lit_artwork(seed, angle=13)
+        assert gate.decide(moved, now=seed * 3 + 1).reason == "duplicate"
+        assert gate.decide(original, now=seed * 3 + 2).reason == "duplicate"
+    assert gate.accepted == 5
+
+
+def test_replay_preserves_gate_order_absence_force_and_queue_rejection(tmp_path):
+    import json
+    from tools.scan_bench.replay_gate import replay
+
+    attempts = []
+
+    def attempt(seed, reason, accepted, **options):
+        key = str(len(attempts))
+        name = f"{key}-primary.jpg"
+        assert cv2.imwrite(str(tmp_path / name), _scene(seed))
+        row = dict(event="attempt", primary=name, attempt_id=key, gate_started=len(attempts),
+                   reason=reason, queue_full=reason == "queue_full", accepted=accepted,
+                   trigger="initial_present", force=False, rotation=90)
+        attempts.append({**row, **options})
+
+    attempt(0, "new_card", True)
+    attempt(1, "queue_full", False)
+    attempt(0, "duplicate", False)
+    attempt(0, "same_card_again", True, absent_ms=1000)
+    attempt(0, "forced_copy", True, trigger="force_copy", force=True)
+    attempt(1, "manual", True, trigger="manual")
+    attempt(1, "queue_full", False, trigger="manual", gate_reason="manual")
+    attempt(0, "duplicate", False)
+    events = [{"event": "start"}, *reversed(attempts), {"event": "end"}]
+    (tmp_path / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in events))
+    result = list(replay(tmp_path))
+    assert [r["replayed"] for r in result] == [
+        "new_card", "queue_full", "duplicate", "same_card_again", "forced_copy", None, None, "duplicate",
+    ]
