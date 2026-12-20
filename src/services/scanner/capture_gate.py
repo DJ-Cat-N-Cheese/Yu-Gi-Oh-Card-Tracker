@@ -27,7 +27,7 @@ RETICLE = (0.22, 0.08, 0.78, 0.92)
 @dataclass
 class GateConfig:
     min_sharpness: float = 60.0
-    cooldown_s: float = 1.1
+    cooldown_s: float = 0.55
     dup_bits: int = 10  # of 64; refocus <= 2, exposure/jitter <= 14, other cards median 24
     near_bits: int = 18  # between dup_bits and this, the thumbnail correlation decides
     dup_ncc: float = 0.95  # same card >= 0.93 (p1 0.98); other cards <= 0.96 (p99 0.935)
@@ -182,9 +182,19 @@ def _matching_art(previous: Any, current: Any) -> bool:
         correlation = (baseline * tiles(pose)).mean(axis=(1, 3))
         # Near-identical texture around a localized occlusion survives
         # even when the middle of the picture is entirely washed out.
+        agreement = correlation > .76
+        # A hand may leave only one strip exposed. Check neighboring
+        # interior texture too, so a stationary desk edge is insufficient.
+        strip = (correlation > .98).sum(axis=0)
+        aligned = agreement.sum(axis=0)
         if (correlation > .94).sum() >= 12:
             return True
-        agreement = correlation > .76
+        if ((strip[0] >= 6 and aligned[1] >= 5) or (strip[-1] >= 6 and aligned[-2] >= 5)):
+            # An occluder hides detail near the center. A new picture on
+            # the same desk retains detail even if the outer strip matches.
+            center = np.s_[32:112, 64:80]
+            if pose[center].std() < .35 * a[center].std():
+                return True
         if agreement.sum() >= 12 and agreement[1:-1, 1:-1].sum() >= 6:
             return True
     return False

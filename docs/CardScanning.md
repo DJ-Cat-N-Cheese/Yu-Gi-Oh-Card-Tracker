@@ -77,13 +77,19 @@ Both tiers use the existing independent artwork check before accepting a printin
 
 ## 4. Continuous hands-free scanning
 
-1. **Placement**. The browser samples every 100 ms. It waits for three still ticks near peak focus and enforces a two-second cooldown between captures.
+1. **Placement**. Keep the camera tab visible. The browser samples fresh video frames at least 55 ms apart, with a 75 ms timer as a fallback. It compensates for small exposure changes and waits for three still samples near peak focus. Gaps over 350 ms restart settling and show a warning. A background tab may miss cards.
 2. **Capture**. The browser sends the two most recent settled frames as one scan before the user swaps cards. The worker aligns the earlier frame using nine artwork regions and discards it if the images disagree. The latest frame supplies the OCR reading. Missing or duplicate samples fall back to a single frame.
-3. **Replacement**. After two high-motion ticks or a sustained picture change, the browser proposes a settled frame. The server aligns the center of the image with the last accepted placement and checks local texture. This keeps small movements, reflections and exposure changes from counting as new placements. The browser allows proposals 1.2 seconds apart, independently of recognition speed. Blurry frames and a full queue can retry up to three times at two-second intervals. A rejected request leaves the previous placement intact.
-4. **Same artwork and additional copies**. Reprints can share artwork across languages, sets and rarities. To count another copy, leave the reticle clear over a plain surface for about a second before placing it, or press **F** once. Stack mode can send uncertain replacements to review. A matching image stays locked even in stack mode. The **Capture & Scan** button shares the placement check while hands-free is enabled.
+3. **Replacement**. After two high-motion ticks or a sustained picture change, the browser proposes a settled frame. The server aligns the center of the image with the last accepted placement and checks local texture. This keeps small movements, reflections and exposure changes from counting as new placements. The browser allows new proposals 650 ms apart. The server applies a 550 ms cooldown. Soft focus or cooldown retries wait 300, 450 and 700 ms. A full queue backs off for 750, 1500 and 2500 ms. A rejected request leaves the previous placement intact.
+4. **Same artwork and additional copies**. Reprints can share artwork across languages, sets and rarities. To count another copy, leave the reticle clear over a plain surface for about a second before placing it, or press **F** once. Stack mode can send uncertain replacements to review. A repeat after removal or consecutive identical recognized card IDs requires individual confirmation. A matching image stays locked even in stack mode. The **Capture & Scan** button shares the placement check while hands-free is enabled.
 5. **Slot Tracking (`SessionSlotTracker`)**: Automatically increments binder page/slot labels (e.g., `Binder 1 / P1-S1` → `P1-S2`) with rewind support on undo.
 
 ---
+
+### Capture speed and recognition backlog
+
+Aim for one card every 1–2 seconds. Wait for the queued message before swapping. Recognition may take several seconds longer, especially with thorough mode or local Qwen enabled. The live counters distinguish captured placements, processed results, skipped attempts and items awaiting review. A skipped attempt may still succeed on retry. Pause swapping if five or more placements are outstanding and keep the page open until they finish. If retries run out, check the queue before presenting a missed card again.
+
+The capture queue holds up to 128 requests by default. Review keeps up to **64 thumbnails** in memory. Resolve smaller batches while the previews are still available. The review entries persist, but camera thumbnails do not survive a restart.
 
 ### Dim captures and recovery
 

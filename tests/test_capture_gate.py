@@ -82,7 +82,7 @@ def test_stack_mode_needs_motion_change_and_cooldown():
     card = _scene(7)
     moved = np.roll(card, 2, axis=1)
     assert gate.decide(card, now=0).accepted
-    assert gate.decide(moved, now=1, trigger="settled_after_motion").reason == "cooldown"
+    assert gate.decide(moved, now=.5, trigger="settled_after_motion").reason == "cooldown"
     assert gate.decide(card, now=3, trigger="settled_after_motion").reason == "duplicate"
     assert gate.decide(moved, now=3.5, trigger="settled_after_motion").reason == "duplicate"
     other = cv2.warpAffine(card, cv2.getRotationMatrix2D((640, 360), 3, 1), (1280, 720))
@@ -140,3 +140,25 @@ def test_reject_dim_blank_noise_and_blur_without_losing_next_placement():
         assert gate.decide(frame, now=0).reason == "blurry"
     assert gate.decide(image, now=1, enqueue=lambda _: False).reason == "queue_full"
     assert gate.decide(image, now=1.1).reason == "dim_review"
+
+
+def test_one_second_swaps_and_passing_hand():
+    gate = CaptureGate()
+    for i in range(12):
+        card = _scene(i)
+        assert gate.decide(card, now=i).accepted
+        covered = card.copy()
+        covered[126:634, 386:686] = (68, 85, 136)
+        assert not gate.decide(covered, now=i + .7, trigger="different_card_dhash").accepted
+        assert not gate.decide(card, now=i + .9).accepted
+    assert gate.accepted == 12
+
+
+def test_shared_desk_strip_does_not_count_as_matching_art():
+    rng = np.random.default_rng(42)
+    desk = cv2.resize(rng.integers(50, 200, (90, 160, 3), dtype=np.uint8), (1280, 720))
+    gate = CaptureGate()
+    for i in range(10):
+        frame = desk.copy()
+        frame[128:593, 538:883] = cv2.resize(rng.integers(0, 255, (52, 48, 3), dtype=np.uint8), (345, 465))
+        assert gate.decide(frame, now=i).accepted

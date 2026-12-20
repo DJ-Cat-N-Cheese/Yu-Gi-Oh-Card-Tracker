@@ -16,6 +16,8 @@ def test_transient_focus_peak_recovers_without_requeuing_stationary_card():
 const assert = require('node:assert/strict');
 let tick, now = 3000, state;
 const window = {handsFreeEnabled: true, scannerVideo: {readyState: 2}};
+const warning = {};
+const document = {getElementById: () => warning};
 const setInterval = fn => { tick = fn; return 1; };
 const clearInterval = () => {};
 const performance = {now: () => now};
@@ -101,6 +103,49 @@ async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123
     await observe(18, 5, 0, 7, '0123456789abcdef', 25);
     await observe(25, 30, 0);
     assert.equal(events.length, count);
+    // Single-frame jumps, even with no measurable motion.
+    for (let i=0; i<12; i++) {
+        await observe(10, 30, 0, 30, i%2 ? '0123456789abcdef' : 'fedcba9876543210');
+        assert.equal(events.length, count+i+1);
+    }
+    const beforeStall = events.length;
+    let next, cancelled;
+    window.scannerVideo.requestVideoFrameCallback = fn => {next = fn; return 42;};
+    window.scannerVideo.cancelVideoFrameCallback = id => cancelled = id;
+    startHandsFreeLoop();
+    document.hidden = true;
+    for (let i=1; i<=5; i++) {
+        window.scannerVideo.currentTime = i;
+        now += 1000;
+        await next();
+    }
+    assert.ok(warning.textContent.includes('visible'));
+    document.hidden = false;
+    await observe(60, 30, 0);
+    assert.ok(warning.textContent.includes('visible')); // frozen video in foreground
+    assert.equal(events.length, beforeStall);
+    async function fresh() {
+        window.scannerVideo.currentTime++;
+        now += 75;
+        await next();
+        await tick(); // same frame via watchdog
+    }
+    await fresh(); await fresh();
+    setHandsFreeConfig(true, true, true, 0);
+    setHandsFreeConfig(true, false, true, 0);
+    await fresh();
+    assert.equal(events.length, beforeStall);
+    await fresh(); await fresh();
+    assert.equal(events.length, beforeStall+1);
+    assert.equal(events.at(-1).metrics.stable_ticks, 3);
+    assert.ok(events.at(-1).metrics.max_gap_ms >= 1000);
+    stopHandsFreeLoop();
+    assert.equal(cancelled, 42);
+    const stale = next;
+    next = null;
+    await stale();
+    assert.equal(next, null);
+    assert.equal(warning.textContent, '');
 })().catch(err => {console.error(err); process.exitCode = 1;});
 """
     subprocess.run([node, "-"], input=loop + harness, text=True, timeout=10, check=True)
@@ -130,5 +175,8 @@ assert.ok(dim.boosted && dim.cardPresent);
 assert.ok(!sample(20, 24).cardPresent);
 assert.ok(!sample(0, 0).cardPresent);
 assert.ok(!sample(25, 165).boosted);
+const flicker = sample(23,155);
+assert.ok(flicker.rawMotionMad > 4 && flicker.motionMad < 1);
+assert.ok(sample(155,23).motionMad > 14);
 """
     subprocess.run([node, "-"], input=metrics + harness, text=True, timeout=10, check=True)

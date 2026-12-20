@@ -37,6 +37,7 @@ from src.services.undo_service import UndoService
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
 from src.services.scanner.previews import CapturePreviews
+from src.services.scanner.models import require_individual_confirmation
 from src.services.review_queue import (
     ReviewQueueService,
     ReviewResolution,
@@ -328,14 +329,27 @@ function _computeFrameMetrics(video) {
         gray[j] = (imgData[i] * 77 + imgData[i + 1] * 150 + imgData[i + 2] * 29) >> 8;
     }
 
-    // Motion MAD vs previous frame
-    let motionSum = 0;
-    if (window._hfPrevGray && window._hfPrevGray.length === gray.length) {
+    // Fit a bounded global gain and offset before measuring motion.
+    // Auto-exposure and LED flicker change all pixels together, while a
+    // moving hand or replacement changes the spatial pattern.
+    let motionMad = 0, rawMotionMad = 0;
+    const prev = window._hfPrevGray;
+    if (prev && prev.length === gray.length) {
+        let sx = 0, sy = 0, xx = 0, xy = 0;
         for (let i = 0; i < gray.length; i++) {
-            motionSum += Math.abs(gray[i] - window._hfPrevGray[i]);
+            const x = prev[i], y = gray[i];
+            sx += x; sy += y; xx += x*x; xy += x*y;
+            rawMotionMad += Math.abs(y - x);
         }
+        const n = gray.length;
+        const variance = xx - sx*sx/n;
+        const slope = variance > n*25 ? (xy - sx*sy/n)/variance : 1;
+        const gain = Math.min(1.25, Math.max(.8, slope));
+        const offset = Math.min(32, Math.max(-32, (sy - gain*sx)/n));
+        for (let i = 0; i < n; i++) motionMad += Math.abs(gray[i] - gain*prev[i] - offset);
+        rawMotionMad /= n;
+        motionMad = Math.min(rawMotionMad, motionMad/n);
     }
-    const motionMad = window._hfPrevGray ? (motionSum / gray.length) : 0;
     window._hfPrevGray = gray;
 
     // Reticle ROI (center 56% x 84%)
@@ -423,7 +437,7 @@ function _computeFrameMetrics(video) {
         borderSample[bi++] = gray[ty * W + (rx1 - 1)];
     }
 
-    return { cardPresent, motionMad, meanEdge, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
+    return { cardPresent, motionMad, rawMotionMad, meanEdge, contrast, luminance, focusEdge, boosted, cx, cy, bbox, dhashHex, hist, borderSample };
 }
 
 function _hammingHex64(a, b) {
@@ -454,8 +468,8 @@ function retryHandsFreeCapture(attempt, message) {
     window._hfPeakEdge = 0;
     window._hfSettleCount = 0;
     window._hfPreviousCapture = null;
-    // Keep the original trigger and absence duration. A separate two-second
-    // delay bounds retries while the camera refocuses or the queue drains.
+    // Retry soft focus promptly. Back off longer when the bounded queue fills.
+    window._hfRetryDelay = (message === 'Queue full' ? [750, 1500, 2500] : [300, 450, 700])[window._hfRetries - 1];
     updateHudDom(message, 'state-settling', 'Hold steady · Retrying automatically', false);
 }
 
@@ -470,6 +484,9 @@ function consumeManualPlacement() {
     window._hfRetries = 0;
     window._hfRetryBase = null;
     window._hfAfterMotion = false;
+    window._hfEpoch = (window._hfEpoch || 0) + 1;
+    window._hfSettleCount = window._hfSwapCandidateCount = window._hfDisruptionCount = 0;
+    window._hfPeakEdge = 0;
     window._hfPreviousCapture = null;
 }
 
@@ -503,11 +520,37 @@ function startHandsFreeLoop() {
     stopHandsFreeLoop();
     window.handsFreeActive = true;
     resetHandsFreeState();
-    window.handsFreeTimer = setInterval(async () => {
-        if (!window.handsFreeActive || !window.handsFreeEnabled || window.handsFreePaused) return;
+    const videoSource = window.scannerVideo;
+    const generation = window._hfGeneration;
+    const started = performance.now();
+    let lastTick = null, lastFrame = null, gapMax = 0;
+    const tick = async () => {
+        if (generation !== window._hfGeneration || !window.handsFreeActive || !window.handsFreeEnabled || window.handsFreePaused) return;
         const video = window.scannerVideo;
+        const epoch = window._hfEpoch;
+        const now = performance.now();
+        const gap = now - (lastTick ?? started);
+        if (lastTick !== null && gap < 55) return;
+        const hidden = typeof document !== 'undefined' && document.hidden;
+        if (gap > 350) {
+            // Widely spaced samples cannot establish a stable placement.
+            window._hfSettleCount = window._hfSwapCandidateCount = window._hfDisruptionCount = 0;
+            window._hfPreviousCapture = null;
+            window._hfLastEmptyTick = null;
+            window._hfPeakEdge = 0;
+            window._hfWarningUntil = now + 5000;
+        }
+        if (typeof document !== 'undefined') {
+            const warning = document.getElementById?.('hf-timing-warning');
+            if (warning) warning.textContent = hidden || now < window._hfWarningUntil
+                ? 'Camera sampling slowed. Keep this tab visible and check for missed cards.' : '';
+        }
         if (!video || video.readyState < 2 || video.paused || video.ended) return;
-
+        const serial = video.getVideoPlaybackQuality?.().totalVideoFrames || video.currentTime;
+        if (serial != null && serial === lastFrame) return;
+        lastFrame = serial;
+        lastTick = now;
+        gapMax = Math.max(gap, gapMax);
         const m = _computeFrameMetrics(video);
         let shouldCapture = false;
         let trigger = 'none';
@@ -516,7 +559,6 @@ function startHandsFreeLoop() {
 
         // Low edge energy alone can be autofocus or a dim card. Count only
         // consecutive observations of a still, nearly uniform empty reticle.
-        const now = performance.now();
         const empty = !m.cardPresent && m.meanEdge < 8 && m.contrast < 20 &&
             (m.luminance ?? 255) >= 40 && m.motionMad <= 4;
         const focusEdge = m.focusEdge ?? m.meanEdge;
@@ -544,8 +586,9 @@ function startHandsFreeLoop() {
             window._hfLastEmptyTick = null;
             window._hfAbsentSince = null;
         }
-        const delay = window._hfRetries ? 2000 : 1200;
-        const cooled = now - (window._hfLastCaptureAt || 0) >= delay;
+        const delay = window._hfRetryBase ? window._hfRetryDelay : 650;
+        const attemptGap = now - (window._hfLastCaptureAt ?? -Infinity);
+        const cooled = attemptGap >= delay;
         if (window._hfState === 'idle' || window._hfState === 'settling') {
             if (!m.cardPresent) {
                 window._hfRetryTrigger = null;
@@ -631,15 +674,21 @@ function startHandsFreeLoop() {
         window._hfPreviousCapture = null;
         if (!shouldCapture && m.cardPresent && m.motionMad <= 5.0 &&
             (window._hfSettleCount >= 2 || window._hfSwapCandidateCount >= 2) &&
-            performance.now() - (window._hfLastCaptureAt || 0) >= delay - 150) {
-            window._hfPreviousCapture = {
-                time: performance.now(),
-                image: await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82)
-            };
+            attemptGap >= delay - 150) {
+            const image = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
+            if (generation !== window._hfGeneration || epoch !== window._hfEpoch) return;
+            window._hfPreviousCapture = {image, time: now, hash: m.dhashHex};
         }
         if (shouldCapture) {
             const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1920, 1080, 0.94);
-            if (!dataUrl) return;
+            if (generation !== window._hfGeneration || epoch !== window._hfEpoch ||
+                !window.handsFreeEnabled || window.handsFreePaused) return;
+            if (!dataUrl || typeof emitEvent !== 'function') {
+                window._hfLastCaptureAt = now;
+                updateHudDom('Not queued', 'state-error', 'Capture failed · Check camera and connection', true);
+                return;
+            }
+            const stableTicks = Math.max(window._hfSettleCount, window._hfSwapCandidateCount);
             window._hfRetryBase = null;
             window._hfLastCaptureAt = performance.now();
             window._hfAttempt = window._hfLastCaptureAt;
@@ -656,11 +705,15 @@ function startHandsFreeLoop() {
                 emitEvent('hands_free_frame', {
                     attempt: window._hfAttempt,
                     image_b64: dataUrl,
-                    previous_b64: previous?.image && performance.now() - previous.time < 250 &&
+                    previous_b64: previous?.image && _hammingHex64(previous.hash, m.dhashHex) <= 10 &&
+                                  performance.now() - previous.time < 250 &&
                                   previous.image.length + dataUrl.length <= 940000 ? previous.image : null,
                     trigger: trigger,
                     metrics: {
                         card_present: m.cardPresent,
+                        hidden: !!hidden, gap_ms: Math.round(gap), max_gap_ms: Math.round(gapMax),
+                        attempt_gap_ms: Number.isFinite(attemptGap) ? Math.round(attemptGap) : null,
+                        stable_ticks: stableTicks, raw_motion: m.rawMotionMad,
                         motion_mad: m.motionMad,
                         centroid: [m.cx, m.cy],
                         bbox: m.bbox,
@@ -673,12 +726,33 @@ function startHandsFreeLoop() {
                         absent_ms: window._hfLastAbsentMs || 0
                     }
                 });
+                gapMax = 0;
             }
         }
-    }, 100);
+    };
+    // Prefer actual presented video frames. Keep one fallback clock for
+    // browsers without video callbacks and for suspended compositor updates.
+    if (videoSource?.requestVideoFrameCallback) {
+        const onFrame = () => {
+            if (generation !== window._hfGeneration) return;
+            window._hfVideoHandle = videoSource.requestVideoFrameCallback(onFrame);
+            return tick();
+        };
+        window._hfVideoSource = videoSource;
+        window._hfVideoHandle = videoSource.requestVideoFrameCallback(onFrame);
+    }
+    window.handsFreeTimer = setInterval(tick, 75);
 }
 
 function stopHandsFreeLoop() {
+    const warning = typeof document !== 'undefined' && document.getElementById?.('hf-timing-warning');
+    if (warning) warning.textContent = '';
+    window._hfGeneration = (window._hfGeneration || 0) + 1;
+    if (window._hfVideoSource && window._hfVideoHandle != null) {
+        window._hfVideoSource.cancelVideoFrameCallback?.(window._hfVideoHandle);
+        window._hfVideoHandle = null;
+        window._hfVideoSource = null;
+    }
     window.handsFreeActive = false;
     if (window.handsFreeTimer) {
         clearInterval(window.handsFreeTimer);
@@ -1103,8 +1177,8 @@ class ScanPage:
         self.debug_report = {}
         self.debug_loading = False
         self.latest_capture_src = None
-        self.watchdog_counter = 0
-        self.consumer_timer = None
+        self._processed_captures = 0
+        self._last_placement_id = None
 
         # UI State Persistence
         self.expansion_states = {}
@@ -2214,9 +2288,6 @@ class ScanPage:
         """Callback for scanner events."""
         if not self.is_active: return
 
-        # Push state immediately
-        if event.snapshot:
-            self.debug_report = event.snapshot.model_dump()
         self.event_queue.put(event)
 
     async def on_card_confirmed(self, result_dict: Dict[str, Any]):
@@ -2379,6 +2450,15 @@ class ScanPage:
             res.get('auto_accept'),
         )
 
+        if res.get("from_placement"):
+            current = res.get("card_id")
+            if current and current == getattr(self, "_last_placement_id", None) and not res.get("hybrid"):
+                # Different poses can defeat the image lock. A second identity
+                # is a suggestion only, including results of deferred lookups.
+                require_individual_confirmation(res, "same_card_again")
+            if current:
+                self._last_placement_id = current
+
         previews = getattr(self, "capture_previews", None)
         thumbnail = previews.take(res.pop("preview_key", None)) if previews else None
         if res.get('no_card_detected'):
@@ -2401,7 +2481,7 @@ class ScanPage:
                     res,
                     thumbnail_bytes=thumbnail,
                     source_detail="upload" if res.get("uploaded") else (
-                        "hands_free" if getattr(self, 'hands_free_enabled', False) else "live_scan"),
+                        "hands_free" if res.get("from_placement") else "live_scan"),
                     default_condition=getattr(self, 'default_condition', 'Near Mint'),
                     default_storage=getattr(self, 'default_storage', None),
                     default_language=getattr(self, 'default_language', 'EN'),
@@ -2414,7 +2494,7 @@ class ScanPage:
             )
             self.on_review_queue_changed(self.pending_review_count)
             panel = getattr(self, 'review_panel', None)
-            if panel is not None:
+            if panel is not None and getattr(getattr(self, "tabs", None), "value", None) == self.review_tab_name:
                 panel.refresh()
             ui.notify(
                 f"Queued for Review ({self.pending_review_count}): {item.name}",
@@ -2430,62 +2510,39 @@ class ScanPage:
     async def event_consumer(self):
         """Consumes events from the local queue and updates UI."""
         try:
-            # Drive the matching process
-            await scanner_service.scanner_manager.process_pending_lookups()
+            manager = scanner_service.scanner_manager
+            if manager.is_idle() and self.event_queue.empty():
+                return
+            page_id = self.capture_previews.page_id
+            await manager.process_pending_lookups(page_id)
 
-            # 1. Process Queued Events (Fast path)
+            # Coalesce the worker's progress burst. Rebuilding hidden debug
+            # panels can otherwise delay the next capture and result delivery.
+            snapshot = None
+            changed = False
             while not self.event_queue.empty():
-                try:
-                    event = self.event_queue.get_nowait()
+                event = self.event_queue.get_nowait()
+                changed = True
+                if event.snapshot:
+                    snapshot = event.snapshot
+                if event.type == "step_complete" and event.data.get("step") == "init":
+                    self.latest_capture_src = None
+                if event.type == "scan_finished" and not event.data.get("success"):
+                    ui.notify(f"Scan Failed: {event.data.get('error', 'Unknown')}", type="negative")
+                if event.type == "error":
+                    ui.notify(event.data.get("message", "Error"), type="negative")
 
-                    # Apply snapshot
-                    if event.snapshot:
-                        self.debug_report = event.snapshot.model_dump()
-
-                    # Refresh logic based on event type
-                    if event.type in ['status_update', 'scan_queued', 'scan_started', 'step_complete', 'scan_finished']:
-
-                        # Clear local capture preview once the backend has initialized the new scan (showing the real rotated image)
-                        if event.type == 'step_complete' and event.data.get('step') == 'init':
-                            self.latest_capture_src = None
-
-                        self.refresh_debug_ui()
-
-                        # Handle specific finished notifications
-                        if event.type == 'scan_finished':
-                            if not event.data.get('success'):
-                                ui.notify(f"Scan Failed: {event.data.get('error', 'Unknown')}", type='negative')
-
-                    if event.type == 'error':
-                        ui.notify(event.data.get('message', 'Error'), type='negative')
-
-                except queue.Empty:
-                    break
-
-            # 2. Watchdog / Polling fallback (Robustness)
-            # Every 10 ticks (approx 1 sec), force fetch the state
-            self.watchdog_counter += 1
-            if self.watchdog_counter >= 10:
-                self.watchdog_counter = 0
-                snapshot = scanner_service.scanner_manager.get_debug_snapshot()
-                if snapshot and snapshot != self.debug_report:
-                    self.debug_report = snapshot
-                    self.refresh_debug_ui()
-
-            # 3. Check result queue (strictly non-blocking routing)
-            res = scanner_service.scanner_manager.get_latest_result()
+            if snapshot:
+                self.debug_report = snapshot.model_dump()
+            res = manager.get_latest_result(page_id)
             if res:
                 await self.handle_scan_result(res)
-                self.refresh_debug_ui() # Ensure final result is shown
-
-            if scanner_service.scanner_manager.is_idle() and self.event_queue.empty():
-                if self.consumer_timer:
-                    self.consumer_timer.cancel()
-                    if self.consumer_timer in self._timers:
-                        self._timers.remove(self.consumer_timer)
-                    self.consumer_timer = None
-
+                if res.get("from_placement"):
+                    self._processed_captures += 1
+            if (changed or res) and self.tabs.value == "Debug Lab":
+                self.refresh_debug_ui()
         except Exception as e:
+            ui.notify("Scan processing failed. Check the review queue before retrying.", type="negative")
             logger.error(f"Error in event_consumer: {e}")
 
     @audited("Undo last change")
@@ -2785,11 +2842,6 @@ class ScanPage:
             "camera_title_review": True,
         }
 
-    def _ensure_consumer_timer(self):
-        if not self.consumer_timer:
-            self.consumer_timer = ui.timer(0.1, self.event_consumer)
-            self._timers.append(self.consumer_timer)
-
     async def handle_hands_free_frame(self, payload: Dict[str, Any]):
         """Receives one or two settled frames from the browser hands-free loop and submits in memory."""
         if not payload or self.hands_free_paused or not getattr(self, "hands_free_enabled", True):
@@ -2854,9 +2906,13 @@ class ScanPage:
                     filename=fname,
                 ) is not None
 
+            started = time.perf_counter()
             decision = await asyncio.to_thread(
                 self._gate_frame, content, trigger, metrics.get('absent_ms'), enqueue=enqueue
             )
+            timing = {k: metrics[k] for k in ("hidden", "gap_ms", "max_gap_ms", "attempt_gap_ms",
+                      "stable_ticks", "mean_edge", "motion_mad", "raw_motion") if isinstance(metrics.get(k), (int, float))}
+            logger.info("Hands-free gate and enqueue %.1f ms, sampling=%s", (time.perf_counter() - started) * 1000, timing)
             if decision is None:
                 # A submission exception may occur after appending the request.
                 # Never attempt a second enqueue when the first outcome is unknown.
@@ -2889,9 +2945,9 @@ class ScanPage:
                        "dim_review": "Dim capture queued for review"}.get(
                            options["gate_reason"], "Queued · Swap card or press F for another copy")
             ui.run_javascript(f"triggerCapturePulse(); playScanChime('ok'); updateHudDom('Queued', 'state-locked', {json.dumps(message)}, false)")
-            self._ensure_consumer_timer()
         except Exception as e:
             logger.error(f"Hands-free frame ingestion failed: {e}")
+            ui.notify("Unable to confirm capture. Check the queue before retrying.", type="warning")
 
     def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False, enqueue=None):
         """Capture-gate decision for a hands-free JPEG; None if the gate cannot run."""
@@ -2945,7 +3001,6 @@ class ScanPage:
             ui.run_javascript('consumeManualPlacement()')
             self.state_machine.force_copy()
             ui.run_javascript('triggerCapturePulse(); playScanChime("ok");')
-            self._ensure_consumer_timer()
             ui.notify("+1 Force Copy queued", type='positive', timeout=2000)
         except Exception as e:
             ui.notify(f"Force Copy failed: {e}", type='negative')
@@ -2968,7 +3023,7 @@ class ScanPage:
             content = base64.b64decode(encoded)
 
             fname = f"scan_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
-            options = self._build_scan_options()
+            options = self._build_scan_options(hands_free=self.hands_free_enabled)
 
             def enqueue(reason):
                 options["gate_reason"] = reason
@@ -2986,7 +3041,6 @@ class ScanPage:
             elif not enqueue("manual"):
                 ui.notify("Queue full · Scan not queued", type="warning")
                 return
-            self._ensure_consumer_timer()
             ui.notify("Captured to Queue", type='positive')
         except Exception as e:
             ui.notify(f"Capture failed: {e}", type='negative')
@@ -3030,9 +3084,6 @@ class ScanPage:
             }
             # Use dynamic import access
             scanner_service.scanner_manager.submit_scan(content, options, label="Image Upload", filename=filename)
-            if not self.consumer_timer:
-                self.consumer_timer = ui.timer(0.1, self.event_consumer)
-                self._timers.append(self.consumer_timer)
             ui.notify(f"Queued: {filename}", type='positive')
         except Exception as err:
             ui.notify(f"Upload failed: {err}", type='negative')
@@ -3093,9 +3144,6 @@ class ScanPage:
             fname = f"capture_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
             # Use dynamic import access
             scanner_service.scanner_manager.submit_scan(content, options, label="Camera Capture", filename=fname)
-            if not self.consumer_timer:
-                self.consumer_timer = ui.timer(0.1, self.event_consumer)
-                self._timers.append(self.consumer_timer)
             ui.notify("Capture queued", type='positive')
 
         except Exception as err:
@@ -3453,7 +3501,7 @@ class ScanPage:
             self.render_lab_gate()
             ui.separator().classes('bg-gray-600')
             self.render_lab_benchmark()
-            self._timers.append(ui.timer(1.0, self.render_lab_gate.refresh))
+            self._timers.append(ui.timer(1.0, lambda: self.render_lab_gate.refresh() if self.tabs.value == 'Debug Lab' else None))
 
         ui.run_javascript('initDebugStream()')
         ui.run_javascript(f'setRotation({self.rotation})')
@@ -3666,17 +3714,16 @@ def scan_page():
     # Initialize event queue for this page instance
     page.event_queue = queue.Queue()
     page._timers = []
-    page.consumer_timer = None
 
     def cleanup():
         # Unregister listener
         scanner_service.scanner_manager.unregister_listener(page.on_scanner_event)
         page.is_active = False
+        page.capture_previews.close()
         for t in page._timers:
             t.cancel()
-        page.consumer_timer = None
 
-    ui.context.client.on_disconnect(cleanup)
+    ui.context.client.on_delete(cleanup)
 
     # Register listener
     scanner_service.scanner_manager.register_listener(page.on_scanner_event)
@@ -3686,11 +3733,9 @@ def scan_page():
     scanner_service.scanner_manager.start()
     page.is_active = True
 
-    # A newly opened page must consume events from scans that were already
-    # submitted by another page before this connection was established.
-    if not scanner_service.scanner_manager.is_idle():
-        page.consumer_timer = ui.timer(0.1, page.event_consumer)
-        page._timers.append(page.consumer_timer)
+    # One page-owned timer survives idle gaps and concurrent submissions.
+    # An idle tick only checks the queues. Page deletion cancels it after the reconnect window.
+    page._timers.append(ui.timer(0.1, page.event_consumer))
 
     if not SCANNER_AVAILABLE:
         ui.label("Scanner dependencies not found.").classes('text-red-500 text-xl font-bold')
@@ -3710,6 +3755,8 @@ def scan_page():
             if page.review_panel is not None:
                 page.review_panel.refresh()
         elif e.value == 'Debug Lab':
+            page.debug_report = scanner_service.scanner_manager.get_debug_snapshot()
+            page.refresh_debug_ui()
             ui.run_javascript('initDebugStream()')
 
         # Re-apply rotation on tab change to ensure video element has correct style
@@ -3756,11 +3803,18 @@ def scan_page():
                         vision.warm()
                     hybrid_label = ui.label().classes("text-sm text-purple-200")
                     art_label = ui.label().classes("text-sm text-amber-200")
+                    ui.html('<div id="hf-timing-warning" role="status" class="text-amber-300"></div>', sanitize=False)
                     gate_label = ui.label().classes("text-sm text-gray-300")
+                    backlog_label = ui.label().classes("text-sm text-amber-300")
 
                     def update_art_status():
                         gate = page.capture_gate
-                        label = f"{gate.accepted} queued · {gate.rejected} skipped · {page.pending_review_count} pending review"
+                        pending = max(0, gate.accepted - page._processed_captures)
+                        label = (f"{gate.accepted} captured · {page._processed_captures} processed · "
+                                 f"{pending} in progress or waiting · {gate.rejected} skipped attempts · "
+                                 f"{page.pending_review_count} pending review")
+                        backlog_label.set_text("Recognition backlog. Pause swapping and keep this tab open."
+                                               if pending >= 5 else "")
                         if gate.history:
                             last = gate.history[-1]
                             label += f" · {last.reason} · sharpness {last.sharpness} (native {last.native_sharpness})"

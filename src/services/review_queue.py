@@ -289,6 +289,8 @@ def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
 
     if scan_result.get("hybrid"):
         prefix = {"possible_copy": "Possible extra copy. ", "stack_outline": "Recovered outline. ",
+                  "recovered_scan": "Recovered from a closed scanner page. ",
+                  "same_card_again": "Repeated card. Check for an extra copy. ",
                   "dim_review": "Dim or low-contrast frame. ",
                   "dim_possible_copy": "Possible extra copy in low light. ",
                   "unrecognized_capture": "Card not recognized. ",
