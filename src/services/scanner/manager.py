@@ -1535,13 +1535,17 @@ class ScannerManager:
                 if cid in catalog.cards:
                     evidence.scores.setdefault(cid, 25)
             evidence.ask_model(enhanced)
+        from src.services.scanner import catalog_print
+        edition_veto = (camera_reader and not evidence.needs_local_review()
+                        and catalog_print.edition_conflict(zones, extra))
+        if edition_veto:
+            evidence.allow_auto = False
         evidence.fuse(report, frame=frame, images_dir=image_manager.images_dir)
         ranked = (report.get("match_result") or {}).get("hybrid", {})
         verify_rank = ranked_live and fast and ranked.get("ranked_print_auto")
         if (single or camera_pair or verify_rank) and not cache_miss:
-            from src.services.scanner import catalog_print
             try:
-                if not evidence.needs_local_review() and catalog_print.edition_conflict(zones, extra):
+                if edition_veto:
                     return report
                 if verify_rank:
                     frames = (frame, prior) if camera_pair else (frame,)
