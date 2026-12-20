@@ -50,7 +50,10 @@ def read(scanner, frame, catalog):
     # shortlist art for manual review but cannot vote on the printing.
     fragments = {word.upper() for word, score in zip(texts, scores)
                  if score >= .5 and re.fullmatch(r"[A-Z0-9]{2,6}-(?:EN|DE|FR|IT|SP|PT)[A-Z0-9]{3}", word.upper())}
-    return [[title], sorted(codes or fragments)], codes
+    # As in native OCR, only line zero may vote as the title. Preserve
+    # competing rows for the manager to require an independent art match.
+    lines = ["", *sorted(names)] if len(names) > 1 else [title]
+    return [lines, sorted(codes or fragments)], codes
 
 
 def independent(frame, previous):
@@ -180,52 +183,102 @@ def identity_from_strip(frame, catalog, token, images_dir):
     return None
 
 
+def aligned_headings(frame, catalog, images_dir, candidates):
+    """Limit work and match the actual illustration, independent of title position."""
+    from pathlib import Path
+    import cv2
+    from src.services.scanner.catalog_print import _aligned
+
+    if len(candidates) > 4:
+        return set()
+    matches = set()
+    for cid in candidates:
+        images = {image for code in catalog.codes_by_card[cid]
+                  for owner, _, image, _ in catalog.prints[code] if owner == cid}
+        if len(images) != 1:
+            continue
+        path = Path(images_dir) / f"{next(iter(images))}.jpg"
+        ref = cv2.imread(str(path)) if path.is_file() else None
+        if ref is not None and _aligned(frame, ref) is not None:
+            matches.add(cid)
+    return matches
+
+
 def recover_pair_identity(scanner, frame, catalog, images_dir):
     """Review-only rescue from primary pixels when both normal title reads failed."""
     from collections import Counter
-    from pathlib import Path
     import cv2
     import numpy as np
-    from src.services.scanner.catalog_print import _aligned
     from src.core.utils import normalize_card_name
     from src.services.scanner.hybrid import STATS, _grams, _words
 
     h, w = frame.shape[:2]
     if h < 640 or w >= h:
         return None
-    # Keep bright artwork out of the exposure calculation. Take the whole
-    # first prominent line, never a reference in the effect text.
+    # Keep bright artwork out of the exposure calculation.
     top = cv2.cvtColor(frame[:int(h * .21)], cv2.COLOR_BGR2GRAY)
     clahe = cv2.createCLAHE(clipLimit=5.)
     residual = top.astype(float) - cv2.GaussianBlur(top, (0, 0), 6)
     titles = set()
-    locales = set()
+    locales = {}
 
     def add_title(key):
         ids = catalog.title_ids(key)
         if ids:
             titles.update(ids)
-            locales.add(catalog.aliases.get(key, (None, None))[1])
+            for cid in ids:
+                locales.setdefault(cid, set()).add(catalog.aliases.get(key, (None, None))[1])
+
+    def title_result(cid, signal):
+        languages = locales.get(cid, set()) - {None}
+        if languages - {"EN"}:
+            return cid, signal, languages
+        return cid, signal
 
     headings = []
+    fragments = set()
+    stacked = False
     for crop in (clahe.apply(top), np.clip(residual * 4 + 128, 0, 255).astype("uint8")):
         _, _, raw = scanner._run_ocr_on_crop(cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR), "doctr")
-        for keys, _ in _rows(raw, "doctr", w, len(top), h, tilted=True):
-            headings.append(keys)
+        rows = list(_rows(raw, "doctr", w, len(top), h, tilted=True))
+        if not rows:
+            continue
+        # The uppermost visible line can belong to a card underneath.
+        # Keep each row separate and require foreground art on a stack.
+        stacked |= len(rows) > 1
+        headings.append(rows[0][0])
+        for keys, _ in rows:
             for key in keys:
-                if len(key) >= 10:
+                if 10 <= len(key) <= 64:
+                    fragments.add(key)
                     add_title(key)
-            break
     if not titles and len(headings) == 2:
         # A clipped attribute icon can leave one extra character. Require
         # the same distinctive start and end on the other filtered view.
         for key in headings[0]:
             if len(key) >= 13 and any(k.startswith(key[:5]) and k.endswith(key[-6:-1]) for k in headings[1]):
                 add_title(key[:-1])
-    if titles:
-        if len(titles) == 1 and locales - {None, "EN"}:
-            return next(iter(titles)), "Contrast-enhanced title", locales - {None}
-        return (next(iter(titles)), "Contrast-enhanced title") if len(titles) == 1 else None
+    if titles and not stacked:
+        return title_result(next(iter(titles)), "Contrast-enhanced title") if len(titles) == 1 else None
+
+    # A glared or partially cropped heading can still contain a long
+    # contiguous run in a locally installed language. It only nominates
+    # artwork. Never infer language or a print from a partial title.
+    if fragments:
+        runs = {text[i:i + 12] for text in fragments for i in range(len(text) - 11)}
+        candidates = set(titles)
+        if runs:
+            for key, (cid, _) in catalog.aliases.items():
+                if cid is not None and any(run in key for run in runs):
+                    candidates.add(cid)
+                    if len(candidates) > 4:
+                        break
+        if 0 < len(candidates) <= 4:
+            matches = aligned_headings(frame, catalog, images_dir, candidates)
+            if matches:
+                return title_result(matches.pop(), "Heading and foreground artwork") if len(matches) == 1 else None
+        if titles:
+            return None
 
     # Only use uncommon rules words to shortlist illustrations. An effect
     # can refer to another card, so require a unique geometric match.
@@ -236,9 +289,16 @@ def recover_pair_identity(scanner, frame, catalog, images_dir):
         owners = catalog.words.get(word, ())
         if len(owners) <= 450:
             votes.update(owners)
+    # A card often names itself in its effect. Use long prefixes to rank
+    # candidates even when the last word is lost at the edge of the frame.
+    body_text = normalize_card_name(" ".join(texts))
+    for key, ids in catalog.names.items():
+        if len(key) >= 16 and key[:16] in body_text:
+            for cid in ids:
+                votes[cid] += 16
     stats = set(STATS.findall(" ".join(texts).upper()))
     if len(stats) == 1:
-        body_grams = _grams(normalize_card_name(" ".join(texts)))
+        body_grams = _grams(body_text)
         for cid in catalog.stats.get(tuple(map(int, stats.pop())), ()):
             overlap = max((len(_grams(desc) & body_grams) for desc in catalog.descriptions[cid]), default=0)
             if overlap >= 12:
@@ -246,16 +306,60 @@ def recover_pair_identity(scanner, frame, catalog, images_dir):
     ranked = votes.most_common(4)
     if len(ranked) == 4 and ranked[3][1] == ranked[0][1]:
         return None
-    matches = set()
-    for cid, count in ranked[:3]:
-        if count < 3 or count < ranked[0][1]:
-            break
-        images = {image for code in catalog.codes_by_card[cid]
-                  for owner, _, image, _ in catalog.prints[code] if owner == cid}
-        if len(images) != 1:
-            continue
-        path = Path(images_dir) / f"{next(iter(images))}.jpg"
-        ref = cv2.imread(str(path)) if path.is_file() else None
-        if ref is not None and _aligned(frame, ref) is not None:
-            matches.add(cid)
-    return (next(iter(matches)), "Effect text and local artwork") if len(matches) == 1 else None
+    candidates = {cid for cid, count in ranked[:3] if count >= 3 and count == ranked[0][1]}
+    matches = aligned_headings(frame, catalog, images_dir, candidates)
+    return (matches.pop(), "Effect text and local artwork") if len(matches) == 1 else None
+
+
+def foreground_print(scanner, frame, prior, evidence, images_dir):
+    """Check a suspected exposed footer against both projected foregrounds."""
+    from pathlib import Path
+    import cv2
+    from src.services.scanner import catalog_print
+
+    # Only a stray serial may disagree. Never override another heading,
+    # effect, language or a genuine competing print.
+    if (len(evidence.codes) != 1 or len(evidence.primary_passcodes) != 1
+            or len(evidence.signals["code"]) != 1 or evidence.needs_local_review()):
+        return None
+    catalog = evidence.catalog
+    code = next(iter(evidence.codes))
+    cid = next(iter(evidence.signals["code"]))
+    if (cid in evidence.primary_passcodes or (evidence.headings | evidence.signals["similar title"]) != {cid}
+            or any(ids - {cid} for key, ids in evidence.signals.items() if key != "passcode")
+            or evidence.signals["passcode"] != evidence.primary_passcodes):
+        return None
+    accepted = {code}
+    alias = code[:-3] + "O" + code[-2:]
+    if code[-3] == "0" and alias not in catalog.prints:
+        accepted.add(alias)
+    if evidence._prior_codes - accepted:
+        return None
+    rows = catalog.prints.get(code, ())
+    if ({owner for owner, *_ in rows} != {cid}
+            or not catalog_print._EN.fullmatch(code)):
+        return None
+    images = {image for _, _, image, _ in rows}
+    if len(images) != 1 or None in images:
+        return None
+    path = Path(images_dir) / f"{images.pop()}.jpg"
+    reference = cv2.imread(str(path)) if path.is_file() else None
+    if reference is None:
+        return None
+    # Filters of the same pixels are alternatives, never independent votes.
+    for original, minimum in ((frame, .8), (prior, .6)):
+        pair = catalog_print._aligned(original, reference)
+        if pair is None:
+            return None
+        _, _, digits, labels = catalog_print._read(pair[0], scanner.doctr_model.reco_predictor)
+        serials = {word for word, score in digits if score >= .85 and len(word) == 8 and word.isdecimal()}
+        if serials != {f"{cid:08}"} or not any(word == f"{cid:08}" and score >= .9 for word, score in digits):
+            return None
+        if not any(word == code and score >= minimum for word, score in labels):
+            return None
+        for word, score in labels:
+            if score < .45 or word in accepted or word == code.replace("-", ""):
+                continue
+            if CODE.fullmatch(word) or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{1,3}[0-9]{2,4}", word):
+                return None
+    return cid, code

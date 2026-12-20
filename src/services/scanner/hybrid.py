@@ -40,6 +40,7 @@ class Catalog:
         self.locales = set()
         self.names = defaultdict(set)
         self.prints = defaultdict(set)
+        self.families = set()
         self.codes_by_card = defaultdict(set)
         self.cards = {}
         self.words = defaultdict(set)
@@ -55,6 +56,7 @@ class Catalog:
                     if not code:
                         continue
                     self.codes_by_card[card.id].add(code)
+                    self.families.add(code.partition("-")[0])
                     self.prints[code].add(
                         (card.id, variant.set_rarity, variant.image_id, variant.variant_id))
                 atk, defense = getattr(card, "atk", None), getattr(card, "def_", None)
@@ -219,6 +221,10 @@ class Evidence:
         self.allow_auto = True
         self.print_supported = True
         self._prior_codes = set()
+        self._strip_scores = {}
+        self._repeat_code = None
+        self.weak_prior_code = None
+        self.recheck_print = None
         self.title_languages = set()
         self.observe_language(zones)
 
@@ -265,13 +271,33 @@ class Evidence:
         eligible = self.allow_auto
         existing_codes = bool(self.codes)
         zones, codes = current
+        self._strip_scores = {key: value for key, value in codes.items() if key not in self.codes}
         self.add_frame(zones, same_photo=True)
         if not existing_codes and (not codes or max(codes.values()) < .45):
             self.print_supported = False
         if previous is None:
             return
         prior, other = previous
+        prior_native = set(self._prior_codes)
         self.add_frame(prior)
+        # Keep low-confidence out-of-catalog prior fragments as an auto
+        # veto. An unlisted family cannot overrule a corroborated
+        # foreground printing for a review-only suggestion.
+        if len(other) == 1:
+            token = next(iter(other))
+            if (other[token] < .45 and token not in self.catalog.prints
+                    and token.partition("-")[0] not in self.catalog.families
+                    and token not in prior_native and token not in self.codes
+                    and re.fullmatch(r"[A-Z0-9]{2,6}-EN0[0-9]{2}", token)):
+                self.weak_prior_code = token
+        # Two strong reads can recover a missing review field. They do
+        # not replace the identity and edition checks needed for a write.
+        if len(codes) == 1 and codes.keys() == other.keys():
+            token = next(iter(codes))
+            if min(codes[token], other[token]) >= .9:
+                self._repeat_code = token
+            elif min(codes[token], other[token]) >= .6 and max(codes[token], other[token]) >= .8:
+                self.recheck_print = token
         # A retry cannot independently verify its own pixels. Require the
         # exact title and code on both originals and accurate native heading.
         self.pair_verified = bool(
@@ -319,6 +345,34 @@ class Evidence:
                 self.signals["model"] = {cid}
         # Never turn a model output into a printing or an auto-accept signal.
 
+    def _review_numeric_code(self, cid):
+        """Keep an exact primary read alongside a competing numeric-zero glyph.
+
+        No prefix, language or digit is inferred. A real competing catalog
+        printing always vetoes the suggestion, even for the same identity.
+        """
+        observed = self.codes | self._prior_codes
+        if (self.weak_prior_code and self.signals["title"] == {cid}
+                and any(c.endswith(self.weak_prior_code[-6:]) and c in self.catalog.prints for c in self.codes)):
+            observed.discard(self.weak_prior_code)
+        if (len(observed) != 2 or self.model or self.needs_local_review()
+                or self.supported_ids() != {cid}):
+            return None
+        exact = {value for value in observed if value in self.catalog.prints}
+        if len(exact) != 1:
+            return None
+        code = next(iter(exact))
+        other = next(iter(observed - exact))
+        if (code not in self.codes or not re.fullmatch(r"[A-Z0-9]{2,6}-EN0[0-9]{2}", code)
+                or other != code[:-3] + "O" + code[-2:]
+                or {row[0] for row in self.catalog.prints[code]} != {cid}):
+            return None
+        # A weak code-only crop cannot supply identity without a second cue.
+        anchored = any(ids for key, ids in self.signals.items() if key != "code")
+        if self._strip_scores.get(code, 1.) < (.45 if anchored else .75):
+            return None
+        return code
+
     def fuse(self, report, *, frame=None, images_dir="data/images"):
         match = report.get("match_result") or {}
         old = (match.get("candidates") or [{}])[0]
@@ -351,10 +405,12 @@ class Evidence:
             require_review(report, abstain=True)
             return
         code = next(iter(self.codes)) if len(self.codes) == 1 else None
+        numeric = self._review_numeric_code(cid)
+        code = numeric or code
         variants = self.catalog.prints.get(code, ())
         lang = code.split("-")[1][:2] if code else None
         other_conflict = bool(title.get("card_id") not in (None, cid)
-                        or match.get("conflicting_evidence") or self.print_conflict or len(self.codes) > 1
+                        or match.get("conflicting_evidence")
                         or self.model == "conflict" or (ranked and ranked[0] != cid))
         read = report.get("best_ocr")
         raw = (getattr(read, "set_id", None) or "").strip().upper()
@@ -367,17 +423,31 @@ class Evidence:
             other_conflict = True
         if variants and not any(v[0] == cid for v in variants):
             other_conflict = True
+        if not numeric and (self.print_conflict or len(self.codes) > 1):
+            other_conflict = True
         conflict = bool(other_conflict or supported_ids - {cid})
         self.passcode_only_conflict = (conflict and not other_conflict
                                        and all(not ids - {cid} for key, ids in self.signals.items()
                                                if key != "passcode"))
-        supported = self.print_supported and code and variants and not conflict and lang in LANGS
+        language = report.get("language_analysis") or {}
+        repeated = (not self.print_supported and code and code == self._repeat_code
+                    and re.fullmatch(r"[A-Z0-9]{2,6}-EN[0-9]{3}", code)
+                    and {row[0] for row in variants} == {cid} and not self.needs_local_review())
+        if (numeric or repeated) and language.get("confidence", 0) >= .9 and language.get("language") != "EN":
+            conflict = True
+        supported = (self.print_supported or numeric or repeated) and code and variants and not conflict and lang in LANGS
         reason = report.get("capture_review") or ("hybrid_conflict" if conflict else "hybrid_review")
         details = dict(signals=sorted(k for k, v in self.signals.items() if v),
                        conflict=conflict, frames=self.frames, model=self.model,
                        codes=sorted(self.codes)[:3],
                        choices=[self.catalog.cards[k] for k in ranked])
-        if self.pair_verified and supported:
+        if numeric and supported:
+            details["numeric_code_review"] = True
+            details["codes"] = sorted(self.codes | self._prior_codes)
+            details["signals"].append("Exact catalog code read alongside O/0 ambiguity · confirm printing")
+        if repeated and supported:
+            details["signals"].append("Same code on both frames · confirm printing")
+        if self.pair_verified and supported and not numeric and not repeated:
             details["signals"].append("Title and code confirmed on both frames")
             details["confirmed_code"] = code
         # Never turn the only rarity in the catalog into a visual observation.
@@ -392,7 +462,9 @@ class Evidence:
                          and visual.get("temporal_support") and visual.get("rarity_confidence", 0) >= .95
                          and edition.get("edition") == "1st Edition" and edition.get("ink_ratio", 0) > 0
                          and report.get("orientation_angle") == 0 and report.get("frame_count") == 2)
-        if (self.allow_auto and not self.needs_local_review() and (not self.pair_verified or paired_finish) and match.get("auto_accept") and verified and supported and self.corroborated()
+        if (not numeric and not repeated and self.allow_auto and not self.needs_local_review()
+                and (not self.pair_verified or paired_finish) and match.get("auto_accept")
+                and verified and supported and self.corroborated()
                 and len(variants) == 1 and not self.model and not report.get("capture_review")
                 and not report.get("incomplete_index") and not match.get("ambiguity")
                 and old.get("set_code") == raw == code and match.get("language") == lang

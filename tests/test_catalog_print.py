@@ -96,6 +96,7 @@ def test_positive_and_negative_consensus(catalog, scenario, monkeypatch, tmp_pat
     (tmp_path / f"{CID}.jpg").touch()
     monkeypatch.setattr(cv2, "imread", lambda _: 1)
     monkeypatch.setattr(cp, "_aligned", lambda *_: (1, 30))
+    monkeypatch.setattr(cp, "_visible", lambda *_: True)
     monkeypatch.setattr(cp, "_below_card", lambda *_: scenario != "unexplained")
     serial = str(other if scenario in ("wrong_footer", "wrong_serial") else CID)
     data = words(CODE, confidence=.01 if scenario == "weak" else .95, serial=serial,
@@ -235,3 +236,139 @@ def test_partial_heading_needs_geometric_confirmation(catalog, tmp_path, monkeyp
     monkeypatch.setattr(finish_evidence, "_align", lambda *_: image)
     assert camera_read.recover_heading(scanner, image, catalog, "monster", tmp_path) == CID
     assert camera_read.recover_heading(scanner, image, catalog, "unrelated", tmp_path) is None
+
+
+@pytest.mark.parametrize("obstruction", ["", "art", "code", "title", "edition", "serial"])
+def test_warp_visibility_blocks_extrapolated_evidence(obstruction):
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("cv2")
+    card = np.full((1660, 1000, 4), 255, np.uint8)
+    card[:35, :35] = 0  # Cosmetic corner outside the evidence regions.
+    if obstruction:
+        left, top, _, _ = cp._REGIONS[obstruction]
+        card[top, left + 10, 3] = 254
+    assert {r for r in cp._REGIONS if not cp._visible(card, r)} == ({obstruction} if obstruction else set())
+    digit, edition, serial, code = cp._read(card, lambda patches: [("VISIBLE", .99)] * len(patches))
+    assert bool(digit) == bool(edition) == (obstruction != "edition")
+    assert bool(serial) == (obstruction not in ("edition", "serial"))
+    assert bool(code) == (obstruction != "code")
+
+
+def test_sift_permits_cosmetic_clip_but_requires_art():
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    reference = np.random.default_rng(42).integers(0, 256, (583, 400, 3), dtype=np.uint8)
+    frame = cv2.copyMakeBorder(reference, 20, 477, 20, 0, cv2.BORDER_CONSTANT)
+    card, inliers = cp._aligned(frame[:, :-8], reference)
+    assert inliers >= 10 and all(cp._visible(card, key) for key in cp._REGIONS)
+    card, _ = cp._aligned(frame[:, :-54], reference)
+    assert not cp._visible(card, "code")
+    assert cp._aligned(frame[:, :-120], reference) is None
+
+
+@pytest.mark.parametrize("case", [
+    "read", "multi", "catalogued", "different_prefix", "foreign", "language",
+    "wrong_owner", "different_digits", "classic_conflict", "prior_only", "unread", "title_conflict",
+])
+def test_numeric_zero_requires_exact_current_read_and_never_automates(catalog, case):
+    code = "BOX1-EN023"
+    alias = {"different_prefix": "BOXL-ENO23", "foreign": "BOX1-DEO23",
+             "different_digits": "BOX1-ENO24"}.get(case, "BOX1-ENO23")
+    catalog.prints[code].add(ROW)
+    catalog.codes_by_card[CID].add(code)
+    if case == "catalogued":
+        catalog.prints[alias].add(ROW)
+    if case == "multi":
+        catalog.prints[code].add((CID, "Rare", CID, "alternate"))
+    if case == "wrong_owner":
+        catalog.cards[999] = "Other Card"
+        catalog.prints[code].add((999, "Rare", CID, "collision"))
+    codes = [alias] if case in ("prior_only", "unread") else [code, alias]
+    evidence = Evidence(catalog, [["Sample Monster"], codes])
+    evidence.add_frame([["Sample Monster"], [code] if case == "prior_only" else [alias]])
+    report = {"capture_review": "possible_copy"}
+    if case == "language":
+        report["language_analysis"] = {"language": "DE", "confidence": .99}
+    if case == "classic_conflict":
+        report["strip_code"] = "BOX1-EN999"
+    if case == "title_conflict":
+        report["match_result"] = {"title_review": {"card_id": 999}}
+    evidence.fuse(report)
+    cp.verify(report, evidence, [], None, "")
+    match = report["match_result"]
+    assert not match["auto_accept"] and not match["candidates"]
+    assert match["suggestion"]["set_code"] == (code if case in ("read", "multi") else None)
+    if case == "multi":
+        assert len(match["hybrid"]["finish"]["printings"]) == 2
+
+
+@pytest.mark.parametrize("heading,score,accepted", [
+    ("", .01, False), ("", .7, False), ("", .95, True),
+    ("Sample Monster", .01, False), ("Sample Monster", .65, True),
+])
+def test_conflicting_letter_does_not_inflate_exact_digit_score(catalog, heading, score, accepted):
+    code, alias = "BOX1-EN023", "BOX1-ENO23"
+    catalog.prints[code].add(ROW)
+    evidence = Evidence(catalog, [[heading], [alias]])
+    evidence.add_camera_pair(([[heading], [code, alias]], {code: score, alias: .99}), None)
+    report = {}
+    evidence.fuse(report)
+    match = report["match_result"]
+    assert bool(match["suggestion"]["set_code"]) == accepted
+    assert not match["auto_accept"]
+
+
+@pytest.mark.parametrize("score,requires_art", [(.95, False), (.65, True)])
+def test_agreeing_code_without_title_stays_manual(catalog, score, requires_art, monkeypatch, tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    evidence = Evidence(catalog, [[], []])
+    evidence.add_camera_pair(([[""], [CODE]], {CODE: score}), ([[""], [CODE]], {CODE: .93}))
+    report = {}
+    evidence.fuse(report)
+    match = report["match_result"]
+    assert bool(match["suggestion"]["set_code"]) != requires_art
+    (tmp_path / f"{CID}.jpg").touch()
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: (1, 25))
+    monkeypatch.setattr(cp, "_visible", lambda *_: True)
+    monkeypatch.setattr(cp, "_read", lambda *_: words(CODE))
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    cp.verify(report, evidence, [1, 2], scanner, tmp_path)
+    assert match["suggestion"]["set_code"] == CODE
+    assert match is report["match_result"] and not match["auto_accept"]
+
+
+@pytest.mark.parametrize("competing", ["", "BOX1-DE023", "BOX2-EN023", "BOX1-EN024", "BOX1-ENO24"])
+def test_projected_multi_rarity_requires_exact_code_and_no_competitors(catalog, competing):
+    code = "BOX1-EN023"
+    alias = "BOX1-ENO23"
+    catalog.prints[code].update([ROW, (CID, "Rare", CID, "alternate")])
+    catalog.codes_by_card[CID].add(code)
+    evidence = Evidence(catalog, [["Sample Monster"], [alias]])
+    report = {}
+    evidence.fuse(report)
+    readings = [words(code), words(alias, competing)]
+    cp._projected_review(report, evidence, readings, None, "")
+    match = report["match_result"]
+    assert match["suggestion"]["set_code"] == (None if competing else code)
+    assert not match["auto_accept"]
+    if not competing:
+        assert len(match["hybrid"]["finish"]["printings"]) == 2
+
+
+@pytest.mark.parametrize("prior,score,expected", [
+    ("BAX1-EN023", .43, True), ("BAX1-EN023", .45, False), ("BAX1-EN024", .4, False),
+    ("BAX1-DE023", .4, False), ("SET2-EN023", .4, False),
+])
+def test_unlisted_prior_family_never_overrides_real_competitor(catalog, prior, score, expected):
+    code, alias = "BOX1-EN023", "BOX1-ENO23"
+    catalog.prints[code].add(ROW)
+    catalog.families.add("SET2")
+    evidence = Evidence(catalog, [["Sample Monster"], [code]])
+    evidence.add_camera_pair(([[""], [alias]], {alias: .83}), ([["Sample Monster"], [prior]], {prior: score}))
+    report = {}
+    evidence.fuse(report)
+    match = report["match_result"]
+    assert bool(match["suggestion"]["set_code"]) == expected
+    assert prior in evidence._prior_codes and evidence.print_conflict
+    assert not match["auto_accept"]
