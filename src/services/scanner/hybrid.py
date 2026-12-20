@@ -14,6 +14,7 @@ from src.core.utils import normalize_card_name
 from src.services.scanner.finish_evidence import concrete_rarity, finish_review, finish_for_manual_codes
 from src.services.scanner.local_readers import vision, qwen_read
 from src.services.scanner import localized
+from src.services.scanner.print_rank import PrintRank, identity_points
 
 CODE = re.compile(r"\b[A-Z0-9]{2,6}-(?:[A-Z]{1,3}[0-9]{2,4}|[0-9]{3})\b")
 LANGS = {"DE", "EN", "FR", "IT", "ES", "PT", "JP", "KR"}
@@ -209,6 +210,7 @@ class Evidence:
     def __init__(self, catalog, zones):
         self.catalog = catalog
         self.signals, self.codes, self.scores = catalog.collect(zones)
+        self.print_rank = PrintRank(catalog, self.signals, self.codes)
         self.frames = 1
         self.model = None
         self.model_attempted = False
@@ -321,7 +323,13 @@ class Evidence:
         return (self.primary_sources >= 2 or self.pair_verified) and len(self.supported_ids()) == 1 and not self.print_conflict
 
     def ranked(self):
-        return [cid for cid, score in self.scores.most_common(3) if score >= 25]
+        ranked = [cid for cid, score in self.scores.most_common(3) if score >= 25]
+        owner = self.print_rank.owner
+        if owner and self.print_rank.serial:
+            leaders = [cid for cid, _ in identity_points(self.signals)]
+            if leaders and leaders[0] == owner:
+                return list(dict.fromkeys(leaders + ranked))[:3]
+        return ranked
 
     def ask_model(self, frame):
         if self.model_attempted:
@@ -408,6 +416,7 @@ class Evidence:
             # A weak conventional winner or unresolved tie is not a suggestion.
             require_review(report, abstain=True)
             return
+        print_rank = self.print_rank.resolve(self, cid)
         code = next(iter(self.codes)) if len(self.codes) == 1 else None
         numeric = self._review_numeric_code(cid)
         code = numeric or code
@@ -445,6 +454,14 @@ class Evidence:
                        conflict=conflict, frames=self.frames, model=self.model,
                        codes=sorted(self.codes)[:3],
                        choices=[self.catalog.cards[k] for k in ranked])
+        if print_rank.get("ranked_print_auto") and (
+                old.get("card_id") not in (None, cid) or title.get("card_id") not in (None, cid)
+                or verified not in (None, cid) or match.get("conflicting_evidence")
+                or (digits.isdecimal() and int(digits) != cid)
+                or getattr(read, "conflicting_reads", False)
+                or any(c and c not in self.codes for c in conflicts)):
+            print_rank["ranked_print_auto"] = False
+        details.update(print_rank)
         if numeric and supported:
             details["numeric_code_review"] = True
             details["codes"] = sorted(self.codes | self._prior_codes)

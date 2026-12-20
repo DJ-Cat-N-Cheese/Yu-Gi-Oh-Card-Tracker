@@ -3,7 +3,7 @@
 import re
 
 from src.core.utils import normalize_card_name
-from src.services.scanner.localized import language
+from src.services.scanner.localized import MODERN, PRINT, language
 
 
 def review_printings(item, cache):
@@ -94,6 +94,25 @@ def review_printings(item, cache):
                 add(card.id, card.name, code, printing.set_rarity or "Unknown",
                     printing.image_id, printing.variant_id, "catalog", getattr(printing, "set_name", "") or "")
 
+    # A translated heading and a literal full code may survive even when a
+    # secondary crop disagrees. Offer only comparison rows, never an English
+    # variant ID or an inferred physical code. Keep legacy numbering separate.
+    if (not rows and cid and cards and local and not physical and len(codes) == 1
+            and "title" in (hybrid.get("signals") or ())):
+        token = next(iter(codes))
+        parsed = PRINT.fullmatch(token)
+        if (parsed and parsed[2] in MODERN and len(parsed[3]) == 3
+                and language(token) == local.get("title_language") == locale != "EN"):
+            reference = f"{parsed[1]}-EN{parsed[3]}"
+            owners = {c.id for group in groups for c in group for p in c.card_sets or ()
+                      if (p.set_code or "").strip().upper() in (reference, token)}
+            if owners == {cid}:
+                for card in cards:
+                    for printing in card.card_sets or ():
+                        if (printing.set_code or "").strip().upper() == reference:
+                            add(cid, card.name, token, printing.set_rarity or "Unknown",
+                                printing.image_id, None, "reference", getattr(printing, "set_name", "") or "")
+
     for row in rows.values():
         owner = row["card_id"]
         images = art.get(owner, ())
@@ -144,11 +163,19 @@ def review_options(item, cache):
 
 def recommended_index(item, rows):
     """Suggest one whole tuple for human review, never break ties by list order."""
-    if not rows or any(row.get("manual_identity") for row in rows):
+    if not rows:
         return None
     hybrid = item.raw_metadata.get("hybrid") or {}
     finish = hybrid.get("finish") or {}
     codes = {c.strip().upper() for c in hybrid.get("codes") or () if isinstance(c, str) and c.strip()}
+    # Preserve alternate identities for explicit correction, but a corroborated
+    # foreground reading can preselect its own row for human confirmation.
+    literal = hybrid.get("ranked_print")
+    if any(row.get("manual_identity") for row in rows) and not (
+            hybrid.get("ranked_print_auto") and literal and literal in codes
+            and any(row["card_id"] == item.card_id and row["set_code"] == literal for row in rows)):
+        return None
+    hint = hybrid.get("catalog_print_hint") if not item.set_code and not hybrid.get("localized") else None
     confirmed = hybrid.get("confirmed_code") or item.set_code
     choices = hybrid.get("choices") or ()
     leading_title = normalize_card_name(choices[0]) if choices else ""
@@ -168,7 +195,7 @@ def recommended_index(item, rows):
         similar = owner == item.card_id and code in numeric
         finish_match = (finish.get("card_id") == owner and finish.get("set_code") == code
                         and row["rarity"] in (finish.get("suggested") or ()))
-        return (owner == item.card_id, code == confirmed, code in codes, similar,
+        return (owner == item.card_id, code == confirmed, code in codes, similar, code == hint,
                 bool(leading_title and normalize_card_name(row["name"]) == leading_title),
                 finish_match)
 
@@ -180,7 +207,7 @@ def recommended_index(item, rows):
     selected = rows[index]
     if regions and regions != {selected["language_hint"]}:
         return None
-    if codes and selected["set_code"] not in (codes | numeric | {confirmed}):
+    if codes and selected["set_code"] not in (codes | numeric | {confirmed, hint}):
         # A conflicting, unmatched code may indicate a different language
         # or printing. Keep the title options visible for a manual choice.
         return None
