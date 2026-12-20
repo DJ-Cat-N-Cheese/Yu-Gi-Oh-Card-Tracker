@@ -167,7 +167,24 @@ REVIEW_QUEUE_CSS_JS = """
     display: grid;
     place-items: center;
 }
-.oy-print-hero .oy-print-art { width: clamp(84px, 30%, 128px); }
+/* Let the controls wrap under both photos together, even inside a narrow panel. */
+.oy-review-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 8px;
+    flex: 2 1 400px;
+    min-width: 0;
+}
+.oy-review-actions { flex: 1 1 238px; min-width: 0; }
+.oy-review-reference .oy-print-art {
+    width: 100%;
+    max-width: 268px;
+    border-radius: 8px;
+}
+.oy-review-pair .oy-review-frame img { width: 100%; object-fit: contain; }
+.oy-review-reference:has(img:not([hidden])) .oy-no-art,
+.oy-review-reference:not(:has(img:not([hidden]))) .oy-art-note { display: none; }
 .oy-print-art img { position: absolute; width: 100%; height: 100%; object-fit: contain; }
 .oy-review-item-row {
     min-height: 48px;
@@ -355,7 +372,8 @@ def _has_variants(rows, row):
 
 def _catalog_details(row, *, heading=None, show_print=True, variant=False):
     """Share the same visual identity between the suggestion and its alternatives."""
-    _catalog_art(row.get("display_image_id") or row.get("image_id"), row["name"], eager=bool(heading))
+    if not heading:
+        _catalog_art(row.get("display_image_id") or row.get("image_id"), row["name"])
     with ui.column().classes("min-w-0 flex-1 gap-1"):
         if heading:
             with ui.row().classes("items-center gap-1 text-purple-200"):
@@ -467,6 +485,8 @@ class UncertaintyReviewPanel:
         self.manual_results: List[Dict[str, Any]] = []
         # The body is rebuilt on every refresh (search, pick): remember whether the picker is open (#625).
         self.manual_expanded: bool = False
+        self._info_item_id: Optional[str] = None
+        self._reference_box = None
         self._scan_choice: Optional[_ScanChoice] = None
         self._manual_override_active = False
         self.override_card_id: Optional[int] = None
@@ -1266,8 +1286,8 @@ class UncertaintyReviewPanel:
                     on_click=lambda: self.discard_focused(item.id),
                 ).props("dense outline color=negative").classes("oy-review-touch text-xs px-3")
 
-        # Crop Preview + Candidates Split
-        with ui.row().classes("w-full gap-4 flex-wrap md:flex-nowrap items-start"):
+        # Keep the original frame and catalog art together.
+        with ui.row().classes("w-full gap-4 flex-wrap items-start"):
             # Preview Image (non-blocking: disk reads offloaded via run.io_bound)
             # Never render an old scan's catalog, warp, URL or debug path as camera evidence.
             scan = item.source == "scan"
@@ -1281,23 +1301,30 @@ class UncertaintyReviewPanel:
                     )
                 except RuntimeError:
                     loading = False
-            with ui.column().classes("w-full md:w-1/3 items-center gap-1 min-w-0"):
-                source_label = "Uploaded image" if item.source_detail == "upload" else "Camera frame"
-                if not scan or item.source_detail == "upload":
+            with ui.element("div").classes("oy-review-pair" if scan else "w-full md:w-1/3"):
+                with ui.column().classes("w-full items-center gap-1 min-w-0"):
+                    source_label = "Uploaded image" if item.source_detail == "upload" else "Camera frame"
                     ui.label(source_label if scan else "Import preview").classes("text-[11px] uppercase tracking-wider text-gray-400")
-                if thumb_src:
-                    if scan:
-                        self._frame_button(thumb_src, source_label)
+                    if thumb_src:
+                        if scan:
+                            self._frame_button(thumb_src, source_label)
+                        else:
+                            ui.image(thumb_src).props("fit=contain").classes("w-full h-72 object-contain rounded")
+                    elif loading:
+                        ui.spinner()
                     else:
-                        ui.image(thumb_src).props("fit=contain").classes("w-full h-72 object-contain rounded")
-                elif loading:
-                    ui.spinner()
-                else:
-                    with ui.column().classes("h-48 items-center justify-center text-gray-500"):
-                        ui.icon("image_not_supported", size="lg")
-                        ui.label(f"{source_label} unavailable" if scan else "No preview").classes("text-xs")
+                        with ui.column().classes("h-48 items-center justify-center text-gray-500"):
+                            ui.icon("image_not_supported", size="lg")
+                            ui.label(f"{source_label} unavailable" if scan else "No preview").classes("text-xs")
 
-            with ui.column().classes("w-full md:w-2/3 min-w-0 gap-2"):
+                self._reference_box = None
+                if scan:
+                    self._reference_box = ui.column().classes(
+                        "oy-review-reference w-full items-center gap-1 min-w-0").props("aria-live=polite")
+                    if not inline:
+                        self._show_reference(self.override_name, self.override_image_id)
+
+            with ui.column().classes("oy-review-actions gap-2"):
                 self._finish_box = None
                 self._choice_container = None
                 if inline:
@@ -1310,7 +1337,12 @@ class UncertaintyReviewPanel:
                 else:
                     ui.label("Search for a card below.").classes("text-xs text-gray-400")
 
-        with ui.expansion("Info", icon="info_outline", value=False).classes("w-full bg-gray-800/40 rounded"):
+        def remember_info(event):
+            if self.focused_item_id == item.id:
+                self._info_item_id = item.id if event.value else None
+
+        with ui.expansion("Info", icon="info_outline", value=self._info_item_id == item.id,
+                          on_value_change=remember_info).classes("w-full bg-gray-800/40 rounded"):
             if item.source == "scan":
                 confidence = f" · {item.overall_confidence:.0%}" if item.overall_confidence > 0 else ""
                 ui.label(f"{reason_lbl}{confidence}").classes("text-xs text-gray-400")
@@ -1417,8 +1449,24 @@ class UncertaintyReviewPanel:
                         on_click=lambda: self.apply_manual_override(item.id),
                     ).props("dense color=positive").classes("oy-review-touch px-4 font-bold")
 
+    def _show_reference(self, name, image_id, *, prompt=False):
+        if self._reference_box is None:
+            return
+        self._reference_box.clear()
+        with self._reference_box:
+            ui.label("Catalog reference").classes("text-[11px] uppercase tracking-wider text-gray-400")
+            if prompt:
+                ui.label("Choose a printing to compare").classes(
+                    "w-full py-12 rounded-lg bg-gray-800 text-center text-sm text-gray-400")
+            else:
+                _catalog_art(image_id, name, eager=True)
+                ui.label("Artwork unavailable").classes("oy-no-art text-xs text-gray-400 text-center")
+                ui.label("Artwork only · verify the finish").classes("oy-art-note text-xs text-gray-400 text-center")
+
     def _render_scan_choice(self, item: ReviewItem) -> None:
         if self._manual_override_active:
+            self._show_reference(self.override_name, self.override_image_id)
+
             def restore():
                 if self.focused_item_id == item.id:
                     self._sync_override_from_item(item)
@@ -1439,6 +1487,7 @@ class UncertaintyReviewPanel:
         if not choice.rows:
             card = _card_index().get(item.card_id)
             arts = getattr(card, "card_images", None) or []
+            self._show_reference(item.name, arts[0].id if len(arts) == 1 else None)
             if card:
                 with ui.element("div").classes("oy-print-hero"):
                     _catalog_details(dict(name=card.name, image_id=arts[0].id if len(arts) == 1 else None),
@@ -1455,6 +1504,9 @@ class UncertaintyReviewPanel:
                         for p in choice.rows}) == 1
         rarity_only = (same_art and len({p["set_code"] for p in choice.rows}) == 1
                        and len({p["rarity"] for p in choice.rows}) == len(choice.rows))
+        reference = selected or (choice.rows[0] if same_art else {})
+        self._show_reference(reference.get("name"), reference.get("display_image_id") or reference.get("image_id"),
+                             prompt=not reference)
         if selected or same_art:
             with ui.element("div").classes("oy-print-hero"):
                 if selected:
@@ -1594,6 +1646,8 @@ class UncertaintyReviewPanel:
             box.clear()
             with box:
                 self._render_scan_choice(self.get_focused_item())
+        elif getattr(self, "_reference_box", None) is not None:
+            self._show_reference(self.override_name, self.override_image_id)
 
     def _edit_print_field(self, field: str, value: str) -> None:
         if getattr(self, field) != value:
