@@ -112,6 +112,7 @@ def require_individual_confirmation(result: dict, reason: str) -> None:
     signal = "Repeated identity" if reason == "same_card_again" else "Recovered scan"
     evidence = result.get("hybrid") or dict(signals=[signal], choices=[], frames=result.get("frame_count", 1),
                                             codes=[], conflict=False)
+    evidence = {k: v for k, v in evidence.items() if k != "finish"}
     result.update(ambiguity_flag=True, auto_accept=False, review_reason=reason,
                   hybrid=evidence, hybrid_verified=False, candidates=[], set_code=None, rarity="Unknown",
                   language="Unknown", edition="Unknown", first_edition=False, image_id=None, variant_id=None,

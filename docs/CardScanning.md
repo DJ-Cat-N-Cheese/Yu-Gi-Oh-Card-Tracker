@@ -101,6 +101,18 @@ The camera status shows queued and skipped proposals, pending reviews, the last 
 
 ## 5. Multi-Frame Rarity, Edition, Language & Alt-Art Recognition
 
+### Reviewing a set code with several rarities
+
+When the same card and exact printed set code have multiple catalog variants, the scanner sends the item to individual review. **Check first** shows a visual suggestion when available. Choose **Printing** to select a specific catalog row, including its artwork and variant ID. Confirm language and edition before applying the override. Changing the code clears the selected rarity and IDs. If the catalog only has placeholders, type the actual rarity manually. The local queue keeps the suggestion and the confirmed choice separately.
+
+If the hybrid reader identifies a single-art card but cannot read its set code, use **Confirm printed set code to check finish**. The code starts blank. Choosing a code shows only hints for that exact printing group. Changing it clears the selected printing, language and edition. No code is inferred from foil or catalog availability.
+
+The hybrid and conventional workers align the original frame to locally cached artwork using OpenCV SIFT. This step performs no downloads. It checks for repeating diagonal sparkles, whether they appear confined to the artwork, and whether warm lettering accompanies fine regular texture or a smooth highlight. Foil patterns depend on lighting and angle. Tilt the card under diffuse light and inspect the frame, lettering and surface before choosing. A shared visual family may have more than one suggested rarity. All catalog choices remain accessible, including finishes the detector cannot identify.
+
+Missing images, uncertain alignment, conflicting evidence, multiple artworks, weak light or glare can leave the suggestion blank. Visual inspection cannot distinguish Common from Short Print. Suggestions never count as another exposure or enable automatic or bulk acceptance. The scan API preserves its ranked candidates with the ambiguity flag for explicit selection.
+
+### Conventional burst classifier
+
 `MultiFrameRarityClassifier` (`src/services/scanner/rarity_classifier.py`) operates in canonical `600×875` warped card space using pure NumPy (with optional OpenCV acceleration):
 
 ### 6 Canonical Visual Rarity Tiers
@@ -116,7 +128,7 @@ Database rarity strings are mapped into six visual tiers:
 * Extracts per-frame and temporal features across a short burst (two frames in hands-free mode, up to five in the worker): specular highlight centroid travel, 96×96 directional FFT ratios (diagonal Secret Rare crosshatch vs. cardinal texture), LAB chroma/luminance variance across `roi_art`, `roi_name`, and outer border strips.
 * **Database-Constrained Resolution (`constrain_with_db_rarities`)**:
   * **Single-rarity printing**: If the matched set code only exists in one rarity in the database, the printing resolves deterministically without guessing.
-  * **Multi-rarity printing (e.g., `RA01` / Rarity Collection sets)**: Auto-accepts **only** when `frame_count >= 2`, top probability `>= 0.95` (`DEFAULT_TAU_CONF`), and margin over runner-up `>= 0.45` (`DEFAULT_TAU_MARGIN`).
+  * **Multi-rarity printing (e.g., `RA01` / Rarity Collection sets)**: The classifier can nominate a tier **only** when `frame_count >= 2`, top probability `>= 0.95` (`DEFAULT_TAU_CONF`), and margin over runner-up `>= 0.45` (`DEFAULT_TAU_MARGIN`).
   * The winning visual tier must also lead before catalog filtering with at least half the total probability. A localized change in name brightness, artwork color or border color must exceed the background change by at least four LAB units in temporal standard deviation. Flat bursts and visual Common predictions stay in review for mixed-rarity printings.
   * **Single-frame safety guard**: Multi-rarity sets never auto-accept from a single frame—they always route to the Review Queue.
 * **Optional Local Calibration**: Users can calibrate a temperature-scaled `CalibratedLogReg` model to their specific webcam and lighting setup, saved locally to `data/rarity_calibration.json`.

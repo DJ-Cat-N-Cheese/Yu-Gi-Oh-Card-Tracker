@@ -20,6 +20,8 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 
 from pydantic import BaseModel, Field
 
+from src.services.scanner.finish_evidence import catalog_rows, concrete_rarity as _is_concrete_rarity
+
 logger = logging.getLogger(__name__)
 
 # Canonical uncertainty reason codes
@@ -106,10 +108,27 @@ def _normalize_rarity(value: Optional[str]) -> str:
     return cleaned if cleaned else "Unknown"
 
 
-def _is_concrete_rarity(value: Optional[str]) -> bool:
-    if not value:
-        return False
-    return str(value).strip().lower() not in {"", "unknown", "none", "?", "tbd"}
+def _check_finish_choice(item, override):
+    """Validate the entire row together, including alternate artwork and variant IDs."""
+    from src.services.ygo_api import ygo_service
+
+    finish = item.raw_metadata["hybrid"].get("finish")
+    cid = override["card_id"]
+    code = override["set_code"].strip().upper()
+    chosen = (cid, override["rarity"], override.get("image_id"), override.get("variant_id"))
+    if finish and cid == finish["card_id"] and any(p["set_code"] == code for p in finish["printings"]):
+        allowed = {(cid, row["rarity"], row["image_id"], row["variant_id"])
+                   for row in finish["printings"] if row["set_code"] == code}
+    else:
+        # A manual correction needs an exact local printing for the new identity.
+        allowed = catalog_rows(ygo_service._cards_cache, cid, code)
+        if not finish and len(allowed) <= 1:
+            return
+    missing = allowed and not any(_is_concrete_rarity(row[1]) for row in allowed)
+    manual = missing and chosen[2:] == (None, None)
+    if not _is_concrete_rarity(override["rarity"]) or (chosen not in allowed and not manual):
+        raise ValueError("Choose the exact rarity and artwork in Printing for this card and set code.")
+    override["set_code"] = code
 
 
 def _edition_to_first_ed(edition: Optional[str], first_edition: Optional[bool] = None) -> Tuple[str, bool]:
@@ -297,6 +316,8 @@ def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
                   "capture_error": "Recognition failed. "}.get(raw_reason, "")
         if scan_result["hybrid"].get("conflict"):
             prefix += "Evidence disagrees. "
+        if scan_result["hybrid"].get("finish") and len(distinct_rarities) > 1:
+            return REASON_AMBIGUOUS_RARITY, prefix + "Choose the printing, language and edition individually."
         return REASON_LOW_CONFIDENCE, prefix + "Check the identity and choose the printed variant, language and edition."
     if scan_result.get("title_only"):
         prefix = "Possible extra copy. " if raw_reason == "possible_copy" else ""
@@ -402,7 +423,7 @@ def build_candidates_from_scan_result(
         set_code = c.get("set_code")
         rarity = _normalize_rarity(c.get("rarity"))
         image_id = c.get("image_id")
-        key = (cid, set_code, rarity, image_id)
+        key = (cid, set_code, rarity, image_id, c.get("variant_id"))
         if key in seen_keys:
             continue
         seen_keys.add(key)
@@ -434,10 +455,10 @@ def build_candidates_from_scan_result(
     if rarity_candidates and built:
         top = built[0]
         for r in rarity_candidates:
-            key = (top.card_id, top.set_code, r, top.image_id)
-            if key in seen_keys:
+            if any((c.card_id, c.set_code, c.rarity) == (top.card_id, top.set_code, r) for c in built):
                 continue
-            seen_keys.add(key)
+            if len({c.image_id for c in built}) > 1 or any(c.variant_id for c in built):
+                continue
             built.append(
                 ReviewCandidate(
                     card_id=top.card_id,
@@ -840,6 +861,7 @@ class ReviewQueueService:
                     or override.get("edition") not in ("1st Edition", "Unlimited")
                     or override.get("first_edition") is not (override["edition"] == "1st Edition")):
                 raise ValueError("Confirm this card, printing, rarity, language and edition individually.")
+            _check_finish_choice(item, override)
         if item.raw_metadata.get("title_only") and (
             not override.get("set_code") or not _is_concrete_rarity(override.get("rarity"))
             or not override.get("language") or override["language"] == "Unknown"

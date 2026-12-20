@@ -33,6 +33,7 @@ from src.services.review_queue import (
     has_unresolved_rarity_or_printing,
 )
 from src.services.ygo_api import ygo_service
+from src.services.scanner.finish_evidence import concrete_rarity, for_code
 
 logger = logging.getLogger(__name__)
 
@@ -186,11 +187,11 @@ if (!window._oyReviewKeysBound) {
 
 
 def _printing(card: Any, s: Any) -> Dict[str, Any]:
-    first_img = card.card_images[0].id if card.card_images else None
+    first_img = card.card_images[0].id if len(card.card_images or []) == 1 else None
     return {
         "set_name": getattr(s, "set_name", "") or "",
         "set_code": s.set_code or "",
-        "rarity": s.set_rarity or "Common",
+        "rarity": s.set_rarity or "Unknown",
         "image_id": s.image_id or first_img,
         "variant_id": s.variant_id,
     }
@@ -232,8 +233,8 @@ def _default_card_search(query: str, language: str = "en", limit: int = 20) -> L
     found.sort(key=lambda f: (f[0], f[1]))
     matches: List[Dict[str, Any]] = []
     for _rank, _name, card, hits, printings in found[:limit]:
-        first_img = card.card_images[0].id if card.card_images else None
-        for p in hits or [{"set_name": "", "set_code": "", "rarity": "Common", "image_id": first_img, "variant_id": None}]:
+        first_img = card.card_images[0].id if len(card.card_images or []) == 1 else None
+        for p in hits or [{"set_name": "", "set_code": "", "rarity": "Unknown", "image_id": first_img, "variant_id": None}]:
             matches.append({"card_id": card.id, "name": card.name, **p, "sets": printings})
     return matches
 
@@ -367,15 +368,38 @@ class UncertaintyReviewPanel:
         self.override_card_id = item.card_id
         self.override_name = item.name
         self.override_set_code = item.set_code or ""
-        top_rarity = item.candidates[0].rarity if item.candidates else ""
-        self.override_rarity = "" if item.reason == REASON_AMBIGUOUS_RARITY else top_rarity
+        top = item.candidates[0] if item.candidates and not has_unresolved_rarity_or_printing(item) else None
+        self.override_rarity = top.rarity if top else ""
         self.override_language = item.language or "EN"
-        self.override_first_ed = None if item.raw_metadata.get("hybrid") else bool(item.first_edition)
+        self._confirm_printing = bool(item.raw_metadata.get("hybrid"))
+        self.override_first_ed = None if self._confirm_printing else bool(item.first_edition)
         self.override_condition = item.condition or "Near Mint"
-        self.override_image_id = item.candidates[0].image_id if item.candidates else None
-        self.override_variant_id = item.candidates[0].variant_id if item.candidates else None
+        self.override_image_id = top.image_id if top else None
+        self.override_variant_id = top.variant_id if top else None
         catalog_language = "en" if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else (item.language or "en").lower()
         self.override_printings = card_printings(item.card_id, catalog_language)
+        finish = (item.raw_metadata.get("hybrid") or {}).get("finish")
+        if finish:
+            # Include all exact rows even when the language catalog is no longer loaded.
+            codes = {p["set_code"] for p in finish["printings"]}
+            self.override_printings = list(finish["printings"]) + [
+                p for p in self.override_printings if p["set_code"].strip().upper() not in codes]
+            self._order_printings(finish)
+
+    def _order_printings(self, finish):
+        self.override_printings.sort(key=lambda p: (
+            p["set_code"] != self.override_set_code, p["rarity"] not in finish["suggested"]))
+
+    def _choose_code(self, code, finish):
+        if not code or self.override_card_id != finish["card_id"]:
+            return
+        self.override_set_code = code
+        self.override_image_id = self.override_variant_id = None
+        self.override_rarity = ""
+        self.override_language = "Unknown"
+        self.override_first_ed = None
+        self._order_printings(for_code(finish, self.override_card_id, code) or finish)
+        self.render_body.refresh()
 
     def move_focus(self, delta: int) -> Optional[ReviewItem]:
         items = self.get_visible_items()
@@ -474,7 +498,12 @@ class UncertaintyReviewPanel:
         self.selected_ids.discard(item_id)
         if self.on_resolve is not None:
             await _maybe_await(self.on_resolve([res]))
-        self.last_feedback = f"Resolved override: {res.name} ({res.set_code or '???'} · {res.rarity})"
+        self.last_feedback = f"Confirmed {res.name} ({res.set_code or '???'} · {res.rarity})"
+        item = self.queue_service.get_item(item_id)
+        metadata = (item.raw_metadata.get("hybrid") or {}) if item else {}
+        finish = for_code(metadata.get("finish"), res.card_id, res.set_code)
+        if finish and finish["suggested"] and (res.card_id, res.set_code) == (finish["card_id"], finish["set_code"]):
+            self.last_feedback += " · Suggested " + " / ".join(finish["suggested"])
         await self._notify_queue_changed()
         self.refresh()
         return res
@@ -855,7 +884,7 @@ class UncertaintyReviewPanel:
             ).classes("text-xs text-amber-200")
             rarity_select = ui.select(
                 options=rarity_options or ["Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare"],
-                value=rarity_options[0] if rarity_options else None,
+                value=None,
                 label="Explicit Rarity",
             ).props("outlined dense").classes("w-full")
 
@@ -970,7 +999,7 @@ class UncertaintyReviewPanel:
                         ui.label(" / ".join(evidence["choices"])).classes("text-sm text-purple-200")
                     if evidence.get("model"):
                         ui.label(f"Local Qwen · {evidence['model']}").classes("text-xs text-gray-300")
-                if is_ambig_rarity:
+                if is_ambig_rarity and item.candidates:
                     ui.label("Enter shortcut disabled for ambiguous rarity — press 1–5 or click an explicit rarity.").classes(
                         "text-[11px] text-amber-300"
                     )
@@ -1019,7 +1048,25 @@ class UncertaintyReviewPanel:
             # Candidate Printings (1..5)
             with ui.column().classes("w-full md:w-2/3 gap-2"):
                 ui.label("Catalog suggestions").classes("text-xs font-bold uppercase tracking-wider text-gray-400")
-                if not item.candidates:
+                stored = (item.raw_metadata.get("hybrid") or {}).get("finish")
+                self._finish_box = None
+                if stored and not stored["set_code"] and stored["card_id"] == self.override_card_id:
+                    codes = sorted({row["set_code"] for row in stored["printings"]})
+                    ui.select(codes, label="Confirm printed set code to check finish",
+                              value=self.override_set_code if self.override_set_code in codes else None,
+                              on_change=lambda e: self._choose_code(e.value, stored)).classes("w-full")
+                finish = for_code(stored, self.override_card_id, self.override_set_code)
+                if finish:
+                    with ui.column().classes("w-full gap-1") as self._finish_box:
+                        ui.label(f"{finish['set_code']} · choose a printing below").classes("font-bold text-white")
+                        if finish["signals"]:
+                            ui.label(" · ".join(finish["signals"])).classes("text-xs text-gray-300")
+                        if finish["suggested"]:
+                            ui.label("Check first · " + " / ".join(finish["suggested"])).classes("text-amber-200")
+                        ui.label(finish["reason"]).classes("text-xs text-gray-300")
+                        labels = sorted({p["rarity"] for p in finish["printings"] if concrete_rarity(p["rarity"])})
+                        ui.label(" · ".join(labels)).classes("text-xs text-purple-200")
+                elif not item.candidates:
                     ui.label("No automatic candidates — use Manual Search / Override below.").classes(
                         "text-xs text-gray-400 italic"
                     )
@@ -1051,18 +1098,18 @@ class UncertaintyReviewPanel:
                     with ui.column().classes("w-full gap-1 max-h-40 overflow-y-auto"):
                         for hit in self.manual_results:
                             ui.button(
-                                f"{hit['name']} ({hit.get('set_code') or 'No Set'} · {hit.get('rarity') or 'Common'}"
+                                f"{hit['name']} ({hit.get('set_code') or 'No Set'} · {hit.get('rarity') or 'Unknown'}"
                                 f"{' · ' + hit['set_name'] if hit.get('set_name') else ''})",
                                 on_click=lambda _=None, h=hit: self._select_manual_hit(h),
                             ).props("flat dense align=left color=white").classes("w-full oy-review-touch text-xs")
 
                 if self.override_printings:
-                    options = {i: f"{p['set_code'] or 'No Set'} · {p['rarity']}"
-                                  f"{' · ' + p['set_name'] if p.get('set_name') else ''}"
-                               for i, p in enumerate(self.override_printings)}
+                    options = {i: self._printing_label(p) for i, p in enumerate(self.override_printings)}
                     current = next((i for i, p in enumerate(self.override_printings)
-                                    if p["set_code"] == self.override_set_code and p["rarity"] == self.override_rarity), None)
-                    ui.select(options, label="Printing", value=current, with_input=True,
+                                    if p["set_code"] == self.override_set_code and p["rarity"] == self.override_rarity
+                                    and p.get("image_id") == self.override_image_id
+                                    and p.get("variant_id") == self.override_variant_id), None)
+                    self._printing_select = ui.select(options, label="Printing", value=current, with_input=True,
                               on_change=lambda e: self._select_printing(e.value)).props(
                         "dense outlined options-dense").classes("w-full")
 
@@ -1077,7 +1124,7 @@ class UncertaintyReviewPanel:
                         value=self.override_set_code,
                         on_change=lambda e: self._edit_print_field("override_set_code", e.value or ""),
                     ).props("dense outlined").classes("w-36")
-                    ui.input(
+                    self._rarity_input = ui.input(
                         label="Rarity",
                         value=self.override_rarity,
                         on_change=lambda e: self._edit_print_field("override_rarity", e.value or ""),
@@ -1146,12 +1193,24 @@ class UncertaintyReviewPanel:
         self.manual_results = await run.io_bound(self.card_search_fn, query)
         self.render_body.refresh()
 
+    def _printing_label(self, p):
+        label = f"{p['set_code'] or 'No Set'} · {p['rarity']}"
+        if p.get("set_name"):
+            label += " · " + p["set_name"]
+        if sum(q["set_code"] == p["set_code"] and q["rarity"] == p["rarity"]
+               for q in self.override_printings) > 1:
+            label += f" · art {p.get('image_id') or '?'} · {p.get('variant_id') or 'no variant ID'}"
+        return label
+
     def _select_manual_hit(self, hit: Dict[str, Any]) -> None:
         self.manual_expanded = True
+        if getattr(self, "_confirm_printing", False):
+            self.override_language = "Unknown"
+            self.override_first_ed = None
         self.override_card_id = hit.get("card_id")
         self.override_name = str(hit.get("name") or "")
         self.override_set_code = str(hit.get("set_code") or "")
-        self.override_rarity = str(hit.get("rarity") or "")
+        self.override_rarity = hit["rarity"] if concrete_rarity(hit.get("rarity")) else ""
         self.override_image_id = hit.get("image_id")
         self.override_variant_id = hit.get("variant_id")
         self.override_printings = list(hit.get("sets") or [])
@@ -1162,14 +1221,25 @@ class UncertaintyReviewPanel:
             setattr(self, field, value)
             self.override_variant_id = None
             self.override_image_id = None
+            if getattr(self, "_printing_select", None):
+                self._printing_select.set_value(None)
+            if field == "override_set_code":
+                self.override_rarity = ""
+                if getattr(self, "_rarity_input", None):
+                    self._rarity_input.set_value("")
+                if getattr(self, "_finish_box", None):
+                    self._finish_box.set_visibility(False)
 
     def _select_printing(self, index: Optional[int]) -> None:
         """Fills set code, rarity and image from one printing of the chosen card (#629)."""
         if index is None or not (0 <= index < len(self.override_printings)):
             return
         p = self.override_printings[index]
+        if getattr(self, "_confirm_printing", False) and self.override_set_code != p["set_code"]:
+            self.override_language = "Unknown"
+            self.override_first_ed = None
         self.override_set_code = p["set_code"]
-        self.override_rarity = p["rarity"]
+        self.override_rarity = p["rarity"] if concrete_rarity(p["rarity"]) else ""
         self.override_image_id = p.get("image_id")
         self.override_variant_id = p.get("variant_id")
         self.manual_expanded = True
