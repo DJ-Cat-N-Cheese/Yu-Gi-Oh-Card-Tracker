@@ -1,0 +1,72 @@
+from types import SimpleNamespace
+
+from src.services.review_catalog import review_printings
+from src.services.review_queue import ReviewItem
+
+
+def printing(code, variant="one", image=123):
+    return SimpleNamespace(set_code=code, set_rarity="Rare", variant_id=variant, image_id=image)
+
+
+def card(*rows, cid=123, name="Sample"):
+    return SimpleNamespace(id=cid, name=name, card_sets=rows)
+
+
+def scan(cid=123, name="Sample", **hybrid):
+    return ReviewItem(card_id=cid, name=name, language="Unknown", raw_metadata={"hybrid": hybrid})
+
+
+def test_exact_detected_codes_preserve_art_and_variants_without_mutating_scan():
+    item = scan(codes=["MAMO-EN022", "MAMO-ENO22"], conflict=True)
+    before = item.model_dump()
+    first = printing("MAMO-EN022")
+    cache = {"en": [card(first, printing("MAMO-EN022", "two", None), printing("MAMO-EN023"))],
+             "fr": [card(first)]}
+    rows = review_printings(item, cache)
+    assert {(p["variant_id"], p["image_id"]) for p in rows} == {("one", 123), ("two", None)}
+    assert len(rows) == 2
+    assert item.model_dump() == before
+    item.set_code = "MAMO-EN024"
+    assert not review_printings(item, cache)
+
+
+def test_translated_title_only_and_shared_alias():
+    cache = {"en": [card(printing("ABC-EN001"), printing("XYZ-EN001"))], "de": [card(name="Beispiel")]}
+    item = scan(None, "BEISPIEL")
+    assert [r["set_code"] for r in review_printings(item, cache)] == ["ABC-EN001", "XYZ-EN001"]
+    cache["de"].append(card(cid=456, name="Beispiel"))
+    assert not review_printings(item, cache)
+
+
+def test_only_code_can_supply_identity_but_conflicting_known_identity_is_unsafe():
+    cache = {"en": [card(printing("CORI-EN047")), card(cid=456, name="Other")]}
+    item = scan(None, "Unknown Card")
+    assert not review_printings(item, cache)
+    item.set_code = "cori-en047"
+    assert review_printings(item, cache)[0]["card_id"] == 123
+    item.card_id = 456
+    assert not review_printings(item, cache)
+    item.card_id = 123
+    item.name = "Other"
+    assert not review_printings(item, cache)
+
+
+def test_saved_rows_override_catalog_for_same_code_and_survive_unload():
+    row = dict(set_code="CORI-EN100", image_id=123, rarity="Super Rare", variant_id="saved")
+    item = scan(finish=dict(card_id=123, printings=[row]))
+    cache = {"en": [card(printing("CORI-EN100"))]}
+    assert review_printings(item, cache) == review_printings(item, {})
+    assert [p["variant_id"] for p in review_printings(item, cache)] == ["saved"]
+
+
+def test_localized_title_never_substitutes_reference_variant():
+    local = dict(language="DE", title_language="DE")
+    item = scan(localized=local)
+    cache = {"en": [card(printing("ABC-EN001"))]}
+    assert not review_printings(item, cache)
+    row = dict(set_code="ABC-DE001", rarity="Rare", image_id=123, variant_id=None)
+    local.update(physical_code="ABC-DE001", reference_code="ABC-EN001")
+    item = scan(localized=local, finish=dict(card_id=123, printings=[row]))
+    result, = review_printings(item, cache)
+    assert (result["set_code"], result["language_hint"], result["variant_id"]) == ("ABC-DE001", "DE", None)
+    assert result["provenance"] == "reference"
