@@ -322,7 +322,7 @@ class UncertaintyReviewPanel:
         self.override_set_code: str = ""
         self.override_rarity: str = ""
         self.override_language: str = "EN"
-        self.override_first_ed: bool = False
+        self.override_first_ed: Optional[bool] = False
         self.override_condition: str = "Near Mint"
         self.override_image_id: Optional[int] = None
         self.override_variant_id: Optional[str] = None
@@ -370,11 +370,11 @@ class UncertaintyReviewPanel:
         top_rarity = item.candidates[0].rarity if item.candidates else ""
         self.override_rarity = "" if item.reason == REASON_AMBIGUOUS_RARITY else top_rarity
         self.override_language = item.language or "EN"
-        self.override_first_ed = bool(item.first_edition)
+        self.override_first_ed = None if item.raw_metadata.get("hybrid") else bool(item.first_edition)
         self.override_condition = item.condition or "Near Mint"
         self.override_image_id = item.candidates[0].image_id if item.candidates else None
         self.override_variant_id = item.candidates[0].variant_id if item.candidates else None
-        catalog_language = "en" if item.raw_metadata.get("title_only") else (item.language or "en").lower()
+        catalog_language = "en" if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else (item.language or "en").lower()
         self.override_printings = card_printings(item.card_id, catalog_language)
 
     def move_focus(self, delta: int) -> Optional[ReviewItem]:
@@ -457,7 +457,7 @@ class UncertaintyReviewPanel:
             "rarity": self.override_rarity.strip() or "Unknown",
             "language": self.override_language or "EN",
             "first_edition": bool(self.override_first_ed),
-            "edition": "1st Edition" if self.override_first_ed else "Unlimited",
+            "edition": None if self.override_first_ed is None else ("1st Edition" if self.override_first_ed else "Unlimited"),
             "condition": self.override_condition or "Near Mint",
             "image_id": self.override_image_id,
             "variant_id": self.override_variant_id,
@@ -961,6 +961,15 @@ class UncertaintyReviewPanel:
                 ui.label(item.reason_detail or "Verify printing details before committing.").classes(
                     "text-xs text-amber-200" if is_ambig_rarity else "text-xs text-gray-300"
                 )
+                evidence = item.raw_metadata.get("hybrid")
+                if evidence:
+                    signals = ", ".join(evidence["signals"]) or "Approximate match"
+                    codes = ", ".join(evidence["codes"]) or "Unreadable print"
+                    ui.label(f"{signals} · {codes} · {evidence['frames']} frame(s)").classes("text-xs text-gray-300")
+                    if evidence["choices"]:
+                        ui.label(" / ".join(evidence["choices"])).classes("text-sm text-purple-200")
+                    if evidence.get("model"):
+                        ui.label(f"Local Qwen · {evidence['model']}").classes("text-xs text-gray-300")
                 if is_ambig_rarity:
                     ui.label("Enter shortcut disabled for ambiguous rarity — press 1–5 or click an explicit rarity.").classes(
                         "text-[11px] text-amber-300"
@@ -998,13 +1007,14 @@ class UncertaintyReviewPanel:
                 except RuntimeError:
                     pass
             with ui.column().classes("w-full md:w-1/3 items-center bg-black/50 rounded p-2 border border-gray-800"):
-                ui.label("Camera frame" if scan else "Import preview").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
+                source_label = "Uploaded image" if item.source_detail == "upload" else "Camera frame"
+                ui.label(source_label if scan else "Import preview").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
                 if thumb_src:
                     ui.image(thumb_src).props("fit=contain").classes("w-full max-h-72 object-contain rounded")
                 else:
                     with ui.column().classes("h-48 items-center justify-center text-gray-500"):
                         ui.icon("image_not_supported", size="lg")
-                        ui.label("Camera frame unavailable" if scan else "No preview").classes("text-xs")
+                        ui.label(f"{source_label} unavailable" if scan else "No preview").classes("text-xs")
 
             # Candidate Printings (1..5)
             with ui.column().classes("w-full md:w-2/3 gap-2"):
@@ -1021,7 +1031,7 @@ class UncertaintyReviewPanel:
         with ui.expansion(
             "Manual Search / Override Picker",
             icon="search",
-            value=self.manual_expanded,
+            value=self.manual_expanded or bool(item.raw_metadata.get("hybrid")),
             on_value_change=lambda e: setattr(self, "manual_expanded", bool(e.value)),
         ).classes("w-full mt-3 bg-gray-800/60 rounded border border-gray-700"):
             with ui.column().classes("w-full gap-2 p-2"):
@@ -1065,17 +1075,17 @@ class UncertaintyReviewPanel:
                     ui.input(
                         label="Set Code",
                         value=self.override_set_code,
-                        on_change=lambda e: setattr(self, "override_set_code", e.value or ""),
+                        on_change=lambda e: self._edit_print_field("override_set_code", e.value or ""),
                     ).props("dense outlined").classes("w-36")
                     ui.input(
                         label="Rarity",
                         value=self.override_rarity,
-                        on_change=lambda e: setattr(self, "override_rarity", e.value or ""),
+                        on_change=lambda e: self._edit_print_field("override_rarity", e.value or ""),
                     ).props("dense outlined").classes("w-40")
 
                 with ui.row().classes("w-full items-center gap-2 flex-wrap"):
                     ui.select(
-                        (["Unknown"] if item.raw_metadata.get("title_only") else []) + ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
+                        (["Unknown"] if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else []) + ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
                         label="Lang",
                         value=self.override_language,
                         on_change=lambda e: setattr(self, "override_language", e.value),
@@ -1086,11 +1096,17 @@ class UncertaintyReviewPanel:
                         value=self.override_condition,
                         on_change=lambda e: setattr(self, "override_condition", e.value),
                     ).props("dense outlined").classes("w-36")
-                    ui.checkbox(
-                        "1st Edition",
-                        value=self.override_first_ed,
-                        on_change=lambda e: setattr(self, "override_first_ed", bool(e.value)),
-                    ).props("dense")
+                    if item.raw_metadata.get("hybrid"):
+                        ui.select({False: "Unlimited", True: "1st Edition"}, label="Edition",
+                                  value=self.override_first_ed,
+                                  on_change=lambda e: setattr(self, "override_first_ed", e.value)
+                                  ).props("dense outlined").classes("w-40")
+                    else:
+                        ui.checkbox(
+                            "1st Edition",
+                            value=self.override_first_ed,
+                            on_change=lambda e: setattr(self, "override_first_ed", bool(e.value)),
+                        ).props("dense")
                     ui.space()
                     ui.button(
                         "Apply Override",
@@ -1140,6 +1156,12 @@ class UncertaintyReviewPanel:
         self.override_variant_id = hit.get("variant_id")
         self.override_printings = list(hit.get("sets") or [])
         self.render_body.refresh()
+
+    def _edit_print_field(self, field: str, value: str) -> None:
+        if getattr(self, field) != value:
+            setattr(self, field, value)
+            self.override_variant_id = None
+            self.override_image_id = None
 
     def _select_printing(self, index: Optional[int]) -> None:
         """Fills set code, rarity and image from one printing of the chosen card (#629)."""

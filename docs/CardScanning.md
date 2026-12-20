@@ -13,6 +13,18 @@ Key architectural pillars:
 
 ---
 
+### Hybrid recognition
+
+In **Scan Cards → settings**, macOS defaults to **Hybrid recognition**. Source checkouts need Swift and Vision from the Xcode command line tools. The macOS build bundles the native helper. The fast reader runs while the more accurate reader warms separately in the background (up to 210 seconds). The live status shows the active reader. Other systems default to conventional recognition. If Vision is warming, unavailable or unsupported, hybrid scans use the selected conventional engine and require review. Turn hybrid off to restore the conventional acceptance policy.
+
+* **Live** reads the central card and its print strip directly from the rotated camera frame. It enhances dim exposures for reading only. A matching burst frame can corroborate identity. Unreadable upright frames get one upside-down retry. Two consistent exact signals among title, passcode and catalog set code allow a quick provisional result. Otherwise the scanner also runs the conventional pipeline, including configured artwork checks.
+* **Thorough live scans** always runs conventional recognition alongside the hybrid checks. File uploads use thorough mode whenever hybrid is enabled.
+* Review shows catalog suggestions, observed codes and disagreements. Check the original card, select its printing and rarity, then confirm the language and edition. Hybrid suggestions cannot be batch accepted. Only a conventional automatic match with verified identity, independent matching code, unique matching variant, certain language and edition and no conflicting evidence can pass automatically.
+
+**Local Qwen** is optional and off each time you open the page. Enable it only with a trusted local OpenAI-compatible server running Qwen3-VL-2B-Instruct at `127.0.0.1:18093/v1/chat/completions` supporting structured JSON replies. This sends the unresolved image (including visible surroundings) and up to three candidate names to that process. Check its logging and retention settings. The scanner follows no redirects and supplies no tools. Only catalog matches can contribute suggestions. Model output never supplies a printing or authorizes an add. A request can add up to six seconds to a scan. After failure the scanner backs off for 30 seconds.
+
+The readers add no image archive. Existing raw and debug save settings still apply. Camera presence, stability and duplicate checks run before recognition on original pixels. If a dim frame never triggers, improve lighting or use a manual capture.
+
 ## 2. Hardware & Compute Setup
 
 ### Requirements

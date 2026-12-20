@@ -75,6 +75,9 @@ class ScanResult(BaseModel):
     candidates: List[Dict[str, Any]] = Field(default_factory=list) # List of potential matches
     preview_key: Optional[str] = None
     title_only: bool = False
+    hybrid: Optional[Dict[str, Any]] = None
+    hybrid_verified: bool = False
+    uploaded: bool = False
     scan_image_path: Optional[str] = None # Path to the temporary warped image
     raw_image_path: Optional[str] = None # Path to the temporary raw image
     # Calibrated per-field confidence & routing metadata (Arch C)

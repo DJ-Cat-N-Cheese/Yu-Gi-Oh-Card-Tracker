@@ -24,6 +24,7 @@ cv2 = lazy_module("cv2")  # imported on first use (#613); None when not installe
 
 from src.services.scanner.previews import CapturePreviews
 from src.services.scanner.title_review import read_title
+from src.services.scanner import hybrid
 from src.services.scanner.models import (
     ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent,
     CandidatePrinting, FallbackSuggestion,
@@ -1037,6 +1038,7 @@ class ScannerManager:
                                         frame_count=int(report.get("frame_count", 1)),
                                     )
                                     result.preview_key = preview_key
+                                    result.uploaded = task.type == "Image Upload"
                                     if self.debug_state:
                                         self.debug_state.match_candidates = result.candidates
                                         self.debug_state.review_reason = result.review_reason
@@ -1046,6 +1048,7 @@ class ScannerManager:
                                         not isinstance(self.fallback_recognizer, DisabledFallbackRecognizer)
                                         and not result.auto_accept
                                         and not match_res.get("title_review")
+                                        and not match_res.get("hybrid")
                                         and result.review_reason != "ambiguous_rarity"
                                     )
                                     if needs_tier3:
@@ -1074,7 +1077,9 @@ class ScannerManager:
                                         "raw_image_path": temp_raw_path,
                                         "capture_review": report.get("capture_review"),
                                         "incomplete_index": report.get("incomplete_index"),
+                                        "hybrid_pending": report.get("hybrid_pending"),
                                         "preview_key": preview_key,
+                                        "uploaded": task.type == "Image Upload",
                                         "threshold": ambiguity_threshold,
                                         "art_threshold": art_threshold,
                                         "sharpness": report.get("sharpness"),
@@ -1166,7 +1171,75 @@ class ScannerManager:
                             match.get("review_reason") or report.get("review_reason") or "review",
             })
 
-    def _process_scan(self, frame, options, status_cb=None, extra_frames=None) -> Dict[str, Any]:
+    def _process_scan(self, frame, options, status_cb=None, extra_frames=None):
+        def classic():
+            return self._classic_scan(frame, options, status_cb, extra_frames)
+
+        def fallback():
+            report = classic()
+            hybrid.require_review(report)
+            return report
+
+        if self.paused:
+            raise ScanAborted()
+        if not options.get("hybrid_scan"):
+            return classic()
+        if not self._has_loaded_db_cache():
+            return fallback()
+        if status_cb:
+            status_cb("Hybrid · Reading camera evidence")
+        try:
+            enhanced = hybrid.enhance(frame)
+            zones = hybrid.vision.read(enhanced)
+            if zones is None and not options.get("hybrid_qwen"):
+                raise RuntimeError("Vision not available")
+            cache = ygo_service._cards_cache
+            catalog = getattr(self._state, "hybrid_catalog", None)
+            sources = tuple((lang, id(cards), len(cards)) for lang, cards in cache.items())
+            if not catalog or catalog.sources != sources:
+                catalog = self._state.hybrid_catalog = hybrid.Catalog(cache)
+            evidence = hybrid.Evidence(catalog, zones or ([], []))
+            if zones is not None and not evidence.exact_ids():
+                # Upside-down desk uploads may have no usable upright contour.
+                reversed_frame = cv2.rotate(enhanced, cv2.ROTATE_180)
+                retry = hybrid.vision.read(reversed_frame)
+                if retry:
+                    alternate = hybrid.Evidence(catalog, retry)
+                    if alternate.exact_ids() or (alternate.ranked() and not evidence.ranked()):
+                        enhanced, evidence = reversed_frame, alternate
+            elif zones is not None and extra_frames and hybrid.same_placement(frame, extra_frames[0]):
+                extra = hybrid.vision.read(hybrid.enhance(extra_frames[0]))
+                if extra:
+                    evidence.add_frame(extra)
+        except Exception as exc:
+            logger.warning("Hybrid camera reader unavailable (%s)", type(exc).__name__)
+            return fallback()
+        if self.paused:
+            raise ScanAborted()
+        # Live provisional identity saves an expensive conventional pass.
+        # Only thorough scans can retain a classic automatic acceptance.
+        fast = evidence.corroborated() and not options.get("hybrid_thorough")
+        if fast:
+            report = {"steps": [], "exit_tier": 0, "frame_count": evidence.frames}
+            if options.get("gate_reason") == "possible_copy":
+                report["capture_review"] = "possible_copy"
+        else:
+            report = classic()
+        if self.paused:
+            raise ScanAborted()
+        match = report.get("match_result") or {}
+        if options.get("hybrid_qwen") and not evidence.corroborated() and not match.get("identity_confident"):
+            if status_cb:
+                status_cb("Hybrid · Local Qwen review")
+            for candidate in (match.get("candidates") or [])[:3]:
+                cid = candidate.get("card_id")
+                if cid in catalog.cards:
+                    evidence.scores.setdefault(cid, 25)
+            evidence.ask_model(enhanced)
+        evidence.fuse(report)
+        return report
+
+    def _classic_scan(self, frame, options, status_cb=None, extra_frames=None) -> Dict[str, Any]:
         """
         Runs the tiered recognition cascade on the frame (or multi-frame burst):
           Tier 0: Fast card gate + 4-way upright orientation (rejects non-cards).
@@ -1828,6 +1901,11 @@ class ScannerManager:
         language_analysis: Optional[Dict[str, Any]] = None,
         frame_count: int = 1,
     ) -> ScanResult:
+        if (match_res or {}).get("hybrid"):
+            return ScanResult(**match_res["suggestion"], hybrid=match_res["hybrid"],
+                              ambiguity_flag=True, review_reason=match_res["review_reason"],
+                              language="Unknown", edition="Unknown", visual_rarity="Unknown",
+                              exit_tier=exit_tier, frame_count=frame_count)
         title = (match_res or {}).get("title_review")
         if title:
             # Discard all printing evidence from the unrelated or missing warp.
@@ -1873,6 +1951,7 @@ class ScannerManager:
             result.alt_art_candidates = list(match_res.get('alt_art_candidates', []))
             result.overall_confidence = float(match_res.get('overall_confidence', 0.0))
             result.auto_accept = bool(match_res.get('auto_accept', False))
+            result.hybrid_verified = bool(match_res.get("hybrid_verified"))
             result.review_reason = match_res.get('review_reason')
             result.rarity_candidates = list(match_res.get('rarity_candidates', []))
             if match_res.get("edition"):
@@ -2032,6 +2111,10 @@ class ScannerManager:
             )
 
             self._apply_capture_review(match_res, data.get("capture_review"), data.get("incomplete_index"))
+            if data.get("hybrid_pending"):
+                data["match_result"] = match_res
+                hybrid.require_review(data)
+                match_res = data["match_result"]
             result = self._build_scan_result_from_match(
                 ocr_res=ocr_res,
                 match_res=match_res,
@@ -2047,6 +2130,7 @@ class ScannerManager:
             )
 
             result.preview_key = data.get("preview_key")
+            result.uploaded = bool(data.get("uploaded"))
 
             # Resolve image path asynchronously if candidate has image_id
             if result.candidates and result.candidates[0].get('image_id') and result.card_id is not None:
@@ -2062,6 +2146,7 @@ class ScannerManager:
             if (
                 not isinstance(self.fallback_recognizer, DisabledFallbackRecognizer)
                 and not result.auto_accept
+                and not result.hybrid
                 and result.review_reason != "ambiguous_rarity"
             ):
                 await self.invoke_fallback_recognizer(result, warped_image=warped, ocr_res=ocr_res)

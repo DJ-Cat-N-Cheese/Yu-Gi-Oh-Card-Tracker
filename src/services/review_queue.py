@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 import time
@@ -263,6 +264,8 @@ def has_unresolved_rarity_or_printing(item: Optional[ReviewItem]) -> bool:
     """
     if item is None:
         return True
+    if item.raw_metadata.get("hybrid"):
+        return True
     if item.reason in {REASON_AMBIGUOUS_RARITY, REASON_AMBIGUOUS_ART, REASON_AMBIGUOUS_VARIANT}:
         return True
     distinct_rarities = {r.strip().lower() for r in item.rarity_candidates if _is_concrete_rarity(r)}
@@ -284,6 +287,11 @@ def classify_review_reason(scan_result: Dict[str, Any]) -> Tuple[str, str]:
     alt_art_candidates = scan_result.get("alt_art_candidates") or []
     candidates = scan_result.get("candidates") or []
 
+    if scan_result.get("hybrid"):
+        prefix = {"possible_copy": "Possible extra copy. ", "stack_outline": "Recovered outline. "}.get(raw_reason, "")
+        if scan_result["hybrid"].get("conflict"):
+            prefix += "Evidence disagrees. "
+        return REASON_LOW_CONFIDENCE, prefix + "Check the identity and choose the printed variant, language and edition."
     if scan_result.get("title_only"):
         prefix = "Possible extra copy. " if raw_reason == "possible_copy" else ""
         return REASON_LOW_CONFIDENCE, prefix + "Camera title only. Confirm identity, printing and language manually."
@@ -655,7 +663,7 @@ class ReviewQueueService:
             scan_result.get("edition"),
             scan_result.get("first_edition") if "first_edition" in scan_result else default_first_ed,
         )
-        if default_first_ed and not scan_result.get("title_only"):
+        if default_first_ed and not scan_result.get("title_only") and not scan_result.get("hybrid"):
             first_ed = True
             edition = "1st Edition"
 
@@ -670,6 +678,7 @@ class ReviewQueueService:
 
         raw_metadata = {
             "title_only": bool(scan_result.get("title_only")),
+            "hybrid": scan_result.get("hybrid"),
             "visual_rarity": scan_result.get("visual_rarity"),
             "rarity_margin": scan_result.get("rarity_margin", 0.0),
             "frame_count": scan_result.get("frame_count", 1),
@@ -816,6 +825,15 @@ class ReviewQueueService:
 
         override = dict(manual_override or {})
 
+        if item.raw_metadata.get("hybrid"):
+            region = re.search(r"-([A-Z]{2})[0-9]+$", (override.get("set_code") or "").strip().upper())
+            if (resolution_mode != "manual_override" or not override.get("card_id")
+                    or (region and region.group(1) != override.get("language"))
+                    or not override.get("set_code") or not _is_concrete_rarity(override.get("rarity"))
+                    or not override.get("language") or override["language"] == "Unknown"
+                    or override.get("edition") not in ("1st Edition", "Unlimited")
+                    or override.get("first_edition") is not (override["edition"] == "1st Edition")):
+                raise ValueError("Confirm this card, printing, rarity, language and edition individually.")
         if item.raw_metadata.get("title_only") and (
             not override.get("set_code") or not _is_concrete_rarity(override.get("rarity"))
             or not override.get("language") or override["language"] == "Unknown"
@@ -1117,6 +1135,8 @@ class ReviewQueueService:
                     raise KeyError(f"Review item not found: {iid}")
                 if it.status != "pending":
                     raise ValueError(f"Review item {iid} is not pending (status={it.status})")
+                if it.raw_metadata.get("hybrid"):
+                    raise ValueError("Confirm hybrid evidence individually before batch resolution.")
                 items.append(it)
 
             # Same-set guard when applying a batch rarity override

@@ -695,7 +695,8 @@ def test_queue_rejection_and_refocus_retry_real_jpeg():
         assert page.capture_gate.history[-1].trigger == "settled_after_motion"
 
 
-def test_r1_05_default_first_ed_and_start_camera_null_device_id(tmp_path):
+@pytest.mark.parametrize("hybrid_verified", [False, True])
+def test_r1_05_default_first_ed_and_start_camera_null_device_id(tmp_path, hybrid_verified):
     from src.ui.scan import ScanPage
 
     async def _fake_io_bound(fn, *args, **kwargs):
@@ -735,10 +736,11 @@ def test_r1_05_default_first_ed_and_start_camera_null_device_id(tmp_path):
             "set_code": "LOB-EN005",
             "rarity": "Ultra Rare",
             "language": "EN",
-            "first_edition": False,  # OCR did not detect 1st Ed -> default_first_ed applies
+            "first_edition": False,
+            "hybrid_verified": hybrid_verified,
         }))
 
-    assert page.recent_collection.cards[0].variants[0].entries[0].first_edition is True
+    assert page.recent_collection.cards[0].variants[0].entries[0].first_edition is (not hybrid_verified)
 
     # Verify start_camera passes JS null (never "None") when device_id is None
     js_calls = []
