@@ -1143,7 +1143,7 @@ class UncertaintyReviewPanel:
                     ).props("dense outlined").classes("w-40")
 
                 with ui.row().classes("w-full items-center gap-2 flex-wrap"):
-                    ui.select(
+                    self._review_language = ui.select(
                         (["Unknown"] if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else []) + ["EN", "DE", "FR", "IT", "ES", "PT", "JP", "KR"],
                         label="Lang",
                         value=self.override_language,
@@ -1156,10 +1156,11 @@ class UncertaintyReviewPanel:
                         on_change=lambda e: setattr(self, "override_condition", e.value),
                     ).props("dense outlined").classes("w-36")
                     if item.raw_metadata.get("hybrid"):
-                        ui.select({False: "Unlimited", True: "1st Edition"}, label="Edition",
-                                  value=self.override_first_ed,
-                                  on_change=lambda e: setattr(self, "override_first_ed", e.value)
-                                  ).props("dense outlined").classes("w-40")
+                        self._review_edition = ui.select(
+                            {False: "Unlimited", True: "1st Edition"}, label="Edition",
+                            value=self.override_first_ed,
+                            on_change=lambda e: setattr(self, "override_first_ed", e.value),
+                        ).props("dense outlined").classes("w-40")
                     else:
                         ui.checkbox(
                             "1st Edition",
@@ -1239,6 +1240,10 @@ class UncertaintyReviewPanel:
                 if getattr(self, "_confirm_printing", False):
                     self.override_language = "Unknown"
                     self.override_first_ed = None
+                    if getattr(self, "_review_language", None) is not None:
+                        self._review_language.set_value("Unknown")
+                    if getattr(self, "_review_edition", None) is not None:
+                        self._review_edition.set_value(None)
                 self.override_rarity = ""
                 if getattr(self, "_rarity_input", None):
                     self._rarity_input.set_value("")

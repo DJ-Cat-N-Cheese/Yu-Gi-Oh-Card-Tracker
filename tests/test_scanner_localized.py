@@ -140,3 +140,20 @@ def test_enhanced_heading_collision(monkeypatch, tmp_path):
     monkeypatch.setattr(camera_read, "_rows", lambda *_, **kw: [({key}, ())])
     frame = np.zeros((720, 480, 3), np.uint8)
     assert not camera_read.recover_pair_identity(scanner, frame, catalog, tmp_path)
+
+
+def test_edit_physical_code_resets_visible_confirmations():
+    from unittest.mock import Mock
+    from src.ui.components.uncertainty_review import UncertaintyReviewPanel
+    panel = UncertaintyReviewPanel.__new__(UncertaintyReviewPanel)
+    panel._confirm_printing = True
+    panel.override_set_code = "BOX1-SP123"
+    panel.override_first_ed = False
+    panel.override_language = "ES"
+    panel._review_language = Mock()
+    panel._review_edition = Mock()
+    panel._edit_print_field("override_set_code", "BOX1-DE123")
+    panel._review_language.set_value.assert_called_once_with("Unknown")
+    panel._review_edition.set_value.assert_called_once_with(None)
+    assert panel.override_language == "Unknown"
+    assert panel.override_first_ed is None
