@@ -40,7 +40,7 @@ try:
 except ImportError:
     REGION_TO_LANGUAGE_MAP = {
         "E": "EN", "G": "DE", "F": "FR", "I": "IT", "S": "ES", "P": "PT", "J": "JP", "K": "KR",
-        "AE": "EN", "EN": "EN", "DE": "DE", "FR": "FR", "IT": "IT", "ES": "ES", "PT": "PT",
+        "AE": "EN", "EN": "EN", "DE": "DE", "FR": "FR", "IT": "IT", "ES": "ES", "SP": "ES", "PT": "PT",
         "JP": "JP", "KR": "KR",
     }
 
@@ -1162,7 +1162,7 @@ _BUILTIN_LANG_CORPUS: Dict[str, List[str]] = {
 
 def parse_set_code_language(set_code: Optional[str]) -> Optional[str]:
     """
-    Longest-match set-code region parser supporting 2-letter (EN/DE/FR/IT/ES/PT/JP/KR/AE)
+    Longest-match set-code region parser supporting 2-letter (EN/DE/FR/IT/ES/SP/PT/JP/KR/AE)
     and legacy 1-letter (E/G/F/I/S/P/J/K) codes. Returns None for neutral codes (e.g. LOB-001)
     or occluded/missing set codes.
     """

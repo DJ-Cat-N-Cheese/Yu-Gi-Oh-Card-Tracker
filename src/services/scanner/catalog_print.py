@@ -146,7 +146,7 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
                 if score >= .85:
                     fragments.add(word)
             elif (CODE.fullmatch(word)
-                  or re.fullmatch(r"[A-Z0-9]{2,6}(DE|FR|IT|JP|PT|KR|ES)[0-9]{3}", word)):
+                  or re.fullmatch(r"[A-Z0-9]{2,6}(DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)[0-9]{3}", word)):
                 return None
         partial.append(fragments)
     if exact:
@@ -182,6 +182,8 @@ def _record_placement(state, options, cid, image):
 
 def verify(report, evidence, frames, scanner, images_dir, *, options=None, state=None):
     """Upgrade only a supported title. Return nothing on any unresolved field."""
+    if evidence.needs_local_review():
+        return
     options = options or {}
     match = report.get("match_result") or {}
     detail = match.get("hybrid") or {}
@@ -286,6 +288,8 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
 
 def prefill_review(report, evidence):
     """Offer one editable catalog row without treating a missing code as read."""
+    if evidence.needs_local_review():
+        return
     match = report.get("match_result") or {}
     detail = match.get("hybrid") or {}
     suggestion = match.get("suggestion") or {}
@@ -366,7 +370,7 @@ def read_single(report, evidence, frame, scanner, images_dir):
         if CODE.fullmatch(word):
             observed.add(word)
         else:
-            unseparated = re.fullmatch(r"([A-Z0-9]{2,6})(EN|DE|FR|IT|JP|PT|KR|ES)([0-9]{3})", word)
+            unseparated = re.fullmatch(r"([A-Z0-9]{2,6}?)(EN|DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)([0-9]{3})", word)
             if unseparated:
                 observed.add(f"{unseparated[1]}-{unseparated[2]}{unseparated[3]}")
     if not observed:

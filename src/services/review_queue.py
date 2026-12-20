@@ -117,12 +117,21 @@ def _check_finish_choice(item, override):
     code = override["set_code"].strip().upper()
     chosen = (cid, override["rarity"], override.get("image_id"), override.get("variant_id"))
     if finish and cid == finish["card_id"] and any(p["set_code"] == code for p in finish["printings"]):
+        local = item.raw_metadata["hybrid"].get("localized") or {}
+        if (local.get("physical_code") == code and local.get("reference_code") not in (None, code)
+                and chosen[2:] == (None, None) and _is_concrete_rarity(override["rarity"])):
+            # An English comparison row cannot constrain a corrected foreign finish.
+            return
         allowed = {(cid, row["rarity"], row["image_id"], row["variant_id"])
                    for row in finish["printings"] if row["set_code"] == code}
     else:
         # A manual correction needs an exact local printing for the new identity.
         allowed = catalog_rows(ygo_service._cards_cache, cid, code)
         if not finish and len(allowed) <= 1:
+            if chosen[2:] != (None, None) and chosen not in allowed:
+                raise ValueError("The chosen variant does not match the physical printing.")
+            return
+        if not allowed and item.raw_metadata["hybrid"].get("localized") and chosen[2:] == (None, None):
             return
     missing = allowed and not any(_is_concrete_rarity(row[1]) for row in allowed)
     manual = missing and chosen[2:] == (None, None)
@@ -853,9 +862,13 @@ class ReviewQueueService:
         override = dict(manual_override or {})
 
         if item.raw_metadata.get("hybrid"):
-            region = re.search(r"-([A-Z]{2})[0-9]+$", (override.get("set_code") or "").strip().upper())
+            from src.services.scanner.localized import language
+            code = (override.get("set_code") or "").strip().upper()
+            region = re.search(r"-([A-Z]{2})[0-9]+$", code)
+            printed = language(code) or (region.group(1) if region else None)
+            override["set_code"] = code
             if (resolution_mode != "manual_override" or not override.get("card_id")
-                    or (region and region.group(1) != override.get("language"))
+                    or (printed and printed != override.get("language"))
                     or not override.get("set_code") or not _is_concrete_rarity(override.get("rarity"))
                     or not override.get("language") or override["language"] == "Unknown"
                     or override.get("edition") not in ("1st Edition", "Unlimited")

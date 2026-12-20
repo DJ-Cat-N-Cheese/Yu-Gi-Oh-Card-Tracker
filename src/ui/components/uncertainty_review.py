@@ -378,7 +378,10 @@ class UncertaintyReviewPanel:
         self.override_variant_id = top.variant_id if top else None
         catalog_language = "en" if (item.raw_metadata.get("title_only") or item.raw_metadata.get("hybrid")) else (item.language or "en").lower()
         self.override_printings = card_printings(item.card_id, catalog_language)
-        finish = (item.raw_metadata.get("hybrid") or {}).get("finish")
+        hybrid = item.raw_metadata.get("hybrid") or {}
+        finish = hybrid.get("finish")
+        if hybrid.get("localized"):
+            self.override_printings = []
         if finish:
             # Include all exact rows even when the language catalog is no longer loaded.
             codes = {p["set_code"] for p in finish["printings"]}
@@ -392,7 +395,7 @@ class UncertaintyReviewPanel:
                 self.override_rarity = row["rarity"]
                 self.override_image_id = row["image_id"]
                 self.override_variant_id = row["variant_id"]
-                self.override_language = "Unknown"
+                self.override_language = item.language if hybrid.get("localized") else "Unknown"
             self._order_printings(finish)
 
     def _order_printings(self, finish):
@@ -1233,6 +1236,9 @@ class UncertaintyReviewPanel:
             if getattr(self, "_printing_select", None):
                 self._printing_select.set_value(None)
             if field == "override_set_code":
+                if getattr(self, "_confirm_printing", False):
+                    self.override_language = "Unknown"
+                    self.override_first_ed = None
                 self.override_rarity = ""
                 if getattr(self, "_rarity_input", None):
                     self._rarity_input.set_value("")
