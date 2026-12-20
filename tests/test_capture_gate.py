@@ -255,3 +255,34 @@ def test_replay_preserves_gate_order_absence_force_and_queue_rejection(tmp_path)
     assert [r["replayed"] for r in result] == [
         "new_card", "queue_full", "duplicate", "same_card_again", "forced_copy", None, None, "duplicate",
     ]
+
+
+def test_matching_soft_retries_need_a_distinct_placement_and_force_review():
+    gate = CaptureGate()
+    first = np.array([1., 0.])
+    replacement = np.array([.8, .6])
+    h = (1 << 24) - 1
+    assert gate.decide_signature(100, 0, first, now=0).accepted
+
+    def propose(t, card=h, image=replacement):
+        return gate.decide_signature(24, card, image, trigger="settled_after_motion",
+                                     now=t, mean=100, detail=4)
+
+    assert propose(1).reason == "blurry"
+    assert propose(2).reason == "blurry"  # stale
+    assert propose(2.2, h << 12).reason == "blurry"  # different proposal
+    assert propose(2.4, h, first).reason == "blurry"  # same texture as accepted
+    assert propose(2.6).reason == "blurry"
+    assert propose(2.9).reason == "dim_review"
+    assert gate.decide_signature(100, h, replacement, now=4).reason == "duplicate"
+    assert gate.accepted == 2
+
+
+@pytest.mark.parametrize("trigger", ["initial_present", "different_card_dhash", "manual"])
+def test_soft_retry_requires_stack_motion(trigger):
+    gate = CaptureGate()
+    assert gate.decide_signature(100, 0, np.array([1., 0.]), now=0).accepted
+    for t in (1, 1.25, 1.5):
+        d = gate.decide_signature(24, (1 << 24) - 1, np.array([.8, .6]),
+                                  trigger=trigger, now=t, mean=100, detail=4)
+        assert d.reason == "blurry"

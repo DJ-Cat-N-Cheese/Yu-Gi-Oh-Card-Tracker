@@ -178,3 +178,74 @@ def identity_from_strip(frame, catalog, token, images_dir):
     if path.is_file() and _align(frame, path, cv2, np) is not None:
         return cid
     return None
+
+
+def recover_pair_identity(scanner, frame, catalog, images_dir):
+    """Review-only rescue from primary pixels when both normal title reads failed."""
+    from collections import Counter
+    from pathlib import Path
+    import cv2
+    import numpy as np
+    from src.services.scanner.catalog_print import _aligned
+    from src.core.utils import normalize_card_name
+    from src.services.scanner.hybrid import STATS, _grams, _words
+
+    h, w = frame.shape[:2]
+    if h < 640 or w >= h:
+        return None
+    # Keep bright artwork out of the exposure calculation. Take the whole
+    # first prominent line, never a reference in the effect text.
+    top = cv2.cvtColor(frame[:int(h * .21)], cv2.COLOR_BGR2GRAY)
+    clahe = cv2.createCLAHE(clipLimit=5.)
+    residual = top.astype(float) - cv2.GaussianBlur(top, (0, 0), 6)
+    titles = set()
+    headings = []
+    for crop in (clahe.apply(top), np.clip(residual * 4 + 128, 0, 255).astype("uint8")):
+        _, _, raw = scanner._run_ocr_on_crop(cv2.cvtColor(crop, cv2.COLOR_GRAY2BGR), "doctr")
+        for keys, _ in _rows(raw, "doctr", w, len(top), h, tilted=True):
+            headings.append(keys)
+            for key in keys:
+                if len(key) >= 10:
+                    titles.update(catalog.names.get(key, ()))
+            break
+    if not titles and len(headings) == 2:
+        # A clipped attribute icon can leave one extra character. Require
+        # the same distinctive start and end on the other filtered view.
+        for key in headings[0]:
+            if len(key) >= 13 and any(k.startswith(key[:5]) and k.endswith(key[-6:-1]) for k in headings[1]):
+                titles.update(catalog.names.get(key[:-1], ()))
+    if titles:
+        return (next(iter(titles)), "Contrast-enhanced title") if len(titles) == 1 else None
+
+    # Only use uncommon rules words to shortlist illustrations. An effect
+    # can refer to another card, so require a unique geometric match.
+    body = cv2.cvtColor(frame[int(h * .54):int(h * .74)], cv2.COLOR_BGR2GRAY)
+    texts, scores, _ = scanner._run_ocr_on_crop(cv2.cvtColor(clahe.apply(body), cv2.COLOR_GRAY2BGR), "doctr")
+    votes = Counter()
+    for word in _words(" ".join(t for t, score in zip(texts, scores) if score >= .45)):
+        owners = catalog.words.get(word, ())
+        if len(owners) <= 450:
+            votes.update(owners)
+    stats = set(STATS.findall(" ".join(texts).upper()))
+    if len(stats) == 1:
+        body_grams = _grams(normalize_card_name(" ".join(texts)))
+        for cid in catalog.stats.get(tuple(map(int, stats.pop())), ()):
+            overlap = max((len(_grams(desc) & body_grams) for desc in catalog.descriptions[cid]), default=0)
+            if overlap >= 12:
+                votes[cid] += overlap
+    ranked = votes.most_common(4)
+    if len(ranked) == 4 and ranked[3][1] == ranked[0][1]:
+        return None
+    matches = set()
+    for cid, count in ranked[:3]:
+        if count < 3 or count < ranked[0][1]:
+            break
+        images = {image for code in catalog.codes_by_card[cid]
+                  for owner, _, image, _ in catalog.prints[code] if owner == cid}
+        if len(images) != 1:
+            continue
+        path = Path(images_dir) / f"{next(iter(images))}.jpg"
+        ref = cv2.imread(str(path)) if path.is_file() else None
+        if ref is not None and _aligned(frame, ref) is not None:
+            matches.add(cid)
+    return (next(iter(matches)), "Effect text and local artwork") if len(matches) == 1 else None

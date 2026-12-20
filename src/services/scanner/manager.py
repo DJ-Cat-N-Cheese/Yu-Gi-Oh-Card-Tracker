@@ -1354,6 +1354,15 @@ class ScannerManager:
                 if cid is not None:
                     evidence.signals["Partial title and local artwork"] = {cid}
                     evidence.scores[cid] += 100
+            if prior is not None and not evidence.supported_ids():
+                from src.services.scanner.camera_read import recover_pair_identity
+                recovery = recover_pair_identity(scanner, frame, evidence.catalog, image_manager.images_dir)
+                if recovery:
+                    cid, signal = recovery
+                    evidence.signals[signal] = {cid}
+                    evidence.scores[cid] += 100
+                    evidence.allow_auto = False
+                    evidence.print_supported = False
             return True
         except Exception as exc:
             evidence.allow_auto = False

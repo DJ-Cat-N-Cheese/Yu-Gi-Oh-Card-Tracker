@@ -28,7 +28,7 @@ const captureSingleFrame = async () => 'jpeg';
 const _computeFrameMetrics = () => state;
 
 async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123456789abcdef', luminance=80, texture=null) {
-    state = {meanEdge, motionMad, luminance, texture, cardPresent: meanEdge >= 14, cx: .5, cy: .5,
+    state = {meanEdge, fineDetail: meanEdge, motionMad, luminance, texture, cardPresent: meanEdge >= 14, cx: .5, cy: .5,
              contrast, dhashHex: hash, borderSample: Array(64).fill(0), hist: Array(16).fill(0)};
     for (let i = 0; i < count; i++) {
         now += 100;
@@ -157,6 +157,35 @@ async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123
     assert.equal(events.length, firstPlacement);
     await observe(12, 30, 0, 30, 'ff00000000000000', 80, Array(100).fill(-1));
     assert.equal(events.length, firstPlacement + 1);
+    // Focus recovery raises MAD while the composition remains fixed.
+    // Only blur retries can take the shorter path.
+    for (const reason of ['Queue full', 'Waiting', 'Out of focus']) {
+        startHandsFreeLoop();
+        now += 1000;
+        await observe(3, 25, 0);
+        const initial = events.length;
+        retryHandsFreeCapture(events.at(-1).attempt, reason);
+        await observe(2, 25, 0);
+        await observe(1, 38, 6);
+        assert.equal(events.length, initial + Number(reason === 'Out of focus'));
+    }
+    assert.equal(events.at(-1).previous_b64, 'jpeg');
+    // Two matching ticks while waiting for the server still count.
+    // A partial improvement can use one more observation to finish focusing.
+    for (const partial of [false, true]) {
+        startHandsFreeLoop();
+        now += 1000;
+        await observe(3, 25, 0);
+        const initial = events.length;
+        await observe(2, 25, 0);
+        retryHandsFreeCapture(events.at(-1).attempt, 'Out of focus');
+        if (partial) {
+            await observe(1, 28, 3);
+            assert.equal(events.length, initial);
+        }
+        await observe(1, 38, 6);
+        assert.equal(events.length, initial + 1);
+    }
     stopHandsFreeLoop();
 })().catch(err => {console.error(err); process.exitCode = 1;});
 """
