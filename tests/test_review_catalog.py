@@ -70,3 +70,19 @@ def test_localized_title_never_substitutes_reference_variant():
     result, = review_printings(item, cache)
     assert (result["set_code"], result["language_hint"], result["variant_id"]) == ("ABC-DE001", "DE", None)
     assert result["provenance"] == "reference"
+
+
+def test_mismatched_title_and_code_show_both_whole_owners_for_explicit_choice():
+    from src.services.review_catalog import recommended_index, review_options
+    cache = {"en": [card(printing("ABC-EN001")),
+                    card(printing("XYZ-EN001", "two", 456), cid=456, name="Other")]}
+    item = scan(name="Other", codes=["ABC-EN001"], conflict=True)
+    item.set_code = "ABC-EN001"
+    before = item.model_dump()
+    rows = review_options(item, cache)
+    assert [(r["card_id"], r["name"], r["set_code"], r["image_id"], r["variant_id"]) for r in rows] == [
+        (123, "Sample", "ABC-EN001", 123, "one"), (456, "Other", "XYZ-EN001", 456, "two")]
+    assert recommended_index(item, rows) is None
+    assert item.model_dump() == before
+    item.raw_metadata["hybrid"]["localized"] = {"language": "DE"}
+    assert review_options(item, cache) == []

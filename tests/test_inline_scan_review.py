@@ -2,7 +2,7 @@
 
 import asyncio
 from types import SimpleNamespace as NS
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 import pytest
 
@@ -68,15 +68,21 @@ def test_observed_single_print_asks_only_edition_and_uses_validated_resolution(r
 
 
 @pytest.mark.parametrize("code,conflict", [(None, False), ("BOX1-EN041", True)])
-def test_unread_or_conflicting_code_requires_explicit_print_confirmation(review, code, conflict):
+def test_single_guess_is_visible_and_needs_individual_accept(review, code, conflict):
     item, widget, root = review([printing()], code=code, prior_conflict=conflict)
     try:
         choice = widget._scan_choice
-        assert choice.row is None and choice.language is None
-        choice.edition = "Unlimited"
+        assert choice.row["variant_id"] == "u1" and choice.language == "EN"
+        assert choice.edition is None and not choice.observed
         assert not asyncio.run(widget._accept_scan_choice(choice))
-        choice.choose(0)
-        assert choice.language == "EN" and choice.edition is None
+        children = list(root.descendants())
+        text = [getattr(e, "text", "") for e in children]
+        assert all(value in text for value in ("Best guess", "Test Knight", "Example", "BOX1-EN041", "Ultra Rare"))
+        assert any("Accept confirms" in (t or "") for t in text)
+        assert any(e.props.get("src") == "/images/123.jpg"
+                   and e.props.get("alt") == "Catalog image of Test Knight" for e in children)
+        assert not widget.queue_service.batch_accept_above_threshold(0)
+        widget.on_resolve.assert_not_awaited()
         choice.edition = "1st Edition"
         widget._sync_override_from_item(item)
         assert not asyncio.run(widget._accept_scan_choice(choice))
@@ -136,5 +142,64 @@ def test_placeholder_rarity_never_enables_accept_and_row_shows_only_code(review,
                 widget._render_queue_row(item, is_focused=True)
         text = [getattr(e, "text", "") for e in rail.descendants()]
         assert item.set_code in text and not any("0%" in (t or "") for t in text)
+    finally:
+        root.delete()
+
+
+def test_tied_finishes_share_one_preview_and_require_a_choice(review):
+    item, widget, root = review([printing(), printing(rarity="Rare", variant="r1")])
+    try:
+        children = list(root.descendants())
+        assert widget._scan_choice.row is None
+        assert sum(e.props.get("src") == "/images/123.jpg" for e in children) == 1
+        assert {"Rare", "Ultra Rare"} <= {e.props.get("label") for e in children}
+        assert not next(e for e in children if e.props.get("label") == "Accept").enabled
+        widget._scan_choice.choose(0)
+        widget._scan_choice.edition = "Unlimited"
+        assert widget._scan_choice.payload()["variant_id"] == "r1"
+    finally:
+        root.delete()
+
+
+@pytest.mark.parametrize("pick", ["hit", "printing", "edit"])
+def test_manual_hit_invalidates_suggested_accept(review, review_ui, pick):
+    _, widget, root = review([printing()])
+    try:
+        previous = widget._scan_choice
+        previous.edition = "1st Edition"
+        with patch.object(panel.UncertaintyReviewPanel, "render_body"):
+            if pick == "hit":
+                widget._select_manual_hit(dict(name="New Knight", card_id=777, image_id=888,
+                                               set_code="BOX-EN007", rarity="Common"))
+            elif pick == "printing":
+                widget.override_printings = [dict(set_code="BOX-EN007", rarity="Common", image_id=888)]
+                widget._select_printing(0)
+            else:
+                widget._edit_print_field("override_set_code", "BOX-EN007")
+        assert not asyncio.run(widget._accept_scan_choice(previous))
+        with root:
+            with review_ui.column() as updated:
+                widget._render_focused_inspector(widget.get_focused_item())
+        children = list(updated.descendants())
+        if pick != "edit":
+            assert any(e.props.get("src") == "/images/888.jpg" for e in children)
+        assert not any(e.props.get("label") == "Accept" for e in children)
+        widget.on_resolve.assert_not_awaited()
+    finally:
+        root.delete()
+
+
+def test_long_printing_list_searches_visible_details(review):
+    rows = [printing(code=f"BOX-EN00{i}", art=i + 1) for i in range(7)]
+    _, _, root = review(rows, code=None)
+    try:
+        children = list(root.descendants())
+        options = [e for e in children if "oy-print-option" in e.classes]
+        assert len(options) == 7
+        search = next(e for e in children if e.props.get("label") == "Filter printings")
+        search.set_value("en002")
+        assert [i for i, option in enumerate(options) if option.visible] == [2]
+        search.set_value(None)
+        assert all(option.visible for option in options)
     finally:
         root.delete()
