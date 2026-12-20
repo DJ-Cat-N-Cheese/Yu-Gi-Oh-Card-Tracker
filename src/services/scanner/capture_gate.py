@@ -196,11 +196,11 @@ def _matching_art(previous: Any, current: Any, first=None, second=None) -> bool:
     texture in the middle, constrain the pose change, then require agreement
     across several tiles so a reflection or a hand can obscure part of the art.
     """
-    import cv2
-    import numpy as np
-
     if previous is None or current is None or current.shape != (144, 144):
         return False
+
+    import cv2
+    import numpy as np
 
     def gray(image):
         return np.clip(image * (144 * 42) + 128, 0, 255).astype(np.uint8)
