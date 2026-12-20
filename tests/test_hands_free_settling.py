@@ -161,7 +161,8 @@ async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123
     // Only blur retries can take the shorter path.
     for (const reason of ['Queue full', 'Waiting', 'Out of focus']) {
         startHandsFreeLoop();
-        await observe(12, 25, 0);
+        now += 1000;
+        await observe(3, 25, 0);
         const initial = events.length;
         retryHandsFreeCapture(events.at(-1).attempt, reason);
         await observe(2, 25, 0);
@@ -169,6 +170,22 @@ async function observe(count, meanEdge, motionMad, contrast=meanEdge, hash='0123
         assert.equal(events.length, initial + Number(reason === 'Out of focus'));
     }
     assert.equal(events.at(-1).previous_b64, 'jpeg');
+    // Two matching ticks while waiting for the server still count.
+    // A partial improvement can use one more observation to finish focusing.
+    for (const partial of [false, true]) {
+        startHandsFreeLoop();
+        now += 1000;
+        await observe(3, 25, 0);
+        const initial = events.length;
+        await observe(2, 25, 0);
+        retryHandsFreeCapture(events.at(-1).attempt, 'Out of focus');
+        if (partial) {
+            await observe(1, 28, 3);
+            assert.equal(events.length, initial);
+        }
+        await observe(1, 38, 6);
+        assert.equal(events.length, initial + 1);
+    }
     stopHandsFreeLoop();
 })().catch(err => {console.error(err); process.exitCode = 1;});
 """
