@@ -539,3 +539,165 @@ def test_deletion_between_peek_and_worker_claim_skips_decoding(monkeypatch, tmp_
     m._worker()
     m._decode_task_frames.assert_not_called()
     assert not m.scan_queue
+
+
+def test_repeated_vision_failures_open_circuit_without_disabling_one_image(monkeypatch):
+    reader = local_readers.VisionReader(accurate=True)
+    reader.status = "ready"
+    monkeypatch.setattr(local_readers.sys, "platform", "darwin")
+    monkeypatch.setattr(local_readers, "_jpeg", lambda *_: b"AAA")
+    exchange = MagicMock(side_effect=[[], MASTER, [], [], []])
+    monkeypatch.setattr(reader, "_exchange", exchange)
+    assert reader.read(None) is None and reader.read(None) == MASTER
+    for _ in range(2):
+        assert reader.read(None) is None and reader.status == "ready"
+    assert reader.read(None) is None and reader.status == "unavailable"
+    assert reader.read(None) is None and exchange.call_count == 5
+
+
+def test_exposed_footer_cannot_win_against_exact_primary_heading():
+    hit = hybrid.Evidence(hybrid.Catalog(CARDS), [["Master of Chaos", "00000234"], []])
+    report = classic()
+    report["match_result"]["candidates"][0].update(card_id=234, set_code="SET-EN002")
+    hit.fuse(report)
+    match = report["match_result"]
+    assert match["suggestion"]["card_id"] == 123 and not match["suggestion"]["set_code"]
+    assert match["hybrid"]["conflict"] and not match["auto_accept"]
+
+
+def test_camera_reader_tilted_title_and_non_numeric_catalog_suffix():
+    pytest.importorskip("cv2")
+    from src.services.scanner.camera_read import read
+    words = [NS(value=text, confidence=.98, geometry=((x, y), (x+.18, y+.10)))
+             for text, x, y in (("MASTER", .1, .10), ("OF", .31, .14), ("CHAOS", .52, .18))]
+    raw = NS(pages=[NS(blocks=[NS(lines=[NS(words=words)])])])
+    scanner = NS(_run_ocr_on_crop=MagicMock(side_effect=[
+        ([], [], raw), (["MVP1-ENG50", "SET-EN001", "LINK-2"], [.86, .99, 1], None)]))
+    zones, codes = read(scanner, np.zeros((720, 480, 3), np.uint8), hybrid.Catalog(CARDS))
+    assert zones == [["masterofchaos"], ["MVP1-ENG50", "SET-EN001"]]
+    assert set(codes) == set(zones[1])
+
+
+@pytest.mark.parametrize("case", [
+    "verified", "identity_only", "passcode_only", "missing", "duplicate", "mismatch", "offset",
+    "dim_review", "possible_copy", "same_card_again", "conflict", "low_score", "unlimited",
+    "catalog_only", "calibrated_veto", "bare_edition", "wrong_finish", "single_warp", "misoriented", "prior_only", "fallback",
+])
+def test_actual_pair_dispatch_keeps_weak_fields_manual(case, tmp_path, monkeypatch):
+    pytest.importorskip("cv2")
+    from src.services.scanner import camera_read
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    rng = np.random.default_rng(42)
+    frame = rng.integers(30, 230, (80, 60, 3), np.uint8).repeat(8, 0).repeat(8, 1)
+    prior = (frame.astype(int) + rng.integers(-9, 10, frame.shape)).astype("uint8")
+    if case == "duplicate":
+        prior = frame.copy()
+    if case == "offset":
+        prior = frame + 1
+    if case == "mismatch":
+        prior = 255 - frame
+    native = [["Master of Chaos"], []]
+    if case == "passcode_only":
+        native = [["00000123"], []]
+    elif case in ("missing", "duplicate", "mismatch", "offset"):
+        native = MASTER
+    elif case == "fallback":
+        native = None
+    monkeypatch.setattr(hybrid, "vision", NS(read=lambda _: native, used_fast=False))
+    primary_code = "SET-EN001"
+
+    def read(_scanner, image, _catalog):
+        code = "SET-EN002" if case == "conflict" and image is prior else primary_code
+        if case == "identity_only" or (case == "prior_only" and image is frame):
+            return [["masterofchaos"], []], {}
+        return [["masterofchaos"], [code]], {code: .82 if case == "low_score" else .99}
+
+    monkeypatch.setattr(camera_read, "read", read)
+    scanner = manager.ScannerManager()
+    scanner.paused = False
+    monkeypatch.setattr(scanner._state, "scanner", NS(get_doctr=MagicMock()))
+    verified = classic()
+    verified.update(frame_count=1 if case == "single_warp" else 2, orientation_angle=90 if case == "misoriented" else 0)
+    if case != "catalog_only":
+        verified["rarity_analysis"] = dict(visual_tier="Rare" if case == "wrong_finish" else "Ultra Rare",
+                                           temporal_support=True, rarity_confidence=.99,
+                                           rarity_auto_accept=case != "calibrated_veto", ambiguity=False)
+    if case != "unlimited":
+        verified["edition_analysis"].update(edition="1st Edition", first_edition=True, ink_ratio=.11)
+        verified["match_result"]["edition"] = "1st Edition"
+        verified["best_ocr"].roi_1st_ed_text = "Edition" if case == "bare_edition" else "1st Edition"
+    scanner._classic_scan = MagicMock(return_value=verified)
+    gate = case if case in ("dim_review", "possible_copy", "same_card_again") else "new_card"
+    opts = dict(hands_free=True, hybrid_scan=True, tracks=["doctr"], camera_title_review=True, gate_reason=gate)
+    report = scanner._process_scan(frame, opts, extra_frames=None if case == "missing" else [prior])
+    match = report["match_result"]
+    assert match["auto_accept"] is (case == "verified")
+    if case == "verified":
+        assert match["hybrid_verified"] and scanner._classic_scan.call_count == 1
+    else:
+        assert match["hybrid"] and not match["candidates"]
+        if case in ("conflict", "prior_only", "identity_only"):
+            assert not match["suggestion"]["set_code"]
+        if case in ("unlimited", "catalog_only", "wrong_finish", "misoriented"):
+            assert match["hybrid"]["confirmed_code"] == primary_code
+
+
+def test_reencoded_primary_is_not_an_independent_placement_sample():
+    cv2 = pytest.importorskip("cv2")
+    from src.services.scanner.camera_read import independent
+
+    def jpeg(array, quality):
+        data = cv2.imencode(".jpg", array, [cv2.IMWRITE_JPEG_QUALITY, quality])[1]
+        return cv2.imdecode(data, cv2.IMREAD_COLOR)
+
+    pattern = np.random.default_rng(42).integers(20, 230, (192, 108, 3), dtype="uint8")
+    main = jpeg(cv2.resize(pattern, (1080, 1920)), 94)
+    earlier = jpeg(cv2.resize(main, (720, 1280), interpolation=cv2.INTER_AREA), 82)
+    assert hybrid.same_placement(main, earlier)
+    assert not independent(main, earlier)
+
+
+def test_one_confusable_prefix_needs_title_and_unique_local_alignment(tmp_path, monkeypatch):
+    pytest.importorskip("cv2")
+    from src.services.scanner.camera_read import aligned_identity
+    from src.services.scanner import finish_evidence
+
+    catalog = hybrid.Catalog({"en": [card(123, "Master of Chaos", "AB05-EN001")]})
+    (tmp_path / "123.jpg").touch()
+    align = MagicMock(return_value=None)
+    monkeypatch.setattr(finish_evidence, "_align", align)
+    assert aligned_identity(None, tmp_path, catalog, "chaos", "AB0S-EN001") is None
+    align.return_value = object()
+    assert aligned_identity(None, tmp_path, catalog, "chaos", "AB0S-EN001") == 123
+    assert aligned_identity(None, tmp_path, catalog, "chaos", "AB0S-DE001") is None
+    assert aligned_identity(None, tmp_path, catalog, "unrelated", "AB0S-EN001") is None
+    catalog.prints["ABOS-EN001"] = {(456, "Rare", 456, "other")}
+    assert aligned_identity(None, tmp_path, catalog, "chaos", "AB0S-EN001") is None
+
+
+def test_missing_cached_reader_stays_local_and_retains_native_identity(tmp_path, monkeypatch):
+    pytest.importorskip("cv2")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(manager.ygo_service, "_cards_cache", CARDS)
+    monkeypatch.setattr(hybrid, "vision", NS(read=lambda _: MASTER, used_fast=False))
+    scanner = manager.ScannerManager()
+    scanner.paused = False
+    local = MagicMock(side_effect=FileNotFoundError())
+    monkeypatch.setattr(scanner._state, "scanner", NS(get_doctr=local))
+    scanner._classic_scan = MagicMock(side_effect=AssertionError("unexpected conventional model load"))
+    image = np.zeros((640, 480, 3), np.uint8)
+    image[240:360, 120:340] = 220
+    opts = dict(hands_free=True, hybrid_scan=True, tracks=["doctr"], camera_title_review=True,
+                gate_reason="new_card", hybrid_thorough=True)
+    result = scanner._process_scan(image, opts, extra_frames=[image.copy()])["match_result"]
+    local.assert_called_once_with(local_only=True)
+    assert result["suggestion"]["card_id"] == 123 and not result["auto_accept"]
+    scanner._classic_scan.assert_not_called()
+
+def test_discarded_duplicate_does_not_promote_weak_strip():
+    hit = hybrid.Evidence(hybrid.Catalog(CARDS), [["Master of Chaos"], []])
+    hit.add_camera_pair((MASTER, {"SET-EN001": .01}), None)
+    report = {}
+    hit.fuse(report)
+    assert not report["match_result"]["suggestion"]["set_code"]

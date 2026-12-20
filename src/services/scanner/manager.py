@@ -1305,6 +1305,29 @@ class ScannerManager:
             finish_review(review, rows, frame, image_manager.images_dir)
         report["match_result"] = review
 
+    def _read_camera_pair(self, frame, prior, evidence):
+        """Use only the selected reader with already-installed weights."""
+        from src.services.scanner.camera_read import aligned_identity, read
+        try:
+            scanner = self.scanner
+            scanner.get_doctr(local_only=True)
+            current = read(scanner, frame, evidence.catalog)
+            previous = read(scanner, prior, evidence.catalog) if prior is not None else None
+            evidence.add_camera_pair(current, previous)
+            zones, codes = current
+            if (not evidence.supported_ids() and len(codes) == 1 and len(evidence.codes) == 1
+                    and not evidence.print_conflict):
+                cid = aligned_identity(frame, image_manager.images_dir, evidence.catalog,
+                                       zones[0][0], next(iter(codes)))
+                if cid is not None:
+                    evidence.signals["Partial title and local artwork"] = {cid}
+                    evidence.scores[cid] += 100
+            return True
+        except Exception as exc:
+            evidence.allow_auto = False
+            logger.debug("Local camera strip unavailable (%s)", type(exc).__name__)
+            return False
+
     def _recognize(self, frame, options, status_cb=None, extra_frames=None):
         def classic():
             return self._classic_scan(frame, options, status_cb, extra_frames)
@@ -1322,12 +1345,11 @@ class ScannerManager:
             return fallback()
         if status_cb:
             status_cb("Hybrid · Reading camera evidence")
+        cache_miss = False
         try:
             # Accurate Vision handles dim text natively. Preserve highlights
             # first and reserve contrast expansion for an unresolved read.
             zones = hybrid.vision.read(frame)
-            if zones is None and not options.get("hybrid_qwen"):
-                raise RuntimeError("Vision not available")
             enhanced = hybrid.enhance(frame)
             cache = ygo_service._cards_cache
             catalog = getattr(self._state, "hybrid_catalog", None)
@@ -1352,7 +1374,14 @@ class ScannerManager:
                         evidence.add_frame(retry, same_photo=True)
                         if evidence.supported_ids():
                             enhanced = retry_frame
-            if zones is not None and extra_frames and hybrid.same_placement(frame, extra_frames[0]):
+            prior = extra_frames[0] if extra_frames and hybrid.same_placement(frame, extra_frames[0]) else None
+            camera_pair = (prior is not None and options.get("hands_free") and options.get("camera_title_review")
+                           and (options.get("tracks") or [None])[0] == "doctr")
+            if camera_pair:
+                from src.services.scanner.camera_read import independent
+                if not independent(frame, prior):
+                    prior = None
+            if zones is not None and prior is not None:
                 # Even a completely unreadable primary can have a sharp,
                 # aligned predecessor. It can supply identity, never a print.
                 extra = hybrid.vision.read(extra_frames[0])
@@ -1360,17 +1389,28 @@ class ScannerManager:
                     evidence.add_frame(extra)
                 if hybrid.vision.used_fast or not extra:
                     evidence.allow_auto = False
+            if camera_pair:
+                cache_miss = not self._read_camera_pair(frame, prior, evidence)
         except Exception as exc:
             logger.warning("Hybrid camera reader unavailable (%s)", type(exc).__name__)
             return fallback()
         if self.paused:
             raise ScanAborted()
+        if not cache_miss and zones is None and not options.get("hybrid_qwen") and not evidence.supported_ids():
+            return fallback()
         # Live provisional identity saves an expensive conventional pass.
-        # Only thorough scans can retain a classic automatic acceptance.
         live_identity = (options.get("hands_free") and len(evidence.supported_ids()) == 1
                          and not evidence.print_conflict)
-        fast = (evidence.corroborated() or live_identity) and not options.get("hybrid_thorough")
-        if fast:
+        # An eligible live print needs the same independent verification as
+        # a queued one. Only skip it for provisional review suggestions.
+        verify = (live_identity and evidence.pair_verified
+                  and len(evidence.codes) == 1 and not options.get("dim_hint")
+                  and options.get("gate_reason") == "new_card")
+        if options.get("hands_free") and not options.get("hybrid_thorough") and not verify:
+            evidence.allow_auto = False
+        fast = (evidence.corroborated() or live_identity) and not options.get("hybrid_thorough") and not verify
+        # Do not let a missing local checkpoint trigger a conventional download.
+        if fast or cache_miss:
             report = {"steps": [], "exit_tier": 0, "frame_count": evidence.frames}
             if options.get("gate_reason") == "possible_copy":
                 report["capture_review"] = "possible_copy"

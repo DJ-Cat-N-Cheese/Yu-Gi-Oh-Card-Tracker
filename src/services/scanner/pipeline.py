@@ -412,13 +412,34 @@ class CardScanner:
 
         return np.dot(embedding1, embedding2) / (norm_1 * norm_2)
 
-    def get_doctr(self):
+    def get_doctr(self, *, local_only=False):
         if self.doctr_model is None:
             device = select_compute_device()
             self.device = device
             logger.info(f"Initializing DocTR (device={device})...")
             # pretrained=True downloads models if needed
-            self.doctr_model = ocr_predictor(det_arch='db_resnet50', reco_arch='crnn_vgg16_bn', pretrained=True)
+            if local_only:
+                # A camera retry must never initiate model downloads. Resolve
+                # the installed version's checkpoint filenames from its config.
+                import hashlib
+                from pathlib import Path
+                cache = Path(os.getenv("DOCTR_CACHE_DIR", "~/.cache/doctr")).expanduser() / "models"
+                if not any(cache.glob("db_resnet50-*.pt")) or not any(cache.glob("crnn_vgg16_bn-*.pt")):
+                    raise FileNotFoundError("Camera OCR not cached")
+                model = ocr_predictor(det_arch='db_resnet50', reco_arch='crnn_vgg16_bn',
+                                      pretrained=False, pretrained_backbone=False)
+                for predictor in (model.det_predictor, model.reco_predictor):
+                    name = predictor.model.cfg["url"].split("/")[-1].split("&")[0]
+                    path = cache / name
+                    prefix = path.stem.rsplit("-", 1)[-1]
+                    with path.open("rb") as stream:
+                        digest = hashlib.file_digest(stream, "sha256").hexdigest()
+                    if not digest.startswith(prefix):
+                        raise ValueError("Invalid cached OCR weights")
+                    predictor.model.from_pretrained(str(path))
+            else:
+                model = ocr_predictor(det_arch='db_resnet50', reco_arch='crnn_vgg16_bn', pretrained=True)
+            self.doctr_model = model
             if device == "cuda":
                 try:
                     self.doctr_model = self.doctr_model.cuda()
