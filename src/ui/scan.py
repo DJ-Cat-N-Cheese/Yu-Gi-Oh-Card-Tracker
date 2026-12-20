@@ -159,7 +159,10 @@ JS_CAMERA_CODE = """
 
 .scan-reticle {
     position: absolute;
-    inset: 8% 22%;
+    top: 50%;
+    left: 50%;
+    box-sizing: border-box;
+    transform: translate(-50%, -50%);
     border: 2px dashed rgba(203, 166, 247, 0.72);
     border-radius: 12px;
     pointer-events: none;
@@ -879,10 +882,31 @@ function fitCameraMedia(element, deg) {
     });
 }
 
+function fitCameraReticle() {
+    const video = document.getElementById('scanner-video');
+    const reticle = document.getElementById('scan-reticle');
+    if (!video || !reticle) return;
+    // The gate samples the unrotated source. Fit its central 56% by 84%
+    // inside the visible image, excluding letterboxing at any viewport size.
+    const ratio = video.videoWidth && video.videoHeight ? video.videoWidth / video.videoHeight : 16 / 9;
+    const sideways = window.handsFreeRotation === 90 || window.handsFreeRotation === 270;
+    const aspect = sideways ? 1 / ratio : ratio;
+    const width = sideways ? 84 : 56;
+    const height = sideways ? 56 : 84;
+    reticle.style.width = 'min(' + width + 'cqw, ' + (width * aspect) + 'cqh)';
+    reticle.style.height = 'min(' + height + 'cqh, ' + (height / aspect) + 'cqw)';
+}
+
 function setRotation(deg) {
     window.handsFreeRotation = deg;
     for (const id of ['scanner-video', 'debug-video', 'scan-overlay', 'overlay-canvas']) {
         fitCameraMedia(document.getElementById(id), deg);
+    }
+    const video = document.getElementById('scanner-video');
+    if (video) {
+        video.addEventListener('resize', fitCameraReticle);
+        video.addEventListener('loadedmetadata', fitCameraReticle);
+        fitCameraReticle();
     }
 }
 
