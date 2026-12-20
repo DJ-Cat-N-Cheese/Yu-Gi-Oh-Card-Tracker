@@ -11,6 +11,7 @@ except ImportError:
     process = None
 
 from src.core.utils import normalize_card_name
+from src.services.scanner.finish_evidence import concrete_rarity, finish_review, finish_for_manual_codes
 from src.services.scanner.local_readers import vision, qwen_read
 
 CODE = re.compile(r"\b[A-Z0-9]{2,6}-[A-Z]{1,3}[0-9]{2,4}\b")
@@ -35,6 +36,7 @@ class Catalog:
         self.sources = tuple((lang, id(cards), len(cards)) for lang, cards in cache.items())
         self.names = defaultdict(set)
         self.prints = defaultdict(set)
+        self.codes_by_card = defaultdict(set)
         self.cards = {}
         self.words = defaultdict(set)
         self.stats = defaultdict(set)
@@ -44,7 +46,11 @@ class Catalog:
                 self.cards.setdefault(card.id, card.name)
                 self.names[normalize_card_name(card.name)].add(card.id)
                 for variant in card.card_sets or ():
-                    self.prints[variant.set_code.upper()].add(
+                    code = variant.set_code.strip().upper()
+                    if not code:
+                        continue
+                    self.codes_by_card[card.id].add(code)
+                    self.prints[code].add(
                         (card.id, variant.set_rarity, variant.image_id, variant.variant_id))
                 atk, defense = getattr(card, "atk", None), getattr(card, "def_", None)
                 if atk is not None and defense is not None:
@@ -249,7 +255,7 @@ class Evidence:
                 self.signals["model"] = {cid}
         # Never turn a model output into a printing or an auto-accept signal.
 
-    def fuse(self, report):
+    def fuse(self, report, *, frame=None, images_dir="data/images"):
         match = report.get("match_result") or {}
         old = (match.get("candidates") or [{}])[0]
         verified = old.get("card_id") if match.get("identity_confident") else None
@@ -266,7 +272,7 @@ class Evidence:
         code = next(iter(self.codes)) if len(self.codes) == 1 else None
         variants = self.catalog.prints.get(code, ())
         lang = code.split("-")[1][:2] if code else None
-        conflict = bool(supported_ids - {cid} or self.print_conflict or len(self.codes) > 1
+        conflict = bool(match.get("conflicting_evidence") or supported_ids - {cid} or self.print_conflict or len(self.codes) > 1
                         or self.model == "conflict" or (ranked and ranked[0] != cid))
         read = report.get("best_ocr")
         raw = (getattr(read, "set_id", None) or "").strip().upper()
@@ -296,7 +302,7 @@ class Evidence:
                 and edition.get("edition") in ("1st Edition", "Unlimited")
                 and edition["edition"] == match.get("edition")
                 and edition.get("first_edition") is (edition["edition"] == "1st Edition")
-                and old.get("rarity") not in (None, "", "Unknown")
+                and concrete_rarity(old.get("rarity"))
                 and (cid, old.get("rarity"), old.get("image_id"), old.get("variant_id")) in variants
                 and old.get("variant_id") and old.get("image_id")):
             match["hybrid_verified"] = True
@@ -307,6 +313,13 @@ class Evidence:
             "suggestion": {"name": self.catalog.cards[cid], "card_id": cid,
                            "set_code": code if supported else None},
         })
+        if supported:
+            finish_review(report["match_result"], variants, frame, images_dir)
+        elif (not conflict and not self.codes and not raw and not report.get("strip_code")
+              and not self._prior_codes and (verified == cid or cid in supported_ids)):
+            finish = finish_for_manual_codes(self.catalog, cid, frame, images_dir)
+            if finish:
+                details["finish"] = finish
 
 
 def require_review(report, abstain=False):

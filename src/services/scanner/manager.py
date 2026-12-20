@@ -25,6 +25,7 @@ cv2 = lazy_module("cv2")  # imported on first use (#613); None when not installe
 from src.services.scanner.previews import CapturePreviews
 from src.services.scanner.title_review import read_title
 from src.services.scanner import hybrid
+from src.services.scanner.finish_evidence import catalog_rows, concrete_rarity, finish_review
 from src.services.scanner.models import (
     ScanRequest, ScanResult, ScanDebugReport, OCRResult, ScanStep, ScanEvent,
     CandidatePrinting, FallbackSuggestion, require_individual_confirmation,
@@ -1250,6 +1251,7 @@ class ScannerManager:
                 raise
             logger.warning("Camera recognition failed (%s), keeping placement for review", type(exc).__name__)
             report = {"capture_review": "capture_error"}
+        self._review_classic_finish(report, frame, ranked_api=options.get("ranked_api"))
         if not retain:
             return report
         match = report.get("match_result")
@@ -1270,6 +1272,38 @@ class ScannerManager:
         if report.get("capture_review"):
             report["review_reason"] = report["capture_review"]
         return report
+
+    @staticmethod
+    def _review_classic_finish(report, frame, *, ranked_api=False):
+        """Check the final identity against all exact printings, even beyond the candidate cap."""
+        match = report.get("match_result") or {}
+        if match.get("hybrid") or match.get("hybrid_verified") or match.get("title_review") or not match.get("candidates"):
+            return
+        top = match["candidates"][0]
+        cid, code = top.get("card_id"), (top.get("set_code") or "").strip().upper()
+        if not cid or not code:
+            return
+        rows = catalog_rows(ygo_service._cards_cache, cid, code)
+        if len(rows) <= 1 and concrete_rarity(top.get("rarity")) and not match.get("unverified_print"):
+            return
+        read = report.get("best_ocr")
+        seen = {value.strip().upper() for value in (getattr(read, "set_id", None), report.get("strip_code"))
+                if value}
+        supported = (seen == {code} and not match.get("conflicting_evidence") and not getattr(read, "conflicting_reads", False)
+                     and match.get("review_reason") not in {"ocr_disagrees", "conflicting_evidence", "not_sure"})
+        reason = report.get("capture_review") or match.get("review_reason") or "ambiguous_variant"
+        if ranked_api:
+            # The API requires selectable ranks and never puts a scan into
+            # the interactive review queue. Preserve its candidate list.
+            match.update(auto_accept=False, ambiguity=True, rarity_auto_accept=False, review_reason=reason)
+            return
+        review = dict(auto_accept=False, ambiguity=True, review_reason=reason, candidates=[],
+                      hybrid=dict(signals=["Conventional OCR"], frames=report.get("frame_count", 1),
+                                  choices=[], codes=sorted(seen), conflict=bool(seen and not supported)),
+                      suggestion=dict(card_id=cid, name=top["name"], set_code=code if supported and rows else None))
+        if supported and rows:
+            finish_review(review, rows, frame, image_manager.images_dir)
+        report["match_result"] = review
 
     def _recognize(self, frame, options, status_cb=None, extra_frames=None):
         def classic():
@@ -1353,7 +1387,7 @@ class ScannerManager:
                 if cid in catalog.cards:
                     evidence.scores.setdefault(cid, 25)
             evidence.ask_model(enhanced)
-        evidence.fuse(report)
+        evidence.fuse(report, frame=frame, images_dir=image_manager.images_dir)
         return report
 
     def _classic_scan(self, frame, options, status_cb=None, extra_frames=None) -> Dict[str, Any]:
@@ -2021,6 +2055,7 @@ class ScannerManager:
         if (match_res or {}).get("hybrid"):
             return ScanResult(**match_res["suggestion"], hybrid=match_res["hybrid"],
                               ambiguity_flag=True, review_reason=match_res["review_reason"],
+                              rarity_candidates=match_res.get("rarity_candidates", []),
                               language="Unknown", edition="Unknown", visual_rarity="Unknown",
                               exit_tier=exit_tier, frame_count=frame_count)
         title = (match_res or {}).get("title_review")
@@ -2235,6 +2270,10 @@ class ScannerManager:
                 data["match_result"] = match_res
                 hybrid.require_review(data, abstain=data.get("hybrid_abstain"))
                 match_res = data["match_result"]
+            else:
+                pending = dict(match_result=match_res, best_ocr=ocr_res, capture_review=data.get("capture_review"))
+                await asyncio.to_thread(self._review_classic_finish, pending, warped)
+                match_res = pending["match_result"]
             result = self._build_scan_result_from_match(
                 ocr_res=ocr_res,
                 match_res=match_res,
@@ -2535,6 +2574,7 @@ class ScannerManager:
                         virtual_entry["set_code"] = ocr_res.set_id
                         virtual_entry["score"] = score + 12.0
                         virtual_entry["variant_id"] = None
+                        virtual_entry["_virtual"] = True
                         scored_variants.append(virtual_entry)
 
         scored_variants.sort(key=lambda x: x['score'], reverse=True)
@@ -2743,6 +2783,10 @@ class ScannerManager:
             ambiguous = True
             review_reason = review_reason or "conflicting_evidence"
 
+        if top.get("_virtual") or not concrete_rarity(top.get("rarity")):
+            ambiguous = True
+            review_reason = review_reason or "unverified_print"
+
         # Guard C2: a fuzzy name read is never enough on its own. Another real card name
         # within the fuzzy threshold, or no artwork confirmation, routes to review (#575).
         if name_fuzzy and (name_alternatives or not art_confirmed):
@@ -2811,6 +2855,8 @@ class ScannerManager:
         return {
             "ambiguity": ambiguous,
             "candidates": clean_candidates,
+            "conflicting_evidence": bool(conflict),
+            "unverified_print": bool(top.get("_virtual")),
             "card_confidence": round(card_confidence, 4),
             "set_code_confidence": round(set_code_confidence, 4),
             "rarity_confidence": round(rarity_confidence, 4),

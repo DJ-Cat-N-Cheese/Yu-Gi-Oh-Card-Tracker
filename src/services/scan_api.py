@@ -168,7 +168,8 @@ def _run_pipeline(manager, frame) -> Dict[str, Any]:
     worker.paused = False
     worker.debug_state = None
     worker.save_debug_images = False
-    options = {"tracks": ["easyocr"], "art_match_yolo": True, "save_debug_images": False, "save_raw_scan": False}
+    options = {"tracks": ["easyocr"], "art_match_yolo": True, "save_debug_images": False,
+               "save_raw_scan": False, "ranked_api": True}
     return worker._process_scan(frame, options)  # models and art index are shared with the manager
 
 
