@@ -97,7 +97,7 @@ Both tiers use the existing independent artwork check before accepting a printin
 
 Aim for one card every 1–2 seconds. Wait for the queued message before swapping. Recognition may take several seconds longer, especially with thorough mode or local Qwen enabled. The live counters distinguish captured placements, processed results, skipped attempts and items awaiting review. A skipped attempt may still succeed on retry. Pause swapping if five or more placements are outstanding and keep the page open until they finish. If retries run out, check the queue before presenting a missed card again.
 
-The capture queue holds up to 128 requests by default. Review keeps up to **64 thumbnails** in memory. Resolve smaller batches while the previews are still available. The review entries persist, but camera thumbnails do not survive a restart.
+The capture queue holds up to 128 requests by default. Review caches up to **64 thumbnails** in memory. Saved scan frames remain available after eviction, reload and restart.
 
 ### Dim captures and recovery
 
@@ -105,7 +105,7 @@ The browser compensates for low light when measuring edges. A dark interval alon
 
 The server checks spatial contrast and fine detail on the original camera frame before rotation. When those checks support a dim card below the normal sharpness cutoff, or the browser needed exposure compensation to detect it, the card goes to **manual review**. It cannot be accepted in bulk. A placement that passed the gate but failed recognition also appears in review, where you can identify it from the session preview or discard it. Blank and severely blurred frames still need a new capture.
 
-The camera status shows queued and skipped proposals, pending reviews, the last gate decision and sharpness. Sharpness is the variance of the Laplacian within the reticle, both at a standard 480-pixel width and at the native capture resolution. Debug Lab also reports luminance and the ratio of fine detail to gradient energy. Gate logs contain diagnostic numbers and reasons. Session previews are memory-only and should be checked before closing the page.
+The camera status shows queued and skipped proposals, pending reviews, the last gate decision and sharpness. Sharpness is the variance of the Laplacian within the reticle, both at a standard 480-pixel width and at the native capture resolution. Debug Lab also reports luminance and the ratio of fine detail to gradient energy. Gate logs contain diagnostic numbers and reasons. If a frame cannot be saved, the review item is still queued and the scanner warns you.
 
 ## 5. Multi-Frame Rarity, Edition, Language & Alt-Art Recognition
 
@@ -151,6 +151,14 @@ Database rarity strings are mapped into six visual tiers:
 ## 6. Non-Blocking Uncertainty Review Queue
 
 Instead of halting live scanning with modal popups, any scan with `ambiguous_rarity`, `ambiguous_art`, `ambiguous_variant`, or `low_confidence` is enqueued in `ReviewQueueService` (`src/services/review_queue.py`) and persisted atomically to `data/review_queue.json`.
+
+### Inspecting review frames
+
+**Latest frame** clears filters and jumps to the newest pending camera capture with a saved image. **Inspect frame** opens the full primary photo in the orientation used by the scanner. Use **Actual size** or **2×** and scroll to check small text. Catalog artwork stays separate. Older entries without a saved capture show an unavailable frame.
+
+Only scans and uploads queued for review save a JPEG in `data/review_queue.json.frames/` (up to 1920 pixels on the long side and 1 MiB per item). This includes the surroundings in the frame. The folder is private to the scanner host, excluded from app backup exports and never served as a public image directory. Users with access to the shared review queue can inspect the images. Keep the queue file together with this folder when moving it privately.
+
+Use the trash icon below a frame to remove just its image. **Delete completed frames** clears images for committed, skipped and discarded scans. Purging completed items also removes their images. Images remain available for undo until deleted. Image deletion is permanent and leaves the review decisions intact.
 
 ### Shared with Import Tools
 Both the Scanner (`source="scan"`) and Import Tools (`source="import"`) feed the same reusable `UncertaintyReviewPanel` component (`src/ui/components/uncertainty_review.py`):

@@ -145,6 +145,7 @@ REVIEW_QUEUE_CSS_JS = """
 if (!window._oyReviewKeysBound) {
     window._oyReviewKeysBound = true;
     document.addEventListener('keydown', function(e) {
+        if (document.querySelector('.q-dialog__inner')) return;
         const panels = document.querySelectorAll('[data-oy-review-panel="true"]');
         let panel = null;
         for (const p of panels) {
@@ -262,6 +263,8 @@ def _thumbnail_data_uri(item: ReviewItem, cache: Optional[Dict[str, Optional[str
     Returns a browser-renderable image src without blocking disk I/O.
     Local file paths are resolved asynchronously via `_load_thumbnail_async` and served from `cache`.
     """
+    if item.source == "scan":
+        return cache.get(item.id) if cache else None
     if item.thumbnail_bytes:
         b64 = base64.b64encode(item.thumbnail_bytes).decode("ascii")
         return f"data:image/jpeg;base64,{b64}"
@@ -440,13 +443,20 @@ class UncertaintyReviewPanel:
         end = start + page_size
         return visible_items[start:end], self.current_page, total_pages
 
-    async def _load_thumbnail_async(self, item_id: str, path: str) -> None:
+    async def _load_thumbnail_async(self, item_id: str, path: Optional[str] = None) -> None:
         if item_id in self._thumb_loading or item_id in self._thumb_uri_cache:
             return
         self._thumb_loading.add(item_id)
         try:
-            uri = await run.io_bound(_read_file_as_data_uri, path)
-            if len(self._thumb_uri_cache) >= 64:
+            item = self.queue_service.get_item(item_id)
+            if not item:
+                return
+            if item.source == "scan":
+                data = await run.io_bound(self.queue_service.read_scan_frame, item_id)
+                uri = "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii") if data else None
+            else:
+                uri = await run.io_bound(_read_file_as_data_uri, path)
+            if len(self._thumb_uri_cache) >= 4:
                 oldest_key = next(iter(self._thumb_uri_cache))
                 self._thumb_uri_cache.pop(oldest_key, None)
             self._thumb_uri_cache[item_id] = uri
@@ -458,6 +468,65 @@ class UncertaintyReviewPanel:
     # ------------------------------------------------------------------
     # Actions
     # ------------------------------------------------------------------
+
+    async def _jump_to_latest_frame(self) -> None:
+        target = await run.io_bound(self.queue_service.latest_camera_frame)
+        if target:
+            for index, item in enumerate(self.queue_service.list_items()):
+                if item.id == target:
+                    self.active_filter = "all"
+                    self.search_text = ""
+                    self.group_mode = False
+                    self.current_page = 1 + index // self.page_size
+                    self.focused_item_id = target
+                    self._thumb_uri_cache.pop(target, None)
+                    self._sync_override_from_item(item)
+                    self.refresh()
+                    return
+        ui.notify("No pending camera frames available.", type="info")
+
+    async def _inspect_frame(self, source: str, label: str) -> None:
+        """Show the actual JPEG pixels, with scrollable native and enlarged views."""
+        with ui.dialog().props("maximized") as dialog, ui.card().classes("bg-black p-2 gap-2"):
+            with ui.row().classes("items-center w-full"):
+                ui.label(label).classes("text-white")
+                ui.space()
+                ui.button("Fit", on_click=lambda: image.style(replace=fit)).props("flat dense")
+                ui.button("Actual size", on_click=lambda: image.style(replace=native)).props("flat dense")
+                ui.button("2×", on_click=lambda: image.style(replace=native + "zoom:2;")).props("flat dense")
+                ui.button("Close", icon="close", on_click=dialog.close).props("dense")
+            with ui.element("div").classes("w-full flex-grow min-h-0 overflow-auto"):
+                fit = "display:block;width:100%;height:100%;object-fit:contain;"
+                native = "display:block;width:auto;height:auto;max-width:none;max-height:none;"
+                image = ui.element("img").style(fit)
+                image.props["src"] = source
+                image.props["alt"] = label
+        try:
+            await dialog
+        finally:
+            dialog.delete()
+
+    async def _delete_frames(self, item_id: Optional[str] = None) -> None:
+        message = ("Delete this frame permanently? The review item stays in the queue." if item_id else
+                   "Delete all committed, skipped and discarded scan frames? Undo cannot restore these images.")
+        with ui.dialog() as dialog, ui.card():
+            ui.label(message)
+            with ui.row():
+                ui.button("Cancel", on_click=dialog.close)
+                ui.button("Delete", color="negative", on_click=lambda: dialog.submit(True))
+        try:
+            if not await dialog:
+                return
+            if item_id:
+                await run.io_bound(self.queue_service.delete_scan_frame, item_id)
+            else:
+                await run.io_bound(self.queue_service.delete_completed_frames)
+        except (OSError, ValueError):
+            ui.notify("Some review images could not be removed.", type="warning")
+        finally:
+            dialog.delete()
+            self._thumb_uri_cache.clear()
+            self.refresh()
 
     async def _notify_queue_changed(self) -> None:
         if self.on_queue_changed is not None:
@@ -783,6 +852,11 @@ class UncertaintyReviewPanel:
                         ).props("dense outline color=negative").classes("oy-review-touch text-xs px-3")
 
                     with ui.row().classes("items-center gap-2"):
+                        if self.default_source_filter != "import":
+                            ui.button("Latest frame", icon="photo_camera",
+                                      on_click=self._jump_to_latest_frame).props("outline dense color=info")
+                            ui.button("Delete completed frames", icon="delete_outline",
+                                      on_click=lambda: self._delete_frames()).props("flat dense color=grey-4")
                         if self.last_feedback:
                             ui.label(self.last_feedback).classes("text-xs text-purple-200")
                         undo_desc = self.queue_service.last_undo_description()
@@ -1031,27 +1105,32 @@ class UncertaintyReviewPanel:
         # Crop Preview + Candidates Split
         with ui.row().classes("w-full gap-4 flex-wrap md:flex-nowrap items-start"):
             # Preview Image (non-blocking: disk reads offloaded via run.io_bound)
-            # Older persisted scans could store catalog or warped paths as
-            # thumbnails. Only session bytes are proof of a camera placement.
+            # Never render an old scan's catalog, warp, URL or debug path as camera evidence.
             scan = item.source == "scan"
-            thumb_src = None if scan and not item.thumbnail_bytes else _thumbnail_data_uri(item, cache=self._thumb_uri_cache)
-            if (
-                not scan and thumb_src is None
-                and item.thumbnail_path
-                and not item.thumbnail_path.startswith(("http://", "https://", "data:"))
-                and item.id not in self._thumb_uri_cache
-            ):
+            thumb_src = _thumbnail_data_uri(item, cache=self._thumb_uri_cache)
+            loading = (not thumb_src and item.id not in self._thumb_uri_cache
+                       and (scan or bool(item.thumbnail_path)))
+            if loading:
                 try:
                     asyncio.get_running_loop().create_task(
-                        self._load_thumbnail_async(item.id, item.thumbnail_path)
+                        self._load_thumbnail_async(item.id, None if scan else item.thumbnail_path)
                     )
                 except RuntimeError:
-                    pass
+                    loading = False
             with ui.column().classes("w-full md:w-1/3 items-center bg-black/50 rounded p-2 border border-gray-800"):
                 source_label = "Uploaded image" if item.source_detail == "upload" else "Camera frame"
                 ui.label(source_label if scan else "Import preview").classes("text-[11px] uppercase tracking-wider text-gray-400 mb-1")
                 if thumb_src:
-                    ui.image(thumb_src).props("fit=contain").classes("w-full max-h-72 object-contain rounded")
+                    preview = ui.image(thumb_src).props("fit=contain").classes("w-full h-72 object-contain rounded")
+                    if scan:
+                        preview.classes("cursor-zoom-in").on("click", lambda: self._inspect_frame(thumb_src, source_label))
+                        with ui.row().classes("items-center"):
+                            ui.button("Inspect frame", icon="zoom_in",
+                                      on_click=lambda: self._inspect_frame(thumb_src, source_label)).props("flat dense")
+                            ui.button(icon="delete_outline", on_click=lambda: self._delete_frames(item.id)).props(
+                                "flat dense color=grey-4").tooltip("Delete this frame")
+                elif loading:
+                    ui.spinner()
                 else:
                     with ui.column().classes("h-48 items-center justify-center text-gray-500"):
                         ui.icon("image_not_supported", size="lg")

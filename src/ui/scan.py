@@ -2534,7 +2534,8 @@ class ScanPage:
                 self._last_placement_id = current
 
         previews = getattr(self, "capture_previews", None)
-        thumbnail = previews.take(res.pop("preview_key", None)) if previews else None
+        thumbnail = previews.take(res.pop("preview_key", None),
+                                  recovered=res.get("review_reason") == "recovered_scan") if previews else None
         if res.get('no_card_detected'):
             self.hud_state = "Waiting"
             try:
@@ -2575,6 +2576,8 @@ class ScanPage:
                 type='warning',
                 timeout=3500,
             )
+            if getattr(item, "frame_save_failed", False) or (previews and not thumbnail):
+                ui.notify("Review item saved without a persistent camera frame.", type="warning")
             return "queued_review"
 
         proof = res.get("catalog_evidence")
