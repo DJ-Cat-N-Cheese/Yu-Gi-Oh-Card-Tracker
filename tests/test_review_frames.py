@@ -22,7 +22,7 @@ def jpeg(value=63):
     return out.getvalue()
 
 
-def test_review_survives_eviction_reload_and_latest_jump(tmp_path, monkeypatch):
+def test_review_survives_eviction_reload_and_latest_jump(tmp_path, monkeypatch, review_ui):
     file = tmp_path / "review_queue.json"
     queue = ReviewQueueService(file)
     items = [queue.enqueue_scan_result(dict(name=f"Card {i}"), source_detail="hands_free",
@@ -148,15 +148,14 @@ def test_large_jpeg_and_mismatched_sidecar(tmp_path):
     assert not ReviewQueueService(path).read_scan_frame(item.id)
 
 
-def test_frame_is_single_keyboard_accessible_inspection_control(tmp_path):
-    from nicegui import ui
+def test_frame_is_single_keyboard_accessible_inspection_control(tmp_path, review_ui):
 
     queue = ReviewQueueService(tmp_path / "review_queue.json")
     item = queue.enqueue_scan_result({"name": "Original"}, thumbnail_bytes=jpeg())
     source = "data:image/jpeg;base64," + base64.b64encode(jpeg()).decode("ascii")
     panel = UncertaintyReviewPanel(queue)
     panel._thumb_uri_cache[item.id] = source
-    with ui.column() as root:
+    with review_ui.column() as root:
         panel._render_focused_inspector(item)
     try:
         children = list(root.descendants())

@@ -5,7 +5,6 @@ from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
 import pytest
-from nicegui import ui
 
 from src.services.review_queue import ReviewQueueService
 from src.ui.components import uncertainty_review as panel
@@ -16,7 +15,7 @@ def printing(code="BOX1-EN041", rarity="Ultra Rare", variant="u1", art=123):
 
 
 @pytest.fixture
-def review(monkeypatch):
+def review(monkeypatch, review_ui):
     async def inline(fn, *args):
         return fn(*args)
 
@@ -34,7 +33,7 @@ def review(monkeypatch):
             hybrid=dict(signals=["title"], codes=[code] if code else [], conflict=prior_conflict, **extra)))
         widget = panel.UncertaintyReviewPanel(queue, on_resolve=AsyncMock(), on_undo_resolutions=AsyncMock())
         widget.get_focused_item()
-        with ui.column() as parent:
+        with review_ui.column() as parent:
             widget._render_focused_inspector(item)
         return item, widget, parent
 
@@ -127,13 +126,13 @@ def test_catalog_comparison_keeps_physical_language_and_drops_english_variant(re
         root.delete()
 
 
-def test_placeholder_rarity_never_enables_accept_and_row_shows_only_code(review):
+def test_placeholder_rarity_never_enables_accept_and_row_shows_only_code(review, review_ui):
     item, widget, root = review([printing(rarity="Unknown"), printing(rarity="New")])
     try:
         assert not widget._scan_choice.rows
         assert not any(e.props.get("label") == "Accept" for e in root.descendants())
         with root:
-            with ui.column() as rail:
+            with review_ui.column() as rail:
                 widget._render_queue_row(item, is_focused=True)
         text = [getattr(e, "text", "") for e in rail.descendants()]
         assert item.set_code in text and not any("0%" in (t or "") for t in text)
