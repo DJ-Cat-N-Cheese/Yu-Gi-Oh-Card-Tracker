@@ -20,7 +20,7 @@ import threading
 import time
 from collections import deque
 from dataclasses import asdict, dataclass, field
-from typing import Any, Deque, Dict, Optional
+from typing import Any, Callable, Deque, Dict, Optional
 
 # The browser reticle (see _computeFrameMetrics in src/ui/scan.py): x 22-78 %, y 8-92 %.
 RETICLE = (0.22, 0.08, 0.78, 0.92)
@@ -107,6 +107,36 @@ def frame_signature(frame_bgr: Any) -> tuple:
     return sharpness(roi), phash64(roi), thumbnail(roi)
 
 
+def _changed_after_motion(previous: Any, current: Any) -> bool:
+    """Reject small shifts and localized glare before offering a copy for review.
+
+    Measure typical pixel change in standard deviations after aligning the
+    thumbnails. This is only a review trigger, never proof of a physical swap.
+    """
+    import cv2
+    import numpy as np
+
+    if previous is None or current is None or current.shape != (64, 48):
+        return False
+    a, b = previous * 55, current * 55  # undo unit norm for ECC on 48x64
+    try:
+        _, warp = cv2.findTransformECC(
+            a, b, np.eye(2, 3, dtype=np.float32), cv2.MOTION_TRANSLATION,
+            (cv2.TERM_CRITERIA_COUNT | cv2.TERM_CRITERIA_EPS, 15, .01),
+        )
+        if np.max(np.abs(warp[:, 2])) < 2:
+            b = cv2.warpAffine(b, warp, (48, 64), flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP)
+    except cv2.error:
+        # Large changes can defeat registration. Compare the original pair.
+        pass
+
+    def standardize(image):
+        center = image[3:-3, 3:-3]
+        return (center - center.mean()) / max(float(center.std()), 1e-6)
+
+    return float(np.median(np.abs(standardize(a) - standardize(b)))) > .05
+
+
 class CaptureGate:
     """Thread-safe; one per scan page session."""
 
@@ -125,9 +155,10 @@ class CaptureGate:
             self._last_at = None
 
     def decide(self, frame_bgr: Any, trigger: str = "", absent_ms: Optional[float] = None,
-               now: Optional[float] = None, force: bool = False) -> GateDecision:
+               now: Optional[float] = None, force: bool = False,
+               enqueue: Optional[Callable[[str], bool]] = None) -> GateDecision:
         sharp, h, thumb = frame_signature(frame_bgr)
-        return self.decide_signature(sharp, h, thumb, trigger, absent_ms, now, force)
+        return self.decide_signature(sharp, h, thumb, trigger, absent_ms, now, force, enqueue)
 
     def _same_placement(self, h: int, thumb: Any) -> tuple:
         """``(is_same, min_distance, best_ncc)`` against the frames of the current placement."""
@@ -145,7 +176,9 @@ class CaptureGate:
 
     def decide_signature(self, sharp: float, h: int, thumb: Any = None, trigger: str = "",
                          absent_ms: Optional[float] = None, now: Optional[float] = None,
-                         force: bool = False) -> GateDecision:
+                         force: bool = False,
+                         enqueue: Optional[Callable[[str], bool]] = None) -> GateDecision:
+        """Commit a placement only after the optional nonblocking enqueue succeeds."""
         cfg = self.config
         now = time.monotonic() if now is None else now
         with self._lock:
@@ -160,10 +193,17 @@ class CaptureGate:
             elif same:
                 if absent_ms is not None and absent_ms >= cfg.leave_ms:
                     ok, reason = True, "same_card_again"
+                elif (trigger == "settled_after_motion" and ncc is not None and ncc < .9999
+                      and _changed_after_motion(self._placement[-1][1], thumb)):
+                    # Opt-in stack mode. Motion can be a passing hand. Require
+                    # human review, never convert a repeated frame into an add.
+                    ok, reason = True, "possible_copy"
                 else:
                     ok, reason = False, "duplicate"
             else:
                 ok, reason = True, "new_card"
+            if ok and enqueue is not None and not enqueue(reason):
+                ok, reason = False, "queue_full"
             if ok:
                 if reason != "forced_copy":
                     self._placement.clear()

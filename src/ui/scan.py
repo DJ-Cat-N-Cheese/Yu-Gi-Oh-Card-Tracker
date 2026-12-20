@@ -422,7 +422,26 @@ function _hammingHex64(a, b) {
     return pop(hi) + pop(lo);
 }
 
+function retryHandsFreeCapture(attempt, message) {
+    // Ignore a late response if the user moved on or stopped the camera.
+    if (window._hfState !== 'locked' || window._hfAttempt !== attempt ||
+        !window.handsFreeActive || !window.handsFreeEnabled || window.handsFreePaused) return;
+    window._hfState = 'settling';
+    window._hfLocked = null;
+    window._hfPeakEdge = 0;
+    window._hfSettleCount = 0;
+    window._hfPreviousCapture = null;
+    // Keep the original trigger and absence duration. The normal two-second
+    // cooldown bounds retries while the camera refocuses or the queue drains.
+    updateHudDom(message, 'state-settling', 'Hold steady · Retrying automatically', false);
+}
+
 function resetHandsFreeState() {
+    window._hfAttempt = null;
+    window._hfRetryTrigger = null;
+    window._hfAbsentSince = null;
+    window._hfLastAbsentMs = 0;
+    window._hfAfterMotion = false;
     window._hfPreviousCapture = null;
     window._hfState = 'idle';
     window._hfLocked = null;
@@ -434,7 +453,12 @@ function resetHandsFreeState() {
 
 function setHandsFreeConfig(enabled, paused, chimeEnabled, rotation) {
     if (!enabled || paused || rotation !== window.handsFreeRotation) {
+        window._hfAttempt = null;
+        window._hfRetryTrigger = null;
         window._hfPreviousCapture = null;
+        window._hfAfterMotion = false;
+        window._hfAbsentSince = null;
+        window._hfLastAbsentMs = 0;
     }
     window.handsFreeEnabled = !!enabled;
     window.handsFreePaused = !!paused;
@@ -464,6 +488,8 @@ function startHandsFreeLoop() {
 
         if (window._hfState === 'idle' || window._hfState === 'settling') {
             if (!m.cardPresent) {
+                window._hfRetryTrigger = null;
+                window._hfAfterMotion = false;
                 window._hfState = 'idle';
                 window._hfSettleCount = 0;
                 window._hfPeakEdge = 0;
@@ -488,7 +514,7 @@ function startHandsFreeLoop() {
                 const cooled = performance.now() - (window._hfLastCaptureAt || 0) >= 2000;
                 if (window._hfSettleCount >= 3 && cooled) {
                     shouldCapture = true;
-                    trigger = 'initial_present';
+                    trigger = window._hfRetryTrigger || (window._hfAfterMotion ? 'settled_after_motion' : 'initial_present');
                 }
             }
         } else {
@@ -500,6 +526,9 @@ function startHandsFreeLoop() {
                 window._hfDisruptionCount++;
                 window._hfSwapCandidateCount = 0;
                 if (window._hfDisruptionCount >= 2) {
+                    window._hfRetryTrigger = null;
+                    window._hfLastAbsentMs = 0;
+                    window._hfAfterMotion = !isAbsent;
                     window._hfState = isAbsent ? 'idle' : 'settling';
                     window._hfPeakEdge = 0;
                     if (isAbsent && !window._hfAbsentSince) window._hfAbsentSince = performance.now();
@@ -554,29 +583,25 @@ function startHandsFreeLoop() {
             };
         }
         if (shouldCapture) {
-            const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1280, 720, 0.82);
+            const dataUrl = await captureSingleFrame(false, 0, window.handsFreeRotation, 1920, 1080, 0.94);
             if (!dataUrl) return;
             window._hfLastCaptureAt = performance.now();
+            window._hfAttempt = window._hfLastCaptureAt;
+            window._hfRetryTrigger = trigger;
             window._hfLocked = m;
             window._hfState = 'locked';
             window._hfSettleCount = 0;
             window._hfDisruptionCount = 0;
             window._hfSwapCandidateCount = 0;
 
-            // <150ms immediate visual pulse + optional Web Audio chime
-            triggerCapturePulse();
-            playScanChime('ok');
-            updateHudDom('Captured', 'state-captured', '✓ Captured (<150ms) · Recognizing in background — Swap card now', false);
-            setTimeout(() => {
-                if (window._hfState === 'locked' && !window.handsFreePaused) {
-                    updateHudDom('Locked — Swap Card', 'state-locked', 'Same card locked — Swap card or press [F] for +1 Force Copy', false);
-                }
-            }, 350);
-
+            window._hfAfterMotion = false;
+            updateHudDom('Checking', 'state-settling', 'Checking capture…', false);
             if (typeof emitEvent === 'function') {
                 emitEvent('hands_free_frame', {
+                    attempt: window._hfAttempt,
                     image_b64: dataUrl,
-                    previous_b64: previous && performance.now() - previous.time < 250 ? previous.image : null,
+                    previous_b64: previous?.image && performance.now() - previous.time < 250 &&
+                                  previous.image.length + dataUrl.length <= 940000 ? previous.image : null,
                     trigger: trigger,
                     metrics: {
                         card_present: m.cardPresent,
@@ -614,8 +639,8 @@ async function startCamera(deviceId) {
         const constraints = {
             video: {
                 deviceId: deviceId ? { exact: deviceId } : undefined,
-                width: { ideal: 1280 },
-                height: { ideal: 720 }
+                width: { ideal: 1920 },
+                height: { ideal: 1080 }
             }
         };
         window.scannerStream = await navigator.mediaDevices.getUserMedia(constraints);
@@ -768,7 +793,14 @@ async function captureSingleFrame(showOverlay = false, duration = 1000, rotation
     canvas.width = dstW;
     canvas.height = dstH;
     canvas.getContext('2d').drawImage(videoSource, 0, 0, dstW, dstH);
-    const dataUrl = canvas.toDataURL('image/jpeg', quality);
+    // Socket.IO accepts 1 MB per message. Leave room for event metadata,
+    // compressing the same settled pixels instead of sampling another frame.
+    let dataUrl = canvas.toDataURL('image/jpeg', quality);
+    for (const q of [0.86, 0.74, 0.55, 0.35, 0.2]) {
+        if (dataUrl.length <= 940000) break;
+        if (q < quality) dataUrl = canvas.toDataURL('image/jpeg', q);
+    }
+    if (dataUrl.length > 940000) return null;
 
     if (showOverlay) {
         showScanOverlay(dataUrl, duration, rotation);
@@ -958,6 +990,7 @@ class ScanPage:
             self.ocr_tracks = ['doctr']
         self.selected_track = self.ocr_tracks[0]
 
+        self.stack_mode = False
         self.preprocessing_mode = self.config.get('preprocessing_mode', 'classic')
         self.art_match_yolo = self.config.get('art_match_yolo', True)
         self.ambiguity_threshold = self.config.get('ambiguity_threshold', 10.0)
@@ -1140,6 +1173,10 @@ class ScanPage:
                 ui.html(
                     f'<span id="hud-state-badge" class="scan-state-badge {b_cls}" role="status" aria-live="polite">{self.hud_state}</span>',
                     sanitize=False,
+                )
+                ui.switch('Stack mode', value=self.stack_mode,
+                          on_change=lambda e: setattr(self, 'stack_mode', bool(e.value))).props('dense color=purple').tooltip(
+                    'After motion, send possible repeat copies to review. A hand or glare can also trigger a review.'
                 )
                 ui.switch('Hands-Free', value=self.hands_free_enabled, on_change=self.on_hands_free_toggle).props('dense color=purple').classes('text-xs text-white')
 
@@ -2656,13 +2693,8 @@ class ScanPage:
 
             metrics = payload.get('metrics') or {}
             trigger = payload.get('trigger', SwapTrigger.INITIAL_PRESENT.value)
-            decision = await asyncio.to_thread(self._gate_frame, content, trigger, metrics.get('absent_ms'))
-            if decision is not None and not decision.accepted:
-                msg = {"duplicate": "Same card · Swap card or press [F] for +1 Force Copy",
-                       "cooldown": "Same card · Swap card or press [F] for +1 Force Copy",
-                       "blurry": "Out of focus · Hold steady"}.get(decision.reason, decision.reason)
-                ui.run_javascript(f"updateHudDom('Locked — Swap Card', 'state-locked', {json.dumps(msg)}, false)")
-                return
+            if trigger == "settled_after_motion" and not getattr(self, "stack_mode", False):
+                trigger = "initial_present"
             centroid_raw = metrics.get('centroid')
             bbox_raw = metrics.get('bbox')
             obs = FrameObservation(
@@ -2675,9 +2707,6 @@ class ScanPage:
                 border_mad=float(metrics['border_mad']) if 'border_mad' in metrics else None,
                 hist_delta=float(metrics['hist_delta']) if 'hist_delta' in metrics else None,
             )
-            # Keep Python state machine baseline & telemetry synced with browser capture
-            self.state_machine.record_external_capture(obs, trigger=trigger)
-            self.hud_state = "Locked — Swap Card"
 
             fname = f"hf_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
             previous = payload.get("previous_b64")
@@ -2689,20 +2718,47 @@ class ScanPage:
                     pass  # A malformed optional frame must not discard the primary.
             manager = scanner_service.scanner_manager
             submit = manager.submit_frame_burst if prior else manager.submit_frame_bytes
-            req_id = submit(
-                [prior, content] if prior else content,
-                self._build_scan_options(hands_free=True),
-                label=f"Hands-Free ({trigger})",
-                filename=fname,
+            options = self._build_scan_options(hands_free=True)
+
+            def enqueue(reason):
+                options["gate_reason"] = reason
+                return submit(
+                    [prior, content] if prior else content,
+                    options,
+                    label=f"Hands-Free ({trigger})",
+                    filename=fname,
+                ) is not None
+
+            decision = await asyncio.to_thread(
+                self._gate_frame, content, trigger, metrics.get('absent_ms'), enqueue=enqueue
             )
-            if req_id is None:
-                ui.notify("Scanner queue full — frame skipped.", type='warning', timeout=2000)
+            if decision is None:
+                # A submission exception may occur after appending the request.
+                # Never attempt a second enqueue when the first outcome is unknown.
+                if "gate_reason" in options:
+                    raise RuntimeError("Unable to confirm scan submission")
+                rejected = None if enqueue("unavailable") else "queue_full"
+            else:
+                rejected = None if decision.accepted else decision.reason
+            if rejected in ("blurry", "queue_full", "cooldown"):
+                message = {"blurry": "Out of focus", "queue_full": "Queue full", "cooldown": "Waiting"}[rejected]
+                attempt = payload.get("attempt")
+                if not isinstance(attempt, (float, int)):
+                    attempt = None
+                ui.run_javascript(f"retryHandsFreeCapture({json.dumps(attempt)}, {json.dumps(message)})")
                 return
+            if rejected:
+                ui.run_javascript("updateHudDom('Locked — Swap Card', 'state-locked', 'Same card · Swap card or press [F] for +1 Force Copy', false)")
+                return
+            self.state_machine.record_external_capture(obs, trigger=trigger)
+            self.hud_state = "Locked — Swap Card"
+            message = "Possible copy queued for review" if options["gate_reason"] == "possible_copy" else "Queued · Swap card or press F for another copy"
+            ui.run_javascript(f"triggerCapturePulse(); playScanChime('ok'); updateHudDom('Queued', 'state-locked', {json.dumps(message)}, false)")
             self._ensure_consumer_timer()
         except Exception as e:
             logger.error(f"Hands-free frame ingestion failed: {e}")
 
-    def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False):
+    def _gate_frame(self, content: bytes, trigger: str, absent_ms: Any, force: bool = False, enqueue=None):
         """Capture-gate decision for a hands-free JPEG; None (= capture) if the gate cannot run."""
         try:
             import cv2
@@ -2717,7 +2773,7 @@ class ScanPage:
         except (TypeError, ValueError):
             absent = None
         try:
-            return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force)
+            return self.capture_gate.decide(frame, trigger=trigger, absent_ms=absent, force=force, enqueue=enqueue)
         except Exception as e:  # never lose a capture to the gate
             logger.warning(f"Capture gate failed, capturing anyway: {e}")
             return None
@@ -2729,7 +2785,7 @@ class ScanPage:
                 scanner_service.scanner_manager.resume()
 
             data_url = await ui.run_javascript(
-                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1280, 720, 0.82)'
+                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1920, 1080, 0.94)'
             )
             if not data_url:
                 ui.notify("Camera not active or ready", type='warning')
@@ -2737,17 +2793,17 @@ class ScanPage:
 
             _, encoded = data_url.split(",", 1)
             content = base64.b64decode(encoded)
+            options = self._build_scan_options(hands_free=True)
+            options["gate_reason"] = "forced_copy"
+            req_id = scanner_service.scanner_manager.submit_frame_bytes(
+                content, options, label="Force Copy", filename=f"force_{uuid.uuid4().hex[:8]}.jpg",
+            )
+            if req_id is None:
+                ui.notify("Queue full · Copy not queued", type='warning')
+                return
             await asyncio.to_thread(self._gate_frame, content, "force_copy", None, True)
             self.state_machine.force_copy()
             ui.run_javascript('triggerCapturePulse(); playScanChime("ok");')
-
-            fname = f"force_{int(time.time())}_{uuid.uuid4().hex[:6]}.jpg"
-            scanner_service.scanner_manager.submit_frame_bytes(
-                content,
-                self._build_scan_options(),
-                label="Force Copy",
-                filename=fname,
-            )
             self._ensure_consumer_timer()
             ui.notify("+1 Force Copy queued", type='positive', timeout=2000)
         except Exception as e:
@@ -2761,7 +2817,7 @@ class ScanPage:
                 scanner_service.scanner_manager.resume()
 
             data_url = await ui.run_javascript(
-                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1280, 720, 0.82)'
+                f'captureSingleFrame(true, {self.scan_overlay_duration}, {self.rotation}, 1920, 1080, 0.94)'
             )
             if not data_url:
                 ui.notify("Camera not active or ready", type='warning')
@@ -3378,6 +3434,11 @@ class ScanPage:
         gate = self.capture_gate
         ui.label(f"Capture gate: {gate.accepted} captured, {gate.rejected} rejected "
                  f"(hands-free frames this session)").classes('font-bold text-gray-300')
+        traces = scanner_service.scanner_manager.recent_decisions()
+        if traces:
+            ui.label("Last worker decisions · memory only").classes("text-gray-300")
+            ui.table(columns=[{"name": k, "label": k, "field": k} for k in traces[0]],
+                     rows=traces, row_key="request").classes("w-full").props("dense dark")
         hist = list(gate.history)[-12:][::-1]
         if not hist:
             ui.label("No hands-free frames yet.").classes('text-gray-500 italic text-sm')

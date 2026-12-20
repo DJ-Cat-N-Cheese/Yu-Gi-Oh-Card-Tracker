@@ -1,3 +1,4 @@
+from collections import deque
 import logging
 import re
 import threading
@@ -177,6 +178,7 @@ class ScannerManager:
         # Queues
         self.scan_queue: List[ScanRequest] = []
         self.queue_lock = threading.Lock()
+        self._decisions = deque(maxlen=50)
         self.max_queue_size: int = 128
         # One scan at a time on the shared OCR/vision models and art index: taken by the
         # Scan page worker and by the scan API (src/services/scan_api.py).
@@ -955,12 +957,16 @@ class ScannerManager:
 
                         # Run Tiered Pipeline (including off-loop O(1) matching in worker thread)
                         with self.inference_lock:
+                            started = time.perf_counter()
+                            wait_ms = max(0, round((time.time() - task.timestamp) * 1000))
                             report = self._process_scan(
                                 frame,
                                 task.options,
                                 status_cb=update_step,
                                 extra_frames=extra_frames,
                             )
+
+                        self._record_decision(task, report, started, wait_ms)
 
                         # Merge report into debug state
                         logger.info(f"Scan Report Merged: {list(report.keys())}")
@@ -1057,6 +1063,7 @@ class ScannerManager:
                                         "warped_image": warped,
                                         "warped_image_url": report.get("warped_image_url"),
                                         "raw_image_path": temp_raw_path,
+                                        "capture_review": report.get("capture_review"),
                                         "threshold": ambiguity_threshold,
                                         "art_threshold": art_threshold,
                                         "sharpness": report.get("sharpness"),
@@ -1131,6 +1138,23 @@ class ScannerManager:
                     self._emit("status_update", {"status": "Idle"})
                 self.is_processing = False
 
+    def recent_decisions(self):
+        with self.queue_lock:
+            return list(reversed(self._decisions))[:12]
+
+    def _record_decision(self, task, report, started, wait_ms):
+        """Bounded worker diagnostics. No images, paths or recognized text."""
+        match = report.get("match_result") or {}
+        with self.queue_lock:
+            self._decisions.append({
+                "request": task.id, "gate": task.options.get("gate_reason", "manual"),
+                "wait_ms": wait_ms, "work_ms": round((time.perf_counter() - started) * 1000),
+                "outline": report.get("outline"), "frames": report.get("frame_count", 0),
+                "art": bool(match.get("identity_confident")), "strip": bool(report.get("strip_code")),
+                "decision": "auto" if match.get("auto_accept") else
+                            match.get("review_reason") or report.get("review_reason") or "review",
+            })
+
     def _process_scan(self, frame, options, status_cb=None, extra_frames=None) -> Dict[str, Any]:
         """
         Runs the tiered recognition cascade on the frame (or multi-frame burst):
@@ -1179,7 +1203,12 @@ class ScannerManager:
         )
         check_pause()
 
+        report["outline"] = t0_meta.get("reason") or prep_method
         report["orientation_angle"] = int(t0_meta.get("orientation_angle", 0))
+        if options.get("gate_reason") == "possible_copy":
+            report["capture_review"] = "possible_copy"
+        elif report["outline"] == "stack_outline":
+            report["capture_review"] = "stack_outline"
         raw_sharpness = t0_meta.get("sharpness")
         report["sharpness"] = float(raw_sharpness) if raw_sharpness is not None else None
 
@@ -1210,7 +1239,13 @@ class ScannerManager:
                         prep_method=prep_method,
                         allow_fallback_crop=allow_fallback_crop,
                     )
-                    if w_extra is not None and not (isinstance(extra_meta, dict) and extra_meta.get("no_card_detected")):
+                    # Recovered outlines are review-only. They must never supply
+                    # evidence to an otherwise auto-eligible primary capture.
+                    if isinstance(extra_meta, dict) and (
+                        extra_meta.get("no_card_detected") or extra_meta.get("reason") == "stack_outline"
+                    ):
+                        continue
+                    if w_extra is not None:
                         aligned = _align_burst_frame(warped, w_extra)
                         if aligned is not None:
                             warped_frames.append(aligned)
@@ -1523,8 +1558,37 @@ class ScannerManager:
             check_pause()
             set_step("Art verification")
             self._verify_identity(warped, final_match, report)
+            self._apply_capture_review(final_match, report.get("capture_review"))
+            if not final_match.get("auto_accept"):
+                self._review_print_strip(warped, final_match, report, primary_engine)
 
         return report
+
+    @staticmethod
+    def _apply_capture_review(match, reason):
+        if reason and match is not None:
+            match.update(auto_accept=False, ambiguity=True, review_reason=reason)
+
+    def _review_print_strip(self, warped, match, report, engine):
+        """Reorder existing review options only within a verified identity."""
+        candidates = match.get("candidates") or []
+        if not candidates or not match.get("identity_confident"):
+            return
+        cid = candidates[0]["card_id"]
+        card = ygo_service.lookup_card_by_id_or_image(cid)
+        pendulum = "pendulum" in str(getattr(card, "type", "")).lower()
+        try:
+            code = self.scanner.read_print_strip(warped, pendulum, engine)
+        except Exception as exc:
+            logger.debug("Optional printing read unavailable: %s", exc)
+            return
+        if not isinstance(code, str):
+            return
+        report["strip_code"] = code
+        preferred = [c for c in candidates if c.get("card_id") == cid and c.get("set_code") == code]
+        if preferred:
+            match["candidates"] = preferred + [c for c in candidates if c not in preferred]
+            report["steps"].append(ScanStep(name="Print strip", status="SUCCESS", details=f"{code} · review only"))
 
     # ------------------------------------------------------------------ art verification (#626)
     def art_verifier(self):
@@ -1920,6 +1984,7 @@ class ScannerManager:
                 warped_frames=data.get('warped_frames'),
             )
 
+            self._apply_capture_review(match_res, data.get("capture_review"))
             result = self._build_scan_result_from_match(
                 ocr_res=ocr_res,
                 match_res=match_res,
