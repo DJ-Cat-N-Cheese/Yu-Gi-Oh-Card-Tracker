@@ -1442,9 +1442,13 @@ class ScannerManager:
             rejected_prior = camera_reader and bool(extra_frames) and prior is None
             if rejected_prior:
                 evidence.allow_auto = False
+            # A clear sole native exposure normally skips the local reader.
+            # Never reinterpret a discarded companion as a clean single shot.
+            accurate_primary = evidence.allow_auto
             single = (camera_reader and prior is None and
                       (rejected_prior or zones is None or hybrid.vision.used_fast
                        or not evidence.codes or not evidence.supported_ids()))
+            extra = None
             if zones is not None and prior is not None:
                 # Even a completely unreadable primary can have a sharp,
                 # aligned predecessor. It can supply identity, never a print.
@@ -1453,6 +1457,7 @@ class ScannerManager:
                     evidence.add_frame(extra)
                 if hybrid.vision.used_fast or not extra:
                     evidence.allow_auto = False
+                    accurate_primary = False
             if camera_pair or single:
                 cache_miss = not self._read_camera_pair(frame, prior, evidence)
                 competing = evidence.signals.get("Competing headings")
@@ -1498,6 +1503,11 @@ class ScannerManager:
         live_identity = (options.get("hands_free") and len(supported) == 1
                          and (not evidence.print_conflict or
                               (camera_pair and bool(evidence._review_numeric_code(next(iter(supported)))))))
+        # A stray digit for a different card need not force classic recognition
+        # when both the heading and serial independently identify this card.
+        ranked_live = (camera_reader and accurate_primary and not single and not options.get("dim_hint")
+                       and options.get("gate_reason") == "new_card"
+                       and evidence.print_rank.resolve(evidence, evidence.print_rank.owner).get("ranked_print_auto"))
         # An eligible live print needs the same independent verification as
         # a queued one. Only skip it for provisional review suggestions.
         verify = (live_identity and evidence.pair_verified
@@ -1505,7 +1515,7 @@ class ScannerManager:
                   and options.get("gate_reason") == "new_card")
         if options.get("hands_free") and not options.get("hybrid_thorough") and not verify:
             evidence.allow_auto = False
-        fast = (evidence.corroborated() or live_identity) and not options.get("hybrid_thorough") and not verify
+        fast = (evidence.corroborated() or live_identity or ranked_live) and not options.get("hybrid_thorough") and not verify
         # Do not let a missing local checkpoint trigger a conventional download.
         if fast or cache_miss:
             report = {"steps": [], "exit_tier": 0, "frame_count": evidence.frames}
@@ -1526,9 +1536,18 @@ class ScannerManager:
                     evidence.scores.setdefault(cid, 25)
             evidence.ask_model(enhanced)
         evidence.fuse(report, frame=frame, images_dir=image_manager.images_dir)
-        if (single or (camera_pair and prior is not None)) and not cache_miss:
+        ranked = (report.get("match_result") or {}).get("hybrid", {})
+        verify_rank = ranked_live and fast and ranked.get("ranked_print_auto")
+        if (single or camera_pair or verify_rank) and not cache_miss:
             from src.services.scanner import catalog_print
             try:
+                if not evidence.needs_local_review() and catalog_print.edition_conflict(zones, extra):
+                    return report
+                if verify_rank:
+                    frames = (frame, prior) if camera_pair else (frame,)
+                    catalog_print.verify_ranked(report, evidence, frames, zones, self.scanner, image_manager.images_dir)
+                    if not camera_pair or report["match_result"].get("hybrid_verified"):
+                        return report
                 if evidence.needs_local_review():
                     localized.review(report, evidence, frame, self.scanner, image_manager.images_dir)
                 elif single:
