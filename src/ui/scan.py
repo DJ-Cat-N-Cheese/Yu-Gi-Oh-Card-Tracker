@@ -3359,16 +3359,17 @@ class ScanPage:
                  ui.label("Queue is empty.").classes('p-4 text-gray-500 italic')
              else:
                  with ui.column().classes('w-full gap-1 p-2'):
-                     for i, item in enumerate(queue_items):
+                     for item in queue_items:
                          with ui.row().classes('w-full items-center justify-between bg-gray-800 p-2 rounded border border-gray-700'):
                              with ui.column().classes('gap-0'):
                                  ui.label(item.get('filename') or item.get('type')).classes('text-sm font-bold')
                                  ui.label(time.strftime("%H:%M:%S", time.localtime(item['timestamp']))).classes('text-xs text-gray-400')
                              ui.button(icon='delete', color='negative',
-                                       on_click=lambda idx=i: self.delete_queue_item(idx)).props('flat size=sm')
+                                       on_click=lambda rid=item["id"]: self.delete_queue_item(rid)).props('flat size=sm')
 
-    def delete_queue_item(self, index):
-        scanner_service.scanner_manager.remove_scan_request(index)
+    def delete_queue_item(self, request_id):
+        if not scanner_service.scanner_manager.remove_scan_request(request_id):
+            ui.notify("Scan already started or removed.", type="warning")
         self.render_scan_queue.refresh()
 
     @ui.refreshable

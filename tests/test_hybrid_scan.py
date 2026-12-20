@@ -375,12 +375,12 @@ def test_dim_auxiliary_recovers_identity_only_after_alignment(tmp_path, monkeypa
     m._classic_scan = MagicMock(side_effect=AssertionError("unexpected classic pass"))
     prev = cv2.resize(np.random.default_rng(16).integers(0, 90, (30, 20, 3), dtype=np.uint8), (480, 720))
     primary = cv2.GaussianBlur(prev, (15, 15), 3)
-    native = MagicMock(side_effect=[[[], []], MASTER])
+    native = MagicMock(side_effect=[[[], []], [[], []], MASTER])
     monkeypatch.setattr(hybrid.vision, "read", native)
     report = m._process_scan(primary, dict(hybrid_scan=True, hands_free=True), extra_frames=[prev])
     match = report["match_result"]
     assert native.call_args_list[0].args[0] is primary
-    assert native.call_args_list[1].args[0] is prev
+    assert native.call_args_list[2].args[0] is prev
     assert match["hybrid"]["frames"] == 2 and not match["auto_accept"]
     assert match["suggestion"]["card_id"] == 123 and not match["suggestion"]["set_code"]
 
@@ -461,3 +461,71 @@ def test_per_image_failure_vetoes_auto_even_with_an_exact_fast_read(monkeypatch,
     assert m._process_scan(frame, opts)["match_result"]["auto_accept"]
     assert not m._process_scan(frame, opts)["match_result"]["auto_accept"]
     assert pair.accurate.status == "unavailable"
+
+
+def test_enhanced_print_needs_identity_and_never_promotes_or_double_counts():
+    catalog = hybrid.Catalog(CARDS)
+    hit = hybrid.Evidence(catalog, [["Master of Chaos"], []])
+    hit.add_frame(MASTER, same_photo=True)
+    score = hit.scores[123]
+    hit.add_frame(MASTER, same_photo=True)
+    assert hit.frames == 1 and hit.scores[123] == score
+    report = classic()
+    hit.fuse(report)
+    match = report["match_result"]
+    assert match["suggestion"]["set_code"] == "SET-EN001"
+    assert not match["auto_accept"]
+    absent = hybrid.Evidence(catalog, [[], []])
+    absent.add_frame([[], ["SET-EN001"]], same_photo=True)
+    report = {}
+    absent.fuse(report)
+    assert not report["match_result"]["suggestion"]["set_code"]
+
+
+@pytest.mark.parametrize("prior", [False, True])
+def test_enhancement_print_conflict_with_native_or_previous_photo(prior):
+    catalog = hybrid.Catalog(CARDS)
+    catalog.prints["SET-DE001"] = {(123, "Rare", 123, "other")}
+    title = [["Master of Chaos"], []]
+    conflicting = [["Master of Chaos"], ["SET-DE001"]]
+    hit = hybrid.Evidence(catalog, title if prior else conflicting)
+    hit.add_frame(MASTER, same_photo=True)
+    if prior:
+        hit.add_frame(conflicting)
+    report = classic()
+    hit.fuse(report)
+    match = report["match_result"]
+    assert match["hybrid"]["conflict"] and not match["auto_accept"]
+    assert not match["suggestion"]["set_code"]
+
+
+def test_removal_follows_id_after_manual_queue_bypass(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(hybrid, "vision", NS(holding_placements=True))
+    m = manager.ScannerManager()
+    a, b = [m.submit_frame_bytes(b"jpeg", dict(wait_for_vision=True)) for _ in range(2)]
+    manual = m.submit_frame_bytes(b"jpeg", {})
+    assert m._next_ready_request().id == manual
+    assert m.remove_scan_request(b)
+    assert not m.remove_scan_request(b)
+    assert [r.id for r in m.scan_queue] == [manual, a]
+
+
+def test_deletion_between_peek_and_worker_claim_skips_decoding(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    m = manager.ScannerManager()
+    rid = m.submit_frame_bytes(b"jpeg", {})
+    peek = m._next_ready_request
+
+    def delete_after_peek():
+        selected = peek()
+        assert m.remove_scan_request(rid)
+        m.running = False
+        return selected
+
+    m.running, m.paused = True, False
+    m._next_ready_request = delete_after_peek
+    m._decode_task_frames = MagicMock(return_value=[])
+    m._worker()
+    m._decode_task_frames.assert_not_called()
+    assert not m.scan_queue

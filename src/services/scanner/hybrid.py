@@ -187,18 +187,31 @@ class Evidence:
         self.primary = self.exact_ids()
         self.primary_sources = sum(bool(self.signals[k]) for k in EXACT)
         self.allow_auto = True
+        self.print_supported = True
+        self._prior_codes = set()
 
-    def add_frame(self, zones):
+    def add_frame(self, zones, *, same_photo=False):
         signals, codes, scores = self.catalog.collect(zones)
-        # A previous frame can corroborate an identity but never supply a
-        # printing on its own. Include disagreements even on nearly identical art.
-        self.print_conflict = self.print_conflict or bool(self.codes and codes - self.codes)
+        if same_photo:
+            # Enhancement of the primary is not another observation. Only
+            # suggest a recovered code when a separate identity cue agrees.
+            self.allow_auto = False
+            if codes and not self.codes:
+                anchors = set().union(*(s[k] for s in (self.signals, signals)
+                                        for k in ("title", "passcode", "stats + effect", "similar title")))
+                self.print_supported = len(anchors) == 1 and anchors == signals["code"]
+            self.codes.update(codes)
+        else:
+            # Never source a print from a prior photo, even on identical art.
+            self._prior_codes.update(codes)
+            self.frames += 1
+        if self.codes and self._prior_codes - self.codes:
+            self.print_conflict = True
         for key, ids in signals.items():
-            if ids:
-                self.signals[key].update(ids)
+            self.signals[key].update(ids)
         for cid, score in scores.items():
-            self.scores[cid] = max(self.scores[cid], score) + min(self.scores[cid], score, 25)
-        self.frames += 1
+            bonus = 0 if same_photo else min(self.scores[cid], score, 25)
+            self.scores[cid] = max(self.scores[cid], score) + bonus
 
     def exact_ids(self):
         return set().union(*(self.signals[k] for k in EXACT))
@@ -266,7 +279,7 @@ class Evidence:
             conflict = True
         if variants and not any(v[0] == cid for v in variants):
             conflict = True
-        supported = code and variants and not conflict and lang in LANGS
+        supported = self.print_supported and code and variants and not conflict and lang in LANGS
         reason = report.get("capture_review") or ("hybrid_conflict" if conflict else "hybrid_review")
         details = dict(signals=sorted(k for k, v in self.signals.items() if v),
                        conflict=conflict, frames=self.frames, model=self.model,

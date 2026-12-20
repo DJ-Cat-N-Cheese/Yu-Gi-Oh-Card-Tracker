@@ -597,10 +597,13 @@ class ScannerManager:
                 return [req.model_dump() for req in self.scan_queue]
             return []
 
-    def remove_scan_request(self, index: int):
+    def remove_scan_request(self, request_id: str):
         with self.queue_lock:
-            if not 0 <= index < len(self.scan_queue):
-                return
+            # A bypassing manual scan or a completed job may have moved
+            # every row since the UI last rendered the queue.
+            index = next((i for i, task in enumerate(self.scan_queue) if task.id == request_id), None)
+            if index is None or (index == 0 and self.is_processing):
+                return False
             removed = self.scan_queue.pop(index)
             remaining = len(self.scan_queue)
         # _emit takes the queue lock to snapshot the backlog. The user
@@ -612,6 +615,7 @@ class ScannerManager:
                 pass
         self._log_debug(f"Removed item {removed.id} from queue")
         self._emit("status_update", {"queue_len": remaining})
+        return True
 
     def get_debug_snapshot(self) -> Dict[str, Any]:
         with self.queue_lock:
@@ -946,7 +950,12 @@ class ScannerManager:
                      self._emit("status_update", {})
                      continue
 
-                self.is_processing = True
+                # A stale UI callback may have removed the selected request
+                # after peeking. Claim it atomically before decoding.
+                with self.queue_lock:
+                    if not self.scan_queue or self.scan_queue[0] is not task:
+                        continue
+                    self.is_processing = True
                 self.status_message = f"Processing: {filename}"
                 logger.info(f"Starting scan for: {filename}")
                 self._log_debug(f"Started: {filename}")
@@ -1293,6 +1302,22 @@ class ScannerManager:
                 catalog = self._state.hybrid_catalog = hybrid.Catalog(cache)
             evidence = hybrid.Evidence(catalog, zones or ([], []))
             evidence.allow_auto = zones is not None and not hybrid.vision.used_fast
+            if zones is not None:
+                # The live camera is already upright. A second exposure can
+                # expose small print even when the native title is legible.
+                live = options.get("hands_free")
+                retry_frame = None
+                if live and not evidence.codes and enhanced is not frame:
+                    retry_frame = enhanced
+                elif not live and not evidence.supported_ids():
+                    retry_frame = cv2.rotate(enhanced, cv2.ROTATE_180)
+                if retry_frame is not None:
+                    retry = hybrid.vision.read(retry_frame)
+                    evidence.allow_auto = False
+                    if retry:
+                        evidence.add_frame(retry, same_photo=True)
+                        if evidence.supported_ids():
+                            enhanced = retry_frame
             if zones is not None and extra_frames and hybrid.same_placement(frame, extra_frames[0]):
                 # Even a completely unreadable primary can have a sharp,
                 # aligned predecessor. It can supply identity, never a print.
@@ -1301,23 +1326,6 @@ class ScannerManager:
                     evidence.add_frame(extra)
                 if hybrid.vision.used_fast or not extra:
                     evidence.allow_auto = False
-            if zones is not None and not evidence.supported_ids():
-                # Uploaded desk photos are often upside down. Live frames
-                # have already been rotated using the camera setting.
-                live = options.get("hands_free")
-                retry_frame = enhanced if live else cv2.rotate(enhanced, cv2.ROTATE_180)
-                retry = hybrid.vision.read(retry_frame) if retry_frame is not frame else None
-                if retry:
-                    alternate = hybrid.Evidence(catalog, retry)
-                    if alternate.supported_ids() or (alternate.ranked() and not evidence.ranked()):
-                        enhanced = retry_frame
-                        if not live and not evidence.codes:
-                            # Same uploaded photo, now upright. Its code belongs
-                            # to the primary, unlike an auxiliary burst frame.
-                            evidence = alternate
-                        else:
-                            evidence.add_frame(retry)
-                        evidence.allow_auto = False
         except Exception as exc:
             logger.warning("Hybrid camera reader unavailable (%s)", type(exc).__name__)
             return fallback()
