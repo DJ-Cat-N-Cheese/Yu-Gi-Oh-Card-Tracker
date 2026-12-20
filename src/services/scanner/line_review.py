@@ -209,8 +209,27 @@ def review(report, evidence, frame, prior, scanner, images_dir):
             return
         support = {t for t in tokens if _compatible(t, code)}
         if not support:
-            return
-        if code not in tokens or (tokens[code] is not None and tokens[code] < .65):
+            # One exposure may retain the family and another the digits. Require
+            # an already observed exact code, its literal family on the primary
+            # print line, and both foreground illustrations before using a second
+            # exposure to confirm the full collector number for manual review.
+            if (prior is None or evidence.codes != {code} or title - {cid}
+                    or not any(t.startswith(code[:-3]) for t in tokens)
+                    or any(aligned_headings(sample, catalog, images_dir, {cid}) != {cid}
+                           for sample in (frame, prior))):
+                return
+            other = _tokens(prior, recognize)
+            support = {t for t, score in other.items()
+                       if len(t) == len(code) and t.replace("O", "0") == code.replace("O", "0")
+                       and t.startswith(code[:-3]) and (score is None or score >= .8)}
+            if (not support or _conflict(code, other, catalog)
+                    or any(t.startswith(code[:-3]) and len(t) == len(code)
+                           and t[-3:].replace("O", "0").isdigit()
+                           and t[-3:].replace("O", "0") != code[-3:]
+                           for t in observed | set(other))):
+                return
+            signals.append("Prior print line and foreground artwork on both frames")
+        elif code not in tokens or (tokens[code] is not None and tokens[code] < .65):
             if prior is None or any(t.startswith(code[:-3]) and t not in support
                                    and t[-2:].isdigit() and (tokens[t] is None or tokens[t] >= .85) for t in tokens):
                 return

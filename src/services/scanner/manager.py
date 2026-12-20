@@ -1541,6 +1541,9 @@ class ScannerManager:
                 if options.get("hybrid_qwen"):
                     hybrid.model_review(report, evidence, frame, prior, self.scanner, image_manager.images_dir)
                 catalog_print.prefill_review(report, evidence)
+                if camera_pair:
+                    from src.services.scanner.finish_evidence import compare_finish
+                    compare_finish(report.get("match_result") or {}, frame, prior, image_manager.images_dir)
             except Exception as exc:
                 logger.debug("Catalog print unavailable (%s)", type(exc).__name__)
         return report

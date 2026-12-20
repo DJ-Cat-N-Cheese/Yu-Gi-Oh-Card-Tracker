@@ -1,4 +1,4 @@
-"""Non-binding finish hints from one native camera exposure, never enhanced OCR pixels."""
+"""Non-binding finish hints from native camera exposures, never enhanced OCR pixels."""
 
 import logging
 from pathlib import Path
@@ -207,3 +207,68 @@ def for_code(finish, cid, code):
     hint = finish["surface"]
     return dict(card_id=cid, set_code=code, printings=rows, reason=hint["reason"],
                 signals=hint["signals"], suggested=[r for r in hint["suggested"] if r in labels])
+
+
+def _moving_border_glints(cards, cv, np):
+    """Look for fine reflections on *both* rails of registered card faces.
+
+    Ignore wide glare and static printed lines. Require changing highlights in
+    both temporal directions so a uniform exposure increase cannot qualify.
+    """
+    def activity(roi):
+        a, b = [cv.cvtColor(card[roi], cv.COLOR_BGR2GRAY).astype("float32") for card in cards]
+        if min(a.mean(), b.mean()) < 35 or max((a == 0).mean(), (b == 0).mean()) > .1:
+            return 0
+        fractions = []
+        for image, other in ((a, b), (b, a)):
+            fine = image - cv.GaussianBlur(image, (0, 0), 2)
+            if (fine > 28).mean() < .001:
+                return 0
+            fractions.append(((fine > 28) & (image > 160) & (image - other > 15)).mean())
+        return min(fractions)
+
+    left = activity(np.s_[195:679, 24:56])
+    right = activity(np.s_[195:679, 614:646])
+    return min(left, right) >= .0005 and max(left, right) >= .002
+
+
+def compare_finish(match, frame, prior, images_dir):
+    """Narrow a review shortlist only. Never assign a variant from reflections."""
+    detail = match.get("hybrid") or {}
+    finish = detail.get("finish") or {}
+    identity = match.get("suggestion") or {}
+    code = identity.get("set_code")
+    if (match.get("auto_accept") or prior is None or not code or detail.get("localized")
+            or finish.get("set_code") != code or finish.get("card_id") != identity.get("card_id")):
+        return
+    rows = finish.get("printings", ())
+    images = {row["image_id"] for row in rows}
+    labels = {row["rarity"] for row in rows if row["set_code"] == code}
+    if len(images) != 1 or None in images or len(labels) < 2 or not all(map(concrete_rarity, labels)):
+        return
+    # Surface coverage cannot resolve the different full-card foil patterns.
+    families = {"quarter century secret rare", "platinum secret rare", "starlight rare"}
+    candidates = sorted(label for label in labels if label.casefold() in families)
+    if not candidates or len(candidates) == len(labels):
+        return
+    import cv2
+    import numpy as np
+
+    image = images.pop()
+    if not isinstance(image, int):
+        return
+    for suffix in ("", "_high"):
+        path = Path(images_dir) / f"{image}{suffix}.jpg"
+        if not path.is_file():
+            continue
+        cards = [_align(sample, path, cv2, np) for sample in (frame, prior)]
+        if any(card is None for card in cards):
+            continue
+        if _moving_border_glints(cards, cv2, np):
+            finish["signals"].append("Changing reflections on both card borders")
+            single = set(finish.get("suggested") or ())
+            if single and single.isdisjoint(candidates):
+                finish.update(suggested=[], reason="Conflicting foil cues. Check the finish in person.")
+            else:
+                finish.update(suggested=candidates, reason="Check the foil pattern beyond the artwork.")
+        return

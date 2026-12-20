@@ -248,3 +248,44 @@ def test_local_sift_registration_rejects_blank_and_matches_reference(tmp_path):
     registered = finish._align(capture, path, cv, np)
     assert registered is not None
     assert np.abs(cv.resize(registered, (268, 391)).astype(float) - reference).mean() < 7
+
+
+def _glint_faces():
+    faces = [np.full((978, 670, 3), 110, np.uint8) for _ in range(2)]
+    for i, face in enumerate(faces):
+        for x in (24, 614):
+            face[210+i*4:660:10, x+3:x+30:8] = 220
+    return faces
+
+
+def test_two_rail_motion_requires_changing_fine_highlights():
+    cv = pytest.importorskip("cv2")
+    a, b = _glint_faces()
+    assert finish._moving_border_glints([a, b], cv, np)
+    assert not finish._moving_border_glints([a, a], cv, np)
+    assert not finish._moving_border_glints([a, a + 20], cv, np)
+    b[:, :60] = a[:, :60]
+    assert not finish._moving_border_glints([a, b], cv, np)
+
+
+@pytest.mark.parametrize("case", ["both", "none", "unaligned", "multiple_art", "auto", "conflict", "foreign"])
+def test_temporal_foil_advice_never_resolves_a_printing(tmp_path, monkeypatch, case):
+    pytest.importorskip("cv2")
+    labels = ["Ultra Rare", "PLatinum Secret Rare", "Quarter Century Secret Rare"]
+    rows = [dict(set_code="SET-EN001", image_id=123, rarity=r) for r in labels]
+    evidence = dict(printings=rows, card_id=123, set_code="SET-EN001", signals=[], suggested=[])
+    match = dict(hybrid=dict(finish=evidence), suggestion=dict(card_id=123, set_code="SET-EN001"),
+                 auto_accept=case == "auto")
+    if case == "multiple_art":
+        rows[0]["image_id"] = 456
+    if case == "conflict":
+        evidence["suggested"] = ["Ultra Rare"]
+    if case == "foreign":
+        match["hybrid"]["localized"] = dict(language="DE")
+    a, b = _glint_faces()
+    (tmp_path / "123.jpg").touch()
+    monkeypatch.setattr(finish, "_align", lambda sample, *_: None if case == "unaligned" else sample)
+    finish.compare_finish(match, a, None if case == "none" else b, tmp_path)
+    assert evidence["suggested"] == (labels[1:] if case == "both" else [])
+    assert match["suggestion"] == dict(card_id=123, set_code="SET-EN001")
+    assert match["auto_accept"] == (case == "auto")
