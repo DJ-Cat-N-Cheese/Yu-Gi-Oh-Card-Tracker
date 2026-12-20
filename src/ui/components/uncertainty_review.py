@@ -33,6 +33,7 @@ from src.services.review_queue import (
     has_unresolved_rarity_or_printing,
 )
 from src.services.ygo_api import ygo_service
+from src.services import review_artwork
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.scanner.finish_evidence import concrete_rarity, for_code
 
@@ -1471,6 +1472,87 @@ class UncertaintyReviewPanel:
                 ui.label("Artwork unavailable").classes("oy-no-art text-xs text-gray-400 text-center")
                 ui.label("Artwork only · verify the finish").classes("oy-art-note text-xs text-gray-400 text-center")
 
+    async def _choose_artwork(self, item, choice, row):
+        card = review_artwork.source_card(ygo_service._cards_cache, row)
+        if not card:
+            ui.notify("Choose an exact local printing first.", type="warning")
+            return
+
+        def current():
+            return (self._scan_choice is choice and self.focused_item_id == item.id
+                    and choice.row is row)
+
+        async def submit():
+            if not current():
+                dialog.close()
+                return
+            save.disable()
+            try:
+                art = selection["id"]
+                if art not in mapped:
+                    art = await review_artwork.add_reference(
+                        ygo_service, row, art, upload=selection["upload"])
+                if not current():
+                    dialog.close()
+                    return
+                rows = choice.available(item)
+                index = next(i for i, p in enumerate(rows)
+                             if same_print(p) and p["image_id"] == art)
+                choice.rows = rows
+                choice.best = recommended_index(item, rows)
+                choice.index = index
+                dialog.close()
+                self.refresh()
+            except Exception:
+                logger.exception("Could not select alternate artwork")
+                ui.notify("Could not select artwork. Check the local catalog.", type="negative")
+                save.enable()
+
+        def same_print(other):
+            return all(row[k] == other[k] for k in ("card_id", "set_code", "rarity"))
+
+        mapped = {p["image_id"] for p in choice.rows if same_print(p) and p["image_id"]}
+        selection = {}
+
+        def preview(art, upload=None):
+            selection.update(id=art, upload=upload)
+            image.set_source(f"/images/{art}.jpg" if art else
+                             "data:image/jpeg;base64," + base64.b64encode(upload).decode())
+            image.set_visibility(True)
+            save.set_text("Use for this copy" if art in mapped else "Add to local catalog and use")
+            save.enable()
+
+        async def upload_reference(event):
+            try:
+                data = await event.file.read()
+                jpeg = await run.io_bound(review_artwork.prepare_reference, data)
+                if current():
+                    preview(None, jpeg)
+            except Exception:
+                ui.notify("Choose a valid card JPEG or PNG up to 5 MB.", type="warning")
+
+        with ui.dialog() as dialog, ui.card().classes("w-[680px] max-w-full"):
+            ui.label(card.name).classes("text-lg font-bold")
+            ui.label(f'{row["set_code"]} · {row["rarity"]}').classes("font-mono")
+            ui.label("Choose artwork for this copy. Adding a new option keeps all existing versions "
+                     "and makes it available for future scans.").classes("text-sm")
+            with ui.row().classes("w-full gap-2"):
+                for art in review_artwork.artworks(card):
+                    with ui.element("button").classes("w-28 border rounded p-1").on(
+                            "click", lambda _, a=art: preview(a)):
+                        ui.image(f"/images/{art}.jpg").props("fit=contain").classes("w-full h-36")
+                        ui.label("This printing" if art in mapped else "Other artwork").classes("text-xs")
+            ui.upload(label="Missing art? Upload a card reference", auto_upload=True,
+                      max_file_size=review_artwork.LIMIT, on_upload=upload_reference
+                      ).props('accept=".jpg,.jpeg,.png" dense').classes("w-full")
+            image = ui.image().props("fit=contain").classes("w-full h-52")
+            image.set_visibility(False)
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=dialog.close).props("flat")
+                save = ui.button("Use for this copy", on_click=submit)
+                save.disable()
+        dialog.open()
+
     def _render_scan_choice(self, item: ReviewItem) -> None:
         if self._manual_override_active:
             self._show_reference(self.override_name, self.override_image_id)
@@ -1523,6 +1605,9 @@ class UncertaintyReviewPanel:
                 else:
                     preview = dict(choice.rows[0], rarity="Choose rarity")
                     _catalog_details(preview, heading="Catalog match", show_print=rarity_only)
+        if selected and review_artwork.source_card(ygo_service._cards_cache, selected):
+            ui.button("Choose or report artwork", icon="collections",
+                      on_click=lambda: self._choose_artwork(item, choice, selected)).props("flat dense")
         if choice.conflict or (selected and not choice.observed):
             note = "Conflicting reads. " if choice.conflict else ""
             note += ("Accept confirms this printing and language." if selected

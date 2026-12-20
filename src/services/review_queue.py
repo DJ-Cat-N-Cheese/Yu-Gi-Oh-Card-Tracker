@@ -126,6 +126,13 @@ def _check_finish_choice(item, override):
             return
         allowed = {(cid, row["rarity"], row["image_id"], row["variant_id"])
                    for row in finish["printings"] if row["set_code"] == code}
+        # A reported alternative must be an exact live tuple for the same
+        # frozen identity, printing and finish. Never mix variant and art IDs.
+        if (all(chosen[2:]) and not local
+                and any(r[:2] == chosen[:2] and r[2] for r in allowed)
+                and not any(r[:3] == chosen[:3] for r in allowed)
+                and chosen in catalog_rows(ygo_service._cards_cache, cid, code)):
+            return
     else:
         # A manual correction needs an exact local printing for the new identity.
         allowed = catalog_rows(ygo_service._cards_cache, cid, code)

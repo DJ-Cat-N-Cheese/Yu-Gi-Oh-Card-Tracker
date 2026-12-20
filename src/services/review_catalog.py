@@ -90,7 +90,13 @@ def review_printings(item, cache):
             code = (printing.set_code or "").strip().upper()
             if getattr(printing, "set_name", ""):
                 set_names.setdefault((card.id, code), printing.set_name)
-            if code not in saved_codes:
+            # Keep frozen tuples authoritative for their artwork. Additional
+            # artwork reported since capture is a separate manual choice.
+            alternate = (not local and printing.image_id and printing.variant_id
+                         and any(p["set_code"] == code and p["rarity"] == printing.set_rarity and p["image_id"] for p in frozen)
+                         and not any(p["set_code"] == code and p["rarity"] == printing.set_rarity
+                                     and p["image_id"] == printing.image_id for p in frozen))
+            if code not in saved_codes or alternate:
                 add(card.id, card.name, code, printing.set_rarity or "Unknown",
                     printing.image_id, printing.variant_id, "catalog", getattr(printing, "set_name", "") or "")
 
