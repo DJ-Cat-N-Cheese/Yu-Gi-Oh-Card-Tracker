@@ -442,6 +442,7 @@ function retryHandsFreeCapture(attempt, message) {
 }
 
 function resetHandsFreeState() {
+    window._hfPeakEdge = 0;
     window._hfAttempt = null;
     window._hfRetryTrigger = null;
     window._hfAbsentSince = null;
@@ -507,9 +508,10 @@ function startHandsFreeLoop() {
                     window._hfAbsentSince = null;
                 }
                 window._hfState = 'settling';
-                // Settled = still AND in focus: edge energy near the best seen for this placement,
-                // so frames while the camera refocuses are skipped (#626).
-                window._hfPeakEdge = Math.max(window._hfPeakEdge || 0, m.meanEdge);
+                // Decay the focus reference by 4% per tick. A single high-contrast
+                // hand or previous card must not block a steady placement forever.
+                // The server still checks absolute sharpness before accepting.
+                window._hfPeakEdge = Math.max((window._hfPeakEdge || 0) * 0.96, m.meanEdge);
                 if (m.motionMad <= 4.0 && m.meanEdge >= 0.9 * window._hfPeakEdge) {
                     window._hfSettleCount++;
                 } else {
