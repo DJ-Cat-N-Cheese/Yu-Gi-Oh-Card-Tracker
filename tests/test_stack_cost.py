@@ -98,7 +98,7 @@ def test_random_moves_conserve_copies_and_cost_and_undo_returns_to_every_state()
             assert state(col) == before
 
 
-@pytest.mark.parametrize("a, b", itertools.product([None, 2.0], [None, 3.0]))
+@pytest.mark.parametrize("a, b", list(itertools.product([None, 2.0], [None, 3.0])))
 def test_merge_and_split_conserve_the_cost(a, b):
     one, two = CollectionEntry(quantity=2, purchase_price=a), CollectionEntry(quantity=3, purchase_price=b)
     total = entry_cost(one).total + entry_cost(two).total

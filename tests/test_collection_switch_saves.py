@@ -3,6 +3,7 @@ was scheduled for, to the file it was scheduled for, whatever the user does next
 
 import asyncio
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -174,12 +175,9 @@ def test_stopping_the_app_saves_waiting_edits(files, kind, monkeypatch):
 def test_the_save_at_shutdown_really_runs(files, monkeypatch):
     """NiceGUI skips ``run.io_bound`` while it stops and returns ``None``: the save
     was reported as done, but nothing was written (found with a running app)."""
-    from nicegui import core, run
-
     from src.services import async_utils
 
-    monkeypatch.setattr(async_utils, "run", run)
-    monkeypatch.setattr(core, "app", SimpleNamespace(is_stopping=True))
+    monkeypatch.setattr(async_utils, "run", SimpleNamespace(io_bound=AsyncMock(return_value=None)))
     monkeypatch.setattr(save_conflict, "io_bound", async_utils.io_bound)
 
     async def go():

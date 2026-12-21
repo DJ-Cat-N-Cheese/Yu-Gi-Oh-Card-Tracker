@@ -12,7 +12,7 @@ def _set_module(name, module):
     package = sys.modules.get(parent)
     if module is _MISSING:
         current = sys.modules.pop(name, _MISSING)
-        if package is not None and getattr(package, child, _MISSING) is current:
+        if current is not _MISSING and getattr(package, child, None) is current:
             delattr(package, child)
     else:
         sys.modules[name] = module
