@@ -172,7 +172,7 @@ def prepare(report, evidence):
 
 
 def review(report, evidence, frame, scanner, images_dir):
-    """Check the primary strip against its projected position. All choices stay manual."""
+    """Check the primary strip against its projected position; auto-accept unambiguous physical cards."""
     from src.services.scanner import catalog_print, finish_evidence
     from src.services.scanner.hybrid import CODE
 
@@ -271,21 +271,41 @@ def review(report, evidence, frame, scanner, images_dir):
     if len(options) > 1:
         finish_evidence.finish_review(match, options, frame, images_dir)
     else:
+        import unicodedata
+
         _, rarity, art, variant = next(iter(options))
-        # Auto-accept unambiguous physical non-English cards when the physical printing
+        # Auto-accept unambiguous physical cards in any language when the physical printing
         # exists in the catalog with a single concrete rarity, matching language title,
-        # and confirmed edition (no conflict, no capture review, no OCR correction).
-        _LOCAL_EDITION_KW = {"DE": "AUFLAGE", "FR": "EDITION", "IT": "EDIZIONE", "ES": "EDICION", "PT": "EDICAO"}
+        # and OCR-verified edition (no conflict, no capture review, no OCR correction).
+        def _ascii(text):
+            return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c)).upper()
+
+        _LOCAL_EDITION_KW = {
+            "EN": "EDITION", "DE": "AUFLAGE", "FR": "EDITION",
+            "IT": "EDIZIONE", "ES": "EDICION", "PT": "EDICAO",
+        }
         kw = _LOCAL_EDITION_KW.get(lang)
+        ed_norm = [(_ascii(w), s) for w, s in ed_labels]
+        dig_norm = [(_ascii(w), s) for w, s in digits_ed]
+        roi_ed = _ascii(getattr(read, "roi_1st_ed_text", None) or "")
+        ed_analysis = report.get("edition_analysis") or {}
+        has_limit = (any("LIMIT" in w and s > .5 for w, s in dig_norm + ed_norm)
+                     or "LIMIT" in roi_ed)
+        has_second = any(re.search(r"\b2(?:ND|E|A|\.)?", w) and s > .5 for w, s in dig_norm + ed_norm)
+        has_first_digit = any(re.fullmatch(r"1(?:ST|ERE|E|A|\.)?", w) and s >= .5 for w, s in dig_norm)
         ed_label, ed_score = None, 0.
         if catalog_print.is_limited_edition_code(physical):
-            ed_label, ed_score = "Limited Edition", 0.9
+            lim_scores = [s for w, s in ed_norm if "LIMIT" in w or (kw and kw in w)]
+            if lim_scores and max(lim_scores) >= .80 and not has_first_digit and not has_second:
+                ed_label, ed_score = "Limited Edition", max(lim_scores)
         elif kw:
-            best_ed = max((s for w, s in ed_labels if kw in w), default=0.)
-            has_limit = any("LIMIT" in w and s > .5 for w, s in digits_ed + ed_labels)
-            if best_ed >= .85 and not has_limit:
+            best_ed = max((s for w, s in ed_norm if kw in w), default=0.)
+            if best_ed >= .85 and has_first_digit and not has_limit and not has_second:
                 ed_label, ed_score = "1st Edition", best_ed
-        if (physical == key and variant and ed_label and not partial
+        ed_conflict = (ed_analysis.get("accepted") and ed_label
+                       and ed_analysis.get("edition") != ed_label
+                       and not (ed_analysis.get("edition") == "Unlimited" and ed_analysis.get("ink_ratio") == 0))
+        if (physical == key and variant and ed_label and not ed_conflict and not partial
                 and not report.get("capture_review") and not evidence.corrections
                 and evidence.headings == {cid} and evidence.title_languages == {lang}):
             print_score = max((s for w, s in labels if w == physical), default=.9)
