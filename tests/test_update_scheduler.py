@@ -11,14 +11,16 @@ import pytest
 
 from src.core.actor_context import get_current_actor
 from src.services.sources import SourceError, SourceStore
-from src.services.update_scheduler import Job, UpdateScheduler
+from src.services.update_scheduler import SCHEDULER_OFF_ENV, Job, UpdateScheduler
 from tests.test_sources import settings
 
 START = datetime(2026, 12, 22, 8, tzinfo=timezone.utc)
 
 
 @pytest.fixture
-def make(tmp_path):
+def make(tmp_path, monkeypatch):
+    monkeypatch.delenv(SCHEDULER_OFF_ENV, raising=False)  # conftest.py switches the app's own scheduler off
+
     def build(jobs, config=None, **kwargs):
         clock = SimpleNamespace(now=START)
         scheduler = UpdateScheduler(jobs, SourceStore(str(tmp_path)), settings(config), lambda: clock.now, **kwargs)

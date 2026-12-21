@@ -282,6 +282,12 @@ The value screens (collection value, card view, dashboard) show the newest **EUR
 
 Storage: `data/prices/price_history.json`. The legacy `daily_card_pricing.json` and `cardmarket_offers_pricing.json` are imported into it on start (as sources `legacy-daily` and `cardmarket-offer`, EUR) and left on disk unchanged. Each file's hash is kept in `migrated_from`: a legacy file that appears or changes later (for example after copying data from another machine) is imported again, adding only points that are not stored yet. A broken legacy file is logged and skipped.
 
+## Automatic updates (`/api/v1/updates`)
+
+`GET /updates` (read) shows jobs and sources; `PATCH /updates` (admin) sets `enabled`, `contact` and `sources`;
+`POST /updates/run` (admin) queues `{"jobs": ["prices_cardmarket"]}` or, with `{}`, all jobs; `GET /updates/prices`
+(read) lists collected price days, gaps and the newest exchange rate. Details: [Updates.md](Updates.md).
+
 ## Purchases (`/api/v1/purchases`)
 
 - `GET /purchases` (read): orders, newest first, plus totals; filters `platform`, `seller`, `since`, `until`, `card_id`, `q`.

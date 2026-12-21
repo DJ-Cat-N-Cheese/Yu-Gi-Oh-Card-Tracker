@@ -75,6 +75,11 @@ The Transaction Manager.
 *   *Pitfall*: `run.io_bound` drops context variables. Use `src.services.async_utils.io_bound` when a blocking call writes audited data for a request.
 *   Undo never deletes history: `ChangelogManager.undo_last_change` appends an `undo` marker plus an audit `undo` entry.
 
+### 4.1.2. Automatic Updates (`src/services/updates.py`)
+*   `UpdateScheduler` runs jobs one at a time inside the app's event loop; see `docs/Updates.md`. It must also work in a plain FastAPI process: these modules do not import NiceGUI and use `src.services.offload.io_bound`.
+*   Outside requests go through `SourceClient` (`src/services/sources.py`), which knows the allowed hosts, the pauses, the off switches and the User-Agent. Never imitate a browser.
+*   `data/prices/raw/` cannot be fetched again. Never rewrite or thin it. Cardmarket data never goes into the repository, tests included.
+
 ### 4.2. Scanner Architecture (`src/services/scanner/`)
 An Event-Driven State Machine.
 *   **`ScannerManager` (Daemon)**:

@@ -120,7 +120,7 @@ def test_a_failure_stops_the_source_for_a_while_and_keeps_the_old_data(make, ans
     assert status["failures"] == 0 and "last_error" not in status and "not_before" not in status
 
 
-def test_repeated_failures_wait_longer_up_to_a_day(make):
+def test_repeated_failures_wait_longer_up_to_six_hours(make):
     client = make(*[Response(500, {}, b"")] * 9)
     waits = []
     for _ in range(9):
@@ -128,7 +128,7 @@ def test_repeated_failures_wait_longer_up_to_a_day(make):
             asyncio.run(client.get(URL))
         waits.append((exc.value.retry_at - client.time.now).total_seconds())
         client.time.now = exc.value.retry_at + timedelta(seconds=1)
-    assert waits[:3] == [900, 1800, 3600] and waits[-1] == 24 * 3600
+    assert waits[:3] == [900, 1800, 3600] and waits[-1] == 6 * 3600
 
 
 def test_a_download_that_shrinks_is_refused(make):

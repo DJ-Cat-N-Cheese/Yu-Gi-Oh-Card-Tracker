@@ -33,6 +33,10 @@ SCHEDULER_OFF_ENV = "OPENYUGI_AUTO_UPDATES"  # "off" stops the scheduler whateve
 Progress = Callable[[str], None]
 
 
+def switched_off() -> bool:
+    return os.environ.get(SCHEDULER_OFF_ENV, "").strip().lower() in ("off", "0", "false")
+
+
 @dataclass(frozen=True)
 class Job:
     key: str
@@ -46,10 +50,12 @@ class Job:
 class UpdateScheduler:
     def __init__(self, jobs: Sequence[Job], store: Optional[SourceStore] = None,
                  settings: Optional[UpdateSettings] = None, clock: Callable[[], datetime] = now,
-                 start_delay: Sequence[float] = START_DELAY, tick: float = TICK):
+                 start_delay: Sequence[float] = START_DELAY, tick: float = TICK,
+                 listener: Optional[Callable[[Dict[str, Any]], None]] = None):
         self.jobs = {job.key: job for job in jobs}
         self.store, self.settings, self.clock = store or SourceStore(), settings or UpdateSettings(), clock
         self.start_delay, self.tick = start_delay, tick
+        self.listener = listener  # told about every start, progress and end, for a shared job service
         self.running: Optional[str] = None
         self.progress = ""
         self.queue: List[str] = []
@@ -92,25 +98,25 @@ class UpdateScheduler:
     def status(self) -> Dict[str, Any]:
         """Everything the settings page and the API show."""
         settings, state, sources = self.settings.get(), self._state(), self.store.status()
-        moment = self.clock()
+        moment, used = self.clock(), {job.source for job in self.jobs.values()}
         jobs = []
         for job in self.jobs.values():
             entry = state.get(job.key) or {}
             jobs.append({
                 "key": job.key, "title": job.title, "source": job.source, "every_hours": job.every.total_seconds() / 3600,
                 "state": "running" if self.running == job.key else "queued" if job.key in self.queue
-                else "off" if not (settings["enabled"] and self._usable(job, settings))
+                else "off" if switched_off() or not (settings["enabled"] and self._usable(job, settings))
                 else "due" if self._is_due(job, entry, moment) else "waiting",
                 "progress": self.progress if self.running == job.key else "",
                 **{k: entry.get(k) for k in ("last_started", "last_success", "last_error", "retry_at", "result")},
             })
         return {
-            "enabled": settings["enabled"], "contact": settings["contact"], "active": self._task is not None,
+            "enabled": settings["enabled"] and not switched_off(), "contact": settings["contact"], "active": self._task is not None,
             "running": self.running, "jobs": jobs,
             "sources": [{
                 "key": s.key, "title": s.title, "note": s.note, "on": settings["sources"][s.key],
                 **{k: (sources.get(s.key) or {}).get(k) for k in ("last_success", "last_error", "last_error_at", "not_before")},
-            } for s in SOURCES.values()],
+            } for s in SOURCES.values() if s.key in used],
         }
 
     # running -------------------------------------------------------------
@@ -139,6 +145,7 @@ class UpdateScheduler:
         async with self._one:
             self.running, self.progress = key, ""
             started = self.clock()
+            self._tell(job, "running")
             await io_bound(self._record, key, last_started=iso(started))
             actor = Actor(kind="system", name="automatic updates", source="system")
             try:
@@ -153,16 +160,25 @@ class UpdateScheduler:
                 failures = int(entry.get("failures") or 0) + 1
                 retry = self.clock() + min(RETRY_MAX, RETRY_FIRST * 2 ** min(failures - 1, 10))
                 if isinstance(exc, SourceError) and exc.retry_at:
-                    retry = max(retry, exc.retry_at)
+                    retry = exc.retry_at  # the source layer already backs off
                 logger.warning("Automatic update %s failed: %s", key, exc, exc_info=not isinstance(exc, SourceError))
                 values = {"last_error": str(exc)[:500] or type(exc).__name__, "retry_at": iso(retry), "failures": failures}
             finally:
                 self.running, self.progress = None, ""
             await io_bound(self._record, key, **values)
+            self._tell(job, "failed" if values["last_error"] else "done", error=values["last_error"])
             return values
 
     def _report(self, text: str) -> None:
         self.progress = text
+        self._tell(self.jobs[self.running], "running", progress=text)
+
+    def _tell(self, job: Job, state: str, progress: str = "", error: Optional[str] = None) -> None:
+        if self.listener:
+            try:
+                self.listener({"key": job.key, "title": job.title, "state": state, "progress": progress, "error": error})
+            except Exception:
+                logger.exception("The listener for job news failed")
 
     async def step(self) -> Optional[str]:
         """Run the next queued or overdue job, if there is one."""
@@ -170,7 +186,7 @@ class UpdateScheduler:
             key = self.queue.pop(0)
         else:
             settings = self.settings.get()
-            if not settings["enabled"]:
+            if not settings["enabled"] or switched_off():
                 return None
             state, moment = await io_bound(self._state), self.clock()
             key = next((j.key for j in self.jobs.values()
@@ -204,7 +220,7 @@ class UpdateScheduler:
 
     async def start(self) -> None:
         """At the app's start. The first job begins after a short random delay."""
-        if self._task is None and os.environ.get(SCHEDULER_OFF_ENV, "").strip().lower() not in ("off", "0", "false"):
+        if self._task is None and not switched_off():
             self._launch(delay=True)
 
     async def stop(self) -> None:

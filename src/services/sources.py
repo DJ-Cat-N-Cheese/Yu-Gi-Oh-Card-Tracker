@@ -34,6 +34,8 @@ DEFAULT_CONTACT = "https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker"  # 
 MAX_BYTES = 200 * 1024 * 1024
 MAX_SHRINK = 0.05  # a download with this much less than the last good one is refused
 MAX_BACKOFF = 24 * 3600
+BUSY_BACKOFF = 6 * 3600  # some data exists for one day only: ask again on the same day
+OFFLINE_BACKOFF = 3600  # no connection: nobody was bothered
 FIRST_BACKOFF = 15 * 60
 
 
@@ -47,12 +49,13 @@ class Source:
 
 
 SOURCES: Dict[str, Source] = {s.key: s for s in (
-    Source("ygoprodeck", "YGOPRODeck", ("db.ygoprodeck.com",), 0.5, "Cards, printings, texts, OCG and Goat ban lists"),
-    Source("yugipedia", "Yugipedia", ("yugipedia.com",), 1.1, "Set lists, regional codes, artworks, release dates; "
+    Source("ygoprodeck", "YGOPRODeck", ("db.ygoprodeck.com", "images.ygoprodeck.com"), 0.5, "Cards, printings, texts, OCG and Goat ban lists"),
+    Source("yugipedia", "Yugipedia", ("yugipedia.com", "img.yugipedia.com", "ms.yugipedia.com"), 1.1, "Set lists, regional codes, artworks, release dates; "
                                                               "text CC BY-SA 4.0"),
     Source("cardmarket", "Cardmarket price guide", ("downloads.s3.cardmarket.com",), 2.0,
            "Published files with prices in EUR, for private use in this app only"),
     Source("tcgcsv", "TCGCSV", ("tcgcsv.com",), 0.2, "TCGplayer prices in USD"),
+    Source("ecb", "European Central Bank", ("www.ecb.europa.eu",), 2.0, "Exchange rate EUR to USD"),
     Source("konami", "Konami", ("www.yugioh-card.com",), 6.0,
            "TCG ban list and Genesys points only: weekly, daily around an announced date"),
 )}
@@ -284,8 +287,9 @@ class SourceClient:
         return until if until and until > self.clock() else None
 
     async def get(self, url: str, params: Optional[Mapping[str, Any]] = None,
-                  headers: Optional[Mapping[str, str]] = None) -> Response:
-        """One request. SourceError when the source is off, backing off, or answers with an error."""
+                  headers: Optional[Mapping[str, str]] = None, missing_ok: bool = False) -> Response:
+        """One request. SourceError when the source is off, backing off, or answers with an error; with
+        ``missing_ok`` a 404 is an answer like any other."""
         source = self.source_for(url)
         if not self.settings.get()["sources"][source.key]:
             raise SourceError(source.key, "switched off")
@@ -299,7 +303,8 @@ class SourceClient:
             try:
                 response = await self.transport(url, params, {"User-Agent": self.settings.header(), **(headers or {})})
             except Exception as exc:
-                raise await self._failed(source.key, f"no answer ({type(exc).__name__}: {exc})"[:300]) from exc
+                raise await self._failed(source.key, f"no answer ({type(exc).__name__}: {exc})"[:300],
+                                         longest=OFFLINE_BACKOFF) from exc
             finally:
                 self._last[source.key] = time.monotonic()
             status = response.status
@@ -307,7 +312,7 @@ class SourceClient:
                 raise await self._failed(source.key, f"refused the request (HTTP {status})", refused=True)
             if status == 429 or status >= 500 or self._lagging(response):
                 raise await self._failed(source.key, f"busy (HTTP {status})", retry_after=self._retry_after(response))
-            if status not in (200, 304):
+            if status not in (200, 304) and not (missing_ok and status == 404):
                 raise await self._failed(source.key, f"unexpected answer (HTTP {status})")
         return response
 
@@ -329,13 +334,14 @@ class SourceClient:
             return None
 
     async def _failed(self, source: str, message: str, retry_after: Optional[float] = None,
-                      refused: bool = False) -> SourceError:
+                      refused: bool = False, longest: float = BUSY_BACKOFF) -> SourceError:
         def record() -> datetime:
             moment = self.clock()
             with self.store.edit_status(source) as entry:
                 entry["failures"] = int(entry.get("failures") or 0) + 1
                 wait = float(MAX_BACKOFF) if refused else min(
-                    float(MAX_BACKOFF), max(retry_after or 0.0, FIRST_BACKOFF * 2.0 ** min(entry["failures"] - 1, 10)))
+                    float(MAX_BACKOFF),
+                    max(retry_after or 0.0, min(longest, FIRST_BACKOFF * 2.0 ** min(entry["failures"] - 1, 10))))
                 until = moment + timedelta(seconds=wait)
                 entry.update(last_error=message, last_error_at=iso(moment), not_before=iso(until))
             return until
@@ -360,10 +366,12 @@ class SourceClient:
             raise await self._failed(self.source_for(url).key, "the answer is not JSON") from exc
 
     async def download(self, name: str, url: str, params: Optional[Mapping[str, Any]] = None, *,
-                       check: Callable[[Any], Checked], accept_smaller: bool = False) -> Optional[Any]:
+                       check: Callable[[Any], Checked],
+                       on_refused: Optional[Callable[[bytes], None]] = None) -> Optional[Any]:
         """Download, check and hold a document without storing it: call :meth:`keep` once it was used.
         None when the source says that nothing changed. A download that fails its check, or has more than 5 %
-        fewer entries than the last good one, raises SourceError and leaves the old one in place."""
+        fewer entries than the last good one, raises SourceError and leaves the old one in place;
+        ``on_refused`` (called off the event loop) gets the body of a refused download."""
         source = self.source_for(url).key
         entry = ((await io_bound(self.store.status)).get(source) or {}).get("documents", {}).get(name) or {}
         headers = {}
@@ -378,16 +386,18 @@ class SourceClient:
         def examine() -> Any:
             value = json.loads(response.body)
             found = check(value)
-            if found.problem:
-                raise ValueError(found.problem)
-            before = int(entry.get("count") or 0)
-            if before and found.count < before * (1 - MAX_SHRINK) and not accept_smaller:
-                raise ValueError(f"only {found.count} entries, the last good download had {before}")
+            before, problem = int(entry.get("count") or 0), found.problem
+            if not problem and before and found.count < before * (1 - MAX_SHRINK):
+                problem = f"only {found.count} entries, the last good download had {before}"
+            if problem:
+                raise ValueError(problem)
             return value, found.count
 
         try:
             value, count = await io_bound(examine)
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            if on_refused:
+                await io_bound(on_refused, response.body)
             raise await self._failed(source, f"download refused: {exc}"[:300]) from exc
         header = {k.lower(): v for k, v in response.headers.items()}
         self._held[name] = (source, response.body, {
@@ -395,9 +405,10 @@ class SourceClient:
             "fetched_at": iso(self.clock()), "bytes": len(response.body)})
         return value
 
-    async def keep(self, name: str) -> None:
-        """Swap a held download in as the last good one."""
+    async def keep(self, name: str, **facts: Any) -> None:
+        """Swap a held download in as the last good one; ``facts`` are stored in its status entry."""
         source, body, meta = self._held.pop(name)
+        meta.update(facts)
 
         def store() -> None:
             self.store.write(name, body)

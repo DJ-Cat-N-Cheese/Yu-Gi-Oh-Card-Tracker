@@ -59,6 +59,10 @@ app.on_startup(audit.start_retry_worker)
 from src.services.ygo_api import ygo_service as _ygo_service
 app.on_startup(_ygo_service.start_overlay_migration)
 app.on_shutdown(audit.stop_retry_worker)
+
+from src.services.updates import update_scheduler
+app.on_startup(update_scheduler.start)
+app.on_shutdown(update_scheduler.stop)
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
 

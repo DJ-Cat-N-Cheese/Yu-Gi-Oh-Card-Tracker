@@ -1,0 +1,52 @@
+"""``/api/v1/updates``: status, switches, run now, what was collected."""
+
+from types import SimpleNamespace
+
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from src.api import routes_updates
+from src.api.auth import get_principal
+from src.services import price_collection as pc
+from src.services.price_collection import PriceArchive, PriceCollection
+from src.services.sources import SourceClient, SourceStore
+from src.services.update_scheduler import SCHEDULER_OFF_ENV, UpdateScheduler
+from tests.test_price_collection import Site, guide
+from tests.test_sources import settings
+
+
+@pytest.fixture
+def api(tmp_path, monkeypatch):
+    monkeypatch.delenv(SCHEDULER_OFF_ENV, raising=False)
+    store, chosen, archive = SourceStore(str(tmp_path / "s")), settings(), PriceArchive(str(tmp_path / "p"))
+    scheduler = UpdateScheduler(PriceCollection(SourceClient(store, chosen, Site()), archive).jobs(), store, chosen)
+    monkeypatch.setattr(routes_updates.updates, "update_scheduler", scheduler)
+    monkeypatch.setattr(routes_updates.updates, "price_archive", archive)
+    app = FastAPI()  # a plain FastAPI process, without the interface
+    app.dependency_overrides[get_principal] = lambda: SimpleNamespace(scope="admin")
+    app.include_router(routes_updates.router)
+    client = TestClient(app)
+    client.archive, client.scheduler = archive, scheduler
+    return client
+
+
+def test_status_and_switches(api):
+    body = api.get("/api/v1/updates").json()
+    assert body["enabled"] and [j["state"] for j in body["jobs"]] == ["due"] * 3
+    assert [s["key"] for s in body["sources"]] == ["cardmarket", "tcgcsv", "ecb"]
+    body = api.patch("/api/v1/updates", json={"sources": {"cardmarket": False}}).json()
+    assert body["jobs"][0]["state"] == "off" and body["jobs"][1]["state"] == "due"
+    assert api.post("/api/v1/updates/run", json={"jobs": ["prices_cardmarket"]}).status_code == 409
+    assert api.patch("/api/v1/updates", json={"sources": {"nobody": True}}).status_code == 400
+    assert api.patch("/api/v1/updates", json={"enabled": False}).json()["enabled"] is False
+    assert api.post("/api/v1/updates/run", json={"jobs": ["nothing"]}).status_code == 404
+
+
+def test_collected_days_and_rate(api):
+    empty = api.get("/api/v1/updates/prices").json()
+    assert empty["rate"] is None and empty["collected"][0]["days"] == 0
+    for day in ("2026-12-20", "2026-12-22"):
+        api.archive.store(pc.guide_document(guide(day), "2026-12-22T03:00:00Z"))
+    body = api.get("/api/v1/updates/prices").json()["collected"][0]
+    assert (body["first_day"], body["last_day"], body["missing_days"]) == ("2026-12-20", "2026-12-22", ["2026-12-21"])

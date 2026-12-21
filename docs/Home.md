@@ -19,6 +19,7 @@ Welcome to the OpenYuGi Wiki! This documentation covers every aspect of the appl
 
 ### Support
 - **[Configuration](Settings.md)**: Application settings and database management.
+- **[Automatic updates](Updates.md)**: What the app fetches by itself, when, and how to switch it off.
 - **[History](History.md)**: Audit log of every change, with filters and an API.
 - **[FAQ & Troubleshooting](FAQ_Troubleshooting.md)**: Common issues, scanner setup, and performance tips.
 
