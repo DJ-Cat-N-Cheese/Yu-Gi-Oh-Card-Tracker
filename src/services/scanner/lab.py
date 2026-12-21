@@ -92,6 +92,9 @@ def analyze(content: bytes, rotation: int = 0) -> Dict[str, Any]:
     steps["ocr"] = {"set_code": getattr(ocr, "set_id", None), "name": getattr(ocr, "card_name", None),
                     "passcode": getattr(ocr, "card_passcode", None),
                     "raw": (getattr(ocr, "raw_text", "") or "")[:200]}
+    steps["corrections"] = confusion_check(
+        " ".join(str(v) for v in (getattr(ocr, "set_id", None), getattr(ocr, "card_passcode", None),
+                                  getattr(ocr, "raw_text", None)) if v), manager)
 
     match = report.get("match_result") or {}
     identity = match.get("identity") or {}
@@ -124,6 +127,29 @@ def analyze(content: bytes, rotation: int = 0) -> Dict[str, Any]:
             "review_reason": match.get("review_reason") or ("no_card" if report.get("no_card_detected") else None),
         },
     }
+
+
+def confusion_check(text: str, manager: Any) -> List[Dict[str, Any]]:
+    """OCR confusion check (#666) of every code/passcode-shaped read, against the scanner catalog."""
+    from src.services.scanner import localized, ocr_confusion
+    from src.services.ygo_api import ygo_service
+
+    if not text:
+        return []
+    try:
+        catalog = localized.scanner_catalog(ygo_service, getattr(manager._state, "hybrid_catalog", None))
+        manager._state.hybrid_catalog = catalog
+    except Exception:  # catalog not loaded
+        return []
+    from src.services.scanner.hybrid import _numeric_zero_alias
+
+    rows = []
+    for fix in ocr_confusion.correct_text(text, catalog.prints.__contains__, catalog.cards.__contains__):
+        row = fix.as_dict()
+        if fix.kind == "code" and fix.status in ("corrected", "ambiguous") and _numeric_zero_alias(fix):
+            row["status"] = "numeric_zero"  # handled by the O/0 numeric review (#665)
+        rows.append(row)
+    return rows
 
 
 def labelled_frames(raw_dir: str = RAW_DIR) -> List[tuple]:
