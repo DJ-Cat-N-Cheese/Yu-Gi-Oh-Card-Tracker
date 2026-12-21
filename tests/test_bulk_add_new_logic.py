@@ -71,9 +71,9 @@ class TestBulkAddFilterLogic(unittest.TestCase):
         self.assertTrue(self.page.is_library_filtered())
 
     def test_library_filtered_by_type_wide(self):
-        # Even if "wider" than default (e.g. including Skill), it counts as "Changed"
+        # All types shown is no filter: the "add everything" warning must appear.
         self.page.state['filter_card_type'] = ['Monster', 'Spell', 'Trap', 'Skill']
-        self.assertTrue(self.page.is_library_filtered())
+        self.assertFalse(self.page.is_library_filtered())
 
     def test_collection_not_filtered_default(self):
         self.assertEqual(self.page.col_state['search_text'], '')

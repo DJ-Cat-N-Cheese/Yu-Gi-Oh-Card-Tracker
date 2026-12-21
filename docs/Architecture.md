@@ -31,6 +31,9 @@ OpenYuGi is a server-rendered Python application built with **NiceGUI**, **FastA
 5. **Keep API metadata transient.** A collection stores ownership state, not a duplicate of the full `ApiCard` database.
 6. **Update NiceGUI only from its UI context.** Background scanner threads emit queued events; they do not call `ui.notify` or mutate components directly.
 
+7. **Change purchase cost only through `src/core/stack_cost.py`.** Adding, moving, merging and undoing conserve the number of copies and the known cost; an unknown price stays unknown. Copies without a known price leave a stack first.
+8. **Take the collection and its file name together, once, before the first `await`.** The user can switch collections while a handler waits. Pages use `CollectionSaving` (`src/ui/collection_saving.py`): `editing()`, `record(...)`, `schedule_collection_save(...)`.
+
 ## Collection transaction flow
 
 ```text
@@ -107,7 +110,8 @@ A shortened collection file looks like this:
               "first_edition": true,
               "quantity": 2,
               "storage_location": "Binder 1",
-              "purchase_price": 0.0,
+              "purchase_price": 12.5,
+              "priced_quantity": 1,
               "market_value": 0.0,
               "purchase_date": null
             }
@@ -118,5 +122,9 @@ A shortened collection file looks like this:
   ]
 }
 ```
+
+`purchase_price` is the average of the copies whose price is known. `priced_quantity` says how many that
+are; `null` means all of them. No price (`null`, or the `0.0` older versions wrote) means unknown, never
+free. In the example, one of the two copies cost 12.50 and the price of the other is unknown.
 
 Collection files are loaded into Pydantic models and saved by replacing the full file through the persistence layer. Do not edit a collection while OpenYuGi is running; the next application save may overwrite the external change.

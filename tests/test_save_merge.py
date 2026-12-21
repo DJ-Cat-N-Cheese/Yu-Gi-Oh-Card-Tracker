@@ -189,8 +189,8 @@ def test_renamed_or_deleted_collection_is_not_recreated(env):
         pm.save_collection(page, "main.json")
     assert info.value.gone
     assert pm.list_collections() == ["binder.json"]
-    # Saving a loaded copy under another name is a plain write (save as).
-    pm.save_collection(pm.load_collection("binder.json"), "copy.json")
+    # Saving a loaded copy under another name must be asked for (save as).
+    pm.save_collection(pm.load_collection("binder.json"), "copy.json", save_as=True)
     assert sorted(pm.list_collections()) == ["binder.json", "copy.json"]
 
 

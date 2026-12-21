@@ -11,9 +11,8 @@ from src.services.ygo_api import ygo_service, ApiCard
 from src.services.image_manager import image_manager
 from src.services.collection_editor import CollectionEditor
 from src.core.persistence import persistence
-from src.ui.save_conflict import save_collection_from_ui, undo_collection_from_ui, error_text
-from src.services.undo_service import revert_quantity
-from src.core.save_merge import SaveConflictError
+from src.ui.save_conflict import save_collection_from_ui, error_text
+from src.ui.collection_saving import CollectionSaving
 from src.services.pending_changelog import PendingChangelog
 from src.core.changelog_manager import changelog_manager
 from src.core.config import config_manager
@@ -270,7 +269,7 @@ class StorageDialog:
         self.dialog.close()
 
 
-class StoragePage:
+class StoragePage(CollectionSaving):
     def __init__(
         self,
         initial_location: Optional[str] = None,
@@ -358,23 +357,51 @@ class StoragePage:
         self.filter_dialog = None
 
         self.storage_dialog = StorageDialog(self.on_storage_save)
-        self.save_lock = asyncio.Lock()
-        self.save_task = None
         # Undo entries are written only after the change is saved (#600).
         self.pending_log = PendingChangelog(changelog_manager)
 
+    # What CollectionSaving needs to know about this page
+    def _selected_file(self): return self.state['selected_collection_file']
+    def _select_file(self, filename): self.state['selected_collection_file'] = filename
+    def _get_collection(self): return self.state['current_collection']
+    def _set_collection(self, collection): self.state['current_collection'] = collection
+
+    async def _write_collection(self, collection, filename):
+        await save_collection_from_ui(collection, filename, self.pending_log)
+
+    def schedule_save(self):
+        """Debounced save of the collection shown now."""
+        current = self.editing()
+        if current:
+            self.schedule_collection_save(*current)
+
+    async def select_collection(self, filename):
+        """Switch the page to another collection file."""
+        if await self.switch_collection(filename):
+            persistence.save_ui_state({'storage_selected_file': filename})
+            await self.load_data()
+        else:
+            self.render_content.refresh()  # show the collection the page still has
+
     async def load_data(self):
-        if self.state['selected_collection_file']:
+        # Edits still waiting go to the file they were made in, before anything is replaced.
+        if not await self.save_before_load():
+            return
+        load_id = self.begin_load()
+        filename = self.state['selected_collection_file']
+        self.show_collection(None, None)  # no edits while loading, and none if it fails
+        collection = None
+        if filename:
             try:
-                self.state['current_collection'] = await run.io_bound(persistence.load_collection, self.state['selected_collection_file'])
-                # Load Storages from Collection
-                self.state['storages'] = storage_service.get_all_storage(self.state['current_collection'])
+                collection = await run.io_bound(persistence.load_collection, filename)
             except Exception as e:
                 logger.error(f"Error loading collection: {e}")
-                ui.notify(f"Error loading collection: {e}", type='negative')
-                self.state['storages'] = []
-        else:
-            self.state['storages'] = []
+                if self.load_is_current(load_id):
+                    ui.notify(f"Error loading collection: {error_text(e)}", type='negative')
+        if not self.load_is_current(load_id):
+            return  # another collection was selected meanwhile; its load shows the page
+        self.show_collection(collection, filename)
+        self.state['storages'] = storage_service.get_all_storage(collection) if collection else []
 
         # Calculate storage counts
         counts = {}
@@ -414,54 +441,12 @@ class StoragePage:
             await self.load_detail_rows()
             self.render_content.refresh()
 
-    async def _perform_save(self):
-        """Internal method to perform the save with locking."""
-        if self.state['current_collection'] and self.state['selected_collection_file']:
-            async with self.save_lock:
-                await save_collection_from_ui(self.state['current_collection'], self.state['selected_collection_file'],
-                                              self.pending_log)
-                logger.info(f"Saved collection {self.state['selected_collection_file']}")
-
-    def schedule_save(self):
-        """Debounced save: schedules a save in the future, cancelling any pending one."""
-        if self.save_task:
-            self.save_task.cancel()
-
-        try:
-            client = ui.context.client
-        except RuntimeError:
-            client = None
-
-        async def delayed_save():
-            try:
-                await asyncio.sleep(2.0)
-                if client is not None:  # keep the page so a conflict dialog can be shown
-                    with client:
-                        await self._perform_save()
-                else:
-                    await self._perform_save()
-            except asyncio.CancelledError:
-                pass
-            except Exception as e:
-                logger.error(f"Error in debounced save: {e}")
-                ui.notify(f"Auto-save failed: {error_text(e)}", type='negative')
-            finally:
-                self.save_task = None
-
-        self.save_task = asyncio.create_task(delayed_save())
-
-    async def save_immediately(self):
-        """Cancels any pending debounced save and saves immediately."""
-        if self.save_task:
-            self.save_task.cancel()
-            self.save_task = None
-        await self._perform_save()
-
     async def on_storage_save(self, original_name, data):
-        col = self.state['current_collection']
-        if not col:
+        current = self.editing()
+        if not current:
             ui.notify('No collection selected', type='negative')
             return
+        col, col_file = current
 
         if original_name:
             # Update
@@ -487,7 +472,8 @@ class StoragePage:
                     modified = CollectionEditor.rename_storage_location(col, original_name, data['name'])
 
                 # Save Collection (asks on a conflicting change made elsewhere, #585)
-                await self.save_immediately()
+                if not await self.save_collection_now(col, col_file):
+                    return  # the user was told; the change stays open on the page
                 ui.notify('Storage updated', type='positive')
                 if modified:
                     ui.notify("Updated card references for rename.", type='positive')
@@ -511,7 +497,8 @@ class StoragePage:
                 dividers=data.get('dividers'),
             )
             if success:
-                await self.save_immediately()
+                if not await self.save_collection_now(col, col_file):
+                    return
                 ui.notify('Storage created', type='positive')
 
         if not success:
@@ -822,9 +809,10 @@ class StoragePage:
         self.render_content.refresh()
 
     def open_delete_storage_dialog(self, storage):
-        col = self.state['current_collection']
-        if not col or not storage:
+        current = self.editing()
+        if not current or not storage:
             return
+        col, col_file = current
         storage_name = storage['name']
         other_storages = {None: 'Leave Unassigned'}
         for s in col.storage_definitions:
@@ -840,8 +828,9 @@ class StoragePage:
                 remap_to = remap_select.value
                 ok = storage_service.delete_storage(col, storage_name, remap_to=remap_to)
                 if ok:
-                    await self.save_immediately()
                     d.close()
+                    if not await self.save_collection_now(col, col_file):
+                        return
                     ui.notify(f'Deleted storage "{storage_name}"', type='positive')
                     await self.back_to_gallery()
                     await self.load_data()
@@ -855,10 +844,11 @@ class StoragePage:
 
     def open_position_dialog(self, row: StorageRow):
         """Allows assigning or changing a card entry's binder slot or box divider."""
-        col = self.state['current_collection']
+        current = self.editing()
         storage = self.state['current_storage']
-        if not col or not storage or not self.state['in_storage_only']:
+        if not current or not storage or not self.state['in_storage_only']:
             return
+        col, col_file = current
 
         layout_type = storage.get('layout_type') or 'none'
         current_pos = row.storage_position or ''
@@ -903,7 +893,7 @@ class StoragePage:
                     d.close()
                     return
 
-                ok = CollectionEditor.move_card(
+                ok = self.record(col, col_file, [row.api_card.id], lambda: CollectionEditor.move_card(
                     col,
                     row.api_card,
                     row.set_code,
@@ -918,10 +908,10 @@ class StoragePage:
                     variant_id=row.variant_id,
                     from_position=row.storage_position,
                     to_position=new_pos,
-                )
+                ), f"Position of {row.api_card.name}")
                 if ok:
                     d.close()
-                    self.schedule_save()
+                    self.schedule_collection_save(col, col_file)
                     await self.load_detail_rows(reset_page=False)
                     self.render_content.refresh()
                     ui.notify(f"Updated position to {new_pos or 'Unassigned'}", type='positive')
@@ -959,9 +949,7 @@ class StoragePage:
                     file_options[f] = display_name
 
                 async def handle_collection_change(e):
-                    self.state['selected_collection_file'] = e.value
-                    persistence.save_ui_state({'storage_selected_file': e.value})
-                    await self.load_data()
+                    await self.select_collection(e.value)
 
                 ui.select(file_options, value=self.state['selected_collection_file'], label='Collection',
                           on_change=handle_collection_change).classes('w-40')
@@ -1456,100 +1444,17 @@ class StoragePage:
 
     @audited("Undo last change")
     async def undo_last_action(self):
-        col_name = self.state['selected_collection_file']
-        if not col_name: return
-        if self.pending_log.has_pending(col_name) or self.save_task:
-            try:
-                await self.save_immediately()  # the scheduled change first, so it can be undone
-            except Exception as e:
-                logger.error(f"Save before undo failed: {e}")
-                ui.notify('Resolve the unsaved change first; nothing was undone.', type='warning')
-                return
-
-        col = self.state['current_collection']
-        if not col: return
-
-        async def get_api_card(card_id):
-            lang = config_manager.get_language()
-            if not ygo_service._cards_cache.get(lang):
-                 await ygo_service.load_card_database(lang)
-            cards = ygo_service._cards_cache.get(lang, [])
-            for c in cards:
-                if c.id == card_id:
-                    return c
-            return None
-
-        def entries_of(change):
-            return change.get('changes', []) if change.get('type') == 'batch' else [change]
-
-        def revert_qty_of(change):
-            return revert_quantity(change)  # refuses legacy SET entries
-
-        async def revert(work, last):
-            for change in entries_of(last):
-                data = change['card_data']
-                api_card = await get_api_card(data['card_id'])
-                if api_card:
-                    CollectionEditor.apply_change(
-                        collection=work,
-                        api_card=api_card,
-                        set_code=data.get('set_code', ''),
-                        rarity=data.get('rarity', ''),
-                        language=data['language'],
-                        quantity=revert_qty_of(change),
-                        condition=data['condition'],
-                        first_edition=data['first_edition'],
-                        image_id=data.get('image_id'),
-                        variant_id=data.get('variant_id'),
-                        mode='ADD',
-                        storage_location=data.get('storage_location'),
-                        storage_position=data.get('storage_position'),
-                    )
-
-        # Revert on a copy, save it, and only then mark the change undone (#600):
-        # a refused save leaves the page and the changelog as they were.
-        try:
-            async with self.save_lock:
-                undone = await undo_collection_from_ui(col, col_name, changelog_manager, revert)
-        except SaveConflictError:
-            return  # the dialog explains it; Undo can be retried
-        except Exception as e:
-            logger.error(f"Undo failed: {e}")
-            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
-            return
-        if not undone:
-            ui.notify("Nothing to undo.", type='warning')
-            return
-        last_change, saved = undone
-        self.state['current_collection'] = saved
-
-        # Update the view model of the storage shown
-        view_loc = None
-        if self.state.get('current_storage') and self.state['in_storage_only']:
-            view_loc = self.state['current_storage']['name']
-        for change in entries_of(last_change):
-            data = change['card_data']
-            change_loc = data.get('storage_location')
-            if change_loc == view_loc:
-                await self._update_view_model(
-                    card_id=data['card_id'],
-                    variant_id=data.get('variant_id'),
-                    set_code=data.get('set_code', ''),
-                    rarity=data.get('rarity', ''),
-                    language=data['language'],
-                    condition=data['condition'],
-                    first_edition=data['first_edition'],
-                    image_id=data.get('image_id'),
-                    quantity_change=revert_qty_of(change),
-                    storage_location=change_loc,
-                    storage_position=data.get('storage_position'),
-                )
-        label = last_change.get('description') if last_change.get('type') == 'batch' else last_change.get('action')
-        ui.notify(f"Undid: {label}", type='positive')
-        if hasattr(self, 'render_undo_button'): self.render_undo_button.refresh()
+        if await self.undo_last(changelog_manager):
+            if self.state['view'] == 'detail':
+                await self.load_detail_rows(reset_page=False)
+                self.render_detail_grid.refresh()
+            if hasattr(self, 'render_undo_button'): self.render_undo_button.refresh()
 
     async def handle_right_click(self, e, row: StorageRow):
-        col = self.state['current_collection']
+        current = self.editing()
+        if not current:
+            return
+        col, col_file = current
         storage_name = self.state['current_storage']['name']
         qty = 1
         success = False
@@ -1576,37 +1481,14 @@ class StoragePage:
         )
 
         if avail >= qty:
-            CollectionEditor.move_card(
+            self.record(col, col_file, [row.api_card.id], lambda: CollectionEditor.move_card(
                 col, row.api_card, row.set_code, row.rarity, row.language,
                 row.condition, row.first_edition, from_storage=from_loc, to_storage=to_loc,
                 quantity=qty, image_id=row.image_id, variant_id=row.variant_id,
                 from_position=row.storage_position, to_position=None
-            )
+            ), f"Moved {row.api_card.name}")
+            self.schedule_collection_save(col, col_file)
             success = True
-
-            # Log Change
-            col_file = self.state['selected_collection_file']
-            changes = [
-                {'action': 'REMOVE', 'quantity': qty, 'card_data': {
-                    'card_id': row.api_card.id,
-                    'variant_id': row.variant_id,
-                    'set_code': row.set_code, 'rarity': row.rarity,
-                    'language': row.language, 'condition': row.condition, 'first_edition': row.first_edition,
-                    'image_id': row.image_id,
-                    'storage_location': from_loc,
-                    'storage_position': row.storage_position,
-                }},
-                {'action': 'ADD', 'quantity': qty, 'card_data': {
-                    'card_id': row.api_card.id,
-                    'variant_id': row.variant_id,
-                    'set_code': row.set_code, 'rarity': row.rarity,
-                    'language': row.language, 'condition': row.condition, 'first_edition': row.first_edition,
-                    'image_id': row.image_id,
-                    'storage_location': to_loc,
-                    'storage_position': None,
-                }}
-            ]
-            self.pending_log.log_batch_change(col_file, f"Moved {row.api_card.name}", changes)
 
         else:
             msg = "Not enough copies available!" if not self.state['in_storage_only'] else "Not enough copies in storage!"
@@ -1632,7 +1514,6 @@ class StoragePage:
                 storage_position=row.storage_position,
             )
 
-            self.schedule_save()
             ui.notify(msg, type='positive')
         else:
             ui.notify(msg, type='warning')
@@ -1642,7 +1523,7 @@ class StoragePage:
          has_history = False
          if self.state['selected_collection_file']:
               last = changelog_manager.get_last_change(self.state['selected_collection_file'])
-              has_history = last is not None
+              has_history = last is not None or self.pending_log.has_pending(self.state['selected_collection_file'])
 
          btn = ui.button('Undo', icon='undo', on_click=self.undo_last_action).props('flat color=white')
          if not has_history:

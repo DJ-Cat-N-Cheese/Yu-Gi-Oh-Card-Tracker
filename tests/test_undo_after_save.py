@@ -5,6 +5,7 @@ previous change that really was saved. Each page's save path is checked.
 """
 
 import asyncio
+from contextlib import contextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -14,7 +15,8 @@ from src.core.models import Collection, Deck
 from src.core.save_merge import SaveConflictError
 from src.services.pending_changelog import PendingChangelog
 from tests.api_coverage_helpers import client, env  # noqa: F401
-from src.ui import bulk_add, collection, deck_builder, import_tools, save_conflict, scan, storage
+from tests.page_env import KINDS, copies, make, owned, pages, shown, stacks  # noqa: F401
+from src.ui import collection, deck_builder, import_tools, save_conflict, scan
 
 CARD = {"card_id": 1, "name": "Card", "set_code": "LOB-001", "rarity": "Common", "language": "EN",
         "condition": "Near Mint", "first_edition": False}
@@ -86,60 +88,57 @@ def test_save_helper_writes_entries_only_after_a_successful_save(cm, conflict):
     assert _ids(cm) == [99, 1]
 
 
-def test_collection_page_logs_after_save(cm, conflict):
-    page = collection.CollectionPage.__new__(collection.CollectionPage)
-    page.state = {"current_collection": Collection(name="c"), "selected_file": "c.json"}
-    page.save_task = None
-    page.pending_log = PendingChangelog(cm)
-    page.pending_log.log_change("c.json", "ADD", CARD, 1)
-    with patch.object(collection, "ui"):
-        run(page._perform_save())
-    assert _ids(cm) == [99]
-    with patch.object(collection, "ui"), patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-        run(page._perform_save())
-    assert _ids(cm) == [99, 1]
+@pytest.fixture
+def refused(pages, monkeypatch):
+    """While active, every collection save is refused with a conflict."""
+    @contextmanager
+    def active():
+        def refuse(*args, **kwargs):
+            raise SaveConflictError("Collection c.json", ["x"])
+
+        with monkeypatch.context() as patched:
+            patched.setattr(pages.pm, "save_collection", refuse)
+            yield
+
+    pages.pm.save_collection(make("C", owned(1, {"quantity": 1}, {"quantity": 2, "storage_location": "Box"}),
+                                  storages=["Box"]), "c.json")
+    return active
 
 
-def test_collection_page_undo_is_refused_while_a_change_cannot_be_saved(cm, conflict):
-    page = collection.CollectionPage.__new__(collection.CollectionPage)
-    page.state = {"current_collection": Collection(name="c"), "selected_file": "c.json"}
-    page.save_task = None
-    page.pending_log = PendingChangelog(cm)
-    page.pending_log.log_change("c.json", "ADD", CARD, 1)
-    with patch.object(collection, "ui"):
-        run(page.undo_last_action())
-    assert _ids(cm) == [99]  # nothing logged, nothing undone
+@pytest.mark.parametrize("kind", KINDS)
+def test_page_logs_after_save(pages, refused, kind):
+    async def go():
+        tab = await pages.open(kind, "c.json")
+        with refused():
+            tab.edit(quantity=5)
+            assert not await tab.page.flush_pending_save()
+            assert pages.log.load_history("c.json") == []
+            assert not await tab.undo()  # and Undo does not revert an earlier change instead
+        assert await tab.page.flush_pending_save()
+        assert [(c["action"], c["quantity"]) for c in pages.log.load_history("c.json")] == [("ADD", 4)]
+
+    run(go())
 
 
-def test_storage_page_logs_after_save(cm, conflict):
-    page = storage.StoragePage.__new__(storage.StoragePage)
-    page.state = {"current_collection": Collection(name="c"), "selected_collection_file": "c.json"}
-    page.save_lock = asyncio.Lock()
-    page.save_task = None
-    page.pending_log = PendingChangelog(cm)
-    page.pending_log.log_batch_change("c.json", "Moved Card", [])
-    with pytest.raises(SaveConflictError):
-        run(page._perform_save())
-    assert _ids(cm) == [99]
-    page.save_lock = asyncio.Lock()
-    with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-        run(page._perform_save())
-    assert _ids(cm) == [99, "Moved Card"]
+@pytest.mark.parametrize("kind", KINDS)
+def test_undo_marks_undone_only_after_its_save_and_reverts_once(pages, refused, kind):
+    async def go():
+        tab = await pages.open(kind, "c.json")
+        tab.edit(quantity=5)
+        await tab.page.flush_pending_save()
+        with refused():
+            assert not await tab.undo()
+        assert len(pages.log.load_history("c.json")) == 1 and copies(tab.collection) == 7
+        assert await tab.undo()
+        assert pages.log.load_history("c.json") == [] and copies(tab.collection) == 3
+        assert not await tab.undo()  # nothing left: no second revert
+        # Only the stack that was changed is touched, not the one in the other storage.
+        assert {e.storage_location: e.quantity for e in stacks(pages.on_disk("c.json"))} == {None: 1, "Box": 2}
 
-
-def test_bulk_add_page_logs_after_save(cm, conflict):
-    page = bulk_add.BulkAddPage.__new__(bulk_add.BulkAddPage)
-    page.state = {"selected_collection": "c.json"}
-    page.current_collection_obj = Collection(name="c")
-    page.save_task = None
-    page.pending_log = PendingChangelog(cm)
-    page.pending_log.log_change("c.json", "ADD", CARD, 1)
-    with patch.object(bulk_add, "ui"):
-        run(page._perform_save())
-    assert _ids(cm) == [99]
-    with patch.object(bulk_add, "ui"), patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-        run(page._perform_save())
-    assert _ids(cm) == [99, 1]
+    run(go())
+    from src.core.audit import audit
+    if kind != "browse_sets":  # has no Undo button; the others name their operation (R1-01)
+        assert _undo_operations(audit) == ["Undo last change"]
 
 
 def test_scan_add_all_logs_after_save(cm):
@@ -196,33 +195,29 @@ def test_import_save_failure_drops_the_import_undo_snapshot():
     log.log_batch_change.assert_not_called()
 
 
-@pytest.mark.parametrize("module, cls, method", [
-    (bulk_add, "BulkAddPage", "_schedule_save"),
-    (collection, "CollectionPage", "_schedule_save"),
-    (storage, "StoragePage", "schedule_save"),
-])
-def test_debounced_save_runs_in_the_page_context(module, cls, method):
+@pytest.mark.parametrize("kind", KINDS)
+def test_debounced_save_runs_in_the_page_context(pages, kind):
     """Found in the browser check: the conflict dialog of a debounced save had no page to show on."""
-    page = getattr(module, cls).__new__(getattr(module, cls))
-    page.save_task = None
-    entered = []
-    client = MagicMock()
-    client.__enter__ = MagicMock(side_effect=lambda *a: entered.append("in"))
+    pages.pm.save_collection(make("C", owned(1, {"quantity": 1})), "c.json")
 
-    async def perform():
-        assert entered == ["in"]
-        entered.append("saved")
+    async def go():
+        tab = await pages.open(kind, "c.json")
+        client = pages.ui.context.client
+        entered = []
+        client.__enter__.side_effect = lambda *a: entered.append("in")
+        write = tab.page._write_collection
 
-    page._perform_save = perform
+        async def checked(*args):
+            assert entered == ["in"]
+            entered.append("saved")
+            await write(*args)
 
-    async def scenario():
-        with patch.object(module, "ui", MagicMock(context=MagicMock(client=client))), \
-                patch.object(module.asyncio, "sleep", AsyncMock()):
-            getattr(page, method)()
-            await page.save_task
+        tab.page._write_collection = checked
+        tab.edit(quantity=2)
+        await tab.page.save_task
+        assert entered == ["in", "saved"]
 
-    run(scenario())
-    assert entered == ["in", "saved"]
+    run(go())
 
 
 # --------------------------------------------------------------------------- Undo Last itself
@@ -243,51 +238,6 @@ def _collection_with_card():
 
 def _qty(col):
     return sum(e.quantity for c in col.cards for v in c.variants for e in v.entries)
-
-
-def test_collection_undo_marks_undone_only_after_its_save(cm, conflict, audit_dir):
-    page = collection.CollectionPage.__new__(collection.CollectionPage)
-    col = _collection_with_card()
-    page.state = {"current_collection": col, "selected_file": "c.json"}
-    page.save_task = None
-    page.pending_log = PendingChangelog(cm)
-    page.api_card_map = {99: _api_card()}
-    page.load_data = AsyncMock()
-    page.render_header = MagicMock()
-    refused = save_conflict.io_bound
-    with patch.object(collection, "ui"), patch.object(collection, "changelog_manager", cm):
-        run(page.undo_last_action())  # refused
-        assert refused.await_count == 1
-        assert _ids(cm) == [99] and page.state["current_collection"] is col and _qty(col) == 1
-        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)) as save:
-            run(page.undo_last_action())  # retry works
-    assert _ids(cm) == []
-    assert _qty(save.call_args.args[1]) == 0
-    assert _undo_operations(audit_dir) == ["Undo last change"]  # R1-01
-
-
-def test_storage_undo_marks_undone_only_after_its_save(cm, conflict):
-    page = storage.StoragePage.__new__(storage.StoragePage)
-    col = _collection_with_card()
-    page.state = {"current_collection": col, "selected_collection_file": "c.json", "current_storage": None,
-                  "in_storage_only": False}
-    page.save_lock = asyncio.Lock()
-    page.save_task = None
-    page.pending_log = PendingChangelog(cm)
-    page._update_view_model = AsyncMock()
-    page.render_undo_button = MagicMock()
-    cache = MagicMock(_cards_cache={"en": [_api_card()]})
-    refused = save_conflict.io_bound
-    with patch.object(storage, "ui"), patch.object(storage, "ygo_service", cache), \
-            patch.object(storage, "changelog_manager", cm), \
-            patch.object(storage, "config_manager", MagicMock(get_language=MagicMock(return_value="en"))):
-        run(page.undo_last_action())
-        assert refused.await_count == 1
-        assert _ids(cm) == [99] and page.state["current_collection"] is col and _qty(col) == 1
-        page.save_lock = asyncio.Lock()
-        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-            run(page.undo_last_action())
-    assert _ids(cm) == [] and _qty(page.state["current_collection"]) == 0
 
 
 def test_deck_undo_marks_undone_only_after_its_save(tmp_path, audit_dir):
@@ -375,68 +325,11 @@ def test_collection_page_set_is_logged_as_the_difference(cm):
     assert [(e[1], e[2][0], e[2][2]) for e in entries] == [("log_change", "ADD", 3)]
 
 
-def test_bulk_add_undo_retried_after_a_refused_save_reverts_once(tmp_path, conflict, audit_dir):
-    """Round 3: the page and the log stay unchanged after a refused undo; the retry reverts exactly once."""
-    cm = ChangelogManager(str(tmp_path / "bulk"))
-    cm.log_change("c.json", "ADD", {**CARD, "card_id": 99, "image_id": None, "variant_id": None,
-                                    "storage_location": None}, 1)
-    page = bulk_add.BulkAddPage.__new__(bulk_add.BulkAddPage)
-    col = _collection_with_card()
-    from src.services.collection_editor import CollectionEditor
-    CollectionEditor.apply_change(collection=col, api_card=_api_card(), set_code="LOB-001", rarity="Common",
-                                  language="EN", quantity=1, condition="Near Mint", first_edition=False, mode="ADD")
-    assert _qty(col) == 2  # the logged ADD 1 (card 99) on top of an earlier copy
-    page.state = {"selected_collection": "c.json"}
-    page.current_collection_obj = col
-    page.save_task = None
-    page.undoing = False
-    page.pending_log = PendingChangelog(cm)
-    page.api_card_map = {99: _api_card()}
-    page.render_header = MagicMock()
-    page.refresh_collection_view_from_memory = AsyncMock()
-    # Other tests may leave a mocked CollectionEditor in the module; use the real one.
-    with patch.object(bulk_add, "ui"), patch.object(bulk_add, "changelog_manager", cm), \
-            patch.object(bulk_add, "CollectionEditor", CollectionEditor):
-        run(page.undo_last_action())  # refused
-        assert _ids(cm) == [99] and page.current_collection_obj is col and _qty(col) == 2
-        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-            run(page.undo_last_action())  # retry
-            assert _ids(cm) == [] and _qty(page.current_collection_obj) == 1
-            run(page.undo_last_action())  # nothing left: no second revert
-    assert _qty(page.current_collection_obj) == 1
-    assert _undo_operations(audit_dir) == ["Undo last change"]
-
-
 # --------------------------------------------------------------------------- round 4
 
 
 def _stacks(col):
     return {e.storage_location: e.quantity for c in col.cards for v in c.variants for e in v.entries}
-
-
-def test_collection_undo_changes_the_stack_in_the_logged_storage(tmp_path):
-    """R2-01: two stacks of the same card; undo touches only the one in 'Box C'."""
-    from src.services.collection_editor import CollectionEditor
-
-    cm = ChangelogManager(str(tmp_path / "r4"))
-    col = Collection(name="c")
-    for qty, place in ((10, None), (2, "Box C")):
-        CollectionEditor.apply_change(collection=col, api_card=_api_card(), set_code="LOB-001", rarity="Common",
-                                      language="EN", quantity=qty, condition="Near Mint", first_edition=False,
-                                      mode="ADD", storage_location=place)
-    cm.log_change("c.json", "ADD", {**CARD, "card_id": 99, "storage_location": "Box C"}, 2)
-    page = collection.CollectionPage.__new__(collection.CollectionPage)
-    page.state = {"current_collection": col, "selected_file": "c.json"}
-    page.save_task = None
-    page.pending_log = PendingChangelog(cm)
-    page.api_card_map = {99: _api_card()}
-    page.load_data = AsyncMock()
-    page.render_header = MagicMock()
-    with patch.object(collection, "ui"), patch.object(collection, "changelog_manager", cm), \
-            patch.object(collection, "CollectionEditor", CollectionEditor), \
-            patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-        run(page.undo_last_action())
-    assert _stacks(page.state["current_collection"]) == {None: 10}
 
 
 def test_error_toasts_never_show_absolute_paths():
@@ -447,11 +340,15 @@ def test_error_toasts_never_show_absolute_paths():
     assert "/srv" not in text and "c.json" in text
 
 
-def test_bulk_add_undo_toast_has_no_absolute_path(tmp_path):
-    page = bulk_add.BulkAddPage.__new__(bulk_add.BulkAddPage)
-    failing = AsyncMock(side_effect=PermissionError(13, "Permission denied", "/abs/data/collections/c.json"))
-    ui = MagicMock()
-    with patch.object(bulk_add, "ui", ui), patch.object(bulk_add, "save_collection_from_ui", failing):
-        assert run(page._save_undo(Collection(name="c"), "c.json")) is False
-    shown = ui.notify.call_args.args[0]
-    assert "/abs" not in shown and "c.json" in shown
+@pytest.mark.parametrize("kind", KINDS)
+def test_undo_toast_has_no_absolute_path(pages, monkeypatch, kind):
+    pages.pm.save_collection(make("C", owned(1, {"quantity": 1})), "c.json")
+
+    async def go():
+        tab = await pages.open(kind, "c.json")
+        monkeypatch.setattr(pages.log, "get_last_change", MagicMock(
+            side_effect=PermissionError(13, "Permission denied", "/abs/data/collections/c.json")))
+        assert not await tab.undo()
+
+    run(go())
+    assert "Undo failed: Permission denied (c.json)" in shown(pages.ui) and "/abs" not in shown(pages.ui)

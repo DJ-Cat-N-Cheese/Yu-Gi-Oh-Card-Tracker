@@ -1,13 +1,105 @@
-from src.core.models import Collection, ApiCard
-from src.services.collection_editor import CollectionEditor
-from src.services.ygo_api import ygo_service
-from typing import Any, Dict, List, Optional, Tuple
+"""Recording collection changes for Undo, and undoing them.
+
+A changelog entry says what happened (``ADD`` 2x ...). Since #608 it also
+carries ``stacks``: every stack the change touched, before and after, with its
+quantity, purchase cost, dates and value. Undo puts exactly that back. If a
+stack was changed again since, only this change's copies and cost are taken out
+or put back; if the copies are no longer where the change left them, Undo
+refuses instead of losing or doubling cards. Entries written by older versions
+have no ``stacks``: their copies come back with an unknown price.
+"""
+
+from __future__ import annotations
+
 import logging
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
+
+from src.core.audit_snapshots import entry_rows, row_cost
+from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
+from src.core.stack_cost import Cost, entry_cost, set_cost
+from src.core.utils import transform_set_code
+from src.services.collection_editor import CollectionEditor
 
 logger = logging.getLogger(__name__)
 
 LEGACY_SET_MESSAGE = ("This change set a quantity without recording the previous one (older changelog entry), "
                       "so it cannot be undone automatically. Edit the quantity instead.")
+
+_IDENTITY = ("card_id", "name", "set_code", "rarity", "image_id", "variant_id", "language", "condition",
+             "first_edition", "storage_location", "storage_position")
+_COST = ("purchase_price", "priced_quantity")
+_DETAILS = ("purchase_date", "market_value", "scanned_at")
+Rows = Dict[str, Dict[str, Any]]
+
+
+class UndoError(ValueError):
+    """The change cannot be undone; nothing was changed."""
+
+
+# --------------------------------------------------------------------------- recording
+
+
+def stack_rows(collection: Collection, card_ids: Optional[Iterable[int]] = None) -> Rows:
+    """The stacks of some cards (default: all) as they are now; compare two with
+    :func:`change_records` or :func:`touched_stacks`."""
+    if card_ids is None:
+        return entry_rows(collection.cards)
+    wanted = set(card_ids)
+    return entry_rows(card for card in collection.cards if card.card_id in wanted)
+
+
+def _values(row: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    values = {"quantity": row["quantity"]}
+    values.update({name: row[name] for name in _COST + _DETAILS if row.get(name)})
+    return values
+
+
+def _identity(row: Mapping[str, Any]) -> Dict[str, Any]:
+    return {name: row.get(name) for name in _IDENTITY}
+
+
+def touched_stacks(before: Rows, after: Rows) -> List[Dict[str, Any]]:
+    """Every stack that differs: ``{"card_data", "before", "after"}`` (``None`` = no such stack)."""
+    keys = list(before) + [key for key in after if key not in before]
+    return [{"card_data": _identity(after.get(key) or before[key]),
+             "before": _values(before.get(key)), "after": _values(after.get(key))}
+            for key in keys if _values(before.get(key)) != _values(after.get(key))]
+
+
+def change_records(before: Rows, after: Rows) -> List[Dict[str, Any]]:
+    """Changelog changes that turn ``before`` into ``after``, removals first.
+
+    A stack whose number of copies stayed the same but whose price, date or
+    value changed is an ``EDIT``.
+    """
+    records = []
+    for stack in touched_stacks(before, after):
+        old, new = (stack[side] or {"quantity": 0} for side in ("before", "after"))
+        delta = new["quantity"] - old["quantity"]
+        action = "ADD" if delta > 0 else "REMOVE" if delta < 0 else "EDIT"
+        records.append({"action": action, "quantity": abs(delta) or new["quantity"],
+                        "card_data": stack["card_data"], "stacks": [stack]})
+    return sorted(records, key=lambda record: record["action"] != "REMOVE")
+
+
+def record_change(collection: Collection, card_ids: Iterable[int], change: Callable[[], Any]) -> Tuple[Any, List[Dict[str, Any]]]:
+    """Run ``change()`` and return ``(its result, the changelog changes it made)``."""
+    card_ids = set(card_ids)
+    before = stack_rows(collection, card_ids)
+    result = change()
+    return result, change_records(before, stack_rows(collection, card_ids))
+
+
+def log_records(log: Any, target: str, records: List[Dict[str, Any]], description: str) -> None:
+    """Write the changes of one user action to a changelog (or pending changelog):
+    one change as itself, several as one batch, so one Undo reverts them all."""
+    if len(records) == 1:
+        record = records[0]
+        log.log_change(target, record["action"], record["card_data"], record["quantity"], record["stacks"])
+    elif records:
+        log.log_batch_change(target, description, records)
 
 
 def as_logged_change(mode: str, quantity: int, previous: int) -> Optional[Tuple[str, int]]:
@@ -26,6 +118,9 @@ def as_logged_change(mode: str, quantity: int, previous: int) -> Optional[Tuple[
     return ('ADD', delta) if delta > 0 else ('REMOVE', -delta)
 
 
+# --------------------------------------------------------------------------- undoing
+
+
 def revert_quantity(change: Dict[str, Any]) -> int:
     """Quantity to add to revert an ADD or REMOVE entry; refuses anything else."""
     action = change.get('action')
@@ -34,76 +129,201 @@ def revert_quantity(change: Dict[str, Any]) -> int:
     if action == 'REMOVE':
         return change['quantity']
     if action == 'SET':
-        raise ValueError(LEGACY_SET_MESSAGE)
-    raise ValueError(f"Cannot undo a {action} entry.")
+        raise UndoError(LEGACY_SET_MESSAGE)
+    raise UndoError(f"Cannot undo a {action} entry.")
+
+
+def _changes_of(record: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    return record.get('changes', []) if record.get('type') == 'batch' else [record]
 
 
 class UndoService:
     @staticmethod
     def apply_inverse(collection: Collection, change_record: Dict[str, Any]):
         """
-        Applies the inverse of the recorded change to the collection.
-        Handles both single and batch changes.
+        Applies the inverse of the recorded change to the collection, newest
+        first. Raises :class:`UndoError` if it cannot be undone completely; work
+        on a copy (``Collection.working_copy``), which can then be thrown away.
         """
         if not change_record:
             return
+        for change in reversed(_changes_of(change_record)):
+            if change.get('stacks'):
+                for stack in reversed(change['stacks']):
+                    _restore_stack(collection, stack)
+            else:
+                _revert_legacy(collection, change)
 
-        change_type = change_record.get('type')
-
-        if change_type == 'batch':
-            # Reverse the list of changes to undo in LIFO order
-            changes = change_record.get('changes', [])
-            for change in reversed(changes):
-                UndoService._apply_single_inverse(collection, change)
-        else:
-            UndoService._apply_single_inverse(collection, change_record)
 
     @staticmethod
-    def _apply_single_inverse(collection: Collection, change: Dict[str, Any]):
-        action = change.get('action')
-        quantity = change.get('quantity', 1)
-        card_data = change.get('card_data', {})
+    def undo_last(persistence: Any, manager: Any, filename: str,
+                  expected_id: Optional[int] = None) -> Optional[Tuple[Dict[str, Any], Collection]]:
+        """Undo the last logged change of a collection file: load, revert, save, mark.
 
-        # Invert Action
-        # Logged ADD -> Undo is REMOVE (negative quantity add)
-        # Logged REMOVE -> Undo is ADD (positive quantity add)
+        All under the file's lock and on the file's current state, so two pages
+        cannot undo the same change twice, and nothing saved meanwhile is lost.
+        Returns ``(change, saved collection)``, or ``None`` if there is nothing
+        to undo. On an exception neither the file nor the changelog changed.
+        """
+        with persistence.collection_lock(filename):
+            last = manager.get_last_change(filename)
+            if not last:
+                return None
+            if expected_id is not None and last.get('id') != expected_id:
+                raise UndoError("Something else was changed or undone since; nothing was undone.")
+            collection = persistence.load_collection(filename)
+            original = collection.working_copy()
+            UndoService.apply_inverse(collection, last)
+            persistence.save_collection(collection, filename)
+            if manager.undo_last_change(filename, expected_id=last.get('id')) is None:
+                original.adopt_base(collection)
+                persistence.save_collection(original, filename)
+                raise UndoError("The undo could not be recorded, so it was not applied.")
+            return last, collection
 
-        final_quantity = 0
-        if action == 'ADD':
-            final_quantity = -quantity
-        elif action == 'REMOVE':
-            final_quantity = quantity
+
+def _label(data: Mapping[str, Any]) -> str:
+    where = data.get('storage_location') or 'no storage'
+    return f"{data.get('name') or data.get('card_id')} ({data.get('set_code') or '?'}, {where})"
+
+
+def _locate(collection: Collection, data: Mapping[str, Any], create: bool):
+    """``(card, variant, entry or None)`` for a stack; missing parents are created on request."""
+    card = next((c for c in collection.cards if c.card_id == data['card_id']), None)
+    if card is None and create:
+        card = CollectionCard(card_id=data['card_id'], name=data.get('name') or 'Unknown Card', variants=[])
+        collection.cards.append(card)
+    variant = next((v for v in card.variants if v.variant_id == data['variant_id']), None) if card else None
+    if variant is None and create:
+        variant = CollectionVariant(variant_id=data['variant_id'], set_code=data.get('set_code') or '',
+                                    rarity=data.get('rarity') or '', image_id=data.get('image_id'), entries=[])
+        card.variants.append(variant)
+    if variant is None:
+        return card, None, None
+    CollectionEditor._merge_duplicate_entries(variant)
+    entry = CollectionEditor._find_entry(variant, data['condition'], data['language'], bool(data['first_edition']),
+                                         data.get('storage_location'), data.get('storage_position'))
+    return card, variant, entry
+
+
+def _entry_values(entry: Optional[CollectionEntry]) -> Optional[Dict[str, Any]]:
+    return _values(entry.model_dump()) if entry is not None else None
+
+
+def _restore_stack(collection: Collection, stack: Mapping[str, Any]) -> None:
+    data, before, after = stack['card_data'], stack.get('before'), stack.get('after')
+    _card, variant, entry = _locate(collection, data, create=before is not None)
+    current = _entry_values(entry)
+    if current == after:  # nothing happened since: put the old stack back as it was
+        if before is None:
+            variant.entries.remove(entry)
         else:
-            return # Unknown action
+            if entry is None:
+                entry = _new_entry(data)
+                variant.entries.append(entry)
+            for name in _COST + _DETAILS:
+                setattr(entry, name, before.get(name))
+            entry.quantity = before['quantity']
+        CollectionEditor.drop_empty(collection, data['card_id'])
+        return
 
-        # Extract Card Data
-        card_id = card_data.get('card_id')
-        if not card_id:
-            logger.error("Missing card_id in undo record")
-            return
+    # Changed since: take out, or put back, only what this change did.
+    old, new = before or {"quantity": 0}, after or {"quantity": 0}
+    delta = old['quantity'] - new['quantity']
+    old_cost, new_cost = row_cost(old), row_cost(new)
+    if delta < 0:
+        if entry is None or entry.quantity < -delta:
+            raise UndoError(f"The copies of {_label(data)} are no longer there, so this change cannot be undone. "
+                            "Edit the quantity instead.")
+        _take_back(entry, -delta, Cost(new_cost.priced - old_cost.priced, new_cost.total - old_cost.total),
+                   # Same copies at another price: someone corrected it. (More copies: a later purchase.)
+                   corrected=entry.quantity == new['quantity'] and entry_cost(entry).unit != new_cost.unit)
+    else:
+        if entry is None:
+            entry = _new_entry(data)
+            entry.quantity = 0
+            variant.entries.append(entry)
+        if delta > 0:
+            held = entry_cost(entry)
+            entry.quantity += delta
+            priced = max(0, min(old_cost.priced - new_cost.priced, delta))
+            total = max(0.0, old_cost.total - new_cost.total) if priced else 0.0
+            set_cost(entry, Cost(held.priced + priced, held.total + total))
+        elif (current or {}).get('purchase_price') == new.get('purchase_price'):
+            set_cost(entry, old_cost if entry.quantity == old['quantity'] else
+                     Cost(min(old_cost.priced, entry.quantity), min(old_cost.priced, entry.quantity) * (old_cost.unit or 0)))
+    for name in _DETAILS:  # a value someone changed since stays
+        if current is None or current.get(name) == new.get(name):
+            setattr(entry, name, old.get(name))
+    CollectionEditor.drop_empty(collection, data['card_id'])
 
-        # Try to get full card data, fall back to dummy if offline/error
-        api_card = ygo_service.get_card(card_id)
-        if not api_card:
-            api_card = ApiCard(
-                id=card_id,
-                name=card_data.get('name', 'Unknown Card'),
-                type="Unknown",
-                frameType="unknown",
-                desc="Restored from Undo"
-            )
 
-        CollectionEditor.apply_change(
-            collection=collection,
-            api_card=api_card,
-            set_code=card_data.get('set_code'),
-            rarity=card_data.get('rarity'),
-            language=card_data.get('language', 'EN'),
-            quantity=final_quantity,
-            condition=card_data.get('condition', 'Near Mint'),
-            first_edition=card_data.get('first_edition', False),
-            image_id=card_data.get('image_id'),
-            variant_id=card_data.get('variant_id'),
-            mode='ADD', # CollectionEditor handles +/- quantity
-            storage_location=card_data.get('storage_location')
-        )
+def _new_entry(data: Mapping[str, Any]) -> CollectionEntry:
+    return CollectionEntry(condition=data['condition'], language=data['language'],
+                           first_edition=bool(data['first_edition']), storage_location=data.get('storage_location'),
+                           storage_position=data.get('storage_position'))
+
+
+def _take_back(entry: CollectionEntry, quantity: int, added: Cost, corrected: bool) -> None:
+    """Remove ``quantity`` copies that came with the cost ``added``."""
+    held = entry_cost(entry)
+    priced = max(0, min(added.priced, held.priced, quantity))
+    priced = max(priced, quantity - (entry.quantity - held.priced))  # not enough unpriced copies left
+    total = added.total if priced == added.priced and not corrected else priced * (held.unit or 0.0)
+    if priced == held.priced:
+        total = held.total
+    elif total >= held.total or total < 0:
+        total = priced * held.unit
+    entry.quantity -= quantity
+    set_cost(entry, Cost(held.priced - priced, held.total - total))
+
+
+def _revert_legacy(collection: Collection, change: Dict[str, Any]) -> None:
+    """Undo an entry without ``stacks`` (written before #608)."""
+    data = dict(change.get('card_data') or {})
+    if not data.get('card_id'):
+        raise UndoError("This change does not name its card, so it cannot be undone.")
+    if change.get('action') == 'UPDATE':
+        old = change.get('old_data')
+        if not old:
+            raise UndoError("This older change does not say what it replaced, so it cannot be undone.")
+        language = old.get('language', data.get('language', 'EN'))
+        previous = {**data, **{k: old[k] for k in ('condition', 'first_edition', 'storage_location') if k in old},
+                    'language': language, 'variant_id': None}
+        if language != data.get('language'):
+            previous['set_code'] = transform_set_code(data['set_code'], language)
+        moved = _legacy_take(collection, data, change['quantity'])
+        _legacy_put(collection, previous, moved)
+        return
+    quantity = revert_quantity(change)
+    if quantity < 0:
+        _legacy_take(collection, data, -quantity)
+    elif quantity > 0:
+        _legacy_put(collection, data, CollectionEntry(quantity=quantity))
+
+
+def _legacy_identity(data: Mapping[str, Any]) -> Dict[str, Any]:
+    from src.core.utils import generate_variant_id
+    return {**data, 'variant_id': data.get('variant_id') or generate_variant_id(
+                data['card_id'], data.get('set_code') or '', data.get('rarity') or '', data.get('image_id')),
+            'language': data.get('language', 'EN'), 'condition': data.get('condition', 'Near Mint'),
+            'first_edition': data.get('first_edition', False)}
+
+
+def _legacy_take(collection: Collection, data: Mapping[str, Any], quantity: int) -> CollectionEntry:
+    data = _legacy_identity(data)
+    _card, _variant, entry = _locate(collection, data, create=False)
+    if entry is None or entry.quantity < quantity:
+        raise UndoError(f"The copies of {_label(data)} are no longer there, so this change cannot be undone. "
+                        "Edit the quantity instead.")
+    part = CollectionEditor.split_entry(entry, quantity)
+    CollectionEditor.drop_empty(collection, data['card_id'])
+    return part
+
+
+def _legacy_put(collection: Collection, data: Mapping[str, Any], entry: CollectionEntry) -> None:
+    data = _legacy_identity(data)
+    _card, variant, _entry = _locate(collection, data, create=True)
+    for name in ('condition', 'language', 'first_edition', 'storage_location', 'storage_position'):
+        setattr(entry, name, data.get(name))
+    CollectionEditor.place_entry(variant, entry)

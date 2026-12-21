@@ -1,5 +1,6 @@
 from nicegui import ui, app, run, events
 from src.core.audit import audit, audited
+from src.core.audit import io_bound as audit_io_bound
 import logging
 import sys
 from src.services.scanner.local_readers import vision, qwen
@@ -30,10 +31,10 @@ from src.services.scanner.session_state import (
     parse_dhash_hex,
 )
 from src.core.persistence import persistence
-from src.ui.save_conflict import save_collection_from_ui
+from src.ui.save_conflict import error_text, save_collection_from_ui
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
-from src.services.collection_editor import CollectionEditor
-from src.services.undo_service import UndoService
+from src.services.collection_editor import CollectionEditor, EditError
+from src.services.undo_service import UndoError, UndoService, change_records, log_records, record_change, stack_rows
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
 from src.services.scanner.previews import CapturePreviews
@@ -1823,36 +1824,17 @@ class ScanPage:
 
     async def open_single_view_collection(self, entry: BulkCollectionEntry):
         async def on_save(card, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, **kwargs):
-             success = CollectionEditor.apply_change(
-                 collection=self.recent_collection,
-                 api_card=card,
-                 set_code=set_code,
-                 rarity=rarity,
-                 language=language,
-                 quantity=quantity,
-                 condition=condition,
-                 first_edition=first_edition,
-                 image_id=image_id,
-                 variant_id=variant_id,
-                 mode=mode,
-                 storage_location=kwargs.get('storage_location', entry.storage_location)
-             )
+             try:
+                 success = self._change_scans([card.id], lambda: CollectionEditor.apply_copies(
+                     self.recent_collection, card, set_code=set_code, rarity=rarity, language=language,
+                     quantity=quantity, condition=condition, first_edition=first_edition, image_id=image_id,
+                     variant_id=variant_id, mode=mode,
+                     storage_location=kwargs.get('storage_location', entry.storage_location)), f"Edited {card.name}")
+             except EditError as e:
+                 ui.notify(str(e), type='warning')
+                 return
 
              if success:
-                 card_data = {
-                    'card_id': card.id,
-                    'name': card.name,
-                    'set_code': set_code,
-                    'rarity': rarity,
-                    'image_id': image_id,
-                    'language': language,
-                    'condition': condition,
-                    'first_edition': first_edition,
-                    'variant_id': variant_id,
-                    'storage_location': entry.storage_location
-                 }
-                 changelog_manager.log_change('scan_temp', mode, card_data, quantity)
-
                  await self.save_recent_scans_async()
                  await self.load_data()
                  ui.notify('Entry updated.', type='positive')
@@ -1876,36 +1858,22 @@ class ScanPage:
             storage_options=self.target_storage_options
         )
 
-    async def reduce_collection_card_qty(self, entry: BulkCollectionEntry):
-        success = CollectionEditor.apply_change(
-            collection=self.recent_collection,
-            api_card=entry.api_card,
-            set_code=entry.set_code,
-            rarity=entry.rarity,
-            language=entry.language,
-            quantity=-1,
-            condition=entry.condition,
-            first_edition=entry.first_edition,
-            image_id=entry.image_id,
-            variant_id=entry.variant_id,
-            mode='ADD',
-            storage_location=entry.storage_location
-        )
+    def _change_scans(self, card_ids, change, description) -> bool:
+        """Change the recent scans and log exactly what happened for Undo."""
+        _, records = record_change(self.recent_collection, card_ids, change)
+        log_records(changelog_manager, 'scan_temp', records, description)
+        return bool(records)
 
-        if success:
-             card_data = {
-                'card_id': entry.api_card.id,
-                'name': entry.api_card.name,
-                'set_code': entry.set_code,
-                'rarity': entry.rarity,
-                'image_id': entry.image_id,
-                'language': entry.language,
-                'condition': entry.condition,
-                'first_edition': entry.first_edition,
-                'variant_id': entry.variant_id,
-                'storage_location': entry.storage_location
-             }
-             changelog_manager.log_change('scan_temp', 'REMOVE', card_data, 1)
+    @staticmethod
+    def _scan_stack(entry: BulkCollectionEntry) -> Dict[str, Any]:
+        return dict(set_code=entry.set_code, rarity=entry.rarity, language=entry.language,
+                    condition=entry.condition, first_edition=entry.first_edition, image_id=entry.image_id,
+                    variant_id=entry.variant_id, storage_location=entry.storage_location)
+
+    async def reduce_collection_card_qty(self, entry: BulkCollectionEntry):
+        if self._change_scans([entry.api_card.id], lambda: CollectionEditor.apply_change(
+            collection=self.recent_collection, api_card=entry.api_card, quantity=-1, mode='ADD',
+            **self._scan_stack(entry)), f"Removed 1x {entry.api_card.name}"):
              await self.save_recent_scans_async()
              await self.load_data()
              ui.notify(f"Removed 1x {entry.api_card.name}", type='info')
@@ -2038,135 +2006,44 @@ class ScanPage:
             'storage': self.default_storage
         }
 
-        processed_changes = []
-        updated_count = 0
-        collection = self.recent_collection
+        changes = {}
+        if apply_lang: changes['language'] = defaults['lang']
+        if apply_cond: changes['condition'] = defaults['cond']
+        if apply_first: changes['first_edition'] = defaults['first']
+        if apply_storage: changes['storage_location'] = defaults['storage']
+        entries = list(entries)
+        updated = 0
 
-        for entry in entries:
-            new_lang = defaults['lang'] if apply_lang else entry.language
-            new_cond = defaults['cond'] if apply_cond else entry.condition
-            new_storage = defaults['storage'] if apply_storage else entry.storage_location
-            # Logic for first ed? "First Edition" checkbox value.
-            # entry.first_edition is bool. defaults['first'] is bool.
-            new_first = defaults['first'] if apply_first else entry.first_edition
+        def update_all():
+            nonlocal updated
+            for entry in entries:
+                if CollectionEditor.update_stack(
+                    self.recent_collection, entry.api_card.id, entry.variant_id, language=entry.language,
+                    condition=entry.condition, first_edition=entry.first_edition,
+                    storage_location=entry.storage_location, changes=changes,
+                ):
+                    updated += 1
 
-            if (new_lang == entry.language and
-                new_cond == entry.condition and
-                new_first == entry.first_edition and
-                new_storage == entry.storage_location):
-                continue
-
-            qty = entry.quantity
-            if qty <= 0: continue
-
-            # Remove Old
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=entry.api_card,
-                set_code=entry.set_code,
-                rarity=entry.rarity,
-                language=entry.language,
-                quantity=-qty,
-                condition=entry.condition,
-                first_edition=entry.first_edition,
-                image_id=entry.image_id,
-                variant_id=entry.variant_id,
-                mode='ADD',
-                storage_location=entry.storage_location
-            )
-
-            # Add New
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=entry.api_card,
-                set_code=entry.set_code,
-                rarity=entry.rarity,
-                language=new_lang,
-                quantity=qty,
-                condition=new_cond,
-                first_edition=new_first,
-                image_id=entry.image_id,
-                variant_id=entry.variant_id,
-                mode='ADD',
-                storage_location=new_storage
-            )
-
-            processed_changes.append({
-                'action': 'UPDATE',
-                'quantity': qty,
-                'card_data': {
-                    'card_id': entry.api_card.id,
-                    'name': entry.api_card.name,
-                    'set_code': entry.set_code,
-                    'rarity': entry.rarity,
-                    'image_id': entry.image_id,
-                    'language': new_lang,
-                    'condition': new_cond,
-                    'first_edition': new_first,
-                    'variant_id': entry.variant_id,
-                    'storage_location': new_storage
-                },
-                'old_data': {
-                    'language': entry.language,
-                    'condition': entry.condition,
-                    'first_edition': entry.first_edition,
-                    'storage_location': entry.storage_location
-                }
-            })
-            updated_count += qty
-
-        if processed_changes:
+        if self._change_scans({entry.api_card.id for entry in entries}, update_all,
+                              f"Batch Update {len(entries)} stacks"):
             await self.save_recent_scans_async()
-            changelog_manager.log_batch_change('scan_temp', f"Batch Update {len(processed_changes)} stacks", processed_changes)
-            ui.notify(f"Updated {len(processed_changes)} entries", type='positive')
+            ui.notify(f"Updated {updated} entries", type='positive')
             await self.load_data()
         else:
             ui.notify("No entries updated.", type='info')
 
     async def process_batch_remove(self, entries: List[BulkCollectionEntry]):
-        processed_changes = []
-        collection = self.recent_collection
+        entries = list(entries)
 
-        for entry in entries:
-            qty = entry.quantity
-            if qty <= 0: continue
+        def remove_all():
+            for entry in entries:
+                CollectionEditor.apply_change(collection=self.recent_collection, api_card=entry.api_card,
+                                              quantity=0, mode='SET', **self._scan_stack(entry))
 
-            CollectionEditor.apply_change(
-                collection=collection,
-                api_card=entry.api_card,
-                set_code=entry.set_code,
-                rarity=entry.rarity,
-                language=entry.language,
-                quantity=-qty,
-                condition=entry.condition,
-                first_edition=entry.first_edition,
-                image_id=entry.image_id,
-                variant_id=entry.variant_id,
-                mode='ADD',
-                storage_location=entry.storage_location
-            )
-
-            processed_changes.append({
-                'action': 'REMOVE',
-                'quantity': qty,
-                'card_data': {
-                    'card_id': entry.api_card.id,
-                    'name': entry.api_card.name,
-                    'set_code': entry.set_code,
-                    'rarity': entry.rarity,
-                    'image_id': entry.image_id,
-                    'language': entry.language,
-                    'condition': entry.condition,
-                    'first_edition': entry.first_edition,
-                    'variant_id': entry.variant_id,
-                    'storage_location': entry.storage_location
-                }
-            })
-
-        if processed_changes:
+        if self._change_scans({entry.api_card.id for entry in entries}, remove_all,
+                              f"Batch Remove {len(entries)} entries"):
             await self.save_recent_scans_async()
-            changelog_manager.log_batch_change('scan_temp', f"Batch Remove {len(processed_changes)} entries", processed_changes)
-            ui.notify(f"Removed {len(processed_changes)} entries", type='positive')
+            ui.notify(f"Removed {len(entries)} entries", type='positive')
             await self.load_data()
 
     async def on_update_all_click(self):
@@ -2218,22 +2095,20 @@ class ScanPage:
 
     @audited("Undo last change")
     async def undo_add_all(self):
-        if not self.target_collection_file: return
+        target_file = self.target_collection_file  # the user may pick another one meanwhile
+        if not target_file: return
 
-        last_change = changelog_manager.get_last_change(self.target_collection_file)
+        last_change = changelog_manager.get_last_change(target_file)
         if not last_change or last_change.get('description') != 'Batch Add from Scan':
             ui.notify("Cannot undo: Last action mismatch.", type='warning')
             self.check_undo_add_all_availability()
             return
 
         try:
-            target_collection = await run.io_bound(persistence.load_collection, self.target_collection_file)
-
-            # Revert on Target (Remove cards); mark it undone only once saved (#600)
-            UndoService.apply_inverse(target_collection, last_change)
+            # Take the cards out of the target and mark the change undone, as one step (#600)
             with audit.batch("Undo add from scan", source="scan"):
-                await save_collection_from_ui(target_collection, self.target_collection_file)
-            changelog_manager.undo_last_change(self.target_collection_file)
+                await audit_io_bound(UndoService.undo_last, persistence, changelog_manager, target_file,
+                                     last_change.get('id'))
 
             # Add cards back to Recent Scans
             changes = last_change.get('changes', [])
@@ -2274,7 +2149,7 @@ class ScanPage:
 
         except Exception as e:
             logger.error(f"Undo Add All failed: {e}")
-            ui.notify("Undo failed.", type='negative')
+            ui.notify(f"Undo failed: {error_text(e)}", type='negative')
 
     def save_settings(self):
         """Saves current settings to config."""
@@ -2681,7 +2556,13 @@ class ScanPage:
             return
 
         try:
-            UndoService.apply_inverse(self.recent_collection, last_change)
+            reverted = self.recent_collection.working_copy()
+            try:
+                UndoService.apply_inverse(reverted, last_change)
+            except UndoError as e:  # for example the scans were added to a collection since: skip it
+                ui.notify(f"Skipped: {e}", type='warning')
+                return
+            self.recent_collection = reverted
 
             # If we just added a card back (Undo Remove), set its timestamp to now so it shows up at top
             if last_change.get('action') == 'REMOVE':
@@ -2816,33 +2697,12 @@ class ScanPage:
         # Reconstruct params
         api_card = ApiCard(id=card.card_id, name=card.name, type="", frameType="", desc="")
 
-        CollectionEditor.apply_change(
-            collection=self.recent_collection,
-            api_card=api_card,
-            set_code=variant.set_code,
-            rarity=variant.rarity,
-            language=entry.language,
-            quantity=-1, # Remove 1
-            condition=entry.condition,
-            first_edition=entry.first_edition,
-            image_id=variant.image_id,
-            variant_id=variant.variant_id,
-            mode='ADD' # ADD -1 = Remove 1
-        )
-
-        # Log Removal
-        card_data = {
-            'card_id': card.card_id,
-            'name': card.name,
-            'set_code': variant.set_code,
-            'rarity': variant.rarity,
-            'language': entry.language,
-            'condition': entry.condition,
-            'first_edition': entry.first_edition,
-            'variant_id': variant.variant_id,
-            'image_id': variant.image_id
-        }
-        changelog_manager.log_change('scan_temp', 'REMOVE', card_data, 1)
+        self._change_scans([card.card_id], lambda: CollectionEditor.apply_change(
+            collection=self.recent_collection, api_card=api_card, set_code=variant.set_code, rarity=variant.rarity,
+            language=entry.language, quantity=-1, condition=entry.condition, first_edition=entry.first_edition,
+            image_id=variant.image_id, variant_id=variant.variant_id, mode='ADD',
+            storage_location=entry.storage_location, storage_position=entry.storage_position,
+        ), f"Removed 1x {card.name}")
 
         self.save_recent_scans()
         self.render_live_list.refresh()
@@ -2864,11 +2724,16 @@ class ScanPage:
             ui.notify("No cards to add.", type='warning')
             return
 
-        try:
-            target_collection = await run.io_bound(persistence.load_collection, self.target_collection_file)
+        if getattr(self, '_committing', False):
+            return  # a second click must not add the cards twice
+        self._committing = True
+        target_file = self.target_collection_file  # the user may pick another one meanwhile
 
-            # Prepare batch changes for logging
-            batch_changes = []
+        try:
+            target_collection = await run.io_bound(persistence.load_collection, target_file)
+            before_commit = stack_rows(target_collection)
+
+            committed = []  # taken out of Recent Scans once they are saved
 
             # Iterate through all cards in recent_collection and move to target
             # Note: Modifying recent_collection while iterating might be risky if we remove from it.
@@ -2898,31 +2763,21 @@ class ScanPage:
                             storage_location=entry.storage_location
                         )
 
-                        # Record for log
-                        batch_changes.append({
-                            'action': 'ADD',
-                            'quantity': entry.quantity,
-                            'card_data': {
-                                'card_id': card.card_id,
-                                'name': card.name,
-                                'set_code': variant.set_code,
-                                'rarity': variant.rarity,
-                                'language': entry.language,
-                                'condition': entry.condition,
-                                'first_edition': entry.first_edition,
-                                'variant_id': variant.variant_id,
-                                'image_id': variant.image_id,
-                                'storage_location': entry.storage_location
-                            }
-                        })
+                        committed.append(dict(
+                            api_card=api_card, set_code=variant.set_code, rarity=variant.rarity,
+                            language=entry.language, quantity=-entry.quantity, condition=entry.condition,
+                            first_edition=entry.first_edition, image_id=variant.image_id,
+                            variant_id=variant.variant_id, storage_location=entry.storage_location,
+                            storage_position=entry.storage_position))
                         count += entry.quantity
 
+            batch_changes = change_records(before_commit, stack_rows(target_collection))
             with audit.batch("Add scanned cards", source="scan"):
-                await save_collection_from_ui(target_collection, self.target_collection_file)
+                await save_collection_from_ui(target_collection, target_file)
 
             # Log Batch to Target, only once it is saved (#600)
             changelog_manager.log_batch_change(
-                self.target_collection_file,
+                target_file,
                 "Batch Add from Scan",
                 batch_changes
             )
@@ -2934,8 +2789,9 @@ class ScanPage:
                     type='info',
                 )
 
-            # Clear Recent Scans
-            self.recent_collection = Collection(name="Recent Scans")
+            # Clear Recent Scans, except cards scanned while the others were saved
+            for copies in committed:
+                CollectionEditor.apply_change(collection=self.recent_collection, mode='ADD', **copies)
             self.state_machine.reset()
             await self.save_recent_scans_async()
 
@@ -2945,7 +2801,9 @@ class ScanPage:
 
         except Exception as e:
             logger.error(f"Error saving collection: {e}")
-            ui.notify(f"Error saving collection: {e}", type='negative')
+            ui.notify(f"Error saving collection: {error_text(e)}", type='negative')
+        finally:
+            self._committing = False
 
     def _hybrid_options(self, queued=False):
         enabled = getattr(self, "hybrid_scan", False)

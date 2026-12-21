@@ -12,6 +12,7 @@ from collections import Counter
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.audit import audit, diff_mappings, flatten_document
+from src.core.stack_cost import Cost, cost_fields, cost_from
 
 _ENTRY_DEFAULTS = {
     "condition": "Near Mint",
@@ -48,8 +49,16 @@ def collection_snapshot(collection: Any) -> Dict[str, Any]:
 
 
 def _collection_snapshot_from_model(collection: Any) -> Dict[str, Any]:
+    entries = entry_rows(collection.cards)
+    storage = {s.name: s.model_dump(mode="json") for s in collection.storage_definitions}
+    meta = {"name": collection.name, "description": collection.description}
+    return {"meta": meta, "entries": entries, "storage": storage}
+
+
+def entry_rows(cards: Iterable[Any]) -> Dict[str, Dict[str, Any]]:
+    """The stacks of ``cards`` as flat rows, keyed by what makes a stack unique."""
     entries: Dict[str, Dict[str, Any]] = {}
-    for card in collection.cards:
+    for card in cards:
         for variant in card.variants:
             for entry in variant.entries:
                 row = {
@@ -69,12 +78,26 @@ def _collection_snapshot_from_model(collection: Any) -> Dict[str, Any]:
                     "market_value": entry.market_value,
                     "purchase_date": entry.purchase_date,
                 }
+                if entry.priced_quantity is not None:
+                    row["priced_quantity"] = entry.priced_quantity
                 if entry.scanned_at:
                     row["scanned_at"] = entry.scanned_at
                 _add_entry(entries, _entry_key(card.card_id, variant.variant_id, row), row)
-    storage = {s.name: s.model_dump(mode="json") for s in collection.storage_definitions}
-    meta = {"name": collection.name, "description": collection.description}
-    return {"meta": meta, "entries": entries, "storage": storage}
+    return entries
+
+
+def row_cost(row: Optional[Mapping[str, Any]]) -> Cost:
+    """Known cost of a stack row (see ``src.core.stack_cost``)."""
+    row = row or {}
+    return cost_from(row.get("quantity") or 0, row.get("purchase_price"), row.get("priced_quantity"))
+
+
+def set_row_cost(row: Dict[str, Any], cost: Cost) -> None:
+    price, priced = cost_fields(row.get("quantity") or 0, cost)
+    row["purchase_price"] = price if price is not None else (None if row.get("purchase_price") else row.get("purchase_price"))
+    row.pop("priced_quantity", None)
+    if priced is not None:
+        row["priced_quantity"] = priced
 
 
 def _collection_snapshot_from_dict(data: Mapping[str, Any]) -> Dict[str, Any]:
@@ -86,8 +109,11 @@ def _collection_snapshot_from_dict(data: Mapping[str, Any]) -> Dict[str, Any]:
 
 def _add_entry(entries: Dict[str, Dict[str, Any]], key: str, row: Dict[str, Any]) -> None:
     if key in entries:
+        # The same stack listed twice in a file: copies and known cost add up.
         merged = dict(entries[key])
+        a, b = row_cost(merged), row_cost(row)
         merged["quantity"] = (merged.get("quantity") or 0) + (row.get("quantity") or 0)
+        set_row_cost(merged, Cost(a.priced + b.priced, a.total + b.total))
         entries[key] = merged
     else:
         entries[key] = row
@@ -220,7 +246,7 @@ def collection_from_full(full: Mapping[str, Any]) -> Any:
             card.variants.append(variant)
         variant.entries.append(CollectionEntry(**{
             k: row[k] for k in ("condition", "language", "first_edition", "storage_location", "storage_position",
-                                "quantity", "purchase_price", "market_value", "purchase_date", "scanned_at") if k in row
+                                "quantity", "purchase_price", "priced_quantity", "market_value", "purchase_date", "scanned_at") if k in row
         }))
     meta = full.get("meta") or {}
     return Collection(

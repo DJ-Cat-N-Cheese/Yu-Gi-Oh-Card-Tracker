@@ -1,3 +1,4 @@
+import hashlib
 import json
 import yaml
 import os
@@ -8,7 +9,7 @@ import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import contextmanager
-from typing import Any, Callable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
@@ -71,6 +72,22 @@ def sanitize_collection_filename(filename: str) -> str:
         raise ValueError('Collection name cannot include path components')
 
     return clean_filename
+
+
+class RevisionError(ValueError):
+    """The file is no longer at the revision the caller last saw; nothing was written."""
+
+    def __init__(self, filename: str, current: Optional[str]):
+        super().__init__(f"{filename} was changed since you loaded it. Reload it and try again.")
+        self.current = current
+
+
+class WrongCollectionFileError(ValueError):
+    """A collection loaded from one file was about to be written over another."""
+
+    def __init__(self, source: str, target: str):
+        self.source, self.target = source, target
+        super().__init__(f"Not saved: this collection was loaded from {source}, not from {target}")
 
 
 class PersistenceManager:
@@ -148,11 +165,11 @@ class PersistenceManager:
         except Exception as e:
             logger.error(f"Error loading collection {filename}: {e}")
             raise
+        collection._base_path = self._path_key(filepath)
         try:
             snapshot = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, snapshot)
             collection._base_snapshot = snapshot
-            collection._base_path = self._path_key(filepath)
         except Exception as exc:  # pragma: no cover - auditing must never block loading
             logger.warning(f"Could not snapshot collection {filename}: {exc}")
         return collection
@@ -199,8 +216,17 @@ class PersistenceManager:
                     logger.warning(f"Failed to remove temporary file {temp_filepath}: {cleanup_err}")
             raise
 
-    def save_collection(self, collection: Collection, filename: str, *, force: bool = False):
+    def save_collection(self, collection: Collection, filename: str, *, force: bool = False,
+                        save_as: bool = False):
         """Saves a collection to a file.
+
+        A collection belongs to the file it was loaded from or last saved to.
+        Saving it to any other file raises :class:`WrongCollectionFileError`
+        (nothing is written, also with ``force``), so a page that mixes up two
+        collections can never write one over the other. To write it elsewhere on
+        purpose, pass ``save_as=True`` (the collection then belongs to the new
+        file) or use :meth:`create_collection`, which refuses an existing file.
+        A collection built in memory belongs to no file and is written as given.
 
         If the file changed since ``collection`` was loaded (or last saved), the
         other changes are merged into it instead of being overwritten, and
@@ -218,10 +244,14 @@ class PersistenceManager:
         # One writer per file from "before" to the history entry, so the
         # recorded change is exactly what this write did to the file on disk.
         with lock_for(filepath):
+            same_file = collection._base_path == self._path_key(filepath)
+            if collection._base_path is not None and not same_file and not save_as:
+                error = WrongCollectionFileError(os.path.basename(collection._base_path), filename)
+                logger.error(str(error))
+                raise error
             before = self._collection_snapshot_on_disk(filename, filepath)
             # Only a copy loaded from this very file can be stale; a copy saved
-            # under another name (save as, import) is written as given.
-            same_file = collection._base_path == self._path_key(filepath)
+            # under another name (save as) is written as given.
             base = collection._base_snapshot if same_file else None
             if base is not None and before is None:
                 if not force:
@@ -229,6 +259,9 @@ class PersistenceManager:
             elif base is not None and before is not base and before != base:
                 self._merge_into_collection(collection, base, before, filename, prefer_mine=force)
             data = collection.model_dump(mode='json')
+            # Taken with the data, not after the write: an edit made while the file
+            # is written must not count as saved.
+            after = audit_snapshots.collection_snapshot(collection)
 
             def _write(f):
                 if filename.endswith('.json'):
@@ -241,11 +274,31 @@ class PersistenceManager:
             except Exception as e:
                 logger.error(f"Error saving collection {filename}: {e}")
                 raise
-            after = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, after)
             collection._base_snapshot = after
             collection._base_path = self._path_key(filepath)
             audit_snapshots.record_collection_change(filename, before, after)
+
+    def set_base(self, collection: Collection, filename: str, snapshot: Dict[str, Any]) -> None:
+        """Declare which state of ``filename`` ``collection`` was derived from.
+
+        For a collection rebuilt from memory (undo of an import): its save then
+        writes only the difference to ``snapshot`` and keeps other changes.
+        """
+        collection._base_path = self._path_key(os.path.join(self.data_dir, filename))
+        collection._base_snapshot = snapshot
+
+    def create_collection(self, collection: Collection, filename: str) -> None:
+        """Write a new collection file; ``FileExistsError`` if the name is taken.
+
+        The name is compared without case, because ``main.json`` and
+        ``Main.json`` are the same file on Windows and macOS.
+        """
+        filename = sanitize_collection_filename(filename)
+        with lock_for(os.path.join(self.data_dir, filename)):
+            if any(f.lower() == filename.lower() for f in self.list_collections()):
+                raise FileExistsError(f"Collection file {filename} already exists.")
+            self.save_collection(collection, filename, save_as=True)
 
     @staticmethod
     def _merge_into_collection(collection: Collection, base: dict, theirs: dict, filename: str,
@@ -276,6 +329,24 @@ class PersistenceManager:
         with lock_for(os.path.join(self.data_dir, filename)):
             yield
 
+    def collection_revision(self, filename: str) -> Optional[str]:
+        """Short id of the stored content; it changes with every change of the
+        file, whoever made it. ``None`` if there is no such file."""
+        try:
+            with open(os.path.join(self.data_dir, sanitize_collection_filename(filename)), 'rb') as f:
+                return hashlib.sha256(f.read()).hexdigest()[:20]
+        except FileNotFoundError:
+            return None
+
+    def check_revision(self, filename: str, expected: Optional[Iterable[str]]) -> None:
+        """Raise :class:`RevisionError` unless the file is at one of the ``expected``
+        revisions (``None``: any). Call it under the file's lock."""
+        if expected is None:
+            return
+        current = self.collection_revision(filename)
+        if current is not None and current not in expected:
+            raise RevisionError(sanitize_collection_filename(filename), current)
+
     def update_collection(self, filename: str, mutate: Callable[[Collection], Any]) -> Tuple[Collection, Any]:
         """Load, change and save a collection as one locked step.
 
@@ -291,19 +362,21 @@ class PersistenceManager:
                 self.save_collection(collection, filename)
             return collection, result
 
-    def delete_collection(self, filename: str) -> None:
+    def delete_collection(self, filename: str, expected: Optional[Iterable[str]] = None) -> None:
         """Delete a collection file and record it in the audit history."""
         filename = sanitize_collection_filename(filename)
         filepath = os.path.join(self.data_dir, filename)
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"Collection file {filename} not found.")
         with lock_for(filepath):
+            self.check_revision(filename, expected)
             before = self._collection_snapshot_on_disk(filename, filepath)
             os.remove(filepath)
             self._remember_collection_snapshot(filepath, None)
             audit_snapshots.record_collection_change(filename, before, None)
 
-    def rename_collection(self, old_filename: str, new_filename: str, new_name: Optional[str] = None) -> Collection:
+    def rename_collection(self, old_filename: str, new_filename: str, new_name: Optional[str] = None,
+                          expected: Optional[Iterable[str]] = None) -> Collection:
         """Rename a collection file (and optionally its display name) as one locked step.
 
         The undo changelog moves with the file, and the history records the rename
@@ -319,6 +392,7 @@ class PersistenceManager:
         with locks_for([old_path, new_path]):
             if not os.path.exists(old_path):
                 raise FileNotFoundError(f"Collection file {old_filename} not found.")
+            self.check_revision(old_filename, expected)
             same_file = old_filename.lower() == new_filename.lower()
             if not same_file and any(f.lower() == new_filename.lower() for f in os.listdir(self.data_dir)):
                 raise FileExistsError(f"Collection file {new_filename} already exists.")

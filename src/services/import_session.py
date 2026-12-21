@@ -25,6 +25,7 @@ from src.core.models import (
     CollectionVariant,
     StorageDefinition,
 )
+from src.core.stack_cost import merge_stack
 from src.core.utils import generate_variant_id
 from src.services.importers.adapters import (
     CSV_PRESETS,
@@ -405,8 +406,18 @@ def _build_staged_collection(
             )
             card_obj.variants.append(variant_obj)
 
-        # Merge duplicate identical entries inside staged batch via weighted average
+        # Merge duplicate identical entries inside staged batch (copies and known cost add up)
         entry_key = (item.condition, item.language, item.first_edition, effective_storage)
+        staged = CollectionEntry(
+            condition=item.condition,
+            language=item.language,
+            first_edition=item.first_edition,
+            quantity=item.quantity,
+            storage_location=effective_storage,
+            purchase_price=item.purchase_price,
+            market_value=item.market_value,
+            purchase_date=item.purchase_date,
+        )
         existing_entry = next(
             (
                 e
@@ -416,33 +427,11 @@ def _build_staged_collection(
             None,
         )
         if existing_entry is None:
-            variant_obj.entries.append(
-                CollectionEntry(
-                    condition=item.condition,
-                    language=item.language,
-                    first_edition=item.first_edition,
-                    quantity=item.quantity,
-                    storage_location=effective_storage,
-                    purchase_price=item.purchase_price,
-                    market_value=item.market_value,
-                    purchase_date=item.purchase_date,
-                )
-            )
+            variant_obj.entries.append(staged)
         else:
-            old_qty = existing_entry.quantity
-            add_qty = item.quantity
-            new_qty = old_qty + add_qty
-            old_p = existing_entry.purchase_price or 0.0
-            add_p = item.purchase_price or 0.0
-            if old_p > 0 and add_p > 0:
-                existing_entry.purchase_price = round((old_qty * old_p + add_qty * add_p) / new_qty, 4)
-            elif add_p > 0 and old_p <= 0:
-                existing_entry.purchase_price = add_p
+            merge_stack(existing_entry, staged)
             if (item.market_value or 0.0) > 0:
                 existing_entry.market_value = item.market_value
-            if not existing_entry.purchase_date and item.purchase_date:
-                existing_entry.purchase_date = item.purchase_date
-            existing_entry.quantity = new_qty
 
     return Collection(
         name=base_name,

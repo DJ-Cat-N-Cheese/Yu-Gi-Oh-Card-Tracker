@@ -15,7 +15,7 @@ The changelog file format is unchanged: entries are written with the same
 from __future__ import annotations
 
 import threading
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.core.changelog_manager import ChangelogManager
 
@@ -31,9 +31,11 @@ class PendingChangelog:
         self._lock = threading.Lock()
 
     # -- the ChangelogManager logging interface ---------------------------------
-    def log_change(self, target: str, action_type: str, card_data: Dict[str, Any], quantity: int) -> None:
+    def log_change(self, target: str, action_type: str, card_data: Dict[str, Any], quantity: int,
+                   stacks: Optional[List[Dict[str, Any]]] = None) -> None:
+        args = (action_type, card_data, quantity) + ((stacks,) if stacks else ())
         with self._lock:
-            self._entries.append((target, "log_change", (action_type, card_data, quantity)))
+            self._entries.append((target, "log_change", args))
 
     def log_batch_change(self, target: str, description: str, changes: List[Dict[str, Any]]) -> None:
         with self._lock:

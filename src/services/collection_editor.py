@@ -1,6 +1,7 @@
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
+from src.core.stack_cost import UNKNOWN, Cost, add_copies, merge_stack, set_cost, set_price, take_copies
 from src.core.utils import generate_variant_id
-from typing import Optional
+from typing import Any, Dict, List, Optional
 
 def _normalize_storage_position(position: Optional[str]) -> Optional[str]:
     if position is None:
@@ -9,10 +10,16 @@ def _normalize_storage_position(position: Optional[str]) -> Optional[str]:
     return cleaned if cleaned else None
 
 
+class EditError(ValueError):
+    """The edit is not possible as asked; the message is for the user, nothing was changed."""
+
+
 class CollectionEditor:
     @staticmethod
     def _merge_duplicate_entries(variant: CollectionVariant) -> bool:
-        """Merges entries sharing identical identity keys (condition, language, 1st ed, location, position)."""
+        """Merges entries sharing identical identity keys (condition, language, 1st ed, location, position).
+
+        Copies and known purchase cost add up (``src.core.stack_cost``)."""
         merged = []
         by_key = {}
         changed = False
@@ -29,7 +36,7 @@ class CollectionEditor:
             )
             existing = by_key.get(key)
             if existing is not None:
-                existing.quantity += entry.quantity
+                merge_stack(existing, entry)
                 changed = True
             else:
                 by_key[key] = entry
@@ -140,6 +147,10 @@ class CollectionEditor:
         """
         Applies a change (add, set, remove) to a collection.
         Returns True if the collection was modified, False otherwise.
+
+        Cost (``src.core.stack_cost``): added copies bring ``purchase_price`` or
+        stay unpriced; SET with ``purchase_price`` prices every copy, without it
+        only the difference in copies is added (unpriced) or removed.
         """
         modified = False
         norm_pos = _normalize_storage_position(storage_position)
@@ -213,42 +224,29 @@ class CollectionEditor:
                 final_quantity = current_quantity + quantity
 
             # 6. Apply Quantity Change
+            added_cost = Cost(quantity, quantity * purchase_price) if purchase_price and purchase_price > 0 else UNKNOWN
             if final_quantity > 0:
                 if target_entry:
-                    if target_entry.quantity != final_quantity:
-                        target_entry.quantity = final_quantity
-                        modified = True
-
+                    before = target_entry.model_dump()
+                    delta = final_quantity - current_quantity
+                    if delta > 0:
+                        add_copies(target_entry, delta, added_cost if mode == 'ADD' else UNKNOWN)
+                    elif delta < 0:
+                        take_copies(target_entry, -delta)
                     if mode == 'SET':
-                        if purchase_price is not None and target_entry.purchase_price != purchase_price:
-                            target_entry.purchase_price = purchase_price
-                            modified = True
-                        if market_value is not None and target_entry.market_value != market_value:
+                        if purchase_price is not None:
+                            set_price(target_entry, purchase_price)
+                        if market_value is not None:
                             target_entry.market_value = market_value
-                            modified = True
-                        if purchase_date is not None and target_entry.purchase_date != purchase_date:
+                        if purchase_date is not None:
                             target_entry.purchase_date = purchase_date
-                            modified = True
-                    elif mode == 'ADD' and quantity > 0:
-                        if purchase_price is not None and purchase_price > 0:
-                            existing_price = target_entry.purchase_price or 0.0
-                            if existing_price > 0 and current_quantity > 0:
-                                weighted = round(
-                                    (current_quantity * existing_price + quantity * purchase_price) / final_quantity,
-                                    4,
-                                )
-                                if target_entry.purchase_price != weighted:
-                                    target_entry.purchase_price = weighted
-                                    modified = True
-                            elif target_entry.purchase_price != purchase_price:
-                                target_entry.purchase_price = purchase_price
-                                modified = True
-                        if market_value is not None and market_value > 0 and target_entry.market_value != market_value:
+                    elif quantity > 0:
+                        if market_value is not None and market_value > 0:
                             target_entry.market_value = market_value
-                            modified = True
                         if purchase_date is not None and not target_entry.purchase_date:
                             target_entry.purchase_date = purchase_date
-                            modified = True
+                    if target_entry.model_dump() != before:
+                        modified = True
                 else:
                     target_variant.entries.append(CollectionEntry(
                         condition=condition,
@@ -257,7 +255,7 @@ class CollectionEditor:
                         quantity=final_quantity,
                         storage_location=storage_location,
                         storage_position=norm_pos,
-                        purchase_price=purchase_price if purchase_price is not None else 0.0,
+                        purchase_price=purchase_price or None,  # no price is unknown, not 0
                         market_value=market_value if market_value is not None else 0.0,
                         purchase_date=purchase_date,
                     ))
@@ -316,51 +314,217 @@ class CollectionEditor:
         if available < quantity:
             return False
 
-        # Preserve entry metadata when moving between storages
-        src_purchase_price = None
-        src_market_value = None
-        src_purchase_date = None
+        if quantity <= 0:
+            return False
         target_variant_id = variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id)
-        src_card = next((c for c in collection.cards if c.card_id == api_card.id), None)
-        if src_card:
-            src_var = next((v for v in src_card.variants if v.variant_id == target_variant_id), None)
-            if src_var:
-                src_entry = next(
-                    (
-                        e for e in src_var.entries
-                        if e.language == language
-                        and e.condition == condition
-                        and e.first_edition == first_edition
-                        and e.storage_location == from_storage
-                        and _normalize_storage_position(e.storage_position) == norm_from_pos
-                    ),
-                    None,
-                )
-                if src_entry:
-                    src_purchase_price = src_entry.purchase_price
-                    src_market_value = src_entry.market_value
-                    src_purchase_date = src_entry.purchase_date
+        card = next(c for c in collection.cards if c.card_id == api_card.id)
+        variant = next(v for v in card.variants if v.variant_id == target_variant_id)
+        source = CollectionEditor._find_entry(variant, condition, language, first_edition, from_storage, norm_from_pos)
 
-        # Remove from Source
-        removed = CollectionEditor.apply_change(
-            collection, api_card, set_code, rarity, language, -quantity,
-            condition, first_edition, image_id, variant_id, mode='ADD',
-            storage_location=from_storage,
-            storage_position=norm_from_pos
-        )
+        # The moved copies keep everything known about them: cost, dates, value.
+        moved = CollectionEditor.split_entry(source, quantity)
+        moved.storage_location, moved.storage_position = to_storage, norm_to_pos
+        if source.quantity <= 0:
+            variant.entries.remove(source)
+        CollectionEditor.place_entry(variant, moved)
+        return True
 
-        # Add to Target
-        added = CollectionEditor.apply_change(
-            collection, api_card, set_code, rarity, language, quantity,
-            condition, first_edition, image_id, variant_id, mode='ADD',
-            storage_location=to_storage,
-            purchase_price=src_purchase_price,
-            market_value=src_market_value,
-            purchase_date=src_purchase_date,
-            storage_position=norm_to_pos
-        )
+    @staticmethod
+    def _find_entry(variant: CollectionVariant, condition: str, language: str, first_edition: bool,
+                    storage_location: Optional[str], storage_position: Optional[str]) -> Optional[CollectionEntry]:
+        position = _normalize_storage_position(storage_position)
+        return next((e for e in variant.entries
+                     if e.condition == condition and e.language == language and e.first_edition == first_edition
+                     and e.storage_location == storage_location
+                     and _normalize_storage_position(e.storage_position) == position), None)
 
-        return removed or added
+    @staticmethod
+    def split_entry(entry: CollectionEntry, quantity: int) -> CollectionEntry:
+        """Take ``quantity`` copies out of ``entry`` as a new, unplaced stack with
+        their share of the cost. The caller removes ``entry`` if it is empty."""
+        part = entry.model_copy()
+        cost = take_copies(entry, quantity)
+        part.quantity = quantity
+        set_cost(part, cost)
+        return part
+
+    @staticmethod
+    def place_entry(variant: CollectionVariant, entry: CollectionEntry) -> CollectionEntry:
+        """Put a stack into ``variant``, merging it with one of the same identity."""
+        twin = CollectionEditor._find_entry(variant, entry.condition, entry.language, entry.first_edition,
+                                            entry.storage_location, entry.storage_position)
+        if twin is None:
+            variant.entries.append(entry)
+            return entry
+        merge_stack(twin, entry)
+        return twin
+
+    @staticmethod
+    def update_stack(
+        collection: Collection,
+        card_id: int,
+        variant_id: str,
+        *,
+        condition: str,
+        language: str,
+        first_edition: bool,
+        storage_location: Optional[str],
+        storage_position: Optional[str] = None,
+        new_set_code: Optional[str] = None,
+        changes: Optional[Dict[str, Any]] = None,
+    ) -> int:
+        """
+        Changes ``condition``, ``language``, ``first_edition`` or ``storage_location``
+        (the keys of ``changes``) of a whole stack in one step.
+
+        The stack keeps its position (unless it goes to another storage), its
+        cost, dates and value, and merges with a stack that already has the new
+        properties. ``new_set_code`` moves it to that printing of the card.
+        Returns how many copies were changed (0: nothing to do).
+        """
+        changes = changes or {}
+        unknown = set(changes) - {'condition', 'language', 'first_edition', 'storage_location'}
+        if unknown:
+            raise ValueError(f"Unknown stack properties: {', '.join(sorted(unknown))}")
+        card = next((c for c in collection.cards if c.card_id == card_id), None)
+        variant = next((v for v in card.variants if v.variant_id == variant_id), None) if card else None
+        entry = CollectionEditor._find_entry(variant, condition, language, first_edition, storage_location,
+                                             storage_position) if variant else None
+        if entry is None:
+            return 0
+        changes = {name: value for name, value in changes.items() if getattr(entry, name) != value}
+        if new_set_code == variant.set_code:
+            new_set_code = None
+        if not changes and not new_set_code:
+            return 0
+        variant.entries.remove(entry)
+        for name, value in changes.items():
+            setattr(entry, name, value)
+        if 'storage_location' in changes:
+            entry.storage_position = None  # a position belongs to the old storage
+        target = variant
+        if new_set_code:
+            new_id = generate_variant_id(card_id, new_set_code, variant.rarity, variant.image_id)
+            target = next((v for v in card.variants if v.variant_id == new_id), None)
+            if target is None:
+                target = CollectionVariant(variant_id=new_id, set_code=new_set_code, rarity=variant.rarity,
+                                           image_id=variant.image_id, entries=[])
+                card.variants.append(target)
+        quantity = entry.quantity
+        CollectionEditor.place_entry(target, entry)
+        if not variant.entries:
+            card.variants.remove(variant)
+        return quantity
+
+    @staticmethod
+    def stacks_in(
+        collection: Collection,
+        card_id: int,
+        variant_id: str,
+        language: str,
+        condition: str,
+        first_edition: bool,
+    ) -> List[CollectionEntry]:
+        """Every stack of a card configuration, in all storages and positions."""
+        return [e for c in collection.cards if c.card_id == card_id
+                for v in c.variants if v.variant_id == variant_id
+                for e in v.entries
+                if e.language == language and e.condition == condition and e.first_edition == first_edition]
+
+    @staticmethod
+    def remove_from_storage(
+        collection: Collection,
+        card_id: int,
+        variant_id: str,
+        *,
+        language: str,
+        condition: str,
+        first_edition: bool,
+        storage_location: Optional[str],
+        quantity: Optional[int] = None,
+    ) -> int:
+        """
+        Removes copies (``None``: all) from one storage, whatever slot or divider
+        they are in; copies without a position go first. Returns how many were
+        removed, which is less than asked if the storage holds fewer.
+        """
+        stacks = [e for e in CollectionEditor.stacks_in(collection, card_id, variant_id, language, condition,
+                                                        first_edition) if e.storage_location == storage_location]
+        stacks.sort(key=lambda e: _normalize_storage_position(e.storage_position) or '')
+        left = sum(e.quantity for e in stacks) if quantity is None else quantity
+        removed = 0
+        for entry in stacks:
+            take = min(entry.quantity, left - removed)
+            if take > 0:
+                take_copies(entry, take)
+                removed += take
+        if removed:
+            CollectionEditor.drop_empty(collection, card_id)
+        return removed
+
+    @staticmethod
+    def apply_copies(
+        collection: Collection,
+        api_card: ApiCard,
+        *,
+        set_code: str,
+        rarity: str,
+        language: str,
+        quantity: int,
+        condition: str,
+        first_edition: bool,
+        image_id: Optional[int] = None,
+        variant_id: Optional[str] = None,
+        mode: str = 'ADD',
+        storage_location: Optional[str] = None,
+    ) -> None:
+        """
+        Add, subtract or set copies the way the card view asks for them: it knows
+        the storage, but not in which slots or dividers the copies are.
+
+        Copies are taken from any slot of the storage. If "no storage" is given
+        but every copy is in one storage, they are taken from there; if they are
+        in several storages, :class:`EditError` names them.
+        """
+        if mode not in ('ADD', 'SET'):
+            raise EditError(f"Unknown change {mode}.")
+        variant_id = variant_id or generate_variant_id(api_card.id, set_code, rarity, image_id)
+        stacks = CollectionEditor.stacks_in(collection, api_card.id, variant_id, language, condition, first_edition)
+        owned: dict = {}
+        for entry in stacks:
+            owned[entry.storage_location] = owned.get(entry.storage_location, 0) + entry.quantity
+        delta = quantity if mode == 'ADD' else quantity - owned.get(storage_location, 0)
+        if delta > 0:
+            CollectionEditor.apply_change(
+                collection, api_card, set_code, rarity, language, delta, condition, first_edition,
+                image_id=image_id, variant_id=variant_id, mode='ADD', storage_location=storage_location)
+            return
+        if not delta and not (mode == 'SET' and quantity == 0):
+            return
+        if not owned.get(storage_location):
+            if not owned:
+                raise EditError("You do not own this card in this language, condition and edition; nothing was changed.")
+            places = ", ".join(f"{place or 'no storage'}: {count}"
+                               for place, count in sorted(owned.items(), key=lambda item: item[0] or ''))
+            if storage_location is not None or len(owned) > 1:
+                raise EditError(f"There are no copies in {storage_location or 'no storage'} ({places}). "
+                                "Choose the storage first; nothing was changed.")
+            storage_location = next(iter(owned))
+        CollectionEditor.remove_from_storage(
+            collection, api_card.id, variant_id, language=language, condition=condition, first_edition=first_edition,
+            storage_location=storage_location,
+            quantity=None if mode == 'SET' and quantity == 0 else -delta)
+
+    @staticmethod
+    def drop_empty(collection: Collection, card_id: int) -> None:
+        """Removes empty stacks, printings and cards for ``card_id``."""
+        for card in [c for c in collection.cards if c.card_id == card_id]:
+            for variant in list(card.variants):
+                variant.entries = [e for e in variant.entries if e.quantity > 0]
+                if not variant.entries:
+                    card.variants.remove(variant)
+            if not card.variants:
+                collection.cards.remove(card)
 
     @staticmethod
     def rename_storage_location(collection: Collection, old_name: str, new_name: str) -> bool:

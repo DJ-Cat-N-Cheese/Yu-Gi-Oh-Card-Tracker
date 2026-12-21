@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple, get_args
 
 from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant
-from src.services.undo_service import as_logged_change
+from src.core.stack_cost import add_copies, merge_stack, set_price, take_copies
+from src.services.undo_service import record_change
 from src.services.collection_editor import CollectionEditor, _normalize_storage_position
 
 IDENTITY_FIELDS = ("condition", "language", "first_edition", "storage_location", "storage_position")
@@ -45,26 +46,15 @@ class EntryRef:
 
 @dataclass
 class OperationResult:
-    """What an operation did: changelog records for undo and whether anything changed."""
+    """What an operation did: changelog changes for undo and whether anything changed."""
 
     changed: bool = False
-    changelog: List[Tuple[str, Dict[str, Any], int]] = field(default_factory=list)
+    records: List[Dict[str, Any]] = field(default_factory=list)
 
-
-def _card_data(card: CollectionCard, variant: CollectionVariant, entry: CollectionEntry) -> Dict[str, Any]:
-    return {
-        "card_id": card.card_id,
-        "name": card.name,
-        "set_code": variant.set_code,
-        "rarity": variant.rarity,
-        "image_id": variant.image_id,
-        "variant_id": variant.variant_id,
-        "language": entry.language,
-        "condition": entry.condition,
-        "first_edition": entry.first_edition,
-        "storage_location": entry.storage_location,
-        "storage_position": entry.storage_position,
-    }
+    @property
+    def changelog(self) -> List[Tuple[str, Dict[str, Any], int]]:
+        """The changes as ``(action, card data, quantity)``."""
+        return [(r["action"], r["card_data"], r["quantity"]) for r in self.records]
 
 
 def find_variant(collection: Collection, ref: EntryRef) -> Tuple[CollectionCard, CollectionVariant]:
@@ -106,33 +96,29 @@ def require_storage(collection: Collection, name: Optional[str]) -> None:
         raise OperationError(f"Unknown storage location {name!r}; create it first", status=422)
 
 
-def _merge_into(target: CollectionEntry, moved: CollectionEntry) -> None:
-    total = target.quantity + moved.quantity
-    old_price, new_price = target.purchase_price or 0.0, moved.purchase_price or 0.0
-    if old_price > 0 and new_price > 0 and total > 0:
-        target.purchase_price = round((target.quantity * old_price + moved.quantity * new_price) / total, 4)
-    elif new_price > 0:
-        target.purchase_price = new_price
-    if not target.market_value and moved.market_value:
-        target.market_value = moved.market_value
-    dates = [d for d in (target.purchase_date, moved.purchase_date) if d]
-    target.purchase_date = min(dates) if dates else None
-    target.quantity = total
+def _recorded(collection: Collection, card_id: int, change: Any) -> OperationResult:
+    """Run one operation on a card and collect what it changed."""
+    _, records = record_change(collection, [card_id], change)
+    return OperationResult(changed=bool(records), records=records)
 
 
 def edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) -> OperationResult:
     """Change fields of one entry: identity fields (condition, language, edition,
     storage location/position), value fields (purchase price/date, market value)
     and quantity (0 removes it). An entry whose new identity equals another
-    entry's is merged into it (quantities added, purchase price weighted)."""
+    entry's is merged into it (quantities and known cost added). A purchase
+    price given here applies to every copy of the entry."""
+    result = _recorded(collection, ref.card_id, lambda: _edit_entry(collection, ref, changes))
+    result.changed = True  # a valid edit to the same values still succeeds
+    return result
+
+
+def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) -> None:
     unknown = set(changes) - set(IDENTITY_FIELDS) - set(VALUE_FIELDS) - {"quantity"}
     if unknown:
         raise OperationError(f"Unknown fields: {', '.join(sorted(unknown))}")
     card, variant, entry = find_entry(collection, ref)
-    result = OperationResult()
-    before_data = _card_data(card, variant, entry)
-    before_qty = entry.quantity
-
+    old_storage = entry.storage_location
     if "storage_location" in changes:
         require_storage(collection, changes["storage_location"])
     if "quantity" in changes:
@@ -142,17 +128,22 @@ def edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) -
         if int(quantity) == 0:
             variant.entries.remove(entry)
             _cleanup(collection, card, variant)
-            result.changed = True
-            result.changelog.append(("REMOVE", before_data, before_qty))
-            return result
-        entry.quantity = int(quantity)
+            return
+        delta = int(quantity) - entry.quantity
+        if delta > 0:
+            add_copies(entry, delta)
+        else:
+            take_copies(entry, -delta)
 
     for name in VALUE_FIELDS:
         if name in changes:
             value = changes[name]
             if name != "purchase_date" and value is not None and float(value) < 0:
                 raise OperationError(f"{name} must not be negative")
-            setattr(entry, name, value)
+            if name == "purchase_price":
+                set_price(entry, value)
+            else:
+                setattr(entry, name, value)
 
     identity_changed = False
     for name in IDENTITY_FIELDS:
@@ -168,22 +159,14 @@ def edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) -
                 setattr(entry, name, value)
                 identity_changed = True
     if "storage_location" in changes and "storage_position" not in changes and identity_changed:
-        if entry.storage_location != before_data["storage_location"]:
+        if entry.storage_location != old_storage:
             entry.storage_position = None  # a position belongs to the old storage
 
     if identity_changed:
         twin = next((e for e in variant.entries if e is not entry and _same_identity(e, entry)), None)
         if twin is not None:
             variant.entries.remove(entry)
-            _merge_into(twin, entry)
-            entry = twin
-    result.changed = True
-    moved_qty = int(changes["quantity"]) if "quantity" in changes else before_qty
-    if identity_changed or moved_qty != before_qty:
-        # Undo log: the old stack is removed and the edited stack added.
-        result.changelog.append(("REMOVE", before_data, before_qty))
-        result.changelog.append(("ADD", _card_data(card, variant, entry), moved_qty))
-    return result
+            merge_stack(twin, entry)
 
 
 def _same_identity(a: CollectionEntry, b: CollectionEntry) -> bool:
@@ -214,17 +197,15 @@ def move_entry(
         raise OperationError("quantity must be at least 1")
     if entry.quantity < quantity:
         raise OperationError(f"Only {entry.quantity} copies available to move")
-    data = _card_data(card, variant, entry)
-    moved = CollectionEditor.move_card(
+    result = _recorded(collection, ref.card_id, lambda: CollectionEditor.move_card(
         collection, api_card, variant.set_code, variant.rarity, entry.language, entry.condition,
         entry.first_edition, entry.storage_location, to_storage, quantity=quantity,
         image_id=variant.image_id, variant_id=variant.variant_id,
         from_position=entry.storage_position, to_position=to_position,
-    )
-    if not moved:
+    ))
+    if not result.changed:
         raise OperationError("Nothing to move: source and destination are the same", status=409)
-    target = dict(data, storage_location=to_storage, storage_position=_normalize_storage_position(to_position))
-    return OperationResult(changed=True, changelog=[("REMOVE", data, quantity), ("ADD", target, quantity)])
+    return result
 
 
 def apply_quantity_change(
@@ -253,24 +234,10 @@ def apply_quantity_change(
     """
     if quantity > 0:
         require_storage(collection, storage_location)
-    previous = CollectionEditor.get_quantity(
-        collection, api_card.id, variant_id, set_code, rarity, image_id, language, condition, first_edition,
-        storage_location=storage_location, storage_position=storage_position,
-    )
-    modified = CollectionEditor.apply_change(
+    return _recorded(collection, api_card.id, lambda: CollectionEditor.apply_change(
         collection=collection, api_card=api_card, set_code=set_code, rarity=rarity, language=language,
         quantity=quantity, condition=condition, first_edition=first_edition, image_id=image_id,
         variant_id=variant_id, mode=mode, storage_location=storage_location,
         purchase_price=purchase_price, market_value=market_value, purchase_date=purchase_date,
         storage_position=storage_position,
-    )
-    data = {
-        "card_id": api_card.id, "name": api_card.name, "set_code": set_code, "rarity": rarity,
-        "image_id": image_id, "variant_id": variant_id, "language": language, "condition": condition,
-        "first_edition": first_edition, "storage_location": storage_location,
-        "storage_position": _normalize_storage_position(storage_position),
-    }
-    if not modified:
-        return OperationResult()
-    logged = as_logged_change(mode, quantity, previous)  # SET -> ADD/REMOVE of the difference
-    return OperationResult(changed=True, changelog=[(logged[0], data, logged[1])] if logged else [])
+    ))

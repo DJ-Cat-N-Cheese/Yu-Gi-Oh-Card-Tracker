@@ -120,7 +120,7 @@ def test_move_entry_between_storages_is_audited_as_move(client, env):
     r = client.post("/api/v1/collections/main.json/entries/move", json={
         "entry": {**REF, "storage_location": "Binder A"}, "to_storage": "Box B", "quantity": 2})
     assert r.status_code == 200
-    assert sorted(_entries(env), key=str) == sorted([("Binder A", "Near Mint", 1, 0.0), ("Box B", "Near Mint", 2, 0.0)], key=str)
+    assert sorted(_entries(env), key=str) == sorted([("Binder A", "Near Mint", 1, None), ("Box B", "Near Mint", 2, None)], key=str)
     assert history("collection", "main.json")[0]["action"] == "move"
     too_many = client.post("/api/v1/collections/main.json/entries/move", json={
         "entry": {**REF, "storage_location": "Binder A"}, "to_storage": "Box B", "quantity": 5})
@@ -209,3 +209,40 @@ def test_rename_moves_every_page_selection_to_the_new_file(client, env):
     state = env.pm.load_ui_state()
     assert {state[key] for key in UI_STATE_COLLECTION_KEYS} == {"binder.json"}
     assert "storage_selected_file" in UI_STATE_COLLECTION_KEYS
+
+
+def test_a_change_based_on_an_outdated_revision_is_refused(client, env):
+    """``ETag`` / ``If-Match``: a client can never overwrite what it has not seen."""
+    _seed(env)
+    url = "/api/v1/collections/main.json"
+    seen = client.get(url).headers["etag"]
+    card = {"card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 1}
+    added = client.post(f"{url}/cards", json=card, headers={"If-Match": seen})
+    assert added.status_code == 201 and added.headers["etag"] == client.get(url).headers["etag"] != seen
+
+    before = env.pm.load_collection("main.json").model_dump()
+    old = {"If-Match": seen}
+    refused = [
+        client.post(f"{url}/cards", json=card, headers=old),
+        client.patch(f"{url}/cards/1", json={**card, "quantity": 9}, headers=old),
+        client.delete(f"{url}/cards/1", headers=old),
+        client.patch(f"{url}/entries", json={"entry": REF, "changes": {"language": "DE"}}, headers=old),
+        client.post(f"{url}/entries/move", json={"entry": REF, "to_storage": "Box B"}, headers=old),
+        client.post(f"{url}/batch", json={"operations": [{"op": "add", **card}]}, headers=old),
+        client.patch(url, json={"name": "Other"}, headers=old),
+        client.post(f"{url}/rename", json={"new_name": "Other"}, headers=old),
+        client.post(f"{url}/storage", json={"name": "New"}, headers=old),
+        client.delete(f"{url}/storage/Box%20B", headers=old),
+        client.delete(url, headers=old),
+    ]
+    assert [r.status_code for r in refused] == [412] * len(refused), [r.text for r in refused]
+    assert {r.headers["etag"] for r in refused} == {added.headers["etag"]}
+    assert env.pm.load_collection("main.json").model_dump() == before
+
+    # A change by a page counts as well; without the header everything works as before.
+    page = env.pm.load_collection("main.json")
+    page.description = "edited in the browser"
+    env.pm.save_collection(page, "main.json")
+    assert client.post(f"{url}/cards", json=card, headers={"If-Match": added.headers["etag"]}).status_code == 412
+    for headers in ({"If-Match": client.get(url).headers["etag"]}, {}, {"If-Match": "*"}):
+        assert client.post(f"{url}/cards", json=card, headers=headers).status_code == 201

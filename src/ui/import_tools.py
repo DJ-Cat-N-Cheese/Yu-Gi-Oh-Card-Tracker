@@ -13,7 +13,9 @@ from src.core.audit import audit, io_bound as audit_io_bound
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import persistence, sanitize_collection_filename
-from src.ui.save_conflict import save_collection_from_ui, error_text
+from src.core.audit_snapshots import collection_snapshot
+from src.services.undo_service import change_records, stack_rows
+from src.ui.save_conflict import create_collection_from_ui, save_collection_from_ui, error_text
 from src.core.save_merge import SaveConflictError
 from src.services.import_session import (
     CSV_MAPPABLE_FIELDS,
@@ -182,8 +184,11 @@ class UnifiedImportController:
             self.target_collection_obj = None
             self.available_storages = []
             return None
+        filename = self.selected_collection
         try:
-            col = await run.io_bound(persistence.load_collection, self.selected_collection)
+            col = await run.io_bound(persistence.load_collection, filename)
+            if self.selected_collection != filename:
+                return None  # another one was selected meanwhile; its own load shows it
             self.target_collection_obj = col
             self.available_storages = [s.name for s in col.storage_definitions]
             if self.default_storage_select is not None:
@@ -227,8 +232,11 @@ class UnifiedImportController:
             ui.notify("Collection already exists", type="negative")
             return
 
-        new_collection = Collection(name=clean_name)
-        await save_collection_from_ui(new_collection, filename)
+        try:
+            await create_collection_from_ui(Collection(name=clean_name), filename)
+        except FileExistsError:
+            ui.notify("Collection already exists", type="negative")
+            return
         self.refresh_collections()
         self.selected_collection = filename
         if self.collection_select is not None:
@@ -521,7 +529,11 @@ class UnifiedImportController:
         if not self.selected_collection:
             ui.notify("Please select a target collection first.", type="warning")
             return
-        target_col = await run.io_bound(persistence.load_collection, self.selected_collection)
+        target_file = self.selected_collection  # the user may pick another one while this runs
+        target_col = await run.io_bound(persistence.load_collection, target_file)
+        if self.selected_collection != target_file:
+            ui.notify("Another collection was selected; nothing was changed.", type="warning")
+            return
         self.target_collection_obj = target_col
         self._refresh_purchase_preview()
         if self.duplicate_order is not None:
@@ -543,7 +555,7 @@ class UnifiedImportController:
             with audit.batch("Cardmarket purchase backfill", source="import"):
                 changed = purchase_import.apply_backfill(target_col, matched, order_date, overwrite=overwrite)
                 if changed:
-                    persistence.save_collection(target_col, self.selected_collection)
+                    persistence.save_collection(target_col, target_file)
                 return self._record_order(items, set(plan.matched_items), added=False)
 
         try:
@@ -599,8 +611,14 @@ class UnifiedImportController:
                 if order_date and not item.purchase_date:
                     item.purchase_date = order_date
 
-        target_col = await run.io_bound(persistence.load_collection, self.selected_collection)
+        target_file = self.selected_collection  # the user may pick another one while this runs
+        import_mode = self.import_mode
+        target_col = await run.io_bound(persistence.load_collection, target_file)
+        if self.selected_collection != target_file:
+            ui.notify("Another collection was selected; nothing was imported.", type="warning")
+            return
         self.target_collection_obj = target_col
+        before_import = stack_rows(target_col)
 
         # Capture committable items before commit clears staged buckets (R1-01)
         committable_before = list(self.session.get_committable_items())
@@ -608,11 +626,11 @@ class UnifiedImportController:
         commit_res = await run.io_bound(
             lambda: self.session.commit(
                 target_col,
-                mode=self.import_mode,
+                mode=import_mode,
                 storage_policy=self.session.storage_policy,
                 storage_remap=self.session.storage_remap,
                 acknowledge_unresolved=self.acknowledge_unresolved,
-                collection_filename=self.selected_collection,
+                collection_filename=target_file,
             )
         )
         self.last_commit_result = commit_res
@@ -622,11 +640,15 @@ class UnifiedImportController:
             self.trigger_refresh()
             return
 
+        # What exactly this import did, without changes others made meanwhile (merged by the save).
+        records = change_records(before_import, stack_rows(target_col))
+        imported_state = collection_snapshot(target_col)
+
         records_order = self.records_order
         operation = "Cardmarket purchase import" if records_order else "Collection import"
         with audit.batch(operation, source="import"):
             try:
-                await save_collection_from_ui(target_col, self.selected_collection)
+                await save_collection_from_ui(target_col, target_file)
             except Exception as exc:
                 # Not saved: drop the commit's undo snapshot and put its items back
                 # in the staging area, so "Undo import" never rolls back a change
@@ -635,7 +657,7 @@ class UnifiedImportController:
                 self.trigger_refresh()
                 if isinstance(exc, SaveConflictError):
                     return  # the conflict dialog explains it
-                logger.error("Import save rejected for %r: %s", self.selected_collection, exc)
+                logger.error("Import save rejected for %r: %s", target_file, exc)
                 ui.notify(f"Could not save collection: {error_text(exc)}", type="negative")
                 return
             # Saved: only now record the order (same audited operation). A failure here
@@ -653,40 +675,30 @@ class UnifiedImportController:
                               type="warning")
 
         # Log batch change to ChangelogManager
+        change_id = None
         try:
-            action = "REMOVE" if self.import_mode == "SUBTRACT" else "ADD"
-            batch_changes = [
-                {
-                    "action": action,
-                    "quantity": it.quantity,
-                    "card_data": {
-                        "card_id": it.card_id,
-                        "name": it.card_name,
-                        "set_code": it.set_code,
-                        "rarity": it.rarity,
-                        "language": it.language,
-                        "condition": it.condition,
-                        "first_edition": it.first_edition,
-                        "variant_id": it.variant_id,
-                        "image_id": it.image_id,
-                        "storage_location": it.storage_location,
-                    },
-                }
-                for it in committable_before
-            ]
-            changelog_manager.log_batch_change(
-                self.selected_collection,
-                f"Import ({self.import_mode}) via {self.session.source_format or 'import'}",
-                batch_changes,
-            )
+            if records:
+                change_id = changelog_manager.log_batch_change(
+                    target_file,
+                    f"Import ({import_mode}) via {self.session.source_format or 'import'}",
+                    records,
+                )
         except Exception as exc:
             logger.warning("Failed to record import changelog entry: %s", exc)
+        if commit_res.snapshot_id:
+            self._saved_imports()[commit_res.snapshot_id] = (imported_state, change_id)
 
         self._sync_pending_changes_mirror()
         await self.load_target_collection()
         await self.refresh_dry_run()
         ui.notify(commit_res.message, type="positive")
         self.trigger_refresh()
+
+    def _saved_imports(self) -> Dict[str, Any]:
+        """Per committed import: the collection right after it, and its changelog id."""
+        if not hasattr(self, "_imports_by_snapshot"):
+            self._imports_by_snapshot: Dict[str, Any] = {}
+        return self._imports_by_snapshot
 
     async def undo_last_import(self) -> None:
         if not self.session.can_undo():
@@ -703,11 +715,24 @@ class UnifiedImportController:
             ui.notify("No target collection file for undo.", type="negative")
             return
 
+        imported_state, change_id = self._saved_imports().get(undo_res.snapshot_id or "", (None, None))
+        already_undone = False  # with Undo Last on another page: the cards are gone, the order is still active
+        if change_id is not None:
+            history = await run.io_bound(changelog_manager.load_history, target_file)
+            already_undone = not any(change.get("id") == change_id for change in history)
+        if imported_state is not None:
+            # Save as "this import taken back": cards changed since the import by
+            # someone else are merged and kept, not reset to the state before it.
+            persistence.set_base(undo_res.restored_collection, target_file, imported_state)
+
         orders_by_snapshot = getattr(self, "_orders_by_snapshot", {})
         order_id = orders_by_snapshot.get(undo_res.snapshot_id or "")
         with audit.batch("Undo collection import", source="import"):
             try:
-                await save_collection_from_ui(undo_res.restored_collection, target_file)
+                if not already_undone:
+                    await save_collection_from_ui(
+                        undo_res.restored_collection, target_file,
+                        after_save=lambda: change_id is not None and changelog_manager.undo_change(target_file, change_id))
             except Exception as exc:
                 # Not saved: keep the import undoable and the staging area as it was (#600);
                 # its order stays active.
@@ -729,9 +754,11 @@ class UnifiedImportController:
                     logger.error("Marking order %s undone failed: %s", order_id, exc)
                     ui.notify(f"Import undone, but the order could not be marked undone: {error_text(exc)}. "
                               "Open Purchases and delete it with 'keep cards'.", type="warning")
-        self.target_collection_obj = undo_res.restored_collection
+        self._saved_imports().pop(undo_res.snapshot_id or "", None)
+        await self.load_target_collection()
         await self.refresh_dry_run()
-        ui.notify(undo_res.message, type="positive")
+        ui.notify("The cards were already taken back with Undo Last; the import is staged again." if already_undone
+                  else undo_res.message, type="positive")
         self.trigger_refresh()
 
     def download_unparsed_report(self) -> None:
@@ -800,7 +827,7 @@ class MergeController:
                 )
             )
             with audit.batch("Collection merge", source="import"):
-                await save_collection_from_ui(merged, new_filename)
+                await create_collection_from_ui(merged, new_filename)
             ui.notify(
                 f"Merged into '{clean_name}' ({len(merged.cards)} unique cards, "
                 f"{len(merged.storage_definitions)} storages preserved).",
@@ -808,9 +835,11 @@ class MergeController:
             )
             self.refresh_collections()
             self.new_name = ""
+        except FileExistsError:
+            ui.notify("Collection already exists.", type="negative")
         except Exception as exc:
             logger.error("Merge error: %s", exc)
-            ui.notify(f"Merge failed: {exc}", type="negative")
+            ui.notify(f"Merge failed: {error_text(exc)}", type="negative")
 
 
 def import_tools_page() -> None:

@@ -1,7 +1,7 @@
 """Collection routes (``/api/v1/collections``): collections and their cards."""
 
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
 from fastapi import HTTPException, Query, status
@@ -41,16 +41,12 @@ from src.api.models import (
 )
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
+from src.core.persistence import RevisionError
 from src.services import collection_operations as ops
-from src.services.undo_service import as_logged_change
-from src.services.collection_editor import CollectionEditor
+from src.services.undo_service import log_records
 from src.services.ygo_api import ygo_service
 
-router = make_router("collections")
-
-
-async def _save_collection(collection: Collection, filename: str) -> None:
-    await _io_bound(common.persistence_manager().save_collection, collection, _safe_filename(filename))
+router = make_router("collections", common.revision_guard)
 
 
 def _find_collection_card(collection: Collection, card_id: int) -> CollectionCard:
@@ -64,86 +60,18 @@ def _matches(value: Optional[str], expected: Optional[str]) -> bool:
     return expected is None or value == expected
 
 
-def _mutation_card_data(
-    request: CardAddRequest | CardSetQuantityRequest,
-    api_card: ApiCard,
-) -> Dict[str, Any]:
-    return {
-        "card_id": request.card_id,
-        "name": api_card.name,
-        "set_code": request.set_code,
-        "rarity": request.rarity,
-        "language": request.language,
-        "condition": request.condition,
-        "first_edition": request.first_edition,
-        "storage_location": request.storage_location,
-        "image_id": request.image_id,
-        "variant_id": request.variant_id,
-    }
-
-
-ChangelogRecord = Tuple[str, Dict[str, Any], int]
-
-
-def _locked_update(filename: str, mutate: Callable[[Collection], List[ChangelogRecord]]) -> Collection:
-    """Load, change, save and log a collection while holding its file lock.
-
-    Concurrent API changes to one collection run one after the other, so none
-    is lost and the history matches the file (one entry per change).
-    """
-    safe_name = _safe_filename(filename)
-    with common.persistence_manager().collection_lock(safe_name):
-        try:
-            collection = common.persistence_manager().load_collection(safe_name)
-        except FileNotFoundError:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
-        except ValueError as exc:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
-        try:
-            records = mutate(collection)
-        except ops.OperationError as exc:
-            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
-        if not records:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-        common.persistence_manager().save_collection(collection, safe_name)
-        for action, card_data, quantity in records:
-            changelog_manager.log_change(safe_name, action, card_data, quantity)
-        return collection
-
-
 def _apply_request(
     collection: Collection,
     api_card: ApiCard,
     request: CardAddRequest | CardSetQuantityRequest,
     mode: str,
-    action: str,
-) -> List[ChangelogRecord]:
-    if request.quantity > 0:
-        ops.require_storage(collection, request.storage_location)
-    previous = CollectionEditor.get_quantity(
-        collection, api_card.id, request.variant_id, request.set_code, request.rarity, request.image_id,
-        request.language, request.condition, request.first_edition, storage_location=request.storage_location,
+) -> ops.OperationResult:
+    return ops.apply_quantity_change(
+        collection, api_card, mode=mode, set_code=request.set_code, rarity=request.rarity,
+        quantity=request.quantity, language=request.language, condition=request.condition,
+        first_edition=request.first_edition, storage_location=request.storage_location,
+        image_id=request.image_id, variant_id=request.variant_id,
     )
-    modified = CollectionEditor.apply_change(
-        collection=collection,
-        api_card=api_card,
-        set_code=request.set_code,
-        rarity=request.rarity,
-        language=request.language,
-        quantity=request.quantity,
-        condition=request.condition,
-        first_edition=request.first_edition,
-        image_id=request.image_id,
-        variant_id=request.variant_id,
-        mode=mode,
-        storage_location=request.storage_location,
-    )
-    if not modified:
-        return []
-    logged = as_logged_change(action, request.quantity, previous)  # SET -> ADD/REMOVE of the difference
-    if logged is None:
-        return []
-    return [(logged[0], _mutation_card_data(request, api_card), logged[1])]
 
 
 @router.get("/collections", response_model=CollectionListResponse)
@@ -160,12 +88,12 @@ async def get_collection(filename: str) -> Collection:
 @router.post("/collections", response_model=Collection, status_code=status.HTTP_201_CREATED)
 async def create_collection(request: CollectionCreateRequest) -> Collection:
     filename = _filename_for_collection_name(request.name)
-    existing = await _io_bound(common.persistence_manager().list_collections)
-    if filename in existing:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection already exists")
-
     collection = Collection(name=request.name.removesuffix(".json").removesuffix(".yaml").removesuffix(".yml"))
-    await _save_collection(collection, filename)
+    try:
+        await _io_bound(common.persistence_manager().create_collection, collection, filename)
+    except FileExistsError:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection already exists") from None
+    common.send_revision(filename)
     return collection
 
 
@@ -173,7 +101,10 @@ async def create_collection(request: CollectionCreateRequest) -> Collection:
 async def delete_collection(filename: str) -> MessageResponse:
     safe_name = _safe_filename(filename)
     try:
-        await _io_bound(common.persistence_manager().delete_collection, safe_name)
+        await _io_bound(common.persistence_manager().delete_collection, safe_name,
+                        common.expected_revision())
+    except RevisionError as exc:
+        raise common.revision_changed(exc) from exc
     except FileNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
     return MessageResponse(message="Collection deleted")
@@ -215,7 +146,7 @@ async def add_collection_card(filename: str, request: CardAddRequest) -> Mutatio
     _safe_filename(filename)
     api_card = await _resolve_api_card(request.card_id)
     collection = await _io_bound(
-        _locked_update, filename, lambda col: _apply_request(col, api_card, request, mode="ADD", action="ADD")
+        _locked_apply, filename, lambda col: _apply_request(col, api_card, request, mode="ADD")
     )
     return MutationResponse(modified=True, collection=collection)
 
@@ -231,7 +162,7 @@ async def set_collection_card_quantity(
     _safe_filename(filename)
     api_card = await _resolve_api_card(card_id)
     collection = await _io_bound(
-        _locked_update, filename, lambda col: _apply_request(col, api_card, request, mode="SET", action="SET")
+        _locked_apply, filename, lambda col: _apply_request(col, api_card, request, mode="SET")
     )
     return MutationResponse(modified=True, collection=collection)
 
@@ -249,64 +180,32 @@ async def delete_collection_card(
     storage_location: Optional[str] = None,
 ) -> MutationResponse:
     _safe_filename(filename)
-    api_card = await _resolve_api_card(card_id)
+    await _resolve_api_card(card_id)
 
-    def remove_matching(collection: Collection) -> List[ChangelogRecord]:
+    def remove_matching(collection: Collection) -> ops.OperationResult:
         collection_card = _find_collection_card(collection, card_id)
-        removals: List[CardSetQuantityRequest] = []
-        for variant in list(collection_card.variants):
-            if variant_id and variant.variant_id != variant_id:
-                continue
-            if not _matches(variant.set_code, set_code) or not _matches(variant.rarity, rarity):
-                continue
-            for entry in list(variant.entries):
-                if not _matches(entry.language, language):
-                    continue
-                if not _matches(entry.condition, condition):
-                    continue
-                if first_edition is not None and entry.first_edition != first_edition:
-                    continue
-                if not _matches(entry.storage_location, storage_location):
-                    continue
-                removals.append(
-                    CardSetQuantityRequest(
-                        card_id=card_id,
-                        set_code=variant.set_code,
-                        rarity=variant.rarity,
-                        quantity=0,
-                        language=entry.language,
-                        condition=entry.condition,
-                        first_edition=entry.first_edition,
-                        storage_location=entry.storage_location,
-                        image_id=variant.image_id,
-                        variant_id=variant.variant_id,
-                    )
-                )
 
-        if not removals:
+        def matches(variant: Any, entry: Any) -> bool:
+            return ((not variant_id or variant.variant_id == variant_id)
+                    and _matches(variant.set_code, set_code) and _matches(variant.rarity, rarity)
+                    and _matches(entry.language, language) and _matches(entry.condition, condition)
+                    and (first_edition is None or entry.first_edition == first_edition)
+                    and _matches(entry.storage_location, storage_location))
+
+        refs = [
+            ops.EntryRef(card_id=card_id, variant_id=variant.variant_id, condition=entry.condition,
+                         language=entry.language, first_edition=entry.first_edition,
+                         storage_location=entry.storage_location, storage_position=entry.storage_position)
+            for variant in collection_card.variants for entry in variant.entries if matches(variant, entry)
+        ]
+        if not refs:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Matching card entry not found")
+        result = ops.OperationResult(changed=True)
+        for ref in refs:
+            result.records.extend(ops.edit_entry(collection, ref, {"quantity": 0}).records)
+        return result
 
-        modified = False
-        for removal in removals:
-            modified = CollectionEditor.apply_change(
-                collection=collection,
-                api_card=api_card,
-                set_code=removal.set_code,
-                rarity=removal.rarity,
-                language=removal.language,
-                quantity=0,
-                condition=removal.condition,
-                first_edition=removal.first_edition,
-                image_id=removal.image_id,
-                variant_id=removal.variant_id,
-                mode="SET",
-                storage_location=removal.storage_location,
-            ) or modified
-        if not modified:
-            return []
-        return [("REMOVE", _mutation_card_data(removal, api_card), 0) for removal in removals]
-
-    collection = await _io_bound(_locked_update, filename, remove_matching)
+    collection = await _io_bound(_locked_apply, filename, remove_matching, "API card removal")
     return MutationResponse(modified=True, collection=collection)
 
 
@@ -345,20 +244,18 @@ def _locked_apply(
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         try:
+            pm.check_revision(safe_name, common.expected_revision())
+        except RevisionError as exc:
+            raise common.revision_changed(exc) from exc
+        try:
             result = mutate(collection)
         except ops.OperationError as exc:
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         if not result.changed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
         pm.save_collection(collection, safe_name)
-        if len(result.changelog) > 1:
-            changelog_manager.log_batch_change(safe_name, description or "API change", [
-                {"action": action, "quantity": quantity, "card_data": data}
-                for action, data, quantity in result.changelog
-            ])
-        elif result.changelog:
-            action, data, quantity = result.changelog[0]
-            changelog_manager.log_change(safe_name, action, data, quantity)
+        common.send_revision(safe_name)
+        log_records(changelog_manager, safe_name, result.records, description or "API change")
         return collection
 
 
@@ -422,7 +319,11 @@ async def rename_collection(filename: str, request: CollectionRenameRequest) -> 
     display = request.display_name.strip() if request.display_name else display_name_for(new_name)
     pm = common.persistence_manager()
     try:
-        collection = await _io_bound(pm.rename_collection, old_name, new_name, display)
+        collection = await _io_bound(pm.rename_collection, old_name, new_name, display,
+                                     common.expected_revision())
+        common.send_revision(new_name)
+    except RevisionError as exc:
+        raise common.revision_changed(exc) from exc
     except FileNotFoundError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Collection not found") from None
     except FileExistsError:
@@ -501,7 +402,7 @@ async def batch_collection_operations(filename: str, request: BatchRequest) -> B
             except ops.OperationError as exc:
                 raise ops.OperationError(f"Operation {index} ({op.op}): {exc}", status=exc.status) from exc
             total.changed = total.changed or result.changed
-            total.changelog.extend(result.changelog)
+            total.records.extend(result.records)
         return total
 
     description = request.description or f"API batch ({len(request.operations)} operations)"

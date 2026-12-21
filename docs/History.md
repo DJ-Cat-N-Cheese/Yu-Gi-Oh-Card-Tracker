@@ -85,6 +85,17 @@ elsewhere is a conflict too, so removed copies do not come back. If the file was
 deleted meanwhile, the save is refused (the old file is not recreated) and the page offers a
 reload. The history then records just the page's own change.
 
+The same move made on both sides counts once; moving the same copies to two different places
+is a conflict, so a merge never doubles cards.
+
+A collection belongs to the file it was loaded from. `PersistenceManager.save_collection`
+refuses to write it to another file (`WrongCollectionFileError`, also with `force`); a wanted
+copy needs `save_as=True`, a new collection `create_collection`, which refuses a name that is
+taken. Pages save about two seconds after an edit (`src/services/collection_autosave.py`). The
+collection and its file are fixed when the save is scheduled; waiting edits are saved before the
+page switches to another collection, after its browser tab was closed, and when the app stops.
+API clients use `ETag` and `If-Match` instead (see `docs/API.md`).
+
 ## Undo
 
 Per-collection and per-deck changelogs under `data/changelogs/` still drive the undo
@@ -104,6 +115,14 @@ written as the `ADD` or `REMOVE` of the difference to the previous quantity, so 
 restores the previous quantity (5 -> set 10 -> undo -> 5). The changelog format is unchanged.
 Older `SET` entries do not record the previous quantity; Undo refuses them with a message
 instead of guessing.
+
+Each change also carries `stacks`: every stack it touched, before and after, with quantity,
+purchase cost, dates, value and slot. Undo puts exactly that back (#608). An `EDIT` changed a
+stack's price, date or value but not the number of copies. If the stack was changed again since,
+only this change's copies and cost are reverted; if its copies are no longer there, Undo refuses.
+Entries of older versions have no `stacks`: their copies come back with an unknown price. Undo
+works on the current file under its lock (`UndoService.undo_last`), so two pages cannot undo the
+same change twice.
 
 ## Legacy changelogs
 

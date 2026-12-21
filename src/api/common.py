@@ -12,14 +12,15 @@ add ``dependencies=ADMIN``. Routers are registered in ``src/api/routes.py``.
 from __future__ import annotations
 
 import os
+from contextvars import ContextVar
 from typing import Any, Callable, List, Optional, TypeVar
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 
 from src.api.auth import require_method_scope, require_scope
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
-from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
+from src.core.persistence import PersistenceManager, RevisionError, persistence, sanitize_collection_filename
 from src.services.async_utils import io_bound
 from src.services.deck_library import DeckLibraryService, deck_library_service
 from src.services.ygo_api import ygo_service
@@ -37,9 +38,48 @@ COLLECTION_SUFFIXES = (".json", ".yaml", ".yml")
 T = TypeVar("T")
 
 
-def make_router(tag: str) -> APIRouter:
+def make_router(tag: str, *dependencies: Callable[..., Any]) -> APIRouter:
     """An ``/api/v1`` router with the default per-method scope rule."""
-    return APIRouter(prefix="/api/v1", tags=[tag], dependencies=[Depends(require_method_scope)])
+    return APIRouter(prefix="/api/v1", tags=[tag],
+                     dependencies=[Depends(require_method_scope), *map(Depends, dependencies)])
+
+
+class _Revision:
+    """What a request says about the collection it changes, and its response."""
+
+    def __init__(self, if_match: Optional[str], response: Response):
+        tags = [tag.strip().removeprefix("W/").strip('"') for tag in (if_match or "").split(",") if tag.strip()]
+        self.expected = None if not tags or "*" in tags else tags
+        self.response = response
+
+
+_revision: ContextVar[Optional[_Revision]] = ContextVar("collection_revision", default=None)
+
+
+async def revision_guard(
+    response: Response,
+    if_match: Optional[str] = Header(None, description="`ETag` of the collection you last saw. A change is refused "
+                                                       "with 412 if the collection was changed since."),
+) -> None:
+    """Router dependency: collection routes send ``ETag`` and honour ``If-Match``."""
+    _revision.set(_Revision(if_match, response))
+
+
+def expected_revision() -> Optional[List[str]]:
+    revision = _revision.get()
+    return revision.expected if revision else None
+
+
+def send_revision(filename: str) -> None:
+    """Add the collection's ``ETag`` to the response. Call it under the file's lock."""
+    revision, current = _revision.get(), persistence_manager().collection_revision(filename)
+    if revision and current:
+        revision.response.headers["ETag"] = f'"{current}"'
+
+
+def revision_changed(exc: RevisionError) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_412_PRECONDITION_FAILED, detail=str(exc),
+                         headers={"ETag": f'"{exc.current}"'})
 
 
 async def _io_bound(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
@@ -84,8 +124,16 @@ def display_name_for(name: str) -> str:
 
 async def load_collection(filename: str) -> Collection:
     safe_name = safe_collection_filename(filename)
+
+    def load() -> Collection:
+        pm = persistence_manager()
+        with pm.collection_lock(safe_name):
+            collection = pm.load_collection(safe_name)
+            send_revision(safe_name)
+            return collection
+
     try:
-        return await _io_bound(persistence_manager().load_collection, safe_name)
+        return await _io_bound(load)
     except FileNotFoundError:
         raise not_found("Collection not found") from None
     except ValueError as exc:

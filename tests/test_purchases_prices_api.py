@@ -200,7 +200,7 @@ def test_backfill_changes_only_price_and_date(stores):
     # D2: the priced stack keeps its price (only its empty date is filled); the unpriced one is filled.
     first, second = plan.rows[0]["entries"]
     assert (first["old_price"], first["new_price"], first["overwrites"]) == (5.0, 5.0, False)
-    assert (second["old_price"], second["new_price"], second["overwrites"]) == (0.0, 9.95, False)
+    assert (second["old_price"], second["new_price"], second["overwrites"]) == (None, 9.95, False)
     overwrite_plan = plan_backfill(col, items, "2026-11-03", overwrite=True)
     assert overwrite_plan.rows[0]["entries"][0]["new_price"] == 9.95 and overwrite_plan.rows[0]["entries"][0]["overwrites"]
     assert col.model_dump() == before  # planning never mutates

@@ -97,6 +97,11 @@ addressed as `{filename}` (`main.json`); decks as `/decks/{name}?folder=<path>` 
 nested folders as `Tournament/2026`). Every file and folder name is checked against path traversal
 (raw, URL-decoded and Unicode-normalized); invalid names give `400`.
 
+**Outdated data (`ETag` / `If-Match`).** Reading a collection returns its revision in the `ETag` header, and so
+does every change to its cards, entries or details. Send it back as `If-Match` with a change: if the collection
+was changed since by anyone (another client, a page, the scanner), the answer is `412` with the current `ETag`,
+and nothing is written. Without `If-Match` a change applies to the current state, as before.
+
 | Area | Routes |
 | --- | --- |
 | Collections | `GET/POST /collections`, `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |

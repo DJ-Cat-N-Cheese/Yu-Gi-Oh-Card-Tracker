@@ -36,3 +36,4 @@ This dialog allows precise management of a card's inventory.
 - **Variant Selection**: Choose Set Code, Rarity, Condition, Language, and Edition.
 - **Storage**: Assign the card to a specific Box or Binder directly from this view.
 - **Save**: Commits changes to your collection.
+- **Remove**: Takes the copies out of the selected storage, whatever slot they are in. If the copies are in several storages, choose the storage first.

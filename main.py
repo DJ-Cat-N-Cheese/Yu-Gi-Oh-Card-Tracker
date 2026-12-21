@@ -58,6 +58,9 @@ app.on_startup(audit.start_retry_worker)
 # One-time: move catalog edits made before the overlay existed into it (retries while offline).
 from src.services.ygo_api import ygo_service as _ygo_service
 app.on_startup(_ygo_service.start_overlay_migration)
+# Save edits still waiting for their delayed save, before the history worker stops.
+from src.services.collection_autosave import flush_all as _flush_collection_edits
+app.on_shutdown(_flush_collection_edits)
 app.on_shutdown(audit.stop_retry_worker)
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
