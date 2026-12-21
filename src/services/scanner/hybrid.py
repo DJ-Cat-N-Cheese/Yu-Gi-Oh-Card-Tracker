@@ -133,10 +133,21 @@ class Catalog:
         distinctive = sum(1 / counts[g] for g in winner)
         return {first} if overlap >= 5 and distinctive >= 10 else set()
 
+    def _heading_title(self, lines):
+        """Primary heading text; skip short top-border/icon noise when line 2 is a real title."""
+        if not lines:
+            return ""
+        first = normalize_card_name(lines[0])
+        if len(lines) > 1 and (len(first) < 5 or (len(first) <= 8 and not self.title_ids(first))):
+            second = normalize_card_name(lines[1])
+            if len(second) >= 5 and (self.title_ids(second) or len(first) < 5):
+                return second
+        return first
+
     def collect(self, zones):
         lines, strip = zones
         text = " ".join(lines + strip)
-        title = normalize_card_name(lines[0]) if lines else ""
+        title = self._heading_title(lines)
         codes, digits, corrections = self.resolve_reads(text)
         evidence = {"title": set(self.title_ids(title)) if len(title) >= 5 else set(),
                     "passcode": digits,
@@ -278,7 +289,7 @@ class Evidence:
 
     def observe_language(self, zones):
         if zones[0]:
-            key = normalize_card_name(zones[0][0])
+            key = self.catalog._heading_title(zones[0])
             cid, lang = self.catalog.aliases.get(key, (None, None))
             if cid and lang and len(key) >= 5:
                 self.title_languages.add(lang)

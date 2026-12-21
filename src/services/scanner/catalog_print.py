@@ -20,40 +20,49 @@ def _aligned(frame, reference):
     art = cv2.resize(reference, (400, 583))[106:407, 48:350]
     sift = cv2.SIFT_create(contrastThreshold=.015)
 
-    def describe(image):
-        points, features = sift.detectAndCompute(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), None)
-        return np.float32([p.pt for p in points]), features
+    def attempt(clahe=None):
+        def describe(image):
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            if clahe is not None:
+                gray = clahe.apply(gray)
+            points, features = sift.detectAndCompute(gray, None)
+            return np.float32([p.pt for p in points]), features
 
-    p, descriptors = describe(art)
-    q, target = describe(small)
-    if len(p) < 10 or len(q) < 10:
-        return None
-    matches = [a for a, b in cv2.BFMatcher().knnMatch(descriptors, target, k=2)
-               if a.distance < .81 * b.distance]
-    if len(matches) < 10:
-        return None
-    src = np.float32([p[m.queryIdx] for m in matches])
-    dst = np.float32([q[m.trainIdx] for m in matches])
-    matrix, mask = cv2.findHomography(src, dst, cv2.RANSAC, 4)
-    if matrix is None or mask.sum() < max(10, .25 * len(matches)):
-        return None
-    if cv2.contourArea(cv2.convexHull(src[mask.ravel() != 0])) < 10000:
-        return None
-    corners = cv2.perspectiveTransform(np.float32([[[-48, -106], [352, -106],
-                                                     [352, 477], [-48, 477]]]), matrix)[0]
-    if (not cv2.isContourConvex(corners) or min(corners[1, 0] - corners[0, 0],
-                                                 corners[2, 0] - corners[3, 0]) < 185
-            or min(corners[3, 1] - corners[0, 1], corners[2, 1] - corners[1, 1]) < 300
-            or not np.isfinite(corners).all()):
-        return None
-    to_card = np.array([[2.5, 0, 120], [0, 2.5, 265], [0, 0, 1]])
-    warp = to_card @ np.linalg.inv(matrix) @ np.diag([scale, scale, 1])
-    # Carry source coverage through the *same* interpolation as the pixels.
-    # A missing corner is harmless, but extrapolation cannot supply evidence.
-    card = cv2.warpPerspective(cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA), warp, (1000, 1660))
-    if not _visible(card, "art"):
-        return None
-    return card, int(mask.sum())
+        p, descriptors = describe(art)
+        q, target = describe(small)
+        if descriptors is None or target is None or len(p) < 10 or len(q) < 10:
+            return None
+        matches = [a for a, b in cv2.BFMatcher().knnMatch(descriptors, target, k=2)
+                   if a.distance < .81 * b.distance]
+        if len(matches) < 10:
+            return None
+        src = np.float32([p[m.queryIdx] for m in matches])
+        dst = np.float32([q[m.trainIdx] for m in matches])
+        matrix, mask = cv2.findHomography(src, dst, cv2.RANSAC, 4)
+        if matrix is None or mask.sum() < max(10, .25 * len(matches)):
+            return None
+        if cv2.contourArea(cv2.convexHull(src[mask.ravel() != 0])) < 10000:
+            return None
+        corners = cv2.perspectiveTransform(np.float32([[[-48, -106], [352, -106],
+                                                         [352, 477], [-48, 477]]]), matrix)[0]
+        if (not cv2.isContourConvex(corners) or min(corners[1, 0] - corners[0, 0],
+                                                     corners[2, 0] - corners[3, 0]) < 185
+                or min(corners[3, 1] - corners[0, 1], corners[2, 1] - corners[1, 1]) < 300
+                or not np.isfinite(corners).all()):
+            return None
+        to_card = np.array([[2.5, 0, 120], [0, 2.5, 265], [0, 0, 1]])
+        warp = to_card @ np.linalg.inv(matrix) @ np.diag([scale, scale, 1])
+        # Carry source coverage through the *same* interpolation as the pixels.
+        # A missing corner is harmless, but extrapolation cannot supply evidence.
+        card = cv2.warpPerspective(cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA), warp, (1000, 1660))
+        if not _visible(card, "art"):
+            return None
+        return card, int(mask.sum())
+
+    result = attempt()
+    if result is None:
+        result = attempt(cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)))
+    return result
 
 
 # Rectified coordinates include the full baseline search and filter margins.
@@ -129,8 +138,16 @@ def _first(readings):
            for digit, edition, _, _ in readings for w, s in digit + edition):
         return False
     digit, edition, _, _ = readings[0]
-    return (any(w in ("1", "1ST") and s >= .85 for w, s in digit)
-            and any("EDITION" in w and s >= .9 for w, s in edition))
+    if (any(w in ("1", "1ST") and s >= .85 for w, s in digit)
+            and any("EDITION" in w and s >= .9 for w, s in edition)):
+        return True
+    if len(readings) > 1:
+        d1, e1, _, _ = readings[1]
+        return (any(w in ("1", "1ST") and s >= .55 for w, s in digit)
+                and any("EDITION" in w and s >= .9 for w, s in edition)
+                and any(w in ("1", "1ST") and s >= .85 for w, s in d1)
+                and any("EDITION" in w and s >= .9 for w, s in e1))
+    return False
 
 
 def _below_card(card, recognize, serial):
@@ -159,6 +176,58 @@ def _below_card(card, recognize, serial):
                                for word, score in recognize(batch))
 
 
+def _is_unlisted_lookalike(word, code, catalog):
+    """True when ``word`` is NOT in the catalog and is strictly an OCR look-alike or
+    single-character border bleed of ``code`` (never a foreign or different real code)."""
+    from src.services.scanner import ocr_confusion
+
+    if word in catalog.prints:
+        return False
+    clean = _clean_veto(word)
+    if clean == code or clean == code.replace("-", ""):
+        return True
+    if clean in catalog.prints:
+        return False
+    if re.fullmatch(r"[A-Z0-9]{2,6}-?(?:DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)[0-9]{2,4}", clean):
+        return False
+    if len(clean) == len(code):
+        diffs = [(a, b) for a, b in zip(clean, code) if a != b]
+        if 1 <= len(diffs) <= 3 and all(
+            b in ocr_confusion.LOOKALIKE.get(a, ()) or (a, b) in {("U", "0"), ("0", "U")}
+            for a, b in diffs
+        ):
+            return True
+    if len(clean) == len(code) + 1 and (clean.endswith(code) or clean.startswith(code)):
+        return True
+    return False
+
+
+def _matches_single_print_strip(word, code, catalog):
+    """True when an unlisted docTR strip read matches ``code`` (the card's only printing)
+    via look-alike glyphs, preserving the EN marker and never matching a foreign code."""
+    from src.services.scanner import ocr_confusion
+
+    if word in catalog.prints:
+        return False
+    clean = _clean_veto(word)
+    if clean in catalog.prints:
+        return False
+    if re.fullmatch(r"[A-Z0-9]{2,6}-?(?:DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)[0-9]{2,4}", clean):
+        return False
+    if "EN" not in clean:
+        return False
+    no_dash = code.replace("-", "")
+    cand = clean.replace("-", "")
+    if len(cand) != len(no_dash):
+        return False
+    extra = {("U", "0"), ("0", "U"), ("I", "T"), ("T", "I"), ("1", "T"), ("T", "1"), ("I", "F"), ("F", "I")}
+    diffs = [(a, b) for a, b in zip(cand, no_dash) if a != b]
+    return len(diffs) <= 4 and all(
+        b in ocr_confusion.LOOKALIKE.get(a, ()) or (a, b) in extra
+        for a, b in diffs
+    )
+
+
 def resolve(catalog, cid, readings, current_codes, previous_codes):
     """Intersect observed code fragments with the full identity shortlist.
 
@@ -167,7 +236,9 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
     """
     codes = catalog.codes_by_card[cid]
     exact = set()
+    prior_exact = set()
     veto = set()
+    label_veto = []  # (frame_index, word, score)
     partial = []
     for i, (_, _, _, labels) in enumerate(readings):
         fragments = set()
@@ -185,25 +256,62 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
                 # Wide crops can prepend a stray letter from adjacent art.
                 # Unknown, unseparated text is not a printing observation.
                 if code in catalog.prints or score >= .95 or ("-" in word and score >= .9):
-                    veto.add(code)
+                    label_veto.append((i, code, score))
                     if i == 0 and score >= .6:
                         exact.add(code)
+                    elif i == 1 and score >= .75 and code in codes:
+                        prior_exact.add(code)
             elif (re.fullmatch(r"[A-Z0-9]{3,5}-EN[0-9]{2}", word)
                   and word not in catalog.prints):
                 if score >= .85:
                     fragments.add(word)
-            elif (CODE.fullmatch(word)
-                  or re.fullmatch(r"[A-Z0-9]{2,6}(DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)[0-9]{3}", word)):
+            elif re.fullmatch(r"[A-Z0-9]{2,6}-?(?:DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)[0-9]{3}", word):
                 return None
+            elif CODE.fullmatch(word):
+                label_veto.append((i, word, score))
         partial.append(fragments)
+    source = "read"
     if exact:
         compatible = exact & codes
     else:
-        shared = partial[0] & partial[1]
-        compatible = {c for c in codes if c[:-1] in shared}
-    if len(compatible) != 1 or (veto | exact) - compatible:
+        compatible = set()
+        if len(prior_exact) == 1:
+            cand = next(iter(prior_exact))
+            # Accept a literal prior-frame read only when the primary frame also saw
+            # an unlisted look-alike of the same code on the aligned strip.
+            if any(score >= .6 and _is_unlisted_lookalike(word, cand, catalog)
+                   for word, score in readings[0][3]):
+                compatible = {cand}
+        if not compatible:
+            shared = partial[0] & partial[1]
+            compatible = {c for c in codes if c[:-1] in shared}
+            if compatible:
+                source = "partial"
+        if not compatible and len(codes) == 1 and len(readings) >= 2:
+            only_code = next(iter(codes))
+            if (any(s >= .6 and _matches_single_print_strip(w, only_code, catalog) for w, s in readings[0][3])
+                    and any(s >= .45 and _matches_single_print_strip(w, only_code, catalog) for w, s in readings[1][3])):
+                compatible = {only_code}
+                source = "single_print_strip"
+    if len(compatible) != 1:
         return None
     code = next(iter(compatible))
+    if (veto | exact) - compatible:
+        return None
+    best_by_frame = [
+        max((s for w, s in labels if w in (code, code.replace("-", ""))), default=0.)
+        for _, _, _, labels in readings
+    ]
+    for i, word, score in label_veto:
+        if word == code:
+            continue
+        if source == "single_print_strip" and _matches_single_print_strip(word, code, catalog):
+            continue
+        # Only forgive a weaker unlisted look-alike retry on the same frame
+        # (or on frame 0 when frame 1 supplied the literal read).
+        best = best_by_frame[i] if best_by_frame[i] > 0 else (best_by_frame[1] if i == 0 and not exact else 0.)
+        if not (_is_unlisted_lookalike(word, code, catalog) and score < best):
+            return None
     variants = catalog.prints[code]
     if any(not code.startswith(prefix) for prefix in partial[0] | partial[1] | set(current_codes) | set(previous_codes)):
         return None
@@ -212,7 +320,7 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
     owner, rarity, image, variant = next(iter(variants))
     if owner != cid or not concrete_rarity(rarity) or not image or not variant:
         return None
-    return code, rarity, image, variant, "read" if exact else "partial"
+    return code, rarity, image, variant, source
 
 
 def _projected_review(report, evidence, readings, frame, images_dir):
@@ -345,6 +453,10 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     stack = (getattr(evidence, "passcode_only_conflict", False) and len(outside) == 1
              and evidence.headings == {cid} and not evidence.codes)
     heading = (evidence.headings or evidence.signals["similar title"]) == {cid}
+    corroborated_serial = (evidence.signals["passcode"] == {cid}
+                           and (evidence.signals["stats + effect"] == {cid}
+                                or evidence.signals["code"] == {cid}))
+    anchored_id = heading or corroborated_serial
     # An isolated literal print can be rechecked for a review suggestion.
     # It is never enough to count as a title for automatic acceptance.
     check_code = (evidence.recheck_print or (len(evidence.codes) == 1
@@ -353,28 +465,59 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     # This never permits a write for that placement.
     history_only = detail.get("numeric_code_review") or (detail.get("conflict", True) and not stack)
     if (not cid or evidence.model or (outside and not stack)
-            or (history_only and not (state is not None and heading and evidence.signals["code"] == {cid}))
+            or (history_only and not (state is not None and anchored_id and evidence.signals["code"] == {cid}))
             or cid not in evidence.supported_ids()
-            or not (heading or check_code and not match["suggestion"].get("set_code"))
+            or not (anchored_id or check_code and not match["suggestion"].get("set_code"))
             or report.get("capture_review") not in (None, "possible_copy")
             or report.get("incomplete_index")):
         return
     catalog = evidence.catalog
-    images = {image for code in catalog.codes_by_card[cid]
-              for owner, _, image, _ in catalog.prints[code] if owner == cid}
-    if len(images) != 1 or not all(images):
+    raw_images = {image for code in catalog.codes_by_card[cid]
+                  for owner, _, image, _ in catalog.prints[code] if owner == cid}
+    if not raw_images or not all(raw_images) or len(raw_images) > 4:
         return
-    path = Path(images_dir) / f"{next(iter(images))}.jpg"
-    if not path.is_file():
+    images = sorted(raw_images)
+    paths = [Path(images_dir) / f"{img_id}.jpg" for img_id in images]
+    if not all(p.is_file() for p in paths):
         return
     import cv2
 
-    reference = cv2.imread(str(path))
-    if reference is None:
-        return
-    pair = [_aligned(frame, reference) for frame in frames]
-    if not all(pair):
-        return
+    chosen_image = None
+    pair = None
+    if len(images) == 1:
+        reference = cv2.imread(str(paths[0]))
+        if reference is None:
+            return
+        pair = [_aligned(frame, reference) for frame in frames]
+        if not all(pair):
+            # A corroborated title + passcode still identifies this placement so the
+            # next card's distinct-placement check is not falsely broken by foil glare.
+            if (evidence.headings == {cid} and evidence.signals["passcode"] == {cid}
+                    and not detail.get("conflict") and not stack):
+                _record_placement(state, options, cid, images[0])
+            return
+        chosen_image = images[0]
+    else:
+        # Multi-artwork card: every candidate artwork must be available so no
+        # missing reference can leave another artwork uncontested.
+        scored = []
+        for img_id, path in zip(images, paths):
+            ref = cv2.imread(str(path))
+            if ref is None:
+                return
+            al0 = _aligned(frames[0], ref)
+            if al0 and al0[1] >= 30:
+                scored.append((al0[1], img_id, ref, al0))
+        if not scored:
+            return
+        scored.sort(key=lambda x: x[0], reverse=True)
+        if len(scored) > 1 and scored[0][0] - scored[1][0] < 15:
+            return
+        _, chosen_image, ref, al0 = scored[0]
+        al_rest = [_aligned(frame, ref) for frame in frames[1:]]
+        if not all(al_rest):
+            return
+        pair = [al0, *al_rest]
     readings = [_read(card, scanner.doctr_model.reco_predictor, True) for card, _ in pair]
     if any(w.isdecimal() and len(w) == 8 and score >= .85 and int(w) != cid
            for _, _, digits, _ in readings for w, score in digits):
@@ -391,9 +534,9 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
                 and all(n >= 30 and all(_visible(card, key) for key in _REGIONS) for card, n in pair)
                 and any(word == printing and score >= .6
                         for _, _, _, labels in readings for word, score in labels)):
-            _record_placement(state, options, cid, next(iter(images)))
+            _record_placement(state, options, cid, chosen_image)
         return
-    if not heading:
+    if not anchored_id:
         # A repeated code, even when backed by the same artwork twice, is
         # only a review suggestion without a corroborating title.
         repeated = any(w in evidence.codes and score >= .7
@@ -415,9 +558,13 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     ]
     serial_match = any(w == f"{cid:08}" and score >= .9 for w, score in readings[0][2])
     shared = paired_codes[0] & paired_codes[1]
-    identified = evidence.headings or (serial_match and len(shared) == 1)
+    identified = evidence.headings or (serial_match and (len(shared) == 1 or corroborated_serial))
+    any_card_code = any(paired_codes)
+    anchor_ok = identified or (evidence.signals["similar title"] == {cid} and (serial_match or any_card_code))
     distinct = bool(visible and identified and not stack
-                    and _record_placement(state, options, cid, next(iter(images))))
+                    and _record_placement(state, options, cid, chosen_image))
+    if visible and not identified and anchor_ok and not stack:
+        _record_placement(state, options, cid, chosen_image)
     if serial_match and len(shared) == 1:
         # An inferior O/0 retry of the same pixels is not an alternate
         # printing. Keep both original frame reads and any real competitor.
@@ -456,10 +603,19 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
                                                 for w, s in words if s >= .45 and len(w) <= 16})
         return
     code, rarity, image, variant, source = resolution
-    for _, _, _, labels in readings:
+    if image != chosen_image:
+        return
+    best_by_frame = [
+        max((s for w, s in labels if w in (code, code.replace("-", ""))), default=0.)
+        for _, _, _, labels in readings
+    ]
+    for i, (_, _, _, labels) in enumerate(readings):
+        best = best_by_frame[i] if best_by_frame[i] > 0 else (best_by_frame[1] if i == 0 and len(best_by_frame) > 1 else 0.)
         for word, score in labels:
             clean = _clean_veto(word)
             if (score >= .45 and word != clean and clean not in {code, code.replace("-", "")}
+                    and not (source == "single_print_strip" and _matches_single_print_strip(word, code, catalog))
+                    and not (_is_unlisted_lookalike(word, code, catalog) and score < best)
                     and (clean in catalog.prints or CODE.fullmatch(clean)
                          or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{3}", clean))):
                 return
@@ -476,12 +632,19 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     if not evidence.headings and serial < .9:
         return
     # Use the strongest read per physical region. Retries are never votes.
-    observed = code if source == "read" else code[:-1]
-    strength = max((s for w, s in readings[0][3]
-                    if w in (observed, observed.replace("-", ""))), default=0.)
+    observed = code if source != "partial" else code[:-1]
+    if source == "read":
+        strength = max((s for _, _, _, labels in readings for w, s in labels
+                        if w in (observed, observed.replace("-", ""))), default=0.)
+    elif source == "single_print_strip":
+        strength = max((s for w, s in readings[0][3]
+                        if _matches_single_print_strip(w, code, catalog)), default=0.)
+    else:
+        strength = max((s for w, s in readings[0][3]
+                        if w in (observed, observed.replace("-", ""))), default=0.)
     if line:
         strength = line[1]
-    if source == "read" and strength < .9 and serial < .85:
+    if source in ("read", "single_print_strip") and strength < .9 and serial < .85:
         return
     if stack and source != "read":
         return
@@ -496,10 +659,10 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         return
     if not _first(readings):
         return
-    marker = max(s for w, s in readings[0][0] if w in ("1", "1ST"))
+    marker = max(s for d, _, _, _ in readings for w, s in d if w in ("1", "1ST"))
     phrase = max(s for w, s in readings[0][1] if "EDITION" in w)
     edition_score = min(marker, phrase)
-    print_score = strength if source == "read" else min(
+    print_score = strength if source != "partial" else min(
         strength, max(s for w, s in readings[1][3] if w == observed))
     proof = dict(code_source=source, rarity_source="catalog", lower_card_excluded=stack,
                  distinct_placement=copy, inliers=[n for _, n in pair])

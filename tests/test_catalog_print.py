@@ -592,3 +592,108 @@ def test_ranked_zero_requires_unique_physical_suffix(catalog, case):
         reading[3].append((CODE, .97))
     result = cp._aligned_scores(reading, catalog, CID, code, case != "no_alias_permission")
     assert bool(result) == (case == "match")
+
+
+def test_short_top_border_noise_falls_back_to_second_line_title(catalog):
+    for noise in ("Rr", "DED RE"):
+        ev = Evidence(catalog, [[noise, "Sample Monster"], []])
+        assert ev.headings == {CID}
+        assert ev.signals["title"] == {CID}
+    # A full-length non-matching first line is not overridden by line 2.
+    ev = Evidence(catalog, [["Some Long Unrelated Heading", "Sample Monster"], []])
+    assert ev.headings == set()
+
+
+def test_weaker_unlisted_doctr_lookalike_does_not_veto_exact_read(catalog):
+    code = "PGL2-EN084"
+    catalog.codes_by_card[CID].add(code)
+    catalog.prints[code].add((CID, "Gold Rare", CID, "gold"))
+    primary = words(code, confidence=.75)
+    primary[3].extend([("PGL2-ENO84", .60), ("PGL2-EN084:", .62), ("EPGL2-EN084", .50)])
+    prior = words(code, confidence=.84)
+    prior[3].append(("PGL2-EN0845", .46))
+    resolved = cp.resolve(catalog, CID, [primary, prior], set(), set())
+    assert resolved and resolved[0] == code and resolved[1] == "Gold Rare"
+    # Foreign language code still vetoes even at lower score.
+    prior[3].append(("PGL2-DE084", .50))
+    assert cp.resolve(catalog, CID, [primary, prior], set(), set()) is None
+
+
+def test_prior_frame_literal_with_primary_lookalike_resolves(catalog):
+    code = "MAMO-EN022"
+    catalog.codes_by_card[CID].add(code)
+    catalog.prints[code].add((CID, "Ultra Rare", CID, "ultra"))
+    primary = words("MAMO-ENO22", confidence=.78)
+    prior = words(code, confidence=.85)
+    resolved = cp.resolve(catalog, CID, [primary, prior], set(), set())
+    assert resolved and resolved[0] == code
+
+
+def test_first_edition_allows_corroborated_prior_digit():
+    primary = ([("1", .59)], [("EDITION", 1.0)], [], [])
+    prior = ([("1", .90)], [("EDITION", 1.0)], [], [])
+    assert cp._first([primary, prior])
+    # Without a primary digit or with a conflicting footer, still rejected.
+    assert not cp._first([([], [("EDITION", 1.0)], [], []), prior])
+    assert not cp._first([primary, ([("1", .90)], [("LIMITED EDITION", .95)], [], [])])
+
+
+@pytest.mark.parametrize("case", ["unique", "image_mismatch", "close_margin", "missing_ref"])
+def test_multi_artwork_card_aligns_unique_winner(case, catalog, tmp_path, monkeypatch):
+    from pathlib import Path
+
+    cv2 = pytest.importorskip("cv2")
+    alt_code = "ALT1-EN001"
+    catalog.codes_by_card[CID].add(alt_code)
+    catalog.prints[alt_code].add((CID, "Secret Rare", CID + 1, "alt"))
+    (tmp_path / f"{CID}.jpg").touch()
+    if case != "missing_ref":
+        (tmp_path / f"{CID + 1}.jpg").touch()
+    evidence = Evidence(catalog, [["Sample Monster"], [CODE]])
+    evidence.add_frame([["Sample Monster"], [CODE]])
+    report = {}
+    evidence.fuse(report)
+    monkeypatch.setattr(cv2, "imread", lambda p: int(Path(p).stem))
+    if case == "image_mismatch":
+        monkeypatch.setattr(cp, "_aligned", lambda frame, ref: (1, 20) if ref == CID else (1, 80))
+    elif case == "close_margin":
+        monkeypatch.setattr(cp, "_aligned", lambda frame, ref: (1, 50) if ref == CID else (1, 40))
+    else:
+        monkeypatch.setattr(cp, "_aligned", lambda frame, ref: (1, 80) if ref == CID else (1, 20))
+    monkeypatch.setattr(cp, "_visible", lambda *_: True)
+    monkeypatch.setattr(cp, "_read", lambda *_: words(CODE))
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    cp.verify(report, evidence, [1, 2], scanner, tmp_path)
+    assert report["match_result"]["auto_accept"] is (case == "unique")
+    if case == "unique":
+        assert report["match_result"]["candidates"][0]["set_code"] == CODE
+
+
+def test_corroborated_identity_anchors_placement_chain_when_alignment_fails(catalog, tmp_path, monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    (tmp_path / f"{CID}.jpg").touch()
+    evidence = Evidence(catalog, [["Sample Monster", str(CID)], []])
+    evidence.add_frame([["Sample Monster", str(CID)], []])
+    report = {}
+    evidence.fuse(report)
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: None)
+    state = SimpleNamespace()
+    opts = dict(gate_reason="new_card", preview_page="page", placement_index=1)
+    cp.verify(report, evidence, [1, 2], None, tmp_path, options=opts, state=state)
+    assert report["match_result"]["auto_accept"] is False
+    assert state.verified_placement == ("page", 1, CID, CID)
+
+
+def test_single_print_card_lookalike_strip_resolves_only_when_unique_and_en(catalog):
+    only_code = "CORI-EN100"
+    catalog.codes_by_card[CID] = {only_code}
+    catalog.prints[only_code].add((CID, "Super Rare", CID, "super"))
+    primary = words("CORI-ENIOO", confidence=.70)
+    prior = words("CORFENTOO", confidence=.58)
+    resolved = cp.resolve(catalog, CID, [primary, prior], set(), set())
+    assert resolved and resolved[0] == only_code and resolved[4] == "single_print_strip"
+    # Foreign strip or second catalog printing must reject.
+    assert cp.resolve(catalog, CID, [words("CORI-DE100", confidence=.90), prior], set(), set()) is None
+    catalog.codes_by_card[CID].add("CORI-EN101")
+    assert cp.resolve(catalog, CID, [primary, prior], set(), set()) is None
