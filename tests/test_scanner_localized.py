@@ -157,3 +157,33 @@ def test_edit_physical_code_resets_visible_confirmations():
     panel._review_edition.set_value.assert_called_once_with(None)
     assert panel.override_language == "Unknown"
     assert panel.override_first_ed is None
+
+
+def test_physical_german_card_auto_accepts_with_confirmed_edition(monkeypatch, tmp_path):
+    np = pytest.importorskip("numpy")
+    cv2 = pytest.importorskip("cv2")
+    from types import SimpleNamespace
+    from src.services.scanner import catalog_print, finish_evidence, hybrid, localized
+
+    cid = 12345678
+    code = "SHVI-DE011"
+    printing = SimpleNamespace(set_code=code, set_rarity="Ultra Rare", image_id=cid, variant_id="de-ultra")
+    card = SimpleNamespace(id=cid, name="Schattenmonster", card_sets=[printing], desc="")
+    catalog = hybrid.Catalog({"de": [card]})
+    (tmp_path / f"{cid}.jpg").touch()
+    evidence = hybrid.Evidence(catalog, [["Schattenmonster"], [code]])
+    report = {}
+    evidence.fuse(report)
+    monkeypatch.setattr(finish_evidence, "_align", lambda *_: np.zeros((100, 100, 3), np.uint8))
+    monkeypatch.setattr(cv2, "resize", lambda img, *_: img)
+    monkeypatch.setattr(
+        catalog_print, "_read",
+        lambda *_: ([("1.", .95)], [("1. AUFLAGE", .95)], [(str(cid), .99)], [(code, .98)]),
+    )
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    localized.review(report, evidence, np.zeros((100, 100, 3), np.uint8), scanner, tmp_path)
+    match = report["match_result"]
+    assert match["auto_accept"] is True
+    assert match["language"] == "DE"
+    assert match["edition"] == "1st Edition"
+    assert match["candidates"][0]["set_code"] == code
