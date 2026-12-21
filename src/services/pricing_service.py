@@ -29,6 +29,7 @@ from src.core.utils import generate_variant_id
 from src.services.importers.models import ImportRecord, ResolvedImportItem, parse_price
 from src.services.importers.resolver import VariantResolver
 from src.services.price_history import PriceHistoryStore
+from src.services.sources import app_user_agent, refused_until, remember_refusal
 
 logger = logging.getLogger(__name__)
 
@@ -250,11 +251,14 @@ class PricingService:
                 url=url,
             )
 
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
-            'Accept-Language': 'en-US,en;q=0.9',
-        }
+        headers = {'User-Agent': app_user_agent()}
+        until = await asyncio.to_thread(refused_until, url)
+        if until:
+            return PricingFetchResult(
+                ok=False, status_code=403, error_code="HTTP_403_BLOCKED", url=url,
+                message=(f"This site refused the app and is not asked again before {until}. "
+                         "Use Cardmarket Price Guide JSON import, local saved HTML files, or YGOPRODeck price refresh instead."),
+            )
         try:
             async with aiohttp.ClientSession() as session:
                 async with session.get(url, headers=headers) as response:
@@ -263,6 +267,7 @@ class PricingService:
                     body = await response.text()
 
                     if status == 403 or _is_cloudflare_block(status, resp_headers, body):
+                        await asyncio.to_thread(remember_refusal, url, status or 403)
                         is_cf = _is_cloudflare_block(status, resp_headers, body)
                         err_code = "CLOUDFLARE_CHALLENGE" if is_cf else "HTTP_403_BLOCKED"
                         msg = (

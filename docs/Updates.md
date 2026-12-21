@@ -21,6 +21,10 @@ that was missed cannot be fetched again: the files only exist for one day.
   browser's name. There is a pause between requests and unchanged files are not downloaded again. After an error the
   source is left alone for 15 minutes, doubling up to 6 hours (1 hour without a connection), and for a day after a
   refusal.
+- **One process per data folder.** A second app on the same folder waits (`data/sources/updates.lock`, shown as
+  `other_process`) and finds the work done. If the first one crashed, the second takes over after three minutes.
+- **Pages fetched on request** (a deck from YGOPRODeck, ban lists, a price page) use the same honest name. A site that
+  refuses it is not asked again for a day, and the app says so.
 - **Currencies are never mixed.** Every file has one currency. Rates are kept by day; for a weekend the last rate
   before it is used, but none older than 7 days.
 - **Privacy.** Cardmarket's data is for this installation only. Do not publish `data/prices/` or `data/sources/`.

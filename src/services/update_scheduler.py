@@ -20,6 +20,7 @@ from src.core.actor_context import Actor, acting_as
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services.offload import io_bound
+from src.services.update_lock import UpdateLock
 from src.services.sources import SOURCES, SourceError, SourceStore, UpdateSettings, iso, now, parse_iso, read_json, write_json
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,7 @@ class UpdateScheduler:
         self.store, self.settings, self.clock = store or SourceStore(), settings or UpdateSettings(), clock
         self.start_delay, self.tick = start_delay, tick
         self.listener = listener  # told about every start, progress and end, for a shared job service
+        self.lock = UpdateLock(lambda: os.path.join(self.store.directory, "updates.lock"))
         self.running: Optional[str] = None
         self.progress = ""
         self.queue: List[str] = []
@@ -112,7 +114,7 @@ class UpdateScheduler:
             })
         return {
             "enabled": settings["enabled"] and not switched_off(), "contact": settings["contact"], "active": self._task is not None,
-            "running": self.running, "jobs": jobs,
+            "other_process": self.lock.held_by_other, "running": self.running, "jobs": jobs,
             "sources": [{
                 "key": s.key, "title": s.title, "note": s.note, "on": settings["sources"][s.key],
                 **{k: (sources.get(s.key) or {}).get(k) for k in ("last_success", "last_error", "last_error_at", "not_before")},
@@ -180,20 +182,27 @@ class UpdateScheduler:
             except Exception:
                 logger.exception("The listener for job news failed")
 
-    async def step(self) -> Optional[str]:
-        """Run the next queued or overdue job, if there is one."""
+    async def _next(self) -> Optional[str]:
         if self.queue:
-            key = self.queue.pop(0)
-        else:
-            settings = self.settings.get()
-            if not settings["enabled"] or switched_off():
-                return None
-            state, moment = await io_bound(self._state), self.clock()
-            key = next((j.key for j in self.jobs.values()
-                        if self._usable(j, settings) and self._is_due(j, state.get(j.key) or {}, moment)), None)
-        if key:
-            await self.run_job(key)
-        return key
+            return self.queue[0]
+        settings = self.settings.get()
+        if not settings["enabled"] or switched_off():
+            return None
+        state, moment = await io_bound(self._state), self.clock()
+        return next((j.key for j in self.jobs.values()
+                     if self._usable(j, settings) and self._is_due(j, state.get(j.key) or {}, moment)), None)
+
+    async def step(self) -> Optional[str]:
+        """Run the next queued or overdue job, if there is one and no other process is updating this folder."""
+        if not await self._next():
+            return None
+        async with self.lock.hold() as mine:
+            key = await self._next() if mine else None  # another process may have done it in the meantime
+            if key:
+                if key in self.queue:
+                    self.queue.remove(key)
+                await self.run_job(key)
+            return key
 
     async def _loop(self, delay: bool) -> None:
         self._wake = asyncio.Event()

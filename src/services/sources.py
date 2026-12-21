@@ -141,6 +141,22 @@ def app_user_agent() -> str:
     return UpdateSettings().header()
 
 
+def refused_until(url: str) -> Optional[str]:
+    """For pages fetched on a user's request (a deck, a ban list, a price page): the time until which their
+    site is not asked again because it refused the app, else None."""
+    until = (SourceStore().status().get(f"page:{urlsplit(url).hostname}") or {}).get("not_before")
+    moment = parse_iso(until)
+    return until if moment and moment > now() else None
+
+
+def remember_refusal(url: str, status: int) -> str:
+    """A site answered 401 or 403: leave it alone for a day. The app never tries to look like something else."""
+    until = iso(now() + timedelta(seconds=MAX_BACKOFF))
+    with SourceStore().edit_status(f"page:{urlsplit(url).hostname}") as entry:
+        entry.update(last_error=f"refused the request (HTTP {status})", last_error_at=iso(now()), not_before=until)
+    return until
+
+
 def source_enabled(source: str) -> bool:
     return UpdateSettings().get()["sources"][source]
 

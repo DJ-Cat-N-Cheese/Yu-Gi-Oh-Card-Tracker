@@ -43,6 +43,7 @@ class UpdateStatus(BaseModel):
     enabled: bool
     contact: str = Field(description="Address sent with every request, so that a source can reach the app's makers")
     active: bool = Field(description="The scheduler runs in this process")
+    other_process: bool = Field(description="Another app on the same data folder is updating; this one waits")
     running: Optional[str]
     jobs: List[UpdateJob]
     sources: List[UpdateSource]
