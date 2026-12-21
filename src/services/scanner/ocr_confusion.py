@@ -1,6 +1,6 @@
 """OCR confusion corrections against the catalog (#666).
 
-OCR confuses look-alike glyphs: 5/S, 1/I/L, 0/O/D, 8/B, 2/Z, 6/G and E/F in
+OCR confuses look-alike glyphs: 5/S, 1/I/L, 0/O/D/Q, 8/B, 2/Z, 6/G, 7/T and E/F in
 regions. A misread print code or passcode is corrected only through the
 catalog, and only when the answer is unique:
 
@@ -123,6 +123,6 @@ def correct_text(text: str, code_exists: Callable[[str], bool],
     for token in sorted(set(CODE_LIKE.findall(text))):
         out.append(correct_code(token, code_exists))
     for token in sorted(set(PASSCODE_LIKE.findall(text))):
-        if sum(c.isdigit() for c in token) >= 5:  # a word is not a passcode read
+        if sum(c.isdigit() for c in token) >= 8 - MAX_EDITS:  # a word is not a passcode read
             out.append(correct_passcode(token, passcode_exists))
     return out

@@ -78,7 +78,7 @@ def test_passcodes():
 
 
 def test_text_scan_ignores_words():
-    fixes = correct_text("SHVI-DEO11 DESTROYS 4698G4I4", exists, {46986414}.__contains__)
+    fixes = correct_text("SHVI-DEO11 DESTROYS 4698G4I4 12345ABC", exists, {46986414}.__contains__)
     assert [(f.kind, f.status) for f in fixes] == [("code", "corrected"), ("passcode", "corrected")]
 
 
@@ -133,7 +133,25 @@ def test_lab_confusion_check_uses_the_scanner_catalog(monkeypatch):
 
 
 def test_leading_zero_o_is_left_to_the_numeric_review():
-    # BOX1-ENO23: #665's numeric review owns O/0 in the number's first digit.
+    # BOX1-ENO23: #665's numeric review owns single-edit EN O/0 in the number's first digit.
     catalog = hybrid.Catalog({"en": [card(7, "Box Monster", "BOX1-EN023")]})
     evidence = hybrid.Evidence(catalog, [["Box Monster"], ["BOX1-ENO23"]])
     assert evidence.codes == {"BOX1-ENO23"} and evidence.corrections == []
+    assert evidence._corrected("BOX1-ENO23") == "BOX1-ENO23"
+
+
+def test_non_en_leading_zero_o_is_still_corrected():
+    # #665 only owns EN0xx reads; non-EN (SHVI-DEO11) must still be corrected here.
+    catalog = hybrid.Catalog({"de": [card(8, "Schattenmonster", "SHVI-DE011")]})
+    de_ev = hybrid.Evidence(catalog, [["Schattenmonster"], ["SHVI-DEO11"]])
+    assert de_ev.codes == {"SHVI-DE011"} and [c.status for c in de_ev.corrections] == ["corrected"]
+    assert de_ev._corrected("SHVI-DEO11") == "SHVI-DE011"
+
+
+@pytest.mark.parametrize("code", ["TLM-ENSE2", "ROTD-ENSP1", "BLAR-EN10K"])
+def test_exact_special_product_codes_are_kept_in_hybrid_reads(code):
+    catalog = hybrid.Catalog({"en": [card(9, "Promo Dragon", code)]})
+    evidence = hybrid.Evidence(catalog, [["Promo Dragon"], [code]])
+    assert evidence.codes == {code}
+    assert evidence.signals["code"] == {9}
+    assert evidence.corrections == []

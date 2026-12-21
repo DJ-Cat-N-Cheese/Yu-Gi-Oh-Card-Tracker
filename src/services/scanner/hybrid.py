@@ -183,7 +183,11 @@ class Catalog:
         digits = {int(p) for p in re.findall(r"\b[0-9]{8}\b", text) if int(p) in self.cards}
         corrections = []
         for fix in ocr_confusion.correct_text(upper, self.prints.__contains__, self.cards.__contains__):
-            if fix.status in ("exact", "unknown"):
+            if fix.status == "unknown":
+                continue
+            if fix.status == "exact":
+                if fix.kind == "code":
+                    codes.add(fix.value)
                 continue
             if fix.kind == "code" and _numeric_zero_alias(fix):
                 continue  # #665 owns O/0 in the number's leading digit (exact read + competitor checks)
@@ -200,12 +204,17 @@ class Catalog:
         return codes, digits, corrections
 
 
+_EN_LEADING_ZERO = re.compile(r"[A-Z0-9]{2,6}-EN0[0-9]{2}")
+
+
 def _numeric_zero_alias(fix):
-    """A read whose number starts with O read for 0 (``BOX1-ENO23``): _review_numeric_code and
-    catalog_print own that case, with their exact-read and competitor checks (#665)."""
+    """An EN read whose 3-digit number starts with O read for 0 (``BOX1-ENO23``):
+    _review_numeric_code and catalog_print own that case, with their exact-read and
+    competitor checks (#665)."""
     read = fix.read
     return (len(read) >= 3 and read[-3] == "O"
-            and any(len(o) == len(read) and o[-3] == "0" for o in fix.options if o != read))
+            and any(_EN_LEADING_ZERO.fullmatch(o) and len(o) == len(read)
+                    for o in fix.options if o != read))
 
 
 def enhance(frame):
@@ -281,7 +290,7 @@ class Evidence:
 
     def add_frame(self, zones, *, same_photo=False):
         signals, codes, scores, corrections = self.catalog.collect(zones)
-        self.corrections.extend(c for c in corrections if c.as_dict() not in [x.as_dict() for x in self.corrections])
+        self.corrections.extend(c for c in corrections if c not in self.corrections)
         self.observe_language(zones)
         repeated_prior = self.frames > 1
         if same_photo:
@@ -353,7 +362,9 @@ class Evidence:
     def _corrected(self, value):
         """``value`` after confusion correction when it has exactly one real look-alike."""
         fix = ocr_confusion.correct_code(value, self.catalog.prints.__contains__)
-        return fix.value if fix.status == "corrected" else value
+        if fix.status == "corrected" and not _numeric_zero_alias(fix):
+            return fix.value
+        return value
 
     def exact_ids(self):
         return set().union(*(self.signals[k] for k in EXACT))

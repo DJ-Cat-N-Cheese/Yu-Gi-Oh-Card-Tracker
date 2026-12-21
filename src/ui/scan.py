@@ -3785,7 +3785,7 @@ class ScanPage:
             labels = {"exact": "in catalog", "corrected": "corrected (only real look-alike)",
                       "ambiguous": "ambiguous: review", "unknown": "not in catalog",
                       "numeric_zero": "O/0 numeric review"}
-            ui.label("OCR confusion check (5/S, 1/I/L, 0/O/D, 8/B, 2/Z, 6/G, 7/T, E/F)").classes('text-sm font-bold text-gray-300')
+            ui.label("OCR confusion check (5/S, 1/I/L, 0/O/D/Q, 8/B, 2/Z, 6/G, 7/T, E/F)").classes('text-sm font-bold text-gray-300')
             ui.table(columns=[{"name": k, "label": k, "field": k, "align": "left"}
                               for k in ("kind", "read", "result", "used", "real options")],
                      rows=[{"kind": f["kind"], "read": f["read"], "result": labels.get(f["status"], f["status"]),
