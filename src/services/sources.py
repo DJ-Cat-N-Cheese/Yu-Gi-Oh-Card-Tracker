@@ -1,0 +1,408 @@
+"""Outside data sources of the automatic updates: settings, one polite client, checked downloads, status.
+
+* :class:`UpdateSettings`: what may run (``config.json``, key ``updates``).
+* :class:`SourceStore`: ``data/sources/``: the last good download of every document (gzip) and ``status.json``.
+* :class:`SourceClient`: every request of the automatic updates goes through it. One request at a time per
+  source, a minimum pause, ``Retry-After`` respected, backing off up to a day. A 401/403 stops the source until
+  the next day; a block is never worked around. A download is staged, checked, and only then swapped in, so a
+  failed one leaves the old data in place.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gzip
+import json
+import logging
+import os
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from typing import Any, Awaitable, Callable, Dict, Iterator, List, Mapping, Optional
+from urllib.parse import urlsplit
+
+from src.core.file_locks import lock_for
+from src.services.offload import io_bound
+
+logger = logging.getLogger(__name__)
+
+SOURCES_DIR = os.path.join("data", "sources")
+APP_NAME = "OpenYuGi/1.0"
+DEFAULT_CONTACT = "https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker"  # the public repository
+MAX_BYTES = 200 * 1024 * 1024
+MAX_SHRINK = 0.05  # a download with this much less than the last good one is refused
+MAX_BACKOFF = 24 * 3600
+FIRST_BACKOFF = 15 * 60
+
+
+@dataclass(frozen=True)
+class Source:
+    key: str
+    title: str
+    hosts: tuple
+    pause: float  # seconds between two requests
+    note: str = ""
+
+
+SOURCES: Dict[str, Source] = {s.key: s for s in (
+    Source("ygoprodeck", "YGOPRODeck", ("db.ygoprodeck.com",), 0.5, "Cards, printings, texts, OCG and Goat ban lists"),
+    Source("yugipedia", "Yugipedia", ("yugipedia.com",), 1.1, "Set lists, regional codes, artworks, release dates; "
+                                                              "text CC BY-SA 4.0"),
+    Source("cardmarket", "Cardmarket price guide", ("downloads.s3.cardmarket.com",), 2.0,
+           "Published files with prices in EUR, for private use in this app only"),
+    Source("tcgcsv", "TCGCSV", ("tcgcsv.com",), 0.2, "TCGplayer prices in USD"),
+    Source("konami", "Konami", ("www.yugioh-card.com",), 6.0,
+           "TCG ban list and Genesys points only: weekly, daily around an announced date"),
+)}
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def iso(value: datetime) -> str:
+    return value.astimezone(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def parse_iso(value: Optional[str]) -> Optional[datetime]:
+    try:
+        parsed = datetime.fromisoformat((value or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+# --------------------------------------------------------------------------- settings
+
+
+class UpdateSettings:
+    """``config.json`` → ``updates``. Unknown or damaged values fall back to the defaults."""
+
+    KEY = "updates"
+
+    def __init__(self, manager: Any = None):
+        self._manager = manager
+
+    @property
+    def manager(self) -> Any:
+        if self._manager is None:
+            from src.core.config import config_manager
+
+            return config_manager
+        return self._manager
+
+    def _stored(self) -> Dict[str, Any]:
+        value = self.manager.config.get(self.KEY)
+        return value if isinstance(value, dict) else {}
+
+    def get(self) -> Dict[str, Any]:
+        stored = self._stored()
+        chosen = stored.get("sources") if isinstance(stored.get("sources"), dict) else {}
+        contact = stored.get("contact")
+        return {
+            "enabled": stored.get("enabled") is not False,
+            "contact": contact.strip() if isinstance(contact, str) and contact.strip() else DEFAULT_CONTACT,
+            "sources": {key: chosen.get(key) is not False for key in SOURCES},
+        }
+
+    def update(self, *, enabled: Optional[bool] = None, contact: Optional[str] = None,
+               sources: Optional[Mapping[str, bool]] = None) -> Dict[str, Any]:
+        """Change the given settings. ValueError for an unknown source or a header that cannot be sent."""
+        unknown = set(sources or {}) - set(SOURCES)
+        if unknown:
+            raise ValueError(f"Unknown source: {', '.join(sorted(unknown))}")
+        if contact is not None and (len(contact) > 200 or not contact.isascii() or not contact.isprintable()):
+            raise ValueError("Use at most 200 plain characters without line breaks")
+        manager = self.manager
+        with manager._lock:
+            stored = dict(self._stored())
+            if enabled is not None:
+                stored["enabled"] = bool(enabled)
+            if contact is not None:
+                stored["contact"] = contact.strip()
+            if sources:
+                kept = stored.get("sources") if isinstance(stored.get("sources"), dict) else {}
+                stored["sources"] = {**kept, **{k: bool(v) for k, v in sources.items()}}
+            manager.config[self.KEY] = stored
+            manager.save_config()
+        return self.get()
+
+    def header(self) -> str:
+        """The User-Agent of every request: the app's name and where to reach its makers. Never a browser's."""
+        return f"{APP_NAME} (self-hosted card collection app; +{self.get()['contact']})"
+
+
+def app_user_agent() -> str:
+    return UpdateSettings().header()
+
+
+def source_enabled(source: str) -> bool:
+    return UpdateSettings().get()["sources"][source]
+
+
+# --------------------------------------------------------------------------- store
+
+
+class SourceError(Exception):
+    """A source could not be read; nothing was changed. ``retry_at``: not before this time."""
+
+    def __init__(self, source: str, message: str, retry_at: Optional[datetime] = None):
+        super().__init__(f"{SOURCES[source].title if source in SOURCES else source}: {message}")
+        self.source, self.retry_at = source, retry_at
+
+
+def write_atomic(path: str, data: bytes) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    part = f"{path}.part"
+    with open(part, "wb") as handle:
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.replace(part, path)
+
+
+def write_json(path: str, value: Any, compact: bool = False) -> None:
+    layout: Dict[str, Any] = {"separators": (",", ":")} if compact else {"indent": 1, "sort_keys": True}
+    write_atomic(path, json.dumps(value, ensure_ascii=False, **layout).encode("utf-8"))
+
+
+def read_json(path: str) -> Optional[Any]:
+    """The document, or None if it is missing or damaged (it is then built again)."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as exc:
+        logger.error("Could not read %s: %s", path, exc)
+        return None
+
+
+class SourceStore:
+    def __init__(self, directory: Optional[str] = None):
+        self._directory = directory
+
+    @property
+    def directory(self) -> str:
+        return self._directory or SOURCES_DIR
+
+    @property
+    def status_path(self) -> str:
+        return os.path.join(self.directory, "status.json")
+
+    def document_path(self, name: str) -> str:
+        return os.path.join(self.directory, f"{name}.json.gz")
+
+    def read(self, name: str) -> Optional[Any]:
+        """The last good download, or None."""
+        try:
+            with gzip.open(self.document_path(name), "rb") as handle:
+                return json.loads(handle.read())
+        except FileNotFoundError:
+            return None
+        except (OSError, EOFError, ValueError) as exc:
+            logger.error("Stored download %s is damaged: %s", name, exc)
+            return None
+
+    def write(self, name: str, body: bytes) -> None:
+        write_atomic(self.document_path(name), gzip.compress(body, 6, mtime=0))
+
+    def status(self) -> Dict[str, Any]:
+        value = read_json(self.status_path)
+        return value if isinstance(value, dict) else {}
+
+    @contextmanager
+    def edit_status(self, source: str) -> Iterator[Dict[str, Any]]:
+        with lock_for(self.status_path):
+            status = self.status()
+            entry = status.setdefault(source, {})
+            yield entry
+            write_json(self.status_path, status)
+
+
+# --------------------------------------------------------------------------- client
+
+
+@dataclass
+class Response:
+    status: int
+    headers: Mapping[str, str]
+    body: bytes
+
+
+Transport = Callable[[str, Optional[Mapping[str, Any]], Mapping[str, str]], Awaitable[Response]]
+
+
+async def aiohttp_transport(url: str, params: Optional[Mapping[str, Any]], headers: Mapping[str, str]) -> Response:
+    """One GET. Redirects are not followed: a source that moved is reported, not chased to another host."""
+    import aiohttp
+
+    timeout = aiohttp.ClientTimeout(total=300, sock_connect=30, sock_read=60)
+    async with aiohttp.ClientSession(headers=dict(headers), timeout=timeout) as session:
+        async with session.get(url, params=params, allow_redirects=False) as response:
+            chunks: List[bytes] = []
+            size = 0
+            async for chunk in response.content.iter_chunked(256 * 1024):
+                size += len(chunk)
+                if size > MAX_BYTES:
+                    raise ValueError("the download is larger than expected")
+                chunks.append(chunk)
+            return Response(response.status, dict(response.headers), b"".join(chunks))
+
+
+@dataclass
+class Checked:
+    """What a check found in a parsed download. ``count`` is compared with the last good one."""
+    count: int
+    problem: Optional[str] = None
+
+
+class SourceClient:
+    def __init__(self, store: Optional[SourceStore] = None, settings: Optional[UpdateSettings] = None,
+                 transport: Optional[Transport] = None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 clock: Callable[[], datetime] = now):
+        self.store = store or SourceStore()
+        self.settings = settings or UpdateSettings()
+        self.transport = transport or aiohttp_transport
+        self.sleep, self.clock = sleep, clock
+        self._last: Dict[str, float] = {}
+        self._locks: Dict[str, asyncio.Lock] = {}
+        self._held: Dict[str, tuple] = {}  # downloads checked but not yet stored
+
+    @staticmethod
+    def source_for(url: str) -> Source:
+        parts = urlsplit(url)
+        for source in SOURCES.values():
+            if parts.scheme == "https" and (parts.hostname or "").lower() in source.hosts:
+                return source
+        raise ValueError(f"Refusing to fetch from an unknown address: {parts.scheme}://{parts.hostname}")
+
+    def blocked_until(self, source: str) -> Optional[datetime]:
+        until = parse_iso((self.store.status().get(source) or {}).get("not_before"))
+        return until if until and until > self.clock() else None
+
+    async def get(self, url: str, params: Optional[Mapping[str, Any]] = None,
+                  headers: Optional[Mapping[str, str]] = None) -> Response:
+        """One request. SourceError when the source is off, backing off, or answers with an error."""
+        source = self.source_for(url)
+        if not self.settings.get()["sources"][source.key]:
+            raise SourceError(source.key, "switched off")
+        async with self._locks.setdefault(source.key, asyncio.Lock()):
+            until = await io_bound(self.blocked_until, source.key)
+            if until:
+                raise SourceError(source.key, f"waiting until {iso(until)}", until)
+            pause = source.pause - (time.monotonic() - self._last.get(source.key, float("-inf")))
+            if pause > 0:
+                await self.sleep(pause)
+            try:
+                response = await self.transport(url, params, {"User-Agent": self.settings.header(), **(headers or {})})
+            except Exception as exc:
+                raise await self._failed(source.key, f"no answer ({type(exc).__name__}: {exc})"[:300]) from exc
+            finally:
+                self._last[source.key] = time.monotonic()
+            status = response.status
+            if status in (401, 403):
+                raise await self._failed(source.key, f"refused the request (HTTP {status})", refused=True)
+            if status == 429 or status >= 500 or self._lagging(response):
+                raise await self._failed(source.key, f"busy (HTTP {status})", retry_after=self._retry_after(response))
+            if status not in (200, 304):
+                raise await self._failed(source.key, f"unexpected answer (HTTP {status})")
+        return response
+
+    @staticmethod
+    def _lagging(response: Response) -> bool:
+        return response.body[:200].lstrip().startswith(b'{"error"') and b'"maxlag"' in response.body[:400]
+
+    def _retry_after(self, response: Response) -> Optional[float]:
+        value = next((v for k, v in response.headers.items() if k.lower() == "retry-after"), None)
+        if not value:
+            return None
+        try:
+            return float(value)
+        except ValueError:
+            pass
+        try:
+            return (parsedate_to_datetime(value) - self.clock()).total_seconds()
+        except (TypeError, ValueError):
+            return None
+
+    async def _failed(self, source: str, message: str, retry_after: Optional[float] = None,
+                      refused: bool = False) -> SourceError:
+        def record() -> datetime:
+            moment = self.clock()
+            with self.store.edit_status(source) as entry:
+                entry["failures"] = int(entry.get("failures") or 0) + 1
+                wait = float(MAX_BACKOFF) if refused else min(
+                    float(MAX_BACKOFF), max(retry_after or 0.0, FIRST_BACKOFF * 2.0 ** min(entry["failures"] - 1, 10)))
+                until = moment + timedelta(seconds=wait)
+                entry.update(last_error=message, last_error_at=iso(moment), not_before=iso(until))
+            return until
+
+        return SourceError(source, message, await io_bound(record))
+
+    async def succeeded(self, source: str) -> None:
+        def record() -> None:
+            with self.store.edit_status(source) as entry:
+                entry.update(last_success=iso(self.clock()), failures=0)
+                for key in ("last_error", "last_error_at", "not_before"):
+                    entry.pop(key, None)
+
+        await io_bound(record)
+
+    async def json(self, url: str, params: Optional[Mapping[str, Any]] = None) -> Any:
+        """A small JSON answer that is not kept."""
+        response = await self.get(url, params)
+        try:
+            return await io_bound(json.loads, response.body)
+        except ValueError as exc:
+            raise await self._failed(self.source_for(url).key, "the answer is not JSON") from exc
+
+    async def download(self, name: str, url: str, params: Optional[Mapping[str, Any]] = None, *,
+                       check: Callable[[Any], Checked], accept_smaller: bool = False) -> Optional[Any]:
+        """Download, check and hold a document without storing it: call :meth:`keep` once it was used.
+        None when the source says that nothing changed. A download that fails its check, or has more than 5 %
+        fewer entries than the last good one, raises SourceError and leaves the old one in place."""
+        source = self.source_for(url).key
+        entry = ((await io_bound(self.store.status)).get(source) or {}).get("documents", {}).get(name) or {}
+        headers = {}
+        if os.path.exists(self.store.document_path(name)):
+            headers = {h: entry[k] for h, k in (("If-None-Match", "etag"), ("If-Modified-Since", "modified"))
+                       if entry.get(k)}
+        response = await self.get(url, params, headers)
+        if response.status == 304:
+            await self.succeeded(source)
+            return None
+
+        def examine() -> Any:
+            value = json.loads(response.body)
+            found = check(value)
+            if found.problem:
+                raise ValueError(found.problem)
+            before = int(entry.get("count") or 0)
+            if before and found.count < before * (1 - MAX_SHRINK) and not accept_smaller:
+                raise ValueError(f"only {found.count} entries, the last good download had {before}")
+            return value, found.count
+
+        try:
+            value, count = await io_bound(examine)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise await self._failed(source, f"download refused: {exc}"[:300]) from exc
+        header = {k.lower(): v for k, v in response.headers.items()}
+        self._held[name] = (source, response.body, {
+            "count": count, "etag": header.get("etag"), "modified": header.get("last-modified"),
+            "fetched_at": iso(self.clock()), "bytes": len(response.body)})
+        return value
+
+    async def keep(self, name: str) -> None:
+        """Swap a held download in as the last good one."""
+        source, body, meta = self._held.pop(name)
+
+        def store() -> None:
+            self.store.write(name, body)
+            with self.store.edit_status(source) as entry:
+                entry.setdefault("documents", {})[name] = meta
+
+        await io_bound(store)
+        await self.succeeded(source)
