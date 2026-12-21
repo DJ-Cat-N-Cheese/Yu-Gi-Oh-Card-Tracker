@@ -43,7 +43,6 @@ import functools
 import inspect
 import random
 import weakref
-from nicegui import run  # noqa: F401  (tests patch ygo_api.run.io_bound)
 from src.services.async_utils import io_bound
 
 API_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php"

@@ -81,6 +81,11 @@ class AuthService:
 
         self.config_manager.set_auth_credentials(username, password_hash)
 
+    @staticmethod
+    def credentials_managed() -> bool:
+        """Whether environment variables set the account, so that saved changes would have no effect."""
+        return bool(os.environ.get("OPENYUGI_ADMIN_USERNAME") or os.environ.get("OPENYUGI_ADMIN_PASSWORD_HASH"))
+
     def revision(self) -> str:
         """Identify the active credentials so changes invalidate older sessions."""
         payload = f"{self.config_manager.get_auth_username()}\0{self.config_manager.get_auth_password_hash()}"

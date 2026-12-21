@@ -38,14 +38,15 @@ BACKUPS_DIR_NAME = "backups"
 # Never in a bundle, never overwritten by a restore: secrets and machine-local state.
 SECRET_NAMES = frozenset({".storage_secret", "api_keys.json", ".api_keys.json.lock", "config.json"})
 LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME, "review_queue.json.frames"})
-# Local safety copies of the catalog overlay (#591): rebuilt from overlay.json after a restore.
-LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json"})
+# The overlay's safety copy (#591) is rebuilt from overlay.json after a restore; signed-in
+# browsers belong to this instance (matched by path: a collection may be called "sessions").
+LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "sessions.json"})
 LOCAL_ONLY_TREES = ("db/pre_overlay/",)
 # ...except the migration reports kept there: the review list of possible deletions travels.
 MIGRATION_REPORT = re.compile(r"db/pre_overlay/migration_report_[a-z0-9]{1,8}\.json")
 IMAGE_CACHE_DIR = "images"
 # Moved from the old data/ into the restored one: secrets and local-only folders.
-CARRY_OVER = (".storage_secret", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
+CARRY_OVER = (".storage_secret", "sessions.json", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
 
 # Bundle format migrations: {from_version: fn(staging_dir, manifest)} upgrades an older
 # bundle's files to the next version after extraction. Empty while FORMAT_VERSION == 1.

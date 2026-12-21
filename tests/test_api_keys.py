@@ -1,4 +1,3 @@
-import asyncio
 import json
 import logging
 import stat
@@ -8,10 +7,8 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from nicegui.storage import set_storage_secret
 
 import main
-from nicegui import run as nicegui_run
 
 from src import cli
 from src.api import auth_routes, common
@@ -27,8 +24,9 @@ from src.core.models import Collection
 from src.core.persistence import PersistenceManager
 from src.services import auth_middleware
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter, scope_allows
-from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY, auth_service
-from src.ui import auth as ui_auth
+from src.services.auth_service import auth_service
+from src.web import sessions
+from src.web.sessions import SessionStore
 
 
 # --------------------------------------------------------------------------- service
@@ -179,20 +177,6 @@ def test_failed_attempt_limiter_blocks_and_expires(monkeypatch):
     assert limiter.retry_after('1.2.3.4') == 0
 
 
-def test_login_rate_limit(monkeypatch):
-    limiter = FailedAttemptLimiter(max_failures=2, window_seconds=60)
-    monkeypatch.setattr(ui_auth, 'login_limiter', limiter)
-    monkeypatch.setattr(ui_auth.auth_service, 'authenticate', lambda user, password: password == 'right')
-
-    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'wrong') == (False, 0)
-    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'right') == (True, 0)  # success resets
-    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'wrong') == (False, 0)
-    assert ui_auth.authenticate_with_rate_limit('ip', 'admin', 'wrong') == (False, 0)
-    authenticated, retry_after = ui_auth.authenticate_with_rate_limit('ip', 'admin', 'right')
-    assert not authenticated and retry_after > 0
-    assert ui_auth.authenticate_with_rate_limit('other-ip', 'admin', 'right') == (True, 0)
-
-
 # --------------------------------------------------------------------------- actor context
 
 
@@ -214,7 +198,6 @@ def test_actor_context_defaults_and_restores():
 @pytest.fixture
 def api(tmp_path, monkeypatch):
     """main.app with isolated key store, collections and limiter."""
-    set_storage_secret('test-storage-secret-that-is-at-least-32-characters')
     key_service = ApiKeyService(tmp_path / 'api_keys.json')
     monkeypatch.setattr(auth_middleware, 'api_key_service', key_service)
     monkeypatch.setattr(auth_routes, 'api_key_service', key_service)
@@ -234,13 +217,6 @@ def api(tmp_path, monkeypatch):
         return original_list_collections()
 
     monkeypatch.setattr(test_persistence, 'list_collections', list_collections)
-
-    async def threaded_io_bound(func, *args, **kwargs):
-        # Same mechanism as nicegui.run.io_bound: run_in_executor (no context copy).
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
-
-    monkeypatch.setattr(nicegui_run, 'io_bound', threaded_io_bound)
 
     client = TestClient(main.app, follow_redirects=False)
     keys = {scope: key_service.create_key(f'{scope}-key', scope).key for scope in ('read', 'write', 'admin')}
@@ -264,7 +240,7 @@ def test_read_key_can_get_but_not_mutate(api):
     ):
         response = api.client.request(method, path, headers=headers, json=body)
         assert response.status_code == 403, (method, path)
-        assert response.json() == {'detail': "Insufficient scope: requires 'write'"}
+        assert response.json() == {'detail': "Insufficient scope: requires 'write'", 'code': 'forbidden'}
 
 
 def test_write_key_can_mutate_collections_but_not_admin_routes(api):
@@ -295,7 +271,7 @@ def test_write_key_can_mutate_collections_but_not_admin_routes(api):
     ):
         response = api.client.request(method, path, headers=headers, json=body)
         assert response.status_code == 403, (method, path)
-        assert response.json() == {'detail': "Insufficient scope: requires 'admin'"}
+        assert response.json() == {'detail': "Insufficient scope: requires 'admin'", 'code': 'forbidden'}
 
 
 def test_admin_key_manages_keys_and_new_key_value_is_returned_once(api):
@@ -328,7 +304,7 @@ def test_revoked_expired_and_invalid_keys_get_401(api):
     for key in (api.keys['read'], expiring.key, 'oyk_00000000_bogus', 'garbage'):
         response = api.client.get('/api/v1/collections', headers=bearer(key))
         assert response.status_code == 401
-        assert response.json() == {'detail': 'Invalid API key'}
+        assert response.json() == {'detail': 'Invalid API key', 'code': 'invalid_api_key'}
         assert response.headers['www-authenticate'].startswith('Bearer')
 
 
@@ -337,7 +313,8 @@ def test_repeated_failed_key_auth_is_rate_limited_but_valid_keys_still_work(api)
         assert api.client.get('/api/v1/collections', headers=bearer('oyk_x_bad')).status_code == 401
     blocked = api.client.get('/api/v1/collections', headers=bearer('oyk_x_bad'))
     assert blocked.status_code == 429
-    assert blocked.json() == {'detail': 'Too many failed authentication attempts'}
+    assert blocked.json() == {'detail': 'Too many failed authentication attempts',
+                              'code': 'too_many_requests'}
     assert int(blocked.headers['retry-after']) > 0
     # D1: a valid key from the throttled address is never locked out.
     assert api.client.get('/api/v1/collections', headers=bearer(api.keys['read'])).status_code == 200
@@ -348,21 +325,14 @@ def test_unreadable_key_store_returns_503_without_counting_failures(api):
     for _ in range(7):
         response = api.client.get('/api/v1/collections', headers=bearer(api.keys['read']))
         assert response.status_code == 503
-        assert response.json() == {'detail': 'API key store unavailable'}
+        assert response.json() == {'detail': 'API key store unavailable', 'code': 'unavailable'}
     assert auth_middleware.api_key_auth_limiter.retry_after('testclient') == 0
-
-
-def test_bearer_keys_do_not_open_ui_pages_or_static_files(api):
-    for path in ('/', '/settings', '/images/1.jpg'):
-        response = api.client.get(path, headers=bearer(api.keys['admin']))
-        assert response.status_code == 303
-        assert response.headers['location'].startswith('/login?next=')
 
 
 def test_missing_credentials_unchanged(api):
     response = api.client.get('/api/v1/collections')
     assert response.status_code == 401
-    assert response.json() == {'detail': 'Not authenticated'}
+    assert response.json() == {'detail': 'Not authenticated', 'code': 'not_authenticated'}
     response = api.client.get('/api/v1/collections', headers={'Authorization': 'Basic Zm9vOmJhcg=='})
     assert response.status_code == 401
 
@@ -372,7 +342,8 @@ def test_api_docs_require_auth_and_list_routes_with_bearer_scheme(api):
     assert api.client.get('/api/openapi.json').status_code == 401
 
     docs = api.client.get('/api/docs', headers=bearer(api.keys['read']))
-    assert docs.status_code == 200 and 'swagger' in docs.text.lower()
+    assert docs.status_code == 200 and '/api/v1/collections/{filename}' in docs.text
+    assert '<script' not in docs.text  # nothing loaded from other sites
     schema = api.client.get('/api/openapi.json', headers=bearer(api.keys['read'])).json()
     assert '/api/v1/collections' in schema['paths'] and '/api/v1/keys' in schema['paths']
     assert any(scheme['type'] == 'http' for scheme in schema['components']['securitySchemes'].values())
@@ -394,28 +365,24 @@ def test_actor_context_for_api_key_requests(api):
 
 
 @pytest.fixture
-def session(monkeypatch):
-    """Pretend the browser holds an authenticated NiceGUI session."""
-    user = {AUTH_SESSION_KEY: True, AUTH_REVISION_KEY: auth_service.revision()}
-    monkeypatch.setattr(auth_middleware, 'app', SimpleNamespace(storage=SimpleNamespace(user=user)))
-    return user
+def session(api, monkeypatch, tmp_path):
+    """The client also holds the cookie of a signed-in browser."""
+    store = SessionStore(tmp_path / 'sessions.json')
+    monkeypatch.setattr(sessions, 'session_store', store)
+    api.client.cookies.set(sessions.COOKIE_NAME, store.create('Test browser'))
+    return store
 
 
-def test_session_auth_for_api_is_unchanged_and_has_admin_scope(api, session):
+def test_session_has_admin_scope_and_the_user_as_actor(api, session):
     username = auth_service.config_manager.get_auth_username()
+    web = {'X-OpenYuGi-Client': 'web'}
     assert api.client.get('/api/v1/collections').status_code == 200
-    assert api.client.post('/api/v1/collections', json={'name': 'Session'}).status_code == 201
-    assert api.client.get('/api/v1/keys').status_code == 200
-    me = api.client.get('/api/v1/auth/me').json()
-    assert me == {'kind': 'user', 'name': username, 'scope': 'admin', 'key_id': None, 'source': 'api'}
     assert api.seen_actors[-1] == Actor(kind='user', name=username, source='api')
+    assert api.client.post('/api/v1/collections', json={'name': 'Session'}, headers=web).status_code == 201
+    assert api.client.get('/api/v1/keys').status_code == 200
+    me = api.client.get('/api/v1/auth/me', headers=web).json()
+    assert me == {'kind': 'user', 'name': username, 'scope': 'admin', 'key_id': None, 'source': 'ui'}
     assert api.client.get('/api/docs').status_code == 200
-
-
-def test_stale_session_revision_is_rejected(api, session):
-    session[AUTH_REVISION_KEY] = 'old-revision'
-    assert api.client.get('/api/v1/collections').status_code == 401
-    assert api.client.get('/settings').status_code == 303
 
 
 def test_explicit_bearer_takes_precedence_over_session(api, session):
@@ -533,7 +500,7 @@ def test_read_key_cannot_mutate_through_a_router_without_declared_scope(api):
     try:
         response = client.post('/api/v1/purchases', headers=bearer(api.keys['read']))
         assert response.status_code == 403
-        assert response.json() == {'detail': "Insufficient scope: requires 'write'"}
+        assert response.json() == {'detail': "Insufficient scope: requires 'write'", 'code': 'forbidden'}
         assert client.get('/api/v1/purchases', headers=bearer(api.keys['read'])).status_code == 200
         assert client.post('/api/v1/purchases', headers=bearer(api.keys['write'])).status_code == 200
         assert client.post('/api/v1/admin-thing', headers=bearer(api.keys['write'])).status_code == 403

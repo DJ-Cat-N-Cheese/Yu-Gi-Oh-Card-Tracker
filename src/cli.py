@@ -9,6 +9,7 @@ Run from the OpenYuGi root directory (where ``data/`` lives)::
     python -m src.cli backup verify FILE
     python -m src.cli backup restore FILE [--mode replace|merge] [--yes]   (dry run without --yes)
     python -m src.cli history import-legacy [--dry-run]
+    python -m src.cli openapi > web/openapi.json   (the schema the web app's types are made from)
 
 Stop the server before ``backup restore --yes``; start it again afterwards.
 """
@@ -147,6 +148,13 @@ def _cmd_import_legacy(_service, args: argparse.Namespace) -> int:
     return 0 if report["ok"] else 1
 
 
+def _cmd_openapi(_service, _args: argparse.Namespace) -> int:
+    from src.web.app import openapi_document
+
+    _print_json(openapi_document())
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m src.cli", description="OpenYuGi administration")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -192,6 +200,9 @@ def build_parser() -> argparse.ArgumentParser:
     legacy.add_argument("--dry-run", action="store_true")
     legacy.add_argument("--verbose", action="store_true", help="Include the per-file report")
     legacy.set_defaults(handler=_cmd_import_legacy)
+
+    openapi = commands.add_parser("openapi", help="Print the OpenAPI schema of /api/v1")
+    openapi.set_defaults(handler=_cmd_openapi)
 
     for sub in (export, verify, restore, legacy):
         sub.add_argument("--data-dir", default="data", help=argparse.SUPPRESS)

@@ -6,8 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from nicegui import run as nicegui_run
-from nicegui.storage import set_storage_secret
 
 from tests.api_coverage_helpers import build_env, client, env, history  # noqa: F401
 
@@ -188,16 +186,11 @@ class _StubSyncJob:
 def keyed(tmp_path, monkeypatch, images, settings_files):
     import main
 
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     env = build_env(tmp_path, monkeypatch)
     service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
 
-    async def immediate(func, *args, **kwargs):
-        return func(*args, **kwargs)
-
-    monkeypatch.setattr(nicegui_run, "io_bound", immediate)
     _seed(env)
     # #621: the image sync routes run against a stub job (no catalog scan, no network).
     from src.services import image_sync
@@ -294,7 +287,7 @@ def test_every_new_route_enforces_its_scope(keyed):
                 assert response.status_code == 403, (method, path, scope, response.status_code)
                 # A read key's mutation is refused for lacking 'write' before 'admin' is checked.
                 expected = "write" if scope == "read" and method != "GET" else needed
-                assert response.json() == {"detail": f"Insufficient scope: requires '{expected}'"}
+                assert response.json() == {"detail": f"Insufficient scope: requires '{expected}'", "code": "forbidden"}
         assert keyed.client.request(method, path).status_code == 401
 
 

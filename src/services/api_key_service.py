@@ -355,7 +355,7 @@ class FailedAttemptLimiter:
         self.window_seconds = window_seconds
         self.max_clients = max_clients
         self._failures: dict[str, list[float]] = {}
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
 
     def _prune(self, client: str, now: float) -> list[float]:
         recent = [moment for moment in self._failures.get(client, []) if now - moment < self.window_seconds]
@@ -373,6 +373,18 @@ class FailedAttemptLimiter:
             if len(recent) < self.max_failures:
                 return 0
             return max(1, int(self.window_seconds - (now - recent[-self.max_failures])) + 1)
+
+    def begin_attempt(self, client: str) -> int:
+        """Count an attempt as failed before it is checked; :meth:`reset` clears it on success.
+
+        Returns the seconds to wait if ``client`` is blocked (then nothing is counted), else 0.
+        Checking and counting are one step, so parallel attempts cannot exceed the limit.
+        """
+        with self._lock:
+            retry_after = self.retry_after(client)
+            if not retry_after:
+                self.record_failure(client)
+            return retry_after
 
     def record_failure(self, client: str) -> None:
         now = time.monotonic()

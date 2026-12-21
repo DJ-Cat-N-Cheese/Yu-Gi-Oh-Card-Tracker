@@ -1,0 +1,100 @@
+"""Cross-site protection and security headers.
+
+A browser sends the session cookie by itself, so a request that changes
+something must also prove that it comes from the OpenYuGi page:
+
+* it carries ``X-OpenYuGi-Client: web``, which another site can only add after
+  a CORS preflight that this server never answers; and
+* its ``Origin``, if the browser sends one, is this server's own address or
+  listed in ``OPENYUGI_ALLOWED_ORIGINS`` (for a reverse proxy that changes the
+  ``Host`` header).
+
+A WebSocket cannot carry the header, so there ``Origin`` is always required
+together with a cookie. Requests with an API key do not need any of this: a
+browser never sends a key by itself.
+"""
+
+from __future__ import annotations
+
+import os
+from urllib.parse import urlsplit
+
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+CLIENT_HEADER = "x-openyugi-client"
+WEB_CLIENT = "web"
+ALLOWED_ORIGINS_ENV = "OPENYUGI_ALLOWED_ORIGINS"
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+CONTENT_SECURITY_POLICY = "; ".join((
+    "default-src 'self'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+))
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CONTENT_SECURITY_POLICY,
+    "X-Content-Type-Options": "nosniff",
+    "X-Frame-Options": "DENY",
+    "Referrer-Policy": "same-origin",
+    "Cross-Origin-Resource-Policy": "same-origin",
+    "Cross-Origin-Opener-Policy": "same-origin",
+}
+
+
+def _origin(value: str) -> tuple[str, str, int] | None:
+    """``(scheme, host, port)`` of an origin; ``None`` for ``null`` and malformed values."""
+    try:
+        parts = urlsplit(value.strip())
+        port = parts.port or _DEFAULT_PORTS[parts.scheme]
+    except (ValueError, KeyError):
+        return None
+    return (parts.scheme, parts.hostname, port) if parts.hostname else None
+
+
+def origin_allowed(headers: Headers) -> bool:
+    """Whether the request's ``Origin`` is this server's own address or an allowed one."""
+    origin = _origin(headers.get("origin", ""))
+    if origin is None:
+        return False
+    allowed = os.environ.get(ALLOWED_ORIGINS_ENV, "").split(",")
+    if origin in {_origin(entry) for entry in allowed if entry.strip()}:
+        return True
+    # Behind a TLS proxy this server sees http, so the scheme is taken from the origin.
+    scheme = origin[0]
+    return origin == _origin(f"{scheme}://{headers.get('host', '')}")
+
+
+def is_web_client(headers: Headers) -> bool:
+    return headers.get(CLIENT_HEADER, "").strip().lower() == WEB_CLIENT
+
+
+def is_same_site_change(headers: Headers) -> bool:
+    """Whether a cookie-authenticated change comes from the OpenYuGi page."""
+    return is_web_client(headers) and ("origin" not in headers or origin_allowed(headers))
+
+
+class SecurityHeadersMiddleware:
+    """Add :data:`SECURITY_HEADERS` to every HTTP response that does not set them itself."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS.items():
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)

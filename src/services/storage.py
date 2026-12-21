@@ -5,7 +5,6 @@ import logging
 import shutil
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any, Tuple
-from nicegui import run
 from src.core.models import Collection, StorageDefinition, Deck, ApiCard
 from src.services.collection_editor import CollectionEditor
 

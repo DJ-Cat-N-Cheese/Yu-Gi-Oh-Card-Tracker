@@ -19,8 +19,6 @@ from typing import Any, Dict, List
 import httpx
 import pytest
 from mcp import Client
-from nicegui import run as nicegui_run
-from nicegui.storage import set_storage_secret
 
 from tests.api_coverage_helpers import build_env
 
@@ -57,14 +55,12 @@ def run(coro):
 def app_env(tmp_path, monkeypatch):
     import main
 
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     env = build_env(tmp_path, monkeypatch)
     env.pm.save_collection(Collection(name="Main", storage_definitions=[StorageDefinition(name="Binder A")]), "main.json")
     keys_service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys_service)
     monkeypatch.setattr(auth_routes, "api_key_service", keys_service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=1000))
-    monkeypatch.setattr(nicegui_run, "io_bound", io_bound, raising=False)
     env.keys = {scope: keys_service.create_key(f"agent-{scope}", scope).key for scope in ("read", "write", "admin")}
     # Like a real server: an app error is a 500 response, not an exception in the client.
     transport = httpx.ASGITransport(app=main.app, raise_app_exceptions=False)

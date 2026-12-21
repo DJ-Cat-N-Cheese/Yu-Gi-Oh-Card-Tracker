@@ -1,5 +1,10 @@
-nicegui==3.13.0
-pydantic
+# Web server. The exact versions of fastapi and pydantic also decide what web/openapi.json looks like.
+fastapi==0.168.3
+uvicorn==0.58.0
+websockets==17.4
+httptools==0.9.0
+python-multipart==0.0.36
+pydantic==2.14.4
 pyyaml
 requests
 aiohttp

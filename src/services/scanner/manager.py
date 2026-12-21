@@ -121,7 +121,6 @@ from src.core.utils import (
     normalize_card_name,
     extract_language_code,
 )
-from nicegui import run
 
 logger = logging.getLogger(__name__)
 

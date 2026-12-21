@@ -1,9 +1,11 @@
 import unittest
-from unittest.mock import AsyncMock, patch
+from unittest.mock import patch
 import os
 import json
 import asyncio
 import tempfile
+import threading
+from src.services import ygo_api
 from src.services.ygo_api import YugiohService, SETS_FILE
 
 class TestYugiohServiceIO(unittest.TestCase):
@@ -33,20 +35,22 @@ class TestYugiohServiceIO(unittest.TestCase):
         loaded_service = self.service._read_json_file(self.test_file)
         self.assertEqual(loaded_service, self.data)
 
-    def test_fetch_all_sets_io_bound(self):
-        # Mock run.io_bound to verify it's called
-        with patch('src.services.ygo_api.run.io_bound', new_callable=AsyncMock) as mock_io_bound:
-            mock_io_bound.return_value = self.data
+    def test_fetch_all_sets_parses_the_file_off_the_event_loop(self):
+        threads = []
+        parse = ygo_api._parse_json_bytes
 
-            safe_sets_file = os.path.join(self.temp_dir.name, "test_sets.json")
-            with patch('src.services.ygo_api.SETS_FILE', safe_sets_file):
-                self.service._save_json_file(safe_sets_file, self.data)
+        def parsing(raw):
+            threads.append(threading.current_thread())
+            return parse(raw)
 
-                # Since fetch_all_sets is async, we need to run it
-                asyncio.run(self.service.fetch_all_sets(force_refresh=False))
-
-            # Verify io_bound was called
-            mock_io_bound.assert_called()
+        safe_sets_file = os.path.join(self.temp_dir.name, "test_sets.json")
+        with patch('src.services.ygo_api.SETS_FILE', safe_sets_file), \
+             patch.object(ygo_api, '_parse_json_bytes', side_effect=parsing):
+            self.service._save_json_file(safe_sets_file, self.data)
+            asyncio.run(self.service.fetch_all_sets(force_refresh=False))
+        self.assertEqual(self.service._sets_cache, self.data)
+        self.assertTrue(threads)
+        self.assertNotIn(threading.main_thread(), threads)
 
     def test_orjson_usage(self):
         # Check if HAS_ORJSON matches imports
@@ -84,7 +88,7 @@ class TestYugiohServiceIO(unittest.TestCase):
             leftovers = [f for f in os.listdir(self.temp_dir.name) if f.endswith(".tmp")]
             self.assertEqual(leftovers, [])
 
-    def test_fetch_card_database_falls_back_when_io_bound_raises_runtime_error(self):
+    def test_fetch_card_database_saves_and_reloads(self):
         from unittest.mock import MagicMock
         fake_response = MagicMock()
         fake_response.status_code = 200
@@ -117,7 +121,6 @@ class TestYugiohServiceIO(unittest.TestCase):
         }
 
         with patch('src.services.ygo_api.DB_DIR', self.temp_dir.name), \
-             patch('src.services.ygo_api.run.io_bound', side_effect=RuntimeError("No NiceGUI loop")), \
              patch('src.services.ygo_api.requests.get', return_value=fake_response):
             count = asyncio.run(self.service.fetch_card_database("en"))
 
@@ -125,8 +128,7 @@ class TestYugiohServiceIO(unittest.TestCase):
         self.assertEqual(self.service.get_card(46986414).name, "Dark Magician")
         # Reload from disk via get_database_counts using aiofiles async read
         fresh_service = YugiohService()
-        with patch('src.services.ygo_api.DB_DIR', self.temp_dir.name), \
-             patch('src.services.ygo_api.run.io_bound', side_effect=RuntimeError("No NiceGUI loop")):
+        with patch('src.services.ygo_api.DB_DIR', self.temp_dir.name):
             unique, variants = asyncio.run(fresh_service.get_database_counts("en"))
         self.assertEqual((unique, variants), (1, 1))
 

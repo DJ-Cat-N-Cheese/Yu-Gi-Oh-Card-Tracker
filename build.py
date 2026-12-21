@@ -4,14 +4,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-import nicegui
 import PyInstaller.__main__
 
 logging.basicConfig(level=logging.INFO, format='%(levelname)s: %(message)s')
 logger = logging.getLogger(__name__)
 
-# Get the path to nicegui so we can include its static assets
-nicegui_dir = Path(nicegui.__file__).parent
+# The built web app; src/web/pages.py looks for it beside itself.
+web_app = Path('src/web/dist')
+if not (web_app / 'index.html').is_file():
+    sys.exit('The web app is not built. Run "npm ci --ignore-scripts" and "npm run build" in web/ first.')
 
 native = []
 if sys.platform == "darwin":
@@ -26,9 +27,9 @@ PyInstaller.__main__.run([
     'main.py',
     '--name=OpenYuGi',
     '--onedir',
-    # Do not use windowed mode since we want NiceGUI to launch the browser and show logs
+    # Do not use windowed mode: the console shows the address and the log, and closing it stops the server
     '--console',
-    f'--add-data={nicegui_dir}{os.pathsep}nicegui',
+    f'--add-data={web_app}{os.pathsep}{web_app.as_posix()}',
     *native,
     '--clean',
     '--noconfirm',

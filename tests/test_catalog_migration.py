@@ -286,8 +286,6 @@ def test_startup_worker_retries_until_upstream_is_reachable(setup, monkeypatch):
 
 def test_migration_api_status_and_report_scopes(setup, tmp_path, monkeypatch):
     from fastapi.testclient import TestClient
-    from nicegui import run as nicegui_run
-    from nicegui.storage import set_storage_secret
 
     import main
     from src.api import routes_catalog
@@ -295,16 +293,10 @@ def test_migration_api_status_and_report_scopes(setup, tmp_path, monkeypatch):
     from src.services.api_key_service import ApiKeyService
 
     service, _ = setup
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     keys = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys)
     monkeypatch.setattr(routes_catalog, "ygo_service", service)
 
-    async def threaded(func, *args, **kwargs):
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
-
-    monkeypatch.setattr(nicegui_run, "io_bound", threaded, raising=False)
     read = {"Authorization": f"Bearer {keys.create_key('r', 'read').key}"}
     admin = {"Authorization": f"Bearer {keys.create_key('a', 'admin').key}"}
     client = TestClient(main.app, follow_redirects=False)  # no startup hooks

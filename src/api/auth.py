@@ -43,6 +43,7 @@ class Principal:
     name: str
     scope: str  # "read" | "write" | "admin"
     key_id: str | None = None
+    session_id: str | None = None
 
 
 def unauthenticated_error(detail: str = "Not authenticated") -> HTTPException:
@@ -120,11 +121,19 @@ def iter_routes(routes: Any) -> Iterator[Any]:
 
 
 def _is_api_path(path: str) -> bool:
-    return path == "/api" or path.startswith("/api/")
+    """Paths that serve data and so need a declared scope: the API and the pictures."""
+    return any(path == prefix or path.startswith(f"{prefix}/") for prefix in ("/api", "/media"))
+
+
+def public_route() -> None:
+    """Declares that a route deliberately works without signing in (only the session routes do)."""
+
+
+setattr(public_route, SCOPE_MARKER, "public")
 
 
 def unscoped_api_routes(app: Any) -> list[str]:
-    """Every route under ``/api`` without a declared scope, as ``"METHOD /path"``.
+    """Every route under ``/api`` or ``/media`` without a declared scope, as ``"METHOD /path"``.
 
     Covers FastAPI routes (including included routers), raw Starlette routes and
     WebSocket routes (``"ROUTE /path"`` / ``"WEBSOCKET /path"``), and mounted

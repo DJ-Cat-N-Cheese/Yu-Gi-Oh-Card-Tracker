@@ -10,7 +10,6 @@ import time
 import httpx
 import pytest
 from fastapi.testclient import TestClient
-from nicegui.storage import set_storage_secret
 
 import main
 from src.api import common, routes_scan
@@ -40,7 +39,6 @@ def _app(tmp_path, monkeypatch, *, real_db):
     env = build_env(tmp_path, monkeypatch)
     if real_db:
         monkeypatch.setattr(common.ygo_service, "load_card_database", REAL_LOAD)
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     keys = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", keys)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))

@@ -7,8 +7,6 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
-from nicegui import run as nicegui_run
-from nicegui.storage import set_storage_secret
 
 import src.services.ygo_api as ygo_api
 from src.core.audit import audit
@@ -293,7 +291,6 @@ def api(tmp_path, monkeypatch, svc):
     from src.services import auth_middleware, banlist_service as banlist_module
     from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
 
-    set_storage_secret("test-storage-secret-that-is-at-least-32-characters")
     key_service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", key_service)
     monkeypatch.setattr(auth_routes, "api_key_service", key_service)
@@ -302,11 +299,6 @@ def api(tmp_path, monkeypatch, svc):
     monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
     (tmp_path / "banlists").mkdir()
 
-    async def threaded_io_bound(func, *args, **kwargs):
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(None, lambda: func(*args, **kwargs))
-
-    monkeypatch.setattr(nicegui_run, "io_bound", threaded_io_bound, raising=False)
     client = TestClient(main.app, follow_redirects=False)
     keys = {scope: key_service.create_key(f"{scope}-key", scope).key for scope in ("read", "write", "admin")}
     yield SimpleNamespace(client=client, keys=keys, svc=svc)

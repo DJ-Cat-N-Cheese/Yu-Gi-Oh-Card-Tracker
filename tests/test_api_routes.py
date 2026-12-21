@@ -1,10 +1,6 @@
-from typing import Any
-
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
-from nicegui import run as nicegui_run
 
 from src.api import common, routes, routes_collections
 from src.api.auth import Principal, get_principal
@@ -22,11 +18,6 @@ def api_client(tmp_path, monkeypatch):
     test_persistence = PersistenceManager(data_dir=str(collections_dir), decks_dir=str(tmp_path / "decks"))
     monkeypatch.setattr(common, "persistence", test_persistence)
     monkeypatch.setattr(common.changelog_manager, "data_dir", str(changelogs_dir))
-
-    async def immediate_io_bound(func: Any, *args: Any, **kwargs: Any):
-        return func(*args, **kwargs)
-
-    monkeypatch.setattr(nicegui_run, "io_bound", immediate_io_bound)
 
     card = ApiCard(
         id=1,

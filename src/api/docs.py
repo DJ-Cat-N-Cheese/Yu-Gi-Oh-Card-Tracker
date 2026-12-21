@@ -1,17 +1,16 @@
-"""OpenAPI schema and Swagger UI for ``/api/v1`` at ``/api/openapi.json`` and ``/api/docs``.
+"""The API reference at ``/api/docs`` and its schema at ``/api/openapi.json``.
 
-NiceGUI disables FastAPI's built-in docs, so these routes serve them under
-``/api/`` where the authentication middleware applies: a browser session or
-any valid API key (``read`` scope) can open them.
+Both need a signed-in browser or any valid API key (``read`` scope). The page
+is written by the server without scripts: the usual Swagger page loads its code
+from another site, which would then run with the owner's rights.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Iterable
+from html import escape
+from typing import Any, Callable, Dict, List
 
 from fastapi import APIRouter, Depends
-from fastapi.openapi.docs import get_swagger_ui_html
-from fastapi.openapi.utils import get_openapi
 from fastapi.responses import HTMLResponse, JSONResponse
 
 from src.api.auth import require_scope
@@ -20,26 +19,42 @@ OPENAPI_URL = "/api/openapi.json"
 DOCS_URL = "/api/docs"
 
 
-def build_docs_router(api_routers: Iterable[APIRouter]) -> APIRouter:
-    routers = list(api_routers)
+def _reference_page(schema: Dict[str, Any]) -> str:
+    areas: Dict[str, List[str]] = {}
+    for path, operations in schema["paths"].items():
+        for method, operation in operations.items():
+            parameters = "".join(
+                f"<li><code>{escape(p['name'])}</code> ({escape(p['in'])}{', required' if p.get('required') else ''})"
+                f" {escape(p.get('description', ''))}</li>" for p in operation.get("parameters", []))
+            body = "<p>Has a request body.</p>" if "requestBody" in operation else ""
+            areas.setdefault(operation.get("tags", ["other"])[0], []).append(
+                f"<details><summary><code>{method.upper()} {escape(path)}</code> "
+                f"{escape(operation.get('summary', ''))}</summary>"
+                f"<p>{escape(operation.get('description', ''))}</p>{body}<ul>{parameters}</ul></details>")
+    sections = "".join(f"<h2>{escape(area)}</h2>{''.join(items)}" for area, items in sorted(areas.items()))
+    return (f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
+            f"<title>{escape(schema['info']['title'])}</title><h1>{escape(schema['info']['title'])}</h1>"
+            f"<p>{escape(schema['info'].get('description', ''))}</p>"
+            f'<p>The complete description, with every request and answer, is the OpenAPI schema (it also opens in '
+            f'Swagger UI and similar tools): <a href="{OPENAPI_URL}">{OPENAPI_URL}</a></p>{sections}</html>')
+
+
+def build_docs_router(document: Callable[[], Dict[str, Any]]) -> APIRouter:
+    """``document`` returns the OpenAPI schema; it is built once, on the first request."""
     router = APIRouter(include_in_schema=False, dependencies=[Depends(require_scope("read"))])
-    cache: Dict[str, Any] = {}
+    cache: Dict[str, Dict[str, Any]] = {}
+
+    def schema() -> Dict[str, Any]:
+        if "schema" not in cache:
+            cache["schema"] = document()
+        return cache["schema"]
 
     @router.get(OPENAPI_URL)
-    async def openapi_schema() -> JSONResponse:
-        if "schema" not in cache:
-            # get_openapi expands included area routers and skips non-API routes itself.
-            routes = [route for api_router in routers for route in api_router.routes]
-            cache["schema"] = get_openapi(
-                title="OpenYuGi API",
-                version="1",
-                description="Authenticate with a browser session or `Authorization: Bearer <api key>`. See docs/API.md.",
-                routes=routes,
-            )
-        return JSONResponse(cache["schema"])
+    def openapi_schema() -> JSONResponse:
+        return JSONResponse(schema())
 
     @router.get(DOCS_URL)
-    async def swagger_ui() -> HTMLResponse:
-        return get_swagger_ui_html(openapi_url=OPENAPI_URL, title="OpenYuGi API")
+    def reference() -> HTMLResponse:
+        return HTMLResponse(_reference_page(schema()))
 
     return router

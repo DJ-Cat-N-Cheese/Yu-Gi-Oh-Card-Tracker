@@ -6,13 +6,9 @@ from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from fastapi.testclient import TestClient
-from nicegui.storage import set_storage_secret
 from werkzeug.security import check_password_hash
 
-import main
 from src.core.config import ConfigManager
-from src.services.auth_middleware import is_public_path
 from src.services.auth_service import AuthService, get_storage_secret
 from src.ui.auth import (
     AUTH_REVISION_KEY,
@@ -146,20 +142,6 @@ def test_existing_config_permissions_are_tightened_on_startup(tmp_path):
     assert stat.S_IMODE(path.stat().st_mode) == 0o600
 
 
-def test_login_nicegui_assets_and_well_known_uris_are_public():
-    assert is_public_path('/login')
-    assert is_public_path('/login/callback')
-    assert is_public_path('/_nicegui_ws')
-    assert is_public_path('/_nicegui/3.13.0/static/nicegui.js')
-    assert is_public_path('/.well-known/appspecific/com.chrome.devtools.json')
-    assert not is_public_path('/.well-known-attacker/anything')
-    assert not is_public_path('/')
-    assert not is_public_path('/settings')
-    assert not is_public_path('/api/v1/collections')
-    assert not is_public_path('/images/123.jpg')
-    assert not is_public_path('/debug/scan.jpg')
-
-
 @pytest.mark.parametrize(
     ('next_path', 'expected'),
     [
@@ -270,24 +252,3 @@ async def test_login_callback_replay_is_rejected_and_logged(monkeypatch, caplog)
         assert await complete_login_callback('already-consumed-token', '/settings') is None
 
     assert 'replayed or consumed login callback token' in caplog.text
-
-
-def test_main_app_redirects_unauthenticated_routes_to_login():
-    set_storage_secret('test-storage-secret-that-is-at-least-32-characters')
-    client = TestClient(main.app, follow_redirects=False)
-    try:
-        for path in ('/', '/settings', '/images/123.jpg', '/debug/scan.jpg'):
-            response = client.get(path)
-            assert response.status_code == 303
-            assert response.headers['location'].startswith('/login?next=')
-
-        response = client.get('/api/v1/collections')
-        assert response.status_code == 401
-        assert response.json() == {'detail': 'Not authenticated'}
-
-        response = client.get('/.well-known/appspecific/com.chrome.devtools.json')
-        assert response.status_code == 200
-        assert response.json() == {}
-
-    finally:
-        client.close()
