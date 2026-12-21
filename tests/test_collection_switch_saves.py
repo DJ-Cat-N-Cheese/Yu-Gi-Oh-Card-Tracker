@@ -2,10 +2,12 @@
 was scheduled for, to the file it was scheduled for, whatever the user does next."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
 from src.services import collection_autosave
+from src.ui import save_conflict
 from tests.page_env import KINDS, copies, make, owned, pages, shown  # noqa: F401
 
 
@@ -162,6 +164,26 @@ def test_stopping_the_app_saves_waiting_edits(files, kind, monkeypatch):
 
     async def go():
         tab = await files.open(kind, "a.json")
+        tab.edit(quantity=5)
+        await collection_autosave.flush_all()
+        assert files.content()["a.json"] == "A5"
+
+    asyncio.run(go())
+
+
+def test_the_save_at_shutdown_really_runs(files, monkeypatch):
+    """NiceGUI skips ``run.io_bound`` while it stops and returns ``None``: the save
+    was reported as done, but nothing was written (found with a running app)."""
+    from nicegui import core, run
+
+    from src.services import async_utils
+
+    monkeypatch.setattr(async_utils, "run", run)
+    monkeypatch.setattr(core, "app", SimpleNamespace(is_stopping=True))
+    monkeypatch.setattr(save_conflict, "io_bound", async_utils.io_bound)
+
+    async def go():
+        tab = await files.open("collection", "a.json")
         tab.edit(quantity=5)
         await collection_autosave.flush_all()
         assert files.content()["a.json"] == "A5"

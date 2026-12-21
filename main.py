@@ -61,7 +61,7 @@ app.on_startup(_ygo_service.start_overlay_migration)
 # Save edits still waiting for their delayed save, before the history worker stops.
 from src.services.collection_autosave import flush_all as _flush_collection_edits
 app.on_shutdown(_flush_collection_edits)
-app.on_shutdown(audit.stop_retry_worker)
+app.on_shutdown(lambda: audit.stop_retry_worker())  # NiceGUI would pass the app as its timeout
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()
 
