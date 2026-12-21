@@ -638,27 +638,35 @@ def test_first_edition_allows_corroborated_prior_digit():
     assert not cp._first([primary, ([("1", .90)], [("LIMITED EDITION", .95)], [], [])])
 
 
-def test_multi_artwork_card_aligns_unique_winner(catalog, tmp_path, monkeypatch):
+@pytest.mark.parametrize("case", ["unique", "image_mismatch", "close_margin", "missing_ref"])
+def test_multi_artwork_card_aligns_unique_winner(case, catalog, tmp_path, monkeypatch):
     from pathlib import Path
 
     cv2 = pytest.importorskip("cv2")
     alt_code = "ALT1-EN001"
     catalog.codes_by_card[CID].add(alt_code)
     catalog.prints[alt_code].add((CID, "Secret Rare", CID + 1, "alt"))
-    for img_id in (CID, CID + 1):
-        (tmp_path / f"{img_id}.jpg").touch()
+    (tmp_path / f"{CID}.jpg").touch()
+    if case != "missing_ref":
+        (tmp_path / f"{CID + 1}.jpg").touch()
     evidence = Evidence(catalog, [["Sample Monster"], [CODE]])
     evidence.add_frame([["Sample Monster"], [CODE]])
     report = {}
     evidence.fuse(report)
     monkeypatch.setattr(cv2, "imread", lambda p: int(Path(p).stem))
-    monkeypatch.setattr(cp, "_aligned", lambda frame, ref: (1, 80) if ref == CID else (1, 20))
+    if case == "image_mismatch":
+        monkeypatch.setattr(cp, "_aligned", lambda frame, ref: (1, 20) if ref == CID else (1, 80))
+    elif case == "close_margin":
+        monkeypatch.setattr(cp, "_aligned", lambda frame, ref: (1, 50) if ref == CID else (1, 40))
+    else:
+        monkeypatch.setattr(cp, "_aligned", lambda frame, ref: (1, 80) if ref == CID else (1, 20))
     monkeypatch.setattr(cp, "_visible", lambda *_: True)
     monkeypatch.setattr(cp, "_read", lambda *_: words(CODE))
     scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
     cp.verify(report, evidence, [1, 2], scanner, tmp_path)
-    assert report["match_result"]["auto_accept"] is True
-    assert report["match_result"]["candidates"][0]["set_code"] == CODE
+    assert report["match_result"]["auto_accept"] is (case == "unique")
+    if case == "unique":
+        assert report["match_result"]["candidates"][0]["set_code"] == CODE
 
 
 def test_corroborated_identity_anchors_placement_chain_when_alignment_fails(catalog, tmp_path, monkeypatch):

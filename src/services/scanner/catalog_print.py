@@ -244,20 +244,22 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
             elif CODE.fullmatch(word):
                 label_veto.append((i, word, score))
         partial.append(fragments)
+    source = "read"
     if exact:
         compatible = exact & codes
-    elif prior_exact and len(prior_exact) == 1:
-        cand = next(iter(prior_exact))
-        # Accept a literal prior-frame read only when the primary frame also saw
-        # an unlisted look-alike of the same code on the aligned strip.
-        has_primary_support = any(
-            score >= .6 and _is_unlisted_lookalike(word, cand, catalog)
-            for word, score in readings[0][3]
-        )
-        compatible = {cand} if has_primary_support else set()
     else:
-        shared = partial[0] & partial[1]
-        compatible = {c for c in codes if c[:-1] in shared}
+        compatible = set()
+        if len(prior_exact) == 1:
+            cand = next(iter(prior_exact))
+            # Accept a literal prior-frame read only when the primary frame also saw
+            # an unlisted look-alike of the same code on the aligned strip.
+            if any(score >= .6 and _is_unlisted_lookalike(word, cand, catalog)
+                   for word, score in readings[0][3]):
+                compatible = {cand}
+        if not compatible:
+            shared = partial[0] & partial[1]
+            compatible = {c for c in codes if c[:-1] in shared}
+            source = "partial"
     if len(compatible) != 1:
         return None
     code = next(iter(compatible))
@@ -283,7 +285,7 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
     owner, rarity, image, variant = next(iter(variants))
     if owner != cid or not concrete_rarity(rarity) or not image or not variant:
         return None
-    return code, rarity, image, variant, "read" if (exact or prior_exact) else "partial"
+    return code, rarity, image, variant, source
 
 
 def _projected_review(report, evidence, readings, frame, images_dir):
@@ -435,10 +437,11 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
             or report.get("incomplete_index")):
         return
     catalog = evidence.catalog
-    images = sorted({image for code in catalog.codes_by_card[cid]
-                     for owner, _, image, _ in catalog.prints[code] if owner == cid and image})
-    if not images or len(images) > 4:
+    raw_images = {image for code in catalog.codes_by_card[cid]
+                  for owner, _, image, _ in catalog.prints[code] if owner == cid}
+    if not raw_images or not all(raw_images) or len(raw_images) > 4:
         return
+    images = sorted(raw_images)
     import cv2
 
     chosen_image = None
@@ -458,13 +461,14 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
             return
         chosen_image = images[0]
     else:
-        # Multi-artwork card: pick the unique artwork that aligns cleanly to the primary frame.
+        # Multi-artwork card: every candidate artwork must be available so no
+        # missing reference can leave another artwork uncontested.
         scored = []
         for img_id in images:
             path = Path(images_dir) / f"{img_id}.jpg"
             ref = cv2.imread(str(path)) if path.is_file() else None
             if ref is None:
-                continue
+                return
             al0 = _aligned(frames[0], ref)
             if al0 and al0[1] >= 30:
                 scored.append((al0[1], img_id, ref, al0))
@@ -563,11 +567,18 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
                                                 for w, s in words if s >= .45 and len(w) <= 16})
         return
     code, rarity, image, variant, source = resolution
-    for _, _, _, labels in readings:
+    if image != chosen_image:
+        return
+    best_by_frame = [
+        max((s for w, s in labels if w in (code, code.replace("-", ""))), default=0.)
+        for _, _, _, labels in readings
+    ]
+    for i, (_, _, _, labels) in enumerate(readings):
+        best = best_by_frame[i] if best_by_frame[i] > 0 else (best_by_frame[1] if i == 0 and len(best_by_frame) > 1 else 0.)
         for word, score in labels:
             clean = _clean_veto(word)
             if (score >= .45 and word != clean and clean not in {code, code.replace("-", "")}
-                    and not _is_unlisted_lookalike(word, code, catalog)
+                    and not (_is_unlisted_lookalike(word, code, catalog) and score < best)
                     and (clean in catalog.prints or CODE.fullmatch(clean)
                          or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{3}", clean))):
                 return
@@ -585,8 +596,12 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         return
     # Use the strongest read per physical region. Retries are never votes.
     observed = code if source == "read" else code[:-1]
-    strength = max((s for _, _, _, labels in readings for w, s in labels
-                    if w in (observed, observed.replace("-", ""))), default=0.)
+    if source == "read":
+        strength = max((s for _, _, _, labels in readings for w, s in labels
+                        if w in (observed, observed.replace("-", ""))), default=0.)
+    else:
+        strength = max((s for w, s in readings[0][3]
+                        if w in (observed, observed.replace("-", ""))), default=0.)
     if line:
         strength = line[1]
     if source == "read" and strength < .9 and serial < .85:
