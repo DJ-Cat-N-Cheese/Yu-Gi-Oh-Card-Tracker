@@ -20,40 +20,49 @@ def _aligned(frame, reference):
     art = cv2.resize(reference, (400, 583))[106:407, 48:350]
     sift = cv2.SIFT_create(contrastThreshold=.015)
 
-    def describe(image):
-        points, features = sift.detectAndCompute(cv2.cvtColor(image, cv2.COLOR_BGR2GRAY), None)
-        return np.float32([p.pt for p in points]), features
+    def attempt(clahe=None):
+        def describe(image):
+            gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+            if clahe is not None:
+                gray = clahe.apply(gray)
+            points, features = sift.detectAndCompute(gray, None)
+            return np.float32([p.pt for p in points]), features
 
-    p, descriptors = describe(art)
-    q, target = describe(small)
-    if len(p) < 10 or len(q) < 10:
-        return None
-    matches = [a for a, b in cv2.BFMatcher().knnMatch(descriptors, target, k=2)
-               if a.distance < .81 * b.distance]
-    if len(matches) < 10:
-        return None
-    src = np.float32([p[m.queryIdx] for m in matches])
-    dst = np.float32([q[m.trainIdx] for m in matches])
-    matrix, mask = cv2.findHomography(src, dst, cv2.RANSAC, 4)
-    if matrix is None or mask.sum() < max(10, .25 * len(matches)):
-        return None
-    if cv2.contourArea(cv2.convexHull(src[mask.ravel() != 0])) < 10000:
-        return None
-    corners = cv2.perspectiveTransform(np.float32([[[-48, -106], [352, -106],
-                                                     [352, 477], [-48, 477]]]), matrix)[0]
-    if (not cv2.isContourConvex(corners) or min(corners[1, 0] - corners[0, 0],
-                                                 corners[2, 0] - corners[3, 0]) < 185
-            or min(corners[3, 1] - corners[0, 1], corners[2, 1] - corners[1, 1]) < 300
-            or not np.isfinite(corners).all()):
-        return None
-    to_card = np.array([[2.5, 0, 120], [0, 2.5, 265], [0, 0, 1]])
-    warp = to_card @ np.linalg.inv(matrix) @ np.diag([scale, scale, 1])
-    # Carry source coverage through the *same* interpolation as the pixels.
-    # A missing corner is harmless, but extrapolation cannot supply evidence.
-    card = cv2.warpPerspective(cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA), warp, (1000, 1660))
-    if not _visible(card, "art"):
-        return None
-    return card, int(mask.sum())
+        p, descriptors = describe(art)
+        q, target = describe(small)
+        if descriptors is None or target is None or len(p) < 10 or len(q) < 10:
+            return None
+        matches = [a for a, b in cv2.BFMatcher().knnMatch(descriptors, target, k=2)
+                   if a.distance < .81 * b.distance]
+        if len(matches) < 10:
+            return None
+        src = np.float32([p[m.queryIdx] for m in matches])
+        dst = np.float32([q[m.trainIdx] for m in matches])
+        matrix, mask = cv2.findHomography(src, dst, cv2.RANSAC, 4)
+        if matrix is None or mask.sum() < max(10, .25 * len(matches)):
+            return None
+        if cv2.contourArea(cv2.convexHull(src[mask.ravel() != 0])) < 10000:
+            return None
+        corners = cv2.perspectiveTransform(np.float32([[[-48, -106], [352, -106],
+                                                         [352, 477], [-48, 477]]]), matrix)[0]
+        if (not cv2.isContourConvex(corners) or min(corners[1, 0] - corners[0, 0],
+                                                     corners[2, 0] - corners[3, 0]) < 185
+                or min(corners[3, 1] - corners[0, 1], corners[2, 1] - corners[1, 1]) < 300
+                or not np.isfinite(corners).all()):
+            return None
+        to_card = np.array([[2.5, 0, 120], [0, 2.5, 265], [0, 0, 1]])
+        warp = to_card @ np.linalg.inv(matrix) @ np.diag([scale, scale, 1])
+        # Carry source coverage through the *same* interpolation as the pixels.
+        # A missing corner is harmless, but extrapolation cannot supply evidence.
+        card = cv2.warpPerspective(cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA), warp, (1000, 1660))
+        if not _visible(card, "art"):
+            return None
+        return card, int(mask.sum())
+
+    result = attempt()
+    if result is None:
+        result = attempt(cv2.createCLAHE(clipLimit=3.0, tileGridSize=(8, 8)))
+    return result
 
 
 # Rectified coordinates include the full baseline search and filter margins.
@@ -441,6 +450,11 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
             return
         pair = [_aligned(frame, reference) for frame in frames]
         if not all(pair):
+            # A corroborated title + passcode still identifies this placement so the
+            # next card's distinct-placement check is not falsely broken by foil glare.
+            if (evidence.headings == {cid} and evidence.signals["passcode"] == {cid}
+                    and not detail.get("conflict") and not stack):
+                _record_placement(state, options, cid, images[0])
             return
         chosen_image = images[0]
     else:
@@ -505,8 +519,12 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     serial_match = any(w == f"{cid:08}" and score >= .9 for w, score in readings[0][2])
     shared = paired_codes[0] & paired_codes[1]
     identified = evidence.headings or (serial_match and (len(shared) == 1 or corroborated_serial))
+    any_card_code = any(paired_codes)
+    anchor_ok = identified or (evidence.signals["similar title"] == {cid} and (serial_match or any_card_code))
     distinct = bool(visible and identified and not stack
                     and _record_placement(state, options, cid, chosen_image))
+    if visible and not identified and anchor_ok and not stack:
+        _record_placement(state, options, cid, chosen_image)
     if serial_match and len(shared) == 1:
         # An inferior O/0 retry of the same pixels is not an alternate
         # printing. Keep both original frame reads and any real competitor.

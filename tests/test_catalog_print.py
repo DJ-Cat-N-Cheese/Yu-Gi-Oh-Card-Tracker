@@ -659,3 +659,19 @@ def test_multi_artwork_card_aligns_unique_winner(catalog, tmp_path, monkeypatch)
     cp.verify(report, evidence, [1, 2], scanner, tmp_path)
     assert report["match_result"]["auto_accept"] is True
     assert report["match_result"]["candidates"][0]["set_code"] == CODE
+
+
+def test_corroborated_identity_anchors_placement_chain_when_alignment_fails(catalog, tmp_path, monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    (tmp_path / f"{CID}.jpg").touch()
+    evidence = Evidence(catalog, [["Sample Monster", str(CID)], []])
+    evidence.add_frame([["Sample Monster", str(CID)], []])
+    report = {}
+    evidence.fuse(report)
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: None)
+    state = SimpleNamespace()
+    opts = dict(gate_reason="new_card", preview_page="page", placement_index=1)
+    cp.verify(report, evidence, [1, 2], None, tmp_path, options=opts, state=state)
+    assert report["match_result"]["auto_accept"] is False
+    assert state.verified_placement == ("page", 1, CID, CID)
