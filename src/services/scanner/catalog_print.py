@@ -202,6 +202,32 @@ def _is_unlisted_lookalike(word, code, catalog):
     return False
 
 
+def _matches_single_print_strip(word, code, catalog):
+    """True when an unlisted docTR strip read matches ``code`` (the card's only printing)
+    via look-alike glyphs, preserving the EN marker and never matching a foreign code."""
+    from src.services.scanner import ocr_confusion
+
+    if word in catalog.prints:
+        return False
+    clean = _clean_veto(word)
+    if clean in catalog.prints:
+        return False
+    if re.fullmatch(r"[A-Z0-9]{2,6}-?(?:DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)[0-9]{2,4}", clean):
+        return False
+    if "EN" not in clean:
+        return False
+    no_dash = code.replace("-", "")
+    cand = clean.replace("-", "")
+    if len(cand) != len(no_dash):
+        return False
+    extra = {("U", "0"), ("0", "U"), ("I", "T"), ("T", "I"), ("1", "T"), ("T", "1"), ("I", "F"), ("F", "I")}
+    diffs = [(a, b) for a, b in zip(cand, no_dash) if a != b]
+    return len(diffs) <= 4 and all(
+        b in ocr_confusion.LOOKALIKE.get(a, ()) or (a, b) in extra
+        for a, b in diffs
+    )
+
+
 def resolve(catalog, cid, readings, current_codes, previous_codes):
     """Intersect observed code fragments with the full identity shortlist.
 
@@ -259,7 +285,14 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
         if not compatible:
             shared = partial[0] & partial[1]
             compatible = {c for c in codes if c[:-1] in shared}
-            source = "partial"
+            if compatible:
+                source = "partial"
+        if not compatible and len(codes) == 1 and len(readings) >= 2:
+            only_code = next(iter(codes))
+            if (any(s >= .6 and _matches_single_print_strip(w, only_code, catalog) for w, s in readings[0][3])
+                    and any(s >= .45 and _matches_single_print_strip(w, only_code, catalog) for w, s in readings[1][3])):
+                compatible = {only_code}
+                source = "single_print_strip"
     if len(compatible) != 1:
         return None
     code = next(iter(compatible))
@@ -271,6 +304,8 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
     ]
     for i, word, score in label_veto:
         if word == code:
+            continue
+        if source == "single_print_strip" and _matches_single_print_strip(word, code, catalog):
             continue
         # Only forgive a weaker unlisted look-alike retry on the same frame
         # (or on frame 0 when frame 1 supplied the literal read).
@@ -579,6 +614,7 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         for word, score in labels:
             clean = _clean_veto(word)
             if (score >= .45 and word != clean and clean not in {code, code.replace("-", "")}
+                    and not (source == "single_print_strip" and _matches_single_print_strip(word, code, catalog))
                     and not (_is_unlisted_lookalike(word, code, catalog) and score < best)
                     and (clean in catalog.prints or CODE.fullmatch(clean)
                          or re.fullmatch(r"[A-Z0-9]{2,6}[A-Z]{2}[0-9]{3}", clean))):
@@ -596,16 +632,19 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     if not evidence.headings and serial < .9:
         return
     # Use the strongest read per physical region. Retries are never votes.
-    observed = code if source == "read" else code[:-1]
+    observed = code if source != "partial" else code[:-1]
     if source == "read":
         strength = max((s for _, _, _, labels in readings for w, s in labels
                         if w in (observed, observed.replace("-", ""))), default=0.)
+    elif source == "single_print_strip":
+        strength = max((s for w, s in readings[0][3]
+                        if _matches_single_print_strip(w, code, catalog)), default=0.)
     else:
         strength = max((s for w, s in readings[0][3]
                         if w in (observed, observed.replace("-", ""))), default=0.)
     if line:
         strength = line[1]
-    if source == "read" and strength < .9 and serial < .85:
+    if source in ("read", "single_print_strip") and strength < .9 and serial < .85:
         return
     if stack and source != "read":
         return
@@ -623,7 +662,7 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     marker = max(s for d, _, _, _ in readings for w, s in d if w in ("1", "1ST"))
     phrase = max(s for w, s in readings[0][1] if "EDITION" in w)
     edition_score = min(marker, phrase)
-    print_score = strength if source == "read" else min(
+    print_score = strength if source != "partial" else min(
         strength, max(s for w, s in readings[1][3] if w == observed))
     proof = dict(code_source=source, rarity_source="catalog", lower_card_excluded=stack,
                  distinct_placement=copy, inliers=[n for _, n in pair])

@@ -683,3 +683,17 @@ def test_corroborated_identity_anchors_placement_chain_when_alignment_fails(cata
     cp.verify(report, evidence, [1, 2], None, tmp_path, options=opts, state=state)
     assert report["match_result"]["auto_accept"] is False
     assert state.verified_placement == ("page", 1, CID, CID)
+
+
+def test_single_print_card_lookalike_strip_resolves_only_when_unique_and_en(catalog):
+    only_code = "CORI-EN100"
+    catalog.codes_by_card[CID] = {only_code}
+    catalog.prints[only_code].add((CID, "Super Rare", CID, "super"))
+    primary = words("CORI-ENIOO", confidence=.70)
+    prior = words("CORFENTOO", confidence=.58)
+    resolved = cp.resolve(catalog, CID, [primary, prior], set(), set())
+    assert resolved and resolved[0] == only_code and resolved[4] == "single_print_strip"
+    # Foreign strip or second catalog printing must reject.
+    assert cp.resolve(catalog, CID, [words("CORI-DE100", confidence=.90), prior], set(), set()) is None
+    catalog.codes_by_card[CID].add("CORI-EN101")
+    assert cp.resolve(catalog, CID, [primary, prior], set(), set()) is None
