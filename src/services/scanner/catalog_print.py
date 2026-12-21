@@ -442,13 +442,15 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     if not raw_images or not all(raw_images) or len(raw_images) > 4:
         return
     images = sorted(raw_images)
+    paths = [Path(images_dir) / f"{img_id}.jpg" for img_id in images]
+    if not all(p.is_file() for p in paths):
+        return
     import cv2
 
     chosen_image = None
     pair = None
     if len(images) == 1:
-        path = Path(images_dir) / f"{images[0]}.jpg"
-        reference = cv2.imread(str(path)) if path.is_file() else None
+        reference = cv2.imread(str(paths[0]))
         if reference is None:
             return
         pair = [_aligned(frame, reference) for frame in frames]
@@ -464,9 +466,8 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         # Multi-artwork card: every candidate artwork must be available so no
         # missing reference can leave another artwork uncontested.
         scored = []
-        for img_id in images:
-            path = Path(images_dir) / f"{img_id}.jpg"
-            ref = cv2.imread(str(path)) if path.is_file() else None
+        for img_id, path in zip(images, paths):
+            ref = cv2.imread(str(path))
             if ref is None:
                 return
             al0 = _aligned(frames[0], ref)
