@@ -6,6 +6,20 @@ from src.services.scanner.finish_evidence import concrete_rarity
 from src.services.scanner.hybrid import CODE
 
 _EN = re.compile(r"([A-Z0-9]{2,6})-?EN([0-9]{3})")
+_LIMITED_PREFIXES = re.compile(
+    r"^(?:CT\d{2}|TN\d{2}|LC\d{2}|GLD\d|BPT|JUMP|JMP|JMPS|YMP1|MOV2?|MVP1|LART|"
+    r"DDS|EDS|FMR|PCY|PCJ|PCK|ROD|SDD|TSC|WC\d{2}|YF\d{2}|YG\d{2}|SP\d+)-"
+)
+_LIMITED_SUFFIX = re.compile(r"-(?:EN|DE|FR|IT|SP|PT)(?:SE|SP)\d+$")
+_EN_PREFIX = re.compile(r"([A-Z0-9]{2,6})-EN")
+
+
+def is_limited_edition_code(code):
+    """True for Yu-Gi-Oh TCG sets/promos that are printed exclusively as Limited Edition."""
+    if not code:
+        return False
+    upper = code.strip().upper()
+    return bool(_LIMITED_PREFIXES.match(upper) or _LIMITED_SUFFIX.search(upper))
 
 
 def _aligned(frame, reference):
@@ -150,6 +164,46 @@ def _first(readings):
     return False
 
 
+def _resolve_edition(readings, code):
+    """Resolve ``("1st Edition" | "Limited Edition", confidence)`` from aligned footer crops.
+
+    Unlimited cards have no ``EDITION`` text at all. On non-Limited-Edition sets, reading
+    ``EDITION`` cleanly (without ``LIMIT`` / ``2ND`` / ``AUFLAGE``) proves 1st Edition even
+    when the small superscript ``1st`` is blurred. On Limited-Edition-only sets/promos,
+    ``LIMITED EDITION`` (or ``EDITION`` without ``1ST``) resolves ``Limited Edition``.
+    """
+    if any(("2ND" in w or "AUFLAGE" in w) and s > .5
+           for digit, edition, _, _ in readings for w, s in digit + edition):
+        return None
+    limited_set = is_limited_edition_code(code)
+    has_limit = any("LIMIT" in w and s > .5
+                    for digit, edition, _, _ in readings for w, s in digit + edition)
+    if limited_set:
+        if any(w == "1ST" and s >= .85 for digit, _, _, _ in readings for w, s in digit):
+            return None
+        ed_scores = [s for _, ed, _, _ in readings for w, s in ed if "EDITION" in w or "LIMIT" in w]
+        if has_limit or any(s >= .85 for s in ed_scores):
+            return "Limited Edition", max(ed_scores, default=.9)
+        return None
+    if has_limit:
+        return None
+    if _first(readings):
+        marker = max(s for d, _, _, _ in readings for w, s in d if w in ("1", "1ST"))
+        phrase = max(s for w, s in readings[0][1] if "EDITION" in w)
+        return "1st Edition", min(marker, phrase)
+    # Non-Limited set: "EDITION" is never printed on Unlimited cards. Require strong
+    # EDITION reads across the exposure(s), non-empty ink in the digit crop, and no
+    # "L"/"2" prefix in the digit crop that could be a clipped "LIMITED" or "2ND".
+    ed0 = max((s for w, s in readings[0][1] if "EDITION" in w), default=0.)
+    ed1 = max((s for w, s in readings[1][1] if "EDITION" in w), default=0.) if len(readings) > 1 else 0.
+    has_digit_ink = any(w and s >= .4 for w, s in readings[0][0])
+    bad_digit = any(w.startswith(("L", "2")) and s >= .4
+                    for d, _, _, _ in readings for w, s in d)
+    if has_digit_ink and not bad_digit and ((ed0 >= .90 and ed1 >= .90) or (ed0 >= .95 and ed1 >= .75)):
+        return "1st Edition", min(ed0, ed1)
+    return None
+
+
 def _below_card(card, recognize, serial):
     """Prove the exact reported serial is visible *outside* the top card."""
     import cv2
@@ -228,7 +282,7 @@ def _matches_single_print_strip(word, code, catalog):
     )
 
 
-def resolve(catalog, cid, readings, current_codes, previous_codes):
+def resolve(catalog, cid, readings, current_codes, previous_codes, *, visual_rarity=None):
     """Intersect observed code fragments with the full identity shortlist.
 
     An exact alternate code or foreign language vetoes a correction. For a
@@ -293,6 +347,30 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
                     and any(s >= .45 and _matches_single_print_strip(w, only_code, catalog) for w, s in readings[1][3])):
                 compatible = {only_code}
                 source = "single_print_strip"
+        if not compatible and len(readings) >= 2:
+            # Unambiguous set-family narrowing: if the set prefix + EN is read on the
+            # strip (with unreadable trailing digits, not a conflicting 3-digit number)
+            # and uniquely selects one catalog printing of this card, resolve it.
+            def _prefix_only(labels, thresh):
+                out = set()
+                for w, s in labels:
+                    if s < thresh:
+                        continue
+                    clean = _clean_veto(w)
+                    if _EN.fullmatch(clean):
+                        continue  # full 3-digit code must match via exact/prior_exact, not prefix
+                    m = _EN_PREFIX.match(clean)
+                    if m:
+                        out.add(m.group(1) + "-EN")
+                return out
+
+            shared_fam = _prefix_only(readings[0][3], .75) & _prefix_only(readings[1][3], .60)
+            if len(shared_fam) == 1:
+                fam = next(iter(shared_fam))
+                matches = {c for c in codes if c.startswith(fam)}
+                if len(matches) == 1:
+                    compatible = matches
+                    source = "prefix"
     if len(compatible) != 1:
         return None
     code = next(iter(compatible))
@@ -315,12 +393,21 @@ def resolve(catalog, cid, readings, current_codes, previous_codes):
     variants = catalog.prints[code]
     if any(not code.startswith(prefix) for prefix in partial[0] | partial[1] | set(current_codes) | set(previous_codes)):
         return None
-    if not _EN.fullmatch(code) or len(variants) != 1:
+    if not _EN.fullmatch(code):
         return None
-    owner, rarity, image, variant = next(iter(variants))
-    if owner != cid or not concrete_rarity(rarity) or not image or not variant:
-        return None
-    return code, rarity, image, variant, source
+    if len(variants) == 1:
+        owner, rarity, image, variant = next(iter(variants))
+        if owner != cid or not concrete_rarity(rarity) or not image or not variant:
+            return None
+        return code, rarity, image, variant, source
+    if len(variants) > 1 and visual_rarity and source == "read":
+        tier, _ = visual_rarity
+        matches = [row for row in variants
+                   if row[0] == cid and row[1] == tier and row[2] and row[3] and concrete_rarity(row[1])]
+        if len(matches) == 1:
+            owner, rarity, image, variant = matches[0]
+            return code, rarity, image, variant, "visual_rarity"
+    return None
 
 
 def _projected_review(report, evidence, readings, frame, images_dir):
@@ -441,6 +528,77 @@ def _prior_print(frames, scanner, evidence, readings, cid):
     return code, max(s for w, s in readings[1][3] if w == code)
 
 
+def _glare_fallback(report, evidence, cid, chosen_image, al0, scanner, options, state, *, history_only=False):
+    """When heavy foil glare blocks full 2-frame SIFT alignment, still auto-accept if
+    title, unambiguous set/code, single concrete rarity, and edition are all clear."""
+    detail = (report.get("match_result") or {}).get("hybrid") or {}
+    if (history_only or detail.get("numeric_code_review") or detail.get("conflict")
+            or evidence.headings != {cid} or evidence.corrections or evidence.needs_local_review()
+            or len(evidence.codes) != 1):
+        return False
+    catalog = evidence.catalog
+    codes = catalog.codes_by_card[cid]
+    token = next(iter(evidence.codes))
+    if token in codes:
+        code = token
+    else:
+        m = _EN_PREFIX.match(token)
+        if not m or _EN.fullmatch(token):
+            return False
+        fam_matches = {c for c in codes if c.startswith(m.group(1) + "-EN")}
+        if len(fam_matches) != 1:
+            return False
+        code = next(iter(fam_matches))
+    if not _EN.fullmatch(code) or (evidence._prior_codes - {code, token}):
+        return False
+    read = report.get("best_ocr")
+    language = report.get("language_analysis") or {}
+    if (any(v and v != code for v in (getattr(read, "set_id", None), report.get("strip_code")))
+            or (language.get("confidence") or 0) >= .9 and language.get("language") != "EN"
+            or (not is_limited_edition_code(code)
+                and "LIMIT" in (getattr(read, "roi_1st_ed_text", None) or "").upper())):
+        return False
+    variants = catalog.prints.get(code, ())
+    if len(variants) != 1:
+        return False
+    owner, rarity, image, variant = next(iter(variants))
+    if owner != cid or image != chosen_image or not concrete_rarity(rarity) or not variant:
+        return False
+    # Confirm edition from aligned primary frame if available (never override r0 veto);
+    # only fall back to classic edition_analysis when primary frame could not align.
+    ed_res = None
+    if al0 is not None and scanner is not None and getattr(scanner, "doctr_model", None) is not None:
+        r0 = _read(al0[0], scanner.doctr_model.reco_predictor, True)
+        if any(w.isdecimal() and len(w) == 8 and s >= .85 and int(w) != cid for w, s in r0[2]):
+            detail["conflict"] = True
+            return False
+        if any(s >= .45 and (re.fullmatch(r"[A-Z0-9]{2,6}-?(?:DE|FR|IT|JP|PT|KR|ES|SP|G|F|I|S|P)[0-9]{3}", w)
+                             or (w in catalog.prints and w != code))
+               for w, s in r0[3]):
+            return False
+        ed_res = _resolve_edition([r0], code)
+    elif al0 is None:
+        ed = report.get("edition_analysis") or {}
+        expected = "Limited Edition" if is_limited_edition_code(code) else "1st Edition"
+        if ed.get("accepted") and (ed.get("confidence") or 0) >= .9 and ed.get("edition") == expected:
+            ed_res = (ed["edition"], float(ed["confidence"]))
+    if ed_res is None:
+        return False
+    copy = options.get("gate_reason") == "possible_copy" or report.get("capture_review") == "possible_copy"
+    distinct = _record_placement(state, options, cid, chosen_image)
+    if copy and not distinct:
+        return False
+    edition_label, edition_score = ed_res
+    proof = dict(code_source="glare_fallback", rarity_source="catalog", lower_card_excluded=False,
+                 distinct_placement=copy, inliers=[al0[1]] if al0 is not None else [])
+    if copy:
+        report.pop("capture_review", None)
+        report["distinct_placement"] = True
+    _accept(report, catalog, cid, (code, rarity, image, variant, "glare_fallback"),
+            proof, edition_score, .9, 1., edition=edition_label)
+    return True
+
+
 def verify(report, evidence, frames, scanner, images_dir, *, options=None, state=None):
     """Upgrade only a supported title. Return nothing on any unresolved field."""
     if evidence.needs_local_review():
@@ -490,6 +648,10 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
             return
         pair = [_aligned(frame, reference) for frame in frames]
         if not all(pair):
+            al0 = pair[0] if pair else None
+            if not stack and _glare_fallback(
+                    report, evidence, cid, images[0], al0, scanner, options, state, history_only=history_only):
+                return
             # A corroborated title + passcode still identifies this placement so the
             # next card's distinct-placement check is not falsely broken by foil glare.
             if (evidence.headings == {cid} and evidence.signals["passcode"] == {cid}
@@ -575,7 +737,16 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
             for _, _, _, labels in readings:
                 best = max(score for word, score in labels if word == literal)
                 labels[:] = [(w, s) for w, s in labels if w != alias or s >= best]
-    resolution = resolve(catalog, cid, readings, evidence.codes, evidence._prior_codes)
+    visual = report.get("rarity_analysis") or {}
+    vis_conf = visual.get("rarity_confidence") or 0.
+    visual_rarity = (
+        (visual["visual_tier"], float(vis_conf))
+        if (visual.get("visual_tier") and visual.get("rarity_auto_accept")
+            and not visual.get("ambiguity") and vis_conf >= .90)
+        else None
+    )
+    resolution = resolve(catalog, cid, readings, evidence.codes, evidence._prior_codes,
+                         visual_rarity=visual_rarity)
     line = None
     prior_edition = report.get("edition_analysis") or {}
     if (not resolution and visible and not stack and _first(readings)
@@ -622,10 +793,12 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
     read = report.get("best_ocr")
     edition = report.get("edition_analysis") or {}
     language = report.get("language_analysis") or {}
+    expected_ed = "Limited Edition" if is_limited_edition_code(code) else "1st Edition"
     if (any(v and v != code for v in (getattr(read, "set_id", None), report.get("strip_code")))
-            or language.get("confidence", 0) >= .9 and language.get("language") != "EN"
-            or "LIMIT" in (getattr(read, "roi_1st_ed_text", None) or "").upper()
-            or edition.get("accepted") and edition.get("edition") != "1st Edition"
+            or (language.get("confidence") or 0) >= .9 and language.get("language") != "EN"
+            or (not is_limited_edition_code(code)
+                and "LIMIT" in (getattr(read, "roi_1st_ed_text", None) or "").upper())
+            or edition.get("accepted") and edition.get("edition") != expected_ed
             and not (edition.get("edition") == "Unlimited" and edition.get("ink_ratio") == 0)):
         return
     serial = max((s for w, s in readings[0][2] if w == f"{cid:08}"), default=0.)
@@ -633,18 +806,21 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         return
     # Use the strongest read per physical region. Retries are never votes.
     observed = code if source != "partial" else code[:-1]
-    if source == "read":
+    if source in ("read", "visual_rarity"):
         strength = max((s for _, _, _, labels in readings for w, s in labels
                         if w in (observed, observed.replace("-", ""))), default=0.)
     elif source == "single_print_strip":
         strength = max((s for w, s in readings[0][3]
                         if _matches_single_print_strip(w, code, catalog)), default=0.)
+    elif source == "prefix":
+        fam = code.partition("-")[0] + "-EN"
+        strength = max((s for w, s in readings[0][3] if _clean_veto(w).startswith(fam)), default=0.)
     else:
         strength = max((s for w, s in readings[0][3]
                         if w in (observed, observed.replace("-", ""))), default=0.)
     if line:
         strength = line[1]
-    if source in ("read", "single_print_strip") and strength < .9 and serial < .85:
+    if source in ("read", "single_print_strip", "prefix", "visual_rarity") and strength < .9 and serial < .85:
         return
     if stack and source != "read":
         return
@@ -657,14 +833,15 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         return
     if not visible:
         return
-    if not _first(readings):
+    ed_res = _resolve_edition(readings, code)
+    if ed_res is None:
         return
-    marker = max(s for d, _, _, _ in readings for w, s in d if w in ("1", "1ST"))
-    phrase = max(s for w, s in readings[0][1] if "EDITION" in w)
-    edition_score = min(marker, phrase)
+    edition_label, edition_score = ed_res
     print_score = strength if source != "partial" else min(
         strength, max(s for w, s in readings[1][3] if w == observed))
-    proof = dict(code_source=source, rarity_source="catalog", lower_card_excluded=stack,
+    rarity_src = "visual" if source == "visual_rarity" else "catalog"
+    rarity_conf = visual_rarity[1] if (source == "visual_rarity" and visual_rarity) else 1.
+    proof = dict(code_source=source, rarity_source=rarity_src, lower_card_excluded=stack,
                  distinct_placement=copy, inliers=[n for _, n in pair])
     if line:
         proof["line_verified"] = True
@@ -672,23 +849,25 @@ def verify(report, evidence, frames, scanner, images_dir, *, options=None, state
         report.pop("capture_review", None)
         report["distinct_placement"] = True
     _accept(report, catalog, cid, resolution, proof, edition_score, print_score,
-            1. if evidence.headings else serial)
+            1. if evidence.headings else serial, edition=edition_label, rarity_confidence=rarity_conf)
 
 
-def _accept(report, catalog, cid, resolution, proof, edition_score, print_score, identity_score):
+def _accept(report, catalog, cid, resolution, proof, edition_score, print_score, identity_score,
+            *, edition="1st Edition", language="EN", rarity_confidence=1.):
     code, rarity, image, variant, _ = resolution
-    confidence = min(edition_score, print_score)
+    confidence = min(edition_score, print_score, rarity_confidence)
+    first_ed = edition == "1st Edition"
     candidate = dict(card_id=cid, name=catalog.cards[cid], image_id=image, variant_id=variant,
                      set_code=code, rarity=rarity, score=round(confidence * 100), confidence=confidence)
-    report.update(first_edition=True, review_reason=None, edition_analysis=dict(
-        first_edition=True, edition="1st Edition", confidence=edition_score, accepted=True),
+    report.update(first_edition=first_ed, review_reason=None, edition_analysis=dict(
+        first_edition=first_ed, edition=edition, confidence=edition_score, accepted=True),
         match_result=dict(candidates=[candidate], hybrid_verified=True, catalog_evidence=proof,
                           ambiguity=False, identity_confident=True, auto_accept=True,
-                          language="EN", language_source="set_code", language_confidence=1.,
+                          language=language, language_source="set_code", language_confidence=1.,
                           card_confidence=identity_score, rarity_auto_accept=True,
-                          rarity_confidence=1., set_code_confidence=print_score,
-                          frame_count=len(proof["inliers"]), edition="1st Edition", edition_confidence=edition_score,
-                          overall_confidence=confidence))
+                          rarity_confidence=rarity_confidence, set_code_confidence=print_score,
+                          frame_count=max(1, len(proof["inliers"])), edition=edition,
+                          edition_confidence=edition_score, overall_confidence=confidence))
 
 
 def _aligned_scores(reading, catalog, cid, code, allow_zero=False):

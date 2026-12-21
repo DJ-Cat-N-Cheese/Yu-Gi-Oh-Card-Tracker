@@ -697,3 +697,67 @@ def test_single_print_card_lookalike_strip_resolves_only_when_unique_and_en(cata
     assert cp.resolve(catalog, CID, [words("CORI-DE100", confidence=.90), prior], set(), set()) is None
     catalog.codes_by_card[CID].add("CORI-EN101")
     assert cp.resolve(catalog, CID, [primary, prior], set(), set()) is None
+
+
+def test_edition_keyword_resolves_first_edition_and_limited_sets():
+    # Non-Limited set: strong EDITION on both frames with non-empty blurred digit resolves 1st Edition.
+    r0 = ([("P", .85)], [("PEDITION", .98)], [], [])
+    r1 = ([("P", .80)], [("EDITION", .99)], [], [])
+    assert cp._resolve_edition([r0, r1], "PGL2-EN084")[0] == "1st Edition"
+    # Empty digit crop still rejected.
+    assert cp._resolve_edition([([], [("EDITION", .99)], [], []), r1], "PGL2-EN084") is None
+    # LIMITED EDITION on a non-Limited set still rejected.
+    assert cp._resolve_edition([r0, ([], [("LIMITED EDITION", .95)], [], [])], "PGL2-EN084") is None
+    # Limited-Edition-only set resolves Limited Edition.
+    assert cp.is_limited_edition_code("CT13-EN012")
+    assert cp.is_limited_edition_code("TLM-ENSE2")
+    assert not cp.is_limited_edition_code("MAMO-EN050")
+    lim_r0 = ([], [("LIMITED EDITION", .95)], [], [])
+    assert cp._resolve_edition([lim_r0, lim_r0], "CT13-EN012")[0] == "Limited Edition"
+
+
+def test_unambiguous_set_prefix_resolves_when_trailing_digits_unreadable(catalog):
+    catalog.codes_by_card[CID] = {"LED9-EN020", "MAMO-EN095"}
+    catalog.prints["MAMO-EN095"].add((CID, "Ultra Rare", CID, "mamo"))
+    r0 = words("MAMO-EN???", confidence=.85)
+    r1 = words("MAMO-EN", confidence=.75)
+    resolved = cp.resolve(catalog, CID, [r0, r1], set(), set())
+    assert resolved and resolved[0] == "MAMO-EN095" and resolved[4] == "prefix"
+    # Second printing in the same set makes prefix ambiguous -> must reject.
+    catalog.codes_by_card[CID].add("MAMO-EN096")
+    assert cp.resolve(catalog, CID, [r0, r1], set(), set()) is None
+
+
+def test_glare_fallback_auto_accepts_when_title_code_and_edition_are_clear(catalog, tmp_path, monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    (tmp_path / f"{CID}.jpg").touch()
+    evidence = Evidence(catalog, [["Sample Monster"], [CODE]])
+    evidence.add_frame([["Sample Monster"], [CODE]])
+    report = {"edition_analysis": {"accepted": True, "edition": "1st Edition", "confidence": .95}}
+    evidence.fuse(report)
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: None)
+    opts = dict(gate_reason="new_card", preview_page="page", placement_index=1)
+    cp.verify(report, evidence, [1, 2], None, tmp_path, options=opts, state=SimpleNamespace())
+    assert report["match_result"]["auto_accept"] is True
+    assert report["match_result"]["candidates"][0]["set_code"] == CODE
+    assert report["match_result"]["catalog_evidence"]["code_source"] == "glare_fallback"
+
+
+def test_confident_visual_rarity_resolves_multi_rarity_code(catalog, tmp_path, monkeypatch):
+    cv2 = pytest.importorskip("cv2")
+    catalog.prints[CODE].add((CID, "Secret Rare", CID, "secret"))
+    (tmp_path / f"{CID}.jpg").touch()
+    evidence = Evidence(catalog, [["Sample Monster"], [CODE]])
+    evidence.add_frame([["Sample Monster"], [CODE]])
+    report = {"rarity_analysis": {"visual_tier": "Secret Rare", "rarity_auto_accept": True,
+                                  "ambiguity": False, "rarity_confidence": .95}}
+    evidence.fuse(report)
+    monkeypatch.setattr(cv2, "imread", lambda _: 1)
+    monkeypatch.setattr(cp, "_aligned", lambda *_: (1, 50))
+    monkeypatch.setattr(cp, "_visible", lambda *_: True)
+    monkeypatch.setattr(cp, "_read", lambda *_: words(CODE))
+    scanner = SimpleNamespace(doctr_model=SimpleNamespace(reco_predictor=None))
+    cp.verify(report, evidence, [1, 2], scanner, tmp_path)
+    assert report["match_result"]["auto_accept"] is True
+    assert report["match_result"]["candidates"][0]["rarity"] == "Secret Rare"

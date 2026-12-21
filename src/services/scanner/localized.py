@@ -172,7 +172,7 @@ def prepare(report, evidence):
 
 
 def review(report, evidence, frame, scanner, images_dir):
-    """Check the primary strip against its projected position. All choices stay manual."""
+    """Check the primary strip against its projected position; auto-accept unambiguous physical cards."""
     from src.services.scanner import catalog_print, finish_evidence
     from src.services.scanner.hybrid import CODE
 
@@ -210,8 +210,8 @@ def review(report, evidence, frame, scanner, images_dir):
     aligned = finish_evidence._align(frame, path, cv2, np)
     if aligned is None:
         return
-    _, _, serials, labels = catalog_print._read(cv2.resize(aligned, (1000, 1458)),
-                                                scanner.doctr_model.reco_predictor)
+    digits_ed, ed_labels, serials, labels = catalog_print._read(
+        cv2.resize(aligned, (1000, 1458)), scanner.doctr_model.reco_predictor)
     if any(w.isdecimal() and len(w) == 8 and score >= .85 and int(w) != cid for w, score in serials):
         detail["conflict"] = True
         return
@@ -271,7 +271,51 @@ def review(report, evidence, frame, scanner, images_dir):
     if len(options) > 1:
         finish_evidence.finish_review(match, options, frame, images_dir)
     else:
+        import unicodedata
+
         _, rarity, art, variant = next(iter(options))
+        # Auto-accept unambiguous physical cards in any language when the physical printing
+        # exists in the catalog with a single concrete rarity, matching language title,
+        # and OCR-verified edition (no conflict, no capture review, no OCR correction).
+        def _ascii(text):
+            return "".join(c for c in unicodedata.normalize("NFKD", text or "") if not unicodedata.combining(c)).upper()
+
+        _LOCAL_EDITION_KW = {
+            "EN": "EDITION", "DE": "AUFLAGE", "FR": "EDITION",
+            "IT": "EDIZIONE", "ES": "EDICION", "PT": "EDICAO",
+        }
+        kw = _LOCAL_EDITION_KW.get(lang)
+        ed_norm = [(_ascii(w), s) for w, s in ed_labels]
+        dig_norm = [(_ascii(w), s) for w, s in digits_ed]
+        roi_ed = _ascii(getattr(read, "roi_1st_ed_text", None) or "")
+        ed_analysis = report.get("edition_analysis") or {}
+        has_limit = (any("LIMIT" in w and s > .5 for w, s in dig_norm + ed_norm)
+                     or "LIMIT" in roi_ed)
+        has_second = any(re.search(r"\b2(?:ND|E|A|\.)?", w) and s > .5 for w, s in dig_norm + ed_norm)
+        has_first_digit = any(re.fullmatch(r"1(?:ST|ERE|E|A|\.)?", w) and s >= .5 for w, s in dig_norm)
+        ed_label, ed_score = None, 0.
+        if catalog_print.is_limited_edition_code(physical):
+            lim_scores = [s for w, s in ed_norm if "LIMIT" in w or (kw and kw in w)]
+            if lim_scores and max(lim_scores) >= .80 and not has_first_digit and not has_second:
+                ed_label, ed_score = "Limited Edition", max(lim_scores)
+        elif kw:
+            best_ed = max((s for w, s in ed_norm if kw in w), default=0.)
+            if best_ed >= .85 and has_first_digit and not has_limit and not has_second:
+                ed_label, ed_score = "1st Edition", best_ed
+        ed_conflict = (ed_analysis.get("accepted") and ed_label
+                       and ed_analysis.get("edition") != ed_label
+                       and not (ed_analysis.get("edition") == "Unlimited" and ed_analysis.get("ink_ratio") == 0))
+        if (physical == key and variant and ed_label and not ed_conflict and not partial
+                and not report.get("capture_review") and not evidence.corrections
+                and evidence.headings == {cid} and evidence.title_languages == {lang}):
+            print_score = max((s for w, s in labels if w == physical), default=.9)
+            proof = dict(code_source="localized_read", rarity_source="catalog",
+                         lower_card_excluded=False, distinct_placement=False, inliers=[])
+            catalog_print._accept(
+                report, catalog, cid, (physical, rarity, art, variant, "localized_read"),
+                proof, ed_score, print_score, 1., edition=ed_label, language=lang,
+            )
+            return
         row = dict(set_code=physical, rarity=rarity, image_id=art, variant_id=variant)
         detail["finish"] = dict(card_id=cid, set_code=physical, catalog_prefill=True, printings=[row],
                                 suggested=[], signals=[f"Catalog rarity from {key}"],
