@@ -1,10 +1,14 @@
-"""Edits that could not be saved before the app stopped (for example a full disk).
+"""Edits that were not saved when the app stopped (a full disk, an open conflict).
 
 They are kept in a recovery file next to the collection
 (``<collection file>.<time>.unsaved``) with the state they were based on, and
 offered at the next start. Restoring is an ordinary save on top of that state,
-so changes made to the collection since are merged, or raise a conflict. No UI
-code here.
+so changes made to the collection since are merged, or raise a conflict.
+
+A file is renamed to ``....saving.unsaved`` before its edits are saved and removed
+afterwards. If that name is still there, the save may have happened: such a file
+is only saved with ``despite_interruption`` (the user was asked), because added
+copies would count twice. No UI code here.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ import json
 import logging
 import os
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from src.core.models import Collection
 from src.core.persistence import sanitize_collection_filename
@@ -22,6 +26,15 @@ from src.services.undo_service import save_and_log
 logger = logging.getLogger(__name__)
 
 SUFFIX = ".unsaved"
+SAVING = ".saving" + SUFFIX
+
+
+class InterruptedSaveError(RuntimeError):
+    """An earlier save of these edits did not finish cleanly; they may be saved already."""
+
+
+class SavedButNotRemovedError(RuntimeError):
+    """The edits are saved; only their recovery file could not be removed."""
 
 
 def keep(persistence: Any, collection: Collection, filename: str) -> str:
@@ -41,44 +54,71 @@ def _path(persistence: Any, name: str) -> str:
     return os.path.join(persistence.data_dir, name)
 
 
-def _read(persistence: Any, name: str) -> Dict[str, Any]:
+def _read(persistence: Any, name: str) -> Tuple[str, Any, Collection]:
+    """``(collection file, state the edits are based on, edited collection)``; ``ValueError`` if damaged."""
     with open(_path(persistence, name), encoding="utf-8") as f:
-        return json.load(f)
+        document = json.load(f)
+    if not isinstance(document, dict) or not all(isinstance(document.get(k), t) for k, t in (
+            ("collection", str), ("content", dict), ("base", (dict, type(None))))):
+        raise ValueError("The recovery file is damaged")
+    if document["base"] is not None and not {"meta", "entries", "storage"} <= set(document["base"]):
+        raise ValueError("The recovery file is damaged")
+    return sanitize_collection_filename(document["collection"]), document["base"], Collection(**document["content"])
 
 
 def waiting(persistence: Any) -> List[Dict[str, Any]]:
-    """The kept edits, oldest first: ``{"name", "collection", "kept_at"}``."""
+    """The recovery files: ``{"name", "collection", "interrupted"}``, oldest first per
+    collection. ``collection`` is ``None`` if the file cannot be read; it is still
+    listed, so the user learns about it. ``interrupted``: see the module text."""
     if not os.path.isdir(persistence.data_dir):
         return []
     found = []
-    for name in os.listdir(persistence.data_dir):
-        if name.endswith(SUFFIX):
-            try:
-                document = _read(persistence, name)
-                found.append({"name": name, "collection": document["collection"], "kept_at": document["kept_at"]})
-            except (OSError, ValueError, KeyError, TypeError) as error:
-                logger.error("Cannot read the recovery file %s: %s", name, error)
-    return sorted(found, key=lambda item: item["kept_at"])
+    for name in sorted(n for n in os.listdir(persistence.data_dir) if n.endswith(SUFFIX)):
+        filename = None
+        try:
+            filename = _read(persistence, name)[0]
+        except FileNotFoundError:
+            continue  # just saved or discarded on another page
+        except Exception as error:  # whatever is wrong with one file must not hide the others
+            logger.error("Cannot read the recovery file %s: %s", name, error)
+        found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING)})
+    return found
 
 
-def restore(persistence: Any, manager: Any, name: str, **options: Any) -> str:
+def restore(persistence: Any, manager: Any, name: str, *, despite_interruption: bool = False, **options: Any) -> str:
     """Save the kept edits into their collection and remove the recovery file.
 
     Raises ``SaveConflictError`` like any save (``options``: ``force`` and
     ``confirmed``); the recovery file then stays. Returns the collection file.
+    :class:`SavedButNotRemovedError` means that the edits are saved.
     """
-    document = _read(persistence, name)
-    filename = sanitize_collection_filename(document["collection"])
-    collection = Collection(**document["content"])
+    if name.endswith(SAVING) and not despite_interruption:
+        raise InterruptedSaveError("These edits may already be saved.")
+    filename, base, collection = _read(persistence, name)
+    path = _path(persistence, name)
     with persistence.collection_lock(filename):
-        if not os.path.exists(_path(persistence, name)):
+        if not os.path.exists(path):
             raise FileNotFoundError(name)  # restored on another page meanwhile
-        if document["base"] is not None:
-            persistence.set_base(collection, filename, document["base"])
+        if base is not None:
+            persistence.set_base(collection, filename, base)
         elif filename in persistence.list_collections():
             raise ValueError(f"It is not known which state of {filename} these edits belong to.")
-        save_and_log(persistence, manager, collection, filename, description="Edits kept from the last run", **options)
-        os.remove(_path(persistence, name))
+        saving = path if name.endswith(SAVING) else path[:-len(SUFFIX)] + SAVING
+        before = persistence.collection_revision(filename)
+        if saving != path:
+            os.rename(path, saving)
+        try:
+            save_and_log(persistence, manager, collection, filename, description="Edits kept from the last run",
+                         **options)
+        except BaseException:
+            if saving != path and persistence.collection_revision(filename) == before:  # surely not saved
+                os.rename(saving, path)
+            raise
+        try:
+            os.remove(saving)
+        except OSError as error:
+            raise SavedButNotRemovedError(
+                f"The edits of {filename} are saved, but {os.path.basename(saving)} could not be removed.") from error
     return filename
 
 

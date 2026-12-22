@@ -6,7 +6,8 @@ to another collection, a slow load or a second edit can never send one
 collection to another file or drop an edit (#583). No UI imports here: the page
 passes the coroutine that writes, and is told about failures.
 
-A save that is *refused* (conflict, wrong file) waits for the user. Every other
+A save that is *refused* (conflict, wrong file) waits for the user; a conflict
+still open when the app stops goes to a recovery file as well. Every other
 failure, such as a full disk, is retried with a growing pause while the app
 runs and once more when it stops; what still cannot be written then is kept in
 a recovery file (``src.services.unsaved_edits``).
@@ -43,7 +44,7 @@ class CollectionAutosave:
         self._on_error = on_error  # called for a refused save and for the first of several failures
         self._on_recovered = on_recovered  # a save that failed before went through
         self._pending: Dict[int, Pair] = {}  # by object, in the order of the first unsaved edit
-        self._refused: Set[int] = set()
+        self._refused: Dict[int, Exception] = {}
         self._failing: Set[int] = set()  # reported as not saved yet
         self._failures = 0  # in a row
         self._timer: Optional[asyncio.Task] = None
@@ -55,7 +56,7 @@ class CollectionAutosave:
 
     def mark_unsaved(self, collection: Any, filename: str) -> None:
         self._pending[id(collection)] = (collection, filename)
-        self._refused.discard(id(collection))
+        self._refused.pop(id(collection), None)
         _with_unsaved_edits.add(self)
 
     def schedule(self, collection: Any, filename: str) -> asyncio.Task:
@@ -107,7 +108,7 @@ class CollectionAutosave:
                     first_error = first_error or error
                     report = key not in self._failing
                     if isinstance(error, REFUSED):
-                        self._refused.add(key)
+                        self._refused[key] = error
                         self._failing.discard(key)
                         report = True
                     else:
@@ -118,7 +119,7 @@ class CollectionAutosave:
                     self._pending.setdefault(key, pair)
                     raise
                 else:
-                    self._refused.discard(key)
+                    self._refused.pop(key, None)
                     if key in self._failing:
                         self._failing.discard(key)
                         if self._on_recovered is not None:
@@ -132,16 +133,18 @@ class CollectionAutosave:
         """Forget unsaved edits of a file (the user threw them away)."""
         for key in [key for key, pair in self._pending.items() if pair[1] == filename]:
             del self._pending[key]
-            self._refused.discard(key)
+            self._refused.pop(key, None)
             self._failing.discard(key)
         self._update_registry()
 
-    def waiting(self) -> List[Pair]:
-        """The unsaved collections that do not wait for the user's decision."""
-        return [pair for key, pair in self._pending.items() if key not in self._refused]
+    def forget_refused(self, collection: Any) -> None:
+        """The user decided about a refused save of ``collection``."""
+        if self._refused.pop(id(collection), None) is not None:
+            self._pending.pop(id(collection), None)
+            self._update_registry()
 
     def _update_registry(self) -> None:
-        if not self.waiting():
+        if not self._pending:
             _with_unsaved_edits.discard(self)
 
     def _retry_later(self) -> None:
@@ -153,14 +156,23 @@ class CollectionAutosave:
             self._timer = asyncio.create_task(self._save_later(pause))
 
     def give_up(self) -> List[Pair]:
-        """Stop trying and return what is still unsaved (app shutdown)."""
+        """Stop trying and return what is still unsaved (app shutdown).
+
+        Without what belongs to another file: that must not get near this one."""
         self._stop_timer()
-        left = self.waiting()
-        for collection, _filename in left:
-            self._pending.pop(id(collection), None)
-            self._failing.discard(id(collection))
+        left = [pair for key, pair in self._pending.items()
+                if not isinstance(self._refused.get(key), WrongCollectionFileError)]
+        self._pending.clear()
+        self._refused.clear()
+        self._failing.clear()
         self._update_registry()
         return left
+
+
+def decided(collection: Any) -> None:
+    """The user answered the conflict of ``collection`` (saved over it, or dropped the edits)."""
+    for autosave in list(_with_unsaved_edits):
+        autosave.forget_refused(collection)
 
 
 async def flush_all() -> None:

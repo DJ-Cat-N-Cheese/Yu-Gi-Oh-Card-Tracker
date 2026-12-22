@@ -104,9 +104,12 @@ If writing fails (for example a full disk), the page says that the change is not
 save is repeated with a growing pause (5 seconds up to a minute) while the app runs and once more
 when it stops. If that fails too, the edits go to a recovery file next to the collection
 (`<collection file>.<time>.unsaved`, `src/services/unsaved_edits.py`), and every page offers them at
-the next start. This cannot help if that file cannot be written either, or if the app is killed or
-crashes while a change is not saved yet. A save refused because of a conflict waits for the
-user's answer and is not kept when the app stops.
+the next start. So do edits whose conflict nobody has answered when the app stops ("Reload" drops
+them). The file is renamed to `...saving.unsaved` while its edits are saved; if the app dies in
+between, the page asks before saving them again, because added copies would count twice. A recovery
+file that cannot be read is shown with its name and stays until you discard it. All this cannot help
+if the recovery file cannot be written either, or if the app is killed or crashes while a change is
+not saved yet.
 API clients use `ETag` and `If-Match` instead (see `docs/API.md`).
 
 ## Undo

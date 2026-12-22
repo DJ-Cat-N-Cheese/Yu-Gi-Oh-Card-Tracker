@@ -21,7 +21,7 @@ from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection
 from src.core.persistence import persistence
 from src.core.save_merge import SaveConflictError
-from src.services import unsaved_edits
+from src.services import collection_autosave, unsaved_edits
 from src.services.pending_changelog import PendingChangelog
 from src.services.undo_service import UndoService, save_and_log
 
@@ -159,10 +159,15 @@ def _ask(collection: Collection, filename: str, exc: SaveConflictError,
                     changelog.restore(entries)
                 ui.notify(f'Save failed: {error}', type='negative')
                 return
+            collection_autosave.decided(collection)
             if after_save is not None:
                 after_save()
             ui.notify('Saved: your version won on the conflicts, other changes were kept.', type='positive')
             ui.navigate.reload()  # show the merged state and close any open edit dialog
+
+        def reload() -> None:
+            collection_autosave.decided(collection)  # dropped by the user: do not keep them for the next start
+            ui.navigate.reload()
 
         def cancel() -> None:
             dialog.close()
@@ -173,33 +178,42 @@ def _ask(collection: Collection, filename: str, exc: SaveConflictError,
             ui.button('Cancel', on_click=cancel).props('flat color=white')
             if can_overwrite:
                 ui.button('Overwrite with mine', on_click=overwrite).props('outline color=negative')
-            ui.button('Reload', icon='refresh', on_click=ui.navigate.reload).props('color=primary')
+            ui.button('Reload', icon='refresh', on_click=reload).props('color=primary')
     dialog.open()
 
 
 def unsaved_edits_banner() -> None:
-    """On every page: offer edits that could not be saved before the app stopped."""
+    """On every page: offer edits that were not saved when the app stopped."""
     try:
         kept = unsaved_edits.waiting(persistence)
     except Exception:  # pragma: no cover - never block a page on this
         logger.exception('Cannot look for kept edits')
         return
     for item in kept:
-        _kept_edits_row(item['name'], item['collection'])
+        _kept_edits_row(item['name'], item['collection'], item['interrupted'])
 
 
-def _kept_edits_row(name: str, filename: str) -> None:
+def _kept_edits_row(name: str, filename: Optional[str], interrupted: bool) -> None:
+    """One recovery file; ``filename`` is ``None`` if it cannot be read."""
     async def save(**options: Any) -> None:
         dialog.close()
         try:
             await io_bound(unsaved_edits.restore, persistence, changelog_manager, name, **options)
         except SaveConflictError as exc:
+            answered = exc  # Python deletes ``exc`` at the end of this block, before the button is clicked
             question.set_text(f'{exc}. Saving anyway keeps the cards and details listed here exactly as in the '
                               'kept edits.' if not exc.gone else f'{exc}. The kept edits cannot be saved.')
             confirm.set_text('Save anyway')
             confirm.set_visibility(not exc.gone)
-            state['action'] = lambda: save(force=True, confirmed=exc)
+            state['action'] = lambda: save(**{**options, 'force': True, 'confirmed': answered})
             dialog.open()
+            return
+        except unsaved_edits.SavedButNotRemovedError as error:
+            logger.error('%s', error)
+            banner.clear()
+            with banner:
+                ui.icon('check')
+                ui.label(f'{error} Nothing is lost; please delete that file.').classes('text-sm')
             return
         except Exception as error:
             logger.error('Could not save the kept edits of %s: %s', filename, error)
@@ -216,10 +230,21 @@ def _kept_edits_row(name: str, filename: str) -> None:
         ui.navigate.reload()
 
     def ask_discard() -> None:
-        question.set_text(f'Discard the kept edits of {filename}? This cannot be undone.')
+        question.set_text(f'Discard {f"the kept edits of {filename}" if filename else name}? This cannot be undone.')
         confirm.set_text('Discard')
         confirm.set_visibility(True)
         state['action'] = discard
+        dialog.open()
+
+    async def ask_save() -> None:
+        if not interrupted:
+            await save()
+            return
+        question.set_text(f'An earlier attempt to save these edits did not finish, so {filename} may contain them '
+                          'already. Look there first: saving them again would count added copies twice.')
+        confirm.set_text('Save again')
+        confirm.set_visibility(True)
+        state['action'] = lambda: save(despite_interruption=True)
         dialog.open()
 
     async def run_action() -> None:
@@ -234,10 +259,17 @@ def _kept_edits_row(name: str, filename: str) -> None:
             confirm = ui.button('', on_click=run_action).props('outline color=negative')
     with ui.row().classes('w-full items-center gap-2 q-pa-sm rounded-lg bg-red-10').props(
         'data-testid="unsaved-edits-banner" role="alert"'
-    ):
+    ) as banner:
         ui.icon('warning')
-        ui.label(f'Edits of {filename} could not be saved before the app stopped.').classes('text-sm')
-        ui.button('Save them now', on_click=lambda: save()).props('flat dense color=white')
+        if filename is None:
+            text = f'The file {name} with edits that were not saved cannot be read, so they cannot be restored.'
+        elif interrupted:
+            text = f'Edits of {filename} may already be saved: the last attempt did not finish.'
+        else:
+            text = f'Edits of {filename} were not saved when the app stopped.'
+        ui.label(text).classes('text-sm')
+        if filename is not None:
+            ui.button('Save them now', on_click=ask_save).props('flat dense color=white')
         ui.button('Discard', on_click=ask_discard).props('flat dense color=white')
 
 
