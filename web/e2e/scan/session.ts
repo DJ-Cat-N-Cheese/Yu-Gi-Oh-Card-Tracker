@@ -75,7 +75,8 @@ export async function scanned(page: Page, ...cards: { number: number; shows?: Pa
       headers: { "X-OpenYuGi-Client": "web" },
       multipart: { frame: file, meta: JSON.stringify({ capture_id: id, device_id: "test", placement: id, trigger: "file", sequence: sent }) },
     });
-    expect(await answer.json()).toMatchObject({ accepted: true });
+    const said = (await answer.json()) as { accepted: boolean; reason?: string | null };
+    expect(said, `the server refused the picture: ${said.reason}`).toMatchObject({ accepted: true });
   }
   await expect.poll(async () => ((await (await page.request.get("/api/v1/scan/session")).json()) as { counts: { waiting_pictures: number } }).counts.waiting_pictures).toBe(0);
   await change(page, "DELETE", "/scan/session/camera?device_id=test", undefined);
