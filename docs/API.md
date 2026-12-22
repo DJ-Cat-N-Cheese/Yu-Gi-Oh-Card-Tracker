@@ -191,7 +191,7 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 
 ### Collections
 
-- `GET/POST /collections`
+- `GET/POST /collections` (`storages_from`: the new one gets the storages of this one as well, without cards)
 - `POST /collections/sample` (a new one of random cards; answers its `file`)
 - `GET/PATCH /collections/{f}` (name, description)
 - `DELETE /collections/{f}` (**admin**; `copies` and `deleted_id`)

@@ -60,6 +60,7 @@ from src.services.sample_generator import generate_sample_collection
 from src.services.collection_merges import CollectionMerges
 from src.services.deleted_collections import DeletedCollections
 from src.services.importers.merger import CollectionMerger
+from src.services.sealed.old_storages import OLD_TYPE
 from src.services.importers.models import MergeStorageConflictPolicy as Storages, PurchasePriceMergePolicy as Prices
 from src.services.ledger.service import ConflictError, NotFoundError
 from src.services.undo_service import log_records, storage_changes
@@ -193,8 +194,21 @@ async def get_collection(filename: str) -> Collection:
 async def create_collection(request: CollectionCreateRequest) -> Collection:
     filename = _new_filename(request.name)
     collection = Collection(name=request.name.removesuffix(".json").removesuffix(".yaml").removesuffix(".yml"))
+    other = _safe_filename(request.storages_from) if request.storages_from else None
+    manager = common.persistence_manager()
+
+    def create() -> None:
+        if other is not None:
+            try:
+                storages = manager.load_collection(other).storage_definitions
+            except FileNotFoundError:
+                raise ApiError(404, f"There is no collection {display_name_for(other)} any more", "not_found", field="storages_from") from None
+            # Those of the old type are products: each would be offered to become stock a second time.
+            collection.storage_definitions = [one for one in storages if one.type != OLD_TYPE]
+        manager.create_collection(collection, filename)
+
     try:
-        await _io_bound(common.persistence_manager().create_collection, collection, filename)
+        await _io_bound(create)
     except FileExistsError:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection already exists") from None
     common.send_revision(filename)

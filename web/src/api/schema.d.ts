@@ -9015,6 +9015,11 @@ export interface components {
         CollectionCreateRequest: {
             /** Name */
             name: string;
+            /**
+             * Storages From
+             * @description File of a collection whose storages the new one gets as well, without their cards
+             */
+            storages_from?: string | null;
         };
         /**
          * CollectionDay

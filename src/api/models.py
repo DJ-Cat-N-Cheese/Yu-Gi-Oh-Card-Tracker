@@ -55,6 +55,7 @@ class CollectionInput(BaseModel):
 
 class CollectionCreateRequest(CollectionInput):
     name: str = Field(..., min_length=1)
+    storages_from: Optional[str] = Field(None, description="File of a collection whose storages the new one gets as well, without their cards")
 
     @field_validator("name")
     @classmethod
