@@ -153,6 +153,15 @@ def test_saving_many_cards_keeps_every_picture_also_over_a_restart(desk):
     assert not [item for item in desk.items() if item.picture_problem]
 
 
+def test_clearing_right_after_a_save_loses_no_picture(desk):
+    put_in(desk, 3)
+    desk.saver.save("main.json")
+    desk.session.clear()
+    assert desk.session.counts()["saved"] == 0
+    desk.work()
+    assert not desk.items() and len(desk.scans.kept) == 3
+
+
 def test_nobody_waits_while_pictures_are_stored(desk):
     put_in(desk, 1)
     waited = []

@@ -112,6 +112,7 @@ class ScanItem(BaseModel):
     collection: Optional[str] = None  # where it was saved
     new_printing: bool = False  # a person chose it, the catalog does not have it
     pictures_due: bool = False  # saved, and its pictures still have to be stored
+    leaving: bool = False  # cleared before its pictures were stored: goes as soon as they are
     picture_problem: Optional[str] = None  # the card is saved, its picture is not
 
     @property
@@ -687,7 +688,7 @@ class ScanSession:
         counts = dict.fromkeys(("reading", "needs_review", "skipped", "ready", "saved"), 0)
         for item in state.items.values():
             name = "skipped" if item.state == "needs_review" and item.skipped else item.state
-            if name in counts:
+            if name in counts and not item.leaving:
                 counts[name] += item.quantity
         waiting = sum(capture.state == "waiting" for capture in state.captures.values())
         due = sum(item.pictures_due for item in state.items.values())
@@ -1160,11 +1161,14 @@ class ScanSession:
         with self.lock:
             self.settle()
             self._mine.step_id = None
-            leaving = [item for item in self.state.items.values() if item.state in ("ready", "saved") and not item.pictures_due]
+            leaving = [item for item in self.state.items.values() if item.state in ("ready", "saved") and not item.leaving]
             ready = sum(item.quantity for item in leaving if item.state == "ready")
             with self.change(f"Cleared {ready} scanned cards", undo="scan") as draft:
                 for item in leaving:
-                    draft.drop(item.id)
+                    if item.pictures_due:
+                        draft.change(item, leaving=True)
+                    else:
+                        draft.drop(item.id)
                 slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
                 draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll()}))
             self._errand(self.core.clear)
@@ -1278,7 +1282,9 @@ class ScanSession:
             for item in items:
                 now = draft.state.items.get(item.id)
                 if now and now.state == "saved" and now.operation_id == item.operation_id:
-                    draft.change(now, pictures_due=False, picture_problem=stored[item.id])
+                    now = draft.change(now, pictures_due=False, picture_problem=stored[item.id], leaving=False)
+                    if item.leaving and not now.picture_problem:
+                        draft.drop(item.id)
                 elif item.operation_id:
                     draft.hide_scans(item.operation_id, [item.id])
 
