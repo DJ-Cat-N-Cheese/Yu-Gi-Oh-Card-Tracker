@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed

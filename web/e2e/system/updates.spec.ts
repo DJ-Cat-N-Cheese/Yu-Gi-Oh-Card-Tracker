@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn } from "../app/helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
