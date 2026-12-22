@@ -38,6 +38,11 @@ class Line:
     def top(self) -> float:
         return min(self.corners[1::2])
 
+    @property
+    def height(self) -> float:
+        x, y = self.corners[::2], self.corners[1::2]
+        return ((x[3] - x[0]) ** 2 + (y[3] - y[0]) ** 2) ** .5      # along the letters, also when tilted
+
 
 class TextReader(Protocol):
     name: str

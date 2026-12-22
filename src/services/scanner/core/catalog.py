@@ -200,9 +200,11 @@ class CoreCatalog:
         """
         title_scores: Dict[Tuple[int, str], Tuple[float, Card, str]] = {}
         top = {normalize_card_name(line) for line in headings}
-        in_place = set()
+        in_place, used = set(), set()
 
         def add(key, score, read):
+            if score >= .85:
+                used.add(read)      # one line is one piece of evidence: a title is not text as well
             for card, language in self._titles[key]:
                 slot = id(card), language
                 if score > title_scores.get(slot, (0.,))[0]:
@@ -219,7 +221,7 @@ class CoreCatalog:
                                                    score_cutoff=76, limit=3):
                 add(title, score / 100, key)
         text_scores: Dict[Tuple[int, str], Tuple[float, Card, str]] = {}
-        for document, score in self._text_scores(lines).items():
+        for document, score in self._text_scores([x for x in lines if normalize_card_name(x) not in used]).items():
             card, language = self._docs[document]
             slot = id(card), language
             if score > text_scores.get(slot, (0.,))[0]:

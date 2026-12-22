@@ -34,6 +34,7 @@ class FrameMeta:
     placement: Optional[str] = None     # the device's own counter; changes when a card was put down
     covered: Optional[float] = None     # largest share of the card area hidden since the last placement
     force: bool = False                 # the user says: this is one more copy
+    at: Optional[float] = None          # device clock in seconds; tells a card still arriving from the next one
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class _Placed:
     where: Optional[Placement] = None
     thumbnail: Optional[np.ndarray] = None
     lines: List[Sequence[Line]] = field(default_factory=list)
+    since: Optional[float] = None
     pictures: int = 0
     sharp_pictures: int = 0
     shown: Optional[Item] = None
@@ -119,6 +121,7 @@ class ScanSession:
     MIN_LINES = 2                       # fewer lines and no name: hand, table or blur, not a card
     UNMOVED, NUDGED = .02, .35
     SAME_VIEW = .8
+    ARRIVING = 1.                       # seconds
 
     def __init__(self, catalog: CoreCatalog, reader: TextReader, images_dir: str,
                  net: Optional[GlyphNet] = None, new_id: Callable[[], str] = lambda: uuid.uuid4().hex):
@@ -220,8 +223,16 @@ class ScanSession:
 
     def _identify(self, lines):
         # The title is the topmost printed line; what lies around the card may add a few more.
-        top = sorted(lines, key=lambda line: line.top)[:3]
+        ordered = sorted(lines, key=lambda line: line.top)
+        top = [line for line in ordered[:4] if not any(self._covers(line, other) for other in ordered[:8])][:3]
         return self.catalog.identify([line.text for line in lines], headings=[line.text for line in top])
+
+    @staticmethod
+    def _covers(line, below) -> bool:
+        """In a pile the title of the card underneath looks out right above the title of the one on top."""
+        height, other = line.height, below.height
+        return (height < below.top - line.top + height / 2 and below.top - line.top < 4 * height
+                and .75 * height < other < 1.4 * height and abs(below.left - line.left) < 2.5 * height)
 
     def _name(self, picture, lines, matches) -> Tuple[Optional[NameMatch], Optional[Placement]]:
         """The name counts when two areas of the text agree, or when the artwork confirms it."""
@@ -231,11 +242,11 @@ class ScanSession:
             where = picture.locate(match.card.images[:8], self.images_dir)
             if where is not None:
                 return match, where
-        if matches and matches[0].named:
-            second = matches[1] if len(matches) > 1 else None
-            if (second is None or matches[0].score - second.score >= .25
-                    or matches[0].heading and matches[0].title - second.title >= .1 and matches[0].score > second.score):
-                return matches[0], None
+        named = [match for match in matches if match.named]
+        if named:
+            rivals = [match for match in matches if match is not named[0] and (match.named or match.heading)]
+            if all(named[0].score - rival.score >= .25 or named[0].title - rival.title >= .1 for rival in rivals):
+                return named[0], None
         return None, None
 
     def _by_fragment(self, picture, lines, matches) -> Tuple[Optional[NameMatch], Optional[Placement]]:
@@ -254,6 +265,10 @@ class ScanSession:
         moved = meta.placement is not None and old is not None and meta.placement != old.device_placement
         if old is None or meta.force:
             return self._start(meta), None
+        if (moved and old.card is None and None not in (meta.at, old.since)
+                and 0 <= meta.at - old.since < self.ARRIVING):
+            old.device_placement = meta.placement       # nobody changes cards this fast: it was still moving
+            return old, None
         if match is None:
             if not moved:
                 return old, None
@@ -290,7 +305,7 @@ class ScanSession:
             self._earlier[self._placed.device_placement] = self._placed
             while len(self._earlier) > self.KEEP:
                 self._earlier.popitem(last=False)
-        self._placed = _Placed(self._new_id(), meta.placement)
+        self._placed = _Placed(self._new_id(), meta.placement, since=meta.at)
         return self._placed
 
     # -- which printing ---------------------------------------------------

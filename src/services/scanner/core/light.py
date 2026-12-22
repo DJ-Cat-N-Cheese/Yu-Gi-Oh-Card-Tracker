@@ -10,7 +10,7 @@ from .align import CARD_H, CARD_W, rectify
 # Printed areas in card coordinates, as the page names them.
 AREAS = {"name": (18, 18, 222, 44), "artwork": (32, 71, 237, 277),
          "set_code": (158, 275, 248, 297), "edition": (8, 369, 110, 391)}
-GLARE, WHITE_SHARE, DARK_LEVEL, BLUR = 250, .06, 45., 20.
+GLARE, WHITE_SHARE, DARK_LEVEL, DARK_EDGE, BLUR = 250, .06, 45., 25., 20.
 
 
 @dataclass(frozen=True)
@@ -19,7 +19,8 @@ class Light:
     brightness: float
     glare: float                              # share of the card that is burnt out
     hidden: Tuple[str, ...] = field(default=())   # printed areas nobody could read here
-    advice: Optional[str] = None              # move_lamp, tilt_camera, more_light, hold_still, closer
+    problems: Tuple[str, ...] = field(default=())     # measured: reflection, dark, dark_edge, blur, far
+    advice: Optional[str] = None              # a guess what helps: move_lamp, tilt_camera, more_light, hold_still, closer
 
 
 def measure(gray: np.ndarray, matrix: Optional[np.ndarray] = None) -> Light:
@@ -46,14 +47,21 @@ def measure(gray: np.ndarray, matrix: Optional[np.ndarray] = None) -> Light:
             low, high = np.percentile(card[box], (5, 95))
             if burnt[box].mean() > .3 or high - low < 12:
                 hidden.append(name)
+    # The set code stands above the lower edge, edition and passcode on it.
+    edge = float(np.median(card[int(CARD_H * 1.89):, 20:-20]))
+    problems = [name for name, found in (
+        ("reflection", glare > WHITE_SHARE), ("dark", brightness < DARK_LEVEL),
+        ("dark_edge", matrix is not None and edge < DARK_EDGE),
+        # A dark picture has little contrast, so its softness says nothing.
+        ("blur", sharpness < BLUR and brightness >= DARK_LEVEL),
+        ("far", card_height is not None and card_height < .42 * height)) if found]
+    dim = brightness < DARK_LEVEL * 1.6 or "dark_edge" in problems
     advice = None
-    if glare > WHITE_SHARE:
-        # The lamp mirrors straight into the camera and the exposure starves the rest: only moving it helps.
-        advice = "move_lamp" if brightness < DARK_LEVEL * 1.6 else "tilt_camera"
-    elif brightness < DARK_LEVEL:
+    if "reflection" in problems:
+        # The lamp mirrors straight into the camera and the exposure starves the rest.
+        advice = "move_lamp" if dim else "tilt_camera"
+    elif "dark" in problems or "dark_edge" in problems:
         advice = "more_light"
-    elif sharpness < BLUR:
-        advice = "hold_still"
-    elif card_height is not None and card_height < .42 * height:
-        advice = "closer"
-    return Light(round(sharpness, 1), round(brightness, 1), round(glare, 3), tuple(hidden), advice)
+    elif problems:
+        advice = {"blur": "hold_still", "far": "closer"}[problems[0]]
+    return Light(round(sharpness, 1), round(brightness, 1), round(glare, 3), tuple(hidden), tuple(problems), advice)

@@ -18,6 +18,7 @@ events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, placem
 | `rotation` | Clockwise degrees that make the picture upright (0, 90, 180, 270) |
 | `placement` | The device's counter. It changes when something covered the card and the picture became still again |
 | `covered` | Largest share of the card area hidden since the last placement, 0 to 1, if the device knows it |
+| `at` | Device clock in seconds, if known. A picture without a name less than a second before the next placement was the same card arriving |
 | `force` | The user says: this is one more copy |
 
 ## Events
@@ -28,7 +29,7 @@ events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, placem
 | `item` | A new or changed card. The same `item.id` is updated as more is read. An item that was `ready` never changes again |
 | `copy_question` | The card of `item_id` was moved, or a second copy lies on it. A picture cannot tell. `reason` is `moved` or `same_place`. Nothing is added; it may be sent again, so show one question per item |
 
-`light.advice` is `move_lamp`, `tilt_camera`, `more_light`, `hold_still`, `closer` or empty. `light.hidden` names the printed areas nobody could read: `name`, `artwork`, `set_code`, `edition`.
+`light.problems` is what was measured: `reflection`, `dark`, `dark_edge` (lower edge of the card), `blur`, `far`. Show these. `light.advice` is a guess at what helps, not yet proven with recordings in other light: `move_lamp`, `tilt_camera`, `more_light`, `hold_still`, `closer` or empty. `light.hidden` names the printed areas nobody could read: `name`, `artwork`, `set_code`, `edition`.
 
 An item is `ready` or `needs_review`. Reasons: `no_card`, `unconfirmed` (name read, but neither artwork nor code confirms it), `set_code`, `code_not_in_catalog` (see `read_code`), `edition`, `rarity`, `language` (code and text disagree, or neither says it), `artwork` (several artworks fit, or the catalogue lists another one for this code). Each field has its own state: `certain`, `suggested` or `unknown`. Only `certain` fields may be saved without a person.
 

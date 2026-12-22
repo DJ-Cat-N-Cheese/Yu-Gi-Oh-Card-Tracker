@@ -308,6 +308,33 @@ def test_a_card_lying_still_is_read_on_at_a_slower_pace(table):
     assert [a.after for a in answers] == [0.] * 5 + [2.] * 6 + [0.] and [a.more for a in answers] == [True] * 11 + [False]
 
 
+def test_the_title_of_a_covered_card_is_not_the_name(table):
+    """In a pile the card underneath looks out above the one on top."""
+    session, reader, _ = table
+    reader.whole = [line("Clockwork Heron", 200, 100, 500, 60), line("Unreadabl Tit", 190, 200, 500, 60),
+                    line("illegible", 200, 1200, 600, 25)]
+    blank = np.full((1920, 1080), 140, np.uint8)
+    for name in "ab":
+        assert all(item.card_id is None for item in items(session.add_frame(blank, FrameMeta(name))))
+    session.clear()
+    reader.whole[1] = line("Lantern Keeper Ondra", 190, 200, 500, 60)
+    assert items(session.add_frame(blank, FrameMeta("c")))[-1].name == "Lantern Keeper Ondra"
+    session.clear()
+    reader.whole[1] = line("[SPELL CARD]", 450, 175, 240, 34)      # the line under a title is smaller and to the right
+    assert items(session.add_frame(blank, FrameMeta("d")))[-1].name == "Clockwork Heron"
+
+
+@pytest.mark.parametrize("pause, count", [(.6, 1), (3., 2)])
+def test_a_card_still_arriving_and_the_same_card_at_rest_are_one_item(table, pause, count):
+    session, reader, cards = table
+    reader.show("Illegible", "smeared")
+    first = [e for name in "ab" for e in session.add_frame(np.full((1920, 1080), 140, np.uint8),
+                                                          FrameMeta(name, placement="1", at=10.))]
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    second = session.add_frame(photo(cards[10000001]), FrameMeta("c", placement="2", at=10. + pause, covered=.9))
+    assert len({item.id for item in items(first + second)}) == count
+
+
 def test_a_nudge_without_a_hand_over_the_card_is_the_same_card(table):
     session, reader, cards = table
     ready(session, reader, cards)
@@ -387,16 +414,20 @@ def test_rotation_and_bad_pictures(table):
 
 def test_glare_darkness_and_blur_get_different_advice(tmp_path):
     card = photo(picture_of(1, tmp_path))
-    assert measure(card).advice is None
+    assert measure(card).advice is None and measure(card).problems == ()
     glare = card.copy()
     glare[400:900, 150:950] = 255
     assert measure(glare).advice == "tilt_camera"
     starved = (card * .25).astype(np.uint8)
     starved[400:900, 150:950] = 255
     assert measure(starved).advice == "move_lamp"
+    assert measure(starved).problems == ("reflection", "dark")
     assert measure((card * .2).astype(np.uint8)).advice == "more_light"
     assert measure(cv2.GaussianBlur(card, (0, 0), 12)).advice == "hold_still"
     where = Picture(card).locate([1], str(tmp_path))
+    edge = card.copy()
+    edge[int(where.outline[3][1]) - 60:] //= 12
+    assert measure(edge, where.matrix).problems == ("dark_edge",)
     lit = card.copy()
     x, y = where.outline[0]
     cv2.rectangle(lit, (int(x), int(y)), (int(x) + 640, int(y) + 125), 255, -1)
