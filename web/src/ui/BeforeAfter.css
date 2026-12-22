@@ -1,0 +1,5 @@
+.before-after { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
+.before-after-old { color: var(--mute); }
+.before-after-new { color: var(--ink); }
+/* The bold text in a row is cut after two lines; here it never is. */
+.before-after .before-after-new > b { display: inline; overflow: visible; font-weight: var(--w-strong); line-height: inherit; }

@@ -9,18 +9,18 @@ import { useUndoEntry } from "../../data/lastUndo";
 import { overviewQuery } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { LargePicture } from "../../ui/LargePicture";
 import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { NowAfter } from "../../ui/NowAfter";
 import { Empty, Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
 import { useArrived } from "../../ui/useArrived";
 import { questionsQuery, repairQuery } from "./data";
-import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, someText, withImages } from "./questions";
+import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, someText, withImages, withPictures } from "./questions";
 import { useAnswers } from "./useAnswers";
 
 const FIRST = 8;
@@ -67,7 +67,7 @@ export function Component() {
 function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
   const [count, setCount] = useState(FIRST);
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
-  const { id, title, reason, questions } = group;
+  const { id, title, reason, summary, questions } = group;
   const picked = new Set(questions.map((question) => question.id).filter((one) => ticked.has(one))); // answered ones are gone
   const { all, none } = picked.size > 0 ? group.some(picked) : group;
   // Somebody else answered what was ticked. The buttons must not mean all the others then.
@@ -85,6 +85,7 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
       <div className="updates-questions-head">
         <div>
           <h2 id={heading}>{title} <small>{questions.length.toLocaleString("en-US")}</small></h2>
+          {summary.length > 0 && <p className="small"><NowAfter outcomes={[{ changes: summary }]} /></p>}
           {reason && <p className="small">{capital(reason)}</p>}
         </div>
         {gone > 0 && (
@@ -132,7 +133,7 @@ interface QuestionRowProps {
 }
 
 function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
-  const { card, name, detail, texts, copies, reason, images, yes, no, onCard } = question;
+  const { card, name, detail, stays, owned, texts, reason, images, yes, no, onCard } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
   const [looking, setLooking] = useState(false);
@@ -141,6 +142,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
     nextFocus(event.currentTarget);
     onAnswer(images.length > 0 ? withImages(send, chosen) : send, label, name);
   };
+  const nowAfter = <NowAfter outcomes={withPictures(question, chosen)} />;
   const buttons = (
     <>
       {onCard && card !== undefined && <ButtonLink small to={cardAddress(card)}>Open card<span className="sr">, {name}</span></ButtonLink>}
@@ -154,7 +156,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
       before={<Thumb picture={card === undefined ? undefined : cardPicture(card)} />}
       title={name}
       {...(card !== undefined && { to: cardAddress(card) })}
-      detail={<span className="updates-question-detail">{detail}{copies > 0 && ` · ${counted(copies, "copy")}`}{reason && <span>{capital(reason)}</span>}</span>}
+      detail={<span className="updates-question-detail">{stays}{nowAfter}{owned && <span>{owned}</span>}{reason && <span>{capital(reason)}</span>}</span>}
       actions={
         <span className="updates-question-do">
           {images.length > 1 && (
@@ -172,7 +174,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
           {buttons}
           {scan && (
             <Dialog open={looking} onClose={() => setLooking(false)} title={name} wide>
-              <p>{detail}</p>
+              <p>{stays}{nowAfter}</p>
               <div className="updates-question-scan">
                 <figure><img src={`/api/v1/card-scans/${scan.scan_id}/picture?size=full`} alt={`Your card, ${scan.set_code}`} /><figcaption><Icon name="camera" /> Your card</figcaption></figure>
                 <figure><CatalogPicture card={card!} /><figcaption>Catalog picture</figcaption></figure>

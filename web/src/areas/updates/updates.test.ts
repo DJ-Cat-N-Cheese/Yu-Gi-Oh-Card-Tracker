@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { allChanges, linesOfRepair } from "./changes";
 import type { CatalogQuestion, LeftOut, RepairQuestion } from "./data";
 import { leftOutWhat, leftOutWhy } from "./leftOut";
-import { doneText, groupQuestions, idsOf, scanOf, someText, withImages } from "./questions";
+import { doneText, groupQuestions, idsOf, scanOf, someText, withImages, withPictures } from "./questions";
 
 const ask = (id: string, more: Partial<CatalogQuestion>): CatalogQuestion => ({ id, kind: "printing", card_id: 1, name: "Oracle", languages: ["en"], reason: "one source", seen: "2026-12-22", ...more }) as CatalogQuestion;
 const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], ...more });
@@ -54,6 +54,53 @@ test("chosen artworks go with the answer, long texts are for reading side by sid
   const [texts, artwork] = groupQuestions([ask("a", { kind: "artwork", image_ids: [5, 6] }), ask("t", { kind: "field", field: "desc", current: "a".repeat(80), proposed: "b".repeat(80) })], []);
   expect(withImages(artwork!.questions[0]!.yes[0]!.send, [6]).answers[0]).toMatchObject({ id: "a", decision: "accept", image_ids: [6] });
   expect(texts!.questions[0]).toMatchObject({ detail: "Text", texts: { mine: "a".repeat(80) } });
+});
+
+const linesOf = (kind: Partial<CatalogQuestion>) => groupQuestions([ask("a", kind)], [])[0]!.questions[0]!.outcomes.map(({ title, changes }) => [title, ...changes.map(({ of, name, from, to }) => [of, name, from, to].filter(Boolean))].filter(Boolean));
+
+test("each kind of question about news says what is there now and what is there after", () => {
+  expect(linesOf({ set_code: "A-1", rarity: "Rare", set_name: "Alpha" })).toEqual([[["Set code", "A-1"], ["Rarity", "Rare"], ["Set", "Alpha"]]]);
+  expect(groupQuestions([ask("a", { set_code: "A-1" })], [])[0]!.questions[0]!.outcomes[0]!.changes[0]).toEqual({ name: "Set code", to: "A-1", marks: true });
+  expect(groupQuestions([ask("a", { kind: "unlisted", set_code: "A-1", copies: 2 })], [])[0]!.questions[0]).toMatchObject({ outcomes: [{ changes: [{ name: "Set code", from: "A-1" }] }], owned: "Cannot be removed while 2 copies are in your collection" });
+  expect(linesOf({ kind: "field", field: "level", current: 4, proposed: 5 })).toEqual([[["Level", "4", "5"]]]);
+  expect(linesOf({ kind: "field", field: "archetype", current: null, proposed: "Owl" })).toEqual([[["Archetype", "Owl"]]]);
+  expect(linesOf({ kind: "renumbered", current: 12, proposed: 99 })).toEqual([["Same card", ["Number at YGOPRODeck", "12", "99"]], ["Another card", ["Further card", "Oracle, 99"]]]);
+  expect(linesOf({ kind: "many_changes", current: 14000, proposed: 13000, examples: [{ card_id: 3, name: "Golem", field: "atk", current: 100, proposed: 200 }, { card_id: 4, name: "Owl", field: "id", current: 4, proposed: null }] }))
+    .toEqual([[["Cards", "14,000", "13,000"]], ["For example", ["Golem", "ATK", "100", "200"], ["Owl", "Card", "4"]]]);
+  expect(linesOf({ kind: "many_changes" })).toEqual([[["Card database", "last download", "this download"]]]);
+});
+
+test("artworks: those that are there, and with them the chosen ones", () => {
+  const { images, ...question } = groupQuestions([ask("a", { kind: "artwork", set_code: "A-1", rarities: ["Rare"], current_images: [4], image_ids: [5, 6] })], [])[0]!.questions[0]!;
+  expect([question.stays, images]).toEqual(["A-1 · Rare", [5, 6]]);
+  const after = (chosen: number[]) => withPictures({ ...question, images }, chosen)[0]!.changes[0];
+  expect(after([6])).toEqual({ name: "Artworks", from: { pictures: [4] }, to: { pictures: [4, 6] } });
+  expect(after([])).toMatchObject({ to: { pictures: [4], text: "and the one you choose" } });
+});
+
+const repairs = (topic: string, ...entries: object[]) => groupQuestions([], [{ topic, title: topic, copies: 3, entries: entries.map((more, at) => entry(`${at}`, more)) } as RepairQuestion])[0]!;
+const printing = (set_code: string, rarity: string) => ({ set_code, rarity });
+
+test("a correction shows only what changes, one after for each choice, and what the copies do", () => {
+  const [one] = repairs("stock", { current: printing("A-E1", "Common"), options: [printing("A-E1", "Rare"), printing("A-E1", "Short Print")] }).questions;
+  expect(one).toMatchObject({ stays: "A-E1", owned: "3 copies in your collection move along" });
+  expect(one!.outcomes.map(({ changes }) => changes.map(({ name, from, to }) => [name, from, to]))).toEqual([[["Rarity", "Common", "Rare"]], [["Rarity", "Common", "Short Print"]]]);
+  const [joined] = repairs("stacks", { copies: 1, current: printing("A-E1", "Rare"), options: [printing("A-EN1", "Rare")] }).questions;
+  expect(joined).toMatchObject({ stays: "Rare", owned: "1 copy in your collection moves along, into one stack with those that are there", outcomes: [{ changes: [{ name: "Set code", from: "A-E1 and A-EN1", to: "A-EN1" }] }] });
+  const left = repairs("left", { wanted: printing("A-EN1", "New") }, {}, { current: printing("", ""), copies: 0 }).questions.map(({ outcomes }) => outcomes[0]!.changes.map(({ name, from, to }) => [name, from, to]));
+  expect(left).toEqual([[["Set code", "A-E1", "A-EN1"]], [["Printing", "A-E1, New", "stays as it is"]], [["Card", "as it is", "stays as it is"]]]);
+});
+
+const words = ({ summary }: { summary: readonly { name: string; from?: unknown; to?: unknown; more?: string }[] }) => summary.map(({ name, from, to: after, more }) => [name, from, after, more].filter(Boolean).join(" "));
+
+test("the head of a group has the same now and after for all of it", () => {
+  const to = (...options: object[]) => ({ current: printing("A-E1", "Common"), options });
+  expect(words(repairs("stock", to(printing("A-E1", "Rare")), to(printing("A-E1", "Rare"))))).toEqual(["Rarity Common Rare"]);
+  expect(words(repairs("stock", to(printing("A-E1", "Rare")), to(printing("A-E1", "Rare")), to(printing("A-E1", "Super Rare"))))).toEqual(["Rarity Common Rare and 1 more"]);
+  expect(words(repairs("stock", to(printing("A-E1", "Rare"), printing("A-E1", "Super Rare")), to(printing("A-E1", "Rare"), printing("A-E1", "Super Rare"))))).toEqual(["Rarity Common the one you choose"]);
+  expect(words(repairs("stock", to(printing("A-E1", "Rare"))))).toEqual([]); // one question says it itself
+  const news = (kind: "printing" | "unlisted") => words(groupQuestions([ask("a", { kind, set_code: "A-1" }), ask("b", { kind, set_code: "A-2" })], [])[0]!);
+  expect([news("printing"), news("unlisted")]).toEqual([["Catalog 2 printings"], ["Catalog 2 printings"]]);
 });
 
 test("the languages of one update are one line with the English numbers, and corrections stand between them by time", () => {

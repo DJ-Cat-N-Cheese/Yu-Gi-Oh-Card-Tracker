@@ -62,9 +62,12 @@ def _ask(name: str, kinds: str, card: int = 1200) -> int:
     from src.services.updates import tell_pages
 
     facts = {"printing": {"set_code": f"NEW-EN{card}", "set_name": "New Set", "rarity": "Rare", "image_id": card},
-             "artwork": {"set_code": f"DS{card % 90 + 10}-EN900", "set_name": "Demo Set", "rarities": ["Rare"], "artworks": 3, "image_ids": [1002, 1003]},
+             "artwork": {"set_code": f"DS{card % 90 + 10}-EN900", "set_name": "Demo Set", "rarities": ["Rare"], "artworks": 3, "current_images": [1001], "image_ids": [1002, 1003]},
              "field": {"field": "desc", "current": f"Fictional text of card {card - 1000}.", "proposed": "A corrected text. " * 12},
-             "many_changes": {"since": name}, "unlisted": {"set_code": "DS10-EN902", "variant_id": "none"},
+             "many_changes": {"since": name, "field": "cards", "current": 14178, "proposed": 13002, "examples": [
+                 {"card_id": 1002, "name": "Example Owl", "field": "level", "current": 4, "proposed": 7},
+                 {"card_id": 1003, "name": "Example Bear", "field": "card_sets", "current": "DS12-EN003, Rare", "proposed": None}]},
+             "unlisted": {"set_code": "DS10-EN902", "set_name": "Demo Set", "rarity": "Rare", "variant_id": "none"},
              "renumbered": {"field": "id", "current": card, "proposed": 9999}}
     asked = [{"id": f"{name}-{at}", "group": f"{name}-{at}", "kind": kind, "language": "en", "card_id": card + at, "name": f"{name} {at + 1}",
               "reason": "only one source says so", "seen": "2026-12-22", **facts[kind]} for at, kind in enumerate(kinds.split(","))]

@@ -56,6 +56,7 @@ test("artworks are chosen by their pictures, long texts are compared", async ({ 
   await open(page);
   await expect(row(page, `${name} 1`).getByRole("button", { name: "Add" })).toBeDisabled();
   await row(page, `${name} 1`).getByRole("button", { name: "Artwork 2" }).click();
+  await expect(row(page, `${name} 1`).locator(".now-after")).toContainText("from 1 artwork → to 2 artworks");
   await press(page, "Add", `${name} 1`);
   await expect(page.getByText(`Added: ${name} 1`, { exact: true })).toBeVisible();
   await press(page, "Compare", `${name} 2`);
@@ -232,7 +233,8 @@ test("a card that could not be corrected says why, opens, and can be left as it 
   await open(page);
   const group = page.getByRole("region", { name: "Could not be corrected automatically" });
   await expect(group).toContainText("The correction would also change other printings");
-  await expect(group).toContainText("DS12-EN002 · Common");
+  await expect(group.locator(".now-after")).toHaveText(/Printing from DS12-EN002, Common → to stays as it is/);
+  await expect(group).toContainText("2 copies in your collection stay as they are");
   await group.scrollIntoViewIfNeeded();
   await shot(page, "questions-left");
   await expectAccessible(page);
@@ -275,4 +277,48 @@ test("a question that comes while the page is open moves none of the others, and
   await expect.poll(() => answers.map(({ id }) => id)).toEqual(["b", "c"]);
   for (const id of ["a", "d"]) await expect(row(page, `Card ${id}`)).toBeVisible(); // nothing is left that could move
   await expect(waiting).toHaveCount(0);
+});
+
+const printing = (set_code: string, rarity: string) => ({ set_code, rarity });
+const entry = (id: number, card: string, current: unknown, options: object[], more = {}) => ({ id: `r${id}`, card_id: 1002 + id, name: card, copies: 2, reason: "the list of this set has another rarity", language: null, field: null, current, proposed: null, options, ...more });
+const topic = (id: string, title: string, ...entries: object[]) => ({ topic: id, title, copies: 2, entries });
+
+test("every kind of question says what is there now and what is there after", async ({ page }) => {
+  // Not from the shared server: other tests count the questions of one kind there.
+  const name = "Q news";
+  const facts = [
+    { kind: "printing", set_code: "DS12-EN901", set_name: "New Set", rarity: "Rare" },
+    { kind: "artwork", set_code: "DS12-EN900", rarities: ["Rare"], artworks: 3, current_images: [1001], image_ids: [1002, 1003] },
+    { kind: "field", field: "desc", current: "Fictional text of a card.", proposed: "A corrected text. ".repeat(12) },
+    { kind: "unlisted", set_code: "DS10-EN902", set_name: "Demo Set", rarity: "Rare", copies: 0 },
+    { kind: "renumbered", field: "id", current: 1204, proposed: 9999 },
+    { kind: "many_changes", card_id: 0, field: "cards", current: 14178, proposed: 13002, examples: [{ card_id: 1002, name: "Example Owl", field: "level", current: 4, proposed: 7 }, { card_id: 1003, name: "Example Bear", field: "card_sets", current: "DS12-EN003, Rare", proposed: null }] },
+  ];
+  const items = facts.map((more, at) => ({ id: `news-${at}`, card_id: 1200 + at, name: `${name} ${at + 1}`, languages: ["en"], reason: "only one source says so", seen: "2026-12-22", examples: [], copies: 0, ...more }));
+  await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.fulfill({ json: { total: items.length, kinds: {}, items } }));
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [
+    topic("code", "Set code is not on the list of this set", entry(0, "Lantern Oracle", printing("DS12-E002", "Rare"), [printing("DS12-EN002", "Rare")]), entry(1, "Iron Golem", printing("DS12-E003", "Rare"), [printing("DS12-EN003", "Rare")])),
+    topic("stock", "Common or Short Print", entry(2, "Paper Dragon", printing("DS12-EN004", "Common"), [printing("DS12-EN004", "Short Print"), printing("DS12-EN004", "Super Short Print")])),
+    topic("stacks", "Correcting would join two stacks with different details", entry(3, "Glass Knight", printing("DS12-E005", "Rare"), [printing("DS12-EN005", "Rare")], { copies: 1 })),
+    topic("left", "Could not be corrected automatically", entry(4, "Clay Wizard", printing("DS12-E006", "Rare"), [], { wanted: printing("DS12-EN006", "Rare") })),
+    topic("name", "Card names", entry(5, "Silver Owll", "Silver Owll", [], { field: "name", language: "en", copies: 0, proposed: "Silver Owl" })),
+  ] } }));
+  await open(page);
+  await expect(row(page, "Lantern Oracle").locator(".now-after")).toContainText("Set code");
+  await expect(row(page, "Lantern Oracle").locator("mark")).toHaveText(["N"]);
+  await expect(row(page, "Lantern Oracle")).toContainText("2 copies in your collection move along");
+  await expect(row(page, "Paper Dragon").locator(".before-after")).toHaveText([/from Common → to Short Print/, /from Common → to Super Short Print/]);
+  await expect(row(page, "Glass Knight")).toContainText("from DS12-E005 and DS12-EN005 → to DS12-EN005");
+  await expect(row(page, "Clay Wizard")).toContainText("Would be corrected like this");
+  await expect(row(page, `${name} 1`).locator(".before-after")).toHaveText([/from not there → to DS12-EN901/, /to Rare/, /to New Set/]);
+  await expect(row(page, `${name} 4`).locator(".before-after")).toHaveText([/from DS10-EN902 → to removed/, /from Rare/, /from Demo Set/]);
+  await expect(row(page, `${name} 5`)).toContainText("Another card");
+  await expect(row(page, `${name} 6`)).toContainText("from 14,178 → to 13,002");
+  for (const at of [1, 2, 3, 4, 5, 6]) await expect(row(page, `${name} ${at}`).locator(".before-after").first()).toBeVisible();
+  // No code is cut or broken, also on a phone.
+  const cut = await page.locator(".before-after").evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth + 1).length);
+  expect(cut).toBe(0);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions-now-after");
 });

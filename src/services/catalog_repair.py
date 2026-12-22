@@ -124,6 +124,7 @@ class Refusal:
     reason: str
     set_code: str = ""
     rarity: str = ""
+    wanted: Optional[Target] = None  # what the correction would have made of this printing
 
 
 def _unexpected(failed: Dict[int, Refusal], card_id: int, name: Optional[str], error: Exception, code: Optional[str] = None,
@@ -433,6 +434,10 @@ class LanguageRepair:
 
     # check -----------------------------------------------------------------------
 
+    def _wanted(self, key: Key) -> Optional[Target]:
+        name = self.names.get(key)
+        return self.found.corrections.get(key) or ((key[1], name) if name else None)
+
     def check(self, before: List[RawCard], after: List[RawCard], ids: Tuple[List[int], List[int]]) -> Dict[int, Refusal]:
         """A second look that shares nothing with the steps above: only what is on the list of changes may differ.
         Returns the cards for which that is not so."""
@@ -447,8 +452,12 @@ class LanguageRepair:
             reason = self._wrong(old, new, allowed[old["id"]])
             if reason:
                 rows = old.get("card_sets") or []
-                row = next((s for s in rows if s not in (new.get("card_sets") or [])), rows[0] if rows else {})
-                refused[old["id"]] = Refusal(old.get("name") or "", reason, row.get("set_code") or "", row.get("set_rarity") or "")
+                changed = [s for s in rows if s not in (new.get("card_sets") or [])]
+                shown = [(s.get("set_code") or "", s.get("set_rarity") or "") for s in changed or rows[:1]]
+                wanted = {place: target for place in shown if (target := self._wanted((old["id"], *place)))} or {
+                    key[1:]: target for key, target in self.found.corrections.items() if key[0] == old["id"]}
+                place, target = next(iter(wanted.items()), (shown[0] if shown else ("", ""), None))
+                refused[old["id"]] = Refusal(old.get("name") or "", reason, *place, target)
         return refused
 
     def _wrong(self, old: RawCard, new: RawCard, mine: List[Dict[str, Any]]) -> Optional[str]:
@@ -707,7 +716,8 @@ class CatalogRepair:
                 found.questions.append({
                     "id": change_id, "topic": "left", "card_id": card_id, "name": refusal.name, "language": None, "field": None,
                     "current": {"set_code": refusal.set_code, "rarity": refusal.rarity}, "proposed": None, "copies": copies[card_id],
-                    "reason": refusal.reason, "options": []})
+                    "reason": refusal.reason, "options": [],
+                    "wanted": {"set_code": refusal.wanted[0], "rarity": refusal.wanted[1]} if refusal.wanted else None})
         return found
 
     def _refused_owned(self, loaded: Mapping[str, Collection], after: Mapping[str, Collection], moves: List[Tuple[str, Move]],
@@ -718,7 +728,7 @@ class CatalogRepair:
 
         def refuse(card_id: int, name: str, reason: str) -> None:
             of = next((key for key in found.corrections if key[0] == card_id), (card_id, "", ""))
-            refused[card_id] = Refusal(name, reason, *of[1:])
+            refused[card_id] = Refusal(name, reason, *of[1:], found.corrections.get(of))
 
         for filename, collection in loaded.items():
             for old, new in zip(collection.cards, after[filename].cards):

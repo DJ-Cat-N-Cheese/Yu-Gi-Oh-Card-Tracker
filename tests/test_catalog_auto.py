@@ -444,7 +444,7 @@ def test_several_artworks_under_one_code_are_a_question_with_the_pictures_to_cho
     assert [i["id"] for i in card["card_images"]] == [1, 11, 12]  # new artworks arrive by themselves
     question, = env.updates.questions()
     assert (question["kind"], question["set_code"], question["artworks"]) == ("artwork", "ALP-EN001", 2)
-    assert question["image_ids"] == [11, 12] and question["rarities"] == ["Ultra Rare"]
+    assert question["current_images"] == [1] and question["image_ids"] == [11, 12] and question["rarities"] == ["Ultra Rare"]
     assert run(env.updates.accept([question["id"]]))["skipped"][0]["reason"].startswith("choose")
     assert run(env.updates.accept([question["id"]], {question["id"]: [99]}))["applied"] == 0
     old = [s for s in card["card_sets"] if s["set_code"] == "ALP-EN001"]
@@ -656,6 +656,9 @@ def test_far_more_changes_than_usual_are_one_question(env):
     env.go(garbage)
     questions = env.updates.questions()
     assert _base(env.service) == base and [q["kind"] for q in questions] == ["many_changes"]
+    question = questions[0]
+    assert question["field"] == "cards" and question["current"] == question["proposed"] == len(garbage) and len(question["examples"]) == 5
+    assert question["examples"][0]["field"] == "desc" and question["examples"][0]["proposed"] == "AAAA" != question["examples"][0]["current"]
     env.store.decide([questions[0]["id"]], "dismissed", TODAY)
     env.go(garbage)  # the same again on another day: another question
     questions = env.updates.questions()
@@ -859,3 +862,16 @@ def test_updates_go_on_with_the_good_copy_while_the_own_changes_are_damaged(env,
     run(env.service.use_good_overlay())
     after = _reloaded(env.service)
     assert (after[1]["desc"], after[2]["desc"], after[3]["desc"]) == ("Mine 1", "Mine 2", "New text 3")
+
+
+def test_the_examples_of_an_unusual_download_say_what_is_there_now_and_after():
+    was = _card(7, "Knight", [("Gamma", "GAM-EN001", "Common"), ("Gamma", "GAM-EN002", "Rare")])
+
+    def of(**more):
+        return cu._difference(was, {**was, **more})
+
+    assert of() is None and cu._difference(was, None) == {"field": "id", "current": 7, "proposed": None}
+    assert of(atk=1) == {"field": "atk", "current": was.get("atk"), "proposed": 1}
+    first, second = was["card_sets"]
+    assert of(card_sets=[first]) == {"field": "card_sets", "current": "GAM-EN002, Rare", "proposed": None}
+    assert of(card_sets=[first, {**second, "set_rarity": "Ultra Rare"}])["proposed"] == "GAM-EN002, Ultra Rare"

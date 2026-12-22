@@ -46,6 +46,7 @@ logger = logging.getLogger(__name__)
 YGO_API = "https://db.ygoprodeck.com/api/v7/"
 WAIT_FOR_BACKUP = 120.0  # seconds: a backup copies all files that belong together
 KEEP_UPDATES = 60  # undo records; older ones are deleted
+EXAMPLES = 5  # of the changes of an unusual download, for its question
 UNUSUAL_SHARE, UNUSUAL_AT_LEAST = 0.02, 20  # of the cards of the last download: see :func:`unusual`
 RULES = 2  # raise it when the rules of catalog_auto change, so that every catalog is looked at again
 CONFIRM_AT_MOST = 100  # cards per run that Yugipedia is asked about, ten per request
@@ -113,18 +114,34 @@ def _pack(download: Mapping[str, Packed]) -> Packed:
     return Packed(_serialize_cards(parse_cards_data([card]))[0] for card in download["data"])
 
 
-def unusual(new: Packed, old: Optional[Packed]) -> int:
+def _difference(was: Mapping[str, Any], card: Optional[Mapping[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The first value of a card that a download changes or takes away, None if there is none. Field "id": the card is gone,
+    "card_sets": a printing is, or it has another rarity."""
+    if card is None:
+        return {"field": "id", "current": was["id"], "proposed": None}
+    for key in catalog_auto.CARD_FIELDS:
+        if (card.get(key) or None) != (was.get(key) or None):
+            return {"field": key, "current": was.get(key), "proposed": card.get(key)}
+    old, new = ({(s.get("set_code"), s.get("set_rarity")) for s in c.get("card_sets") or []} for c in (was, card))
+    if old <= new:
+        return None
+    code, rarity = min(old - new, key=str)
+    instead = sorted(str(r) for c, r in new - old if c == code)
+    return {"field": "card_sets", "current": f"{code}, {rarity}", "proposed": f"{code}, {instead[0]}" if instead else None}
+
+
+def unusual(new: Packed, old: Optional[Packed], examples: Optional[List[Dict[str, Any]]] = None) -> int:
     """How many cards differ from the last download in a way that is rare, if that is far more than usual, else 0.
     New cards, new printings, prices and pictures do not count. Between real downloads three days apart it was one card
-    of 14,178; the edits and corrections of a whole catalog came to about 200."""
+    of 14,178; the edits and corrections of a whole catalog came to about 200. ``examples`` gets the first of them."""
     if not old:
         return 0
     count = 0
     for was in old:
-        card = new.get(was["id"])
-        count += card is None or any((card.get(k) or None) != (was.get(k) or None) for k in catalog_auto.CARD_FIELDS) or bool(
-            {(s.get("set_code"), s.get("set_rarity")) for s in was.get("card_sets") or []}
-            - {(s.get("set_code"), s.get("set_rarity")) for s in card.get("card_sets") or []})
+        found = _difference(was, new.get(was["id"]))
+        count += found is not None
+        if found and examples is not None and len(examples) < EXAMPLES:
+            examples.append({"card_id": was["id"], "name": was["name"], **found})
     return count if count > max(UNUSUAL_AT_LEAST, len(old) * UNUSUAL_SHARE) else 0
 
 
@@ -148,6 +165,7 @@ class Owned:
     def __init__(self) -> None:
         self.ids: Set[str] = set()
         self.names: Set[Tuple[int, str, str]] = set()
+        self.counts: List[Tuple[str, Tuple[int, str, str], int]] = []
         self.copies: Dict[Tuple[int, str, str], Set[Tuple[str, Optional[int]]]] = {}  # with id and artwork
 
     @staticmethod
@@ -160,7 +178,13 @@ class Owned:
                 self.ids.add(variant.variant_id)
             name = self._name(card.card_id, variant.set_code, variant.rarity)
             self.names.add(name)
+            self.counts.append((variant.variant_id, name, variant.total_quantity))
             self.copies.setdefault(name, set()).add((variant.variant_id, variant.image_id))
+
+    def count(self, card_id: int, question: Mapping[str, Any]) -> int:
+        """Copies of the printing of a question; one that ``has`` finds counts, by its id or by its name."""
+        name = self._name(card_id, question.get("set_code") or "", question.get("rarity") or "")
+        return sum(number for vid, other, number in self.counts if other == name or vid and vid == question.get("variant_id"))
 
     def has(self, card_id: int, printing: Mapping[str, Any]) -> bool:
         return printing.get("variant_id") in self.ids or self._name(card_id, printing.get("set_code") or "", printing.get("set_rarity") or "") in self.names
@@ -288,7 +312,8 @@ class CatalogUpdates:
 
     def _too_different(self, language: str, new: Packed, previous: Optional[Packed], version: str, done: Mapping[str, Any]) -> bool:
         """Whether a download waits for the owner's word because far more changed than usual."""
-        count = unusual(new, previous)
+        examples: List[Dict[str, Any]] = []
+        count = unusual(new, previous, examples)
         before = str(done.get(language) or "").partition("/")[0]
         if not count or f"{catalog_auto.MANY}:{before}" in self.store.review()["decided"]:
             return False
@@ -296,6 +321,7 @@ class CatalogUpdates:
         self.unusual[language] = {
             "id": catalog_auto._review_id(catalog_auto.MANY, before, version, language), "group": group, "kind": catalog_auto.MANY,
             "language": language, "card_id": 0, "name": "YGOPRODeck", "seen": self.today(), "since": before,
+            "field": "cards", "current": len(previous), "proposed": len(new), "examples": examples,
             "reason": f"{count} of {len(previous)} cards have another name, text, value or rarity than in the last download, "
                       "or are gone. Usually it is a handful. Nothing of this was taken over."}
         return True
@@ -842,6 +868,13 @@ class CatalogUpdates:
             entry = found.setdefault(item["group"], {**item, "id": item["group"], "languages": []})
             entry["languages"].append(item["language"])
         return list(found.values())
+
+    def with_copies(self, questions: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """How many copies the collections have of the printings that an answer would remove."""
+        if not any(q["kind"] == "unlisted" for q in questions):
+            return list(questions)
+        owned = self.printings_in_collections()
+        return [{**q, "copies": owned.count(q["card_id"], q)} if q["kind"] == "unlisted" else q for q in questions]
 
     def jobs(self) -> List[Job]:
         return [Job("set_lists", "Set lists, regional codes and release dates", "yugipedia", timedelta(days=1),
