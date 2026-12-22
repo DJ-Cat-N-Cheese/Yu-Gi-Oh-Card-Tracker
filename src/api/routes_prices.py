@@ -6,6 +6,7 @@ write key and an ``agent:<name>`` source). Kept in its own router module.
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from typing import Any, Dict, List, Literal, Optional, Union
 
@@ -18,13 +19,16 @@ from src.api.errors import ApiError
 from src.api.models_prices import LatestPrice, PriceChart, StoredPriceSeries
 from src.api.routes_values import ITEM_HELP, PriceHistory, chart
 from src.api.uploads import form_text, read_form
-from src.services import price_import, public_file
+from src.api.routes_jobs import JobOut
+from src.services import price_import, price_pages, public_file
 from src.services.async_utils import io_bound
+from src.services.jobs import jobs
 from src.services.price_chart import price_chart, printing_variant
 from src.services.pricing_service import pricing_service
 from src.services.ygo_api import ygo_service
 
 router = make_router("prices")
+logger = logging.getLogger(__name__)
 
 
 class PriceSubject(BaseModel):
@@ -184,10 +188,14 @@ class PriceImportUndone(PriceImport):
     kept: int = Field(description="Prices that were changed again since, so they stay")
 
 
+CURRENCY_HELP = ("Say EUR if the prices are in euros and the file does not say so; without it the answer is 422 with code "
+                 "`currency_unknown`. Prices that name another currency are left out all the same")
+
+
 class PriceDay(BaseModel):
     model_config = {"extra": "forbid"}
 
-    day: Optional[str] = Field(None, description="YYYY-MM-DD. Without it: the day in the file, else today")
+    day: Optional[str] = Field(None, description="YYYY-MM-DD. Without it: the day in the file, else today. A day in the file that can be read in two ways answers 422 with code `day_unknown`")
     overwrite: bool = Field(True, description="Replace prices that are already there for this day")
 
 
@@ -195,13 +203,27 @@ class PriceAddress(PriceDay):
     address: str = Field(..., min_length=8, max_length=2000, description="A price file or a Cardmarket product page. Public addresses only")
     daily: bool = Field(True, description="The prices")
     offers: bool = Field(True, description="The offers of a product page")
+    currency: Optional[Literal["EUR"]] = Field(None, description=CURRENCY_HELP)
+
+
+async def _keep_links(links: List[Any]) -> None:
+    """Of the printings whose Cardmarket pages were imported, so that these pages can be loaded again."""
+    try:
+        if links:
+            await ygo_service.set_variant_cardmarket_urls(links)
+    except Exception:  # the prices are saved, and that is what was asked for
+        logger.exception("The links of Cardmarket pages could not be kept")
 
 
 async def _import_prices(work: Any, *args: Any, **options: Any) -> PriceImportResult:
     try:
-        return PriceImportResult(**await io_bound(work, *args, **options))
+        result = await io_bound(work, *args, **options)
+        await _keep_links(result.pop("links"))
+        return PriceImportResult(**result)
     except price_import.Busy as error:
         raise ApiError(409, str(error), "import_running") from None
+    except price_import.Unclear as error:
+        raise ApiError(422, str(error), f"{error.about}_unknown", field=error.about) from None
     except price_import.Refused as error:
         raise ApiError(422, str(error), "nothing_imported") from None
 
@@ -218,7 +240,8 @@ async def list_price_imports() -> Any:
         "day": {"type": "string", "description": "YYYY-MM-DD"},
         "overwrite": {"type": "string", "enum": ["true", "false"], "default": "true"},
         "daily": {"type": "string", "enum": ["true", "false"], "default": "true"},
-        "offers": {"type": "string", "enum": ["true", "false"], "default": "true"}}}}}}})
+        "offers": {"type": "string", "enum": ["true", "false"], "default": "true"},
+        "currency": {"type": "string", "enum": ["EUR"], "description": CURRENCY_HELP}}}}}}})
 async def import_price_files(request: Request) -> PriceImportResult:
     """Cardmarket price guides (JSON or CSV), with the product list if there is one, and saved product pages (HTML), several
     at once. All prices are saved together, or none."""
@@ -234,8 +257,11 @@ async def import_price_files(request: Request) -> PriceImportResult:
         return value == "true"
 
     options = {name: ticked(name) for name in ("overwrite", "daily", "offers")}
+    currency = form_text(form, "currency") or None
+    if currency not in (None, "EUR"):
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Only prices in euros can be imported")
     await ygo_service.load_card_database("en")
-    return await _import_prices(price_import.import_files, files, ygo_service, day=form_text(form, "day"), **options)
+    return await _import_prices(price_import.import_files, files, ygo_service, day=form_text(form, "day"), currency=currency, **options)
 
 
 @router.post("/prices/imports/address", response_model=PriceImportResult)
@@ -249,7 +275,26 @@ async def import_prices_from_address(body: PriceAddress) -> PriceImportResult:
     file = price_import.PriceFile("page" + {b"{": ".json", b"[": ".json", b"<": ".html"}.get(start, ".csv"), found.content)
     await ygo_service.load_card_database("en")
     return await _import_prices(price_import.import_files, [file], ygo_service, day=body.day, overwrite=body.overwrite,
-                                daily=body.daily, offers=body.offers, origin=public_file.site_of(found.url))
+                                daily=body.daily, offers=body.offers, currency=body.currency, origin=public_file.site_of(found.url), address=found.url)
+
+
+class LinkedPages(BaseModel):
+    pages: int = Field(description="Printings with a link to their page at Cardmarket")
+
+
+@router.get("/prices/imports/pages", response_model=LinkedPages)
+async def linked_price_pages() -> LinkedPages:
+    cards = await ygo_service.load_card_database("en")
+    return LinkedPages(pages=len(await io_bound(price_pages.linked, cards)))
+
+
+@router.post("/prices/imports/pages", response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
+async def load_price_pages() -> JobOut:
+    """Load the Cardmarket page of every printing with a link whose price is older than 5 days, one after the other. The
+    answer is the job, see `/jobs`; it ends if the site refuses programs."""
+    if not (await linked_price_pages()).pages:
+        raise ApiError(409, "No printing has a link to Cardmarket yet.", "nothing_to_do")
+    return JobOut(**(await io_bound(jobs.run_now, price_pages.KIND)).public())
 
 
 @router.post("/prices/imports/ygoprodeck", response_model=PriceImportResult)

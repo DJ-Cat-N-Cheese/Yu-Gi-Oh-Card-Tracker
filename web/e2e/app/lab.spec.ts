@@ -22,7 +22,7 @@ const RESULT = { frames: 3, rotation: 0, first: 2 / 3, first_five: 1, confident:
 /** The recognition needs large models; here the server's answers are made up. */
 async function openLab(page: Page, state: object = {}): Promise<void> {
   await signIn(page);
-  await page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, camera: true, benchmark: null, ...state } }));
+  await page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null, ...state } }));
   await page.goto("/scan/lab");
   await expect(page.locator("h1")).toHaveText("Scan lab");
 }
@@ -66,6 +66,39 @@ test("without the scanner it says why, and the benchmark needs pictures", async 
   await expect(page.getByRole("button", { name: "Run" })).toBeDisabled();
 });
 
+test("the last decisions of the camera, its limits, and cards without a picture", async ({ page }) => {
+  const limit = { name: "SLOW", label: "Seconds between pictures", low: 0.5, high: 10, step: 0.5, default: 2, value: 2 };
+  const answer = (value: number) => ({ json: {
+    decisions: [
+      { at: "2026-01-02T10:00:01+00:00", used: false, reason: "no_card", card: null, measured: { sharpness: 12.5 } },
+      { at: "2026-01-02T10:00:00+00:00", used: true, reason: null, card: "Ashen Guardian 200", measured: {} },
+    ],
+    limits: [{ ...limit, value }],
+  } });
+  let value = 2;
+  await page.route("**/api/v1/scan/lab/scanner", (route) => route.fulfill(answer(value)));
+  await page.route("**/api/v1/scan/lab/limits/SLOW", (route) => {
+    value = (route.request().postDataJSON() as { value: number | null }).value ?? 2;
+    return route.fulfill(answer(value));
+  });
+  await openLab(page, { cards: 14_000, cards_without_picture: 1_200 });
+  await expect(page.getByText("1,200 of 14,000 cards have no picture here")).toBeVisible();
+  await expect(page.getByText(/no card, sharpness 12.5/)).toBeVisible();
+  const field = page.getByRole("spinbutton", { name: "Seconds between pictures" });
+  const set = page.getByRole("button", { name: "Set", exact: true });
+  await field.fill("11");
+  await expect(set).toBeDisabled();
+  await field.fill("3.5");
+  await set.click();
+  await expect(page.getByRole("button", { name: "Reset" })).toBeVisible();
+  expect(value).toBe(3.5);
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/scanner.png`, fullPage: true });
+  await page.getByRole("button", { name: "Reset" }).click();
+  await expect(field).toHaveValue("2");
+});
+
 /** A camera made of a drawing; the recording of it is a real one, and so is the server that keeps it. */
 async function drawnCamera(page: Page): Promise<void> {
   await page.addInitScript(() => {
@@ -87,8 +120,16 @@ async function drawnCamera(page: Page): Promise<void> {
 const CHUNKS = "**/api/v1/scan/lab/recordings/*/chunks";
 const END = /recordings\/[0-9a-f]+\/end$/;
 
+/** The server has one recording and one shared picture at a time, and another browser's tests may hold it: until it is free. */
+async function press(page: Page, name: string, then: string): Promise<void> {
+  await expect(async () => {
+    await page.getByRole("button", { name, exact: true }).click({ timeout: 1_000 });
+    await expect(page.getByRole("button", { name: then })).toBeVisible({ timeout: 1_000 });
+  }).toPass({ timeout: 90_000 });
+}
+
 test.describe("the camera", () => {
-  test.describe.configure({ mode: "serial" }); // one recording at a time
+  test.describe.configure({ mode: "serial", timeout: 120_000 }); // one recording at a time
 
   test("a recording over a slow line that loses an answer, with a picture taken meanwhile", async ({ page }) => {
     await drawnCamera(page);
@@ -107,7 +148,7 @@ test.describe("the camera", () => {
       return route.abort("connectionreset");
     });
     await page.getByRole("button", { name: "Open camera" }).click();
-    await page.getByRole("button", { name: "Record", exact: true }).click();
+    await press(page, "Record", "Stop recording");
     await expect(page.getByText(/^Recording 0:0[2-9].*640 × 480.*MB/)).toBeVisible();
     await page.getByRole("button", { name: "Take picture" }).click();
     await expect(page.getByText("set code missing")).toBeVisible();
@@ -123,11 +164,10 @@ test.describe("the camera", () => {
   });
 
   test("leaving the page ends a recording properly, closing the tab ends it too", async ({ page, context }) => {
-    test.setTimeout(120_000);
     await drawnCamera(page);
     await openLab(page);
     await page.getByRole("button", { name: "Open camera" }).click();
-    await page.getByRole("button", { name: "Record", exact: true }).click();
+    await press(page, "Record", "Stop recording");
     await expect(page.getByText(/^Recording 0:0[1-9]/)).toBeVisible();
     const ended = page.waitForResponse(END);
     await page.getByRole("link", { name: "Home" }).first().click();
@@ -137,16 +177,13 @@ test.describe("the camera", () => {
     await drawnCamera(other);
     await openLab(other);
     await other.getByRole("button", { name: "Open camera" }).click();
-    await other.getByRole("button", { name: "Record", exact: true }).click();
+    await press(other, "Record", "Stop recording");
     await expect(other.getByText(/^Recording 0:0[1-9]/)).toBeVisible();
     await other.close({ runBeforeUnload: false });
     // The next one can start: nothing holds the place any more.
     await openLab(page);
     await page.getByRole("button", { name: "Open camera" }).click();
-    await expect(async () => {
-      await page.getByRole("button", { name: "Record", exact: true }).click();
-      await expect(page.getByRole("button", { name: "Stop recording" })).toBeVisible({ timeout: 1_000 });
-    }).toPass({ timeout: 75_000 });
+    await press(page, "Record", "Stop recording");
     await page.getByRole("button", { name: "Stop recording" }).click();
     await expect(page.locator(".toast-text")).toHaveText(/^Saved in/);
   });
@@ -156,9 +193,13 @@ test.describe("the camera", () => {
     await openLab(page);
     await page.route(CHUNKS, (route) => route.fulfill({ status: 404, json: { detail: "This recording has ended.", code: "not_found" } }));
     await page.getByRole("button", { name: "Open camera" }).click();
-    const started = page.waitForResponse((response) => response.url().endsWith("/recordings"));
-    await page.getByRole("button", { name: "Record", exact: true }).click();
-    const { id } = (await (await started).json()) as { id: string };
+    let id = "";
+    await expect(async () => {
+      const started = page.waitForResponse((response) => response.url().endsWith("/recordings"), { timeout: 2_000 });
+      await page.getByRole("button", { name: "Record", exact: true }).click({ timeout: 1_000 });
+      ({ id = "" } = (await (await started).json()) as { id?: string });
+      expect(id).not.toBe("");
+    }).toPass({ timeout: 90_000 });
     await expect(page.locator(".toast-text")).toHaveText(`The recording is not complete. This recording has ended. What arrived is in recordings/${id}`);
     await page.waitForTimeout(1_200); // a late piece of video must not bring it back
     await expect(page.getByRole("button", { name: "Record", exact: true })).toBeVisible();
@@ -170,7 +211,7 @@ test.describe("the camera", () => {
     await openLab(page);
     const shown = page.waitForRequest((request) => request.method() === "PUT" && Boolean((request.postDataJSON() as { image: string | null }).image?.startsWith("data:image/jpeg;base64,")));
     await page.getByRole("button", { name: "Open camera" }).click();
-    await page.getByRole("button", { name: "Share picture" }).click();
+    await press(page, "Share picture", "Stop sharing");
     expect((await (await shown).response())?.status()).toBe(204);
     expect((await page.request.post("/api/v1/scan/lab/picture", { headers: { "X-OpenYuGi-Client": "web" } })).status()).toBe(409);
     const gone = page.waitForResponse((response) => response.request().method() === "DELETE");

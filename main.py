@@ -9,6 +9,12 @@ if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
     pdf_child.run(sys.argv[2:])
     sys.exit()
 
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-price-page"]:
+    from src.services import price_page  # the same for a saved page of Cardmarket
+
+    price_page.serve()
+    sys.exit()
+
 import argparse
 import multiprocessing
 import os

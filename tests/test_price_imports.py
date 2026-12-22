@@ -2,6 +2,12 @@
 
 import asyncio
 import json
+import subprocess
+import sys
+import threading
+import time
+from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +15,9 @@ from aiohttp import web
 
 from src.core.audit import audit
 from src.core.models import ApiCard
-from src.services import price_import, public_file, remote_picture
+from src.services import price_import, price_page, price_pages, public_file, remote_picture, updates
+from src.services.jobs import JobRun
+from src.services.market_values import CardRef
 from src.services.price_history import PriceHistoryStore
 from src.services.pricing_service import pricing_service
 from src.services.ygo_api import ygo_service
@@ -32,6 +40,8 @@ def prices(server, monkeypatch):  # noqa: F811
                                 legacy_offers_path=str(server.tmp / "no2"))
     monkeypatch.setattr(pricing_service, "history", history)
     monkeypatch.setattr(pricing_service, "_resolver", None)
+    history.add_listener(pricing_service._invalidate_views)
+    pricing_service._invalidate_views()
 
     async def load(*_args, **_kwargs):
         return [CARD]
@@ -41,6 +51,7 @@ def prices(server, monkeypatch):  # noqa: F811
     client = server.browser()
     client.headers.update(WEB)
     yield SimpleNamespace(client=client, history=history, server=server, folder=server.tmp / "prices" / "imports")
+    pricing_service._invalidate_views()
     audit.set_directory(None)
 
 
@@ -87,8 +98,19 @@ def test_a_price_guide_is_imported_and_taken_back(prices):
 def test_undo_leaves_what_changed_since(prices):
     done = send(prices.client, ("guide.json", guide(row("DEM-EN001", 4), row("DEM-EN002", 5)))).json()
     send(prices.client, ("later.json", guide(row("DEM-EN001", 9))))
-    assert prices.client.post(f"{URL}/{done['id']}/undo").json()["kept"] == 1
+    first = prices.client.post(f"{URL}/{done['id']}/undo").json()
+    assert (first["kept"], first["undone_at"]) == (1, None)
     assert [p for ps in points(prices.history).values() for p in ps] == [("2026-12-01", 9)]
+
+
+def test_two_imports_can_be_undone_in_any_order(prices):
+    first = send(prices.client, ("a.json", guide(row("DEM-EN001", 4)))).json()
+    second = send(prices.client, ("b.json", guide(row("DEM-EN001", 9)))).json()
+    assert prices.client.post(f"{URL}/{first['id']}/undo").json()["undone_at"] is None
+    assert prices.client.post(f"{URL}/{second['id']}/undo").json()["undone_at"]
+    assert points(prices.history) != {}
+    assert prices.client.post(f"{URL}/{first['id']}/undo").json()["undone_at"]
+    assert points(prices.history) == {}
 
 
 def test_keeping_the_prices_of_the_day_and_choosing_the_day(prices):
@@ -106,6 +128,139 @@ def test_the_product_list_is_recognised_whatever_its_place(prices):
     assert send(prices.client, ("p.json", products)).json()["detail"].endswith("Add the price guide, too.")
     done = send(prices.client, ("p.json", products), ("g.json", numbers))
     assert done.json()["saved"] == 1, done.text
+
+
+def saved(prices):
+    return [p for ps in points(prices.history).values() for p in ps]
+
+
+@pytest.mark.parametrize("name, content, reason", [
+    ("a.csv", "Name,Set Code,Rarity,Price\nDemo Dragon,DEM-EN001,Ultra Rare,$7.77\n", "In US dollars, not in euros"),
+    ("a.csv", "Name,Set Code,Rarity,Price,Currency\nDemo Dragon,DEM-EN001,Ultra Rare,7.77,USD\n", "In US dollars, not in euros"),
+    ("a.csv", "Name;Set Code;Rarity;Price (USD)\nDemo Dragon;DEM-EN001;Ultra Rare;7.77\n", "In US dollars, not in euros"),
+    ("a.csv", "Name;Set Code;Rarity;Price\nDemo Dragon;DEM-EN001;Ultra Rare;£7.77\n", "In pounds, not in euros"),
+    ("a.json", json.dumps({"currency": "CHF", "prices": [{"name": "Demo Dragon", "set_code": "DEM-EN001", "rarity": "Ultra Rare", "price": 7}]}), "In Swiss francs, not in euros"),
+    ("a.json", json.dumps({"priceGuides": [{**row("DEM-EN001", 7), "currency": "USD"}]}), "In US dollars, not in euros"),
+])
+@pytest.mark.parametrize("said", [{}, {"currency": "EUR"}])
+def test_no_other_currency_becomes_euros_whatever_is_said(prices, name, content, reason, said):
+    answer = send(prices.client, (name, content.encode()), **said)
+    assert answer.status_code == 422 and answer.json()["detail"] == reason + "."
+    assert saved(prices) == []
+
+
+def test_without_a_currency_a_person_is_asked(prices):
+    plain = ("a.csv", b"Name,Set Code,Rarity,Price\nDemo Dragon,DEM-EN001,Ultra Rare,7.77\n")
+    asked = send(prices.client, ("guide.json", guide(row("DEM-EN002", 5))), plain)
+    assert (asked.status_code, asked.json()["code"], asked.json()["field"]) == (422, "currency_unknown", "currency")
+    assert saved(prices) == []
+    assert send(prices.client, plain, currency="USD").status_code == 422
+    assert send(prices.client, plain, currency="EUR").json()["saved"] == 1
+    with_sign = plain[0], plain[1].replace(b"7.77", "\"8,88 €\"".encode())
+    assert send(prices.client, with_sign).json()["saved"] == 1
+    assert [price for _, price in saved(prices)] == [8.88]
+
+
+def test_a_date_that_can_be_read_in_two_ways_is_asked(prices):
+    unclear = json.dumps({"createdAt": "12/01/2026", "priceGuides": [row("DEM-EN001", 4)]}).encode()
+    column = b"Name,Set Code,Rarity,Price,Date\nDemo Dragon,DEM-EN001,Ultra Rare,7 EUR,12/01/2026\nDemo Dragon,DEM-EN002,Ultra Rare,8 EUR,2026-11-30\n"
+    for file in (("a.json", unclear), ("a.csv", column)):
+        asked = send(prices.client, file)
+        assert (asked.status_code, asked.json()["code"], asked.json()["field"]) == (422, "day_unknown", "day") and "12/01/2026" in asked.json()["detail"]
+        assert saved(prices) == []
+    assert send(prices.client, ("a.json", unclear), day="2026-12-01").json()["saved"] == 1
+    assert send(prices.client, ("a.csv", column.replace(b"12/01/2026", b"01.12.2026"))).json()["saved"] == 2
+    assert sorted(saved(prices)) == [("2026-11-30", 8), ("2026-12-01", 7)]
+
+
+@pytest.mark.parametrize("encoding", ["utf-8-sig", "cp1252", "utf-16"])
+def test_a_table_as_excel_saves_it(prices, encoding):
+    table = "Name;Set Code;Rarity;Price\nDémo;DEM-EN001;Ultra Rare;7,50 €\n".encode(encoding)
+    assert send(prices.client, ("a.csv", table)).json()["saved"] == 1
+
+
+def test_a_printing_that_does_not_exist_is_not_saved(prices):
+    rows = [{"card_id": card, "variant_id": variant, "trend": 3} for card, variant in ((424242, "nonsense"), ("../../x", "v1"), (1001, "v9"), (1001, "v1"))]
+    done = send(prices.client, ("a.json", guide(*rows))).json()
+    assert (done["saved"], done["left_out"]) == (1, 3)
+    assert {one["reason"] for one in done["left_out_rows"]} == {"This printing is not in the card database"}
+
+
+def test_reasons_are_words_for_people(prices):
+    done = send(prices.client, ("a.csv", b"Name,Set Code,Rarity,Price,Date\nDemo Dragon,DEM-EN001,Ultra Rare,7 EUR,2999-01-01\n"
+                                         b"Demo Dragon,DEM-EN002,Ultra Rare,99999999 EUR,2026-12-01\nDemo Dragon,DEM-EN009,Ultra Rare,1 EUR,2026-12-01\n")).json()
+    assert (done["saved"], done["unchanged"], done["left_out"]) == (0, 0, 3)
+    assert {one["reason"] for one in done["left_out_rows"]} == {
+        "Its day is in the future", "The price is too high", "The card has no printing with this set code"}
+    assert {one["name"] for one in done["left_out_rows"]} == {"Demo Dragon"}
+
+
+def test_cardmarkets_own_files_use_the_links_of_the_nightly_update(prices, monkeypatch):
+    numbers = guide({"idProduct": 71, "trend": 2.25}, {"idProduct": 72, "trend": 3.25})
+    names = json.dumps({"products": [{"idProduct": 71, "name": "Demo Dragon"}, {"idProduct": 72, "name": "Demo Dragon"}]}).encode()
+    monkeypatch.setattr(updates.price_book, "printings_by_product", lambda _cards: {})
+    assert "list of products" in send(prices.client, ("g.json", numbers)).json()["detail"]
+    assert send(prices.client, ("g.json", numbers), ("p.json", names)).json()["detail"] == "The list does not say which printing it is."
+    monkeypatch.setattr(updates.price_book, "printings_by_product", lambda _cards: {71: [CardRef(1001, "DEM-EN001", "Ultra Rare", None, "v1")]})
+    done = send(prices.client, ("g.json", numbers)).json()
+    assert (done["saved"], done["left_out"]) == (1, 1) and [price for _, price in saved(prices)] == [2.25]
+
+
+EVIL = {
+    "a chart that never ends": "var myLineChart" * 600 + "new Chart(a,{" * 1500,
+    "rows in rows": '<div class="article-row">' * 3000 + "x",
+    "brackets in the title": f"<title>{'(' * 200_000}</title>",
+    "a comment that never ends": "<!--" * 100_000,
+    "a tag that never ends": "<a " * 100_000,
+}
+
+
+@pytest.mark.parametrize("page", EVIL.values(), ids=EVIL.keys())
+def test_a_page_made_to_keep_the_server_busy(prices, monkeypatch, page):
+    """The server goes on: another thread is never kept waiting, and the import ends in time."""
+    monkeypatch.setattr(price_page, "PAGE_SECONDS", 4.0)
+    longest, end = 0.0, threading.Event()
+
+    def beat():
+        nonlocal longest
+        last = time.monotonic()
+        while not end.wait(0.01):
+            now = time.monotonic()
+            longest, last = max(longest, now - last), now
+
+    beating = threading.Thread(target=beat)
+    beating.start()
+    started = time.monotonic()
+    answer = send(prices.client, ("page.html", page.encode()), ("good.html", PAGE.encode()))
+    took = time.monotonic() - started
+    end.set()
+    beating.join()
+    assert answer.status_code == 200 and answer.json()["saved"] == 3
+    assert took < 8 and longest < 1
+
+
+def test_the_packaged_app_reads_pages_by_starting_itself(monkeypatch):
+    page = PAGE.encode()
+    done = subprocess.run([sys.executable, str(Path(price_page.__file__).parents[2] / "main.py"), price_page.READ_PAGE], input=len(page).to_bytes(8, "big") + page, capture_output=True, check=True)
+    assert json.loads(done.stdout)["prices"] == [["01.12.2026", 1.5], ["02.12.2026", 2.5]]
+    started = []
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(subprocess, "Popen", lambda command, **_: started.append(command) or (_ for _ in ()).throw(OSError()))
+    with pytest.raises(price_page.Unreadable), price_page.PageReader() as reader:
+        reader.parse(PAGE)
+    assert started == [[sys.executable, "--read-price-page"]]
+    with pytest.raises(price_page.Unreadable, match="parts"), price_page.PageReader() as reader:
+        reader.parse("<a>" * 300_000)
+
+
+def test_ordinary_pages_are_read_as_before():
+    rows = "".join(f'<div class="article-row"><span class="seller-name"><a>S{n}</a></span><div class="price-container"><span class="color-primary">1.234,56 €</span></div></div>' for n in range(3))
+    page = f"<!-- saved from url=(0056)https://www.cardmarket.com/en/x -->{PAGE.replace('</body>', rows + '</body>')}"
+    found = price_page.parse(page)
+    assert found["prices"] == [("01.12.2026", 1.5), ("02.12.2026", 2.5)]
+    assert [one["price"] for one in found["offers"]] == [1.2, 1234.56, 1234.56, 1234.56]
+    assert found["card_info"] == {"title": "Demo Dragon", "number": "DEM-EN001", "rarity": "Ultra Rare", "url": "https://www.cardmarket.com/en/x"}
+    assert price_page.parse(PAGE.replace("1,20 €", "$1.20"))["offers"] == []
 
 
 PAGE = """<html><head><title>Demo Dragon</title></head><body><script>var myLineChart = new Chart(ctx,{"labels":["01.12.2026","02.12.2026"],
@@ -135,6 +290,76 @@ def test_any_content_is_refused_with_a_sentence(prices, name, content):
     assert answer.status_code == 422, answer.text
     assert answer.json()["code"] == "nothing_imported"
     assert points(prices.history) == {} and prices.client.get(URL).json() == []
+
+
+LINK = "https://www.cardmarket.com/en/YuGiOh/Products/Singles/Demo-Set/Demo-Dragon"
+
+
+@pytest.fixture
+def links(monkeypatch):
+    kept = []
+
+    async def keep(found, language="en"):
+        kept.extend(found)
+
+    monkeypatch.setattr(ygo_service, "set_variant_cardmarket_urls", keep)
+    return kept
+
+
+@pytest.mark.parametrize("address, kept", [
+    (LINK, True), ("http://www.cardmarket.com/x", False), ("https://cardmarket.com.evil.example/x", False), ("https://a:b@www.cardmarket.com/x", False),
+])
+def test_the_link_of_a_saved_page_goes_into_the_catalog(prices, links, address, kept):
+    assert send(prices.client, ("page.html", f"<!-- saved from url=(0056){address} -->{PAGE}".encode())).json()["saved"] == 3
+    assert links == ([("1001", "v1", LINK)] if kept else [])
+
+
+def run_pages(monkeypatch, fetch, links=(LINK + "/1", LINK + "/2")):
+    card = CARD.model_copy(deep=True)
+    for one, link in zip(card.card_sets, links):
+        one.cardmarket_url = link
+
+    async def load(*_args, **_kwargs):
+        return [card]
+
+    monkeypatch.setattr(ygo_service, "load_card_database", load)
+    monkeypatch.setattr(public_file, "fetch", fetch)
+    monkeypatch.setattr(price_pages, "PAUSE_SECONDS", (0, 0))
+    job = JobRun(price_pages.KIND, "Cardmarket pages")
+    for _ in price_pages._work(job):
+        pass
+    return job
+
+
+def test_the_linked_pages_are_loaded_one_by_one_unless_their_price_is_fresh(prices, monkeypatch):
+    asked = []
+
+    async def fetch(address):
+        asked.append(address)
+        day = date.today().strftime("%d.%m.%Y")
+        return public_file.PublicFile(PAGE.replace("02.12.2026", day).encode(), address)
+
+    assert dict(run_pages(monkeypatch, fetch).counts) == {"loaded": 2}
+    assert asked == [LINK + "/1", LINK + "/2"]
+    assert dict(run_pages(monkeypatch, fetch).counts) == {"fresh": 2} and len(asked) == 2
+
+
+def test_a_site_that_refuses_is_not_asked_for_the_next_page(prices, monkeypatch):
+    asked = []
+
+    async def fetch(address):
+        asked.append(address)
+        raise public_file.NotFetched("This site refuses programs.", refused=True)
+
+    with pytest.raises(RuntimeError, match="refuses programs"):
+        run_pages(monkeypatch, fetch)
+    assert len(asked) == 1
+
+
+def test_loading_pages_needs_a_link_and_the_right_to_write(prices):
+    assert prices.client.get(f"{URL}/pages").json() == {"pages": 0}
+    assert prices.client.post(f"{URL}/pages").json()["code"] == "nothing_to_do"
+    assert prices.server.browser(signed_in=False).post(f"{URL}/pages", headers=prices.server.bearer("read")).status_code == 403
 
 
 def test_prices_of_the_card_database(prices):

@@ -6,13 +6,15 @@ import json
 import os
 import threading
 import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
 from PIL import Image
 
 from src.api import common
-from src.services import lab_benchmark, lab_camera, scan_api
+from src.services import image_sync, lab_benchmark, lab_camera, lab_scanner, scan_api
 from src.services.jobs import jobs
 from src.services.scanner import field_recording, lab
 from tests.web_helpers import server  # noqa: F401  (fixture)
@@ -62,6 +64,8 @@ def test_only_an_admin(server):  # noqa: F811
         assert plain.get(URL, headers=key).status_code == 403
         for path in ("analyse", "labels?card_id=1", "benchmark", "index"):
             assert plain.post(f"{URL}/{path}", headers=key).status_code == 403
+        assert plain.get(f"{URL}/scanner", headers=key).status_code == 403
+        assert plain.put(f"{URL}/limits/SLOW", json={"value": 1}, headers=key).status_code == 403
 
 
 def test_what_the_scanner_sees(client):
@@ -81,6 +85,52 @@ def test_a_picture_with_the_right_answer_is_kept_upright(client, tmp_path):
     with Image.open(tmp_path / "raw" / "1001.jpg") as kept:
         assert (kept.format, kept.size) == ("JPEG", (420, 300))
     assert client.post(f"{URL}/labels?card_id=5", files={"file": ("a.png", picture())}).status_code == 404
+
+
+def test_two_who_keep_a_picture_of_the_same_card_at_the_same_moment(tmp_path):
+    with ThreadPoolExecutor(12) as pool:
+        paths = list(pool.map(lambda n: lab.save_label(b"%d" % n, 1001, str(tmp_path)), range(120)))
+    assert len(set(paths)) == 120
+    assert {int(open(path, "rb").read()) for path in paths} == set(range(120)) and len(list(tmp_path.iterdir())) == 120
+
+
+@pytest.fixture
+def scanner(monkeypatch):
+    monkeypatch.setattr(lab_scanner, "_decisions", deque(maxlen=lab_scanner.KEEP))
+    monkeypatch.setattr(lab_scanner, "_limits", {})
+    monkeypatch.setattr(lab_scanner, "_changed", {})
+    return lab_scanner
+
+
+def test_the_last_decisions_of_the_camera_and_why(client, scanner):
+    for number in range(60):
+        scanner.decided(True, card=f"Card {number}")
+    scanner.decided(False, "blurry", measured={"sharpness": 3.14159})
+    found = client.get(f"{URL}/scanner").json()["decisions"]
+    assert len(found) == 50 and found[1]["card"] == "Card 59"
+    assert (found[0]["used"], found[0]["reason"], found[0]["measured"]) == (False, "blurry", {"sharpness": 3.14})
+
+
+def test_a_limit_of_the_scanner_is_changed_until_the_app_ends(client, scanner):
+    used = []
+    pause = scanner.Limit("SLOW", "Pause", 0.5, 10, 0.5, 2, used.append)
+    scanner.offer(pause)
+    [shown] = client.put(f"{URL}/limits/SLOW", json={"value": 3}).json()["limits"]
+    assert (shown["value"], shown["default"], used) == (3, 2, [3])
+    scanner.offer(pause)  # the engine was made again
+    assert used == [3, 3]
+    assert client.put(f"{URL}/limits/SLOW", json={"value": 11}).status_code == 422
+    assert client.put(f"{URL}/limits/BLUR", json={"value": 1}).status_code == 404
+    assert client.put(f"{URL}/limits/SLOW", json={"value": None}).json()["limits"][0]["value"] == 2 and used[-1] == 2
+
+
+def test_cards_without_a_picture_are_named(client, tmp_path, monkeypatch):
+    (tmp_path / "images").mkdir()
+    (tmp_path / "images" / "11.jpg").write_bytes(b"x")
+    monkeypatch.setattr(image_sync, "IMAGES_DIR", str(tmp_path / "images"))
+    monkeypatch.setattr(common.ygo_service, "_cards_cache", {"en": [SimpleNamespace(card_images=[SimpleNamespace(id=n)]) for n in (11, 12, 13)]})
+    state = client.get(URL).json()
+    assert (state["cards"], state["cards_without_picture"]) == (3, 2)
 
 
 def until(met):
@@ -105,7 +155,9 @@ def test_the_benchmark_tells_its_progress_stops_and_keeps_its_result(client, mon
 
     monkeypatch.setattr(lab, "run_benchmark", run)
     job = client.post(f"{URL}/benchmark", json={"rotation": 180}).json()
-    assert client.post(f"{URL}/benchmark").json()["id"] == job["id"]
+    assert client.post(f"{URL}/benchmark", json={"rotation": 180}).json()["id"] == job["id"]
+    other = client.post(f"{URL}/benchmark", json={"rotation": 90})
+    assert (other.status_code, other.json()["code"]) == (409, "benchmark_running") and "180" in other.json()["detail"]
     until(lambda: jobs.get(job["id"]).done == 1)
     assert client.post(f"/api/v1/jobs/{job['id']}/cancel").status_code == 200
     go_on.set()

@@ -15,7 +15,7 @@ from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import ApiError
 from src.api.routes_jobs import JobOut
 from src.api.routes_scan import _photo_bytes
-from src.services import lab_benchmark, lab_camera, scan_api
+from src.services import image_sync, lab_benchmark, lab_camera, lab_scanner, scan_api
 from src.services.scanner import field_recording
 
 router = make_router("scan")
@@ -84,10 +84,41 @@ class LabBenchmark(BaseModel):
     file: str = Field(description="All of them, in the folder `debug/scan_bench`")
 
 
+class LabDecision(BaseModel):
+    at: str
+    used: bool
+    reason: Optional[str] = Field(None, description="Why it was not used, or what is open about the card")
+    card: Optional[str] = None
+    measured: Dict[str, float]
+
+
+class LabLimit(BaseModel):
+    name: str
+    label: str
+    low: float
+    high: float
+    step: float
+    default: float
+    value: float
+
+
+class LabScanner(BaseModel):
+    decisions: List[LabDecision] = Field(description="About the last 50 pictures of the camera on the scan page, the newest first")
+    limits: List[LabLimit] = Field(description="Hold for all scans until the app restarts")
+
+
+class LabLimitIn(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    value: Optional[float] = Field(description="null: back to the default")
+
+
 class LabState(BaseModel):
     available: bool
     message: str
     references: Optional[int] = Field(None, description="Card pictures the scanner compares with")
+    cards: int = Field(0, description="Cards in the card database")
+    cards_without_picture: int = Field(0, description="Of these, those without a picture on this computer: the scanner can only find them by their text")
     building: bool = Field(False, description="They are being read again")
     labelled: int = Field(description="Pictures with the right answer")
     camera: bool = Field(description="Whether the private folder for camera pictures and recordings is there, see docs/CardScanning.md")
@@ -126,6 +157,16 @@ def _benchmark() -> Optional[LabBenchmark]:
                              reason=one.get("review_reason") or one.get("error")) for one in last["failures"][:200]])
 
 
+def _without_picture() -> tuple[int, int]:
+    """All cards, and those of which no picture is on this computer."""
+    cards = common.ygo_service._cards_cache.get("en") or []
+    try:
+        there = {name.partition(".")[0] for name in os.listdir(image_sync.IMAGES_DIR) if name.endswith(".jpg")}
+    except FileNotFoundError:
+        there = set()
+    return len(cards), sum(not any(str(one.id) in there for one in card.card_images or []) for card in cards)
+
+
 def _state() -> LabState:
     state = scan_api.status()
     index = state.get("art_index") or {}
@@ -134,7 +175,8 @@ def _state() -> LabState:
         from src.services.scanner import lab
 
         labelled = len(lab.labelled_frames())
-    return LabState(available=state["available"], message=state["message"], references=index.get("items"),
+    cards, without = _without_picture()
+    return LabState(cards=cards, cards_without_picture=without, available=state["available"], message=state["message"], references=index.get("items"),
                     building=bool(index.get("building")), labelled=labelled,
                     camera=lab_camera.enabled(), benchmark=_benchmark())
 
@@ -162,7 +204,29 @@ PHOTO_BODY = {"requestBody": {"required": True, "content": {"multipart/form-data
 
 @router.get("/scan/lab", response_model=LabState, dependencies=ADMIN)
 async def lab_state() -> LabState:
+    await common.card_database()
     return await _io_bound(_state)
+
+
+def _scanner() -> LabScanner:
+    return LabScanner(decisions=lab_scanner.decisions(), limits=lab_scanner.limits())
+
+
+@router.get("/scan/lab/scanner", response_model=LabScanner, dependencies=ADMIN)
+async def running_scanner() -> LabScanner:
+    """The last decisions about camera pictures, and what can be changed about the scanner."""
+    return _scanner()
+
+
+@router.put("/scan/lab/limits/{name}", response_model=LabScanner, dependencies=ADMIN)
+async def change_limit(name: str, body: LabLimitIn) -> LabScanner:
+    """For all scans until the app restarts."""
+    try:
+        if not await _io_bound(lab_scanner.change, name, body.value):
+            raise ApiError(404, "The scanner has no such limit", "not_found")
+    except ValueError as error:
+        raise ApiError(422, str(error), "validation_error", field="value") from None
+    return _scanner()
 
 
 @router.post("/scan/lab/analyse", response_model=LabAnalysis, dependencies=ADMIN, openapi_extra=PHOTO_BODY)
@@ -238,7 +302,10 @@ async def run_benchmark(body: LabBenchmarkIn = LabBenchmarkIn()) -> JobOut:
     await common.card_database()
     if not (await _io_bound(_state)).labelled:
         raise ApiError(409, "There is no picture with the right answer yet.", "nothing_to_do")
-    return JobOut(**lab_benchmark.start(body.rotation).public())
+    try:
+        return JobOut(**lab_benchmark.start(body.rotation).public())
+    except lab_benchmark.OtherRotation as error:
+        raise ApiError(409, str(error), "benchmark_running", field="rotation") from None
 
 
 @router.post("/scan/lab/index", response_model=LabState, status_code=status.HTTP_202_ACCEPTED, dependencies=ADMIN)

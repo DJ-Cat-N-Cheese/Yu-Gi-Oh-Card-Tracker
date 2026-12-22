@@ -96,6 +96,56 @@ test("a lost answer: the same import is not made twice", async ({ page }) => {
   expect((await imports(page)).filter((one) => one.name === name)).toHaveLength(1);
 });
 
+const table = (name: string, text: string) => ({ name, mimeType: "text/csv", buffer: Buffer.from(text) });
+const fileText = (price: string, more = "") => `Name,Set Code,Rarity,Price${more && ",Date"}\nAshen Guardian 200,DS18-EN200,Super Rare,${price}${more && `,${more}`}\n`;
+const nextPrice = () => (5 + ((Date.now() % 100_000) + number++) / 100).toFixed(2);
+
+test("prices without a currency are asked about; dollars never become euros", async ({ page }) => {
+  const window = await openWindow(page);
+  const press = window.getByRole("button", { name: "Import", exact: true });
+  await window.getByLabel("Choose files").setInputFiles(table("dollars.csv", fileText(`$${nextPrice()}`)));
+  await press.click();
+  await expect(window.getByText(/In US dollars, not in euros/)).toBeVisible();
+  await window.getByRole("button", { name: "Remove dollars.csv" }).click();
+  await window.getByLabel("Choose files").setInputFiles(table("plain.csv", fileText(nextPrice())));
+  await press.click();
+  const euros = window.getByRole("button", { name: "They are euros" });
+  await expect(euros).toBeVisible();
+  await expectAccessible(page, "[role=dialog]");
+  if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/currency.png` });
+  await euros.click();
+  await expect(window).toBeHidden();
+  await expect(page.getByText("1 price saved").first()).toBeVisible();
+});
+
+test("a date that can be read in two ways is asked, and nothing saved is not called there already", async ({ page }) => {
+  const window = await openWindow(page);
+  const press = window.getByRole("button", { name: "Import", exact: true });
+  await window.getByLabel("Choose files").setInputFiles(table("day.csv", fileText(`${nextPrice()} EUR`, "12/01/2026")));
+  await press.click();
+  await expect(window.getByText(/not clear which day .12\/01\/2026./)).toBeVisible();
+  await window.getByRole("button", { name: "Remove day.csv" }).click();
+  await window.getByLabel("Choose files").setInputFiles(table("late.csv", fileText(`${nextPrice()} EUR`, "2999-01-01")));
+  await press.click();
+  await expect(page.getByText("Its day is in the future").first()).toBeVisible();
+  await expect(page.getByText("0 prices saved")).toBeVisible();
+  await expect(page.getByText("These prices were there already")).toHaveCount(0);
+});
+
+test("linked Cardmarket pages are loaded with progress, and a refusal is said", async ({ page }) => {
+  let job: object | undefined;
+  await signIn(page);
+  await page.route(`${IMPORTS}/pages`, (route) => {
+    if (route.request().method() === "GET") return route.fulfill({ json: { pages: 12 } });
+    job = { id: "pages-1", kind: "price_pages", title: "Cardmarket pages", state: "failed", step: null, done: 1, total: 12, counts: { loaded: 1 }, can_cancel: true, error: "This site refuses programs.", started_at: null, ended_at: "2026-01-02T10:00:00+00:00" };
+    return route.fulfill({ status: 202, json: job });
+  });
+  await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs: job ? [job] : [] } }));
+  await page.goto(PAGE);
+  await page.getByRole("button", { name: "Load 12 Cardmarket pages" }).click();
+  await expect(page.getByText(/This site refuses programs/)).toBeVisible();
+});
+
 test("an address: wrong, private, and refused by the site", async ({ page }) => {
   const window = await openWindow(page);
   await window.getByRole("radio", { name: "Address" }).check({ force: true });

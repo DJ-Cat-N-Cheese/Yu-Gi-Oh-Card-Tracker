@@ -4,7 +4,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 
 import { messageOf, ApiError } from "../../api/errors";
+import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
+import { isRunning, type Job, jobsQuery } from "../../data/jobs";
 import { timeWords } from "../../data/text";
 import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -14,12 +16,13 @@ import { Fold } from "../../ui/Fold";
 import { Icon } from "../../ui/Icon";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { JobStatus } from "../../ui/JobStatus";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
-import { type ImportResult, importsQuery, PRICES_IN, prices, sendImport, undoImport, undoLater, undoneWords, type Wanted } from "./priceImports";
+import { type ImportResult, importsQuery, linkedPagesQuery, PRICES_IN, prices, sendImport, undoImport, undoLater, undoneWords, type Wanted } from "./priceImports";
 
 type From = Wanted["from"];
 const FROM: readonly { value: From; label: string }[] = [{ value: "file", label: "File" }, { value: "address", label: "Address" }, { value: "cards", label: "YGOPRODeck" }];
@@ -36,9 +39,29 @@ export function PriceFiles() {
         setWindow(window + 1);
         setOpen(true);
       }}><Icon name="file" />Import prices</Button>
+      <LinkedPages />
       <LastImports />
       <ImportWindow key={window} open={isOpen} onClose={() => setOpen(false)} />
     </section>
+  );
+}
+
+const PAGES = "price_pages";
+const pageResults = ({ loaded = 0, fresh = 0, failed = 0 }: Job["counts"]): string[] =>
+  Object.entries({ loaded, "still fresh": fresh, failed }).filter(([, count]) => count > 0).map(([word, count]) => `${count.toLocaleString("en-US")} ${word}`);
+
+/** The Cardmarket pages of all printings that have a link, one after the other. */
+function LinkedPages() {
+  const { data } = useQuery(linkedPagesQuery);
+  const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === PAGES);
+  const load = useChange({ send: (_: null, once) => take(api.POST("/api/v1/prices/imports/pages", { headers: once })), refreshes: ["jobs"] });
+  if (!data?.pages) return null;
+  return (
+    <>
+      <NotSavedNote change={load} />
+      <Button small busy={load.busy || (job !== undefined && isRunning(job))} onClick={() => load.run(null)}><Icon name="refresh" />Load {data.pages.toLocaleString("en-US")} Cardmarket {data.pages === 1 ? "page" : "pages"}</Button>
+      {job && <JobStatus job={job} results={pageResults} />}
+    </>
   );
 }
 
@@ -80,21 +103,26 @@ function ImportWindow({ open, onClose }: { open: boolean; onClose: () => void })
     send: sendImport,
     refreshes: PRICES_IN,
     onSaved: (saved) => {
-      const words = !saved ? "Imported" : saved.saved > 0 ? `${prices(saved.saved)} saved` : "These prices were there already";
-      say(words, saved?.id ? { undo: undoLater(client, saved.id) } : {});
+      const words = !saved ? "Imported" : saved.saved > 0 ? `${prices(saved.saved)} saved` : saved.unchanged > 0 && "These prices were there already";
+      if (words) say(words, saved?.id ? { undo: undoLater(client, saved.id) } : {});
       if (saved && (saved.left_out > 0 || saved.files.some(({ problem }) => problem))) setResult(saved);
       else onClose();
     },
   });
+  const [sent, setSent] = useState<Wanted>();
+  const send = (wanted: Wanted) => {
+    setSent(wanted);
+    load.run(wanted);
+  };
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (from === "file") setNoFile(files.length === 0);
     if (!fieldsReady(event.currentTarget, from === "address" ? [address, day] : [day]) || (from === "file" && files.length === 0)) return;
     const base = { day: day.value, overwrite };
-    load.run(from === "cards" ? { ...base, from } : from === "file" ? { ...base, from, files, daily, offers } : { ...base, from, address: address.value.trim(), daily, offers });
+    send(from === "cards" ? { ...base, from } : from === "file" ? { ...base, from, files, daily, offers } : { ...base, from, address: address.value.trim(), daily, offers });
   };
   if (result) return <LeftOut result={result} open={open} onClose={onClose} />;
-  const isRefused = load.problem?.error instanceof ApiError && load.problem.error.code === "site_refused";
+  const code = load.problem?.error instanceof ApiError ? load.problem.error.code : undefined;
   return (
     <Dialog
       open={open}
@@ -113,7 +141,7 @@ function ImportWindow({ open, onClose }: { open: boolean; onClose: () => void })
           <div className="updates-files-chosen">
             <FileDrop
               label="Choose files"
-              hint="Cardmarket price guide (JSON, CSV) or saved product pages (HTML)"
+              hint="Prices in euros: Cardmarket price guide (JSON, CSV) or saved product pages (HTML)"
               accept=".json,.csv,.html,.htm"
               multiple
               onFiles={(more) => {
@@ -143,8 +171,14 @@ function ImportWindow({ open, onClose }: { open: boolean; onClose: () => void })
             </div>
           </Fold>
         )}
-        <NotSavedNote change={load} />
-        {isRefused && from === "address" && <Note action={<Button small onClick={() => setFrom("file")}>Choose files</Button>}>Save the page in your browser and import the file.</Note>}
+        <div role="alert">
+          {code === "currency_unknown" && sent && sent.from !== "cards" && (
+            <Note kind="warn" action={<Button small onClick={() => send({ ...sent, currency: "EUR" })}>They are euros</Button>}>The file does not say in which currency its prices are. Only euros can be imported.</Note>
+          )}
+          {code === "day_unknown" && <Note kind="warn">{messageOf(load.problem?.error)}</Note>}
+        </div>
+        {code !== "currency_unknown" && code !== "day_unknown" && <NotSavedNote change={load} />}
+        {code === "site_refused" && from === "address" && <Note action={<Button small onClick={() => setFrom("file")}>Choose files</Button>}>Save the page in your browser and import the file.</Note>}
       </form>
     </Dialog>
   );

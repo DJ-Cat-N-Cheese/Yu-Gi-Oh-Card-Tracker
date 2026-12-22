@@ -13315,6 +13315,13 @@
                       "false"
                     ],
                     "default": "true"
+                  },
+                  "currency": {
+                    "type": "string",
+                    "enum": [
+                      "EUR"
+                    ],
+                    "description": "Say EUR if the prices are in euros and the file does not say so; without it the answer is 422 with code `currency_unknown`. Prices that name another currency are left out all the same"
                   }
                 },
                 "type": "object",
@@ -13390,6 +13397,97 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PriceImportResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/prices/imports/pages": {
+      "get": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Linked Price Pages",
+        "operationId": "linked_price_pages_api_v1_prices_imports_pages_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LinkedPages"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Load Price Pages",
+        "description": "Load the Cardmarket page of every printing with a link whose price is older than 5 days, one after the other. The\nanswer is the job, see `/jobs`; it ends if the site refuses programs.",
+        "operationId": "load_price_pages_api_v1_prices_imports_pages_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
                 }
               }
             }
@@ -15053,6 +15151,121 @@
             "HTTPBearer": []
           }
         ]
+      }
+    },
+    "/api/v1/scan/lab/scanner": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Running Scanner",
+        "description": "The last decisions about camera pictures, and what can be changed about the scanner.",
+        "operationId": "running_scanner_api_v1_scan_lab_scanner_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabScanner"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/lab/limits/{name}": {
+      "put": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Change Limit",
+        "description": "For all scans until the app restarts.",
+        "operationId": "change_limit_api_v1_scan_lab_limits__name__put",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabLimitIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabScanner"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/scan/lab/analyse": {
@@ -30870,6 +31083,55 @@
         ],
         "title": "LabChunk"
       },
+      "LabDecision": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "used": {
+            "type": "boolean",
+            "title": "Used"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why it was not used, or what is open about the card"
+          },
+          "card": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card"
+          },
+          "measured": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Measured"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "used",
+          "measured"
+        ],
+        "title": "LabDecision"
+      },
       "LabFailure": {
         "properties": {
           "file": {
@@ -30952,6 +31214,71 @@
           "labelled"
         ],
         "title": "LabLabel"
+      },
+      "LabLimit": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "low": {
+            "type": "number",
+            "title": "Low"
+          },
+          "high": {
+            "type": "number",
+            "title": "High"
+          },
+          "step": {
+            "type": "number",
+            "title": "Step"
+          },
+          "default": {
+            "type": "number",
+            "title": "Default"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "label",
+          "low",
+          "high",
+          "step",
+          "default",
+          "value"
+        ],
+        "title": "LabLimit"
+      },
+      "LabLimitIn": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value",
+            "description": "null: back to the default"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "title": "LabLimitIn"
       },
       "LabMethod": {
         "properties": {
@@ -31234,6 +31561,32 @@
         ],
         "title": "LabRecordingState"
       },
+      "LabScanner": {
+        "properties": {
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/LabDecision"
+            },
+            "type": "array",
+            "title": "Decisions",
+            "description": "About the last 50 pictures of the camera on the scan page, the newest first"
+          },
+          "limits": {
+            "items": {
+              "$ref": "#/components/schemas/LabLimit"
+            },
+            "type": "array",
+            "title": "Limits",
+            "description": "Hold for all scans until the app restarts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decisions",
+          "limits"
+        ],
+        "title": "LabScanner"
+      },
       "LabShared": {
         "properties": {
           "id": {
@@ -31293,6 +31646,18 @@
             ],
             "title": "References",
             "description": "Card pictures the scanner compares with"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards",
+            "description": "Cards in the card database",
+            "default": 0
+          },
+          "cards_without_picture": {
+            "type": "integer",
+            "title": "Cards Without Picture",
+            "description": "Of these, those without a picture on this computer: the scanner can only find them by their text",
+            "default": 0
           },
           "building": {
             "type": "boolean",
@@ -31928,6 +32293,20 @@
           "amount"
         ],
         "title": "LinkCandidate"
+      },
+      "LinkedPages": {
+        "properties": {
+          "pages": {
+            "type": "integer",
+            "title": "Pages",
+            "description": "Printings with a link to their page at Cardmarket"
+          }
+        },
+        "type": "object",
+        "required": [
+          "pages"
+        ],
+        "title": "LinkedPages"
       },
       "LiveEvent": {
         "properties": {
@@ -34876,7 +35255,7 @@
               }
             ],
             "title": "Day",
-            "description": "YYYY-MM-DD. Without it: the day in the file, else today"
+            "description": "YYYY-MM-DD. Without it: the day in the file, else today. A day in the file that can be read in two ways answers 422 with code `day_unknown`"
           },
           "overwrite": {
             "type": "boolean",
@@ -34902,6 +35281,19 @@
             "title": "Offers",
             "description": "The offers of a product page",
             "default": true
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "EUR"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency",
+            "description": "Say EUR if the prices are in euros and the file does not say so; without it the answer is 422 with code `currency_unknown`. Prices that name another currency are left out all the same"
           }
         },
         "additionalProperties": false,
@@ -35020,7 +35412,7 @@
               }
             ],
             "title": "Day",
-            "description": "YYYY-MM-DD. Without it: the day in the file, else today"
+            "description": "YYYY-MM-DD. Without it: the day in the file, else today. A day in the file that can be read in two ways answers 422 with code `day_unknown`"
           },
           "overwrite": {
             "type": "boolean",

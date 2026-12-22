@@ -11,6 +11,7 @@ import { useChange } from "../../data/change";
 import { isRunning, jobsQuery } from "../../data/jobs";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
+import { TextField } from "../../ui/Field";
 import { FileDrop } from "../../ui/FileDrop";
 import { Fold } from "../../ui/Fold";
 import { JobStatus } from "../../ui/JobStatus";
@@ -57,6 +58,7 @@ export function Component() {
         <div>
           <Benchmark lab={lab} />
           <References lab={lab} />
+          <LiveScanner />
         </div>
       </div>
     );
@@ -212,12 +214,78 @@ function Results({ benchmark: { frames, first, first_five, confident, confident_
   );
 }
 
-function References({ lab: { references, building } }: { lab: Schemas["LabState"] }) {
+const DECISIONS_POLL_MS = 3_000;
+const scannerQuery = queryOptions({
+  queryKey: ["scan", "lab", "scanner"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/lab/scanner", { signal })),
+  refetchInterval: DECISIONS_POLL_MS,
+});
+
+/** What the scan page did with the last pictures of its camera, and the limits it works with. */
+function LiveScanner() {
+  const { data, error, refetch } = useQuery(scannerQuery);
+  if (error && !data) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
+  if (!data) return <LoadingRows label="Loading the last camera pictures" />;
+  return (
+    <>
+      <section aria-labelledby="lab-decisions">
+        <h2 id="lab-decisions">Last camera pictures</h2>
+        {data.decisions.length === 0 ? <p className="small">None since the app started</p> : (
+          <List label="Last camera pictures">
+            {data.decisions.map(({ at, used, reason, card, measured }, index) => (
+              <Row
+                key={`${at} ${index}`}
+                title={card ?? (used ? "Used" : "Not used")}
+                detail={[new Date(at).toLocaleTimeString("en-US"), card && (used ? "used" : "not used"), reason?.replaceAll("_", " "), ...Object.entries(measured).map(([name, value]) => `${name} ${value}`)].filter(Boolean).join(", ")}
+              />
+            ))}
+          </List>
+        )}
+      </section>
+      {data.limits.length > 0 && (
+        <section aria-labelledby="lab-limits">
+          <h2 id="lab-limits">Limits</h2>
+          <p className="small">For all scans until the app restarts</p>
+          {data.limits.map((limit) => <LimitField key={`${limit.name} ${limit.value}`} limit={limit} />)}
+        </section>
+      )}
+    </>
+  );
+}
+
+function LimitField({ limit: { name, label, low, high, step, value, default: usual } }: { limit: Schemas["LabLimit"] }) {
+  const [typed, setTyped] = useState(String(value));
+  const change = useChange({
+    send: (next: number | null, once) => take(api.PUT("/api/v1/scan/lab/limits/{name}", { params: { path: { name } }, body: { value: next }, headers: once })),
+    refreshes: ["scan"],
+  });
+  const wanted = Number(typed);
+  const isValid = typed.trim() !== "" && wanted >= low && wanted <= high && Number.isInteger(Math.round((wanted / step) * 1000) / 1000);
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (isValid && wanted !== value) change.run(wanted);
+      }}
+    >
+      <div className="lab-line">
+        <TextField label={label} hint={`${low} to ${high}, usually ${usual}`} type="number" inputMode="decimal" min={low} max={high} step={step} value={typed} onChange={({ target }) => setTyped(target.value)} error={isValid ? undefined : `Enter ${low} to ${high}, in steps of ${step}`} />
+        <Button type="submit" small busy={change.busy} disabled={!isValid || wanted === value}>Set</Button>
+        {value !== usual && <Button small busy={change.busy} onClick={() => change.run(null)}>Reset</Button>}
+      </div>
+      <NotSavedNote change={change} />
+    </form>
+  );
+}
+
+function References({ lab: { references, building, cards, cards_without_picture: without } }: { lab: Schemas["LabState"] }) {
   const again = useChange({ send: (_: null, once) => take(api.POST("/api/v1/scan/lab/index", { headers: once })), refreshes: ["scan"] });
   return (
     <section aria-labelledby="lab-references">
       <h2 id="lab-references">Card pictures to compare with</h2>
       <p className="small">{references?.toLocaleString("en-US") ?? "Not loaded yet"}</p>
+      {without > 0 && <Note>{without.toLocaleString("en-US")} of {cards.toLocaleString("en-US")} cards have no picture here. The scanner can find them only by their text.</Note>}
       <NotSavedNote change={again} />
       <div className="lab-line"><Button busy={again.busy || building} onClick={() => again.run(null)}>Read again</Button></div>
     </section>

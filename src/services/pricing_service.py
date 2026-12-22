@@ -10,12 +10,7 @@ import logging
 import os
 import re
 import tempfile
-from typing import Any, Dict, List, Optional, Tuple, Union
-
-try:
-    from bs4 import BeautifulSoup
-except ImportError:
-    BeautifulSoup = None  # type: ignore[assignment]
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 try:
     import aiohttp
@@ -26,6 +21,7 @@ from src.core import audit_snapshots
 from src.core.file_locks import lock_for
 from src.core.audit import audited
 from src.core.utils import generate_variant_id
+from src.services import price_page, price_words
 from src.services.importers.models import ImportRecord, ResolvedImportItem, parse_price
 from src.services.importers.resolver import VariantResolver
 from src.services.price_history import PriceHistoryStore
@@ -67,25 +63,8 @@ def _is_cloudflare_block(status_code: Optional[int], headers: Any, body: str) ->
     return False
 
 
-def _select_price_guide_value(entry: Dict[str, Any]) -> Optional[float]:
-    for key in ("trend", "TREND", "avg7", "AVG7", "avg30", "AVG30", "avg", "AVG", "avg1", "AVG1", "low", "LOW", "price", "Price"):
-        val = parse_price(entry.get(key))
-        if val is not None and val > 0:
-            return round(val, 4)
-    return None
-
-
 def _extract_snapshot_date(raw_date: Optional[str]) -> str:
-    if not raw_date:
-        return datetime.now().strftime("%Y-%m-%d")
-    text = str(raw_date).strip()
-    m = re.match(r"^(\d{4}-\d{2}-\d{2})", text)
-    if m:
-        return m.group(1)
-    m_eu = re.match(r"^(\d{2})\.(\d{2})\.(\d{4})$", text)
-    if m_eu:
-        return f"{m_eu.group(3)}-{m_eu.group(2)}-{m_eu.group(1)}"
-    return datetime.now().strftime("%Y-%m-%d")
+    return (raw_date and price_words.day_of(raw_date)) or datetime.now().strftime("%Y-%m-%d")
 
 
 def _history_path_for(daily_pricing_file: str) -> str:
@@ -124,6 +103,8 @@ class PricingService:
         # Reusable VariantResolver cache keyed by ygo_service instance id
         self._resolver_cache_id: Optional[int] = None
         self._resolver: Optional[VariantResolver] = None
+        # Cardmarket's product number -> (card id, variant id) of its printings, if somebody knows them.
+        self.printings_of: Optional[Callable[[Any], List[Tuple[str, str]]]] = None
 
     def _invalidate_views(self) -> None:
         self._daily_view = None
@@ -330,121 +311,8 @@ class PricingService:
             )
 
     def parse_cardmarket_html(self, html_text: str) -> Dict[str, Any]:
-        """Parses Cardmarket HTML to extract prices, offers and card info."""
-        data: Dict[str, Any] = {'prices': [], 'offers': [], 'card_info': {}}
-
-        # 1. Prices from chart JS
-        script_match = re.search(r'var myLineChart.*?new Chart\([^,]+,\{(.*?)\}\);', html_text, re.DOTALL)
-        if script_match:
-            chart_data_str = "{" + script_match.group(1) + "}"
-            labels_match = re.search(r'"labels":\[(.*?)\]', chart_data_str)
-            data_match = re.search(r'"data":\[(.*?)\]', chart_data_str)
-            if labels_match and data_match:
-                labels = [l.strip('"').strip() for l in labels_match.group(1).split(',')]
-                raw_data = data_match.group(1).split(',')
-                prices = []
-                for d in raw_data:
-                    d_clean = d.strip()
-                    if d_clean:
-                        try:
-                            prices.append(float(d_clean))
-                        except ValueError:
-                            prices.append(0.0)
-                    else:
-                        prices.append(0.0)
-
-                min_len = min(len(labels), len(prices))
-                data['prices'] = list(zip(labels[:min_len], prices[:min_len]))
-
-        # 2. Card info & Offers via BeautifulSoup
-        if BeautifulSoup is None:
-            logger.warning("beautifulsoup4 is not installed; skipping HTML DOM parsing.")
-            return data
-
-        soup = BeautifulSoup(html_text, 'html.parser')
-
-        title_el = soup.select_one('title')
-        if title_el:
-            data['card_info']['title'] = title_el.text.strip()
-
-        dt_els = soup.select('dl.labeled dt')
-        dd_els = soup.select('dl.labeled dd')
-
-        for dt, dd in zip(dt_els, dd_els):
-            dt_text = dt.text.strip()
-            dd_text = dd.text.strip()
-
-            if dt_text == "Number":
-                data['card_info']['number'] = dd_text
-            elif dt_text == "Printed in":
-                data['card_info']['printed_in'] = dd_text
-            elif dt_text == "Rarity":
-                svg_el = dd.select_one('svg')
-                if svg_el and svg_el.has_attr('data-bs-original-title'):
-                    data['card_info']['rarity'] = svg_el['data-bs-original-title']
-                elif svg_el and svg_el.has_attr('aria-label'):
-                    data['card_info']['rarity'] = svg_el['aria-label']
-                else:
-                    data['card_info']['rarity'] = dd_text
-
-        if 'rarity' not in data['card_info'] or not data['card_info']['rarity']:
-            title = data['card_info'].get('title', '')
-            rarity_match = re.search(
-                r'\((?:V\.\d+\s*-\s*)?([^\)]+Rare|[^\)]+Ultra|[^\)]+Common|[^\)]+Ghost|[^\)]+Ultimate|[^\)]+Prismatic)\)',
-                title,
-                re.IGNORECASE,
-            )
-            if rarity_match:
-                data['card_info']['rarity'] = rarity_match.group(1).strip()
-
-        url_match = re.search(r'saved from url=\(\d+\)(https?://[^\s]+)', html_text)
-        if url_match:
-            data['card_info']['url'] = url_match.group(1).split('-->')[0].strip()
-
-        rows = soup.select('div.article-row')
-        for row in rows:
-            seller_el = row.select_one('.seller-name a')
-            seller_name = seller_el.text.strip() if seller_el else ""
-
-            loc_el = row.select_one('.seller-name .icon[aria-label^="Item location:"]')
-            loc = loc_el['aria-label'].replace("Item location: ", "").strip() if loc_el else ""
-
-            cond_el = row.select_one('.article-condition .badge')
-            cond = cond_el.text.strip() if cond_el else ""
-
-            first_ed_el = row.select_one('.st_SpecialIcon[aria-label="First Edition"]')
-            first_ed = bool(first_ed_el)
-
-            qty_el = row.select_one('.amount-container .item-count')
-            qty = int(qty_el.text.strip()) if qty_el and qty_el.text.strip().isdigit() else 1
-
-            comment_el = row.select_one('.product-comments span.text-truncate')
-            comment = comment_el.text.strip() if comment_el else ""
-
-            price_el = row.select_one('.price-container .color-primary')
-            if not price_el:
-                price_el = row.select_one('.mobile-offer-container .color-primary')
-
-            price = 0.0
-            if price_el:
-                price_str = price_el.text.replace('€', '').replace(',', '.').strip()
-                try:
-                    price = float(price_str)
-                except ValueError:
-                    pass
-
-            if seller_name and price > 0:
-                data['offers'].append({
-                    'seller_name': seller_name,
-                    'seller_location': loc,
-                    'condition': cond,
-                    'first_edition': first_ed,
-                    'quantity': qty,
-                    'comment': comment,
-                    'price': price,
-                })
-
-        return data
+        """Parses Cardmarket HTML to extract prices, offers and card info. For pages of others: ``price_page.PageReader``."""
+        return price_page.parse(html_text)
 
     def _infer_target_set_code(self, parsed_info: Dict[str, Any], ygo_service: Any) -> str:
         """Infer a full set code using the shared O(1) VariantResolver."""
@@ -469,7 +337,7 @@ class PricingService:
             with open(products_catalog, "r", encoding="utf-8") as f:
                 raw_obj = json.load(f)
         elif isinstance(products_catalog, (bytes, bytearray)):
-            raw_obj = json.loads(products_catalog.decode("utf-8-sig"))
+            raw_obj = json.loads(price_words.decode(bytes(products_catalog)))
         elif isinstance(products_catalog, str):
             raw_obj = json.loads(products_catalog)
 
@@ -510,11 +378,15 @@ class PricingService:
         products_catalog: Optional[Union[str, bytes, Dict[str, Any], List[Dict[str, Any]]]] = None,
         snapshot_date: Optional[str] = None,
         filename: str = "",
+        currency: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
         Non-403 Cardmarket Price Guide JSON / CSV sync (harmonized with #495).
         Supports official Cardmarket price_guide_6.json exports (optionally joined with
         products_singles_6.json) as well as flat JSON or CSV price guide exports.
+
+        Only euros are saved. ``currency``: what a person said about rows that do not name one; without it they are
+        left out and counted in ``unknown_currency``. ``unknown_day`` is a date whose form is not certain.
         """
         resolver = self._get_resolver(ygo_service)
         try:
@@ -530,7 +402,9 @@ class PricingService:
             }
 
         entries: List[Dict[str, Any]] = []
-        created_at: Optional[str] = None
+        created_at: Any = None
+        of_file: Any = None  # the currency
+        from_cardmarket = False
         source_label = filename or "cardmarket_price_guide"
 
         raw_text: Optional[str] = None
@@ -539,7 +413,7 @@ class PricingService:
         if isinstance(source, (dict, list)):
             parsed_obj = source
         elif isinstance(source, (bytes, bytearray)):
-            raw_text = source.decode("utf-8-sig", errors="replace")
+            raw_text = price_words.decode(bytes(source))
         elif isinstance(source, str):
             if os.path.exists(source):
                 source_label = os.path.basename(source)
@@ -582,6 +456,8 @@ class PricingService:
         if parsed_obj is not None:
             if isinstance(parsed_obj, dict):
                 created_at = parsed_obj.get("createdAt") or parsed_obj.get("date")
+                of_file = parsed_obj.get("currency")
+                from_cardmarket = isinstance(parsed_obj.get("priceGuides"), list)
                 if isinstance(parsed_obj.get("priceGuides"), list):
                     entries = parsed_obj["priceGuides"]
                 elif isinstance(parsed_obj.get("prices"), list):
@@ -601,6 +477,9 @@ class PricingService:
                 entries = parsed_obj
 
         iso_date = _extract_snapshot_date(snapshot_date or created_at)
+        is_certain = snapshot_date or not created_at or price_words.day_of(created_at)
+        unknown_day = None if is_certain else str(created_at)[:40]
+        unknown_currency = 0
         matched = 0
         unmatched = 0
         updated_variants = 0
@@ -618,11 +497,22 @@ class PricingService:
                 unmatched += 1
                 continue
 
-            price_val = _select_price_guide_value(raw_entry)
-            if price_val is None:
+            price_key, price_val = price_words.price_of(raw_entry)
+            if price_key is None or price_val is None:
                 unmatched += 1
                 left_out(idx, "no price", raw_entry)
                 continue
+            said = price_words.currency_of(raw_entry, price_key, of_file, from_cardmarket) or currency
+            if said != price_words.EURO:
+                unmatched += 1
+                unknown_currency += said is None
+                left_out(idx, price_words.in_words(said) if said else "Its currency is not known", raw_entry)
+                continue
+            day, stated = iso_date, None if snapshot_date else price_words.row_day(raw_entry)
+            if stated is not None:
+                day = price_words.day_of(stated) or iso_date
+                if not price_words.day_of(stated):
+                    unknown_day = unknown_day or str(stated)[:40]
 
             meta = dict(raw_entry)
             pid = raw_entry.get("idProduct") or raw_entry.get("product_id")
@@ -639,15 +529,18 @@ class PricingService:
             # Direct card_id + variant_id shortcut if provided
             direct_card_id = meta.get("card_id")
             direct_variant_id = meta.get("variant_id")
-            card_id_str: Optional[str] = None
-            variant_id_str: Optional[str] = None
+            found: List[Tuple[str, str]] = []
+            reason = ""
+            about = meta
 
             if direct_card_id is not None and direct_variant_id:
-                card_id_str = str(direct_card_id)
-                variant_id_str = str(direct_variant_id)
+                if self._is_printing(resolver, direct_card_id, str(direct_variant_id)):
+                    found = [(str(direct_card_id), str(direct_variant_id))]
+                else:
+                    reason = "This printing is not in the card database"
             else:
                 set_code = (meta.get("set_code") or meta.get("Set Code") or meta.get("code") or "").strip() or None
-                name = (meta.get("name") or meta.get("Name") or meta.get("card_name") or "").strip() or None
+                name = (meta.get("name") or meta.get("Name") or meta.get("card_name") or "").strip()[:price_page.MAX_TEXT] or None
                 rarity = (meta.get("rarity") or meta.get("Rarity") or "").strip() or None
                 set_name = (meta.get("set_name") or meta.get("expansion") or meta.get("Expansion") or "").strip() or None
                 number = (meta.get("number") or meta.get("Number") or "").strip() or None
@@ -675,22 +568,29 @@ class PricingService:
                     rarity=rarity,
                     quantity=1,
                 )
-                outcome = resolver.resolve_record(record)
-                if isinstance(outcome, ResolvedImportItem):
-                    card_id_str = str(outcome.card_id)
-                    variant_id_str = outcome.variant_id
+                about = {"name": name or (f"Product {pid}" if pid is not None else ""), "set_code": set_code or number, "rarity": rarity}
+                if pid is not None and not set_code and self.printings_of is not None:
+                    found = self.printings_of(pid)  # as the nightly update links them
+                if not found:
+                    outcome = resolver.resolve_record(record)
+                    if isinstance(outcome, ResolvedImportItem) and outcome.variant_id:
+                        found = [(str(outcome.card_id), outcome.variant_id)]
+                    elif pid is not None and not set_code:
+                        reason = "The list does not say which printing it is" if name else "Only a product number. Add Cardmarket's list of products"
+                    else:
+                        reason = getattr(outcome, "reason", "")
 
-            if card_id_str and variant_id_str:
-                points.append({
-                    "subject": {"kind": "variant", "card_id": card_id_str, "variant_id": variant_id_str},
+            if found:
+                points += ({
+                    "subject": {"kind": "variant", "card_id": card_id, "variant_id": variant_id},
                     "source": "cardmarket-priceguide", "currency": "EUR", "price_type": "trend",
-                    "observed_at": iso_date, "price": price_val,
-                })
+                    "observed_at": day, "price": price_val,
+                } for card_id, variant_id in found)
                 matched += 1
-                updated_variants += 1
+                updated_variants += len(found)
             else:
                 unmatched += 1
-                left_out(idx, outcome.reason, {"name": name, "set_code": set_code or number, "rarity": rarity})
+                left_out(idx, reason, about)
 
         if points:
             result = self.history.add_points(points, summary=f"Cardmarket price guide import ({len(points)} prices)")
@@ -703,9 +603,18 @@ class PricingService:
             "unmatched_rows": unmatched_rows,  # the first ones: which prices were left out, and why
             "updated_variants": updated_variants,
             "errors": errors,
+            "unknown_currency": unknown_currency,
+            "unknown_day": unknown_day,
             "snapshot_date": iso_date,
             "source": source_label,
         }
+
+    @staticmethod
+    def _is_printing(resolver: VariantResolver, card_id: Any, variant_id: str) -> bool:
+        card = resolver._lookup_card_by_id(int(card_id)) if str(card_id).isdecimal() and len(str(card_id)) < 16 else None
+        return card is not None and str(card.id) == str(card_id) and any(
+            variant_id == (one.variant_id or generate_variant_id(card.id, one.set_code, one.set_rarity, one.image_id, one.set_name))
+            for one in card.card_sets or [])
 
     @audited("Local price file import", source="import")
     def import_local_pricing_file(
@@ -717,6 +626,7 @@ class PricingService:
         snapshot_date: Optional[str] = None,
         save_daily: bool = True,
         save_offers: bool = True,
+        currency: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Import a local saved Cardmarket HTML file or Price Guide JSON/CSV export."""
         lower = filename.lower()
@@ -736,9 +646,10 @@ class PricingService:
                 products_catalog=products_catalog,
                 snapshot_date=snapshot_date,
                 filename=filename,
+                currency=currency,
             )
 
-        html_text = file_content.decode("utf-8-sig", errors="replace")
+        html_text = price_words.decode(file_content)
         parsed = self.parse_cardmarket_html(html_text)
         card_id, variant_id, candidates = self.resolve_card_variant(parsed, ygo_service)
         if not card_id or not variant_id:
@@ -767,6 +678,7 @@ class PricingService:
             "unmatched": 0,
             "updated_variants": 1 if (save_daily or save_offers) else 0,
             "errors": [],
+            "page": {"card_id": card_id, "variant_id": variant_id, "url": parsed["card_info"].get("url")},
             "snapshot_date": iso_date,
             "source": filename,
         }

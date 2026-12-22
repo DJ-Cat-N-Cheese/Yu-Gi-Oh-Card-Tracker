@@ -63,6 +63,9 @@ class PricingSyncOutcome(BaseModel):
     matched: int = 0
     unmatched: int = 0
     unmatched_rows: List[Dict[str, Any]] = Field(default_factory=list)  # the first ones, with the reason
+    unknown_currency: int = 0  # rows without a currency; nobody said that they are euros
+    unknown_day: Optional[str] = None  # a date in the file whose form is not certain
+    page: Optional[Dict[str, Any]] = None  # of a product page: its printing and its address
     skipped_variants: int = 0
     snapshot_date: str = ""
     status_code: Optional[int] = None
@@ -167,6 +170,7 @@ class PricingSyncHelper:
         snapshot_date: Optional[str] = None,
         save_daily: bool = True,
         save_offers: bool = True,
+        currency: Optional[str] = None,
     ) -> PricingSyncOutcome:
         result = pricing_service.import_local_pricing_file(
             file_content,
@@ -176,6 +180,7 @@ class PricingSyncHelper:
             snapshot_date=snapshot_date,
             save_daily=save_daily,
             save_offers=save_offers,
+            currency=currency,
         )
         errors = list(result.get("errors") or [])
         matched = int(result.get("matched", 0))
@@ -198,6 +203,9 @@ class PricingSyncHelper:
             snapshot_date=snap,
             message=msg,
             errors=errors,
+            unknown_currency=int(result.get("unknown_currency") or 0),
+            unknown_day=result.get("unknown_day"),
+            page=result.get("page"),
         )
 
     @staticmethod

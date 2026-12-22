@@ -1191,25 +1191,33 @@ class YugiohService:
         logger.info(f"Deleted variant {variant_id} from card {card_id}")
         return True
 
-    @_catalog_mutation
     async def set_variant_cardmarket_url(self, card_id: int, variant_id: str, url: str,
                                          language: str = "en") -> bool:
-        """Store a variant's Cardmarket URL found by the price tools (derived data, not an
-        overlay edit; the refresh keeps it on the local variant)."""
+        return await self.set_variant_cardmarket_urls([(card_id, variant_id, url)], language) > 0
+
+    @_catalog_mutation
+    async def set_variant_cardmarket_urls(self, links: Iterable[Tuple[int, str, str]], language: str = "en") -> int:
+        """Store the Cardmarket URLs of variants found by the price tools (derived data, not an
+        overlay edit; the refresh keeps them on the local variants). Returns how many are new."""
         cards = await self.load_card_database(language)
-        card = catalog_duplicates.single_card(cards, card_id)
-        variant = next((v for v in card.card_sets if v.variant_id == variant_id), None) if card else None
-        if variant is None or variant.cardmarket_url == url:
-            return False
-        variant.cardmarket_url = url
         lang_doc = await self._run_off_loop(self.overlay.language, language)
-        op = (((lang_doc.get("cards") or {}).get(str(card_id)) or {}).get("variants") or {}).get(variant_id) or {}
-        if op.get("op") == "add" or "cardmarket_url" in (op.get("data") or {}):  # the overlay holds this value
-            await self._record_overlay(
-                language, lambda doc: doc["cards"][str(card_id)]["variants"][variant_id]["data"].update(cardmarket_url=url),
-                summary=f"Cardmarket link of {variant.set_code} ({card.name})")
-        await self.save_card_database(cards, language)
-        return True
+        changed = 0
+        for card_id, variant_id, url in links:
+            card = catalog_duplicates.single_card(cards, int(card_id))
+            variant = next((v for v in card.card_sets if v.variant_id == variant_id), None) if card else None
+            if variant is None or variant.cardmarket_url == url:
+                continue
+            variant.cardmarket_url = url
+            changed += 1
+            op = (((lang_doc.get("cards") or {}).get(str(card_id)) or {}).get("variants") or {}).get(variant_id) or {}
+            if op.get("op") == "add" or "cardmarket_url" in (op.get("data") or {}):  # the overlay holds this value
+                await self._record_overlay(
+                    language, lambda doc, card=str(card_id), one=variant_id, url=url:
+                        doc["cards"][card]["variants"][one]["data"].update(cardmarket_url=url),
+                    summary=f"Cardmarket link of {variant.set_code} ({card.name})")
+        if changed:
+            await self.save_card_database(cards, language)
+        return changed
 
     @audited("Forget local card edits")
     @_catalog_mutation

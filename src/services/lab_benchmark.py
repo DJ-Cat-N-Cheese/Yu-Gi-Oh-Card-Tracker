@@ -14,18 +14,26 @@ KIND = "scan_lab"
 last: Optional[Dict[str, Any]] = None
 _lock = threading.Lock()
 _running: Optional[JobRun] = None
+_rotation = 0
 
 
 class _Stopped(Exception):
     pass
 
 
+class OtherRotation(RuntimeError):
+    """It runs, but with another rotation than the one asked for."""
+
+
 def start(rotation: int) -> JobRun:
-    """If it runs already, that is the answer."""
-    global _running
+    """If it runs already with this rotation, that is the answer."""
+    global _running, _rotation
     stop = threading.Event()
     with _lock:
+        if _running is not None and _rotation != rotation:
+            raise OtherRotation(f"The benchmark is running with a rotation of {_rotation}°. Stop it first, or wait for its end.")
         if _running is None:
+            _rotation = rotation
             _running = jobs.begin(KIND, "Scanner benchmark", cancel=stop.set)
             threading.Thread(target=_work, args=(_running, rotation, stop), name="scan-lab", daemon=True).start()
         return _running

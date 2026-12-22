@@ -21,27 +21,38 @@ export const importsQuery = queryOptions({
 
 export const prices = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "price" : "prices"}`;
 
+export const linkedPagesQuery = queryOptions({
+  queryKey: ["updates", "price-pages"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/prices/imports/pages", { signal })),
+});
+
+/** `currency`: said by the person, for a file that does not name one. */
+interface Reading {
+  daily: boolean;
+  offers: boolean;
+  currency?: "EUR";
+}
 export type Wanted = { day: string | null; overwrite: boolean } & (
-  | { from: "file"; files: File[]; daily: boolean; offers: boolean }
-  | { from: "address"; address: string; daily: boolean; offers: boolean }
+  | ({ from: "file"; files: File[] } & Reading)
+  | ({ from: "address"; address: string } & Reading)
   | { from: "cards" }
 );
 
 export function sendImport(wanted: Wanted, once: Record<string, string>): Promise<ImportResult> {
   const { day, overwrite } = wanted;
   if (wanted.from === "cards") return take(api.POST("/api/v1/prices/imports/ygoprodeck", { body: { day, overwrite }, headers: once }));
-  const { daily, offers } = wanted;
-  if (wanted.from === "address") return take(api.POST("/api/v1/prices/imports/address", { body: { address: wanted.address, day, overwrite, daily, offers }, headers: once }));
+  const { daily, offers, currency } = wanted;
+  if (wanted.from === "address") return take(api.POST("/api/v1/prices/imports/address", { body: { address: wanted.address, day, overwrite, daily, offers, ...(currency && { currency }) }, headers: once }));
   const form = new FormData();
   for (const file of wanted.files) form.append("file", file);
-  for (const [name, value] of Object.entries({ overwrite, daily, offers, ...(day && { day }) })) form.append(name, String(value));
+  for (const [name, value] of Object.entries({ overwrite, daily, offers, ...(day && { day }), ...(currency && { currency }) })) form.append(name, String(value));
   return take(api.POST("/api/v1/prices/imports", { body: form as never, headers: once }));
 }
 
 export const undoImport = (id: string, once: Record<string, string>) =>
   take(api.POST("/api/v1/prices/imports/{import_id}/undo", { params: { path: { import_id: id } }, headers: once }));
 
-export const undoneWords = (kept: number): string => (kept > 0 ? `Undone. ${prices(kept)} changed since, so ${kept === 1 ? "it stays" : "they stay"}` : "Undone");
+export const undoneWords = (kept: number): string => (kept > 0 ? `${prices(kept)} changed since and ${kept === 1 ? "stays" : "stay"}. The rest is undone` : "Undone");
 
 /** For the message and for "Undo last", which also work after the page was left. Taking back twice does no harm. */
 export function undoLater(client: QueryClient, id: string): () => void {

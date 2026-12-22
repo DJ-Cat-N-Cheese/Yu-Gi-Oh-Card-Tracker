@@ -2575,6 +2575,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prices/imports/pages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Linked Price Pages */
+        get: operations["linked_price_pages_api_v1_prices_imports_pages_get"];
+        put?: never;
+        /**
+         * Load Price Pages
+         * @description Load the Cardmarket page of every printing with a link whose price is older than 5 days, one after the other. The
+         *     answer is the job, see `/jobs`; it ends if the site refuses programs.
+         */
+        post: operations["load_price_pages_api_v1_prices_imports_pages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/imports/ygoprodeck": {
         parameters: {
             query?: never;
@@ -2919,6 +2941,46 @@ export interface paths {
         /** Lab State */
         get: operations["lab_state_api_v1_scan_lab_get"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/scanner": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Running Scanner
+         * @description The last decisions about camera pictures, and what can be changed about the scanner.
+         */
+        get: operations["running_scanner_api_v1_scan_lab_scanner_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/limits/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Limit
+         * @description For all scans until the app restarts.
+         */
+        put: operations["change_limit_api_v1_scan_lab_limits__name__put"];
         post?: never;
         delete?: never;
         options?: never;
@@ -7985,6 +8047,24 @@ export interface components {
             /** Gap Ms */
             gap_ms?: number | null;
         };
+        /** LabDecision */
+        LabDecision: {
+            /** At */
+            at: string;
+            /** Used */
+            used: boolean;
+            /**
+             * Reason
+             * @description Why it was not used, or what is open about the card
+             */
+            reason?: string | null;
+            /** Card */
+            card?: string | null;
+            /** Measured */
+            measured: {
+                [key: string]: number;
+            };
+        };
         /** LabFailure */
         LabFailure: {
             /** File */
@@ -8010,6 +8090,31 @@ export interface components {
             file: string;
             /** Labelled */
             labelled: number;
+        };
+        /** LabLimit */
+        LabLimit: {
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Step */
+            step: number;
+            /** Default */
+            default: number;
+            /** Value */
+            value: number;
+        };
+        /** LabLimitIn */
+        LabLimitIn: {
+            /**
+             * Value
+             * @description null: back to the default
+             */
+            value: number | null;
         };
         /** LabMethod */
         LabMethod: {
@@ -8122,6 +8227,19 @@ export interface components {
              */
             attempts: number;
         };
+        /** LabScanner */
+        LabScanner: {
+            /**
+             * Decisions
+             * @description About the last 50 pictures of the camera on the scan page, the newest first
+             */
+            decisions: components["schemas"]["LabDecision"][];
+            /**
+             * Limits
+             * @description Hold for all scans until the app restarts
+             */
+            limits: components["schemas"]["LabLimit"][];
+        };
         /** LabShared */
         LabShared: {
             /** Id */
@@ -8151,6 +8269,18 @@ export interface components {
              * @description Card pictures the scanner compares with
              */
             references?: number | null;
+            /**
+             * Cards
+             * @description Cards in the card database
+             * @default 0
+             */
+            cards: number;
+            /**
+             * Cards Without Picture
+             * @description Of these, those without a picture on this computer: the scanner can only find them by their text
+             * @default 0
+             */
+            cards_without_picture: number;
             /**
              * Building
              * @description They are being read again
@@ -8367,6 +8497,14 @@ export interface components {
              * @default EUR
              */
             currency: string;
+        };
+        /** LinkedPages */
+        LinkedPages: {
+            /**
+             * Pages
+             * @description Printings with a link to their page at Cardmarket
+             */
+            pages: number;
         };
         /** LiveEvent */
         LiveEvent: {
@@ -9392,7 +9530,7 @@ export interface components {
         PriceAddress: {
             /**
              * Day
-             * @description YYYY-MM-DD. Without it: the day in the file, else today
+             * @description YYYY-MM-DD. Without it: the day in the file, else today. A day in the file that can be read in two ways answers 422 with code `day_unknown`
              */
             day?: string | null;
             /**
@@ -9418,6 +9556,11 @@ export interface components {
              * @default true
              */
             offers: boolean;
+            /**
+             * Currency
+             * @description Say EUR if the prices are in euros and the file does not say so; without it the answer is 422 with code `currency_unknown`. Prices that name another currency are left out all the same
+             */
+            currency?: "EUR" | null;
         };
         /** PriceBatchIn */
         PriceBatchIn: {
@@ -9458,7 +9601,7 @@ export interface components {
         PriceDay: {
             /**
              * Day
-             * @description YYYY-MM-DD. Without it: the day in the file, else today
+             * @description YYYY-MM-DD. Without it: the day in the file, else today. A day in the file that can be read in two ways answers 422 with code `day_unknown`
              */
             day?: string | null;
             /**
@@ -19799,6 +19942,11 @@ export interface operations {
                      * @enum {string}
                      */
                     offers?: "true" | "false";
+                    /**
+                     * @description Say EUR if the prices are in euros and the file does not say so; without it the answer is 422 with code `currency_unknown`. Prices that name another currency are left out all the same
+                     * @enum {string}
+                     */
+                    currency?: "EUR";
                 };
             };
         };
@@ -19852,6 +20000,82 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PriceImportResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    linked_price_pages_api_v1_prices_imports_pages_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkedPages"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    load_price_pages_api_v1_prices_imports_pages_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
                 };
             };
             /** @description The request was refused */
@@ -20737,6 +20961,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LabState"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    running_scanner_api_v1_scan_lab_scanner_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabScanner"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_limit_api_v1_scan_lab_limits__name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LabLimitIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabScanner"];
                 };
             };
             /** @description The request was refused */

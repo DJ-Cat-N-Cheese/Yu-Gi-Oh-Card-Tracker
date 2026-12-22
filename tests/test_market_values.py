@@ -489,3 +489,12 @@ def test_a_text_that_is_no_rarity_never_gets_a_price(world):
     assert plain.price.value == 30.0 and plain.confirmed
     assert (new.price.value, new.price.low, new.price.state, number.price.value) == (None, None, "none", None)
     assert world.files.load_collection("mine.json").cards[0].variants[0].rarity == "New"
+
+
+def test_a_product_names_its_printings_only_if_the_link_is_certain_or_stated(world):
+    run(world)
+    found = world.book.printings_by_product(catalog())
+    assert [ref.variant_id for ref in found[1003]] == ["plain3"]
+    assert 2003 not in found and 3003 not in found  # one of two versions, and nobody knows which
+    world.book.record_link(OPEN.key, {"cardmarket": 3003}, "Stated")
+    assert [ref.variant_id for ref in world.book.printings_by_product(catalog())[3003]] == ["secret3"]
