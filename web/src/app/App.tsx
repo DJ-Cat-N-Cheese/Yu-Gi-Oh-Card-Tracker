@@ -2,14 +2,18 @@ import { useState } from "react";
 import { RouterProvider } from "react-router/dom";
 
 import { ConnectionError, messageOf } from "../api/errors";
+import { onUnseenFailure } from "../data/change";
 import { useSession } from "../data/session";
 import { Button } from "../ui/Button";
 import { Logo } from "../ui/Logo";
 import { Messages } from "../ui/Messages";
 import { Empty } from "../ui/Page";
+import { say } from "../ui/say";
 import { ConnectionLine } from "./ConnectionLine";
 import { appRouter } from "./router";
 import { SignInAgain, SignInPage } from "./SignInPage";
+
+onUnseenFailure((problem) => say(problem.text, { bad: true }));
 
 export function App() {
   return (

@@ -3,9 +3,11 @@ import "./DevComponents.css";
 import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
+import { api, take } from "../api/client";
 import { messageOf } from "../api/errors";
 import { cardAddress, cardPicture } from "../data/addresses";
 import { useLibrary } from "../data/catalog";
+import { useChange } from "../data/change";
 import { dayNumber, dayOf, NO_PRICE, type PriceValue, today } from "../data/money";
 import { usePreferences } from "../data/preferences";
 import { evaluate, sortBy } from "../data/query/evaluate";
@@ -24,6 +26,7 @@ import { Fold } from "../ui/Fold";
 import { Loading } from "../ui/Loading";
 import { MenuAt, MenuButton, type MenuEntry } from "../ui/Menu";
 import { Note } from "../ui/Note";
+import { NotSavedNote } from "../ui/NotSavedNote";
 import { Empty, Page } from "../ui/Page";
 import { Pager } from "../ui/Pager";
 import { Price, PriceTotal } from "../ui/Price";
@@ -63,7 +66,26 @@ export function Component() {
   );
 }
 
-const GROUPS = { basics: Basics, fields: Fields, windows: Windows, cards: Cards, rows: Rows, choices: Choices, long: LongLists, library: LibraryWall, charts: Charts };
+const GROUPS = { basics: Basics, fields: Fields, windows: Windows, cards: Cards, rows: Rows, choices: Choices, long: LongLists, library: LibraryWall, charts: Charts, saving: Saving };
+
+/** The pattern for every form that changes something. */
+function Saving() {
+  const [name, setName] = useState("");
+  const create = useChange({
+    send: (body: { name: string }, once) => take(api.POST("/api/v1/collections", { body, headers: once })),
+    refreshes: ["collections"],
+    onSaved: (_, { name: made }) => say(`${made} created`),
+  });
+  return (
+    <Section title="A change that can fail">
+      <form className="dev-form" onSubmit={(event) => { event.preventDefault(); create.run({ name }); }}>
+        <TextField label="Name of the collection" value={name} onChange={(event) => setName(event.target.value)} />
+        <NotSavedNote change={create} />
+        <Button look="main" type="submit" busy={create.busy}>Create</Button>
+      </form>
+    </Section>
+  );
+}
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
