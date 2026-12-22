@@ -1405,8 +1405,8 @@ def test_an_incomplete_regional_listing_does_not_decide_the_rarity(tmp_path, set
                                 "1ª Edición", "1a Edição", "1re Édition", "1e Edition", "1ère édition",
                                 "8963139 1st Edition")),
     *((text, False) for text in ("Limited Edition", "Limlted Edition", "Llmited Edition", "LIMITED EDITION",
-                                 "Limitierte Auflage", "Edizione Limitata", "Duel Terminal Edition", "Unlimited Edition")),
-    *((text, None) for text in ("Lirnited Edition", "Llmitierte Auflage", "Duel Termlnal Edition", "Edition",
+                                 "Limitierte Auflage", "Llmitierte Auflagc", "Edizione Limitata", "Duel Termlnal Edition", "Unlimited Edition")),
+    *((text, None) for text in ("Lirnited Edition", "Edition",
                                 "L EDITION", "I EDITION", "1 EDITION", "|EDITION 1", "Lre Auflage", "Due l l Edifion",
                                 "8963139 1 Edition")),       # what is left of other words, or a number before it
 ])

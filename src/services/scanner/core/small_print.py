@@ -19,6 +19,7 @@ import numpy as np
 
 from .align import CARD_H, CARD_W, rectify
 from .catalog import REGIONS, code_language, fold
+from .edition import says_first, says_limited, says_other
 from .readers import Line
 
 logger = logging.getLogger(__name__)
@@ -52,13 +53,6 @@ _PRINTED = {*REGIONS, "JP", "JA", "KR", "AE", "TC", "SC", "CN", "ES", "GA", "GC"
 _OLD_FREE_CODE = re.compile(r"[A-Z0-9]{2,4}-[EGFISP]?[0-9O]{3}(?![A-Z0-9])")
 _OLD_CODE = re.compile(r"[A-Z0-9]+-[EGFISP]?\d+")
 _SET_LETTERS = re.compile(r"(?<![A-Z0-9])([A-Z0-9]{3,4})\s?[-–—]\s?[A-Z0-9]")
-# The whole "1st" must be read, in any of the languages. A lone stroke before the word may be what is left of
-# "Limited", so it does not count, and only "1st" itself may be read with a letter for the digit.
-_FIRST = re.compile(r"(?:^|[^a-z0-9])(?:[1il|!]\s?(?:s[tf7]|5t)\s?\.?\s*[eé]di[tlf][il1]on"
-                    r"|1\s?(?:[eèé]?re|er|e)\s?\.?\s*[eé]di[tlf][il1]on|1\s?[.,]\s*auflage"
-                    r"|1\s?[aª°º]\s?\.?\s*(?:edizione|edi[cç][il1][oó]n|edi[cç][aã]o))", re.IGNORECASE)
-# "Duel Terminal" is such a line. "Speed Duel" under the picture names the game and says nothing about the edition.
-_NOT_FIRST = re.compile(r"[il1]{1,2}[mrn]{1,3}[il1]t|(?<!d )(?<!d)du[ea]l|term[il1]n", re.IGNORECASE)
 
 
 def lower_card(gray, matrix) -> np.ndarray:
@@ -88,9 +82,6 @@ def _words(lines: Iterable[Line], matrix: np.ndarray) -> List[_Word]:
     return found
 
 
-# A line that says in full what else it is. Anything less than that is only a sign that it is no first edition.
-_LIMITED = re.compile(r"\b(?:un)?[l1i|][i1l|]m[i1l|]ted\s+ed[i1l|]t[i1l|]on|\blimitierte\s+auflage|\bduel terminal\b"
-                      r"|\bedizione\s+limitata|\bedici[oó]n\s+limitada|\b[eé]dition\s+limit[eé]e", re.IGNORECASE)
 # Behind the passcode there is room for a "1st" of which only the "1" was read. "LIMITED EDITION" is far longer and
 # there in capitals, so a small "dition" is asked for.
 _BEHIND_PASSCODE = re.compile(r"(\d{4,8})\W{0,2}\s?(1\S{0,2}|[Il|][sS5]\S?)\s?[EÉeé]dition\b")
@@ -117,7 +108,7 @@ def _edition_lines(lower: Iterable[Line], pendulum: bool) -> List[Line]:
 
 def _is_first_edition(footer: Iterable[Line]) -> bool:
     readings = [reading for line in footer if line.left < 140 * _LOWER_SCALE for reading in line.readings]
-    return any(_FIRST.search(r) for r in readings) and not any(_NOT_FIRST.search(r) for r in readings)
+    return any(map(says_first, readings)) and not any(map(says_other, readings))
 
 
 def _behind_passcode(lines: Iterable[Line], passcodes: Iterable[int]) -> Tuple[bool, bool]:
@@ -132,8 +123,8 @@ def _behind_passcode(lines: Iterable[Line], passcodes: Iterable[int]) -> Tuple[b
             whole = _WITH_PASSCODE.search(reading)
             if whole and whole[1] in own:
                 rest = reading[whole.end():]
-                other = other or bool(_NOT_FIRST.search(rest))
-                first = first or bool(_FIRST.search(rest))
+                other = other or says_other(rest)
+                first = first or says_first(rest)
             short = _BEHIND_PASSCODE.search(reading)
             first = first or bool(short) and any(number.endswith(short[1]) for number in own)
     return first and not other, other
@@ -547,7 +538,7 @@ class PrintEvidence:
 
         lines = _edition_lines(lower, self._pendulum)
         read = _is_first_edition(lines) or beside[0]
-        other = any(_NOT_FIRST.search(reading) for line in lines for reading in line.readings)
+        other = any(says_other(reading) for line in lines for reading in line.readings)
         word = first = empty = trace = False
         if self._net is not None and not (read and proof):   # in full: needs no second opinion
             seen = read_edition(gray, matrix, self._net, self._link or self._pendulum)
@@ -555,7 +546,7 @@ class PrintEvidence:
             trace = seen.strongest > EDITION_EMPTY
             empty = not trace and _shows_passcode(lower, self._passcodes) and _evenly_lit(gray, matrix)
         readings = [reading for line in lines for reading in line.readings]
-        limited = any(map(_LIMITED.search, readings)) and not any(map(_FIRST.search, readings))
+        limited = any(map(says_limited, readings)) and not any(map(says_first, readings))
         return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first,
                          other or beside[1], limited, empty, trace, proof)
 
