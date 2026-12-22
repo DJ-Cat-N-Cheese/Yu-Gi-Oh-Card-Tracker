@@ -14,8 +14,9 @@ sys.path.insert(0, os.environ["OPENYUGI_REPO"])
 import main  # noqa: E402
 from fastapi import APIRouter, WebSocket  # noqa: E402
 from src.services.async_utils import io_bound  # noqa: E402
+from src.web import shutdown  # noqa: E402
 
-
+shutdown.GRACE_SECONDS = 1.0
 
 router = APIRouter()
 

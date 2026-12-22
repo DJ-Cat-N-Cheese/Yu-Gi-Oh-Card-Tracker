@@ -111,3 +111,50 @@ def test_a_stranger_cannot_fill_the_memory(process):
         except OSError:
             pass  # hanging up would be fine too
     assert _memory_kb(process.server.pid) - before < 60 * 1024
+
+
+# --------------------------------------------------------------------------- stopping
+
+
+def test_a_long_change_is_finished_before_the_server_stops(process):
+    thread, answer = _in_background(process.connect(), "POST", "/test/save?seconds=4")
+    time.sleep(0.5)
+    process.server.send_signal(signal.SIGTERM)
+    thread.join()
+    assert answer == {"status": 200, "body": b'{"saved":true}'}
+    process.server.wait(timeout=20)
+    assert (process.folder / "saved.txt").read_text() == "saved"
+    assert "as soon as these changes are finished: POST /test/save" in process.log()
+    assert "cut off" not in process.log()
+
+
+def test_idle_and_live_connections_do_not_hold_up_the_server(process):
+    from websockets.sync.client import connect
+
+    idle = process.connect()
+    idle.request("POST", SESSION, b'{"username": "admin", "password": "admin"}', WEB)
+    signed_in = idle.getresponse()
+    signed_in.read()
+    headers = {"Cookie": signed_in.headers["Set-Cookie"].partition(";")[0]}
+    address = f"127.0.0.1:{process.port}"
+    with connect(f"ws://{address}/test/live", additional_headers=headers, origin=f"http://{address}") as live:
+        assert live.recv() == "hello"
+        process.server.send_signal(signal.SIGTERM)
+        process.server.wait(timeout=20)
+    assert "cut off" not in process.log()
+
+
+def test_reading_and_silent_clients_are_cut_off_and_named(process):
+    thread, answer = _in_background(process.connect(), "GET", "/test/read")
+    with socket.create_connection(("127.0.0.1", process.port)) as silent:
+        silent.sendall(b"POST /test/body HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n"
+                       b"Content-Length: 50\r\n\r\n{")
+        while not (process.folder / "reading.txt").exists():
+            time.sleep(0.05)
+        time.sleep(0.3)
+        process.server.send_signal(signal.SIGTERM)
+        process.server.wait(timeout=20)
+    thread.join()
+    assert answer.get("status") != 200
+    log = process.log()
+    assert "cut off: GET /test/read" in log and "cut off: POST /test/body" in log

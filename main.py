@@ -14,6 +14,7 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from src.core.logging_setup import setup_logging  # noqa: E402
 from src.web.app import create_app  # noqa: E402
+from src.web.shutdown import GracefulServer  # noqa: E402
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080
@@ -21,7 +22,7 @@ DEFAULT_PORT = 8080
 app = create_app()
 
 
-class Server(uvicorn.Server):
+class Server(GracefulServer):
     """Opens the browser once the server really accepts connections."""
 
     open_url: str | None = None
@@ -55,7 +56,7 @@ def main(arguments: list[str] | None = None) -> None:
     options = parse_options(arguments)
     setup_logging()
     server = Server(uvicorn.Config(app, host=options.host, port=options.port, log_config=None, access_log=False,
-                                   server_header=False, timeout_graceful_shutdown=5))
+                                   server_header=False))
     if not options.no_browser and on_a_desktop():
         shown = "localhost" if options.host in {"0.0.0.0", "::"} else options.host
         server.open_url = f"http://{shown}:{options.port}"

@@ -31,6 +31,7 @@ from src.services.scan_timestamp_migration import migrate_all
 from src.services.ygo_api import ygo_service
 from src.web import media, pages
 from src.web.security import SecurityHeadersMiddleware
+from src.web.shutdown import RunningRequestsMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -95,4 +96,5 @@ def create_app() -> FastAPI:
     app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)  # leaves pictures and zip files alone
     app.add_middleware(UnexpectedErrorMiddleware)
     app.add_middleware(SecurityHeadersMiddleware)  # around the others, so refusals and errors carry the headers too
+    app.add_middleware(RunningRequestsMiddleware)
     return app
