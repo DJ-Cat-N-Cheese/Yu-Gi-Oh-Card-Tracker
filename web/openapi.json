@@ -2903,6 +2903,98 @@
         }
       }
     },
+    "/api/v1/db/cards/{card_id}/pictures": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Store Picture",
+        "description": "Keep a new artwork of a card from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB).",
+        "operationId": "store_picture_api_v1_db_cards__card_id__pictures_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureStored"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The picture; or `link`"
+                  },
+                  "link": {
+                    "type": "string",
+                    "description": "Address of the picture on the internet"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/db/edits": {
       "get": {
         "tags": [
@@ -23654,6 +23746,21 @@
             "type": "array",
             "title": "Languages",
             "description": "Of the card databases on this server"
+          },
+          "in_collections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Collections",
+            "description": "Its printings of which a collection has copies; null: a collection could not be read"
           }
         },
         "type": "object",
@@ -23663,7 +23770,8 @@
           "fields",
           "printings",
           "removed",
-          "languages"
+          "languages",
+          "in_collections"
         ],
         "title": "CardEntry"
       },
@@ -36943,6 +37051,20 @@
         ],
         "title": "PictureOverview",
         "description": "What lists need to know about pictures. A printing that is not named has a neutral picture and no scan."
+      },
+      "PictureStored": {
+        "properties": {
+          "image_id": {
+            "type": "integer",
+            "title": "Image Id",
+            "description": "Give it to a printing; before that nothing shows it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image_id"
+        ],
+        "title": "PictureStored"
       },
       "PossibleDeletion": {
         "properties": {

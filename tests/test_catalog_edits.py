@@ -1,16 +1,18 @@
 """Every change of the card database by hand can be taken back: completely, or not at all."""
 
 import copy
+import io
 from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from PIL import Image
 
 from src.api import routes_catalog, routes_db
 from src.api.auth import Principal, get_principal
 from src.api.errors import ApiError
-from src.services import catalog_edits
+from src.services import card_pictures, catalog_edits
 from src.services.catalog_edits import AlreadyUndone, EditRefused
 from tests.test_catalog_auto import _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import _base, _normal, _reloaded, _view, run
@@ -214,6 +216,8 @@ def test_the_form_of_a_card_knows_what_was_changed(api, hand):
     _ok(api.delete(f"/api/v1/db/cards/1/variants/{vid}"))
     entry = _ok(api.get("/api/v1/db/cards/1/entry"))
     assert entry["fields"] == ["desc"] and entry["removed"] == [{"variant_id": vid, "set_code": "BET-001", "set_rarity": "Ultra Rare"}]
+    hand.env.owned.printings.add(hand.printing(1, "ALP-EN001"))
+    assert _ok(api.get("/api/v1/db/cards/1/entry"))["in_collections"] == [hand.printing(1, "ALP-EN001")]
     _ok(api.delete("/api/v1/db/cards/2"))
     assert _ok(api.get("/api/v1/db/cards/2/entry"))["card"] is None  # deleted by hand, but not unknown
     assert api.get("/api/v1/db/cards/99/entry").status_code == 404
@@ -265,3 +269,17 @@ def test_a_set_comes_by_link(api, hand, monkeypatch):
     assert "ALP-EN060" in {s["set_code"] for s in _view(hand.service)[2]["card_sets"]}
     _ok(api.post(f"/api/v1/db/edits/{undo_id}/undo"))
     assert _normal(_view(hand.service)) == _normal(view)
+
+
+def test_a_new_picture_is_kept_and_then_given_to_a_printing(api, hand, tmp_path, monkeypatch):
+    monkeypatch.setattr(card_pictures.image_manager, "images_dir", str(tmp_path / "pictures"))
+    (tmp_path / "pictures").mkdir()
+    data = io.BytesIO()
+    Image.new("RGB", (400, 580), "red").save(data, "PNG")
+    view = _view(hand.service)
+    image_id = _ok(api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", data.getvalue(), "image/png")}))["image_id"]
+    assert len(list((tmp_path / "pictures").iterdir())) == 2 and _view(hand.service) == view
+    _ok(api.patch(f"/api/v1/db/cards/1/variants/{hand.printing(1, 'BET-001')}", json={"image_id": image_id}))
+    assert image_id in {s.get("card_image_id") for s in _view(hand.service)[1]["card_sets"]}
+    assert api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", b"no picture", "image/png")}).status_code == 422
+    assert api.post("/api/v1/db/cards/99/pictures", files={"file": ("a.png", data.getvalue(), "image/png")}).status_code == 404

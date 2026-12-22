@@ -64,6 +64,7 @@ def env(tmp_path, monkeypatch):
     updates = CatalogUpdates(client, service, PrintingStore(str(tmp_path / "catalog")), lambda: TODAY)
     owned = SimpleNamespace(cards=set(), printings=set())
     monkeypatch.setattr(updates, "_references", lambda: (owned.cards, owned.printings))
+    monkeypatch.setattr(updates, "printings_in_collections", lambda: owned.printings)
     e = SimpleNamespace(service=service, web=web, updates=updates, owned=owned, store=updates.store, tmp=tmp_path)
 
     def go(cards=None, **kwargs):

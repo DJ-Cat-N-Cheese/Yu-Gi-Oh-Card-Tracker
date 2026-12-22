@@ -141,7 +141,7 @@ class CatalogEdits:
         if since:
             raise EditRefused(f"{self._name(min(since, key=int), record['language'])} was changed since; undo that first")
         gone = {vid for cid, entry in after.items() for vid in _added(entry) - _added(before[cid])}
-        if gone and gone & self.updates._references()[1]:
+        if gone and gone & self.updates.printings_in_collections():
             raise EditRefused("a collection has copies of a printing that this change added")
         return True
 

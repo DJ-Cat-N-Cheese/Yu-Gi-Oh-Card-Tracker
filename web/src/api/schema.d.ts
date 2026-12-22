@@ -689,6 +689,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/cards/{card_id}/pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store Picture
+         * @description Keep a new artwork of a card from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB).
+         */
+        post: operations["store_picture_api_v1_db_cards__card_id__pictures_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/edits": {
         parameters: {
             query?: never;
@@ -5210,6 +5230,11 @@ export interface components {
              * @description Of the card databases on this server
              */
             languages: string[];
+            /**
+             * In Collections
+             * @description Its printings of which a collection has copies; null: a collection could not be read
+             */
+            in_collections: string[] | null;
         };
         /**
          * CardFieldsUpdate
@@ -10033,6 +10058,14 @@ export interface components {
              * @default 0
              */
             damaged_scans: number;
+        };
+        /** PictureStored */
+        PictureStored: {
+            /**
+             * Image Id
+             * @description Give it to a printing; before that nothing shows it
+             */
+            image_id: number;
         };
         /** PossibleDeletion */
         PossibleDeletion: {
@@ -15594,6 +15627,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CardEntry"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    store_picture_api_v1_db_cards__card_id__pictures_post: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path: {
+                card_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description The picture; or `link`
+                     */
+                    file?: string;
+                    /** @description Address of the picture on the internet */
+                    link?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureStored"];
                 };
             };
             /** @description The request was refused */

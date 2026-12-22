@@ -333,6 +333,7 @@ ADMIN_CALLS = [
     ("GET", "/api/v1/db/overlay/migration/possible-deletions", None),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
     ("POST", "/api/v1/db/edits/ce-0/undo", None),
+    ("POST", "/api/v1/db/cards/1/pictures", None),
     ("POST", "/api/v1/db/cards/1/artwork", {"variant_ids": ["v"], "image_id": 1}),
     ("POST", "/api/v1/db/update/check", {"max_requests": 0, "wait": True}),
     ("POST", "/api/v1/db/update/apply", {"dry_run": True}),

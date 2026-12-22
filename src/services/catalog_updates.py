@@ -593,6 +593,10 @@ class CatalogUpdates:
                         cards.update(int(line) for line in handle.read().split() if line.isdigit())
         return cards, printings
 
+    def printings_in_collections(self) -> Set[str]:
+        return {v.variant_id for filename in persistence.list_collections() for card in persistence.load_collection(filename).cards
+                for v in card.variants if v.variant_id}
+
     async def undo(self, update_id: str) -> Dict[str, Any]:
         """Take an automatic update back, in every language of its run. ``kept`` lists what stays and why; for that the
         undo can be tried again."""

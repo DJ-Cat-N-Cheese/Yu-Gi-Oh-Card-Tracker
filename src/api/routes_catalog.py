@@ -8,18 +8,21 @@ scope; reads need ``read``. See docs/Catalog.md.
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections import Counter
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from fastapi import Body, Depends, HTTPException, Query, status
+from fastapi import Body, Depends, HTTPException, Query, Request, status
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from src.api import uploads
 from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import NOTHING_SAVED, ApiError
 from src.api.models_decks import BanListContent, BanListInfo
+from src.api.routes_pictures import _TOO_LARGE as TOO_LARGE, _picture_from as picture_from
 from src.api.models_catalog import (DeletionsChanged, DoubledCards, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
 from src.core import ydk
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
@@ -29,7 +32,9 @@ from src.services.catalog_base import CatalogGuardError
 from src.services.banlist_service import banlist_service
 from src.services.catalog_edits import AlreadyUndone, EditRefused, edited_parts
 from src.services.sources import Unreadable
-from src.services import catalog_migration, updates
+from src.services import card_pictures, catalog_migration, updates
+from src.services.image_sync import MAX_IMAGE_BYTES
+from src.services.remote_picture import TIMEOUT_SECONDS
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
 
 router = make_router("catalog")
@@ -712,6 +717,7 @@ class CardEntry(BaseModel):
     printings: Dict[str, Literal["add", "edit", "delete"]] = Field(description="Printings changed by hand, by their id")
     removed: List[RemovedPrinting]
     languages: List[str] = Field(description="Of the card databases on this server")
+    in_collections: Optional[List[str]] = Field(description="Its printings of which a collection has copies; null: a collection could not be read")
 
 
 class OwnCard(BaseModel):
@@ -750,15 +756,49 @@ async def get_card_entry(card_id: int, language: str = Depends(_language)) -> An
     card = next((c for c in cards if c.id == card_id), None)
 
     def read() -> Any:
-        return ygo_service.overlay.language(language)["cards"].get(str(card_id)), ygo_service.database_languages()
+        try:
+            used = updates.catalog_updates.printings_in_collections()
+        except (OSError, ValueError):
+            used = None
+        return ygo_service.overlay.language(language)["cards"].get(str(card_id)), ygo_service.database_languages(), used
 
     try:
-        entry, languages = await _io(read)
+        entry, languages, used = await _io(read)
     except (OSError, ValueError) as exc:
         raise _overlay_unreadable(exc) from exc
     if card is None and entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database")
-    return {"card": card, "languages": languages, **edited_parts(entry)}
+    return {"card": card, "languages": languages, **edited_parts(entry),
+            "in_collections": None if used is None else [s.variant_id for s in (card.card_sets if card else []) if s.variant_id in used]}
+
+
+PICTURE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "properties": {
+    "file": {"type": "string", "format": "binary", "description": "The picture; or `link`"},
+    "link": {"type": "string", "description": "Address of the picture on the internet"}}}}}}}
+
+
+class PictureStored(BaseModel):
+    image_id: int = Field(description="Give it to a printing; before that nothing shows it")
+
+
+@router.post("/db/cards/{card_id}/pictures", response_model=PictureStored, status_code=status.HTTP_201_CREATED, dependencies=ADMIN,
+             openapi_extra=PICTURE_FORM)
+async def store_picture(card_id: int, request: Request, language: str = Depends(_language)) -> Any:
+    """Keep a new artwork of a card from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB)."""
+    await _card(card_id, language)
+    form = await uploads.read_form(request, MAX_IMAGE_BYTES, TOO_LARGE)
+    try:
+        async with asyncio.timeout(TIMEOUT_SECONDS):
+            picture = await picture_from(form, "")
+    except TimeoutError as exc:
+        raise ApiError(422, "The website took too long to answer.", "picture_not_loaded", field="link") from exc
+    if picture is None:
+        raise ApiError(422, "Choose a picture or enter a link.", "picture_missing", field="file")
+    try:
+        files = await _io(card_pictures.prepare_artwork, picture, None)
+    except card_pictures.UnusablePicture as exc:
+        raise ApiError(422, str(exc), "picture_unusable", field="file") from exc
+    return {"image_id": await _io(card_pictures.store_artwork, await ygo_service.load_card_database(language), *files)}
 
 
 @router.get("/db/edits", response_model=OwnChanges)
