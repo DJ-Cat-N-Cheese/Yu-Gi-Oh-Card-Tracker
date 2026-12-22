@@ -62,6 +62,17 @@ def code_key(set_code: str) -> str:
     return f"{match.group('prefix').upper()}-{match.group('num').upper()}"
 
 
+# The languages of one European print: Cardmarket has one page for all of them.
+EUROPEAN = frozenset(("EN", "E", "DE", "D", "G", "FR", "F", "IT", "I", "ES", "SP", "S", "PT", "P"))
+
+
+def same_print(one: str, other: str) -> bool:
+    """Whether two codes with the same number are one print in two languages. An old code without letters is the North
+    American print, ``AE`` the Asian one, ``KR`` and ``JP`` are others again: they belong only to their own."""
+    regions = [match.group("region").upper() if match else "" for match in (CODE_RE.match((code or "").strip()) for code in (one, other))]
+    return regions[0] == regions[1] or EUROPEAN.issuperset(regions)
+
+
 def rarity_key(rarity: str) -> str:
     return re.sub(r"[^a-z0-9]", "", (rarity or "").lower())
 

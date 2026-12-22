@@ -31,7 +31,7 @@ from src.core import rarities
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services import market_links, price_rule
-from src.services.art_sources import code_key
+from src.services.art_sources import code_key, same_print
 from src.services.market_links import OPEN, RECORDED, Link, Printing
 from src.services.offload import Check, never
 from src.services.price_collection import PriceArchive
@@ -83,6 +83,7 @@ class Products:
     sealed: bool = False
     contains: Optional[Tuple[int, int]] = None
     other_language: bool = False  # found through a printing with the same number in another region
+    other_print: bool = False  # ... which is not the same print in another language: good for a price, not for a page
     stated_by: str = ""  # who stated the link
 
 
@@ -379,15 +380,17 @@ class PriceBook:
         found = next((entry for code, rarity, entry in rows if code == ref.set_code and rarity == ref.rarity), None)
         if found is None:
             number, wanted = code_key(ref.set_code), rarity_name(ref.rarity)
-            same = {entry for code, rarity, entry in rows if code_key(code) == number and rarity_name(rarity) == wanted}
+            alike = [(code, entry) for code, rarity, entry in rows if code_key(code) == number and rarity_name(rarity) == wanted]
+            own = {entry for code, entry in alike if same_print(code, ref.set_code)}
+            same = own or {entry for _, entry in alike}
             # Two printings of other regions with the same number: neither may answer for a third.
-            found = replace(same.pop(), other_language=True) if len(same) == 1 else None
+            found = replace(next(iter(same)), other_language=True, other_print=not own) if len(same) == 1 else None
         recorded = self._recorded_links()
         stated = recorded.get(ref.key) or recorded.get(CardRef(*ref.printing).key)
         if stated:
             old = found or Products(Link((), OPEN))
             if stated.get("cardmarket"):
-                old = replace(old, link=Link((stated["cardmarket"],), RECORDED), other_language=False, stated_by=stated.get("source") or "")
+                old = replace(old, link=Link((stated["cardmarket"],), RECORDED), other_language=False, other_print=False, stated_by=stated.get("source") or "")
             return replace(old, tcgplayer=stated.get("tcgplayer") or old.tcgplayer)
         return found
 
