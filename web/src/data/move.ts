@@ -1,20 +1,17 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
 
-import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import { counted } from "../ui/Figures";
-import { keyOf, patched, takeChange, useCollectionChange } from "./collectionChange";
+import { type Batch, useBatches } from "./batches";
+import { keyOf, patched } from "./collectionChange";
 import { collectionKey } from "./keys";
 import { entryOf, type Library } from "./library";
 import { usePreferences, useRememberChoice, withStorage } from "./preferences";
 import { reload } from "./refresh";
-import { sayDone } from "./undo";
 
 type Schemas = components["schemas"];
 type Collection = Schemas["CompactCollection"];
-/** The server takes this many in one change, and one change is one Undo. */
-export const MOST_AT_ONCE = 10_000;
 
 export const copiesIn = (library: Library, stacks: readonly number[]): number => stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
 
@@ -47,17 +44,20 @@ export interface Target {
   make?: "Binder" | "Box";
 }
 interface Move {
-  library: Library;
-  places: Place[];
-  /** What the message says, for one change and for several together. */
-  text: string;
-  make?: { name: string; type: "Binder" | "Box" };
+  make?: { name: string; type: string };
+}
+/** A stack by its key, because the numbers of the stacks change with every answer. */
+interface Where {
+  key: string;
+  to: string | null;
+  position?: string | null;
+  copies?: number;
 }
 
 const euros = (cents: number | null | undefined) => (cents === null || cents === undefined ? null : cents / 100);
 
 /** The collection as it will be, shown until the server has answered. Copies that are equal there become one stack. */
-export function movedHere(collection: Collection, moves: readonly { key: string; to: string | null; position?: string | null; copies?: number }[], make?: Move["make"]): Collection | undefined {
+export function movedHere(collection: Collection, moves: readonly Where[], make?: Move["make"]): Collection | undefined {
   const { entries } = collection;
   type Stack = Schemas["CollectionStack"];
   const stacks = new Map<string, Stack>();
@@ -87,7 +87,7 @@ export function movedHere(collection: Collection, moves: readonly { key: string;
     touched.add(key).add(there);
   }
   const changed = [...touched].map((key) => stacks.get(key)!);
-  const storages = make && [...collection.storages, { ...make, set_code: null }];
+  const storages = make && [...collection.storages, { name: make.name, type: make.type, set_code: null }];
   return patched(collection, {
     file: collection.file, complete: true, previous_revision: collection.revision, revision: collection.revision,
     changed: changed.filter(({ quantity }) => quantity > 0), removed: changed.filter(({ quantity }) => quantity <= 0).map(({ key }) => key),
@@ -98,52 +98,58 @@ export function movedHere(collection: Collection, moves: readonly { key: string;
 /**
  * Moves copies. The page shows them at their new place at once, and puts them back if the server says no; then
  * the note says so: `<NotSavedNote change={move} />` belongs on the page, not into the window that closes.
+ * Several moves may follow each other faster than they are saved: they wait for each other.
  */
-export function useMove(file: string | undefined) {
+export function useMove() {
   const client = useQueryClient();
   const preferences = usePreferences();
   const remember = useRememberChoice();
+  const wheres = useRef(new WeakMap<Batch, Where[]>());
+  /** Without and with the moves that are not saved yet. */
   const shown = useRef<{ before: Collection; now: Collection }>(undefined);
-  const queryKey = collectionKey(file ?? "");
-  const count = ({ library, places }: Move) => places.reduce((sum, place) => sum + amount(library, place), 0);
-  const change = useCollectionChange<Move>({
-    send: ({ library, places, text, make }, once) =>
-      takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
-        params: { path: { filename: file ?? "" }, query: { response: "summary" } },
-        body: {
-          operations: moveOperations(library, places),
-          description: text,
-          ...(make && { new_storage: { ...make, description: "", layout_type: "none" as const, dividers: [] } }),
-        },
-        headers: once,
-      }))),
-    onSaved: (saved, move) => {
-      shown.current = undefined;
-      const { to } = move.places[0]!;
-      if (to !== null) remember({ recent_storages: withStorage(preferences, to) });
-      sayDone(client, move.text, saved, { kind: "moved", count: count(move), all: (all) => `Moved ${counted(all, "copy")}` });
-    },
-    onNotSaved: () => {
-      const old = shown.current;
-      shown.current = undefined;
-      if (!old) return;
-      if (client.getQueryData(queryKey) === old.now) client.setQueryData(queryKey, old.before);
-      void reload(client, { queryKey });
+
+  const show = (file: string, moves: readonly Where[], make?: Move["make"]) => {
+    const before = client.getQueryData<Collection>(collectionKey(file));
+    const next = before && movedHere(before, moves, make);
+    if (!next) return;
+    const now = client.setQueryData<Collection>(collectionKey(file), next)!; // not `next` itself: equal parts are kept
+    shown.current = { before: shown.current?.now === before ? shown.current.before : before, now };
+  };
+  const hide = (file: string) => {
+    const old = shown.current;
+    shown.current = undefined;
+    if (old && client.getQueryData(collectionKey(file)) === old.now) client.setQueryData(collectionKey(file), old.before);
+  };
+  const { add, ...change } = useBatches({
+    answered: hide,
+    settled: (left, { file }, isSaved) => {
+      if (!isSaved) hide(file);
+      const own = left.filter(({ batch }) => batch.file === file);
+      for (const { batch, done } of own) show(file, wheres.current.get(batch)!.slice(done), done === 0 ? batch.newStorage : undefined);
+      if (!isSaved && own.length === 0) void reload(client, { queryKey: collectionKey(file) });
     },
   });
-  const { run, busy } = change;
   const place = (library: Library, places: readonly Place[], text?: string, make?: Move["make"]) => {
+    const { collection } = library;
     const left = places.filter(({ stack, to, position = null }) => (library.storages[library.stacks.storage[stack]!]?.name ?? null) !== to || library.stacks.position[stack] !== position);
-    if (left.length === 0 || busy) return;
+    if (left.length === 0 || !collection) return;
+    const { file } = collection;
     const to = left[0]!.to;
-    const all = counted(left.reduce((sum, one) => sum + amount(library, one), 0), "copy");
-    run({ library, places: left, text: text ?? (to === null ? `Took ${all} out of storage` : `Moved ${all} to ${to}`), ...(make && { make }) });
-    const before = client.getQueryData<Collection>(queryKey);
-    if (!before || before !== library.collection) return; // the stacks may be others now: wait for the answer
-    const now = movedHere(before, left.map(({ stack, ...where }) => ({ key: keyOf(before, stack), ...where })), make);
-    if (!now) return;
-    shown.current = { before, now };
-    client.setQueryData(queryKey, now);
+    const count = left.reduce((sum, one) => sum + amount(library, one), 0);
+    const all = counted(count, "copy");
+    const moves = left.map(({ stack, ...where }): Where => ({ key: keyOf(collection, stack), ...where }));
+    const batch: Batch = {
+      file,
+      operations: moveOperations(library, left),
+      text: text ?? (to === null ? `Took ${all} out of storage` : `Moved ${all} to ${to}`),
+      same: { kind: `moved in ${file}`, count, all: (sum) => `Moved ${counted(sum, "copy")}` },
+      ...(make && { newStorage: { ...make, description: "", layout_type: "none", dividers: [] } }),
+      onDone: () => to !== null && remember({ recent_storages: withStorage(preferences, to) }),
+    };
+    wheres.current.set(batch, moves);
+    // If the page shows an older state, its stacks may be others now: then wait for the answer.
+    if (client.getQueryData(collectionKey(file)) === collection) show(file, moves, make);
+    add(batch);
   };
   return {
     ...change,

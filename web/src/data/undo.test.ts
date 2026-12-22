@@ -21,6 +21,8 @@ const press = async (label: string) => {
   await vi.waitFor(() => expect(texts().some((text) => /undone/i.test(text))).toBe(true));
 };
 
+const none = () => undefined;
+
 beforeEach(() => {
   undone = [];
   refused = {};
@@ -35,7 +37,6 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const { id } of messageStore.get()) closeMessage(id);
-  const none = () => undefined;
   setLastUndo(none);
   forgetUndo(none);
   vi.unstubAllGlobals();

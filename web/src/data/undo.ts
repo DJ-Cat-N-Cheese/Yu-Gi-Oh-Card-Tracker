@@ -6,6 +6,8 @@ import { closeMessage, isOpen, say, sayInstead } from "../ui/say";
 import type { Once } from "./change";
 import type { QueryArea } from "./keys";
 import { addUndo, forgetUndo } from "./lastUndo";
+import { collectionName, collectionsQuery, openFile } from "./openCollection";
+import { preferencesQuery } from "./preferences";
 import { refresh } from "./refresh";
 import { newKey, Tries } from "./tries";
 
@@ -77,7 +79,17 @@ export function rememberDone(client: QueryClient, changes: readonly string[], te
 }
 
 /** Names what was taken back: "Undone: 5 copies added". */
-const sayUndone = (text?: string) => say(text ? `Undone: ${text}` : "Undone", { brief: true });
+const sayUndone = (text?: string, where = "") => say(`Undone${where}${text ? `: ${text}` : ""}`, { brief: true });
+
+/** " in Beta", if the page shows another collection than the one of these changes, or all of them. */
+function whereOf(client: QueryClient, changes: readonly string[]): string {
+  const files = client.getQueryData(collectionsQuery.queryKey);
+  const chosen = client.getQueryData(preferencesQuery.queryKey);
+  const id = nameNow(changes.at(-1) ?? "");
+  const file = id.slice(0, Math.max(0, id.lastIndexOf("#")));
+  if (!file || !files || files.length < 2 || !files.includes(file)) return "";
+  return chosen?.owned_from === "all" || openFile(chosen?.collection, files) !== file ? ` in ${collectionName(file)}` : "";
+}
 
 /** As `sayDone`, for what is not in a collection: `send` takes it back. */
 export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>): void {
@@ -145,7 +157,7 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
     try {
       await before;
       while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return;
-      sayUndone(text);
+      sayUndone(text, whereOf(client, changes));
     } finally {
       free();
       running = false;
@@ -167,8 +179,7 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
       }
       if (code !== "already_done" && code !== "already_undone") {
         const problem = tries.failed(attempt, error);
-        const text = problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone");
-        say(text, { bad: true, ...(!problem.look && { action: { label: "Try again", run: undo } }) });
+        say(problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not undone"), { bad: true, ...(!problem.look && { action: { label: "Try again", run: undo } }) });
         return false;
       }
     }

@@ -3,7 +3,7 @@ import "./MoveDialog.css";
 import { type FormEvent, useState } from "react";
 
 import type { Library } from "../data/library";
-import { copiesIn, MOST_AT_ONCE, type Target } from "../data/move";
+import { copiesIn, type Target } from "../data/move";
 import { sectionPosition } from "../data/positions";
 import { usePreferences } from "../data/preferences";
 import { fold } from "../data/text";
@@ -41,7 +41,7 @@ export function MoveDialog({ open, onClose, ...rest }: MoveProps & { open: boole
   );
 }
 
-function Places({ library: { storages }, stacks, sections, onMove }: MoveProps) {
+function Places({ library: { storages }, sections, onMove }: MoveProps) {
   const last = usePreferences()?.recent_storages ?? [];
   const [text, setText] = useState("");
   const [creating, setCreating] = useState(storages.length === 0);
@@ -51,7 +51,6 @@ function Places({ library: { storages }, stacks, sections, onMove }: MoveProps) 
     return storages.some((one) => fold(one.name) === fold(value)) ? "There is a storage with this name" : undefined;
   });
   const [type, setType] = useState<"Binder" | "Box">("Box");
-  if (stacks.length > MOST_AT_ONCE) return <p>These are {stacks.length.toLocaleString("en-US")} kinds of copies. At most {MOST_AT_ONCE.toLocaleString("en-US")} can be moved in one step, so that Undo can bring back all of them. Filter the list, then move the rest.</p>;
 
   const recent = last.filter((one) => storages.some((storage) => storage.name === one));
   const words = fold(text).split(" ").filter(Boolean);
