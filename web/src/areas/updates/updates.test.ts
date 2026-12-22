@@ -74,8 +74,9 @@ test("artworks: those that are there, and with them the chosen ones", () => {
   const { images, ...question } = groupQuestions([ask("a", { kind: "artwork", set_code: "A-1", rarities: ["Rare"], current_images: [4], image_ids: [5, 6] })], [])[0]!.questions[0]!;
   expect([question.stays, images]).toEqual(["A-1 · Rare", [5, 6]]);
   const after = (chosen: number[]) => withPictures({ ...question, images }, chosen)[0]!.changes[0];
-  expect(after([6])).toEqual({ name: "Artworks", from: { pictures: [4] }, to: { pictures: [4, 6] } });
-  expect(after([])).toMatchObject({ to: { pictures: [4], text: "and the one you choose" } });
+  expect(after([6])).toEqual({ name: "Artworks", from: { pictures: [4] }, to: { pictures: [4], choice: { chosen: [6], of: 2 } } });
+  const { pictures: _, ...older } = question;
+  expect(withPictures({ ...older, images }, [])[0]!.changes[0]).toMatchObject({ from: { text: "those it has now" }, to: { text: "the same", choice: { of: 2 } } });
 });
 
 const repairs = (topic: string, ...entries: object[]) => groupQuestions([], [{ topic, title: topic, copies: 3, entries: entries.map((more, at) => entry(`${at}`, more)) } as RepairQuestion])[0]!;

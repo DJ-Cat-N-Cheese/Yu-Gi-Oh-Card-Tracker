@@ -139,9 +139,10 @@ function exampleChange({ name, field, current, proposed }: CatalogQuestion["exam
 /** The artworks of a code with those that are chosen. */
 export function withPictures({ outcomes, images, pictures }: Question, chosen: readonly number[]): readonly Outcome[] {
   if (images.length === 0) return outcomes;
-  const there = pictures ?? [];
-  const from = there.length > 0 ? { pictures: there } : { pictures: [], text: "without the new one" };
-  return [{ changes: [{ name: "Artworks", from, to: { pictures: [...there, ...chosen], ...(chosen.length === 0 && { text: "and the one you choose" }) } }] }];
+  const choice = { chosen, of: images.length };
+  // Older questions do not say which ones the code has.
+  if (!pictures?.length) return [{ changes: [{ name: "Artworks", from: { pictures: [], text: "those it has now" }, to: { pictures: [], text: "the same", choice } }] }];
+  return [{ changes: [{ name: "Artworks", from: { pictures }, to: { pictures, choice } }] }];
 }
 
 function ofUpdate(question: CatalogQuestion): Question {
