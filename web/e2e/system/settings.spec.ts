@@ -68,7 +68,7 @@ test("Cardmadillo stays away when it is switched off", async ({ page }) => {
 
 test("the switch for Cardmadillo works at once, without loading the page anew", async ({ page }) => {
   await signIn(page);
-  await page.request.patch("/api/v1/preferences", { headers: WEB, data: { guest: true } });
+  await ownPreferences(page, { guest: true }); // the test above switches the real one at the same time
   await openSignedIn(page, "/settings?tab=general");
   let loads = 0;
   page.on("load", () => loads++);
