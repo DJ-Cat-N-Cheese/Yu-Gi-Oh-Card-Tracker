@@ -85,6 +85,15 @@ class ApiError(HTTPException):
         self.current = current
 
 
+def _printable(value: Any) -> Any:
+    """An answer may repeat what was sent. Half a surrogate pair in it cannot be written as UTF-8, so it becomes "?"."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "replace").decode("utf-8")
+    if isinstance(value, dict):
+        return {_printable(key): _printable(item) for key, item in value.items()}
+    return [_printable(item) for item in value] if isinstance(value, list) else value
+
+
 def error_body(status_code: int, detail: Any, code: Optional[str] = None, *, field: Optional[str] = None,
                current: Any = None) -> Dict[str, Any]:
     body: Dict[str, Any] = {"detail": detail, "code": STATUS_CODES.get(status_code, f"http_{status_code}")}
@@ -96,7 +105,7 @@ def error_body(status_code: int, detail: Any, code: Optional[str] = None, *, fie
         body["field"] = field
     if current is not None:
         body["current"] = current
-    return jsonable_encoder(body)
+    return _printable(jsonable_encoder(body))
 
 
 async def _http_error(_request: Request, exc: StarletteHTTPException) -> Response:
