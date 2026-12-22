@@ -33,7 +33,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from typing import Any, Callable, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Container, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -300,6 +300,16 @@ class SessionState(BaseModel):
     older_held: bool = False  # after a damaged file: cards of the older pages are taken over only if a person says so
     kept_files: List[str] = Field(default_factory=list)  # pictures of a session that could not be read
     hide_scans: Dict[str, List[str]] = Field(default_factory=dict)  # undone save -> its cards, whose kept scans are still to be hidden
+
+
+def _in_storages(document: Any, names: Container[str], file: str, is_target: bool, owner: str = "") -> Iterator[Tuple[str, Dict[str, Any]]]:
+    """Every place in the stored session that names one of these storages of ``file``, with the id of its card or picture."""
+    if isinstance(document, dict):
+        owner = document.get("id") or owner
+        if document.get("storage") in names and (document["collection"] == file if document.get("collection") else is_target):
+            yield owner, document
+    for part in document if isinstance(document, list) else document.values() if isinstance(document, dict) else ():
+        yield from _in_storages(part, names, file, is_target, owner)
 
 
 @dataclass(frozen=True)
@@ -869,19 +879,20 @@ class ScanSession:
         self._rename(edit, before_write, ("set_code", "rarity", "variant_id"))
         return True
 
-    def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool) -> None:
+    def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool, only: Optional[Sequence[str]] = None) -> None:
         """Cards that lie in a storage of this collection, or are to go there, follow its new name; also what Undo brings
-        back. ``is_target``: the cards that wait go to this collection."""
+        back. ``is_target``: the cards that wait go to this collection. ``only``: an answer of :meth:`in_storage`."""
         def edit(document: Any) -> bool:
-            changed = False
-            for part in document if isinstance(document, list) else document.values() if isinstance(document, dict) else ():
-                changed |= edit(part)
-            if isinstance(document, dict) and document.get("storage") in renamed and (document.get("collection") == file if document.get("collection") else is_target):
-                document["storage"] = renamed[document["storage"]]
-                changed = True
-            return changed
+            found = [part for owner, part in _in_storages(document, renamed, file, is_target) if only is None or owner in only]
+            for part in found:
+                part["storage"] = renamed[part["storage"]]
+            return bool(found)
 
         self._rename(edit, lambda: None, ("storage",))
+
+    def in_storage(self, file: str, name: str, is_target: bool) -> List[str]:
+        """What :meth:`rename_storages` would change: the ids of cards and pictures, and "" for the settings."""
+        return sorted({owner for owner, _ in _in_storages(self.state.model_dump(mode="json"), (name,), file, is_target)})
 
     def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None], fields: Sequence[str]) -> None:
         with self.change(by_person=False) as draft:

@@ -1,6 +1,6 @@
 # Scan session and Review (web app)
 
-Server side of the new scan and review pages. The older pages are described in `CardScanning.md`.
+Server side of the pages Scan and Review. How to use them is in `CardScanning.md`, how the scanner decides in `ScannerCore.md`.
 
 **The rule:** a wrong card is never saved silently, and a scanned one is never lost or counted twice. A question is better.
 
@@ -54,7 +54,7 @@ The pictures of a card are deleted when it has left the session and no undo step
 ## Saving
 Where cards go has one answer, `preferences.where_cards_go()`: the collection chosen for them (`settings.collection`), otherwise the open one. With several collections and no choice there is none: the page asks. The first card keeps the open one in `settings.collection` until nothing waits any more, so opening another collection moves no cards. The session gives it as `target`; filing into an opened product, saving and new imports use the same. The choice follows a rename, a merge and the Undo of that merge, under the lock of the session (`persistence.moving_files`), and a save that waited for it goes there too. If the merge gave their storage another name, the waiting cards and the storage chosen for new ones follow that as well. If it was deleted, `target.gone` names it, cards for an opened product wait, and the page asks.
 
-If a storage of that collection gets a new name, also by Undo, the settings and the waiting cards follow (`rename_storages`). After a deletion they keep its name and wait: the page asks for another storage, saving answers `409 storage_missing`, and no card is put into an opened product before that.
+If a storage of that collection gets a new name, also by Undo, the settings and the waiting cards follow (`rename_storages`). If it was deleted and its cards were moved to another one, they follow there, and with Undo exactly those come back (`scanning.storage_deleted`). After a deletion without moving they keep its name and wait: the page asks for another storage, saving answers `409 storage_missing`, and no card is put into an opened product before that.
 
 `POST /scan/session/commit` needs `src/services/operations.py`; without it the answer is `503 saving_not_ready` and the cards stay. `503 operation_pending`: the save finishes by itself, its cards are locked (`being_saved`) until then. The request names the cards that were shown, each with its `revision`; exactly these are saved, or none (`409 session_changed`).
 

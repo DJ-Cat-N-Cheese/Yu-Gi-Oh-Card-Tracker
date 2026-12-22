@@ -215,6 +215,8 @@ event ("3 cards added", "Bought from a shop"), newest first, with its kind, copi
 first pictures, purchase or sale, and whether it was undone. Filters: `kind` (`added`, `removed`, `moved`, `bought`,
 `sold`, `opened`, `decks`, `updates`) and `collection`, which leaves out what only concerns other collections.
 Events of decks name them in `decks` and `folders`; `deck_pictures` has the cover or key cards of each deck.
+What only follows from another event is left out and stands in the log alone: the kept scan of a saved card, the
+place kept in a pack for a card to be decided (`Event.beside`; an entry says so with `metadata.by_itself`).
 Pages go on with `before=<next>`, so new events do not shift them. `GET /history/events/{id}` adds up to 500 cards and
 `undo`: an `operation_id` for `POST /undo`, `decks` for `POST /decks/restore`, or the reason why not.
 `GET /history/totals?start=...&start=...` counts the copies added and removed in each period.

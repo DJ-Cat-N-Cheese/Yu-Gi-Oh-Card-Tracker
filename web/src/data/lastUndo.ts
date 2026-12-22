@@ -23,7 +23,7 @@ export function forgetUndo(undo: () => void): void {
 
 /** Changes whose answer is not here yet. The newest change may be among them, so undoing waits for them. */
 let saving = 0;
-let wanted = 0;
+let wanted: (() => void)[] = [];
 
 export function savingStarted(): void {
   saving++;
@@ -31,18 +31,32 @@ export function savingStarted(): void {
 /** Not saved: then there is nothing to take back, and an older change is not what was meant. */
 export function savingEnded(isSaved: boolean): void {
   saving--;
-  if (!isSaved) wanted = 0;
+  if (!isSaved) wanted = [];
   if (saving > 0) return;
-  const times = wanted;
-  wanted = 0;
-  for (let time = 0; time < times; time++) undoLast();
+  const now = wanted;
+  wanted = [];
+  for (const undo of now) undo();
+}
+/** Whoever presses Undo before the answer means this change. */
+export async function savingNow<Output>(answer: Promise<Output>): Promise<Output> {
+  savingStarted();
+  let isSaved = false;
+  try {
+    const saved = await answer;
+    isSaved = true;
+    return saved;
+  } finally {
+    setTimeout(() => savingEnded(isSaved)); // after `onSaved`
+  }
+}
+/** `undo` at once, or after the changes that are being saved; not at all if one of them is not saved. */
+export function afterSaving(undo: () => void): void {
+  if (saving > 0) wanted.push(undo);
+  else undo();
 }
 
 export function undoLast(): void {
-  if (saving > 0) {
-    wanted++;
-    return;
-  }
+  if (saving > 0) return afterSaving(undoLast);
   const run = steps.at(-1);
   if (!run) return;
   set(steps.slice(0, -1));

@@ -7,11 +7,11 @@ import type { LiveEvent } from "../api/live";
 import type { components } from "../api/schema";
 import { say } from "../ui/say";
 import { type Once, useChange } from "./change";
-import { setLastUndo } from "./lastUndo";
+import { afterSaving, savingNow, setLastUndo } from "./lastUndo";
 import { rememberDone } from "./undo";
 import type { Library, Rarity } from "./library";
 import { useLive } from "./live";
-import { refresh } from "./refresh";
+import { refresh, reload } from "./refresh";
 import { failedText, newKey } from "./tries";
 
 /* What the pages for scanning and for the open questions both need. */
@@ -99,22 +99,48 @@ export function sayStep(client: QueryClient, text: string, id: string | null | u
   say(text, { undo });
 }
 
+/** `useChange` for the list of scanned cards: "Undo" may be pressed before the answer, and then means this change. */
+export const useStep: typeof useChange = (options) => useChange({ ...options, send: (input, once) => savingNow(options.send(input, once)) });
+
+const stepOf = (session: ScanSession | undefined, page: "scan" | "review") => session?.undo.find(({ scope }) => scope === page);
+let undoing = false;
+/**
+ * Takes back the last step of the page. What is loaded may be from before the last change, so it waits for that one and
+ * asks which step is the last now. One at a time, however fast somebody presses.
+ */
+export function undoHere(client: QueryClient, page: "scan" | "review"): void {
+  if (undoing) return;
+  afterSaving(() => void (async () => {
+    if (undoing) return;
+    undoing = true;
+    try {
+      await reload(client, { queryKey: sessionQuery.queryKey });
+      const step = stepOf(client.getQueryData(sessionQuery.queryKey), page);
+      if (!step) return;
+      const { id, operation_id: save, summary, possible, reason } = step;
+      if (save) rememberDone(client, [save])();
+      else if (possible) await takeBack(client, id, `Undone: ${summary}`);
+      else say(`${summary}: cannot be undone. ${reason}`, { bad: true });
+    } finally {
+      undoing = false;
+    }
+  })());
+}
+
 /**
  * "Undo" of a page: the last thing that was done on it and on this device, a save included. If that cannot be taken
  * back, it is not something older instead: `why` says what is in the way.
  */
 export function useUndoHere(session: ScanSession | undefined, page: "scan" | "review", before?: () => void): { undo: (() => void) | undefined; tip: string | undefined } {
   const client = useQueryClient();
-  const step = session?.undo.find(({ scope }) => scope === page);
+  const step = stepOf(session, page);
   if (!step) return { undo: undefined, tip: undefined };
-  const { id, operation_id: save, summary, possible, reason } = step;
+  const { summary, possible, reason } = step;
   return {
     tip: possible ? summary : `${summary}. ${reason}`,
     undo: () => {
       before?.();
-      if (save) rememberDone(client, [save])();
-      else if (possible) void takeBack(client, id, `Undone: ${summary}`);
-      else say(`${summary}: cannot be undone. ${reason}`, { bad: true });
+      undoHere(client, page);
     },
   };
 }
@@ -125,7 +151,7 @@ export const editionSaid = (said: EditionSaid) => ({ first_edition: typeof said 
 /** The edition is one question for the whole session: the answer also counts for the cards that wait and for the next ones. */
 export function useEditionForAll() {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: (said: EditionSaid, once) => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: { same_for_all: editionSaid(said) }, headers: mine(once) })),
     refreshes: ["scan", "review"],
     onSaved: (session) => sayAnswered(client, session),

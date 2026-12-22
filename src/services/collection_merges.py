@@ -20,6 +20,7 @@ from src.core.audit import audit, new_correlation_id
 from src.core.audit_snapshots import entry_rows
 from src.core.file_locks import lock_for
 from src.services.ledger.service import ConflictError, NotFoundError
+from src.services.stack_history import FileNames, moment_of
 
 if TYPE_CHECKING:
     from src.core.persistence import PersistenceManager
@@ -86,7 +87,7 @@ class CollectionMerges:
         name there. Call it under the locks of all of them."""
         revision = self.store.collection_revision
         record = {"id": uuid.uuid4().hex, "at": datetime.now(timezone.utc).isoformat(), "file": filename, "revision": revision(filename),
-                  "sources": [{"file": name, "revision": revision(name), "moved": dict(moved), "storages": dict(storages.get(name, {})), "gone": None, "content": None}
+                  "sources": [{"file": name, "was": name, "revision": revision(name), "moved": dict(moved), "storages": dict(storages.get(name, {})), "gone": None, "content": None}
                               for name, moved in sources.items()]}
         self._write(record)
         self.store._tell(self.store.merge_listeners, filename, {name: dict(storages.get(name, {})) for name in sources}, False)
@@ -117,11 +118,14 @@ class CollectionMerges:
             return Into(record["file"], revision, moved, unclear)
         return None
 
-    def after(self, filename: str) -> Optional[Merged]:
-        """Where the copies of ``filename`` are that was merged and then deleted, if that one is there."""
+    def after(self, names: FileNames, since: str) -> Optional[Merged]:
+        """Where the copies of a collection are that was merged after ``since`` and then deleted, if that one is there."""
         there = self.store.list_collections()
         for record in reversed(self._all()):
-            source = next((one for one in record["sources"] if one["file"] == filename and one["gone"]), None)
+            if moment_of(record["at"]) <= moment_of(since):
+                break
+            name = names.at(moment_of(record["at"]))
+            source = next((one for one in record["sources"] if one.get("was", one["file"]) == name and one["gone"]), None)
             if source is not None and record["file"] in there:
                 return Merged(record["file"], record["at"], dict(source["moved"]), {record["file"], *record.get("names", ())})
         return None

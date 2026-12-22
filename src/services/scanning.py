@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from functools import lru_cache
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from src.core import config_manager
 from src.core import persistence as storage
@@ -14,6 +14,7 @@ from src.core.persistence import persistence
 from src.core.utils import generate_variant_id
 from src.services import background, lab_camera, preferences
 from src.services.async_utils import io_bound
+from src.services.operations import operations
 from src.services.review_desk import ReviewDesk
 from src.services.review_queue import ReviewQueueService
 from src.services.scan_core import ScanCore
@@ -63,6 +64,30 @@ def _storages_renamed(file: str, renamed: Dict[str, Optional[str]]) -> None:
         scan_session.rename_storages(file, now, is_target=where_cards_go().collection == file)
 
 
+STORAGES = "chosen_storage"
+
+
+def storage_deleted(file: str, name: str, moved_to: Optional[str]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """For an operation that deletes a storage: what was to go there goes where its cards went, and with Undo exactly that
+    comes back. Ask before it is deleted."""
+    def step(old: Optional[str], new: Optional[str], only: Optional[Dict[str, List[str]]]) -> Dict[str, Any]:
+        return {"store": STORAGES, "data": {"file": file, "from": old, "to": new, "only": only}}
+
+    choices = preferences.in_storage(file, name)
+    if not moved_to:  # only the decks do not keep its name
+        return [], [step(None, name, {"scans": [], "choices": [part for part in choices if part == "decks"]})]
+    scans = scan_session.in_storage(file, name, where_cards_go().collection == file)
+    return [step(name, moved_to, None)], [step(moved_to, name, {"scans": scans, "choices": choices})]
+
+
+def _storage_follows(data: Dict[str, Any]) -> None:
+    file, names, only = data["file"], {data["from"]: data["to"]}, data["only"] or {}
+    if only.get("scans") != []:
+        scan_session.rename_storages(file, names, is_target=where_cards_go().collection == file, only=only.get("scans"))
+    preferences.storages_renamed(file, names, only.get("choices"))
+
+
+operations.add_store(STORAGES, _storage_follows, lock=lambda: scan_session.lock)
 persistence.rename_listeners.append(_collection_renamed)
 persistence.storage_listeners.append(_storages_renamed)
 persistence.merge_listeners.append(_merged)

@@ -309,7 +309,7 @@ OpenYuGi has a **FastAPI** server in Python with **Pydantic** models and local f
 | --- | --- |
 | `src/core/` | Domain models, configuration, persistence, constants, and changelogs; no UI code |
 | `src/services/` | Collection mutation, APIs, authentication, pricing, images, imports, storage, and other integrations |
-| `src/services/scanner/` | Computer-vision models, pipeline, worker manager, and scan events |
+| `src/services/scanner/` | The scanner: finds the card in a picture, reads it and decides which printing it is |
 | `src/web/` | The server around the API: start, sessions, protection against other sites, card pictures, the built web app |
 | `web/` | The web app in TypeScript and React |
 | `src/api/` | Authenticated FastAPI request models and `/api/v1` routes |
