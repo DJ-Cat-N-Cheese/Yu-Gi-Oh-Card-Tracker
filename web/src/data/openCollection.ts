@@ -27,7 +27,10 @@ export interface OpenCollection {
   choose: (file: string) => void;
 }
 
-/** The collection that is open, the same on every page and device. The only way to ask for it. */
+/**
+ * The collection that is open. The only way to ask for it. The choice is remembered for all devices, but a page that is
+ * open elsewhere takes it over only when it asks again, not at once.
+ */
 export function useOpenCollection(): OpenCollection {
   const preferences = useQuery(preferencesQuery);
   const list = useQuery(collectionsQuery);

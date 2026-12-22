@@ -14,6 +14,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
 import { codeOf, type CopyForm, equalStack, formOf, type Known, operationsOf } from "./editCopy";
+import { stackWithKey } from "./pictures";
 import { printingWords } from "./queries";
 
 interface EditProps {
@@ -24,9 +25,9 @@ interface EditProps {
 }
 
 /** Changes copies: another storage, condition, language, or the printing if it was entered wrong. */
-export function EditCopyDialog({ stack, onClose, ...rest }: Omit<EditProps, "stack"> & { stack: number | undefined; onClose: () => void }) {
-  const [last, setLast] = useState(stack); // stays while the window closes
-  if (stack !== undefined && stack !== last) setLast(stack);
+export function EditCopyDialog({ copy, onClose, ...rest }: Omit<EditProps, "stack"> & { copy: string | undefined; onClose: () => void }) {
+  const [last, setLast] = useState(copy); // stays while the window closes
+  if (copy !== undefined && copy !== last) setLast(copy);
   const form = useId();
   const [busy, setBusy] = useState(false);
   const [merges, setMerges] = useState(false);
@@ -36,7 +37,7 @@ export function EditCopyDialog({ stack, onClose, ...rest }: Omit<EditProps, "sta
   };
   return (
     <Dialog
-      open={stack !== undefined}
+      open={copy !== undefined}
       onClose={close}
       title={merges ? "You already have this copy" : "Edit copy"}
       actions={
@@ -46,7 +47,7 @@ export function EditCopyDialog({ stack, onClose, ...rest }: Omit<EditProps, "sta
         </>
       }
     >
-      {last !== undefined && <EditForm key={last} {...rest} stack={last} id={form} merges={merges} onMerges={setMerges} onBusy={setBusy} onDone={close} />}
+      {last !== undefined && <Edited key={last} {...rest} copy={last} id={form} merges={merges} onMerges={setMerges} onBusy={setBusy} onDone={close} />}
     </Dialog>
   );
 }
@@ -57,6 +58,13 @@ interface EditFormProps extends EditProps {
   onMerges: (merges: boolean) => void;
   onBusy: (busy: boolean) => void;
   onDone: () => void;
+}
+
+/** Works with the library as it was when the window opened: positions in a newer one can be other copies. */
+function Edited({ library, copy, ...rest }: Omit<EditFormProps, "stack"> & { copy: string }) {
+  const [start] = useState(() => ({ library, stack: stackWithKey(library, rest.card, copy) }));
+  if (start.stack === undefined) return <p>These copies are not in the collection any more.</p>;
+  return <EditForm {...rest} library={start.library} stack={start.stack} />;
 }
 
 function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, onDone }: EditFormProps) {

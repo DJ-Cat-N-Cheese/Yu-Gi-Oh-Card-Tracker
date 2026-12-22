@@ -5,10 +5,11 @@ import { type ReactNode, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
-import { printingParams } from "../../data/addresses";
+import { printingId } from "../../data/addresses";
+import { keyOf } from "../../data/collectionChange";
 import { openPrinting, stacksOfCard } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
-import { entryOf, groupOf, type Library, printingName, printingPrice } from "../../data/library";
+import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -21,10 +22,12 @@ import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { List } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
+import { useAddressTab } from "../../ui/useAddressTab";
 import { CardTextTab } from "./CardTextTab";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
 import { Gallery } from "./Gallery";
+import { stackWithKey } from "./pictures";
 import { PricesToday, WhatYouPaid } from "./PaidAndPrices";
 import { PrintingsTab } from "./PrintingsTab";
 
@@ -59,7 +62,7 @@ export function Component() {
   }
   return (
     <CardView
-      key={card}
+      key={library.cards.id[card]}
       library={library}
       card={card}
       file={open.file ?? undefined}
@@ -68,9 +71,9 @@ export function Component() {
   );
 }
 
-type Tab = "copies" | "printings" | "text";
-/** Which window is open. The printing it is about stays the same while it is open. */
-type Window = { is: "add"; printing: number | undefined } | { is: "edit"; stack: number } | { is: "deck" | "correct" } | { is: "price" | "artwork"; printing: number };
+const TABS = ["copies", "printings", "text"] as const;
+/** Which window is open. The printing or copy it is about stays the same while it is open, so it is kept by name. */
+type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: string } | { is: "deck" | "correct" } | { is: "price" | "artwork"; printing: string };
 
 function CardView({ library, card, file, problem }: { library: Library; card: number; file: string | undefined; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
@@ -78,18 +81,28 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const code = params.get("code");
   const image = params.get("image");
   // The price and the actions need a printing also if the page was opened for the card as such; its pictures do not.
-  const printing = openPrinting(library, card, code ? { code, rarity: params.get("rarity") ?? "", image: image ? Number(image) : null } : undefined);
+  const wanted = code ? { code, rarity: params.get("rarity") ?? "", image: image ? Number(image) : null } : undefined;
+  const printing = openPrinting(library, card, wanted);
+  const id = printing < 0 ? "" : idOfPrinting(library, printing);
   // A list of cards names a printing for the price only (`by=card`): nobody chose it.
-  const chosen = printing >= 0 && params.get("by") !== "card" && `${printingParams(printingName(library, printing))}` === `${params}` ? printing : undefined;
+  const chosen = wanted !== undefined && params.get("by") !== "card" && id === printingId(wanted) ? printing : undefined;
   const undo = useUndoEntry();
-  const [stack, setStack] = useState<number>();
-  const show = (next: number, copies?: number) => {
-    setStack(copies);
-    setParams(printingParams(printingName(library, next)), { replace: true, preventScrollReset: true });
+  const [copy, setCopy] = useState<string>();
+  const go = (to: string, byCard = false) =>
+    setParams((before) => {
+      const address = new URLSearchParams(to);
+      const open = before.get("tab");
+      if (open) address.set("tab", open);
+      if (byCard) address.set("by", "card");
+      return address;
+    }, { replace: true, preventScrollReset: true });
+  const show = (next: number, stack?: number) => {
+    setCopy(stack === undefined || !library.collection ? undefined : keyOf(library.collection, stack));
+    go(idOfPrinting(library, next));
   };
   const showAll = () => {
-    setStack(undefined);
-    setParams([...printingParams(printingName(library, printing)), ["by", "card"]], { replace: true, preventScrollReset: true });
+    setCopy(undefined);
+    go(id, true);
   };
   const [open, setOpen] = useState<Window>();
 
@@ -97,13 +110,13 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const stacks = stacksOfCard(library, card).filter((one) => library.stacks.quantity[one]! > 0);
   const copies = stacks.reduce((sum, one) => sum + library.stacks.quantity[one]!, 0);
   const all = groupOf(library.printingsOfCard, card);
-  const [tab, setTab] = useState<Tab>(copies > 0 ? "copies" : "printings");
-  // A stack is a position in the library; after a change it can be another copy.
-  const shownStack = stack !== undefined && stacks.includes(stack) && library.stacks.printing[stack] === chosen ? stack : undefined;
+  const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
+  const stack = copy === undefined ? undefined : stackWithKey(library, card, copy);
+  const shownStack = stack !== undefined && library.stacks.printing[stack] === chosen ? stack : undefined;
   const ofPrinting = (entry: MenuEntry): MenuEntry[] => (printing >= 0 ? [entry] : []);
   const more: MenuEntry[] = [
-    ...ofPrinting({ label: "Enter a price", icon: "tag", onSelect: () => setOpen({ is: "price", printing }) }),
-    ...ofPrinting({ label: "Add artwork", icon: "plus", onSelect: () => setOpen({ is: "artwork", printing }) }),
+    ...ofPrinting({ label: "Enter a price", icon: "tag", onSelect: () => setOpen({ is: "price", printing: id }) }),
+    ...ofPrinting({ label: "Add artwork", icon: "plus", onSelect: () => setOpen({ is: "artwork", printing: id }) }),
     { label: "Correct card", icon: "edit", onSelect: () => setOpen({ is: "correct" }) },
     "line",
     undo,
@@ -124,7 +137,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
       )}
       {problem}
       <div className="card-actions">
-        {file && printing >= 0 && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen })}><Icon name="plus" />Add copy</Button>}
+        {file && printing >= 0 && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen === undefined ? undefined : id })}><Icon name="plus" />Add copy</Button>}
         <Button onClick={() => setOpen({ is: "deck" })}><Icon name="decks" />Add to deck</Button>
         <MenuButton label="More" entries={more} />
       </div>
@@ -147,7 +160,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
                       stack={one}
                       file={file}
                       onOpen={() => show(library.stacks.printing[one]!, one)}
-                      onEdit={() => setOpen({ is: "edit", stack: one })}
+                      onEdit={() => library.collection && setOpen({ is: "edit", copy: keyOf(library.collection, one) })}
                     />
                   );
                 })}
@@ -157,12 +170,12 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
           {
             value: "printings",
             label: `Printings ${all.length.toLocaleString("en-US")}`,
-            content: <PrintingsTab library={library} card={card} onOpen={(one) => show(one)} onAdd={file ? (one) => setOpen({ is: "add", printing: one }) : undefined} />,
+            content: <PrintingsTab library={library} card={card} onOpen={(one) => show(one)} onAdd={file ? (one) => setOpen({ is: "add", printing: idOfPrinting(library, one) }) : undefined} />,
           },
           { value: "text", label: "Card text", content: <CardTextTab library={library} card={card} /> },
         ]}
       />
-      {printing >= 0 && <Prices key={printing} library={library} card={card} printing={printing} />}
+      {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
       {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
       <WhatYouPaid library={library} card={card} />
       <Windows library={library} card={card} file={file} printing={printing} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={() => setOpen(undefined)} />
@@ -188,11 +201,12 @@ function Windows({ library, card, file, printing, image, open, onClose }: Window
     ) : null;
   }
   const about = { library, card, onClose };
-  const of = open && open.is !== "add" && "printing" in open ? open.printing : printing;
+  // After the catalog changed, the printing can be gone; then it is the one on the page.
+  const of = (open && open.is !== "add" && "printing" in open ? printingWithId(library, card, open.printing) : undefined) ?? printing;
   return (
     <>
       {file && printing >= 0 && <windows.AddCopyDialog {...about} file={file} printing={open?.is === "add" ? open.printing : undefined} open={open?.is === "add"} />}
-      {file && <windows.EditCopyDialog {...about} file={file} stack={open?.is === "edit" ? open.stack : undefined} />}
+      {file && <windows.EditCopyDialog {...about} file={file} copy={open?.is === "edit" ? open.copy : undefined} />}
       <windows.AddToDeckDialog {...about} image={image} open={open?.is === "deck"} />
       <windows.CorrectCardDialog {...about} open={open?.is === "correct"} />
       {of >= 0 && <windows.EnterPriceDialog {...about} printing={of} open={open?.is === "price"} />}

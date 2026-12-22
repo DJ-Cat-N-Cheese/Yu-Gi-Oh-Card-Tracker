@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
-import { copiesOf, groupOf, type Library, printingPrice } from "../../data/library";
+import { copiesOf, groupOf, idOfPrinting, type Library, printingPrice } from "../../data/library";
 import { longDate } from "../../data/money";
 import { fold } from "../../data/text";
 import { Button, IconButton } from "../../ui/Button";
@@ -41,7 +41,7 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
       return (
         words.every((word) => place.includes(word)) &&
         (!onlyOwned || copiesOf(library, printing) > 0) &&
-        (rarity === "" || printings.rarity[printing] === Number(rarity)) &&
+        (rarity === "" || rarities[printings.rarity[printing]!]!.label === rarity) &&
         (image === "" || (printings.image[printing] ?? images[0]) === Number(image))
       );
     });
@@ -63,7 +63,7 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
           {itsRarities.length > 1 && (
             <Select label="Rarity" value={rarity} onChange={(event) => setRarity(event.target.value)}>
               <option value="">Any</option>
-              {itsRarities.map((one) => <option key={one} value={one}>{rarities[one]!.label}</option>)}
+              {itsRarities.map((one) => <option key={one} value={rarities[one]!.label}>{rarities[one]!.label}</option>)}
             </Select>
           )}
           {itsImages.length > 1 && (
@@ -92,7 +92,7 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
           const code = printings.code[printing]!;
           return (
             <Row
-              key={printing}
+              key={`${index} ${idOfPrinting(library, printing)}`}
               title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
               detail={
                 <span className="card-lines">

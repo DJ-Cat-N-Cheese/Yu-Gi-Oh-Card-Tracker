@@ -3,6 +3,7 @@ import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { keyOf } from "../../data/collectionChange";
+import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
 import { type CardScan, type Picture } from "../../data/query/pictures";
 import { say } from "../../ui/say";
@@ -97,3 +98,7 @@ export function useScanAction(onDone?: (action: ScanAction) => void) {
   };
   return change;
 }
+
+/** Where a copy is in this library, by `keyOf`. */
+export const stackWithKey = (library: Library, card: number, key: string): number | undefined =>
+  stacksOfCard(library, card).find((stack) => library.collection && keyOf(library.collection, stack) === key);

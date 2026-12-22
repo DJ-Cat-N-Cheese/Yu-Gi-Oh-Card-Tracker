@@ -37,7 +37,8 @@ interface Artwork {
   replace: boolean;
 }
 
-function ArtworkForm({ library, card, printing, onClose }: { library: Library; card: number; printing: number; onClose: () => void }) {
+function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number; printing: number; onClose: () => void }) {
+  const [{ library, printing }] = useState(now); // positions in a newer library can be other printings
   const id = library.cards.id[card]!;
   const full = useQuery(fullCardQuery(id));
   const [from, setFrom] = useState<From>("file");

@@ -1,5 +1,5 @@
 import type { components } from "../api/schema";
-import type { PrintingName } from "./addresses";
+import { type PrintingName, printingId } from "./addresses";
 import { NO_PRICE, type PriceValue } from "./money";
 import { type Regions, withoutRegion } from "./setCodes";
 import { fold } from "./text";
@@ -31,11 +31,16 @@ export interface Groups {
 }
 
 /**
- * The catalog joined with one collection, as columns. A card, printing or stack is a position in its columns.
+ * The catalog joined with one collection, as columns. A card, printing or stack is a position in its columns. A
+ * position is only valid for this one library: after any change, here or elsewhere, a new one is built, and there the
+ * same position can be another card. What is kept (state, keys, addresses) is a name: `cards.id`, `idOfPrinting`,
+ * `entryOf`.
  * Copies whose card or printing the catalog does not know get a card or printing of their own at the end, so
  * nothing the owner has can be missing from a list or a total.
  */
 export interface Library {
+  /** The version of the catalog, for what is loaded beside it in the same order (`textsQuery`). */
+  version: string;
   vocabulary: Vocabulary;
   rarities: Rarity[];
   sets: CardSet[];
@@ -322,6 +327,7 @@ export function buildLibrary(sources: Sources): Library {
   const stackPrinting = Int32Array.from(stackPrintings);
   const cardColumn = Int32Array.from([...printings.card, ...extra.card]);
   return {
+    version: printings.version,
     vocabulary,
     rarities: rarities.list,
     sets,
@@ -396,6 +402,13 @@ export function copiesOf(library: Library, printing: number): number {
 export function printingName({ printings, rarities }: Library, printing: number): PrintingName {
   return { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]!.label, image: printings.image[printing] ?? null };
 }
+
+/** Names a printing for as long as it exists, whatever its position is by then. */
+export const idOfPrinting = (library: Library, printing: number): string => printingId(printingName(library, printing));
+
+/** Where the printing with this id is now; undefined if the card no longer has it. */
+export const printingWithId = (library: Library, card: number, id: string): number | undefined =>
+  groupOf(library.printingsOfCard, card).find((printing) => idOfPrinting(library, printing) === id);
 
 /** The price of a printing as every part of the app shows it; undefined while prices are loading. -1: no printing. */
 export function printingPrice({ prices, printings }: Library, printing: number): PriceValue | undefined {
