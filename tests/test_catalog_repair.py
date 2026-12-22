@@ -788,6 +788,25 @@ def test_with_many_such_cards_the_repair_itself_is_wrong_and_nothing_is_written(
     assert world.files() == start
 
 
+@pytest.mark.parametrize("languages", [["en", "de"], ["de", "en"]])
+def test_with_many_such_cards_in_one_language_nothing_is_written_in_the_others_either(world, monkeypatch, languages):
+    _other_card(world)
+    world.web.cards["de"] = world.web.cards["en"]
+    run(world.service.fetch_card_database("de"))
+    _update_only(world, monkeypatch)
+    start, real = world.files(), catalog_repair.LanguageRepair._card
+    monkeypatch.setattr(catalog_repair, "LEFT_AT_MOST", 1)
+
+    def wrong(self, card):
+        card = real(self, card)
+        return {**card, "desc": "Something else"} if self.language == "de" else card
+
+    monkeypatch.setattr(catalog_repair.LanguageRepair, "_card", wrong)
+    with pytest.raises(RepairRefused, match="3 cards could not be corrected.*other values"):
+        run(world.repair.run(languages))
+    assert world.files() == start
+
+
 @pytest.mark.parametrize("name", ["review_queue.json", "scans/scans_temp.json", "imports/draft.json"])
 def test_a_row_without_a_rarity_stays_while_something_uses_it(world, monkeypatch, name):
     """On the production data a saved question of Review named such a row, and that stopped everything."""

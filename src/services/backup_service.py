@@ -875,9 +875,18 @@ def _keep_recorded(data_dir: str, other: str, report: Dict[str, Any], live_first
     def path(folder: str, rel: str) -> str:
         return os.path.join(folder, *rel.split("/"))
 
+    def fits(document: Dict[str, Any]) -> bool:
+        def named(part: str, kind: type) -> bool:
+            found = document.get(part) or {}
+            return isinstance(found, dict) and all(isinstance(one, kind) for one in found.values())
+
+        closed = document.get("closed") or []
+        return (named("collections", dict) and named("links", dict) and named("days", object)
+                and isinstance(closed, list) and all(isinstance(one, dict) for one in closed))
+
     def read(folder: str, rel: str) -> Optional[Dict[str, Any]]:
         try:
-            return read_original(path(folder, rel)) or {}
+            return read_original(path(folder, rel), fits=fits) or {}
         except Unreadable as exc:
             report.setdefault("unreadable", []).append(str(exc))
             return None

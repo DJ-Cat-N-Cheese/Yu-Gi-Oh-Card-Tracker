@@ -7,7 +7,7 @@ import { useNavigate, useParams } from "react-router";
 import { ApiError, messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
 import { longDate } from "../../data/money";
-import { centsOf, imageOf, isRunning, type OpeningDetail, openingAddress, openingQuery, type Pack, packWorth, useOpeningNews, useScanInto } from "../../data/openings";
+import { centsOf, imageOf, isRunning, type OpeningDetail, openingAddress, openingQuery, ownPicture, type Pack, packWorth, useOpeningNews, useScanInto } from "../../data/openings";
 import { sessionQuery } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { EndPackDialog } from "../../ui/EndPack";
@@ -85,7 +85,7 @@ function Opened({ opening }: { opening: OpeningDetail }) {
       }
       beside={
         <div className="sealed-beside">
-          <ProductPicture codes={opening.set_codes} name={name} />
+          <ProductPicture own={ownPicture(opening)} codes={opening.set_codes} name={name} />
           <Squares opening={opening} />
           <p className="small">{typeof cards.expected === "number" ? `${cards.recorded.toLocaleString("en-US")} of ${countOf(cards.expected, "card")} recorded` : `${countOf(cards.recorded, "card")} recorded`}</p>
         </div>

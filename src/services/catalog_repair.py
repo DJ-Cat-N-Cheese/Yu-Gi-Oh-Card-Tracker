@@ -76,6 +76,10 @@ class RepairRefused(RuntimeError):
     """The repair, or its undo, was not applied to this file and changed nothing in it."""
 
 
+class TooManyRefused(RepairRefused):
+    """So many cards cannot be corrected that the repair itself must be wrong: nothing is written in any language."""
+
+
 @dataclass
 class Use:
     """A printing in collections and local edits."""
@@ -769,6 +773,8 @@ class CatalogRepair:
                     async with self.service._catalog_write(language):
                         current = await io_bound(self.updates._now, language)
                     refused.update(await stoppable(self._try, language, current, found, upstream[language], records))
+                except TooManyRefused:
+                    raise
                 except (RepairRefused, catalog_base.CatalogGuardError, catalog_overlay.OverlayError) as exc:
                     logger.info("%s: %s", language, exc)  # not about single cards: the correction says so when it comes to it
             if not refused:
@@ -777,7 +783,7 @@ class CatalogRepair:
             for card_id, refusal in refused.items():
                 logger.warning("Card %s is left as it is: %s", card_id, refusal.reason)
             if len(left) > LEFT_AT_MOST:
-                raise RepairRefused(f"{len(left)} cards could not be corrected. {_of(left)}")
+                raise TooManyRefused(f"{len(left)} cards could not be corrected. {_of(left)}")
 
     def _try(self, language: str, current: Any, found: Findings, upstream: Mapping[int, RawCard], records: Mapping[int, Any],
              check: Check) -> Dict[int, Refusal]:
@@ -969,8 +975,10 @@ class CatalogRepair:
         before, after = catalog_base.changed_cards(_Shown(current.view), view)
         refused = {**plan.check(before, after, (list(current.view.ids), [card.id for card in view])), **failed}
         again = {cid: refusal for cid, refusal in refused.items() if cid in found.left}
-        if again or len(refused) > LEFT_AT_MOST:
-            raise RepairRefused(_of(again or refused))
+        if again:
+            raise RepairRefused(_of(again))
+        if len(refused) > LEFT_AT_MOST:
+            raise TooManyRefused(f"{len(refused)} cards could not be corrected. {_of(refused)}")
         return plan, view, before, after, refused
 
     # write -------------------------------------------------------------------------

@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { longDate } from "../../data/money";
-import { centsOf, isRunning, type Opening, openingAddress, openingsQuery, useAsOpened, useOpeningNews } from "../../data/openings";
+import { centsOf, isRunning, type Opening, openingAddress, openingsQuery, ownPicture, useAsOpened, useOpeningNews } from "../../data/openings";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
@@ -20,17 +20,18 @@ import { List, Row } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { Continue } from "./Continue";
-import { figuresQuery, oldStoragesQuery, productsQuery } from "./data";
+import { figuresQuery, oldStoragesQuery, ownPictureOf, productsQuery } from "./data";
 import { Difference } from "./Difference";
 import { OpenDialog } from "./OpenDialog";
 import { ContentsDialog, oldKey, OldStorageDialog, OldStorages, StoredDialog, UnpackDialog, useRemoveProduct } from "./OtherDialogs";
+import { PictureDialog } from "./PictureDialog";
 import { ProductDetails } from "./ProductDetails";
 import { ProductDialog, StockDialog } from "./ProductDialog";
 import { ProductPicture } from "../../ui/ProductPicture";
 import { Sparkline } from "./Sparkline";
 import { closedLots, countOf, euro, euroOf, isWhole, languageOf, leftText, priceOf, type Product, TYPES, worthOf } from "./words";
 
-type Window = "add" | "edit" | "stock" | "open" | "unpack" | "contents" | "stored" | "old";
+type Window = "add" | "edit" | "stock" | "open" | "unpack" | "contents" | "stored" | "picture" | "old";
 const TABS = ["closed", "open", "opened", "sold"] as const;
 
 export function Component() {
@@ -70,6 +71,7 @@ export function Component() {
       { label: "Change", icon: "edit", onSelect: on("edit") },
       ...(product.type === "case" ? [] : [{ label: "Cards in every copy", icon: "list", onSelect: on("contents") } as const]),
       { label: "Where it is stored", icon: "sealed", onSelect: on("stored") },
+      { label: product.picture ? "Change picture" : "Add picture", icon: "camera", onSelect: on("picture") },
       "line", { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run({ id: product.id, name: product.name }) },
     ];
   };
@@ -116,7 +118,7 @@ export function Component() {
                 <List label="Opened">
                   {finished.map((one) => (
                     <Row
-                      key={one.id} before={<ProductPicture codes={one.set_codes} name={one.name} />} title={one.name} to={openingAddress(one.id)}
+                      key={one.id} before={<ProductPicture own={ownPicture(one)} codes={one.set_codes} name={one.name} />} title={one.name} to={openingAddress(one.id)}
                       detail={[one.language, longDate(one.finished_on ?? one.opened_on), one.cost.total === null ? "price unknown" : `paid ${euroOf(one.cost.total)}`].filter(Boolean).join(", ")}
                       figure={isWhole(one) ? <Difference cents={centsOf(one.result.difference)!} /> : <small>{one.result.pulled_value === null ? "No price" : `at least ${euroOf(one.result.pulled_value)}`}</small>}
                     />
@@ -129,7 +131,7 @@ export function Component() {
                 <List label="Sold">
                   {gone.map(({ product, stock }) => (
                     <Row
-                      key={product.id} before={<ProductPicture codes={product.set_codes ?? []} name={product.name} />} title={product.name} to="/money"
+                      key={product.id} before={<ProductPicture own={ownPictureOf(product)} codes={product.set_codes ?? []} name={product.name} />} title={product.name} to="/money"
                       detail={[TYPES[product.type], stock.sold > 0 && `${stock.sold} sold`, stock.gone > 0 && `${stock.gone} given away or lost`].filter(Boolean).join(", ")}
                     />
                   ))}
@@ -145,6 +147,7 @@ export function Component() {
       <UnpackDialog open={is("unpack")} product={chosen} onClose={close} />
       <ContentsDialog open={is("contents")} product={chosen} onClose={close} />
       <StoredDialog open={is("stored")} product={chosen} onClose={close} />
+      <PictureDialog open={is("picture")} product={chosen} onClose={close} />
       <OldStorageDialog open={is("old")} storage={oldOne} products={known} onClose={close} />
     </Page>
   );
@@ -177,7 +180,7 @@ function PriceDay({ products }: { products: readonly Product[] }) {
 function StillOpen({ opening }: { opening: Opening }) {
   return (
     <section className="sealed-band" aria-label={`${opening.name} is open`}>
-      <ProductPicture codes={opening.set_codes} name={opening.name} />
+      <ProductPicture own={ownPicture(opening)} codes={opening.set_codes} name={opening.name} />
       <div>
         <h2>{opening.name} is open</h2>
         <p>{leftText(opening)}</p>
@@ -195,7 +198,7 @@ function Run({ opening }: { opening: Opening }) {
   const now = packs.started.find(({ pack }) => pack === packs.current);
   return (
     <article className="sealed-run">
-      <ProductPicture codes={opening.set_codes} name={opening.name} />
+      <ProductPicture own={ownPicture(opening)} codes={opening.set_codes} name={opening.name} />
       <div>
         <h2>{opening.name}</h2>
         <p>{cost.total === null ? "Price unknown" : `Paid ${euroOf(cost.total)}`}, opened {longDate(opening.opened_on)}</p>
@@ -216,7 +219,7 @@ function Tile({ item, entries, isOpen, onShow, onOpen }: { item: Product; entrie
   return (
     <>
       <article className={isOpen ? "sealed-tile sealed-tile--open" : "sealed-tile"}>
-        <ProductPicture codes={product.set_codes ?? []} name={product.name} />
+        <ProductPicture own={ownPictureOf(product)} codes={product.set_codes ?? []} name={product.name} />
         <div>
           <h2><button type="button" aria-expanded={isOpen} onClick={onShow}>{many && `${stock.sealed.toLocaleString("en-US")} × `}{product.name}</button></h2>
           <p>{languages.map((language) => <span key={language}><Flag language={language} /><span className="sr">{language} </span></span>)}{TYPES[product.type]}{stock.expected > 0 && `, ${stock.expected} on the way`}</p>

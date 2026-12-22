@@ -13,7 +13,7 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Mapping, Optional, Protocol
+from typing import Any, Dict, List, Literal, Mapping, Optional, Protocol, Set
 
 from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
@@ -108,6 +108,7 @@ ProductPatch = create_model("ProductPatch", __base__=_Patch, **{  # type: ignore
 class SealedProduct(ProductInput):
     id: str
     origin: Dict[str, str] = Field(default_factory=dict)
+    picture: Optional[str] = Field(None, description="File of the own picture, `GET /sealed/products/{id}/image`. Null: none; changed only there")
 
     @property
     def fixed_total(self) -> Optional[int]:
@@ -135,7 +136,7 @@ class SealedProduct(ProductInput):
 
 def revision_of(product: SealedProduct) -> str:
     """Names what a person can change about a product. The same contents have the same revision."""
-    said = product.model_dump(mode="json", exclude={"id", "origin"})
+    said = product.model_dump(mode="json", exclude={"id", "origin", "picture"})
     return hashlib.sha256(json.dumps(said, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -235,7 +236,7 @@ class ProductService:
                 values[name], origin[name] = known[name], "catalog"
             elif name in by_type:
                 values[name], origin[name] = by_type[name], "product type"
-        return SealedProduct(**values, id=old.id if old else new_id("sp-"), origin=origin)
+        return SealedProduct(**values, id=old.id if old else new_id("sp-"), origin=origin, picture=old.picture if old else None)
 
     def _check(self, draft: Draft, product: SealedProduct) -> None:
         for other in draft.all("product", SealedProduct).values():
@@ -300,6 +301,23 @@ class ProductService:
 
         return self.ledger.run("change product", change, summary=lambda r: f"Changed product {r['name']}", request_id=request_id,
                                payload=[product_id, given], entity="sealed_product")
+
+    def set_picture(self, product_id: str, file: Optional[str], *, content: Optional[str] = None, request_id: Optional[str] = None) -> Outcome:
+        """Another own picture, or none. ``content`` names what is in the file: a repeated request brings it under a new name."""
+        def change(draft: Draft) -> Dict[str, Any]:
+            product = draft.get("product", product_id, SealedProduct)
+            draft.put("product", product_id, product.model_copy(update={"picture": file}))
+            return {"id": product_id, "name": product.name}
+
+        return self.ledger.run("change picture", change, summary=lambda r: f"{'New picture' if file else 'No picture'} for {r['name']}",
+                               request_id=request_id, payload=[product_id, content], entity="sealed_product")
+
+    def pictures(self) -> Set[str]:
+        """The files of all own pictures there are or were: an undo can bring each of them back."""
+        with self.ledger.journal.lock:
+            self.ledger.records("product", SealedProduct)  # reads what other processes added
+            found = {raw.get("picture") for op in self.ledger.journal.operations for (kind, _), raw in op.changes.items() if kind == "product" and raw}
+            return {name for name in found | {op.result.get("storage_picture") for op in self.ledger.journal.operations} if name}
 
     def delete(self, product_id: str, *, request_id: Optional[str] = None) -> Outcome:
         def change(draft: Draft) -> Dict[str, Any]:

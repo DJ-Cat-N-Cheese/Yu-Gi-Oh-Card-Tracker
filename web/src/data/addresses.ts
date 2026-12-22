@@ -35,4 +35,6 @@ export const largePicture = (address: string): string =>
 /** The photo of a storage; `file` changes with it, so the browser never shows an old one. */
 export const storagePhoto = (collection: string, storage: string, file: string): string =>
   `/api/v1/collections/${encodeURIComponent(collection)}/storage/${encodeURIComponent(storage)}/image?v=${encodeURIComponent(file)}`;
+/** The own picture of a sealed product; `file` changes with it. */
+export const productPhoto = (product: string, file: string): string => `/api/v1/sealed/products/${encodeURIComponent(product)}/image?v=${encodeURIComponent(file)}`;
 export const setPicture = (code: string): string => `/media/sets/${encodeURIComponent(code)}`;

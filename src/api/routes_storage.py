@@ -13,7 +13,7 @@ import os
 import re
 import time
 import uuid
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from fastapi import HTTPException, Query, Request, status
 from fastapi.responses import FileResponse
@@ -33,6 +33,7 @@ from src.services import collection_operations as ops
 from src.services import storage as storage_module
 from src.services.collection_editor import CollectionEditor
 from src.services.operations import Parts
+from src.services.sealed import products
 from src.services.undo_service import record_change
 
 router = make_router("storage", common.revision_guard)
@@ -45,6 +46,10 @@ IMAGE_TYPES = {  # magic bytes -> extension
     b"GIF87a": "gif",
     b"GIF89a": "gif",
 }
+IMAGE_BODY = {"requestBody": {"required": True, "content": {
+    "multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}},
+    "image/*": {"schema": {"type": "string", "format": "binary"}},
+}}}
 _SAFE_IMAGE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,150}$")
 
 
@@ -245,8 +250,20 @@ async def _image_bytes(request: Request) -> bytes:
     return await upload.read()
 
 
+async def sent_image(request: Request) -> Tuple[bytes, str]:
+    """The picture in a request, and the ending that fits it."""
+    data = await _image_bytes(request)
+    if len(data) > MAX_IMAGE_BYTES:
+        raise _too_large()
+    ext = _sniff(data)
+    if ext is None:
+        raise bad_request("Not a JPEG, PNG, GIF or WebP image")
+    return data, ext
+
+
 def _put_aside(image_name: Optional[str]) -> None:
-    """A replaced image stays for undo. Server-generated ones that no storage has used for 30 days are deleted."""
+    """A replaced image stays for undo. Server-generated ones that no storage has used for 30 days are deleted,
+    unless they are or were the picture of a sealed product."""
     folder = storage_image_dir()
     if image_name and _GENERATED_IMAGE.match(image_name) and os.path.isfile(os.path.join(folder, image_name)):
         os.utime(os.path.join(folder, image_name))
@@ -262,6 +279,10 @@ def _put_aside(image_name: Optional[str]) -> None:
             used |= {one.image_path for one in pm.load_collection(collection_file).storage_definitions}
         except Exception:
             return  # unsure: keep the files
+    try:
+        used |= products.product_service.pictures()
+    except Exception:
+        return
     for name in set(old) - used:
         path = os.path.join(folder, name)
         with lock_for(path):
@@ -273,10 +294,7 @@ def _put_aside(image_name: Optional[str]) -> None:
 
 @router.post(
     "/collections/{filename}/storage/{name}/image", **common.changes_collection(StorageWithCount),
-    openapi_extra={"requestBody": {"required": True, "content": {
-        "multipart/form-data": {"schema": {"type": "object", "properties": {"file": {"type": "string", "format": "binary"}}}},
-        "image/*": {"schema": {"type": "string", "format": "binary"}},
-    }}},
+    openapi_extra=IMAGE_BODY,
 )
 async def upload_storage_image(filename: str, name: str, request: Request) -> Any:
     """Upload a JPEG, PNG, GIF or WebP image (max 10 MB) and set it as the storage's image.
@@ -287,12 +305,7 @@ async def upload_storage_image(filename: str, name: str, request: Request) -> An
     """
     common.safe_collection_filename(filename)
     await _result(filename, name)  # 404 before reading anything
-    data = await _image_bytes(request)
-    if len(data) > MAX_IMAGE_BYTES:
-        raise _too_large()
-    ext = _sniff(data)
-    if ext is None:
-        raise bad_request("Not a JPEG, PNG, GIF or WebP image")
+    data, ext = await sent_image(request)
     image_name = await _io_bound(_write_image, data, ext, name)
     previous: List[Optional[str]] = [None]
 

@@ -198,6 +198,7 @@ class OpeningView:
     estimated: Set[str]
     holds: List[Hold] = field(default_factory=list)  # scanned cards to be decided, by pack
     closed: Optional[PackValue] = None  # what the packs still closed are worth today; None: none are, or nobody knows how many
+    picture: Optional[str] = None  # the own picture of the product
 
 
 class OpeningService:
@@ -1250,10 +1251,11 @@ class OpeningService:
         out = []
         for tx in wanted.values():
             mine = sorted(grouped[tx.id], key=lambda p: (p.unit, p.seq, p.order))
+            product = products.get(tx.open.plan.get("product_id") or "")
             out.append(OpeningView(tx, book.openings[tx.id], mine, {p.id: book.lots[p.id].cost for p in mine},
                                    {p.id: book.lots[p.id].used > 0 for p in mine},
                                    {p.id for p in mine if book.lots[p.id].estimated}, [h for h in holds if h.opening_id == tx.id],
-                                   self._closed(products, tx, book.openings[tx.id])))
+                                   self._closed(products, tx, book.openings[tx.id]), product and product.picture))
         return sorted(out, key=lambda v: max([v.transaction.seq, *(p.seq for p in v.pulls), *(h.seq for h in v.holds)]), reverse=True)
 
 
