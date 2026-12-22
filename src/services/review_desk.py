@@ -319,8 +319,11 @@ class ReviewDesk:
     def skip(self, item_id: str) -> ScanItem:
         with self.session.lock:
             (item,) = self._pending([item_id])
+            if item.skipped:
+                return item
             with self.session.change(summary_of("Skipped", [item]), undo="review") as draft:
-                return draft.change(item, skipped=True)
+                # A person decided: later pictures do not change it any more.
+                return draft.change(item, state="needs_review", asked=True, skipped=True, edited=True)
 
     def discard(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> int:
         with self.session.lock:

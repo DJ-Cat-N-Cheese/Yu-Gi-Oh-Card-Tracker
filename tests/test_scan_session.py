@@ -420,6 +420,57 @@ def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
     assert "saving" in refused(session.undo, "cannot_undo").args[0]
 
 
+def test_undo_takes_back_step_after_step(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen()))
+    session.edit(["a"], {"condition": "Good"})
+    session.edit(["a"], {"condition": "Poor"})
+    session.add_copy("a")
+    session.remove(["a"])
+    session.clear()
+    seen_after = []
+    while session.undo_list():
+        session.undo()
+        seen_after.append([(item.state, item.condition) for item in scanner.items() if item.state != "removed"])
+    ready = "ready"
+    assert seen_after == [[(ready, "Poor")], [(ready, "Poor")] * 2, [(ready, "Poor")], [(ready, "Good")], [(ready, "Near Mint")], []]
+
+
+def test_a_better_picture_does_not_block_the_undo(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen("a", reason="rarity", rarity=value(None))))
+    session.edit(["a"], {"storage": "Box"})
+    session.edit(["a"], {"condition": "Good"})
+    scanner.scan(shows(seen("a")))  # now the rarity can be read
+    for storage, condition in (("Box", "Near Mint"), (None, "Near Mint")):
+        session.undo()
+        item = session.item("a")
+        assert (item.state, item.rarity, item.storage, item.condition) == ("ready", "Ultra Rare", storage, condition)
+    session.undo()
+    assert not scanner.items("ready") and not session.undo_list()
+
+
+def test_steps_before_an_undone_save_can_still_be_undone(scanner):
+    session = scanner.session
+    scanner.scan(shows(seen()))
+    session.edit(["a"], {"condition": "Good"})
+    before = session.item("a")
+    session.mark_saved(["a"], "op", "main.json")
+    session.pictures_stored({"a": None}, [session.item("a")])
+    session.mark_unsaved([before], "op")
+    session.undo()
+    assert (session.item("a").state, session.item("a").condition) == ("ready", "Near Mint")
+
+
+def test_undoing_clear_brings_back_what_was_said_for_all_cards(scanner):
+    scanner.scan(shows(seen()))
+    scanner.session.update_settings({"same_for_all": {"first_edition": True}})
+    scanner.session.clear()
+    assert scanner.session.state.settings.same_for_all.first_edition is None
+    scanner.session.undo()
+    assert scanner.session.state.settings.same_for_all.first_edition is True
+
+
 def test_undo_in_a_message_means_its_own_change(scanner):
     scanner.scan(shows(seen("a")))
     removed, undo_id = scanner.session.clear()
