@@ -349,6 +349,25 @@ def test_08_after_a_lost_line_the_only_copy_keeps_its_scan(store, scans, env, mo
     assert key_of(store, box) == rows(env.pm)[0]
 
 
+@pytest.mark.parametrize("what", ["move", "condition", "undo", "sale"])
+def test_r3_01_a_stack_that_is_gone_without_a_line_is_unclear_and_never_sold(store, scans, env, monkeypatch, what):  # noqa: F811
+    """The app ended between the collection file and the line for the scans."""
+    [box] = scans(entry(1))
+    if what == "undo":
+        change(env.pm, move(1))
+    store.all()
+    with monkeypatch.context() as patch:
+        patch.setattr(scan_journal, "_note", lambda *args, **more: None)
+        if what == "undo":
+            undo(env.pm)
+        else:
+            change(env.pm, {"move": move(1), "condition": lambda c: edit_entry(c, ref(), {"condition": "Played"}),
+                            "sale": lambda c: edit_entry(c, ref(), {"quantity": 0})}[what])
+    module._links_checked.clear()
+    record = store.get(box["scan_id"])
+    assert record["link"] is None and record["link_unclear"] and record["printing"]
+
+
 def test_08_the_clock_does_not_matter(store, scans, env, monkeypatch):  # noqa: F811
     [box] = scans(entry(1))
     real = time.time

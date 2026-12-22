@@ -852,7 +852,6 @@ class CardScans:
             if stacks.revision is None and not self.persistence.list_collections():
                 continue
             only: Dict[str, bool] = {}
-            now = _now()
 
             def where(link: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
                 if link is None or link["file"] != filename or link["gone_at"]:
@@ -860,7 +859,7 @@ class CardScans:
                 key = link["key"]
                 row = stacks.rows.get(key)
                 if row is None:
-                    return {**link, "gone_at": now}
+                    return None  # moved, changed or sold: only a save that says so proves a sale
                 if key not in only:
                     only[key] = self._copies(row["card_id"], printing_of(row)) == [{"file": filename, "key": key}]
                 return link if only[key] else None
