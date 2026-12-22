@@ -79,6 +79,7 @@ const LIMITS = [["Forbidden", "Not allowed"], ["Limited", "1 copy"], ["Semi-Limi
 export function SaveListDialog({ list, cards, look, library, onSaved, onClose }: { list: string; cards: Cards; look: Look; library: Library; onSaved: (name: string) => void; onClose: () => void }) {
   const { data, error: failed } = useQuery(banListQuery(list));
   const { data: lists } = useQuery(banListsQuery);
+  const client = useQueryClient();
   const [name, setName] = useState("");
   /** The list that is replaced, as it was when that was asked. */
   const [replace, setReplace] = useState<{ name: string; revision: string | null }>();
@@ -110,7 +111,13 @@ export function SaveListDialog({ list, cards, look, library, onSaved, onClose }:
     if (!data || !form.isClear()) return;
     const wanted = name.trim();
     if (!wanted) return setError("Give the list a name.");
-    const old = lists?.find((one) => one.own && one.name.toLowerCase() === wanted.toLowerCase())?.name;
+    let all = lists;
+    try {
+      all ??= await client.fetchQuery(banListsQuery); // pressed before they were here: only they say if the name is taken
+    } catch (problem) {
+      return setError(messageOf(problem));
+    }
+    const old = all.find((one) => one.own && one.name.toLowerCase() === wanted.toLowerCase())?.name;
     if (old !== undefined && replace?.name !== old) {
       try {
         const { revision = null } = await take(api.GET("/api/v1/banlists/{name}", { params: { path: { name: old } } }));

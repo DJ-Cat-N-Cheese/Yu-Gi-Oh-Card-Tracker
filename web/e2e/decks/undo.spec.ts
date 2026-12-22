@@ -62,8 +62,8 @@ test("a change of an earlier visit is undone after the page was loaded again", a
 });
 
 test("Undo says what it took back; Redo stands beside it, in the message and in the history", async ({ page }) => {
-  const folder = await openDeck(page, "Lantern", [1002, 1003]);
-  const main = async () => (await savedDeck(page, folder, "Lantern")).main;
+  const folder = await openDeck(page, "Compass", [1002, 1003]);
+  const main = async () => (await savedDeck(page, folder, "Compass")).main;
   await press(page, 3, "+");
   await saved(page);
   await inHead(page, "Undo").click();
@@ -82,9 +82,9 @@ test("Undo says what it took back; Redo stands beside it, in the message and in 
   await expect.poll(main).toEqual([1002, 1003]);
 
   await page.goto("/history?show=decks");
-  await page.getByRole("button", { name: /^Undone: / }).first().click();
+  await page.getByRole("button", { name: /^Undone: .* Compass/ }).first().click();
   await page.getByRole("dialog").getByRole("button", { name: "Redo" }).click();
-  await expect(page.getByRole("button", { name: /^Done again: / }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Done again: .* Compass/ }).first()).toBeVisible();
   await expect.poll(main).toEqual([1002, 1003, 1003]);
 });
 
@@ -166,6 +166,36 @@ test("a rename and a move are undone, and the open page goes along", async ({ pa
   await undoOf(page, "Renamed to Harbour").click();
   await expect(page).toHaveURL(/\/Lantern$/);
   await expect(card(page, 2)).toBeVisible();
+});
+
+test("Undo of a rename shows the deck, also if the page had already heard that its old name is gone", async ({ page }) => {
+  await page.addInitScript(() => {
+    // The old name is refused before the page has turned to the new one, as on a slow device.
+    const real = window.fetch;
+    let renamed = false;
+    let refused = false;
+    window.fetch = async (input, init) => {
+      const { url, method } = input as Request;
+      if (renamed && !refused && method === "GET" && url.includes("/decks/Lantern.ydk?")) {
+        refused = true;
+        return new Response('{"detail":"There is no such deck","code":"not_found"}', { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      const answer = await real(input, init);
+      if (url.includes("/Lantern.ydk/rename")) renamed = true;
+      return answer;
+    };
+  });
+  await openDeck(page, "Lantern", [1002]);
+  await page.routeWebSocket("**/api/v1/live", () => undefined);
+  await menu(page, "Rename");
+  await page.getByRole("dialog").getByLabel("Name").fill("Harbour");
+  await page.getByRole("dialog").getByRole("button", { name: "Rename" }).click();
+  await expect(page).toHaveURL(/\/Harbour$/);
+  await undoOf(page, "Renamed to Harbour").click();
+  await expect(page).toHaveURL(/\/Lantern$/);
+  await expect(card(page, 2)).toBeVisible();
+  await page.waitForTimeout(500);
+  await expect(page).toHaveURL(/\/Lantern$/);
 });
 
 test("an import that replaces a deck gives the old one back", async ({ page }) => {

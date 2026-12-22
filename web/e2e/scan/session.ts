@@ -23,6 +23,7 @@ export const test = base.extend<{ alone: void }>({
         expect((await page.request.post("/api/v1/collections", { data: { name: LOCK }, headers })).ok()).toBe(true);
       }).toPass({ timeout: 600_000, intervals: [500] });
       await use();
+      await page.goto("about:blank").catch(() => undefined); // an open scan page would take the camera from the next test
       await page.request.delete(path, { headers });
     },
     { auto: true, timeout: 620_000 },

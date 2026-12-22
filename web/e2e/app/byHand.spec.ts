@@ -156,7 +156,7 @@ test("linked Cardmarket pages are loaded with progress, and a refusal is said", 
 
 test("an address: wrong, private, and refused by the site", async ({ page }) => {
   const window = await openWindow(page);
-  await window.getByRole("radio", { name: "Address" }).check({ force: true });
+  await window.locator("label", { hasText: /^Address$/ }).first().click(); // waits until the window stands still
   const field = window.getByRole("textbox", { name: "Address" });
   const press = window.getByRole("button", { name: "Import", exact: true });
   await field.fill("nonsense");

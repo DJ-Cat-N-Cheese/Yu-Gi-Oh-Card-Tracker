@@ -5,7 +5,7 @@ import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openS
 
 const CARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", storage_location: "Box" };
 const nameOf = (file: string) => file.replace(".json", "");
-const toast = (page: Page, text: string) => page.locator(".toast", { hasText: text });
+const toast = (page: Page, text: string | RegExp) => page.locator(".toast", { hasText: text });
 const files = async (page: Page) => ((await (await page.request.get("/api/v1/collections")).json()) as { collections: string[] }).collections;
 const chooser = (page: Page) => page.locator(".chooser").getByRole("button").first();
 const dialog = (page: Page) => page.getByRole("dialog");
@@ -56,7 +56,7 @@ test("a rename keeps the collection open, also only with other capitals, and Und
     await task(page, "Rename");
     await dialog(page).getByLabel("Name").fill(name);
     await dialog(page).getByRole("button", { name: "Rename" }).click();
-    await expect(toast(page, `is now called ${name}`)).toBeVisible();
+    await expect(toast(page, new RegExp(`is now called ${name}`))).toBeVisible(); // with these capitals
     await expect(chooser(page)).toHaveAccessibleName(`Collection: ${name}`);
     await expect(page.locator(".figures")).toContainText("3 copies");
     await expect.poll(() => files(page)).toContain(`${name}.json`);

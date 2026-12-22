@@ -364,6 +364,10 @@ test("an own ban list is replaced only while it is the one that was read", async
   const folder = await ownDecks(page, ["Lantern"]);
   await list({ 1001: "Limited" });
   await change(page, "PATCH", detailsPath(folder), { banlist: own });
+  await page.route("**/api/v1/banlists?*", async (route) => {
+    await new Promise((done) => { setTimeout(done, 1500); });
+    await route.fallback();
+  }, { times: 1 });
   await openSignedIn(page, `/decks/${encodeURIComponent(folder)}/Lantern`);
   await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
   await page.getByRole("menuitem", { name: "Save ban list as" }).click();
@@ -371,7 +375,7 @@ test("an own ban list is replaced only while it is the one that was read", async
   await form.getByLabel("Name", { exact: true }).fill(own);
   await form.locator("select").nth(1).selectOption({ label: "1 copy" });
   const save = form.getByRole("button", { name: "Save list" });
-  await save.click();
+  await save.click(); // pressed before the names of the lists are here
   await expect(form.getByText("Save again to replace it")).toBeVisible();
   const heard = await changedUnheard(page, /\/banlists/, () => list({ 1001: "Limited", 1005: "Forbidden" }));
   await save.click();
