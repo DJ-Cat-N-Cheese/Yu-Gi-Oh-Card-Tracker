@@ -66,7 +66,7 @@ function Window({ entry, onClose }: { entry: EntryDetail; onClose: () => void })
         </>}
       >
         {"line" in asks ? (line ? (
-          <LineForm {...props} line={lineOf(line)} before={now && "line" in now ? now.change : undefined} ordered={entry.date} day={today()} onNothing={back} onDone={(change) => put(at, { line: line.id, change })} />
+          <LineForm {...props} line={lineOf(line, entry.currency)} before={now && "line" in now ? now.change : undefined} ordered={entry.date} day={today()} onNothing={back} onDone={(change) => put(at, { line: line.id, change })} />
         ) : <Note kind="warn">This line is not in the order any more.</Note>)
           : "add" in asks ? <AdditionForm {...props} before={now && "add" in now ? now.add : undefined} onDone={(add) => put(at, { add })} />
             : (
@@ -150,7 +150,7 @@ function Facts({ item: { language, printing } }: { item: Item }) {
 
 function LineRow({ line, currency, change, onOpen }: { line: EntryLine; currency: string; change: Extract<Wanted, { line: string }>["change"] | undefined; onOpen: () => void }) {
   const old = useEntryPicture(line.item, line.image_id);
-  const now = lineOf(line);
+  const now = lineOf(line, currency);
   const there = stillThere(line);
   const whole = change !== undefined && change.copies === there;
   const item = (whole && change.item) || now.item;

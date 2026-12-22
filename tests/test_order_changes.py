@@ -268,6 +268,16 @@ def test_all_of_it_can_come_back_but_not_more(order, api):  # noqa: F811
     look(api, {"do": "remove", "line": "TLK-EN004", "refund": "3.35"}, {"do": "remove", "line": "TDE-EN001", "refund": "6.41"}, status=422)
 
 
+def test_money_that_came_back_before_counts_for_the_line(order, api):  # noqa: F811
+    change(api, {"do": "refund", "line": "TLK-EN004", "amount": "1.00"})
+    assert look(api, {"do": "remove", "line": "TLK-EN004", "refund": "1.10"})["warnings"] == []
+    [said] = look(api, {"do": "remove", "line": "TLK-EN004", "refund": "2.10"})["warnings"]
+    assert "3.10" in said and "2.10" in said
+    assert "came back in all" in str(look(api, {"do": "remove", "line": "TLK-EN004", "refund": "2.40"}, status=422))
+    look(api, {"do": "refund", "line": "TLK-EN004", "amount": "2.40"}, status=409)  # copies that were kept
+    assert look(api, {"do": "remove", "line": "TDE-EN001", "refund": "6.40"})["warnings"] == []
+
+
 def test_sealed_products_of_an_order(imports, order, api):  # noqa: F811
     box = {"kind": "sealed", "name": "Test Defenders Booster Box", "language": "EN"}
     change(api, {"do": "add", "to": box, "price": "50"}, answers={"1.product": "new"})

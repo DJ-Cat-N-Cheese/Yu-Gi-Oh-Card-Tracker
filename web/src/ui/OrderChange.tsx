@@ -43,6 +43,8 @@ export interface Line {
   ordered: number;
   each: number | null;
   all: number | null;
+  /** What came back for them already. `null`: not known in this currency. */
+  back?: number | null;
 }
 export type Fate = "change" | "replace" | "gone";
 /** What became of the copies of a line. What is undefined stays as it is. */
@@ -139,6 +141,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
   const [note, setNote] = useState(before?.note ?? "");
   const sign = signOf(currency);
   const part = line.all === null ? null : copies === line.ordered ? line.all : line.each === null ? null : line.each * copies;
+  const due = part === null || line.back === null ? null : Math.max(0, part - Math.round(((line.back ?? 0) * copies) / line.ordered));
   const each = useAmount({ currency: sign, strict: true, start: before?.each ?? line.each ?? undefined });
   const back = useAmount({ currency: sign, strict: true, start: before?.what === "gone" ? undefined : before?.back, check: (cents) => (cents === 0 ? "Enter what came back" : undefined) });
   // All of it, until somebody types something else; it follows the number of copies.
@@ -150,7 +153,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
     event.preventDefault();
     const said = note.trim();
     if (what === "gone") {
-      const cents = typed ? gone.value : part;
+      const cents = typed ? gone.value : due;
       if (!late && !fieldsReady(event.currentTarget, [...(typed ? [gone] : []), ...(cents ? [day] : [])])) return;
       return onDone({ what, copies, note: said, ...(!late && cents && { back: cents, day: day.value! }) });
     }
@@ -188,7 +191,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
           {!late && (
             <div className="order-pair">
               {typed ? <AmountField label="Money back" {...gone.props} />
-                : <AmountField label="Money back" {...gone.props} value={part === null ? "" : (part / 100).toFixed(2)} onChange={(event) => { setTyped(true); gone.props.onChange(event); }} />}
+                : <AmountField label="Money back" {...gone.props} value={due === null ? "" : (due / 100).toFixed(2)} onChange={(event) => { setTyped(true); gone.props.onChange(event); }} />}
               <DateField label="On" {...day.props} />
             </div>
           )}

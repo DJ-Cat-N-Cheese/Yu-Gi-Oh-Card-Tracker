@@ -336,6 +336,7 @@ class _Work:
         if not self.changes.changes and self.changes.original_total is None:
             self.changes.original_total = entry.total
         self.delta = 0  # of the total of the order
+        self.back_for: Set[str] = set()  # lines for which money came back with these changes
         self.moves: List[_Move] = []
         self.moved = 0  # copies that left a stack
         self._left: Counter = Counter()  # (file, card id) -> copies that left, less those that came
@@ -421,6 +422,14 @@ class _Work:
         out.refunded = None if foreign else sum(line.amount or 0 for line in rows)
         if out.total is not None and out.refunded is not None and out.refunded > out.total:
             raise ValueError(f"{self._eur(out.refunded)} would have come back, but the order cost {self._eur(out.total)}")
+        for line in tx.lines:
+            back = sum(one.amount or 0 for one in rows if any(source.lot == f"{tx.id}:{line.id}" for source in one.sources))
+            if line.id not in self.back_for or line.amount is None or back <= line.amount:
+                continue
+            most, said = line.amount + sum(max(0, extra.amount) for extra in tx.extras), f"{shown_label(line.item)}: {self._eur(back)} came back in all, but it cost {self._eur(line.amount)}"
+            if back > most:
+                raise ValueError(f"{said}, or {self._eur(most)} with all postage and other costs")
+            self.draft.warnings.append(f"{said}. The rest then counts as postage or other costs")
         self._record(stated)
         self.draft.put(ORDER_CHANGES, self.entry.id, self.changes)
         self.draft.book()  # raises if it does not add up
@@ -508,6 +517,8 @@ class _Work:
             raise ValueError(f"{shown_label(line.item)}: {self._eur(back)} came back, but it cost {self._eur(cost)}, or {self._eur(most)} with all postage and other costs")
         self._adjust([LineInput(item=line.item, quantity=count, reason="not_sent", amount=self._text(back or None), sources=[Source(lot=lot.id, quantity=count)])],
                      day, change.note or "Not available")
+        if back:
+            self.back_for.add(line.id)
         step.words.append(f"{shown_label(line.item)}: {_copies(count)} not sent. " + (
             f"{self._eur(back)} came back on {day}" if back else "No money back is recorded for it" if count == 1 else "No money back is recorded for them"))
         if here:
@@ -545,6 +556,7 @@ class _Work:
         if change.refund is not None and (back := parse_amount(change.refund, self.tx.currency)):
             self.draft.put_transaction(self.tx)
             self._adjust([money_back(self.tx, line, back)], day, change.note)
+            self.back_for.add(line.id)
             step.words.append(f"{self._eur(back)} came back for it on {day}")
         if count > waiting:
             here, is_card = count - waiting, item.kind == "card"
@@ -583,6 +595,8 @@ class _Work:
         line = self._line(number, change.line) if change.line else None
         name = shown_label(line.item) if line else "the whole order"
         if change.do == "refund":
+            if line:
+                self.back_for.add(line.id)
             self._adjust([money_back(self.tx, line, amount)] if line else money_back_for_all(self.draft, self.tx, amount), day, change.note)
             step.words.append(f"{self._eur(amount)} came back for {name} on {day}" + ("" if line else ", shared among its lines"))
             return

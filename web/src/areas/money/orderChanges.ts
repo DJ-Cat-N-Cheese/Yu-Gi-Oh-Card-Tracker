@@ -22,10 +22,12 @@ export function itemOf({ item, label, image_id: image }: Pick<EntryLine, "item" 
 
 export const stillThere = ({ quantity, never_came: never }: Pick<EntryLine, "quantity" | "never_came">): number => quantity - never;
 
-export function lineOf(line: EntryLine): Line {
+export function lineOf(line: EntryLine, currency: string): Line {
   const there = stillThere(line);
   const each = centsOf(line.unit_amount) ?? null;
-  return { item: itemOf(line), here: there, ordered: there, each, all: there === line.quantity ? (centsOf(line.amount) ?? null) : each === null ? null : each * there };
+  // Of copies that never came, the money is not theirs.
+  const back = line.gone.filter(({ reason, amount: of }) => reason === "refund" && of !== null && !isZero(of));
+  return { item: itemOf(line), back: back.every((one) => one.currency === currency) ? back.reduce((sum, one) => sum + (centsOf(one.amount!) ?? 0), 0) : null, here: there, ordered: there, each, all: there === line.quantity ? (centsOf(line.amount) ?? null) : each === null ? null : each * there };
 }
 
 type To = Schemas["ItemWanted"];

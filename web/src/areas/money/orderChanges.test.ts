@@ -27,7 +27,7 @@ test("something else is named exactly, with all that is said about it", () => {
 });
 
 test("copies that never came can not be changed", () => {
-  expect(lineOf(line({ never_came: 1 }))).toMatchObject({ here: 1, ordered: 1, each: 320, all: 320 });
+  expect(lineOf(line({ never_came: 1 }), "EUR")).toMatchObject({ here: 1, ordered: 1, each: 320, all: 320 });
 });
 
 test("what was changed is said in words", () => {
@@ -38,4 +38,11 @@ test("what was changed is said in words", () => {
   expect(lineChanges(line({ gone: [gone] }), "EUR")).toEqual(["1 not available, €3.20 back on 4 Dec 2026"]);
   expect(lineChanges(line({ gone: [{ ...gone, copies: 0, reason: "refund", note: "Bent" }] }), "EUR")).toEqual(["€3.20 back on 4 Dec 2026. Bent"]);
   expect(wantedWords(line(), { what: "gone", copies: 1, note: "" }, "EUR")).toBe("1 of 2: Not available");
+});
+
+test("what came back for a line is not proposed again", () => {
+  const gone = { entry_id: "x", reason: "refund" as const, date: "2026-12-04", copies: 0, amount: "1.00", currency: "EUR", note: "" };
+  expect(lineOf(line({ gone: [gone, { ...gone, reason: "not_sent", copies: 1, amount: "3.20" }] }), "EUR").back).toBe(100);
+  expect(lineOf(line({ gone: [{ ...gone, currency: "USD" }] }), "EUR").back).toBeNull();
+  expect(lineOf(line(), "EUR").back).toBe(0);
 });
