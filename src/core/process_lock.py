@@ -7,10 +7,11 @@ by the system when a process dies, so a crash never leaves the data locked.
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Iterator, Set
 
 try:
     import fcntl  # type: ignore[import-not-found]
@@ -18,7 +19,9 @@ except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
     import msvcrt  # type: ignore[import-not-found]
 
+logger = logging.getLogger(__name__)
 WAIT_SECONDS = 15.0
+_no_locks: Set[str] = set()  # folders where locking is not possible, reported once
 
 
 class LockTimeout(RuntimeError):
@@ -33,8 +36,12 @@ def _try_lock(fd: int) -> bool:
             os.lseek(fd, 0, os.SEEK_SET)
             msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
         return True
-    except (BlockingIOError, PermissionError):
+    except BlockingIOError:
         return False
+    except PermissionError:
+        if fcntl is None:  # pragma: no cover - Windows says this when another process holds it
+            return False
+        raise  # here it means that this drive refuses locks, not that somebody holds one
 
 
 def _unlock(fd: int) -> None:
@@ -67,3 +74,24 @@ def process_lock(path: str, wait: float = WAIT_SECONDS) -> Iterator[None]:
             _unlock(fd)
     finally:
         os.close(fd)
+
+
+@contextmanager
+def lock_if_possible(path: str, wait: float = WAIT_SECONDS) -> Iterator[None]:
+    """``process_lock``, but where the drive or its rights allow no lock (network drive, read-only folder), go on
+    without one: as before there were locks, only the threads of this process are kept apart.
+    ``LockTimeout`` still means that another process really holds it."""
+    held = process_lock(path, wait)
+    try:
+        held.__enter__()
+    except OSError as exc:
+        folder = os.path.dirname(os.path.abspath(path))
+        if folder not in _no_locks:
+            _no_locks.add(folder)
+            logger.warning("%s cannot be locked against other OpenYuGi processes: %s", folder, exc)
+        yield
+        return
+    try:
+        yield
+    finally:
+        held.__exit__(None, None, None)

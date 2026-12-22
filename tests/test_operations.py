@@ -7,12 +7,13 @@ import random
 import subprocess
 import sys
 import threading
+import time
 
 import pytest
 
 from src.core import live
 from src.core.actor_context import Actor, acting_as
-from src.core.models import CollectionEntry
+from src.core.models import CollectionEntry, StorageDefinition
 from src.services import operations as operations_module
 from src.services.import_drafts.service import DraftChange, OptionsInput, RowChange
 from src.services.ledger.service import ConflictError
@@ -516,3 +517,195 @@ def test_a_changelog_line_cut_off_does_not_swallow_the_next(imports):
         handle.write('{"action": "BAT')
     changelog.log_batch_change("main.json", "second", [])
     assert [e["description"] for e in changelog.load_history("main.json")] == ["first", "second"]
+
+
+# --------------------------------------------------------------------------- nothing blocks for good
+
+
+def damage(service, draft_id, text="{"):
+    path = os.path.join(service.directory, draft_id, "draft.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+@pytest.mark.parametrize("text", ["{", "[]", "{}", "\x00\x00"])
+def test_a_damaged_draft_does_not_stop_undo_and_can_be_thrown_away(imports, api, text):  # noqa: F811
+    before = everything(imports)[0]
+    view, done = save(imports, ready_order(imports))
+    damage(imports, view.draft.id, text)
+    answer = ok(api("POST", "/undo", {"operation_id": done.operation_id}))
+    assert "file is damaged" in answer["warnings"][0] and everything(imports)[0] == before
+    assert not imports.operations.pending()
+    listed = ok(api("GET", "/imports"))
+    assert (listed["imports"], listed["unreadable"]) == ([], [view.draft.id])
+    refused = api("GET", f"/imports/{view.draft.id}")
+    assert refused.status_code == 409 and "Throw it away" in refused.json()["detail"]["message"]
+    assert api("DELETE", f"/imports/{view.draft.id}").status_code == 204
+    assert ok(api("GET", "/imports"))["unreadable"] == []
+    assert save(imports, ready_order(imports))[1].operation_id  # and the next import works
+
+
+def test_a_draft_damaged_while_its_operation_waits(imports, monkeypatch):
+    view = ready_order(imports)
+    monkeypatch.setitem(imports.operations._stores, "import_draft", lambda data: (_ for _ in ()).throw(OSError("disk full")))
+    imports.operations.run("import", lambda c: Parts({}, "x", follow=[{"store": "import_draft", "data": {
+        "id": view.draft.id, "rows": [], "state": "committed"}}]), collection="main.json", uses_ledger=False)
+    assert len(imports.operations.pending()) == 1
+    monkeypatch.setitem(imports.operations._stores, "import_draft", imports._mark)
+    damage(imports, view.draft.id)
+    assert imports.operations.recover() == 0 and not imports.operations.pending()
+
+
+@pytest.mark.parametrize("choice", ["keep", "take_back"])
+@pytest.mark.parametrize("text", ["{", "{}", "[]", '{"id": 1}', "half"])
+def test_a_damaged_note_waits_for_the_owner_and_blocks_nothing(imports, api, monkeypatch, choice, text):  # noqa: F811
+    monkeypatch.setitem(imports.operations._stores, "import_draft", lambda data: (_ for _ in ()).throw(OSError("disk full")))
+    done = save(imports, ready_order(imports))[1]
+    monkeypatch.setitem(imports.operations._stores, "import_draft", imports._mark)
+    note = imports.operations._note(done.operation_id)
+    if text == "half":  # every field is there, but one holds nonsense
+        with open(note, encoding="utf-8") as handle:
+            text = json.dumps({**json.load(handle), "stacks": [1], "applied": False})
+        imports.operations._applied.clear()
+    with open(note, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    assert imports.operations.recover() == 1
+    imports.operations.run("other", lambda c: Parts({}, "y"), collection="main.json")  # nothing is held up
+    [waiting] = [r for r in ok(api("GET", "/operations/pending"))["operations"]]
+    assert waiting["id"] == done.operation_id
+    assert api("POST", f"/operations/{done.operation_id}/resolve", {"choice": choice}).status_code == 204
+    assert not imports.operations.pending() and os.path.exists(note + ".damaged")
+    assert bool(imports.ledger.book().lots) == (choice == "keep")
+
+
+def test_a_damaged_ledger_is_named(imports, monkeypatch):
+    monkeypatch.setitem(imports.operations._stores, "import_draft", lambda data: (_ for _ in ()).throw(OSError("disk full")))
+    save(imports, ready_order(imports))
+    with open(imports.ledger.path, "a", encoding="utf-8") as handle:
+        handle.write("nonsense\n")
+    with pytest.raises(OperationPending, match="repair of the ledger"):
+        imports.operations.run("other", lambda c: Parts({}, "y"), collection="main.json", uses_ledger=False)
+
+
+# --------------------------------------------------------------------------- undo in order
+
+
+def add_copies(service, quantity, name):
+    def prepare(collection):
+        entry = collection.cards[0].variants[0].entries[0]
+        entry.quantity += quantity
+        return Parts({}, name)
+    return service.operations.run("add", prepare, collection="main.json", uses_ledger=False).operation_id
+
+
+def test_an_older_change_of_the_same_cards_is_undone_after_the_later_one(imports, api):  # noqa: F811
+    before = stacks(imports)
+    first, second = add_copies(imports, 2, "Import A"), add_copies(imports, 3, "Import B")
+    listed = ok(api("GET", "/undo?scope=collection:main.json"))["operations"]
+    assert [(o["id"], o["possible"], o["undo_first"], o["reason"]) for o in listed] == [
+        (second, True, None, ""), (first, False, second, 'undo "Import B" first')]
+    refused = api("POST", "/undo", {"operation_id": first})
+    assert refused.status_code == 409 and refused.json()["detail"]["existing_id"] == second
+    assert 'undo "Import B" first' in refused.json()["detail"]["message"]
+    imports.operations.undo(second)
+    imports.operations.undo(first)
+    assert stacks(imports) == before
+
+
+def test_an_older_change_of_other_cards_can_be_undone(imports):
+    before = stacks(imports)
+    saved = save(imports, ready_order(imports))[1]
+    storage = StorageDefinition(name="Elsewhere")
+
+    def prepare(collection):
+        collection.storage_definitions.append(storage)
+        return Parts({}, "Storage")
+    imports.operations.run("add", prepare, collection="main.json", uses_ledger=False)
+    imports.operations.undo(saved.operation_id)
+    assert stacks(imports) == before
+
+
+def test_the_ledger_list_names_it_too(imports, api):  # noqa: F811
+    saved = save(imports, ready_order(imports))[1]
+    history = imports.operations.changelog.load_history("main.json")[-1]
+    stack = history["changes"][0]["stacks"][0]
+    imports.operations.changelog.log_change("main.json", "ADD", stack["card_data"], 1, [
+        {**stack, "before": stack["after"], "after": {**stack["after"], "quantity": stack["after"]["quantity"] + 1}}])
+    [row] = ok(api("GET", "/undo?scope=ledger"))["operations"]
+    assert row["id"] == saved.operation_id and not row["possible"] and row["undo_first"].startswith("main.json#")
+    with pytest.raises(ConflictError, match="purchase alone can still be deleted"):
+        imports.operations.undo(saved.operation_id)
+
+
+def test_random_undo_never_ends_in_a_dead_end(imports):
+    before, rng = stacks(imports), random.Random(5)
+    open_ones = [add_copies(imports, rng.randint(1, 3), f"Import {n}") for n in range(6)]
+    while open_ones:
+        blocked = imports.operations.blockers("main.json")
+        possible = [o for o in open_ones if o not in blocked]
+        assert possible
+        chosen = rng.choice(possible)
+        imports.operations.undo(chosen)
+        open_ones.remove(chosen)
+    assert stacks(imports) == before
+
+
+def test_an_order_without_any_row_left_says_so(imports):
+    draft = read(imports, ORDER).draft.id
+    view = imports.change_rows(draft, RowChange(exclude=True), row_ids=[row.id for row in imports.get(draft).draft.rows])
+    assert view.plan.block_reason == "Every row is left out, so there is nothing to save."
+
+
+def _change_another(data, started, stop, rounds):
+    """Another OpenYuGi server that changes one other stack again and again."""
+    from src.core.persistence import PersistenceManager
+    store, done = PersistenceManager(data, os.path.join(os.path.dirname(data), "other-decks")), 0
+
+    def work(collection):
+        entry = next(e for c in collection.cards for v in c.variants for e in v.entries if e.storage_location == "Elsewhere")
+        entry.quantity += 1
+        return True
+    while not stop.is_set():
+        store.update_collection("main.json", work)
+        done += 1
+        started.set()
+        time.sleep(0.02)
+    rounds.put(done)
+
+
+def test_a_second_server_changing_the_collection_meanwhile(imports):
+    from src.core import persistence as module
+    context = multiprocessing.get_context("spawn")
+    edit(imports, lambda c: (c.storage_definitions.append(StorageDefinition(name="Elsewhere")), c.cards[0].variants[0].entries.append(
+        CollectionEntry(quantity=1, storage_location="Elsewhere"))))
+    before, started, stop, rounds = stacks(imports), context.Event(), context.Event(), context.Queue()
+    other = context.Process(target=_change_another, args=(imports.store.data_dir, started, stop, rounds))
+    module.BUSY_SECONDS, usual = 60.0, module.BUSY_SECONDS
+    try:
+        other.start()
+        assert started.wait(60)
+        for _ in range(12):
+            done = imports.operations.run("add", _one_more, collection="main.json", uses_ledger=False)
+            draft = ready_order(imports).draft.id
+            while True:
+                try:
+                    _, saved = save(imports, imports.get(draft))
+                    break
+                except ConflictError as exc:  # the other changed something since the preview
+                    assert "changed meanwhile" in str(exc)
+            imports.operations.undo(saved.operation_id)
+            imports.operations.undo(done.operation_id)
+    finally:
+        stop.set()
+        module.BUSY_SECONDS = usual
+    changed = rounds.get(timeout=60)
+    other.join(60)
+    after = stacks(imports)
+    mine = next(key for key in before if key[1] == "Elsewhere")
+    assert after.pop(mine)[0] == before.pop(mine)[0] + changed and changed
+    assert after == before and not imports.operations.pending() and not imports.ledger.book().lots
+
+
+def _one_more(collection):
+    collection.cards[0].variants[0].entries[0].quantity += 1
+    return Parts({}, "One more")

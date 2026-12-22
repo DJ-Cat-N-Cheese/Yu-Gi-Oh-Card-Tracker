@@ -21,6 +21,7 @@ import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
+import { reloadPage } from "../../ui/reloadPage";
 import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
@@ -40,7 +41,7 @@ interface Place {
 
 /** Binders and boxes, shown by the cards inside them. */
 export function Component() {
-  const { library, error, retry, open } = useOpenLibrary();
+  const { library, error, retry, open, isOld } = useOpenLibrary();
   const file = open.file ?? undefined;
   const storages = useQuery({ ...storagesQuery(file ?? ""), enabled: file !== undefined });
   const [params, setParams] = useSearchParams();
@@ -88,6 +89,7 @@ export function Component() {
   };
   return (
     <Page
+      isOld={isOld}
       title="Storage"
       actions={
         <div className="storage-top">
@@ -124,7 +126,7 @@ export function Component() {
         </ul>
       )}
       {places.length > 0 && shown.length === 0 && text && <Empty icon="search" title="No storage matches" action={<Button onClick={() => put("q", "")}>Clear search</Button>} />}
-      {failed && making && <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>}
+      {failed && making && <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>}
       {more && file && <more.StorageDialog open={making} file={file} names={places.map(({ name }) => name!)} onClose={() => setMaking(false)} />}
     </Page>
   );

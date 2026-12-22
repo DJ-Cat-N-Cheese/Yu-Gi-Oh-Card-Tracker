@@ -32,7 +32,7 @@ export function CopyRow({ library, stack, file, gone, onUse, scans, onOpen, onEd
   const printing = stacks.printing[stack]!;
   const code = stacks.code[stack]!;
   const traits = traitsOf(library, stack);
-  const { quantity, set, undo, locked, isOpen, change } = useQuantity(file, entryOf(library, stack), code);
+  const { quantity, set, undo, hold, locked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), code);
   const use = useEffectEvent(onUse);
   useEffect(() => {
     if (!isOpen) return;
@@ -51,8 +51,8 @@ export function CopyRow({ library, stack, file, gone, onUse, scans, onOpen, onEd
         onOpen={onOpen}
         actions={
           <span className="card-copy-end">
-            <UndoPlace undo={undo}><Price price={printingPrice(library, printing)} /></UndoPlace>
-            <Stepper label={`Copies of ${words}`} value={gone && !locked ? 0 : quantity} disabled={locked || gone} onChange={set} />
+            <UndoPlace undo={undo} onHold={hold}><Price price={printingPrice(library, printing)} /></UndoPlace>
+            <Stepper label={`Copies of ${words}`} value={gone && !locked ? 0 : quantity} disabled={locked || gone} refused={refused} onChange={set} />
             <IconButton icon="edit" label={`Edit ${words}`} look="quiet" onClick={onEdit} disabled={locked || gone} />
           </span>
         }

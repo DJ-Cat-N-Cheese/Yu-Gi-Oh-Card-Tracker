@@ -1,83 +1,111 @@
 import "./Board.css";
 
-import { DndContext, DragOverlay, MouseSensor, pointerWithin, TouchSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
-import { type ReactNode, useState } from "react";
+import {
+  type Announcements, type CollisionDetection, DndContext, type DragEndEvent, DragOverlay, KeyboardSensor, MouseSensor, pointerWithin, rectIntersection, TouchSensor,
+  useDraggable, useDroppable, useSensor, useSensors,
+} from "@dnd-kit/core";
+import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
+import { type ComponentProps, type ReactNode, useState } from "react";
 import { createPortal } from "react-dom";
 
-import { signals } from "../signals";
-
-interface BoardProps {
-  /** What is under the finger while something is lifted. */
-  lifted: (item: string) => ReactNode;
-  onDrop: (item: string, place: string) => void;
-  /** Resting on a place while something is lifted, e.g. on "Next page". */
-  onRest?: (place: string) => void;
-  children: ReactNode;
+/** Where a card is put down: in an area, before one of its cards or at the end. */
+export interface Drop {
+  area: string;
+  before: string | undefined;
 }
 
-const REST_MS = 600;
-let resting: ReturnType<typeof setTimeout> | undefined;
+interface CardInfo {
+  name: string;
+  picture: ReactNode;
+}
 
-const stop = (event: Event) => {
-  event.preventDefault();
-  event.stopPropagation();
+const AREA = "area:";
+/** A card in the hand lies over a card and over its area; the card says more. */
+const cardFirst: CollisionDetection = (args) => {
+  const found = args.pointerCoordinates ? pointerWithin(args) : rectIntersection(args);
+  return found.toSorted((a, b) => Number(String(a.id).startsWith(AREA)) - Number(String(b.id).startsWith(AREA)));
 };
-/** A click ends a drag with the mouse. On a link it would open the page. */
-function swallowClick(): void {
-  window.addEventListener("click", stop, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener("click", stop, true));
-}
+
+const target = (over: DragEndEvent["over"]): Drop | undefined => {
+  const area = over?.data.current?.["area"] as string | undefined;
+  return over && area !== undefined ? { area, before: String(over.id).startsWith(AREA) ? undefined : String(over.id) } : undefined;
+};
 
 /**
- * Around cards that can be put somewhere else: `useDrag` for a card, `useDrop` for a place. The mouse lifts after 6 px,
- * a finger after holding for 250 ms, so a swipe still scrolls. An extra: the page must offer the same with buttons,
- * which is also the way for keyboard and screen reader.
+ * Cards that can be dragged between areas and to another place in one. With the mouse from 6 px on, with a finger after
+ * 250 ms, with the keyboard by Space and the arrows. Never the only way: the same must be possible with a button.
  */
-export function Board({ lifted, onDrop, onRest, children }: BoardProps) {
-  const [item, setItem] = useState<string>();
+export function Board({ onDrop, areaName, children }: { onDrop: (card: string, to: Drop | undefined) => void; areaName: (area: string) => string; children: ReactNode }) {
+  const [lifted, setLifted] = useState<CardInfo>();
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
+    // Enter opens the card, so only Space lifts it.
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] } }),
   );
-  const end = () => {
-    clearTimeout(resting);
-    setItem(undefined);
-    swallowClick();
+  const nameOf = (active: DragEndEvent["active"]) => (active.data.current as CardInfo | undefined)?.name ?? "The card";
+  const announcements: Announcements = {
+    onDragStart: ({ active }) => `${nameOf(active)} lifted.`,
+    onDragOver: ({ active, over }) => {
+      const to = target(over);
+      return `${nameOf(active)}, ${to ? `over ${areaName(to.area)}` : "outside"}.`;
+    },
+    onDragEnd: ({ active, over }) => {
+      const to = target(over);
+      return `${nameOf(active)} ${to ? `put down in ${areaName(to.area)}` : "is outside"}.`;
+    },
+    onDragCancel: ({ active }) => `${nameOf(active)} is back in its place.`,
   };
   return (
     <DndContext
       sensors={sensors}
-      collisionDetection={pointerWithin}
-      onDragStart={({ active }) => setItem(String(active.id))}
-      onDragOver={({ over }) => {
-        clearTimeout(resting);
-        if (over && onRest) resting = setTimeout(() => onRest(String(over.id)), REST_MS);
-      }}
-      onDragCancel={end}
+      collisionDetection={cardFirst}
+      onDragStart={({ active }) => setLifted(active.data.current as CardInfo)}
+      onDragCancel={() => setLifted(undefined)}
       onDragEnd={({ active, over }) => {
-        end();
-        if (!over) return;
-        signals.give("dropped");
-        onDrop(String(active.id), String(over.id));
+        setLifted(undefined);
+        if (over?.id !== active.id) onDrop(String(active.id), target(over));
       }}
-      accessibility={{ screenReaderInstructions: { draggable: "" }, announcements: SILENT }}
+      accessibility={{ announcements, screenReaderInstructions: { draggable: "Press space to lift, the arrow keys to move, space again to put down, escape to cancel." } }}
     >
       {children}
-      {createPortal(<DragOverlay dropAnimation={null}>{item !== undefined && <div className="board-lifted">{lifted(item)}</div>}</DragOverlay>, document.body)}
+      {createPortal(<DragOverlay>{lifted && <div className="board-overlay">{lifted.picture}</div>}</DragOverlay>, document.body)}
     </DndContext>
   );
 }
 
-const SILENT = { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined };
-
-/** For the element that can be lifted: `<li {...useDrag(key)}>`. Without a key it stays where it is. */
-export function useDrag(item: string | undefined) {
-  const { setNodeRef, listeners, isDragging } = useDraggable({ id: item ?? "", disabled: item === undefined });
-  return item === undefined ? {} : { ref: setNodeRef, ...listeners, "data-lift": isDragging ? "away" : "" };
+export function BoardArea({ area, className = "", children, ...rest }: { area: string } & ComponentProps<"ul">) {
+  const { setNodeRef, isOver } = useDroppable({ id: AREA + area, data: { area } });
+  return <ul {...rest} ref={setNodeRef} className={isOver ? `${className} board-area--over` : className}>{children}</ul>;
 }
 
-/** For the element it can be put on. */
-export function useDrop(place: string, disabled = false) {
-  const { setNodeRef, isOver } = useDroppable({ id: place, disabled });
-  return { ref: setNodeRef, "data-over": isOver || undefined };
+interface BoardCardProps {
+  id: string;
+  /** Where it lies. Without one it can only be taken from here, as from a list of search results. */
+  area?: string;
+  name: string;
+  /** What is seen in the hand. */
+  picture: ReactNode;
+  className?: string;
+  /** Gets what makes the card itself, usually a button, liftable. */
+  children: (lift: Record<string, unknown>) => ReactNode;
+}
+
+export function BoardCard({ id, area, name, picture, className = "", children }: BoardCardProps) {
+  const data = { name, picture, area };
+  const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id, data });
+  const { setNodeRef: setPlace, isOver } = useDroppable({ id, data, disabled: area === undefined });
+  const classes = ["board-card", isDragging && "board-card--lifted", isOver && !isDragging && "board-card--over", className].filter(Boolean).join(" ");
+  const { role: _, "aria-disabled": __, tabIndex: ___, ...described } = attributes;
+  return (
+    <li
+      className={classes}
+      ref={(element) => {
+        setNodeRef(element);
+        setPlace(element);
+      }}
+    >
+      {children({ ...described, ...listeners })}
+    </li>
+  );
 }

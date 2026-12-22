@@ -3,7 +3,7 @@ import type { Library } from "../../data/library";
 import { type Result, rowPrice } from "../../data/query/evaluate";
 import type { RowParts } from "../../ui/CardLines";
 import { CardTile, type CardTileProps } from "../../ui/CardTile";
-import { useDrag } from "../../ui/dnd/Board";
+import { useDrag } from "../../ui/dnd/Places";
 import { VirtualWall } from "../../ui/Virtual";
 
 /** Every kind of copy as a picture of its own. `lifts`: it can be dragged to a section. */

@@ -26,6 +26,7 @@ import { List } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { CardTextTab } from "./CardTextTab";
+import { reloadPage } from "../../ui/reloadPage";
 import { CopyRow } from "./CopyRow";
 import { priceChartQuery } from "./data";
 import { Gallery } from "./Gallery";
@@ -39,7 +40,7 @@ const later = loadLater(() => import("./windows"));
 
 export function Component() {
   const { cardId = "" } = useParams();
-  const { library, error, pricesError, retry, open } = useOpenLibrary();
+  const { library, error, pricesError, retry, open, isOld } = useOpenLibrary();
   if (error) {
     return (
       <Page title="Card">
@@ -68,6 +69,7 @@ export function Component() {
       library={library}
       card={card}
       file={open.file ?? undefined}
+      isOld={isOld}
       problem={pricesError && <Note kind="warn" action={<Button small onClick={retry}>Try again</Button>}>The prices could not be loaded. {messageOf(pricesError)}</Note>}
     />
   );
@@ -77,7 +79,7 @@ const TABS = ["copies", "printings", "text"] as const;
 /** Which window is open. The printing or copy it is about stays the same while it is open, so it is kept by name. */
 type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: string } | { is: "deck" | "correct" | "deleted" } | { is: "price" | "artwork"; printing: string };
 
-function CardView({ library, card, file, problem }: { library: Library; card: number; file: string | undefined; problem: ReactNode }) {
+function CardView({ library, card, file, isOld, problem }: { library: Library; card: number; file: string | undefined; isOld: boolean; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
   const [params, setParams] = useSearchParams();
   const code = params.get("code");
@@ -142,6 +144,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   );
   return (
     <Page
+      isOld={isOld}
       title={name}
       beside={<Gallery library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} beside={price && <div className="card-gallery-price">{price}</div>} />}
       intro={<Facts library={library} card={card} />}
@@ -212,7 +215,7 @@ function Windows({ library, card, file, printing, image, deleted, open, onClose 
   const { module: windows, failed } = later.useLater(open !== undefined);
   if (!windows) {
     return failed && open ? (
-      <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>
+      <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>
     ) : null;
   }
   const about = { library, card, onClose };
@@ -259,7 +262,7 @@ function Prices({ library, card, printing }: { library: Library; card: number; p
   if ((error && !data) || failed) {
     return (
       <section aria-label="Price history">
-        <Note kind="bad" action={<Button small onClick={() => (failed ? window.location.reload() : void refetch())}>{failed ? "Reload the page" : "Try again"}</Button>}>
+        <Note kind="bad" action={<Button small onClick={() => void (failed ? reloadPage() : refetch())}>{failed ? "Reload the page" : "Try again"}</Button>}>
           The price history could not be loaded.{error && ` ${messageOf(error)}`}
         </Note>
       </section>

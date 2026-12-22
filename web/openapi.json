@@ -2737,16 +2737,45 @@
         ],
         "summary": "List Banlists",
         "operationId": "list_banlists_api_v1_banlists_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "details",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "With date, kind and size instead of the names only",
+              "default": false,
+              "title": "Details"
+            },
+            "description": "With date, kind and size instead of the names only"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array",
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/BanListInfo"
+                      }
+                    }
+                  ],
                   "title": "Response List Banlists Api V1 Banlists Get"
                 }
               }
@@ -2772,12 +2801,7 @@
               }
             }
           }
-        },
-        "security": [
-          {
-            "HTTPBearer": []
-          }
-        ]
+        }
       }
     },
     "/api/v1/banlists/{name}": {
@@ -2809,9 +2833,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Banlist Api V1 Banlists  Name  Get"
+                  "$ref": "#/components/schemas/BanListContent"
                 }
               }
             }
@@ -2877,9 +2899,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Save Banlist Api V1 Banlists  Name  Put"
+                  "$ref": "#/components/schemas/BanListContent"
                 }
               }
             }
@@ -4918,6 +4938,269 @@
         ]
       }
     },
+    "/api/v1/decks/summary": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Summarize Deck",
+        "description": "The summary of cards that need not be saved. Saves nothing.",
+        "operationId": "summarize_deck_api_v1_decks_summary_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckSummaryRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSummary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/decks/{filename}/summary": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Get Deck Summary",
+        "description": "What the deck consists of, whether a ban list allows it, and what is owned, missing and what that costs.",
+        "operationId": "get_deck_summary_api_v1_decks__filename__summary_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Collection file to count owned and missing copies from",
+              "title": "Collection"
+            },
+            "description": "Collection file to count owned and missing copies from"
+          },
+          {
+            "name": "storage",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only count copies in this storage (`__UNASSIGNED__` = none)",
+              "title": "Storage"
+            },
+            "description": "Only count copies in this storage (`__UNASSIGNED__` = none)"
+          },
+          {
+            "name": "banlist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A ban list, or a family such as `TCG` for its newest one; empty: no list. Default: the list chosen for the deck",
+              "title": "Banlist"
+            },
+            "description": "A ban list, or a family such as `TCG` for its newest one; empty: no list. Default: the list chosen for the deck"
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckSummary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/{filename}/pull-list": {
+      "get": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Get Pull List",
+        "description": "Which copies to take out of which storage for this deck, and which are missing.",
+        "operationId": "get_pull_list_api_v1_decks__filename__pull_list_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "Collection file, e.g. `main.json`",
+              "title": "Collection"
+            },
+            "description": "Collection file, e.g. `main.json`"
+          },
+          {
+            "name": "folder",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "description": "Folder path; `main` is the root, nested as `Tournament/2026`",
+              "default": "main",
+              "title": "Folder"
+            },
+            "description": "Folder path; `main` is the root, nested as `Tournament/2026`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/decks": {
       "get": {
         "tags": [
@@ -5050,6 +5333,37 @@
               "title": "Storage"
             },
             "description": "Only count copies in this storage (`__UNASSIGNED__` = none)"
+          },
+          {
+            "name": "summary",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Add what each deck consists of, whether it is allowed and what is missing",
+              "default": false,
+              "title": "Summary"
+            },
+            "description": "Add what each deck consists of, whether it is allowed and what is missing"
+          },
+          {
+            "name": "banlist",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 100
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With `summary`: the ban list for decks without a list of their own, as in `/decks/{filename}/summary`",
+              "title": "Banlist"
+            },
+            "description": "With `summary`: the ban list for decks without a list of their own, as in `/decks/{filename}/summary`"
           }
         ],
         "responses": {
@@ -5058,10 +5372,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/DeckSummaryModel"
-                  },
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeckListItem"
+                      }
+                    },
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/DeckInfo"
+                      }
+                    }
+                  ],
                   "title": "Response List Decks Api V1 Decks Get"
                 }
               }
@@ -5116,7 +5440,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckDetail"
+                  "$ref": "#/components/schemas/DeckPage"
                 }
               }
             }
@@ -5203,15 +5527,34 @@
         "summary": "Import Deck",
         "description": "Import a deck from YDK text or a YGOPRODeck link into ``folder``.",
         "operationId": "import_deck_api_v1_decks_import_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "preview",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Only say what would be saved",
+              "default": false,
+              "title": "Preview"
+            },
+            "description": "Only say what would be saved"
+          }
+        ],
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeckImportRequest"
+                "$ref": "#/components/schemas/DeckImportOptions"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "201": {
@@ -5219,7 +5562,191 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckDetail"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/DeckPage"
+                    },
+                    {
+                      "$ref": "#/components/schemas/DeckImportPreview"
+                    }
+                  ],
+                  "title": "Response Import Deck Api V1 Decks Import Post"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "With `preview`: nothing was saved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckImportPreview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/decks/bulk-move": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Move Decks",
+        "description": "Move several decks into one folder. A deck that cannot be moved stays where it is and is named in ``errors``.",
+        "operationId": "move_decks_api_v1_decks_bulk_move_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckBulkMoveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckBulkResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/decks/bulk-delete": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Delete Decks",
+        "description": "Delete several decks (admin). ``undo`` brings them back.",
+        "operationId": "delete_decks_api_v1_decks_bulk_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckBulkRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckBulkResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/decks/restore": {
+      "post": {
+        "tags": [
+          "decks"
+        ],
+        "summary": "Restore Decks",
+        "description": "Bring deleted decks back exactly as they were, with folder, tags, notes, cover, favorite and ban list.\n\nA deck whose name is taken by now is not brought back and is named in ``errors``.",
+        "operationId": "restore_decks_api_v1_decks_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeckRestoreRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckBulkResult"
                 }
               }
             }
@@ -5293,7 +5820,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckDetail"
+                  "$ref": "#/components/schemas/DeckPage"
                 }
               }
             }
@@ -5389,7 +5916,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckDetail"
+                  "$ref": "#/components/schemas/DeckPage"
                 }
               }
             }
@@ -5421,7 +5948,7 @@
           "decks"
         ],
         "summary": "Delete Deck",
-        "description": "Delete a deck (admin). The history keeps its cards.",
+        "description": "Delete a deck (admin). ``undo`` brings it back.",
         "operationId": "delete_deck_api_v1_decks__filename__delete",
         "security": [
           {
@@ -5457,7 +5984,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
+                  "$ref": "#/components/schemas/DeckDeleted"
                 }
               }
             }
@@ -5491,7 +6018,7 @@
           "decks"
         ],
         "summary": "Update Deck Metadata",
-        "description": "Favorite, tags, notes, format label and cover card.",
+        "description": "Favorite, tags, notes, format label, cover card and ban list.",
         "operationId": "update_deck_metadata_api_v1_decks__filename__metadata_patch",
         "security": [
           {
@@ -5526,7 +6053,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/DeckMetadataRequest"
+                "$ref": "#/components/schemas/DeckDetailsRequest"
               }
             }
           }
@@ -5537,7 +6064,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckSummaryModel"
+                  "$ref": "#/components/schemas/DeckInfo"
                 }
               }
             }
@@ -5616,7 +6143,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckDetail"
+                  "$ref": "#/components/schemas/DeckPage"
                 }
               }
             }
@@ -5695,7 +6222,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckDetail"
+                  "$ref": "#/components/schemas/DeckPage"
                 }
               }
             }
@@ -5774,7 +6301,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/DeckDetail"
+                  "$ref": "#/components/schemas/DeckPage"
                 }
               }
             }
@@ -6198,7 +6725,7 @@
           "decks"
         ],
         "summary": "Delete Deck Folder",
-        "description": "Delete a folder (admin). The history keeps every deleted deck.",
+        "description": "Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays.",
         "operationId": "delete_deck_folder_api_v1_deck_folders_delete",
         "security": [
           {
@@ -6238,7 +6765,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FolderDeleteResponse"
+                  "$ref": "#/components/schemas/DeckFolderDeleted"
                 }
               }
             }
@@ -16387,7 +16914,7 @@
           "backup"
         ],
         "summary": "Make Automatic Backup",
-        "description": "Make it now, for example after the one before the update failed. The answer is the job; see `/jobs`.",
+        "description": "Make one now, for example after the one before the update failed. It never takes the place of the last one from\nbefore an update. The answer is the job; see `/jobs`.",
         "operationId": "make_automatic_backup_api_v1_backup_automatic_post",
         "responses": {
           "202": {
@@ -18133,6 +18660,12 @@
             ],
             "title": "Bytes"
           },
+          "after_update": {
+            "type": "boolean",
+            "title": "After Update",
+            "description": "The first try failed, so it was made after the new version had started",
+            "default": false
+          },
           "problem": {
             "anyOf": [
               {
@@ -18143,7 +18676,7 @@
               }
             ],
             "title": "Problem",
-            "description": "Why there is none from before this update"
+            "description": "Why there is none of this update"
           }
         },
         "type": "object",
@@ -18233,6 +18766,149 @@
         ],
         "title": "BalanceOut",
         "description": "Where every known cent of cost is. ``difference`` is ``\"0.00\"`` unless there is a bug."
+      },
+      "BanListContent": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Type",
+            "description": "`classical` or `genesys` (points)"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "max_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Points"
+          },
+          "cards": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Cards",
+            "description": "Card id -> Forbidden, Limited, Semi-Limited, or points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cards"
+        ],
+        "title": "BanListContent"
+      },
+      "BanListInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family",
+            "description": "Name without the date"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "limits",
+              "points"
+            ],
+            "title": "Kind"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "own": {
+            "type": "boolean",
+            "title": "Own",
+            "description": "Saved by the owner; the automatic update never changes it"
+          },
+          "newest": {
+            "type": "boolean",
+            "title": "Newest",
+            "description": "The newest list of its family"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "max_points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Points"
+          },
+          "unclear": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unclear",
+            "description": "Why no deck can be called allowed under this list"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "family",
+          "kind",
+          "date",
+          "own",
+          "newest",
+          "cards",
+          "max_points"
+        ],
+        "title": "BanListInfo"
       },
       "BanlistSave": {
         "properties": {
@@ -19499,6 +20175,31 @@
           "deleted_scans"
         ],
         "title": "CardPictures"
+      },
+      "CardPrice": {
+        "properties": {
+          "amount": {
+            "type": "string",
+            "title": "Amount",
+            "description": "Decimal text: the cheapest printing"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "exact": {
+            "type": "boolean",
+            "title": "Exact",
+            "description": "False: only a price of the card is known, not of one of its printings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "currency",
+          "exact"
+        ],
+        "title": "CardPrice"
       },
       "CardPurchase": {
         "properties": {
@@ -22426,6 +23127,39 @@
         "type": "object",
         "title": "CsvInput"
       },
+      "CurveStep": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "level",
+              "rank",
+              "link"
+            ],
+            "title": "Kind"
+          },
+          "value": {
+            "type": "integer",
+            "title": "Value"
+          },
+          "main": {
+            "type": "integer",
+            "title": "Main"
+          },
+          "extra": {
+            "type": "integer",
+            "title": "Extra"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "value",
+          "main",
+          "extra"
+        ],
+        "title": "CurveStep"
+      },
       "CustomCardCreate": {
         "properties": {
           "name": {
@@ -22627,6 +23361,239 @@
         ],
         "title": "Decision"
       },
+      "DeckArchetype": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards",
+            "description": "Different cards"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies",
+            "description": "In the Main and Extra Deck"
+          },
+          "main": {
+            "type": "integer",
+            "title": "Main"
+          },
+          "extra": {
+            "type": "integer",
+            "title": "Extra"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "cards",
+          "copies",
+          "main",
+          "extra"
+        ],
+        "title": "DeckArchetype"
+      },
+      "DeckBulkError": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": "main"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filename",
+          "error"
+        ],
+        "title": "DeckBulkError"
+      },
+      "DeckBulkMoveRequest": {
+        "properties": {
+          "decks": {
+            "items": {
+              "$ref": "#/components/schemas/DeckRef"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Decks"
+          },
+          "destination_folder": {
+            "type": "string",
+            "title": "Destination Folder"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decks",
+          "destination_folder"
+        ],
+        "title": "DeckBulkMoveRequest"
+      },
+      "DeckBulkRequest": {
+        "properties": {
+          "decks": {
+            "items": {
+              "$ref": "#/components/schemas/DeckRef"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Decks"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "decks"
+        ],
+        "title": "DeckBulkRequest"
+      },
+      "DeckBulkResult": {
+        "properties": {
+          "done": {
+            "items": {
+              "$ref": "#/components/schemas/DeckRef"
+            },
+            "type": "array",
+            "title": "Done",
+            "description": "Where the decks are now, or were"
+          },
+          "errors": {
+            "items": {
+              "$ref": "#/components/schemas/DeckBulkError"
+            },
+            "type": "array",
+            "title": "Errors",
+            "description": "These decks are unchanged"
+          },
+          "undo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undo",
+            "description": "After deleting: what `POST /decks/restore` takes to bring the decks back",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "done",
+          "errors"
+        ],
+        "title": "DeckBulkResult"
+      },
+      "DeckCard": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "main": {
+            "type": "integer",
+            "title": "Main"
+          },
+          "extra": {
+            "type": "integer",
+            "title": "Extra"
+          },
+          "side": {
+            "type": "integer",
+            "title": "Side"
+          },
+          "owned": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned",
+            "description": "Copies in the collection; null: no collection was chosen"
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
+          },
+          "allowed": {
+            "type": "integer",
+            "title": "Allowed",
+            "description": "Copies the list allows; 3 without a list"
+          },
+          "points": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Points",
+            "description": "Per copy, only for a points list"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardPrice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "main",
+          "extra",
+          "side",
+          "owned",
+          "missing",
+          "allowed",
+          "points",
+          "price"
+        ],
+        "title": "DeckCard",
+        "description": "One card of the deck. Alternate artworks count as their card."
+      },
       "DeckChoices": {
         "properties": {
           "banlist": {
@@ -22664,7 +23631,9 @@
         "properties": {
           "main": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22672,7 +23641,9 @@
           },
           "extra": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22680,7 +23651,9 @@
           },
           "side": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22690,11 +23663,58 @@
         "type": "object",
         "title": "DeckContent"
       },
+      "DeckCounts": {
+        "properties": {
+          "main": {
+            "type": "integer",
+            "title": "Main"
+          },
+          "extra": {
+            "type": "integer",
+            "title": "Extra"
+          },
+          "side": {
+            "type": "integer",
+            "title": "Side"
+          },
+          "monsters": {
+            "type": "integer",
+            "title": "Monsters",
+            "description": "In the Main Deck, like `spells` and `traps`"
+          },
+          "spells": {
+            "type": "integer",
+            "title": "Spells"
+          },
+          "traps": {
+            "type": "integer",
+            "title": "Traps"
+          },
+          "unknown": {
+            "type": "integer",
+            "title": "Unknown",
+            "description": "Copies in the whole deck that the card catalog does not know"
+          }
+        },
+        "type": "object",
+        "required": [
+          "main",
+          "extra",
+          "side",
+          "monsters",
+          "spells",
+          "traps",
+          "unknown"
+        ],
+        "title": "DeckCounts"
+      },
       "DeckCreateRequest": {
         "properties": {
           "main": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22702,7 +23722,9 @@
           },
           "extra": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22710,7 +23732,9 @@
           },
           "side": {
             "items": {
-              "type": "integer"
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
             },
             "type": "array",
             "maxItems": 200,
@@ -22736,167 +23760,29 @@
         ],
         "title": "DeckCreateRequest"
       },
-      "DeckDetail": {
+      "DeckDeleted": {
         "properties": {
-          "main": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "maxItems": 200,
-            "title": "Main"
-          },
-          "extra": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "maxItems": 200,
-            "title": "Extra"
-          },
-          "side": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "maxItems": 200,
-            "title": "Side"
-          },
-          "revision": {
+          "message": {
             "type": "string",
-            "title": "Revision",
-            "description": "Send it as `If-Match` when you replace the deck"
+            "title": "Message"
           },
-          "folder": {
-            "type": "string",
-            "title": "Folder"
-          },
-          "filename": {
-            "type": "string",
-            "title": "Filename"
-          },
-          "name": {
-            "type": "string",
-            "title": "Name"
-          },
-          "metadata": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/DeckSummaryModel"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "warnings": {
+          "undo": {
             "items": {
               "type": "string"
             },
             "type": "array",
-            "title": "Warnings"
-          },
-          "unknown_card_ids": {
-            "items": {
-              "type": "integer"
-            },
-            "type": "array",
-            "title": "Unknown Card Ids"
+            "title": "Undo",
+            "description": "What `POST /decks/restore` takes to bring the deck back"
           }
         },
         "type": "object",
         "required": [
-          "revision",
-          "folder",
-          "filename",
-          "name"
+          "message",
+          "undo"
         ],
-        "title": "DeckDetail"
+        "title": "DeckDeleted"
       },
-      "DeckDuplicateRequest": {
-        "properties": {
-          "new_name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "New Name"
-          },
-          "target_folder": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Target Folder"
-          }
-        },
-        "type": "object",
-        "title": "DeckDuplicateRequest"
-      },
-      "DeckImportRequest": {
-        "properties": {
-          "folder": {
-            "type": "string",
-            "title": "Folder",
-            "default": "main"
-          },
-          "name": {
-            "anyOf": [
-              {
-                "type": "string",
-                "maxLength": 120
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Name",
-            "description": "Deck name; defaults to the YGOPRODeck title"
-          },
-          "ydk": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Ydk",
-            "description": "YDK file content"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Url",
-            "description": "https://ygoprodeck.com/deck/... link"
-          },
-          "overwrite": {
-            "type": "boolean",
-            "title": "Overwrite",
-            "description": "Replace an existing deck of the same name",
-            "default": false
-          }
-        },
-        "type": "object",
-        "title": "DeckImportRequest"
-      },
-      "DeckMetadataRequest": {
+      "DeckDetailsRequest": {
         "properties": {
           "favorite": {
             "anyOf": [
@@ -22959,40 +23845,259 @@
             ],
             "title": "Cover Card Id",
             "description": "null resets to the default cover"
+          },
+          "banlist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banlist",
+            "description": "A list, or a family such as `TCG` for its newest list; empty: no list; null: back to never chosen"
           }
         },
         "type": "object",
-        "title": "DeckMetadataRequest"
+        "title": "DeckDetailsRequest"
       },
-      "DeckMoveRequest": {
-        "properties": {
-          "destination_folder": {
-            "type": "string",
-            "title": "Destination Folder"
-          }
-        },
-        "type": "object",
-        "required": [
-          "destination_folder"
-        ],
-        "title": "DeckMoveRequest"
-      },
-      "DeckRenameRequest": {
+      "DeckDuplicateRequest": {
         "properties": {
           "new_name": {
-            "type": "string",
-            "maxLength": 120,
-            "minLength": 1,
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "New Name"
+          },
+          "target_folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target Folder"
+          }
+        },
+        "type": "object",
+        "title": "DeckDuplicateRequest"
+      },
+      "DeckFolderDeleted": {
+        "properties": {
+          "deleted": {
+            "type": "string",
+            "title": "Deleted"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "moved": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Moved"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left",
+            "description": "What is still in the folder, as paths inside it"
+          },
+          "errors": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Errors",
+            "description": "Decks that could not be moved or deleted: `folder`, `filename` and `error`",
+            "default": []
+          },
+          "folder_stays": {
+            "type": "boolean",
+            "title": "Folder Stays",
+            "description": "Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted"
+          },
+          "undo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Undo",
+            "description": "What `POST /decks/restore` takes to bring the deleted decks and their folders back"
           }
         },
         "type": "object",
         "required": [
-          "new_name"
+          "deleted",
+          "mode",
+          "moved",
+          "left",
+          "folder_stays",
+          "undo"
         ],
-        "title": "DeckRenameRequest"
+        "title": "DeckFolderDeleted"
       },
-      "DeckSummaryModel": {
+      "DeckImportOptions": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": "main"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "Deck name; defaults to the YGOPRODeck title"
+          },
+          "ydk": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ydk",
+            "description": "YDK file content"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url",
+            "description": "https://ygoprodeck.com/deck/... link"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "title": "Overwrite",
+            "description": "Replace an existing deck of the same name",
+            "default": false
+          },
+          "keep_both": {
+            "type": "boolean",
+            "title": "Keep Both",
+            "description": "If the name is taken, save under a free one instead of refusing",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "DeckImportOptions"
+      },
+      "DeckImportPreview": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "exists": {
+            "type": "boolean",
+            "title": "Exists",
+            "description": "A deck with this name is already in the folder"
+          },
+          "free_name": {
+            "type": "string",
+            "title": "Free Name",
+            "description": "The name `keep_both` would use"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "known": {
+            "type": "integer",
+            "title": "Known",
+            "description": "Copies the card catalog knows"
+          },
+          "unknown_card_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Unknown Card Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "folder",
+          "exists",
+          "free_name",
+          "total",
+          "known",
+          "unknown_card_ids"
+        ],
+        "title": "DeckImportPreview",
+        "description": "What an import would save. Nothing has been saved."
+      },
+      "DeckInfo": {
         "properties": {
           "key": {
             "type": "string",
@@ -23071,6 +24176,30 @@
             "type": "number",
             "title": "Updated At",
             "default": 0.0
+          },
+          "chosen_cover_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen Cover Id",
+            "description": "null: `cover_card_id` is only the default"
+          },
+          "banlist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banlist",
+            "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
           }
         },
         "type": "object",
@@ -23086,7 +24215,767 @@
           "owned_count",
           "ownership_pct"
         ],
-        "title": "DeckSummaryModel"
+        "title": "DeckInfo"
+      },
+      "DeckLegality": {
+        "properties": {
+          "banlist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banlist",
+            "description": "The list that was used; null: none was chosen"
+          },
+          "family": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family",
+            "description": "For example `TCG`"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "Date of the list"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "legal",
+              "not_legal",
+              "within_limits",
+              "not_checked"
+            ],
+            "title": "State",
+            "description": "`legal`: everything was checked. `within_limits`: the list allows the deck, but whether all its cards belong to the format was not checked. `not_checked`: no list was chosen, or `reason`"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "What was not checked, as a sentence"
+          },
+          "problems": {
+            "items": {
+              "$ref": "#/components/schemas/DeckProblem"
+            },
+            "type": "array",
+            "title": "Problems",
+            "description": "Wrong sections, sizes and copies are named without a list too"
+          },
+          "genesys": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GenesysPoints"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "unavailable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unavailable",
+            "description": "The deck asks for this list, but the server does not have it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "banlist",
+          "family",
+          "date",
+          "state",
+          "problems"
+        ],
+        "title": "DeckLegality"
+      },
+      "DeckListItem": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name"
+          },
+          "main_count": {
+            "type": "integer",
+            "title": "Main Count"
+          },
+          "extra_count": {
+            "type": "integer",
+            "title": "Extra Count"
+          },
+          "side_count": {
+            "type": "integer",
+            "title": "Side Count"
+          },
+          "total_count": {
+            "type": "integer",
+            "title": "Total Count"
+          },
+          "owned_count": {
+            "type": "integer",
+            "title": "Owned Count"
+          },
+          "ownership_pct": {
+            "type": "number",
+            "title": "Ownership Pct"
+          },
+          "cover_card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Id"
+          },
+          "favorite": {
+            "type": "boolean",
+            "title": "Favorite",
+            "default": false
+          },
+          "tags": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Tags"
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          },
+          "format_label": {
+            "type": "string",
+            "title": "Format Label",
+            "default": ""
+          },
+          "updated_at": {
+            "type": "number",
+            "title": "Updated At",
+            "default": 0.0
+          },
+          "chosen_cover_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chosen Cover Id",
+            "description": "null: `cover_card_id` is only the default"
+          },
+          "banlist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banlist",
+            "description": "List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckSummary"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: see `unreadable`"
+          },
+          "unreadable": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unreadable",
+            "description": "Why the file of this deck cannot be read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key",
+          "folder",
+          "filename",
+          "display_name",
+          "main_count",
+          "extra_count",
+          "side_count",
+          "total_count",
+          "owned_count",
+          "ownership_pct",
+          "summary"
+        ],
+        "title": "DeckListItem"
+      },
+      "DeckMoney": {
+        "properties": {
+          "amount": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Amount",
+            "description": "Decimal text; null: no price is known at all"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "unpriced": {
+            "type": "integer",
+            "title": "Unpriced",
+            "description": "Copies without a known price. They are not in `amount`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amount",
+          "currency",
+          "unpriced"
+        ],
+        "title": "DeckMoney"
+      },
+      "DeckMoveRequest": {
+        "properties": {
+          "destination_folder": {
+            "type": "string",
+            "title": "Destination Folder"
+          }
+        },
+        "type": "object",
+        "required": [
+          "destination_folder"
+        ],
+        "title": "DeckMoveRequest"
+      },
+      "DeckOwned": {
+        "properties": {
+          "needed": {
+            "type": "integer",
+            "title": "Needed"
+          },
+          "owned": {
+            "type": "integer",
+            "title": "Owned"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing"
+          },
+          "share": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share",
+            "description": "0 to 1; null for an empty deck"
+          }
+        },
+        "type": "object",
+        "required": [
+          "needed",
+          "owned",
+          "missing",
+          "share"
+        ],
+        "title": "DeckOwned"
+      },
+      "DeckPage": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "description": "Send it as `If-Match` when you replace the deck"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "metadata": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "unknown_card_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Unknown Card Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "revision",
+          "folder",
+          "filename",
+          "name"
+        ],
+        "title": "DeckPage"
+      },
+      "DeckProblem": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "enum": [
+              "too_many",
+              "not_allowed",
+              "not_in_format",
+              "too_many_points",
+              "wrong_section",
+              "too_few_cards",
+              "too_many_cards",
+              "unknown_card"
+            ],
+            "title": "Code"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "section": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "main",
+                  "extra",
+                  "side"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section"
+          },
+          "found": {
+            "type": "integer",
+            "title": "Found"
+          },
+          "allowed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed",
+            "description": "The most copies, cards or points; for `too_few_cards` the fewest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "found"
+        ],
+        "title": "DeckProblem"
+      },
+      "DeckRef": {
+        "properties": {
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": "main"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "filename"
+        ],
+        "title": "DeckRef"
+      },
+      "DeckRenameRequest": {
+        "properties": {
+          "new_name": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "New Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "new_name"
+        ],
+        "title": "DeckRenameRequest"
+      },
+      "DeckRestoreRequest": {
+        "properties": {
+          "undo": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "minItems": 1,
+            "title": "Undo",
+            "description": "`undo` of the answer to the deletion"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "undo"
+        ],
+        "title": "DeckRestoreRequest"
+      },
+      "DeckSummary": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/DeckCounts"
+          },
+          "archetypes": {
+            "items": {
+              "$ref": "#/components/schemas/DeckArchetype"
+            },
+            "type": "array",
+            "title": "Archetypes",
+            "description": "Most frequent first. The catalog knows one archetype per card; cards without one are not listed"
+          },
+          "main_archetype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Main Archetype",
+            "description": "The most frequent archetype, if it has at least 4 copies"
+          },
+          "curve": {
+            "items": {
+              "$ref": "#/components/schemas/CurveStep"
+            },
+            "type": "array",
+            "title": "Curve"
+          },
+          "hand_traps": {
+            "$ref": "#/components/schemas/HandTraps"
+          },
+          "opening_hand": {
+            "$ref": "#/components/schemas/OpeningHand"
+          },
+          "key_cards": {
+            "items": {
+              "$ref": "#/components/schemas/KeyCard"
+            },
+            "type": "array",
+            "title": "Key Cards",
+            "description": "At most 6: the chosen cover, the main archetype, the Extra Deck, then the rest, each by copies"
+          },
+          "legality": {
+            "$ref": "#/components/schemas/DeckLegality"
+          },
+          "owned": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckOwned"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null: no collection was chosen"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/MissingCard"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "missing_cost": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cheapest printing of every missing copy"
+          },
+          "card_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Card Ids"
+          },
+          "automatic_text": {
+            "type": "string",
+            "title": "Automatic Text",
+            "description": "At most two sentences built from the numbers. May be empty"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeckMoney"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Every copy at its cheapest printing. Not in the deck list"
+          },
+          "cards": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DeckCard"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cards",
+            "description": "Not in the deck list"
+          }
+        },
+        "type": "object",
+        "required": [
+          "counts",
+          "archetypes",
+          "main_archetype",
+          "curve",
+          "hand_traps",
+          "opening_hand",
+          "key_cards",
+          "legality",
+          "owned",
+          "missing",
+          "missing_cost",
+          "card_ids",
+          "automatic_text"
+        ],
+        "title": "DeckSummary",
+        "description": "Counted from the cards; nothing here is an opinion about the deck."
+      },
+      "DeckSummaryRequest": {
+        "properties": {
+          "main": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Main"
+          },
+          "extra": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Extra"
+          },
+          "side": {
+            "items": {
+              "type": "integer",
+              "maximum": 2147483648.0,
+              "minimum": 1.0
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Side"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          },
+          "banlist": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Banlist"
+          },
+          "cover_card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cover Card Id"
+          }
+        },
+        "type": "object",
+        "title": "DeckSummaryRequest",
+        "description": "Cards that need not be saved."
       },
       "DeviceSession": {
         "properties": {
@@ -24209,35 +26098,6 @@
         ],
         "title": "FolderCreateRequest"
       },
-      "FolderDeleteResponse": {
-        "properties": {
-          "deleted": {
-            "type": "string",
-            "title": "Deleted"
-          },
-          "mode": {
-            "type": "string",
-            "title": "Mode"
-          },
-          "moved": {
-            "items": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Moved"
-          }
-        },
-        "type": "object",
-        "required": [
-          "deleted",
-          "mode",
-          "moved"
-        ],
-        "title": "FolderDeleteResponse"
-      },
       "FolderNodeModel": {
         "properties": {
           "path": {
@@ -24274,6 +26134,18 @@
             "type": "string",
             "title": "Description",
             "default": ""
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Only on `main`: why notes, tags and folder colours are missing right now"
           },
           "children": {
             "items": {
@@ -24359,6 +26231,52 @@
           "path"
         ],
         "title": "FolderStyleRequest"
+      },
+      "GenesysPoints": {
+        "properties": {
+          "points": {
+            "type": "integer",
+            "title": "Points"
+          },
+          "limit": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Limit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "points",
+          "limit"
+        ],
+        "title": "GenesysPoints"
+      },
+      "HandTraps": {
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/NamedCopies"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copies",
+          "cards"
+        ],
+        "title": "HandTraps"
       },
       "HistoryStatus": {
         "properties": {
@@ -24592,11 +26510,19 @@
             },
             "type": "array",
             "title": "Imports"
+          },
+          "unreadable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unreadable"
           }
         },
         "type": "object",
         "required": [
-          "imports"
+          "imports",
+          "unreadable"
         ],
         "title": "ImportList"
       },
@@ -25171,6 +27097,18 @@
             "type": "integer",
             "title": "Now",
             "description": "Copies in the collection now"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After",
+            "description": "Copies after saving them; null if a question comes first"
           }
         },
         "type": "object",
@@ -25181,6 +27119,43 @@
         ],
         "title": "KeptStack",
         "description": "A stack that the kept edits change."
+      },
+      "KeyCard": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "null: the card catalog does not know this card"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "image_id": {
+            "type": "integer",
+            "title": "Image Id",
+            "description": "The artwork the deck uses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "copies",
+          "image_id"
+        ],
+        "title": "KeyCard"
       },
       "LastChanges": {
         "properties": {
@@ -25820,6 +27795,48 @@
         ],
         "title": "MessageResponse"
       },
+      "MissingCard": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardPrice"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "For one copy; null: unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "quantity",
+          "price"
+        ],
+        "title": "MissingCard"
+      },
       "MoneyOut": {
         "properties": {
           "currency": {
@@ -25922,6 +27939,37 @@
           "collection"
         ],
         "title": "MutationResponse"
+      },
+      "NamedCopies": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "null: the card catalog does not know this card"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "copies"
+        ],
+        "title": "NamedCopies"
       },
       "NeutralPicture": {
         "properties": {
@@ -26571,6 +28619,56 @@
           "type"
         ],
         "title": "OpeningEventOut"
+      },
+      "OpeningHand": {
+        "properties": {
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "monster": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monster"
+          },
+          "spell_or_trap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Spell Or Trap"
+          },
+          "hand_trap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Hand Trap"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cards",
+          "monster",
+          "spell_or_trap",
+          "hand_trap"
+        ],
+        "title": "OpeningHand",
+        "description": "Chance (0 to 1) of at least one such card; null: the Main Deck is smaller than the hand."
       },
       "OpeningList": {
         "properties": {
@@ -28767,6 +30865,185 @@
         ],
         "title": "ProductOut"
       },
+      "PullEntry": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "card_name": {
+            "type": "string",
+            "title": "Card Name"
+          },
+          "quantity_to_pull": {
+            "type": "integer",
+            "title": "Quantity To Pull"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "condition": {
+            "type": "string",
+            "title": "Condition"
+          },
+          "first_edition": {
+            "type": "boolean",
+            "title": "First Edition"
+          },
+          "storage_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Location",
+            "description": "null: in no storage"
+          },
+          "storage_position": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Position"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "card_name",
+          "quantity_to_pull",
+          "set_code",
+          "rarity",
+          "language",
+          "condition",
+          "first_edition",
+          "storage_location",
+          "storage_position"
+        ],
+        "title": "PullEntry"
+      },
+      "PullGroup": {
+        "properties": {
+          "storage_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Location"
+          },
+          "total_cards": {
+            "type": "integer",
+            "title": "Total Cards"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/PullEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "storage_location",
+          "total_cards",
+          "entries"
+        ],
+        "title": "PullGroup"
+      },
+      "PullList": {
+        "properties": {
+          "total_cards_needed": {
+            "type": "integer",
+            "title": "Total Cards Needed"
+          },
+          "total_cards_owned": {
+            "type": "integer",
+            "title": "Total Cards Owned"
+          },
+          "total_cards_missing": {
+            "type": "integer",
+            "title": "Total Cards Missing"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/PullGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "missing_cards": {
+            "items": {
+              "$ref": "#/components/schemas/PullMissing"
+            },
+            "type": "array",
+            "title": "Missing Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total_cards_needed",
+          "total_cards_owned",
+          "total_cards_missing",
+          "groups",
+          "missing_cards"
+        ],
+        "title": "PullList",
+        "description": "Which copies to take out of which storage for a deck."
+      },
+      "PullMissing": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "card_name": {
+            "type": "string",
+            "title": "Card Name"
+          },
+          "needed": {
+            "type": "integer",
+            "title": "Needed"
+          },
+          "owned": {
+            "type": "integer",
+            "title": "Owned"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "card_name",
+          "needed",
+          "owned",
+          "missing"
+        ],
+        "title": "PullMissing"
+      },
       "PullOut": {
         "properties": {
           "id": {
@@ -29759,6 +32036,18 @@
             "type": "boolean",
             "title": "Left Over",
             "description": "The edits are saved, but their recovery file could not be removed: do not save it again"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For `POST /undo`. Null if they also changed something that is no copy"
           }
         },
         "type": "object",
@@ -33165,6 +35454,18 @@
             "title": "Reason",
             "description": "Why not",
             "default": ""
+          },
+          "undo_first": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo First",
+            "description": "The later change of the same cards that has to be undone before"
           }
         },
         "type": "object",

@@ -1,10 +1,11 @@
 import { useEffect } from "react";
 import { useRouteError } from "react-router";
 
-import { checkConnection, onConnectionRestored } from "../api/connection";
+import { checkConnection, isConnectionLost, onConnectionRestored } from "../api/connection";
 import { ApiError, ConnectionError } from "../api/errors";
 import { Button, ButtonLink } from "../ui/Button";
 import { Empty, Page } from "../ui/Page";
+import { reloadPage } from "../ui/reloadPage";
 
 export function NotFound() {
   return (
@@ -22,22 +23,38 @@ export function ErrorPage() {
   useEffect(() => console.error(error), [error]);
   useEffect(() => {
     if (!isMissingFile(error)) return;
-    void checkConnection();
-    return onConnectionRestored(() => window.location.reload()); // a browser never asks twice for a failed module
+    // A browser never asks twice for a failed module.
+    void checkConnection().then(() => !isConnectionLost() && reloadOnce());
+    return onConnectionRestored(() => void reloadPage());
   }, [error]);
   const { title, text } = explain(error);
   return (
     <Page title={title}>
-      <Empty icon="warning" title={text} action={<Button look="main" onClick={() => window.location.reload()}>Reload the page</Button>}>
+      <Empty icon="warning" title={text} action={<Button look="main" onClick={() => void reloadPage()}>Reload the page</Button>}>
         Your collection is not affected.
       </Empty>
     </Page>
   );
 }
 
+const RELOADED = "openyugi-reloaded";
+const AGAIN_AFTER_MS = 60_000;
+
+/** The server is there, so the file is new or the browser wrong about it. If it is missing again, somebody has to look. */
+function reloadOnce(): void {
+  try {
+    if (Date.now() - Number(sessionStorage.getItem(RELOADED)) < AGAIN_AFTER_MS) return;
+    sessionStorage.setItem(RELOADED, `${Date.now()}`);
+  } catch {
+    return; // nothing would end it
+  }
+  void reloadPage();
+}
+
 /** Each page is its own file. It is missing without a connection, and after an update for a page that was open before. */
 function isMissingFile(error: unknown): boolean {
-  return error instanceof TypeError && /module|import/i.test(error.message);
+  if (!(error instanceof Error)) return false;
+  return (error instanceof TypeError && /module|import/i.test(error.message)) || error.message.startsWith("Unable to preload CSS"); // from Vite
 }
 
 function explain(error: unknown): { title: string; text: string } {

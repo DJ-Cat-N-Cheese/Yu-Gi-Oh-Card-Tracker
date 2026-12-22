@@ -22,7 +22,7 @@ from src.services.import_drafts.plan import RowPlan, Status, proposed_product
 from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import format_amount
-from src.services.ledger.process_lock import LockTimeout
+from src.core.process_lock import LockTimeout
 from src.services.sealed.products import ProductInput, SealedProduct
 
 T = TypeVar("T")
@@ -265,6 +265,7 @@ class RowOut(BaseModel):
 
 class ImportList(BaseModel):
     imports: List[ImportHead]
+    unreadable: List[str]  # ids of damaged drafts: nothing to show, but they can be thrown away
 
 
 class RowList(BaseModel):
@@ -399,7 +400,8 @@ async def create_import(data: ImportInput, key: Optional[str] = IdempotencyKey) 
 async def list_imports() -> ImportList:
     """Newest first."""
     heads = await _do(drafts.import_draft_service.list)
-    return ImportList(imports=[ImportHead(**ImportHead.values(head)) for head in heads])
+    return ImportList(imports=[ImportHead(**ImportHead.values(head)) for head in heads],
+                      unreadable=await _do(drafts.import_draft_service.unreadable))
 
 
 @router.get("/imports/{import_id}", response_model=ImportOut)

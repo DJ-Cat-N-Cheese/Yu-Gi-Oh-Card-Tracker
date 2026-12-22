@@ -7,15 +7,13 @@ import type { Library } from "../../data/library";
 import { today } from "../../data/money";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { AmountField, DateField, readAmount, TextField } from "../../ui/Field";
+import { AmountField, DateField, TextField } from "../../ui/Field";
 import { Loading } from "../../ui/Loading";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { say } from "../../ui/say";
-import { fieldsReady, useField } from "../../ui/useField";
+import { fieldsReady } from "../../ui/useField";
+import { useAmount, useDay } from "../../ui/useReadField";
 import { fullCardQuery, printingWords, type Schemas, variantOf } from "./queries";
-
-/** Until the shared field no longer reads "12€50" as 1,250 euro, only amounts that can mean one thing. */
-const PLAIN = /^\s*€?\s*\d+([.,]\d{1,2})?\s*€?\s*$/;
 
 /** An own price for a printing that no source knows, or knows wrong. */
 export function EnterPriceDialog({ open, onClose, ...rest }: { open: boolean; onClose: () => void; library: Library; card: number; printing: number }) {
@@ -25,8 +23,8 @@ export function EnterPriceDialog({ open, onClose, ...rest }: { open: boolean; on
 function PriceForm({ library, card, printing, onClose }: { library: Library; card: number; printing: number; onClose: () => void }) {
   const id = library.cards.id[card]!;
   const full = useQuery(fullCardQuery(id));
-  const amount = useField("", (text) => (PLAIN.test(text) && (readAmount(text) ?? 0) > 0 ? undefined : "Enter an amount, for example 12.50"));
-  const day = useField(today(), (text) => (!/^\d{4}-\d\d-\d\d$/.test(text) ? "Enter a date, for example 22.12.2026" : text > today() ? "This day has not come yet" : undefined));
+  const amount = useAmount({ check: (cents) => (cents > 0 ? undefined : "Enter an amount above 0") });
+  const day = useDay({ start: today(), past: true });
   const [place, setPlace] = useState("");
   const change = useChange<Schemas["PricePointIn"], unknown>({
     send: (body, once) => take(api.POST("/api/v1/prices/points", { body, headers: once })),
@@ -45,7 +43,7 @@ function PriceForm({ library, card, printing, onClose }: { library: Library; car
     const from = place.trim();
     const isLink = /^https?:\/\/\S+$/i.test(from);
     change.run({
-      subject: { kind: "variant", card_id: String(id), variant_id: variant }, source: "manual", currency: "EUR", price: readAmount(amount.value)! / 100, observed_at: day.value, price_type: "trend",
+      subject: { kind: "variant", card_id: String(id), variant_id: variant }, source: "manual", currency: "EUR", price: amount.value! / 100, observed_at: day.value!, price_type: "trend",
       ...(isLink && { source_url: from }), ...(from && !isLink && { extra: { note: from } }),
     });
   };

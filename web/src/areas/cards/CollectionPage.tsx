@@ -31,6 +31,7 @@ import { Bone, LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
 import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
+import { reloadPage } from "../../ui/reloadPage";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
@@ -50,7 +51,7 @@ const windows = loadLater(() => import("./windows"));
 
 /** The collection as pictures or lines. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
 export function Component() {
-  const { library, error, pricesError, retry, open } = useOpenLibrary();
+  const { library, error, pricesError, retry, open, isOld } = useOpenLibrary();
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
   const [window_, setWindow] = useState<"breakdown" | "move">();
@@ -158,6 +159,7 @@ export function Component() {
   ];
   return (
     <Page
+      isOld={isOld}
       title="Collection"
       actions={
         <div className="cards-top">
@@ -244,7 +246,7 @@ export function Component() {
         </>
       )}
       {filters.dialogs}
-      {failed && window_ && <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>}
+      {failed && window_ && <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>}
       {more && (
         <>
           <more.Breakdown open={window_ === "breakdown"} library={library} stacks={inStacks} filter={filter} onFilter={setFilter} onClose={() => setWindow(undefined)} />

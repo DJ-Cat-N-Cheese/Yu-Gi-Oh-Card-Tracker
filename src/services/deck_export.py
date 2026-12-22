@@ -12,6 +12,7 @@ import json
 from dataclasses import asdict, dataclass, field
 from typing import Dict, Iterable, List, Optional
 
+from src.core import ydk
 from src.core.models import ApiCard, Collection, Deck
 from src.services.deck_analytics import compute_filtered_owned_map
 
@@ -25,28 +26,7 @@ def parse_ydk(text: str, name: str = "Imported Deck") -> Deck:
     """Parse ``.ydk`` text (``#main``/``#extra``/``!side``) like ``PersistenceManager.load_deck``."""
     if len(text.encode("utf-8")) > MAX_YDK_BYTES:
         raise ValueError("YDK text is too large")
-    deck = Deck(name=name)
-    section = "main"
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line:
-            continue
-        if line.startswith("#"):
-            low = line.lower()
-            if "main" in low:
-                section = "main"
-            elif "extra" in low:
-                section = "extra"
-            elif "side" in low:
-                section = "side"
-            continue
-        if line.startswith("!"):
-            if "side" in line.lower():
-                section = "side"
-            continue
-        if line.isdigit():
-            getattr(deck, section).append(int(line))
-    return deck
+    return Deck(name=name, **ydk.read_sections(text))
 
 
 def deck_to_ydk(deck: Deck) -> str:

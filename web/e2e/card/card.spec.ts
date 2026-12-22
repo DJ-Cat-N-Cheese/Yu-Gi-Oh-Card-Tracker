@@ -234,6 +234,12 @@ test("an own price, a deck and a correction are sent as entered", async ({ page 
   const price = page.getByRole("dialog", { name: "Enter a price" });
   await price.getByRole("button", { name: "Save price" }).click();
   await expect(price.getByText("Enter an amount, for example 12.50")).toBeVisible();
+  for (const unclear of ["12€50", "12 50"]) { // never read as 1,250 euro
+    await price.getByLabel("Price for one copy").fill(unclear);
+    await price.getByRole("button", { name: "Save price" }).click();
+    await expect(price.getByLabel("Price for one copy")).toHaveAttribute("aria-invalid", "true");
+  }
+  expect(sent).toEqual({});
   await price.getByLabel("Price for one copy").fill("12,50");
   await price.getByRole("button", { name: "Save price" }).click();
   await done(page, "Price saved");

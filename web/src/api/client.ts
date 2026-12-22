@@ -23,6 +23,22 @@ async function trackedFetch(request: Request): Promise<Response> {
   return response;
 }
 
+let arrivedAt = 0;
+/** When the last piece of an answer arrived, as `performance.now()`. What waits for a slow line should not give up. */
+export const lastArrival = (): number => arrivedAt;
+
+async function wholeText(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return response.text();
+  const decoder = new TextDecoder();
+  let text = "";
+  for (let part = await reader.read(); !part.done; part = await reader.read()) {
+    arrivedAt = performance.now();
+    text += decoder.decode(part.value, { stream: true });
+  }
+  return text + decoder.decode();
+}
+
 type Values = Record<string, unknown>;
 interface Call {
   params?: { path?: Values; query?: Values; header?: Values };
@@ -53,7 +69,7 @@ const send = (method: string) => async (template: string, { params, body, header
       method, headers: all, signal, keepalive, body: body === undefined ? null : isForm ? body : JSON.stringify(body),
     }),
   );
-  const text = await response.text();
+  const text = await wholeText(response);
   if (response.ok) return { data: text ? JSON.parse(text) : undefined, response };
   let error: unknown = text;
   try {

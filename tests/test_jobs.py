@@ -80,7 +80,7 @@ def test_a_version_runs_once_and_tells_its_progress(services):
     work = Counting()
     try:
         service = services(JobKind("count", "Counting", work, version=1))
-        until(lambda: service.list()[0].state == "done")
+        until(lambda: heard and heard[-1][2] == "done")  # told after it is saved
     finally:
         live.disconnect(receiver)
     [run] = service.list()
@@ -148,6 +148,59 @@ def test_a_damaged_state_starts_anew(services, tmp_path, content):
     service = services(JobKind("count", "Counting", work, version=1))
     until(lambda: service.list() and service.list()[0].state == "done")
     assert work.starts == [None]
+
+
+STORED = {"schema_version": 1, "id": "group-1", "version": 1, "state": "running", "total": 5, "done": 3, "counts": {"even": 2}, "position": 3,
+          "error": None, "started_at": "2026-12-22T00:00:00+00:00", "ended_at": None}
+
+
+@pytest.mark.parametrize("wrong", [{"state": "sleeping"}, {"done": "3"}, {"counts": {"even": "x"}}, {"counts": [1]}, {"id": 7}, {"total": "many"}])
+def test_a_wrong_value_starts_anew_and_hides_no_other_job(services, tmp_path, wrong):
+    (tmp_path / "jobs").mkdir()
+    (tmp_path / "jobs" / "count.json").write_text(json.dumps({**STORED, **wrong}))
+    service = services(JobKind("count", "Counting", Counting()), JobKind("other", "Other", Counting(), version=1))
+    until(lambda: service.list() and service.list()[0].state == "done")
+    assert [routes_jobs.JobOut(**run.public()).kind for run in service.list()] == ["other"]
+
+
+def test_a_cancelled_job_does_not_come_back_after_a_crash(services, tmp_path):
+    work = Counting(stop_at=1)
+    kind = JobKind("count", "Counting", work, version=1)
+    service = services(kind)
+    assert work.reached.wait(10)
+    service.cancel(service.list()[0].id)
+    crashed = (tmp_path / "jobs" / "count.json").read_text()  # the file as the app would leave it if it were killed now
+    work.gate.set()
+    until(lambda: service.list()[0].state == "cancelled")
+    (tmp_path / "jobs" / "count.json").write_text(crashed)
+    work.seen.clear()
+    after = services(kind)
+    assert after.list()[0].state == "cancelled" and work.seen == []
+    assert json.loads((tmp_path / "jobs" / "count.json").read_text())["state"] == "cancelled"
+
+
+def test_after_a_full_disk_it_starts_without_a_restart(services, monkeypatch):
+    work = Counting()
+    service = services(JobKind("count", "Counting", work))
+    with monkeypatch.context() as full:
+        full.setattr(jobs_module.persistence, "_atomic_write_text", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        with pytest.raises(OSError):
+            service.run_now("count")
+        assert service.list() == []
+    service.run_now("count")
+    until(lambda: work.seen == [0, 1, 2, 3, 4])
+
+
+@pytest.mark.parametrize("text, shown", [
+    ("[Errno 13] Permission denied: '/srv/app/data/collections/Main.json'", "[Errno 13] Permission denied: 'Main.json'"),
+    ("Cannot read C:\\Users\\someone\\data\\x.json now", "Cannot read x.json now"),
+    ("Cannot read /Volumes/My Disk/data/x.json", "Cannot read x.json"),
+    ("Cannot read \\\\server\\share\\x.json now", "Cannot read x.json now"),
+    ("https://example.org/a/b.json answered 404", "https://example.org/a/b.json answered 404"),
+    ("3/4 of the cards in data/collections", "3/4 of the cards in data/collections"),
+])
+def test_an_error_names_no_folder_of_the_server(text, shown):
+    assert jobs_module.plain_reason(RuntimeError(text)) == shown
 
 
 def test_what_a_person_cancelled_stays_cancelled(services):

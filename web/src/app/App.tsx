@@ -8,6 +8,7 @@ import { Logo } from "../ui/Logo";
 import { Messages } from "../ui/Messages";
 import { Empty } from "../ui/Page";
 import { say } from "../ui/say";
+import { reloadPage } from "../ui/reloadPage";
 import { ConnectionLine } from "./ConnectionLine";
 import { appRouter } from "./router";
 import { useSignInPage } from "./signIn";
@@ -63,7 +64,7 @@ function SignIn({ again }: { again: boolean }) {
   if (!failed || again) return null;
   return (
     <main className="alone">
-      <Empty icon="warning" title="The sign-in page could not be loaded" action={<Button look="main" onClick={() => window.location.reload()}>Reload the page</Button>}>
+      <Empty icon="warning" title="The sign-in page could not be loaded" action={<Button look="main" onClick={() => void reloadPage()}>Reload the page</Button>}>
         OpenYuGi was updated, or the connection was lost.
       </Empty>
     </main>

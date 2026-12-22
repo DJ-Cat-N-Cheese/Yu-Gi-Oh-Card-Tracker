@@ -1,0 +1,194 @@
+"""Two OpenYuGi processes on one data folder: collection files are changed by one at a time, and nobody hangs."""
+
+import errno
+import multiprocessing
+import os
+import shutil
+import threading
+import time
+import zipfile
+
+import pytest
+
+from src.core import persistence as module, process_lock
+from src.core.models import Collection, StorageDefinition
+from src.core.persistence import CollectionBusyError, PersistenceManager
+from src.services import backup_service
+from tests.test_ledger_api import api  # noqa: F401
+from tests.ledger_helpers import world  # noqa: F401
+
+SPAWN = multiprocessing.get_context("spawn")
+ROUNDS = 12
+
+
+def _manager(folder):
+    return PersistenceManager(os.path.join(folder, "collections"), os.path.join(folder, "decks"))
+
+
+def _add(folder, number, begin):
+    store = _manager(folder)
+    begin.wait(60)
+    for n in range(ROUNDS):
+        store.update_collection("main.json", lambda c: c.storage_definitions.append(StorageDefinition(name=f"{number}-{n}")) or True)
+
+
+def _hold(folder, seconds, ready):
+    with _manager(folder).collection_lock("main.json"):
+        ready.set()
+        time.sleep(seconds)
+
+
+@pytest.fixture
+def store(tmp_path):
+    store = _manager(str(tmp_path))
+    store.save_collection(Collection(name="main"), "main.json")
+    return store
+
+
+@pytest.fixture
+def busy(store, tmp_path):
+    ready = SPAWN.Event()
+    other = SPAWN.Process(target=_hold, args=(str(tmp_path), 60, ready))
+    other.start()
+    assert ready.wait(60)
+    yield other
+    other.kill()
+    other.join()
+
+
+def test_changes_of_several_processes_are_all_kept(store, tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "BUSY_SECONDS", 60.0)
+    begin = SPAWN.Event()
+    others = [SPAWN.Process(target=_add, args=(str(tmp_path), n, begin)) for n in range(3)]
+    for other in others:
+        other.start()
+    begin.set()
+    for other in others:
+        other.join(120)
+        assert other.exitcode == 0
+    names = {s.name for s in store.load_collection("main.json").storage_definitions}
+    assert names == {f"{p}-{n}" for p in range(3) for n in range(ROUNDS)}
+
+
+def test_nobody_waits_long_and_reading_does_not_wait_at_all(store, busy, monkeypatch):
+    monkeypatch.setattr(module, "BUSY_SECONDS", 0.5)
+    collection = store.load_collection("main.json")
+    assert store.load_with_revision("main.json")[1]
+    began, refused = time.monotonic(), []
+
+    def save():
+        try:
+            store.save_collection(collection, "main.json")
+        except CollectionBusyError as exc:
+            refused.append(str(exc))
+
+    threads = [threading.Thread(target=save) for _ in range(8)]  # they queue, but do not wait one after the other
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert len(refused) == 8 and "Try again" in refused[0] and time.monotonic() - began < 8 * 0.5
+    store.save_collection(Collection(name="other"), "other.json")  # another collection is free
+    for change in (lambda: store.rename_collection("main.json", "new.json"), lambda: store.delete_collection("main.json")):
+        with pytest.raises(CollectionBusyError):
+            change()
+    busy.kill()
+    busy.join()
+    store.save_collection(collection, "main.json")  # a process that died leaves no lock
+
+
+def test_locks_nest_and_a_rename_that_only_changes_case_works(store):
+    with store.collection_lock("main.json"), store.collection_lock("main.json"):
+        store.update_collection("main.json", lambda c: True)
+    store.rename_collection("main.json", "Main.json")
+    assert store.list_collections() == ["Main.json"] and not module._held
+
+
+def _refusing(monkeypatch, number):
+    def refuse(_fd, how):
+        raise OSError(number, os.strerror(number))
+    monkeypatch.setattr(process_lock.fcntl, "flock", refuse)
+
+
+REFUSALS = [errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOLCK, errno.ENOSYS, errno.EINVAL, errno.EPERM, errno.EACCES, errno.EIO]
+
+
+@pytest.mark.skipif(process_lock.fcntl is None, reason="locks of Linux and macOS")
+@pytest.mark.parametrize("number", REFUSALS, ids=lambda n: errno.errorcode[n])
+def test_a_drive_that_refuses_locks_saves_and_backs_up_at_once(store, tmp_path, monkeypatch, number):
+    for folder in ("operations", "imports", "ledger"):  # purchases are in use
+        (tmp_path / folder).mkdir()
+    _refusing(monkeypatch, number)
+    monkeypatch.setattr(time, "sleep", lambda _s: pytest.fail("waited for a lock that nobody holds"))
+    store.update_collection("main.json", lambda c: c.storage_definitions.append(StorageDefinition(name="Box")) or True)
+    assert len(store.load_collection("main.json").storage_definitions) == 1
+    out = tmp_path / "out" / "b.zip"
+    backup_service.export_bundle(str(out), str(tmp_path), check_overlay=False)
+    assert "data/collections/main.json" in zipfile.ZipFile(out).namelist()
+
+
+@pytest.mark.skipif(process_lock.fcntl is None, reason="locks of Linux and macOS")
+@pytest.mark.parametrize("number", [errno.EAGAIN, errno.EWOULDBLOCK])
+def test_a_lock_somebody_holds_is_busy(store, tmp_path, monkeypatch, number):
+    monkeypatch.setattr(module, "BUSY_SECONDS", 0.1)
+    _refusing(monkeypatch, number)
+    with pytest.raises(CollectionBusyError):
+        store.update_collection("main.json", lambda c: True)
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs rights that hold")
+@pytest.mark.parametrize("used", [False, True], ids=["never locked", "locked before"])
+def test_a_read_only_data_folder_can_be_backed_up(store, tmp_path_factory, tmp_path, used):
+    data = tmp_path_factory.mktemp("all") / "data"
+    shutil.copytree(tmp_path / "collections", data / "collections")
+    for name in ("operations", "imports", "ledger"):
+        (data / name).mkdir()
+    (data / "ledger" / "journal.jsonl").write_text("")
+    if not used:
+        shutil.rmtree(data / "collections" / ".locks")
+    paths = [data, *data.rglob("*")]
+    for path in paths:
+        path.chmod(0o555 if path.is_dir() else 0o444)
+    out = tmp_path / "out" / "b.zip"
+    try:
+        backup_service.export_bundle(str(out), str(data), check_overlay=False)
+    finally:
+        for path in paths:
+            path.chmod(0o755 if path.is_dir() else 0o644)
+    assert {"data/collections/main.json", "data/ledger/journal.jsonl"} <= set(zipfile.ZipFile(out).namelist())
+
+
+def test_a_backup_leaves_nothing_behind_without_purchases(store, tmp_path):
+    before = sorted(os.listdir(tmp_path))
+    backup_service.export_bundle(str(tmp_path / "out" / "b.zip"), str(tmp_path), check_overlay=False)
+    assert sorted(os.listdir(tmp_path)) == sorted([*before, "out"])
+
+
+def test_reading_does_not_wait_for_a_save_in_the_same_server(store, busy, monkeypatch):
+    monkeypatch.setattr(module, "BUSY_SECONDS", 5.0)
+    saving = threading.Thread(target=lambda: pytest.raises(CollectionBusyError, store.update_collection, "main.json", lambda c: True))
+    saving.start()
+    time.sleep(0.3)
+    collection, revision = store.load_with_revision("main.json")
+    assert saving.is_alive() and collection.name == "main" and revision
+    saving.join()
+
+
+def test_the_api_says_busy(api, monkeypatch):  # noqa: F811
+    import main  # noqa: F401
+    from src.api import common, routes_collections
+
+    def busy_now(*_args, **_more):
+        raise CollectionBusyError("main.json")
+    monkeypatch.setattr(routes_collections, "_locked_apply", busy_now)
+    monkeypatch.setattr(common.persistence_manager(), "load_with_revision", busy_now, raising=False)
+    answer = api("GET", "/collections/main.json")
+    assert answer.status_code == 503 and "Try again" in answer.json()["detail"] and answer.headers["Retry-After"]
+    assert answer.headers["X-OpenYuGi-Nothing-Saved"] == "true"
+
+
+def test_a_backup_does_not_start_while_something_is_saved(store, busy, tmp_path, monkeypatch):
+    monkeypatch.setattr(module, "BUSY_SECONDS", 0.2)
+    with pytest.raises(backup_service.BackupError, match="try again"):
+        backup_service.export_bundle(str(tmp_path / "out" / "b.zip"), str(tmp_path), check_overlay=False)
+    assert os.listdir(tmp_path / "out") == []

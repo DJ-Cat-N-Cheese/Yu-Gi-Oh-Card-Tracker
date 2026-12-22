@@ -21,7 +21,7 @@ import { contentsOf, NO_CONTENTS, onlyStacks, storagesQuery, storageOf } from ".
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardLines, type RowParts } from "../../ui/CardLines";
 import { Chips, MenuChip } from "../../ui/Chip";
-import { Board, useDrop } from "../../ui/dnd/Board";
+import { Places, useDrop } from "../../ui/dnd/Places";
 import { SearchInput } from "../../ui/Field";
 import { counted, Figures } from "../../ui/Figures";
 import type { ListFilter } from "../../ui/filters/FilterDialog";
@@ -31,6 +31,7 @@ import { LargePicture } from "../../ui/LargePicture";
 import { Bone, LoadingWall } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
 import { MenuAt, MenuButton, type MenuEntry } from "../../ui/Menu";
+import { reloadPage } from "../../ui/reloadPage";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
@@ -59,7 +60,7 @@ export function Component() {
 }
 
 function StorageView({ name }: { name: string }) {
-  const { library, error, retry, open } = useOpenLibrary();
+  const { library, error, retry, open, isOld } = useOpenLibrary();
   const file = open.file ?? "";
   const storages = useQuery({ ...storagesQuery(file), enabled: file !== "" });
   const { params, put, typed, search, filter, setFilter, clear, sort: chosenSort, setSort, serverHits } = useStorageQuestion();
@@ -264,6 +265,7 @@ function StorageView({ name }: { name: string }) {
   };
   return (
     <Page
+      isOld={isOld}
       title={name}
       intro={storage?.description || undefined}
       actions={
@@ -281,7 +283,7 @@ function StorageView({ name }: { name: string }) {
         </div>
       }
     >
-      <Board lifted={lifted} onDrop={drop} onRest={(target) => target.startsWith("page:") && put({ page: target.slice(5), at: undefined })}>
+      <Places lifted={lifted} onDrop={drop} onRest={(target) => target.startsWith("page:") && put({ page: target.slice(5), at: undefined })}>
         <div className="storage-bar">
           <SearchInput label={`Search this ${kind}`} value={typed} onChange={search} />
           <Chips label="Filters">
@@ -356,7 +358,7 @@ function StorageView({ name }: { name: string }) {
             <Tabs label="Sections" value={tab} onChange={(next) => { pick(picked && new Set()); put({ section: next === ALL ? undefined : next, at: undefined }); }} tabs={tabs} />
           ) : list}
         </LargePicture>
-      </Board>
+      </Places>
       <NotSavedNote change={move} />
       {window_ !== "delete" && <NotSavedNote change={remove} />}
       {picked && (
@@ -386,7 +388,7 @@ function StorageView({ name }: { name: string }) {
       )}
       {filters.dialogs}
       <MenuAt anchor={asked?.anchor ?? null} label="This slot is taken" entries={asked?.entries ?? []} onClose={() => setAsked(undefined)} />
-      {failed && window_ && <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>}
+      {failed && window_ && <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>}
       {more && (
         <>
           <more.MoveDialog

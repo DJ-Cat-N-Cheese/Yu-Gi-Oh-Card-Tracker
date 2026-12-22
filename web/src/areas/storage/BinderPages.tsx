@@ -8,7 +8,7 @@ import { positionWords, readSlot, slotName } from "../../data/positions";
 import type { PictureOverview } from "../../data/query/pictures";
 import { rowPicture } from "../../data/rowPicture";
 import { Button, IconButton } from "../../ui/Button";
-import { useDrag, useDrop } from "../../ui/dnd/Board";
+import { useDrag, useDrop } from "../../ui/dnd/Places";
 import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";

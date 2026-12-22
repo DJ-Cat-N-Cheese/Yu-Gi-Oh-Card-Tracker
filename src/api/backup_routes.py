@@ -28,20 +28,22 @@ class AutomaticBackup(BaseModel):
     file: Optional[str] = Field(None, description="In the folder `backups` of the data folder. Null: none was needed yet")
     created_at: Optional[str] = None
     bytes: Optional[int] = None
-    problem: Optional[str] = Field(None, description="Why there is none from before this update")
+    after_update: bool = Field(False, description="The first try failed, so it was made after the new version had started")
+    problem: Optional[str] = Field(None, description="Why there is none of this update")
 
 
 @router.get("/backup/automatic", dependencies=ADMIN, response_model=AutomaticBackup)
 async def get_automatic_backup() -> AutomaticBackup:
     def read() -> AutomaticBackup:
-        return AutomaticBackup(**{**automatic_backup.status(), "problem": automatic_backup.problem()})
+        return AutomaticBackup(**{"after_update": False, **automatic_backup.status(), "problem": automatic_backup.problem()})
 
     return await io_bound(read)
 
 
 @router.post("/backup/automatic", dependencies=ADMIN, response_model=JobOut, status_code=status.HTTP_202_ACCEPTED)
 async def make_automatic_backup() -> JobOut:
-    """Make it now, for example after the one before the update failed. The answer is the job; see `/jobs`."""
+    """Make one now, for example after the one before the update failed. It never takes the place of the last one from
+    before an update. The answer is the job; see `/jobs`."""
     return JobOut(**(await io_bound(jobs.run_now, "backup")).public())
 
 DATA_DIR = "data"
@@ -68,9 +70,10 @@ def export_to_temp(include_images: bool, data_dir: str | None = None,
         raise
     audit.record("backup", "export", "export", after=manifest["counts"],
                  summary=f"Exported a backup ({manifest['counts']['files']} files, "
-                         f"{'with' if include_images else 'without'} card images)",
+                         f"{'with' if include_images else 'without'} card images"
+                         + (f", {len(manifest['left_out'])} left out because of their names)" if manifest["left_out"] else ")"),
                  metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"],
-                           "overlay_migration": manifest.get("overlay_migration")})
+                           "overlay_migration": manifest.get("overlay_migration"), "left_out": manifest["left_out"][:50]})
     return path, manifest
 
 

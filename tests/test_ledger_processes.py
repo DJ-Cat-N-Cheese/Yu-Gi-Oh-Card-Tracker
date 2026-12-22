@@ -8,7 +8,7 @@ import time
 import pytest
 
 from src.core.audit import audit
-from src.services.ledger import process_lock as locking
+from src.core import process_lock as locking
 from src.services.ledger.book import LedgerError
 from src.services.ledger.journal import JournalError
 from src.services.ledger.service import LedgerService

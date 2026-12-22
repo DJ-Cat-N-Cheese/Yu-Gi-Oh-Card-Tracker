@@ -1,0 +1,406 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useId, useState } from "react";
+import { useNavigate } from "react-router";
+
+import { api, take } from "../../api/client";
+import type { components } from "../../api/schema";
+import { cardPicture } from "../../data/addresses";
+import { type Once, useChange } from "../../data/change";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { Select, TextArea, TextField } from "../../ui/Field";
+import { FileDrop } from "../../ui/FileDrop";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Note } from "../../ui/Note";
+import { List, Row } from "../../ui/Row";
+import { say } from "../../ui/say";
+import { Segmented } from "../../ui/Segmented";
+import { cardsCounted, type CountFrom, type Deck, deckAddress, deckName, decksCounted, folderName, foldersQuery, type Place } from "./data";
+import { flatFolders, NO_FOLDER } from "./deckList";
+
+type Preview = components["schemas"]["DeckImportPreview"];
+
+interface FormDialogProps {
+  open: boolean;
+  title: string;
+  onClose: () => void;
+  onSubmit: () => void;
+  submit: string;
+  busy: boolean;
+  danger?: boolean;
+  children: ReactNode;
+}
+
+/** A dialog that is sent with Enter as well as with its button. */
+export function FormDialog({ open, title, onClose, onSubmit, submit, busy, danger = false, children }: FormDialogProps) {
+  const id = useId();
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={title}
+      actions={
+        <>
+          <Button look="quiet" onClick={onClose}>Cancel</Button>
+          <Button look={danger ? "confirm" : "main"} type="submit" form={id} busy={busy}>{submit}</Button>
+        </>
+      }
+    >
+      <form
+        id={id}
+        className="decks-form"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          onSubmit();
+        }}
+      >
+        {children}
+      </form>
+    </Dialog>
+  );
+}
+
+export function FolderSelect({ value, onChange, label = "Folder", without }: { value: string; onChange: (folder: string) => void; label?: string; without?: (path: string) => boolean }) {
+  const { data } = useQuery(foldersQuery);
+  const paths = flatFolders(data ?? []).map(({ path }) => path);
+  if (!paths.includes(NO_FOLDER)) paths.unshift(NO_FOLDER);
+  if (!paths.includes(value)) paths.push(value);
+  return (
+    <Select label={label} value={value} onChange={(event) => onChange(event.target.value)}>
+      {paths.filter((path) => !without?.(path)).map((path) => <option key={path} value={path}>{folderName(path)}</option>)}
+    </Select>
+  );
+}
+
+const LINK = /^https:\/\/(www\.)?ygoprodeck\.com\/deck\//i;
+type From = "empty" | "file" | "link";
+type Source = { ydk: string; name: string } | { url: string };
+
+/** `from`: which of the three ways is open first. */
+export function NewDeckDialog({ from, folder, onClose }: { from: From | undefined; folder: string; onClose: () => void }) {
+  const [shown, setShown] = useState<From>(from ?? "empty");
+  const [opened, setOpened] = useState(from);
+  if (from !== opened) {
+    setOpened(from);
+    if (from) setShown(from);
+  }
+  return from ? <NewDeck key={shown} from={shown} folder={folder} onFrom={setShown} onClose={onClose} /> : null;
+}
+
+function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder: string; onFrom: (from: From) => void; onClose: () => void }) {
+  const go = useNavigate();
+  const [folder, setFolder] = useState(first);
+  const [name, setName] = useState("");
+  const [link, setLink] = useState("");
+  const [error, setError] = useState<string>();
+  const [found, setFound] = useState<{ source: Source; preview: Preview }>();
+  const [clash, setClash] = useState<"keep" | "replace">("keep");
+
+  const opened = (deck: Pick<Deck, "folder" | "filename"> | undefined) => {
+    onClose();
+    if (deck) void go(deckAddress(deck));
+  };
+  const create = useChange({
+    send: (body: { name: string; folder: string }, once) => take(api.POST("/api/v1/decks", { body: { ...body, main: [], extra: [], side: [] }, headers: once })),
+    refreshes: ["decks"],
+    onSaved: opened,
+  });
+  const look = useChange({
+    send: ({ source, folder: into }: { source: Source; folder: string }, once) =>
+      take(api.POST("/api/v1/decks/import", { params: { query: { preview: true } }, body: { ...source, folder: into, keep_both: false, overwrite: false }, headers: once })) as Promise<Preview>,
+    refreshes: [],
+    onSaved: (preview, { source }) => preview && setFound({ source, preview }),
+  });
+  const bring = useChange({
+    send: (body: Source & { folder: string; keep_both: boolean; overwrite: boolean }, once) => take(api.POST("/api/v1/decks/import", { body, headers: once })) as Promise<Deck>,
+    refreshes: ["decks"],
+    onSaved: (deck) => {
+      if (deck) say(`${deckName(deck.filename)} imported`);
+      opened(deck);
+    },
+  });
+
+  const inFolder = (next: string) => {
+    setFolder(next);
+    if (found) look.run({ source: found.source, folder: next }); // the name may be taken there
+  };
+  const read = async ([file]: File[]) => {
+    if (!file) return;
+    if (file.size > 1_000_000) setError("This file is too large for a deck.");
+    else {
+      setError(undefined);
+      look.run({ source: { ydk: await file.text(), name: deckName(file.name) }, folder });
+    }
+  };
+  const submit = () => {
+    if (from === "empty") {
+      if (!name.trim()) setError("Give the deck a name.");
+      else create.run({ name: name.trim(), folder });
+    } else if (found) {
+      bring.run({ ...found.source, folder, keep_both: found.preview.exists && clash === "keep", overwrite: found.preview.exists && clash === "replace" });
+    } else if (from === "file") setError("Choose a deck file first.");
+    else if (!LINK.test(link.trim())) setError("Paste a link that starts with https://ygoprodeck.com/deck/");
+    else look.run({ source: { url: link.trim() }, folder });
+  };
+  return (
+    <FormDialog
+      open
+      title={from === "empty" ? "New deck" : from === "file" ? "Import a deck file" : "Import from a link"}
+      onClose={onClose}
+      onSubmit={submit}
+      submit={from === "empty" ? "Create" : found || from === "file" ? "Import" : "Look it up"}
+      busy={create.busy || look.busy || bring.busy}
+    >
+      <Segmented label="Start with" value={from} onChange={onFrom} options={[{ value: "empty", label: "Empty" }, { value: "file", label: "File" }, { value: "link", label: "Link" }]} />
+      {from === "empty" && (
+        <TextField
+          label="Name"
+          value={name}
+          maxLength={120}
+          autoComplete="off"
+          error={error}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError(undefined);
+          }}
+        />
+      )}
+      {from === "file" && <FileDrop label={found && "name" in found.source ? `${found.source.name}.ydk` : "Choose a .ydk file"} hint="Or drop it here" accept=".ydk,text/plain" onFiles={(files) => void read(files)} />}
+      {from === "file" && error && <Note kind="bad">{error}</Note>}
+      {from === "link" && (
+        <TextField
+          label="Link to the deck"
+          type="url"
+          inputMode="url"
+          placeholder="https://ygoprodeck.com/deck/"
+          value={link}
+          error={error}
+          hint="A deck page on ygoprodeck.com."
+          onChange={(event) => {
+            setLink(event.target.value);
+            setError(undefined);
+            setFound(undefined);
+          }}
+        />
+      )}
+      {found && <Found preview={found.preview} />}
+      <FolderSelect value={folder} onChange={inFolder} />
+      {found?.preview.exists && (
+        <>
+          <Note>A deck named <b>{found.preview.name}</b> exists.</Note>
+          <Segmented label="What to do" value={clash} onChange={setClash} options={[{ value: "keep", label: "Keep both" }, { value: "replace", label: "Replace" }]} />
+          <p className="hint">{clash === "keep" ? `The new one is called ${found.preview.free_name}.` : "The cards of the old one stay in the history."}</p>
+        </>
+      )}
+      <NotSavedNote change={from === "empty" ? create : look.problem ? look : bring} />
+    </FormDialog>
+  );
+}
+
+function Found({ preview }: { preview: Preview }) {
+  const { main = [], extra = [], side = [], total, known } = preview;
+  return (
+    <p className="hint">
+      <b>{preview.name}</b>: {main.length} main, {extra.length} extra, {side.length} side. {known} of {cardsCounted(total)} known.
+    </p>
+  );
+}
+
+const at = ({ folder, filename }: Place) => ({ path: { filename }, query: { folder } });
+
+export function RenameDeckDialog({ deck, onClose, onRenamed }: { deck: Place; onClose: () => void; onRenamed?: ((to: Place) => void) | undefined }) {
+  const [name, setName] = useState(deckName(deck.filename));
+  const [error, setError] = useState<string>();
+  const rename = useChange({
+    send: (new_name: string, once) => take(api.POST("/api/v1/decks/{filename}/rename", { params: at(deck), body: { new_name }, headers: once })),
+    refreshes: ["decks"],
+    onSaved: (renamed, to) => {
+      onClose();
+      onRenamed?.(renamed ?? { folder: deck.folder, filename: `${to}.ydk` });
+    },
+  });
+  const submit = () => {
+    const next = name.trim();
+    if (!next) setError("Give the deck a name.");
+    else if (next === deckName(deck.filename)) onClose();
+    else rename.run(next);
+  };
+  return (
+    <FormDialog open title="Rename" onClose={onClose} onSubmit={submit} submit="Rename" busy={rename.busy}>
+      <TextField
+        label="Name"
+        value={name}
+        maxLength={120}
+        autoComplete="off"
+        error={error}
+        onChange={(event) => {
+          setName(event.target.value);
+          setError(undefined);
+        }}
+      />
+      <NotSavedNote change={rename} />
+    </FormDialog>
+  );
+}
+
+const moveDecks = ({ places, to }: { places: readonly Place[]; to: string }, once: Once) =>
+  take(api.POST("/api/v1/decks/bulk-move", { body: { decks: places.map(({ folder, filename }) => ({ folder, filename })), destination_folder: to }, headers: once }));
+
+/** One deck or several. */
+export function MoveDecksDialog({ decks, onClose, onMoved }: { decks: readonly Place[]; onClose: () => void; onMoved?: ((to: string) => void) | undefined }) {
+  const client = useQueryClient();
+  const only = decks.length === 1 ? decks[0] : undefined;
+  const [folder, setFolder] = useState(only && only.folder !== NO_FOLDER ? NO_FOLDER : (only?.folder ?? NO_FOLDER));
+  const move = useChange({
+    send: moveDecks,
+    refreshes: ["decks"],
+    onSaved: (result, { places, to }) => {
+      const failed = new Set(result?.errors.map(({ folder: from, filename }) => `${from}/${filename}`));
+      const moved = places.filter((place) => !failed.has(`${place.folder}/${place.filename}`) && place.folder !== to);
+      onClose();
+      if (result && result.errors.length > 0) say(failedText(result.errors, "moved"), { bad: true });
+      if (moved.length > 0) {
+        say(`${moved.length === 1 ? deckName(moved[0]!.filename) : decksCounted(moved.length)} moved to ${folderName(to)}`);
+        onMoved?.(to);
+      }
+      void client.invalidateQueries({ queryKey: foldersQuery.queryKey });
+    },
+  });
+  return (
+    <FormDialog open title="Move" onClose={onClose} onSubmit={() => move.run({ places: decks, to: folder })} submit="Move" busy={move.busy}>
+      <p>Move <b>{only ? deckName(only.filename) : decksCounted(decks.length)}</b> to</p>
+      <FolderSelect value={folder} onChange={setFolder} without={(path) => only !== undefined && path === only.folder} />
+      <NotSavedNote change={move} />
+    </FormDialog>
+  );
+}
+
+export const failedText = (errors: readonly { filename: string; error: string }[], done: string): string =>
+  `${errors.map(({ filename }) => deckName(filename)).join(", ")} not ${done}. ${errors[0]!.error.replace(/\.$/, "")}.`;
+
+export interface Details {
+  cover: number | null;
+  /** The artworks of the deck, each once. */
+  covers: readonly { image: number; name: string }[];
+  tags: readonly string[];
+  format: string;
+  notes: string;
+}
+const FIRST_COVERS = 8;
+
+export function DetailsDialog({ deck, details, known, onClose }: { deck: Place; details: Details; known: readonly string[]; onClose: () => void }) {
+  const [{ cover, tags, format, notes }, set] = useState(details);
+  const [all, setAll] = useState(false);
+  const [tag, setTag] = useState("");
+  const listId = useId();
+  const save = useChange({
+    send: (body: { cover_card_id: number | null; tags: string[]; format_label: string; notes: string }, once) =>
+      take(api.PATCH("/api/v1/decks/{filename}/metadata", { params: at(deck), body, headers: once })),
+    refreshes: ["decks"],
+    onSaved: onClose,
+  });
+  const has = (one: string) => tags.some((other) => other.toLowerCase() === one.toLowerCase());
+  const withTag = () => (tag.trim() && !has(tag.trim()) ? [...tags, tag.trim()] : [...tags]);
+  const addTag = () => {
+    set((before) => ({ ...before, tags: withTag() }));
+    setTag("");
+  };
+  return (
+    <FormDialog open title="Tags, cover, notes" onClose={onClose} onSubmit={() => save.run({ cover_card_id: cover, tags: withTag(), format_label: format.trim(), notes })} submit="Save" busy={save.busy}>
+      <fieldset className="decks-covers">
+        <legend>Cover</legend>
+        <button type="button" className="decks-cover decks-cover--auto" aria-pressed={cover === null} onClick={() => set((before) => ({ ...before, cover: null }))}>Automatic</button>
+        {(all ? details.covers : details.covers.slice(0, FIRST_COVERS)).map(({ image, name }) => (
+          <button key={image} type="button" className="decks-cover" aria-label={name} data-tip={name} aria-pressed={cover === image} onClick={() => set((before) => ({ ...before, cover: image }))}>
+            <img src={cardPicture(image)} alt="" loading="lazy" />
+          </button>
+        ))}
+        {!all && details.covers.length > FIRST_COVERS && <Button look="quiet" small onClick={() => setAll(true)}>More</Button>}
+      </fieldset>
+      <div className="decks-tags">
+        {tags.map((one) => (
+          <span key={one} className="chipset">
+            <span className="decks-tag">{one}</span>
+            <button type="button" aria-label={`Remove tag ${one}`} onClick={() => set((before) => ({ ...before, tags: before.tags.filter((other) => other !== one) }))}>×</button>
+          </span>
+        ))}
+      </div>
+      <div className="decks-line">
+        <TextField
+          label="New tag"
+          value={tag}
+          list={listId}
+          maxLength={40}
+          onChange={(event) => setTag(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key !== "Enter" || !tag.trim()) return;
+            event.preventDefault();
+            addTag();
+          }}
+        />
+        <Button disabled={!tag.trim()} onClick={addTag}>Add</Button>
+        <datalist id={listId}>{known.filter((one) => !has(one)).map((one) => <option key={one} value={one}>{one}</option>)}</datalist>
+      </div>
+      <TextField label="Format, your own label" value={format} maxLength={100} hint="For example TCG, OCG, Edison or Genesys. Only a label, it does not change the ban list." onChange={(event) => set((before) => ({ ...before, format: event.target.value }))} />
+      <TextArea label="Notes" rows={3} value={notes} maxLength={20000} onChange={(event) => set((before) => ({ ...before, notes: event.target.value }))} />
+      <NotSavedNote change={save} />
+    </FormDialog>
+  );
+}
+
+const FORMATS = [
+  { format: "cardmarket", title: "Cardmarket wants list", detail: "Text to paste", extension: "txt" },
+  { format: "ydk", title: ".ydk", detail: "For other deck tools", extension: "ydk" },
+  { format: "csv", title: "CSV", detail: "For a spreadsheet", extension: "csv" },
+  { format: "json", title: "JSON", detail: "For scripts", extension: "json" },
+] as const;
+
+export function ExportDialog({ deck, total, missing, count, onClose }: { deck: Place; total: number; missing: number | undefined; count: CountFrom; onClose: () => void }) {
+  const [scope, setScope] = useState<"full" | "missing">("full");
+  const [text, setText] = useState<string>();
+  const address = (format: string) =>
+    `/api/v1/decks/${encodeURIComponent(deck.filename)}/export?${new URLSearchParams({
+      folder: deck.folder, format, scope, ...(scope === "missing" && count.collection && { collection: count.collection, ...(count.storage && { storage: count.storage }) }),
+    })}`;
+  const get = async (format: (typeof FORMATS)[number]) => {
+    setText(undefined);
+    try {
+      const answer = await fetch(address(format.format), { credentials: "same-origin" });
+      if (!answer.ok) throw new Error();
+      if (format.format !== "cardmarket") return void saveFile(await answer.blob(), `${deckName(deck.filename)}${scope === "missing" ? " missing" : ""}.${format.extension}`);
+      const list = await answer.text();
+      // Browsers allow the clipboard only with https or on this computer.
+      if (!navigator.clipboard) return setText(list);
+      await navigator.clipboard.writeText(list).then(() => say("Copied"), () => setText(list));
+    } catch {
+      say("The deck could not be exported", { bad: true, action: { label: "Try again", run: () => void get(format) } });
+    }
+  };
+  return (
+    <Dialog open onClose={onClose} title="Export">
+      {missing !== undefined && missing > 0 && (
+        <Segmented label="Which cards" value={scope} onChange={setScope} options={[{ value: "full", label: `Whole deck, ${total}` }, { value: "missing", label: `Missing cards, ${missing}` }]} />
+      )}
+      <List label="Formats">
+        {FORMATS.map((format) => (
+          <Row
+            key={format.format}
+            title={format.title}
+            detail={format.detail}
+            actions={<Button look="quiet" small aria-label={`${format.format === "cardmarket" ? "Copy" : "Save"} ${format.title}`} onClick={() => void get(format)}>{format.format === "cardmarket" ? "Copy" : "Save"}</Button>}
+          />
+        ))}
+      </List>
+      {text !== undefined && <TextArea label="Select and copy" readOnly rows={8} value={text} onFocus={(event) => event.currentTarget.select()} />}
+    </Dialog>
+  );
+}
+
+function saveFile(content: Blob, name: string): void {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(content);
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+}

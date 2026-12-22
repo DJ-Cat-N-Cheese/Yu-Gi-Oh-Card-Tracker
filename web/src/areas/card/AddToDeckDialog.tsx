@@ -69,14 +69,14 @@ interface Wanted {
   content: Schemas["DeckContent"];
 }
 
-function IntoDeck({ library, card, image, deck, onClose }: { library: Library; card: number; image: number; deck: Schemas["DeckSummaryModel"]; onClose: () => void }) {
+function IntoDeck({ library, card, image, deck, onClose }: { library: Library; card: number; image: number; deck: Schemas["DeckInfo"]; onClose: () => void }) {
   const form = useId();
   const type = library.cards.type[card]!;
   const first: Section = isExtraDeck(type) ? "extra" : "main";
   const [section, setSection] = useState<Section>(first);
   const [quantity, setQuantity] = useState(1);
   const { data, error, refetch } = useQuery({ ...deckQuery(deck.folder, deck.filename), staleTime: 0, refetchOnMount: "always" });
-  const change = useChange<Wanted, Schemas["DeckDetail"]>({
+  const change = useChange<Wanted, Schemas["DeckPage"]>({
     // The revision goes with it: a deck changed elsewhere meanwhile is not overwritten.
     send: ({ content, revision }, once) => take(api.PUT("/api/v1/decks/{filename}", {
       params: { path: { filename: deck.filename }, query: { folder: deck.folder }, header: { "if-match": `"${revision}"` } }, body: content, headers: once,

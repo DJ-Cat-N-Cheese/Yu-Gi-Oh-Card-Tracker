@@ -6,6 +6,7 @@ import { filterWords } from "../../data/query/filterWords";
 import { Button } from "../Button";
 import { Chip, FilterChip } from "../Chip";
 import { loadLater } from "../loadLater";
+import { reloadPage } from "../reloadPage";
 import { Note } from "../Note";
 import type { ListFilter } from "./FilterDialog";
 
@@ -46,7 +47,7 @@ export function useFilters({ library, filter, onChange, own, rows }: FiltersProp
     ),
     dialogs: (
       <>
-        {failed && open && <Note kind="bad" action={<Button small onClick={() => window.location.reload()}>Reload the page</Button>}>This window could not be loaded.</Note>}
+        {failed && open && <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>}
         {parts && (
           <>
             <parts.FilterDialog name={open === "all" ? undefined : open} library={library} filter={filter} onChange={onChange} onClose={() => setOpen(undefined)} />
