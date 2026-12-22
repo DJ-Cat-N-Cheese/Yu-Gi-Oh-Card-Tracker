@@ -13,7 +13,7 @@ logger = logging.getLogger(__name__)
 LANGUAGES = ["EN", "DE", "ES", "FR", "PT", "IT"]
 CONDITIONS = ["Mint", "Near Mint", "Played", "Damaged"]
 
-async def generate_sample_collection(base_filename: str = "sample_collection") -> str:
+async def generate_sample_collection(base_filename: str = "Sample Collection") -> str:
     """
     Generates a sample collection with diverse cards and saves it.
     Returns the filename of the saved collection.
@@ -186,7 +186,7 @@ def _generate(cards: List[ApiCard], base_filename: str) -> str:
             persistence.create_collection(collection, final_filename)
             break
         except FileExistsError:
-            final_filename = f"{base_name}({counter}).json"
+            final_filename = f"{base_name} ({counter}).json"
             collection.name = f"Sample Collection ({counter})"
             counter += 1
     logger.info(f"Saved sample collection to {final_filename}")

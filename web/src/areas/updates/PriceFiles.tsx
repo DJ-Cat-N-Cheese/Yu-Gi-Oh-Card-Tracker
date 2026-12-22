@@ -30,7 +30,7 @@ export function PriceFiles() {
   const [isOpen, setOpen] = useState(false);
   const title = useId();
   return (
-    <section className="price-files" aria-labelledby={title}>
+    <section className="updates-files" aria-labelledby={title}>
       <h3 id={title}>Prices by hand</h3>
       <Button small onClick={() => {
         setWindow(window + 1);
@@ -110,7 +110,7 @@ function ImportWindow({ open, onClose }: { open: boolean; onClose: () => void })
       <form id={form} onSubmit={submit} noValidate>
         <Segmented label="From" value={from} options={FROM} onChange={setFrom} />
         {from === "file" && (
-          <div className="price-files-chosen">
+          <div className="updates-files-chosen">
             <FileDrop
               label="Choose files"
               hint="Cardmarket price guide (JSON, CSV) or saved product pages (HTML)"
@@ -137,7 +137,7 @@ function ImportWindow({ open, onClose }: { open: boolean; onClose: () => void })
         <CheckBox label="Replace prices of that day" checked={overwrite} onChange={({ target }) => setOverwrite(target.checked)} />
         {from !== "cards" && (
           <Fold title="From product pages">
-            <div className="price-files-ticks">
+            <div className="updates-files-ticks">
               <CheckBox label="Prices" checked={daily} onChange={({ target }) => setDaily(target.checked)} />
               <CheckBox label="Offers" checked={offers} onChange={({ target }) => setOffers(target.checked)} />
             </div>
@@ -156,7 +156,7 @@ function LeftOut({ result, open, onClose }: { result: ImportResult; open: boolea
   const unread = files.filter(({ problem }) => problem);
   return (
     <Dialog open={open} onClose={onClose} title={`${prices(saved)} saved`} actions={<Button look="main" onClick={onClose}>Done</Button>}>
-      <div className="price-files-left">
+      <div className="updates-files-left">
         {unread.length > 0 && <List label="Files that were not read">{unread.map(({ name, problem }) => <Row key={name} title={name} detail={problem} />)}</List>}
         {count > 0 && (
           <>

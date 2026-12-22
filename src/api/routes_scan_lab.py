@@ -19,7 +19,7 @@ from src.services import lab_benchmark, scan_api
 
 router = make_router("scan")
 PICTURES = {"quad": "Card found", "warped": "Straightened", "warped_180": "Turned round", "art": "Artwork",
-            "set_roi": "Set code", "name_roi": "Name"}
+            "set_roi": "Set code", "name_roi": "Name", "edition_roi": "Edition"}
 ROTATIONS = (0, 90, 180, 270)
 
 
@@ -109,10 +109,8 @@ def _rotation(value: int) -> int:
     return value
 
 
-def _hit(card_id: Any, name: Optional[str] = None, score: Optional[float] = None) -> LabHit:
-    from src.services.scanner import lab
-
-    return LabHit(card_id=card_id, name=name or lab._card_name(card_id), score=score)
+def _hit(card_id: int) -> LabHit:
+    return LabHit(card_id=card_id, name=getattr(common.ygo_service.lookup_card_by_id_or_image(card_id), "name", None) or f"Card {card_id}")
 
 
 def _benchmark() -> Optional[LabBenchmark]:

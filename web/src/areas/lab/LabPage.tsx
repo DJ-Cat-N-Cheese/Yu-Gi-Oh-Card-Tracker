@@ -190,9 +190,9 @@ function Results({ benchmark: { frames, first, first_five, confident, confident_
         <Fact name="Time">{milliseconds(median_ms) ?? "unknown"}</Fact>
       </dl>
       {failures.length > 0 && (
-        <Fold title={`Wrong (${failures.length})`}>
+        <Fold title={`Wrong or not sure (${failures.length})`}>
           <p className="small">All of them: {file}</p>
-          <List label="Wrong">
+          <List label="Wrong or not sure">
             {failures.map(({ file: name, expected, found, reason }) => (
               <Row key={name} title={expected.name} detail={[name, found.length > 0 && `found ${found.map((hit) => hit.name).join(", ")}`, reason?.replaceAll("_", " ")].filter(Boolean).join("; ")} />
             ))}

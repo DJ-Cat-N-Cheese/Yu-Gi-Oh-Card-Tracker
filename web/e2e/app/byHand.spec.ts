@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, signIn } from "./helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownPreferences, signIn } from "./helpers";
 
 declare const Buffer: { from: (text: string) => never }; // no Node types are installed
 declare const process: { env: Record<string, string | undefined> };
@@ -73,7 +73,7 @@ test("on a slow line one press is one import; Undo stands in the message", async
   await expect(window).toBeHidden();
   expect(sent).toBe(1);
   await page.getByRole("button", { name: "Undo", exact: true }).first().click();
-  await expect(page.getByText("Undone").filter({ visible: true })).toBeVisible();
+  await expect(page.locator(".toast-text").filter({ hasText: "Undone" })).toBeVisible();
   expect((await imports(page)).find((one) => one.name === name)?.undone_at).toBeTruthy();
 });
 
@@ -137,6 +137,7 @@ test("set pictures: started once, with progress and Stop", async ({ page }) => {
 });
 
 test("the sample collection opens when it is there", async ({ page }) => {
+  await ownPreferences(page, {});
   await openSignedIn(page, PAGE);
   await page.getByRole("button", { name: "Create a sample collection" }).click();
   await expect(page).toHaveURL(/\/cards/);

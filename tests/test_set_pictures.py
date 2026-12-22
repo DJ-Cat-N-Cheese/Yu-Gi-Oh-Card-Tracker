@@ -67,7 +67,10 @@ def world(tmp_path, monkeypatch):
         if not resume:
             service.run_now("pictures")
         until(lambda: not wait or service.list()[0].state in ("done", "failed", "cancelled"))
-        return service.list()[0] if wait else service
+        if not wait:
+            return service
+        service.stop()  # it has saved the end of the run; the next service reads it
+        return service.list()[0]
 
     world.run = run
     yield world
@@ -195,7 +198,7 @@ def test_a_sample_collection_never_takes_the_place_of_another(server, tmp_path, 
     client = server.browser()
     assert client.post("/api/v1/collections/sample", headers=server.bearer("read")).status_code in (401, 403)
     files = [client.post("/api/v1/collections/sample", headers=WEB).json()["file"] for _ in range(3)]
-    assert files == ["sample_collection.json", "sample_collection(1).json", "sample_collection(2).json"]
+    assert files == ["Sample Collection.json", "Sample Collection (1).json", "Sample Collection (2).json"]
     made = store.load_collection(files[1])
     assert len(made.cards) == 100
     assert made.name == "Sample Collection (1)"

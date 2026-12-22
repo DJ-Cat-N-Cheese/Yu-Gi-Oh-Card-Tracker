@@ -42,7 +42,7 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
   await page.getByRole("radio", { name: "90°" }).first().click({ force: true });
   await expect.poll(() => asked).toEqual(["?rotation=0", "?rotation=0", "?rotation=90"]);
   await expect(page.getByText("DS1B-EN200 is DS18-EN200, corrected")).toBeVisible();
-  await page.getByText("Wrong (1)").click();
+  await page.getByText("Wrong or not sure (1)").click();
   await expect(page.getByText("found Another")).toBeVisible();
   await expect(page.getByText("67%")).toBeVisible();
   await expectAccessible(page);

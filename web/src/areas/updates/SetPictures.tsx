@@ -28,10 +28,10 @@ export function SetPictures() {
   });
   const runs = (kind: string) => jobs.some((job) => job.kind === kind && isRunning(job));
   return (
-    <section className="set-pictures" aria-labelledby={title}>
+    <section className="updates-sets" aria-labelledby={title}>
       <h3 id={title}>Set pictures</h3>
       <NotSavedNote change={load} />
-      <div className="set-pictures-line">
+      <div className="updates-sets-line">
         <Button small busy={load.busy || runs("set_pictures")} onClick={() => load.run("ygoprodeck")}><Icon name="download" />Download missing</Button>
         <Button small busy={load.busy || runs("set_pictures_yugipedia")} onClick={() => load.run("yugipedia")}><Icon name="sets" />Use Yugipedia's</Button>
       </div>
