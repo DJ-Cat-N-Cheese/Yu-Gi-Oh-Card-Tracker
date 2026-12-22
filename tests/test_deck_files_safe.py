@@ -323,9 +323,12 @@ def test_a_details_file_that_cannot_be_read_is_never_replaced(client, env):  # n
                        client.post(f"{API}/decks/A/rename", json={"new_name": "B"}),
                        client.post(f"{API}/decks/A/move", json={"destination_folder": "New"}),
                        client.delete(f"{API}/decks/A"),
+                       client.post(f"{API}/decks/A/duplicate", json={}),
+                       client.post(f"{API}/deck-folders", json={"path": "New"}),
                        client.patch(f"{API}/deck-folders", json={"path": "main", "color": "red"})):
             assert answer.status_code == 503 and "cannot be read" in answer.json()["detail"]
         assert decks_on_disk(env) == ["A.ydk"]
+        assert not (env.tmp / "decks" / "New").exists()
     finally:
         sidecar(env).chmod(0o600)
     assert sidecar(env).read_bytes() == saved

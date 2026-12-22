@@ -726,6 +726,7 @@ class DeckLibraryService:
         description: str = "",
     ) -> str:
         with self._lock:
+            self._load_metadata()  # if it cannot be read, nothing is changed at all
             clean_path = self.persistence.create_deck_group(path)
             meta = self._load_metadata()
             if clean_path != "main" or color or description:
@@ -841,6 +842,7 @@ class DeckLibraryService:
                 target_folder if target_folder is not None else clean_folder
             )
             dst_arg = _ensure_ydk(new_filename) if new_filename is not None else None
+            self._load_metadata()  # if it cannot be read, nothing is changed at all
             created = self.persistence.duplicate_deck(
                 src_ydk,
                 new_filename=dst_arg,
