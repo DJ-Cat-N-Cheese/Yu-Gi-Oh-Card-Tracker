@@ -7,6 +7,7 @@ network is optional. Without it more cards end in review, none is read wrong.
 import hashlib
 import json
 import logging
+import math
 import re
 from collections import Counter
 from dataclasses import dataclass, replace
@@ -242,6 +243,22 @@ class GlyphNet:
             found.append(View(log[:, self._kept].astype(np.float16), free))
         return found
 
+    def explain_codes(self, views: Sequence["View"], codes: Iterable[str]) -> Dict[str, float]:
+        """As ``explain``, for set codes: knows what this print looks like to the network."""
+        spelled = {code: _seen_as(code) for code in codes}
+        merged = []
+        for view in views:
+            log = view.log.astype(np.float32)
+            seen = log.copy()
+            for digit, glyphs in _DIGIT_SEEN_AS.items():
+                for glyph, share in glyphs.items():
+                    column = self._columns[digit]
+                    seen[:, column] = np.logaddexp(seen[:, column], log[:, self._columns[glyph]] + math.log(share))
+            merged.append(View(seen, view.free))
+        scores = self.explain(merged, sorted({text for forms in spelled.values() for text in forms}))
+        return {code: max(scores.get(text, -20.) + math.log(share) for text, share in forms.items())
+                for code, forms in spelled.items()}
+
     def explain(self, views: Sequence["View"], texts: Iterable[str], worst: float = -20.) -> Dict[str, float]:
         """How well each text explains the best view, compared with the best free reading (about 0)."""
         columns, by_length = self._columns, {}
@@ -256,6 +273,24 @@ class GlyphNet:
                 scores = np.maximum(scores, ctc_scores(view.log, symbols, len(columns)) - view.free)
             found.update(zip(group, map(float, scores)))
         return found
+
+
+# What the network, made for ordinary print, calls the small glyphs of a set code instead: shares against the right
+# glyph, counted on recorded cards and equal on those kept for checking. The thin "I-" melts into one "F".
+_DIGIT_SEEN_AS = {"0": {"O": .6, "U": .1}, "1": {"I": .3, "T": .1}, "4": {"A": .1}, "5": {"S": 1.},
+                  "7": {"T": .15}, "8": {"S": .15}}
+_DASH_SEEN_AS, _I_DASH_AS_F = .08, .7
+
+
+def _seen_as(code: str) -> Dict[str, float]:
+    """The code and what its dash turns into, each with its share."""
+    before, dash, after = code.partition("-")
+    forms = {code: 1.}
+    if dash:
+        forms.update({before + "F" + after: _DASH_SEEN_AS, before + after: _DASH_SEEN_AS})
+        if before.endswith("I"):
+            forms[before[:-1] + "F" + after] = _I_DASH_AS_F
+    return forms
 
 
 @dataclass(frozen=True)
@@ -493,7 +528,7 @@ class PrintEvidence:
         supported = set(found)
         if self._net is not None and self.spellings:
             views = self._net.views(line_crops(gray, matrix, self._link)[:1 if found else 3], 2.)
-            values = self._net.explain(views, self.spellings)
+            values = self._net.explain_codes(views, self.spellings)
             best = max(values, key=values.get)
             if values[best] > self.CODE_FIT:
                 supported.add(best)
@@ -614,7 +649,7 @@ class PrintEvidence:
             near = {one for one in _neighbours(code) if self._impossible(one) == impossible}
             texts = [code, *sorted(near if impossible else others | near)]
             for views in self._views:
-                found = self._net.explain(views, texts)
+                found = self._net.explain_codes(views, texts)
                 if max(found.values()) > self.CODE_FIT:     # too blurred for all of them: it says nothing about any
                     total.update(found)
             own = total.pop(code, 0.)
@@ -648,8 +683,9 @@ class PrintEvidence:
         if not fits or self._lead(code) <= lead:
             return None
         # The catalogue may lack a whole set. If a code of such a set is seen clearly better, it is a question, unless
-        # the reader, which knows nothing of the catalogue, read this very code.
-        return code if self._proofs[code] or self._lead(code, True) > -self.IMPOSSIBLE_LEAD else None
+        # the reader, which knows nothing of the catalogue, read this very code. Where it read such a code, less is enough.
+        limit = 0. if any(read in _neighbours(code) for read in self.free) else -self.IMPOSSIBLE_LEAD
+        return code if self._proofs[code] or self._lead(code, True) > limit else None
 
     def _edition_looks(self) -> List[PrintLook]:
         """Only pictures that show the same copy: a line seen before another code came to light proves nothing.

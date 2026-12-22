@@ -122,6 +122,9 @@ class SeesText:
     def views(self, crops, temperature):
         return [None]
 
+    def explain_codes(self, views, codes):
+        return self.explain(views, codes)
+
     def explain(self, views, texts, worst=-20.):
         return {text: self.scores[text] if text in self.scores else self.other(text) for text in texts}
 
@@ -1198,6 +1201,47 @@ def test_a_reader_that_read_the_code_settles_it_against_a_set_nobody_lists(tmp_p
     assert evidence.code() == accepted
 
 
+def seen_glyphs(*texts):
+    """A network without a file, and what it would see if it read each of these texts."""
+    from src.services.scanner.core.small_print import View
+    net = GlyphNet.__new__(GlyphNet)
+    net._columns = {char: at for at, char in enumerate("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-")}
+    blank, views = len(net._columns), []
+    for text in texts:
+        log = np.full((2 * len(text) + 1, blank + 1), -9.)
+        for at, char in enumerate(text):
+            log[2 * at, blank] = log[2 * at + 1, net._columns[char]] = -.01
+        log[-1, blank] = -.01
+        views.append(View(log.astype(np.float16), float(log.max(1).sum())))
+    return net, views
+
+
+@pytest.mark.parametrize("seen, printed, other", [
+    ("TSTAFENOS7", "TSTA-EN057", "TSTA-EN037"),     # the dash, the 0 and the 5
+    ("TSTFENII3", "TSTI-EN113", "TSTF-EN113"),      # "I-" as one letter, the 1
+    ("TSTA-ENTT3", "TSTA-EN113", "TSTA-EN123"),     # the 1 without its foot
+    ("TSTAEN0A8", "TSTA-EN048", "TSTA-EN068"),      # no dash at all, the 4
+    ("TSTA-ENUTS", "TSTA-EN078", "TSTA-EN079"),     # the 0, the 7 and the 8
+])
+def test_the_network_is_known_to_misread_small_glyphs(seen, printed, other):
+    net, views = seen_glyphs(seen)
+    fits = net.explain_codes(views, [printed, other])
+    assert fits[printed] > -9 and fits[printed] > fits[other] + 1.5
+    assert net.explain(views, [printed])[printed] < -9              # as ordinary print it is not that text
+    net, views = seen_glyphs(printed)
+    plain, known = net.explain(views, [printed]), net.explain_codes(views, [printed])
+    assert abs(plain[printed] - known[printed]) < .1                # what is read as printed gains nothing
+
+
+@pytest.mark.parametrize("read, accepted", [([], "TSTA-EN023"), (["TSTX-EN023"], None)])
+def test_a_read_code_of_an_unknown_set_needs_less_to_make_it_a_question(tmp_path, read, accepted):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTX-EN023": -2.})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code.startswith("TSTX"),
+                           lower=[code_line(text) for text in read])
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
 def test_a_code_the_catalogue_lists_on_the_card_can_be_on_it_whatever_its_form():
     catalog = CoreCatalog({"en": [record(1, "Tin Owl", LANTERN, [("TSTA-SE1", "Common"), ("TS49", "Common")])]})
     assert not catalog.cannot_be_on("TSTA-SE1", catalog.by_id[1]) and not catalog.cannot_be_on("TS49", catalog.by_id[1])
@@ -2180,6 +2224,9 @@ class SeesInk(SeesText):
 
     def views(self, crops, temperature):
         return [crop.std() > 9 for crop in crops]
+
+    def explain_codes(self, views, codes):
+        return self.explain(views, codes)
 
     def explain(self, views, texts, worst=-20.):
         if any("-" in text for text in texts):
