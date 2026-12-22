@@ -50210,12 +50210,18 @@
             "type": "string",
             "title": "Currency",
             "default": "EUR"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "description": "Its page at Cardmarket"
           }
         },
         "type": "object",
         "required": [
           "cardmarket_product",
-          "amount"
+          "amount",
+          "url"
         ],
         "title": "LinkCandidate"
       },
@@ -56629,6 +56635,30 @@
             "type": "array",
             "title": "Candidates"
           },
+          "cardmarket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cardmarket Url",
+            "description": "Page of exactly this item: typed in by hand, or of its one certain product. null: not certain which, see candidates"
+          },
+          "cardmarket_search": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cardmarket Search",
+            "description": "Search at Cardmarket for the name and the code"
+          },
           "recorded": {
             "anyOf": [
               {
@@ -56648,6 +56678,8 @@
           "confirmed",
           "tcgplayer_product",
           "candidates",
+          "cardmarket_url",
+          "cardmarket_search",
           "recorded"
         ],
         "title": "ProductLink"

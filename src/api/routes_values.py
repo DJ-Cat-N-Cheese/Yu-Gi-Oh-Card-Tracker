@@ -9,7 +9,7 @@ from __future__ import annotations
 import gzip
 import re
 from datetime import date
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Tuple
 from urllib.parse import urlsplit
 
 from fastapi import HTTPException, Query, Request, Response, status
@@ -18,9 +18,11 @@ from pydantic import BaseModel, Field
 from src.api import common
 from src.api.common import bad_request, make_router, not_found, safe_collection_filename
 from src.api.errors import NOTHING_SAVED
-from src.services import offload, price_rule, updates
+from src.services import market_links, offload, price_rule, updates
+from src.services.art_sources import code_key
 from src.services.collection_values import with_offers
-from src.services.market_values import ITEM, CardRef, PriceBook, Value
+from src.services.market_values import ITEM, CardRef, PriceBook, Value, rarity_name
+from src.services.price_import import cardmarket_link
 from src.services.sources import Unreadable
 
 router = make_router("prices")
@@ -111,6 +113,7 @@ class LinkCandidate(BaseModel):
     cardmarket_product: int
     amount: Optional[str]
     currency: str = "EUR"
+    url: str = Field(description="Its page at Cardmarket")
 
 
 class StatedLink(BaseModel):
@@ -128,6 +131,9 @@ class ProductLink(BaseModel):
     confirmed: bool
     tcgplayer_product: Optional[int]
     candidates: List[LinkCandidate]
+    cardmarket_url: Optional[str] = Field(description="Page of exactly this item: typed in by hand, or of its one certain product. "
+                                                      "null: not certain which, see candidates")
+    cardmarket_search: Optional[str] = Field(description="Search at Cardmarket for the name and the code")
     recorded: Optional[StatedLink] = Field(description="What somebody stated: products, source, url, time")
 
 
@@ -325,13 +331,40 @@ async def chart(item: str, since: Optional[str], until: Optional[str], max_point
     return PriceHistory(series=series, events=[], revision=await io_bound(book.revision), rule_version=price_rule.RULE)
 
 
+def _in_catalog(ref: CardRef) -> Tuple[str, Optional[str], Optional[str]]:
+    """Name of the card, the Cardmarket page typed in for this printing, and the one typed in for the same number in other
+    languages: only if all of them name the same, and not that of another artwork."""
+    service, name, own, others = common.ygo_service, "", None, set()
+    for language in service.database_languages():
+        card = service.get_card(ref.card_id, language)
+        name = name or (card.name if card else "")
+        for one in (card.card_sets or []) if card else []:
+            page = cardmarket_link(one.cardmarket_url)
+            if page and one.variant_id == ref.variant_id:
+                own = own or page
+            elif page and (code_key(one.set_code), rarity_name(one.set_rarity), one.image_id or ref.card_id) == (
+                    code_key(ref.set_code), rarity_name(ref.rarity), ref.image_id or ref.card_id):
+                others.add(page)
+    return name, own, others.pop() if len(others) == 1 else None
+
+
 def _link(book: PriceBook, item: str, found: Any) -> ProductLink:
     products, key = book.products(found), book.link_key(found)
     ids = list(products.link.products) if products else []
     prices = book.product_values(ids, sealed=not isinstance(found, CardRef))
-    return ProductLink(item=item, method=products.link.method if ids else None, confirmed=bool(ids) and products.link.confirmed,
+    sure, search = bool(ids) and products.link.confirmed, None
+    product = market_links.product_page(ids[0]) if sure and len(ids) == 1 else None
+    if isinstance(found, CardRef):
+        name, own, other = _in_catalog(found)
+        # What is only known from the printing with the same number yields to the page that somebody typed in for that one.
+        page = own or (other or product if products is None or products.other_language else product or other)
+        search = market_links.search_page(name, found.set_code)
+    else:
+        page = product
+    return ProductLink(item=item, method=products.link.method if ids else None, confirmed=sure, cardmarket_url=page, cardmarket_search=search,
                        tcgplayer_product=products.tcgplayer if products else None, recorded=book.recorded().get(key),
-                       candidates=[LinkCandidate(cardmarket_product=i, amount=_euro(prices[i].value)) for i in ids])
+                       candidates=[LinkCandidate(cardmarket_product=i, amount=_euro(prices[i].value),
+                                                 url=market_links.product_page(i)) for i in ids])
 
 
 @router.get("/prices/links", response_model=ProductLink)

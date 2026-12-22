@@ -30,6 +30,7 @@ import { useAddress } from "../../ui/useAddress";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { useArrived } from "../../ui/useArrived";
 import { useMedia } from "../../ui/useMedia";
+import { CardmarketLink, type ProductLinkOf, useProductLink } from "./Cardmarket";
 import { CardTextTab } from "./CardTextTab";
 import { reloadPage } from "../../ui/reloadPage";
 import { CopyRow } from "./CopyRow";
@@ -87,7 +88,7 @@ export function Component() {
 
 const TABS = ["copies", "printings", "text"] as const;
 /** Which window is open. The printing or copy it is about stays the same while it is open, so it is kept by name. */
-type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: string } | { is: "deck" | "correct" | "deleted" } | { is: "price" | "artwork"; printing: string };
+type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: string } | { is: "deck" | "correct" | "deleted" | "versions" } | { is: "price" | "artwork"; printing: string };
 
 function CardView({ library, card, file, isOld, problem }: { library: Library; card: number; file: string | undefined; isOld: boolean; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
@@ -160,9 +161,12 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   const stack = copy === undefined ? undefined : stackWithKey(library, card, copy);
   const shownStack = stack !== undefined && library.stacks.printing[stack] === chosen ? stack : undefined;
   const ofPrinting = (entry: MenuEntry): MenuEntry[] => (printing >= 0 ? [entry] : []);
+  const productLink = useProductLink(library, card, printing);
+  const chooseVersion = () => setOpen({ is: "versions" });
   const more: MenuEntry[] = [
     ...ofPrinting({ label: "Enter a price", icon: "tag", onSelect: () => setOpen({ is: "price", printing: id }) }),
     ...ofPrinting({ label: "Add artwork", icon: "plus", onSelect: () => setOpen({ is: "artwork", printing: id }) }),
+    ...(productLink.data?.recorded?.cardmarket ? [{ label: "Chosen Cardmarket version", icon: "check" as const, onSelect: chooseVersion }] : []),
     { label: "Correct card", icon: "edit", onSelect: () => setOpen({ is: "correct" }) },
     "line",
     ...ofPrinting({ label: "Open its set", icon: "sets", to: setAddress(library.sets[printings.set[printing]!]?.id ?? "") }),
@@ -175,6 +179,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
     <>
       <Price price={printingPrice(library, printing)} />
       <span>{sharedCode(library, stacksOfPrinting(library, printing)) ?? printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>
+      <CardmarketLink link={productLink} onChoose={chooseVersion} />
       {chosen !== undefined && all.length > 1 && <Button small look="quiet" onClick={showAll}>Show all printings</Button>}
     </>
   );
@@ -249,7 +254,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
           {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
           {printing >= 0 && <PricesToday library={library} card={card} printing={printing} />}
           <WhatYouPaid library={library} card={card} printing={printing} file={file} />
-          <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} open={open} onClose={close} />
+          <Windows library={library} card={card} file={file} printing={printing} deleted={pictures?.deleted_scans ?? []} image={library.printings.image[printing] ?? cards.images[card]![0] ?? cards.id[card]!} productLink={productLink.data} open={open} onClose={close} />
         </>
       )}
     </Page>
@@ -263,11 +268,12 @@ interface WindowsProps {
   printing: number;
   image: number;
   deleted: readonly CardScan[];
+  productLink: ProductLinkOf["data"];
   open: Window | undefined;
   onClose: () => void;
 }
 
-function Windows({ library, card, file, printing, image, deleted, open, onClose }: WindowsProps) {
+function Windows({ library, card, file, printing, image, deleted, productLink, open, onClose }: WindowsProps) {
   const { module: windows, failed } = later.useWindows(open !== undefined);
   if (!windows) {
     return failed && open ? (
@@ -283,6 +289,7 @@ function Windows({ library, card, file, printing, image, deleted, open, onClose 
       {file && <windows.EditCopyDialog {...about} file={file} copy={open?.is === "edit" ? open.copy : undefined} />}
       <windows.AddToDeckDialog {...about} image={image} open={open?.is === "deck"} />
       <windows.DeletedScans library={library} scans={deleted} open={open?.is === "deleted"} onClose={onClose} />
+      {printing >= 0 && <windows.CardmarketVersions library={library} printing={printing} link={productLink} open={open?.is === "versions"} onClose={onClose} />}
       <windows.CorrectCardDialog {...about} open={open?.is === "correct"} />
       {of >= 0 && <windows.EnterPriceDialog {...about} printing={of} open={open?.is === "price"} />}
       {of >= 0 && <windows.AddArtworkDialog {...about} printing={of} open={open?.is === "artwork"} />}

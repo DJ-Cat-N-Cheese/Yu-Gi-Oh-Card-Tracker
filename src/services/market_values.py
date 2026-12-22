@@ -378,8 +378,8 @@ class PriceBook:
         rows = self._link_index()["cards"].get(ref.card_id, ())
         found = next((entry for code, rarity, entry in rows if code == ref.set_code and rarity == ref.rarity), None)
         if found is None:
-            number, wanted = code_key(ref.set_code), _rarity(ref.rarity)
-            same = {entry for code, rarity, entry in rows if code_key(code) == number and _rarity(rarity) == wanted}
+            number, wanted = code_key(ref.set_code), rarity_name(ref.rarity)
+            same = {entry for code, rarity, entry in rows if code_key(code) == number and rarity_name(rarity) == wanted}
             # Two printings of other regions with the same number: neither may answer for a third.
             found = replace(same.pop(), other_language=True) if len(same) == 1 else None
         recorded = self._recorded_links()
@@ -668,7 +668,7 @@ def _rate(rates: Mapping[str, float], day: str) -> Optional[Tuple[str, float]]:
     return None
 
 
-def _rarity(name: str) -> str:
+def rarity_name(name: str) -> str:
     known = rarities.find(name)
     return known.name if known else name
 

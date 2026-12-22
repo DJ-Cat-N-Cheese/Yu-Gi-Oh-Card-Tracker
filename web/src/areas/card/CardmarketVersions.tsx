@@ -1,0 +1,99 @@
+import { useQueryClient } from "@tanstack/react-query";
+
+import { api, take } from "../../api/client";
+import { useChange } from "../../data/change";
+import type { Library } from "../../data/library";
+import { money } from "../../data/money";
+import { Button } from "../../ui/Button";
+import { Dialog } from "../../ui/Dialog";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { List, Row } from "../../ui/Row";
+import { say } from "../../ui/say";
+import { Away } from "./Cardmarket";
+import { printingWords, type Schemas } from "./queries";
+
+type Stated = Schemas["StatedLink"] | null;
+
+const state = (item: string, stated: Stated, once?: Record<"Idempotency-Key", string>) =>
+  stated && (stated.cardmarket || stated.tcgplayer)
+    ? take(api.PUT("/api/v1/prices/links", {
+      body: { item, cardmarket_product: stated.cardmarket ?? null, tcgplayer_product: stated.tcgplayer ?? null, source: stated.source ?? "manual", source_url: stated.url ?? null, note: stated.note ?? null },
+      headers: once,
+    }))
+    : take(api.DELETE("/api/v1/prices/links", { params: { query: { item } }, headers: once }));
+
+/** Keeps the version that somebody chose, or forgets it. */
+function useKeepVersion(onDone: () => void) {
+  const client = useQueryClient();
+  const takeBack = async (item: string, before: Stated) => {
+    try {
+      await state(item, before);
+      say("Undone");
+    } catch {
+      say("Not undone. Try it again on the page of the card.", { bad: true });
+    }
+    void client.invalidateQueries({ queryKey: ["app"] });
+  };
+  return useChange({
+    send: ({ item, stated }: { item: string; stated: Stated; before: Stated }, once) => state(item, stated, once),
+    refreshes: ["app"],
+    onSaved: (_, { item, stated, before }) => {
+      say(stated?.cardmarket ? "Version kept. The price follows later" : "Cardmarket version forgotten", { undo: () => void takeBack(item, before) });
+      onDone();
+    },
+  });
+}
+
+interface VersionsProps {
+  library: Library;
+  printing: number;
+  link: Schemas["ProductLink"] | undefined;
+  open: boolean;
+  onClose: () => void;
+}
+
+/** All products that this printing may be, to look at and to choose from; or the one that was chosen, to forget it. */
+export function CardmarketVersions({ open, onClose, ...rest }: VersionsProps) {
+  return <Dialog open={open} onClose={onClose} title="Versions on Cardmarket"><Versions {...rest} onClose={onClose} /></Dialog>;
+}
+
+function Versions({ library, printing, link, onClose }: Omit<VersionsProps, "open">) {
+  const keep = useKeepVersion(onClose);
+  if (!link) return null;
+  const { item, candidates } = link;
+  const before = link.recorded ?? null;
+  const words = printingWords(library, printing);
+  if (before?.cardmarket) {
+    return (
+      <>
+        <p>Product {before.cardmarket} was chosen for {words}. Without this choice the app works it out again from names and prices.</p>
+        <NotSavedNote change={keep} />
+        <div className="actions">
+          <Away to={candidates[0]!.url}>Look at it</Away>
+          <Button small busy={keep.busy} onClick={() => keep.run({ item, stated: { ...before, cardmarket: null }, before })}>Forget the choice</Button>
+        </div>
+      </>
+    );
+  }
+  return (
+    <>
+      <p>It is not certain which of these is {words}. Look at them on Cardmarket, then keep the right one.</p>
+      <List label="Versions">
+        {candidates.map(({ cardmarket_product: product, amount, currency, url }) => (
+          <Row
+            key={product}
+            title={amount === null ? "No price" : money(Number(amount), currency)}
+            detail={`Product ${product}`}
+            actions={(
+              <>
+                <Away to={url} name={`Look at product ${product}`}>Look</Away>
+                <Button small aria-label={`Keep product ${product}`} onClick={() => keep.run({ item, stated: { cardmarket: product, tcgplayer: before?.tcgplayer ?? null, source: "manual" }, before })}>Keep</Button>
+              </>
+            )}
+          />
+        ))}
+      </List>
+      <NotSavedNote change={keep} />
+    </>
+  );
+}

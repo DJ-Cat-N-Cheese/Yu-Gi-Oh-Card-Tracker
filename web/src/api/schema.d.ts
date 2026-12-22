@@ -13892,6 +13892,11 @@ export interface components {
              * @default EUR
              */
             currency: string;
+            /**
+             * Url
+             * @description Its page at Cardmarket
+             */
+            url: string;
         };
         /** LinkPrinting */
         LinkPrinting: {
@@ -16206,6 +16211,16 @@ export interface components {
             tcgplayer_product: number | null;
             /** Candidates */
             candidates: components["schemas"]["LinkCandidate"][];
+            /**
+             * Cardmarket Url
+             * @description Page of exactly this item: typed in by hand, or of its one certain product. null: not certain which, see candidates
+             */
+            cardmarket_url: string | null;
+            /**
+             * Cardmarket Search
+             * @description Search at Cardmarket for the name and the code
+             */
+            cardmarket_search: string | null;
             /** @description What somebody stated: products, source, url, time */
             recorded: components["schemas"]["StatedLink"] | null;
         };

@@ -836,12 +836,12 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
 
     @tool(read_only=True, needs=("GET", "/prices/value", PRICES))
     async def prices_value(
-        item: Annotated[str, Field(description="card:<card id>/<variant id> or sealed:cm-<Cardmarket product number>")],
+        item: Annotated[str, Field(description="card:<card id>/<variant id> or sealed:cm-<product number>")],
         day: Annotated[Optional[str], Field(description="YYYY-MM-DD; default today")] = None,
-        products: Annotated[bool, Field(description="Also the market products behind the value")] = False,
+        products: Annotated[bool, Field(description="Also the products behind it and the Cardmarket page")] = False,
     ) -> Dict[str, Any]:
         """What one printing or sealed product is worth, in EUR, with range and certainty. amount null: unknown, not 0.
-        link_confirmed false: not proven which version the prices belong to; the amount is then the cheapest one."""
+        link_confirmed false: not proven which version it is; the amount is the cheapest one."""
         data = (await call("GET", "/prices/value", params={"item": item, "day": day})).data
         if products:
             await api.require("GET", "/prices/links", PRICES)
