@@ -102,11 +102,6 @@ async def list_storage(filename: str) -> List[StorageWithCount]:
     return [_with_count(s, counts) for s in collection.storage_definitions]
 
 
-@router.get("/collections/{filename}/storage/{name}", response_model=StorageWithCount)
-async def get_storage(filename: str, name: str) -> StorageWithCount:
-    return await _result(filename, name)
-
-
 def _cards_in(collection: Collection, name: str) -> Set[int]:
     return {card.card_id for card in collection.cards for variant in card.variants for entry in variant.entries
             if entry.storage_location == name}
@@ -120,7 +115,7 @@ async def create_storage(filename: str, request: StorageCreateRequest) -> Any:
     return common.saved_summary() or await _result(filename, request.name.strip())
 
 
-@router.patch("/collections/{filename}/storage/{name}", **common.changes_collection(StorageWithCount))
+@router.patch("/collections/{filename}/storage/{name:path}", **common.changes_collection(StorageWithCount))
 async def update_storage(filename: str, name: str, request: StorageUpdateRequest) -> Any:
     """Change fields; a new ``name`` also moves every card entry stored here."""
     fields = request.model_fields_set
@@ -165,7 +160,7 @@ async def update_storage(filename: str, name: str, request: StorageUpdateRequest
     return common.saved_summary() or await _result(filename, new_name)
 
 
-@router.delete("/collections/{filename}/storage/{name}", **common.changes_collection(List[StorageWithCount]))
+@router.delete("/collections/{filename}/storage/{name:path}", **common.changes_collection(List[StorageWithCount]))
 async def delete_storage(
     filename: str,
     name: str,
@@ -293,7 +288,7 @@ def _put_aside(image_name: Optional[str]) -> None:
 
 
 @router.post(
-    "/collections/{filename}/storage/{name}/image", **common.changes_collection(StorageWithCount),
+    "/collections/{filename}/storage/{name:path}/image", **common.changes_collection(StorageWithCount),
     openapi_extra=IMAGE_BODY,
 )
 async def upload_storage_image(filename: str, name: str, request: Request) -> Any:
@@ -328,7 +323,7 @@ async def upload_storage_image(filename: str, name: str, request: Request) -> An
     return common.saved_summary() or await _result(filename, name)
 
 
-@router.get("/collections/{filename}/storage/{name}/image", response_class=FileResponse)
+@router.get("/collections/{filename}/storage/{name:path}/image", response_class=FileResponse)
 async def get_storage_image(filename: str, name: str) -> FileResponse:
     storage = await _result(filename, name)
     if not storage.image_path or not _SAFE_IMAGE_NAME.match(storage.image_path) or ".." in storage.image_path:
@@ -340,3 +335,7 @@ async def get_storage_image(filename: str, name: str) -> FileResponse:
     return FileResponse(path)
 
 
+# After the picture, because this address takes any name, also an older one with a slash.
+@router.get("/collections/{filename}/storage/{name:path}", response_model=StorageWithCount)
+async def get_storage(filename: str, name: str) -> StorageWithCount:
+    return await _result(filename, name)

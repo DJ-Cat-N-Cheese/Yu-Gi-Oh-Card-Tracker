@@ -218,7 +218,7 @@ A `set_code` without letters that neither the catalog nor the collection has, bu
 ### Storage
 
 - `GET/POST /collections/{f}/storage`
-- `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`; `POST /undo` brings back storage and cards)
+- `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`; `POST /undo` brings back storage and cards). New names have no `/`; an older name that has one is sent as `%2F`
 - `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted)
 
 ### Decks

@@ -75,6 +75,27 @@ def test_storage_crud_rename_moves_cards_and_delete_unassigns(client, env, image
     assert ("main.json/Box 1", "create") in actions and ("main.json/Binder A", "delete") in actions
 
 
+def test_an_older_storage_with_a_slash_can_be_read_renamed_and_deleted(client, env, images):
+    """#593: new names have no slash, but the old pages allowed it."""
+    env.pm.save_collection(Collection(name="Main", storage_definitions=[
+        StorageDefinition(name="A/B"), StorageDefinition(name="C/D/E"), StorageDefinition(name="A")]), "main.json")
+    client.post("/api/v1/collections/main.json/cards", json={
+        "card_id": 1, "set_code": "LOB-001", "rarity": "Ultra Rare", "quantity": 2, "storage_location": "A/B"})
+    one = "/api/v1/collections/main.json/storage/A%2FB"
+    assert client.get(one).json()["card_count"] == 2
+    assert client.get("/api/v1/collections/main.json/storage/A").json()["name"] == "A"
+    assert client.get(f"{one}/image").status_code == 404
+    assert client.post(f"{one}/image", content=PNG, headers={"Content-Type": "image/png"}).status_code == 200
+    assert client.get(f"{one}/image").content == PNG
+    assert client.patch(one, json={"description": "Trades"}).json()["name"] == "A/B"  # the name may stay
+    assert client.patch(one, json={"name": "F/G"}).status_code == 400
+    renamed = client.patch(one, json={"name": "A and B"})
+    assert renamed.status_code == 200 and renamed.json()["card_count"] == 2 and renamed.json()["image_path"]
+    assert client.get(one).status_code == 404
+    assert client.delete("/api/v1/collections/main.json/storage/C%2FD%2FE").status_code == 200
+    assert [s.name for s in env.pm.load_collection("main.json").storage_definitions] == ["A and B", "A"]
+
+
 def test_half_an_emoji_is_refused_before_it_is_stored(client, env, images):
     client.app.middleware_stack = None  # built anew, with the handlers of the real app
     install_error_handlers(client.app)
@@ -415,7 +436,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
 
     def to_template(path: str) -> str:
         path = re.sub(r"\?.*$", "", path)
-        path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
+        path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name:path}")
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
         path = path.replace(SCAN, "{scan_id}").replace("/card-pictures/1", "/card-pictures/{card_id}")
         path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")

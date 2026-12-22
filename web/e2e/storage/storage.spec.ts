@@ -80,6 +80,27 @@ test("a storage is made with its pages and photo, edited, and comes back after d
   await expect(page.locator(".storage-name")).toHaveText(["Navy", "Red"]);
 });
 
+test("an older storage with a slash in its name can be opened, renamed and deleted", async ({ page }) => {
+  const file = await stored(page, "Slash", [], [{ copy: copies[0]!, storage: null }]);
+  for (const name of ["Rares/Holos", "Old/Tin"]) expect((await page.request.post(`/e2e/old-storage?${new URLSearchParams({ file, name })}`)).ok()).toBe(true);
+  await openSignedIn(page, "/storage");
+  await page.locator(".storage-name").filter({ hasText: "Rares/Holos" }).click();
+  await expect(page.locator("h1")).toHaveText("Rares/Holos");
+  await expect(tiles(page)).toHaveCount(1);
+  await page.reload();
+  await expect(page.locator("h1")).toHaveText("Rares/Holos");
+  const dialog = page.getByRole("dialog", { name: /Edit/ });
+  await menu(page, "More", "Edit");
+  await dialog.getByLabel("Name", { exact: true }).fill("Rares");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.locator("h1")).toHaveText("Rares");
+  expect(await places(page, file)).toEqual([expect.stringContaining(": Rares - x1")]);
+  await page.goto("/storage/Old%2FTin");
+  await menu(page, "More", "Delete"); // an empty one goes without a question
+  await expect(page).toHaveURL(/\/storage$/);
+  await expect(page.locator(".storage-name")).toHaveText(["Rares"]);
+});
+
 test("a binder opens where a link points, a tap opens the card, and the pages turn", async ({ page }) => {
   await stored(page, "Open", [BINDER], [
     { copy: copies[23]!, storage: "Blue", position: "P1-S2" }, { copy: copies[1]!, storage: "Blue", position: "P5-S4" },
