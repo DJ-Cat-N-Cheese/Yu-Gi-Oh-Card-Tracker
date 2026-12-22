@@ -7,8 +7,9 @@ import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
 import { groupOf, type Library, printingPrice } from "../../data/library";
 import type { PriceValue } from "../../data/money";
+import { savingNow } from "../../data/lastUndo";
 import { collectionName } from "../../data/openCollection";
-import { cardsOf, DEVICE, type Item, mine, type ScanSession, sayAnswered, sayStep, sessionQuery } from "../../data/scan";
+import { cardsOf, DEVICE, type Item, mine, type ScanSession, sayAnswered, sayStep, sessionQuery, useStep } from "../../data/scan";
 import { withoutRegion } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
@@ -51,9 +52,10 @@ export function useSettings(): (change: SettingsChange) => void {
     if (!lastSave) confirmed = client.getQueryData(key)?.settings;
     lastSave = save;
     client.setQueryData(key, (old) => old && { ...old, settings: changed(old.settings, change) });
-    saving = saving.then(async () => {
+    const answer = savingNow(saving.then(() => take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change, headers: mine() }))));
+    saving = (async () => {
       try {
-        const session = await take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change, headers: mine() }));
+        const session = await answer;
         client.setQueryData(key, session);
         confirmed = session.settings;
         sayAnswered(client, session);
@@ -66,7 +68,7 @@ export function useSettings(): (change: SettingsChange) => void {
       } finally {
         if (lastSave === save) lastSave = undefined;
       }
-    });
+    })();
   };
 }
 
@@ -85,7 +87,7 @@ const REFRESHES = ["scan", "review"] as const;
 
 export function useItemsChange(onDone?: () => void, onNotSaved?: () => void) {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: (body: Schemas["ScanItemsBatch"], once) => take(api.POST("/api/v1/scan/items/batch", { body, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { action, items }) => {
@@ -99,7 +101,7 @@ export function useItemsChange(onDone?: () => void, onNotSaved?: () => void) {
 
 export function useOneMore() {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: ({ id }: Item, once) => take(api.POST("/api/v1/scan/items/{item_id}/copy", { params: { path: { item_id: id } }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { name }) => sayStep(client, `One more ${name ?? "card"}`, saved?.undo_id),
@@ -109,7 +111,7 @@ export function useOneMore() {
 /** "Same card again?" answered with yes: it is saved as one more copy. */
 export function useSameAgain() {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: ({ id, revision }: Item, once) => take(api.POST("/api/v1/review/items/{item_id}/resolve", { params: { path: { item_id: id } }, body: { revision, not_in_catalog: false, edition_for_all: false }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { name }) => sayStep(client, `One more ${name ?? "card"}`, saved?.items[0]?.undo_id),
@@ -119,7 +121,7 @@ export function useSameAgain() {
 /** What becomes of a picture that could not be read. */
 export function usePictureStep() {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: ({ id, action }: { id: string; action: Schemas["CaptureAction"]["action"] }, once) =>
       take(api.POST("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } }, body: { action }, headers: mine(once) })),
     refreshes: REFRESHES,
@@ -132,7 +134,7 @@ export function usePictureStep() {
 /** For a card that was saved by itself: out of the collection and its pack. The others only leave the list. */
 export function useTakeOut() {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: ({ id, revision }: Item, once) => take(api.POST("/api/v1/scan/items/{item_id}/take-out", { params: { path: { item_id: id } }, body: { revision }, headers: mine(once) })),
     refreshes: [...REFRESHES, "sealed", "collections"],
     onSaved: (saved, { name }) => sayDone(client, `${name ?? "Card"} removed from the collection`, saved && { undo_id: saved.operation_id }),
@@ -141,7 +143,7 @@ export function useTakeOut() {
 
 export function useClear() {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: (_: { count: number }, once) => take(api.DELETE("/api/v1/scan/session", { headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (cleared, { count }) => sayStep(client, `${cardsOf(cleared?.removed ?? count)} removed from the session`, cleared?.undo_id),
@@ -151,7 +153,7 @@ export function useClear() {
 /** Saves exactly the cards that were shown. Only the answer of the server says that they are saved. */
 export function useSave(onSaved?: () => void) {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: async (body: Schemas["ScanSaveRequest"], once) => {
       try {
         return await take(api.POST("/api/v1/scan/session/commit", { body, headers: mine(once) }));

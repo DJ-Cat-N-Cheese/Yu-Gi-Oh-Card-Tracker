@@ -2,7 +2,7 @@ import { queryOptions, useQueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
-import { cardsOf, type Item, mine, sayStep } from "../../data/scan";
+import { cardsOf, type Item, mine, sayStep, useStep } from "../../data/scan";
 import { say } from "../../ui/say";
 import type { Answer, Asked, Question } from "./answer";
 
@@ -45,7 +45,7 @@ export interface Given {
 /** Answers one card, or several equal ones with the same words: then all or none. */
 export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSaved?: (error: unknown) => void) {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: async ({ items, answer: { quantity, ...answer }, forAll = false }: Given, once) => {
       const whole = { not_in_catalog: false, edition_for_all: forAll, ...answer };
       const [only, ...more] = items;
@@ -69,7 +69,7 @@ export function useAnswer(onDone: (ids: string[], given: Given) => void, onNotSa
 /** "Yes, one more copy", while more about it is open: says only that. The card then asks the rest. */
 export function useOneMoreCopy(onReady: (ids: string[]) => void) {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: (items: readonly Pick<Item, "id" | "revision" | "name">[], once) =>
       take(api.POST("/api/v1/review/batch", { body: { action: "one_more_copy", items: seen(items), min_confidence: 1 }, headers: mine(once) })),
     refreshes: REFRESHES,
@@ -83,7 +83,7 @@ export function useOneMoreCopy(onReady: (ids: string[]) => void) {
 
 export function useSkip(onDone: (ids: string[]) => void) {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: ({ id }: Question, once) => take(api.POST("/api/v1/review/items/{item_id}/skip", { params: { path: { item_id: id } }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, item) => {
@@ -95,7 +95,7 @@ export function useSkip(onDone: (ids: string[]) => void) {
 
 export function useDiscard(onDone: (ids: string[]) => void) {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: (items: readonly Pick<Item, "id" | "revision" | "name">[], once) =>
       take(api.POST("/api/v1/review/batch", { body: { action: "discard", items: seen(items), min_confidence: 1 }, headers: mine(once) })),
     refreshes: REFRESHES,
@@ -112,7 +112,7 @@ export const isClear = ({ can_accept, confidence }: Question): boolean => can_ac
 
 export function useAcceptClear() {
   const client = useQueryClient();
-  return useChange({
+  return useStep({
     send: (items: readonly Question[], once) => take(api.POST("/api/v1/review/batch", { body: { action: "accept_confident", items: seen(items), min_confidence: SURE }, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, items) => sayStep(client, `${cardsOf(saved?.changed ?? items.length)} accepted`, saved?.undo_id),
