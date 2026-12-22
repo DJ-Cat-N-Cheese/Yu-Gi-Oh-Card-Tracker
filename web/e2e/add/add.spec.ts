@@ -15,6 +15,12 @@ async function added(page: Page) {
   await button(page, /^Added now/).click();
   return dialog(page, /^Added now/);
 }
+/** On a phone it is in the menu. */
+const addAll = async (page: Page, name: string | RegExp) => {
+  if (page.viewportSize()!.width >= 700) return button(page, name).click();
+  await button(page, "More").click();
+  await page.getByRole("menuitem", { name }).click();
+};
 const closeAdded = async (page: Page) => {
   if (!isWide(page)) await dialog(page, /^Added now/).getByRole("button", { name: "Done" }).click();
 };
@@ -102,12 +108,12 @@ test("all that is found is added in one step; without a filter the number has to
   await openSignedIn(page, "/add?q=azure%20wizard%2024");
   const found = Number((await main(page).getByText(/^\d+ printings$/).textContent())!.split(" ")[0]);
   expect(found).toBeGreaterThan(1);
-  await button(page, `Add all ${found}`).click();
+  await addAll(page, `Add all ${found}`);
   await expect.poll(async () => (await places(page, file)).length).toBe(found);
   await undo(page);
   await expect.poll(() => places(page, file)).toEqual([]);
   await page.goto("/add");
-  await button(page, /^Add all /).click();
+  await addAll(page, /^Add all /);
   const all = dialog(page, "Add every printing there is");
   await all.getByRole("button", { name: "Add all" }).click();
   await expect(all.getByText(/^Type [\d,]+, or set a filter first$/)).toBeVisible();
@@ -124,7 +130,10 @@ test("a structure deck comes in with one step, and what the card data lacks is n
     json: { title: "Lantern Strike", cards: [{ ...one, name: "First card", quantity: 3 }, { ...two, name: "Second card", quantity: 1 }, { set_code: "ZZ-EN009", name: "Lost card", rarity: "Common", quantity: 1 }] },
   })));
   await openSignedIn(page, "/add");
-  await button(page, "Structure deck").click();
+  if (page.viewportSize()!.width < 700) {
+    await button(page, "More").click();
+    await page.getByRole("menuitem", { name: "Add a structure deck" }).click();
+  } else await button(page, "Structure deck").click();
   const copyWindow = dialog(page, "Add a structure deck");
   await copyWindow.getByRole("combobox", { name: "Deck" }).fill("lantern");
   await page.getByRole("option", { name: /Lantern Strike/ }).click();
@@ -146,7 +155,7 @@ test("the whole collection: find many, change them together, remove them, each w
   const inStorage = async (name: string) => (await places(page, file)).filter((line) => line.includes(`: ${name} `)).length;
   await openSignedIn(page, "/add");
   if (isWide(page)) await main(page).getByRole("link", { name: "Change or remove many" }).click();
-  else await (await added(page)).getByRole("link", { name: "Change or remove many" }).click();
+  else await page.goto("/add/collection");
   await expect(main(page)).toContainText("18 copies in 9 lines");
   await expect(main(page)).toContainText("Whole");
   await expectAccessible(page);
@@ -201,4 +210,74 @@ test("a card without a known printing is one tap from being added with its code"
   await form.getByRole("button", { name: "Cancel" }).click();
   await expect(page).toHaveURL(/\/cards\/999001$/);
   expect(await places(page, file)).toEqual([]);
+});
+
+const wizard = (page: Page) => page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" }).getByRole("button", { name: /^Add / });
+/** A slow line: every answer waits. */
+const slow = (page: Page, delay: number) => page.route("**/batch?*", async (route) => {
+  await new Promise((done) => setTimeout(done, delay));
+  await route.continue();
+});
+
+test("on a slow line copies go into the collection that was open when they were tapped", async ({ page }) => {
+  const second = await stored(page, "Second", []);
+  const first = await stored(page, "First", []);
+  await openSignedIn(page, "/add?q=azure%20wizard%2024");
+  await slow(page, 1200);
+  for (let time = 0; time < 3; time++) await wizard(page).click();
+  await button(page, "Change").click();
+  const copyWindow = dialog(page, "New copies");
+  await copyWindow.getByLabel("Collection").selectOption(second);
+  await copyWindow.getByRole("button", { name: "Done" }).click();
+  await expect(main(page).locator(".add-new")).toContainText(second.replace(".json", ""));
+  await wizard(page).click();
+  await expect.poll(() => places(page, second), { timeout: 10_000 }).toEqual(["Azure Wizard 24: - - x1"]);
+  expect(await places(page, first)).toEqual(["Azure Wizard 24: - - x3"]);
+});
+
+test("Undo last takes back one tap at a time once the message is closed, and names it; before the answer it waits", async ({ page }) => {
+  const file = await stored(page, "Steps", []);
+  await openSignedIn(page, "/add?q=azure%20wizard%2024");
+  for (let time = 1; time <= 3; time++) {
+    await wizard(page).click();
+    await expect.poll(() => places(page, file)).toEqual([`Azure Wizard 24: - - x${time}`]);
+  }
+  await expect(toast(page, "3 copies added")).toBeVisible();
+  await toast(page, "3 copies added").getByRole("button", { name: "Close" }).click();
+  await main(page).locator("h1").evaluate((heading) => { heading.tabIndex = -1; heading.focus(); });
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(toast(page, "Undone: 1 copy added")).toBeVisible();
+  expect(await places(page, file)).toEqual(["Azure Wizard 24: - - x2"]);
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: - - x1"]);
+  await page.mouse.move(2, 2); // over a message it would stay
+  await expect(page.locator(".toast")).toHaveCount(0, { timeout: 15_000 });
+  await slow(page, 700);
+  await wizard(page).click();
+  await main(page).locator("h1").focus();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(toast(page, "Undone: 1 copy added")).toBeVisible();
+  expect(await places(page, file)).toEqual(["Azure Wizard 24: - - x1"]);
+});
+
+test("a lost answer: Try again saves once, and leaves no old note", async ({ page }) => {
+  const copies = await demoCopies(page, 9);
+  const file = await stored(page, "Many", [{ name: "Red" }], copies.map((copy) => ({ copy, storage: null })));
+  await openSignedIn(page, "/add/collection");
+  let sent = 0;
+  await page.route("**/batch?*", async (route) => {
+    if (sent++ > 0) return route.continue();
+    await route.fetch(); // saved, but the answer is lost
+    await route.abort();
+  });
+  const form = page.getByRole("form", { name: "Change all 9" });
+  await form.getByLabel("Type 9 to go on").fill("9");
+  await form.getByLabel("Storage").selectOption("Red");
+  await form.getByRole("button", { name: "Move 9 copies" }).click();
+  await form.getByRole("button", { name: "Try again" }).click();
+  await expect(toast(page, "Moved 9 copies")).toBeVisible();
+  await expect(page.getByText(/The connection broke off/)).toHaveCount(0);
+  expect((await places(page, file)).filter((line) => line.includes(": Red "))).toHaveLength(9);
+  await undo(page);
+  await expect.poll(async () => (await places(page, file)).filter((line) => line.includes(": Red ")).length).toBe(0);
 });

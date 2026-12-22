@@ -14,7 +14,7 @@ import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { MenuAt } from "../../ui/Menu";
 import { useMedia } from "../../ui/useMedia";
-import type { Binder } from "./layout";
+import { type Binder, freeSlots } from "./layout";
 
 interface BinderPagesProps {
   library: Library;
@@ -44,7 +44,7 @@ const PAGES_NAMED = 12;
 
 /** The pages of a binder, two beside each other where there is room. A tap opens the card; while moving it takes the card, then the place. */
 export function BinderPages(props: BinderPagesProps) {
-  const { library, binder, slots, without, at, matching, byPlace, picked, onPage, onFill } = props;
+  const { library, binder, slots, without, at, matching, byPlace, onPage, onFill } = props;
   const spread = useMedia("(min-width: 1100px)") && binder.pages > 1;
   const [all, setAll] = useState(false);
   const foundPages = matching && [...new Set([...slots].filter(([, stacks]) => stacks.some((stack) => matching.has(stack))).map(([slot]) => readSlot(slot)!.page))].toSorted((a, b) => a - b);
@@ -84,9 +84,8 @@ export function BinderPages(props: BinderPagesProps) {
         <section className="storage-without" aria-labelledby="storage-without">
           <div className="storage-without-head">
             <h2 id="storage-without">{counted(without.length, "card")} without a slot</h2>
-            <Button small onClick={onFill}>Fill free slots in order</Button>
+            {freeSlots(binder, slots, 1).length > 0 ? <Button small onClick={onFill}>Fill free slots in order</Button> : <span className="small">No slot is free</span>}
           </div>
-          <p className="small">{picked ? "Tap a card, then a slot." : "Drag a card into a slot, or press Move."}</p>
           <ul className="storage-loose" aria-label="Without a slot">
             {(all ? without : without.slice(0, WITHOUT_AT_ONCE)).map((stack) => {
               const key = keyOf(library.collection!, stack);

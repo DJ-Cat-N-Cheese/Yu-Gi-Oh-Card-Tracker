@@ -3,6 +3,7 @@ import { type FormEvent, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { storagePhoto } from "../../data/addresses";
+import { ApiError } from "../../api/errors";
 import { type CollectionChange, takeChange, useCollectionChange } from "../../data/collectionChange";
 import type { Storage } from "../../data/storages";
 import { fold } from "../../data/text";
@@ -16,32 +17,10 @@ import { Icon } from "../../ui/Icon";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Segmented } from "../../ui/Segmented";
 import { fieldsReady, useField } from "../../ui/useField";
+import { changesOf, type Edited, type Form, isSame, type Layout, mergedSections, NEW, newId, saveOnTop, type Section } from "./editStorage";
 import { BINDER, binderOf } from "./layout";
 
 const FORM = "storage-form";
-type Layout = "none" | "binder" | "box";
-interface Section {
-  id: string;
-  name: string;
-  /** Its name until now; undefined for a new one. */
-  was?: string;
-}
-interface Edited {
-  storage: Storage | undefined;
-  body: {
-    name: string;
-    type: string;
-    description: string;
-    layout_type: Layout;
-    pages: number | null;
-    rows: number | null;
-    cols: number | null;
-    dividers: string[];
-  };
-  renamed: Record<string, string | null>;
-  /** Null takes the present one away. */
-  photo: File | null | undefined;
-}
 
 interface StorageDialogProps {
   open: boolean;
@@ -72,12 +51,10 @@ export function StorageDialog({ open, onClose, storage, ...rest }: StorageDialog
 }
 
 const whole = (most: number) => (text: string) => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most ? undefined : `Enter a number from 1 to ${most}`);
-let made = 0;
-const newId = () => `section-${made++}`;
-
 function StorageForm({ storage: now, start = "", file, names, sections: used = [], onClose, onSaved }: Omit<StorageDialogProps, "open">) {
   const client = useQueryClient();
-  const [storage] = useState(now); // what the form started with
+  const [storage, setStorage] = useState(now); // what the form started with
+  const [revisions] = useState(() => new Map<string, string>());
   const name = useField(storage?.name ?? start, (text) => {
     if (text.trim() === "") return "Enter a name";
     if (/[/\\]/.test(text)) return "Use a name without / and \\";
@@ -109,18 +86,34 @@ function StorageForm({ storage: now, start = "", file, names, sections: used = [
     },
   });
   const change = useCollectionChange<Edited>({
-    send: ({ storage: before, body, renamed, photo: picture }, once) => {
-      const summary = { response: "summary" } as const;
-      return takeChange(before
-        ? take(api.PATCH("/api/v1/collections/{filename}/storage/{name}", { params: { path: { filename: file, name: before.name }, query: summary }, body: { ...body, renamed_dividers: renamed, ...(picture === null && { image_path: null }) }, headers: once }))
-        : take(api.POST("/api/v1/collections/{filename}/storage", { params: { path: { filename: file }, query: summary }, body, headers: once })));
-    },
+    send: ({ storage: before, body, renamed, photo: picture }, once) =>
+      before
+        ? saveOnTop(file, before, changesOf(before, body, renamed, picture), once, revisions)
+        : takeChange(take(api.POST("/api/v1/collections/{filename}/storage", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once }))),
     onSaved: (saved, { body, photo: picture }) => {
       done(saved, body.name);
-      if (picture) upload.run({ name: body.name, photo: picture });
-      else finish(body.name);
+      if (!picture) return finish(body.name);
+      // If the photo fails, the rest is there already, and the form goes on from it.
+      setStorage({ ...(storage ?? NEW), ...body });
+      setSections((all) => all.filter((one) => one.name.trim()).map((one) => ({ ...one, was: one.name.trim() })));
+      setTimeout(() => upload.run({ name: body.name, photo: picture }));
+    },
+    onNotSaved: ({ error }) => {
+      const present = error instanceof ApiError && error.code === "revision_changed" ? (error.current as Storage | undefined) : undefined;
+      if (present && "card_count" in present && storage) takeOver(storage, present);
     },
   });
+  /** Fields that nobody touched here show what another device made of them. */
+  const takeOver = (before: Storage, present: Storage) => {
+    if (type === before.type) setType(present.type);
+    if (description.trim() === (before.description ?? "")) setDescription(present.description ?? "");
+    if (layout === (before.layout_type ?? "none")) setLayout(present.layout_type ?? "none");
+    for (const [field, what] of [[pages, "pages"], [rows, "rows"], [cols, "cols"]] as const) {
+      if (field.value === `${before[what] ?? BINDER[what]}`) field.set(`${present[what] ?? BINDER[what]}`);
+    }
+    setSections((mine) => mergedSections(mine, before.dividers ?? [], present.dividers ?? []));
+    setStorage(present);
+  };
   const inside = layout === "binder" ? [pages, rows, cols] : [];
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -130,15 +123,18 @@ function StorageForm({ storage: now, start = "", file, names, sections: used = [
       const after = kept.find((one) => one.was === before)?.name ?? null;
       return layout === "box" && after !== before ? [[before, after]] : [];
     }));
-    change.run({
-      storage,
-      renamed,
-      photo,
-      body: {
-        name: name.value.trim(), type, description: description.trim(), layout_type: layout, dividers: [...new Set(kept.map((one) => one.name))],
-        ...(layout === "binder" ? { pages: Number(pages.value), rows: Number(rows.value), cols: Number(cols.value) } : { pages: null, rows: null, cols: null }),
-      },
-    });
+    // Sections that only the cards name are listed at the storage once somebody changes them here.
+    const listed = [...new Set(kept.map((one) => one.name))];
+    const started = [...new Set([...(storage?.dividers ?? []), ...used])];
+    const body: Form = {
+      name: name.value.trim(), type, description: description.trim(), layout_type: layout, dividers: storage && isSame(listed, started) ? (storage.dividers ?? []) : listed,
+      ...(layout === "binder" ? { pages: Number(pages.value), rows: Number(rows.value), cols: Number(cols.value) } : { pages: null, rows: null, cols: null }),
+    };
+    if (change.problem?.saved === "unknown") change.again(); // first it has to be known
+    else if (!storage || Object.keys(changesOf(storage, body, renamed, photo)).length > 0) change.run({ storage, renamed, photo, body });
+    else if (!photo) onClose();
+    else if (upload.problem?.saved === "unknown") upload.again();
+    else upload.run({ name: storage.name, photo });
   };
   const choose = (next: string) => {
     setType(next);

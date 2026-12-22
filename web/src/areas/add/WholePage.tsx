@@ -1,21 +1,20 @@
 import "./add.css";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 
-import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
-import { keyOf, takeChange, useCollectionChange } from "../../data/collectionChange";
+import { type Batch, useBatches } from "../../data/batches";
+import { keyOf } from "../../data/collectionChange";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, type Library } from "../../data/library";
-import { copiesIn, MOST_AT_ONCE } from "../../data/move";
+import { copiesIn } from "../../data/move";
 import { collectionName } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, SORT_LABELS } from "../../data/query/evaluate";
 import { activeFilters, type Filter } from "../../data/query/filter";
 import { overviewQuery } from "../../data/rowPicture";
-import { sayDone } from "../../data/undo";
 import { useAddressFilter } from "../../data/useAddressFilter";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chips } from "../../ui/Chip";
@@ -29,6 +28,7 @@ import { Loading } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
+import { PartsSaved } from "../../ui/PartsSaved";
 import { say } from "../../ui/say";
 import { fieldsReady } from "../../ui/useField";
 import { useMedia } from "../../ui/useMedia";
@@ -113,30 +113,17 @@ const placeOf = (name: string) => `=${name}`;
 
 function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; file: string; stacks: number[]; isFiltered: boolean }) {
   const { vocabulary } = library;
-  const client = useQueryClient();
   const [language, setLanguage] = useState(KEEP);
   const [condition, setCondition] = useState(KEEP);
   const [edition, setEdition] = useState(KEEP);
   const [storage, setStorage] = useState(KEEP);
   const copies = copiesIn(library, stacks);
   const { field, note } = useGuard(!isFiltered, copies);
-  const send = useCollectionChange<{ operations: ReturnType<typeof changeOperations>; text: string }>({
-    send: ({ operations, text }, once) =>
-      takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
-        params: { path: { filename: file }, query: { response: "summary" } },
-        body: { operations, description: text },
-        headers: once,
-      }))),
-    onSaved: (saved, { text }) => {
-      sayDone(client, text, saved);
-      field.set("");
-    },
-  });
-  const run = (form: HTMLFormElement, operations: ReturnType<typeof changeOperations>, text: string) => {
+  const send = useBatches();
+  const run = (form: HTMLFormElement, operations: Batch["operations"], text: string) => {
     if (!fieldsReady(form, [field])) return;
     if (operations.length === 0) say("They are like this already");
-    else if (operations.length > MOST_AT_ONCE) say(`At most ${MOST_AT_ONCE.toLocaleString("en-US")} lines can be changed in one step. Filter the list first.`, { bad: true });
-    else send.run({ operations, text });
+    else send.add({ file, operations, text, onDone: () => field.set("") });
   };
   const changes: Changes = {
     ...(language !== KEEP && { language }),
@@ -146,14 +133,16 @@ function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; fi
   };
   const chosen = Object.keys(changes);
   const onlyMoves = chosen.length === 1 && storage !== KEEP;
+  const operations = chosen.length === 0 ? [] : changeOperations(library, stacks, changes, (stack) => entryOf(library, stack));
+  // Those that are like this already are not counted.
+  const changing = operations.reduce((sum, one) => sum + (one.op === "edit" ? (one.entry.expected_quantity ?? 0) : 0), 0);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (chosen.length === 0) {
       say("Choose what to change first");
       return;
     }
-    const entry = (stack: number) => entryOf(library, stack);
-    run(event.currentTarget, changeOperations(library, stacks, changes, entry), `${onlyMoves ? "Moved" : "Changed"} ${counted(copies, "copy")}`);
+    run(event.currentTarget, operations, `${onlyMoves ? "Moved" : "Changed"} ${counted(changing, "copy")}`);
   };
   return (
     <form className="add-form add-beside" aria-labelledby="change-all" onSubmit={submit}>
@@ -177,15 +166,15 @@ function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; fi
         {library.storages.map(({ name }) => <option key={name} value={placeOf(name)}>{name}</option>)}
       </Select>
       {note(`change your whole collection, ${counted(copies, "copy")}`)}
-      <Button look="main" type="submit" busy={send.busy}>{onlyMoves ? "Move" : "Change"} {counted(copies, "copy")}</Button>
+      <Button look="main" type="submit" busy={send.waiting > 0}>{onlyMoves ? "Move" : "Change"} {counted(chosen.length === 0 ? copies : changing, "copy")}</Button>
       <Button
         look="danger"
-        busy={send.busy}
+        busy={send.waiting > 0}
         onClick={(event) => run(event.currentTarget.form!, stacks.map((stack) => ({ op: "remove", entry: entryOf(library, stack) })), `Removed ${counted(copies, "copy")}`)}
       >
         Remove all {copies.toLocaleString("en-US")}
       </Button>
-      <p className="small">Undo takes it back as one step.</p>
+      <PartsSaved progress={send.progress} />
       <NotSavedNote change={send} />
     </form>
   );

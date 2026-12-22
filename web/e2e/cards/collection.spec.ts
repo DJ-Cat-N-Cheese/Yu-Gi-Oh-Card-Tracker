@@ -102,8 +102,10 @@ test("several are moved to a new storage and removed, each with one Undo and wit
   await move.getByRole("button", { name: "Create and move here" }).click();
   await expect(page.getByText("Moved 3 copies to Trade box").first()).toBeVisible();
   await expect(bar).toContainText("Tap cards to select them");
-  const [message, below] = [await page.locator(".toast").first().boundingBox(), await bar.boundingBox()];
-  expect(message!.y + message!.height).toBeLessThanOrEqual(below!.y); // the message does not cover the bar
+  await expect(async () => { // the message comes sliding in, and does not cover the bar
+    const [message, below] = [await page.locator(".toast").first().boundingBox(), await bar.boundingBox()];
+    expect(message!.y + message!.height).toBeLessThanOrEqual(below!.y);
+  }).toPass({ timeout: 5000 });
   await choose(page, "What is shown", "List");
   await expect(lines(page).filter({ hasText: "Trade box" })).toHaveCount(2);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -242,7 +244,7 @@ test("a new storage goes with the undo of the move, and Ctrl+Z closes the messag
   await expect(page.getByRole("dialog", { name: /^Move 1 copy to/ })).toHaveCount(0); // in a window the keys belong to its fields
   await page.keyboard.press("ControlOrMeta+z");
   await expect(toast(page, "Undone")).toBeVisible();
-  await expect(toast(page, "Moved")).toHaveCount(0);
+  await expect(page.locator(".toast").filter({ hasText: /^Moved/ })).toHaveCount(0);
   expect(await stored(page, file)).toEqual([]);
   await expect(lines(page)).not.toContainText("Tin");
 });

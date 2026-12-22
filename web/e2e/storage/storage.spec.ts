@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, type TestCopy } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, type TestCopy } from "../app/helpers";
 import { demoCopies, places, stored } from "./helpers";
 
 const BINDER = { name: "Blue", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 };
@@ -230,4 +230,104 @@ test("an empty collection and an unknown storage say what to do", async ({ page 
   await expect(page.locator("main")).toContainText("Add your binders and boxes to find cards again.");
   await page.goto("/storage/Gone");
   await expect(page.locator("main")).toContainText("This storage is not in the open collection");
+});
+
+test("on a slow line a second move waits for the first, and both are saved; Undo takes back both", async ({ page }) => {
+  const file = await stored(page, "Slow", [BINDER], [
+    { copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }, { copy: copies[2]!, storage: "Blue", position: "P1-S3" },
+  ]);
+  const before = await places(page, file);
+  await openSignedIn(page, "/storage/Blue");
+  await page.route("**/batch?*", async (route) => {
+    await new Promise((done) => setTimeout(done, 1200));
+    await route.continue();
+  });
+  await button(page, "Move").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("#content .tile button").first()).toBeFocused();
+  for (const [from, to] of [["P1-S1", "P1-S5"], ["P1-S2", "P1-S6"], ["P1-S3", "P1-S7"], ["P1-S5", "P1-S9"]] as const) {
+    await slot(page, from).getByRole("button").click();
+    await slot(page, to).getByRole("button").click();
+    await expect(slot(page, to).locator("img")).toHaveCount(1);
+    await expect(slot(page, from).locator("img")).toHaveCount(0);
+  }
+  await expect(toast(page, "Moved 4 copies")).toBeVisible({ timeout: 12_000 });
+  const after = (await places(page, file)).map((line) => line.split(" ").at(-2));
+  expect(after.toSorted()).toEqual(["P1-S6", "P1-S7", "P1-S9"]);
+  for (const place of after) await expect(slot(page, place!).locator("img")).toHaveCount(1);
+  await undo(page);
+  await expect(toast(page, "Undone: Moved 4 copies")).toBeVisible();
+  expect(await places(page, file)).toEqual(before);
+});
+
+test("a refused move goes back, says so, and the next ones are saved all the same", async ({ page }) => {
+  const file = await stored(page, "Refused", [BINDER], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }]);
+  await openSignedIn(page, "/storage/Blue");
+  let sent = 0;
+  await page.route("**/batch?*", async (route) => {
+    await new Promise((done) => setTimeout(done, 800));
+    await (sent++ === 0 ? route.fulfill({ status: 409, json: { detail: "Somebody else has this card", code: "conflict" } }) : route.continue());
+  });
+  await button(page, "Move").click();
+  for (const [from, to] of [["P1-S1", "P1-S5"], ["P1-S2", "P1-S6"]] as const) {
+    await slot(page, from).getByRole("button").click();
+    await slot(page, to).getByRole("button").click();
+  }
+  await expect(toast(page, "Not saved. Somebody else has this card")).toBeVisible();
+  await expect.poll(async () => (await places(page, file)).map((line) => line.split(" ").at(-2)).toSorted()).toEqual(["P1-S1", "P1-S6"]);
+  await expect(slot(page, "P1-S1").locator("img")).toHaveCount(1);
+  await expect(slot(page, "P1-S5").locator("img")).toHaveCount(0);
+});
+
+test("a copy in another condition is not put into the slot without a question; a full binder offers no free slots", async ({ page }) => {
+  const played = { ...copies[1]!, condition: "Played" };
+  const file = await stored(page, "Kinds", [{ ...BINDER, pages: 1, rows: 1, cols: 2 }], [
+    { copy: copies[1]!, storage: "Blue", position: "P1-S1" }, { copy: copies[2]!, storage: "Blue", position: "P1-S2" }, { copy: copies[3]!, storage: "Blue" },
+  ]);
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", quantity: 1, ...played, storage_location: "Blue" }] });
+  await openSignedIn(page, "/storage/Blue");
+  await expect(page.locator("main").getByText("No slot is free")).toBeVisible();
+  await button(page, "Move").click();
+  await page.getByRole("list", { name: "Without a slot" }).getByRole("button", { name: (await places(page, file)).find((line) => line.includes("P1-S1"))!.split(":")[0]! }).click();
+  await slot(page, "P1-S1").getByRole("button").click();
+  await expect(page.getByRole("menu").getByText("Put both into this slot")).toBeVisible();
+});
+
+test("Edit saves only what was changed here; what another device did stays, and a clash shows the present state", async ({ page }) => {
+  const file = await stored(page, "Two", [BOX], [{ copy: copies[23]!, storage: "Staples", position: "Div: Traps" }]);
+  const path = `/collections/${encodeURIComponent(file)}/storage/Staples`;
+  const now = async () => (await (await page.request.get(`/api/v1${path}`)).json()) as { description: string; dividers: string[]; type: string };
+  await openSignedIn(page, "/storage/Staples");
+  await menu(page, "More", "Edit");
+  const dialog = page.getByRole("dialog", { name: "Edit Staples" });
+  await expect(dialog.getByLabel("Description")).toBeVisible();
+  // Something else in the collection does not matter.
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...copies[2]!, quantity: 1 });
+  await change(page, "PATCH", path, { description: "Top shelf", dividers: ["Traps", "Spells", "Other device"], layout_type: "box" });
+  await dialog.getByRole("textbox", { name: "Name of the section" }).first().fill("Hand traps");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(dialog.getByText(/It was changed on another device/)).toBeVisible();
+  await expect(dialog.getByLabel("Description")).toHaveValue("Top shelf");
+  await expect(dialog.getByRole("textbox", { name: "Name of the section" })).toHaveCount(3);
+  expect((await now()).dividers).toEqual(["Traps", "Spells", "Other device"]); // nothing is saved yet
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(toast(page, "Saved Staples")).toBeVisible();
+  expect(await now()).toMatchObject({ description: "Top shelf", dividers: ["Hand traps", "Spells", "Other device"] });
+  expect(await places(page, file)).toContain("Azure Wizard 24: Staples Div: Hand traps x1");
+});
+
+test("a photo that fails is sent again by the same button", async ({ page }) => {
+  await stored(page, "Photo", []);
+  await openSignedIn(page, "/storage");
+  await page.locator("main").getByRole("button", { name: "New storage" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "New storage" });
+  await dialog.getByLabel("Name", { exact: true }).fill("Red");
+  const picture = await page.request.get("/media/cards/1001");
+  await dialog.locator("input[type=file]").setInputFiles({ name: "red.jpg", mimeType: "image/jpeg", buffer: await picture.body() });
+  await page.route("**/image?*", (route) => route.abort(), { times: 1 });
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText(/The connection broke off/)).toBeVisible();
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("listitem").filter({ hasText: "Red" }).locator("img.storage-photo")).toBeVisible();
 });

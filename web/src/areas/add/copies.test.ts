@@ -40,8 +40,8 @@ test("a new copy has the code of its language", () => {
 
 test("presses on the same card are one operation, other copies are not", () => {
   const library = testLibrary(CARDS, []);
-  const one = { key: "a", operation: addOperation(library, 4, NEW, 1) };
-  const first = { key: "a", operation: addOperation(library, 4, { ...NEW, firstEdition: true }, 1) };
+  const one = { file: "a.json", key: "a", operation: addOperation(library, 4, NEW, 1) };
+  const first = { file: "a.json", key: "a", operation: addOperation(library, 4, { ...NEW, firstEdition: true }, 1) };
   expect(joined([one, first, one]).map(({ quantity, first_edition }) => [quantity, first_edition])).toEqual([[2, false], [1, true]]);
 });
 

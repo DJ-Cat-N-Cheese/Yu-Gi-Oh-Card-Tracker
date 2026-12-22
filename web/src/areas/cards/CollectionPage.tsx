@@ -1,23 +1,21 @@
 import "./cards.css";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
 
-import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { cardAddress } from "../../data/addresses";
-import { takeChange, useCollectionChange } from "../../data/collectionChange";
+import { useBatches } from "../../data/batches";
 import { sharedCode, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
-import { copiesIn, MOST_AT_ONCE, useMove } from "../../data/move";
+import { copiesIn, useMove } from "../../data/move";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
 import { activeFilters, type Filter, resetFilters } from "../../data/query/filter";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
-import { sayDone } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardLines, type RowParts } from "../../ui/CardLines";
 import { CardTile } from "../../ui/CardTile";
@@ -33,6 +31,7 @@ import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
 import { reloadPage } from "../../ui/reloadPage";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { PartsSaved } from "../../ui/PartsSaved";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
@@ -58,7 +57,6 @@ export function Component() {
   const [ticked, setPicked] = useState<ReadonlySet<string>>();
   const picked = open.file ? ticked : undefined; // undefined: not selecting. All collections together are only for looking
   const undo = useUndoEntry();
-  const client = useQueryClient();
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
   const overview = useQuery(overviewQuery).data;
@@ -75,20 +73,17 @@ export function Component() {
   const file = open.file;
   const byCard = view === "cards";
   const filters = useFilters({ library, filter, onChange: setFilter, own: CHIPS, rows: result ? counted(byCard ? result.totals.cards : result.totals.printings, byCard ? "card" : "printing") : "" });
-  const move = useMove(file ?? undefined);
-  const remove = useCollectionChange<{ library: Library; stacks: number[] }>({
-    send: ({ library: seen, stacks }, once) =>
-      takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
-        params: { path: { filename: file ?? "" }, query: { response: "summary" } },
-        body: { operations: removeOperations(seen, stacks), description: `Remove ${counted(copiesIn(seen, stacks), "copy")}` },
-        headers: once,
-      }))),
-    onSaved: (saved, { library: seen, stacks }) => {
-      const count = copiesIn(seen, stacks);
-      setPicked(new Set());
-      sayDone(client, `${counted(count, "copy")} removed`, saved, { kind: "removed", count, all: (all) => `${counted(all, "copy")} removed` });
-    },
-  });
+  const move = useMove();
+  const remove = useBatches();
+  const removeChosen = () => {
+    if (!library || !file) return;
+    const count = copiesIn(library, chosen);
+    remove.add({
+      file, operations: removeOperations(library, chosen), text: `${counted(count, "copy")} removed`,
+      same: { kind: `removed from ${file}`, count, all: (all) => `${counted(all, "copy")} removed` },
+      onDone: () => setPicked((now) => now && new Set()),
+    });
+  };
 
   if (error) {
     return (
@@ -223,6 +218,7 @@ export function Component() {
         : <NothingThere question={question} hasCollection={open.file !== null || open.from === "all"} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
       <NotSavedNote change={remove} />
       <NotSavedNote change={move} />
+      <PartsSaved progress={remove.progress ?? move.progress} />
       {picked && (
         <>
           <SelectionBar
@@ -236,10 +232,8 @@ export function Component() {
             <Button small look="main" onClick={() => setWindow("move")}>Move</Button>
             <Button
               small
-              busy={remove.busy}
-              onClick={() => (chosen.length > MOST_AT_ONCE
-                ? say(`At most ${MOST_AT_ONCE.toLocaleString("en-US")} kinds of copies can be removed in one step. Filter the list first.`, { bad: true })
-                : remove.run({ library, stacks: chosen }))}
+              busy={remove.waiting > 0}
+              onClick={removeChosen}
             >
               Remove
             </Button>

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useEffectEvent, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -43,6 +43,7 @@ function CopiesForm({ library: { vocabulary }, copies, onChoose, onClose }: Prop
   const [condition, setCondition] = useState(copies.condition);
   const [firstEdition, setFirstEdition] = useState(copies.firstEdition);
   const [place, setPlace] = useState(copies.storage ?? "");
+  const [isDone, setIsDone] = useState(false);
   const isNew = into === NEW;
   const name = useField("", (text) => (!isNew ? undefined : text.trim() === "" ? "Enter a name" : files.some((one) => fold(collectionName(one)) === fold(text)) ? "There is a collection with this name" : undefined));
   const collection = useQuery({ ...collectionQuery(into), enabled: !isNew });
@@ -62,13 +63,20 @@ function CopiesForm({ library: { vocabulary }, copies, onChoose, onClose }: Prop
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!fieldsReady(event.currentTarget, [name]) || (!isNew && collection.isPending)) return;
+    if (!fieldsReady(event.currentTarget, [name])) return;
     if (isNew) create.run({ name: name.value.trim() });
+    else if (place !== "" && collection.isPending) setIsDone(true);
     else finish(into);
   };
+  // Whether this collection has the storage is only known when it is loaded.
+  const isReady = isDone && !isNew && !collection.isPending;
+  const goOn = useEffectEvent(() => finish(into));
+  useEffect(() => {
+    if (isReady) goOn();
+  }, [isReady]);
   return (
     <form id={FORM} className="add-form" onSubmit={submit}>
-      <Select label="Collection" hint={into === file ? undefined : "It is opened, on every page"} value={into} onChange={(event) => setInto(event.target.value)}>
+      <Select label="Collection" hint={into === file ? undefined : "It is opened, on every page"} value={into} onChange={(event) => { setInto(event.target.value); setIsDone(false); }}>
         {files.map((one) => <option key={one} value={one}>{collectionName(one)}</option>)}
         <option value={NEW}>New collection</option>
       </Select>
@@ -80,7 +88,7 @@ function CopiesForm({ library: { vocabulary }, copies, onChoose, onClose }: Prop
         {vocabulary.conditions.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
       </Select>
       {!isNew && (
-        <Select label="Storage" value={storages.some((one) => one.name === place) ? place : ""} error={collection.error ? `The storages could not be loaded. ${messageOf(collection.error)}` : undefined} onChange={(event) => setPlace(event.target.value)}>
+        <Select label="Storage" hint={collection.isPending ? "Its storages are loading" : undefined} value={storages.some((one) => one.name === place) ? place : ""} error={collection.error ? `The storages could not be loaded. ${messageOf(collection.error)}` : undefined} onChange={(event) => setPlace(event.target.value)}>
           <option value="">No storage</option>
           {storages.map((one) => <option key={one.name} value={one.name}>{one.name}</option>)}
         </Select>

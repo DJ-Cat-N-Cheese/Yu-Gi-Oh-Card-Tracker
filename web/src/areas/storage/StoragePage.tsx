@@ -1,7 +1,7 @@
 import "./storage.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
@@ -10,7 +10,7 @@ import { keyOf } from "../../data/collectionChange";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
-import { copiesIn, MOST_AT_ONCE, type Place, type Target, useMove } from "../../data/move";
+import { copiesIn, type Place, type Target, useMove } from "../../data/move";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { comparePositions, positionWords, readSection, readSlot, sectionPosition } from "../../data/positions";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
@@ -35,6 +35,7 @@ import { reloadPage } from "../../ui/reloadPage";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { PartsSaved } from "../../ui/PartsSaved";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
@@ -76,7 +77,7 @@ function StorageView({ name }: { name: string }) {
   const remember = useRememberChoice();
   const overview = useQuery(overviewQuery).data;
   const { module: more, failed } = windows.useLater(window_ !== undefined);
-  const move = useMove(file);
+  const move = useMove();
   const remove = useDeleteStorage(file, () => void navigate("/storage", { replace: true }));
 
   const storage = storages.data?.find((one) => one.name === name);
@@ -114,6 +115,16 @@ function StorageView({ name }: { name: string }) {
   useEffect(() => {
     if (ready && at) document.querySelector(".storage-here")?.scrollIntoView({ block: "center" });
   }, [ready, at]);
+
+  // The button that was pressed is gone, and with it the place of the keyboard.
+  const moving = picked !== undefined;
+  const wasMoving = useRef(moving);
+  useEffect(() => {
+    if (wasMoving.current === moving) return;
+    wasMoving.current = moving;
+    if (document.activeElement !== document.body) return;
+    document.querySelector<HTMLElement>(moving ? "#content :is(.tile, .row) :is(button, input)" : ".storage-move button")?.focus({ preventScroll: true });
+  }, [moving]);
 
   const escEnds = picked !== undefined && window_ === undefined && asked === undefined;
   useEffect(() => {
@@ -164,10 +175,6 @@ function StorageView({ name }: { name: string }) {
   };
   /** One step, one Undo. The page stays in its mode, so that the next card can follow. */
   const send = (places: Place[], text?: string, make?: { name: string; type: "Binder" | "Box" }) => {
-    if (places.length > MOST_AT_ONCE) {
-      say(`At most ${MOST_AT_ONCE.toLocaleString("en-US")} kinds of copies can be moved in one step. Filter the list first.`, { bad: true });
-      return;
-    }
     move.place(library, places, text, make);
     pick(picked && new Set());
   };
@@ -179,6 +186,8 @@ function StorageView({ name }: { name: string }) {
     const words = to === name && position !== undefined ? `Moved ${counted(count, "copy")} to ${position ? positionWords(position) : "no section"}` : undefined;
     send(going.map((stack) => ({ stack, to, position: position ?? null, ...some })), words, make && to !== null ? { name: to, type: make } : undefined);
   };
+  /** Nothing tells them apart but where they are. */
+  const isSameCopy = (one: number, other: number) => (["printing", "condition", "language", "firstEdition"] as const).every((what) => stacks[what][one] === stacks[what][other]);
   const { slots, without } = binder ? slotsOf(binder, library, inside) : { slots: new Map<string, number[]>(), without: [] };
   /** Into a slot. If another card is there, the owner says what is meant. */
   const toSlot = (going: number[], slot: string, anchor: HTMLElement | null, amount: { copies?: number }) => {
@@ -195,7 +204,7 @@ function StorageView({ name }: { name: string }) {
       return;
     }
     const together = () => send(into(slot), words);
-    if (!anchor || there.every((stack) => stacks.printing[stack] === stacks.printing[first])) return together();
+    if (!anchor || there.every((stack) => isSameCopy(stack, first))) return together();
     const from = storageOf(library, first) === name && readSlot(stacks.position[first]) ? stacks.position[first]! : null;
     const swap: MenuEntry = {
       label: "Swap places",
@@ -224,7 +233,7 @@ function StorageView({ name }: { name: string }) {
     }
   };
   const fillFree = () => {
-    const free = freeSlots(binder!, slots, Math.min(without.length, MOST_AT_ONCE));
+    const free = freeSlots(binder!, slots, without.length);
     if (free.length < without.length) say(`${counted(without.length - free.length, "card")} did not fit. Add pages under More, Edit.`, { bad: true });
     const going = without.toSorted((a, b) => nameOf(a).localeCompare(nameOf(b), "en"));
     send(free.map((slot, index) => ({ stack: going[index]!, to: name, position: slot })), `Gave ${counted(free.length, "card")} a slot`);
@@ -367,6 +376,7 @@ function StorageView({ name }: { name: string }) {
         </LargePicture>
       </Places>
       <NotSavedNote change={move} />
+      <PartsSaved progress={move.progress} />
       {window_ !== "delete" && <NotSavedNote change={remove} />}
       {picked && (
         <SelectionBar
@@ -442,7 +452,7 @@ function NotThere({ name }: { name: string }) {
 function NothingHere({ elsewhere, filtered, name, kind, onClear }: { elsewhere: boolean; filtered: boolean; name: string; kind: string; onClear: () => void }) {
   if (filtered) return <Empty icon="search" title="No card matches" action={<Button onClick={onClear}>Clear search and filters</Button>} />;
   if (elsewhere) return <Empty icon="check" title="Every card has a storage" />;
-  return <Empty icon="storage" title={`No cards in this ${kind} yet`} action={<ButtonLink look="main" to={`/add?${new URLSearchParams({ storage: name })}`}>Add cards</ButtonLink>}>Or move cards here with Move.</Empty>;
+  return <Empty icon="storage" title={`No cards in this ${kind} yet`} action={<ButtonLink look="main" to={`/add?${new URLSearchParams({ storage: name })}`}>Add cards</ButtonLink>} />;
 }
 
 /** The same rows in the order of the slots or sections. */

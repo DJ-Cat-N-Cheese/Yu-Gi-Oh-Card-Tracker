@@ -1,17 +1,19 @@
 import "./card.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture, printingId, setAddress } from "../../data/addresses";
 import { keyOf } from "../../data/collectionChange";
+import { useCopiesElsewhere } from "../../data/copiesElsewhere";
 import { openPrinting, sharedCode, stacksOfCard, stacksOfPrinting } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
 import type { CardScan } from "../../data/query/pictures";
 import { useRowsInUse } from "../../data/rowsInUse";
+import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
@@ -135,8 +137,19 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   }));
   const copyRows = rows.filter(({ row }) => row.file === file);
   const copies = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
+  const { files = [], from, openHere } = useOpenCollection();
+  const elsewhere = useCopiesElsewhere(cards.id[card]!, file);
+  // From "All collections": the page is about one that has the card. Only at first, not after the last copy is removed.
+  const settled = useRef(from !== "all" || copies > 0 || params.has("add"));
   const all = groupOf(library.printingsOfCard, card);
   const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
+  useEffect(() => {
+    if (settled.current || !elsewhere) return;
+    settled.current = true;
+    if (!elsewhere[0]) return;
+    openHere(elsewhere[0].file);
+    if (!params.has("tab")) setTab("copies");
+  });
   const stack = copy === undefined ? undefined : stackWithKey(library, card, copy);
   const shownStack = stack !== undefined && library.stacks.printing[stack] === chosen ? stack : undefined;
   const ofPrinting = (entry: MenuEntry): MenuEntry[] => (printing >= 0 ? [entry] : []);
@@ -180,8 +193,15 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
           {
             value: "copies",
             label: `My copies ${copies.toLocaleString("en-US")}`,
-            content: copyRows.length === 0 || !file ? <p>You have no copy of this card.</p> : (
+            content: (
               <div className="card-copies">
+                {file && files.length > 1 && (
+                  <p className="card-where">
+                    <span>In <b>{collectionName(file)}</b></span>
+                    {elsewhere?.map((other) => <Button key={other.file} small look="quiet" onClick={() => openHere(other.file)}>{other.copies.toLocaleString("en-US")} in {collectionName(other.file)}</Button>)}
+                  </p>
+                )}
+                {copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (
                 <List label="My copies">
                   {copyRows.map(({ row, gone }) => (
                     <CopyRow
@@ -197,6 +217,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
                     />
                   ))}
                 </List>
+                )}
               </div>
             ),
           },

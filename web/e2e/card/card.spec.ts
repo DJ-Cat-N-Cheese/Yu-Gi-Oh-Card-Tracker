@@ -121,6 +121,15 @@ test("another printing for a copy takes its scan along, and Undo brings both bac
   const stacks = ((await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { variant_id: string[]; set_code: string[] } }).entries;
   const key = `${CARD}|${stacks.variant_id[stacks.set_code.indexOf(first.set_code)]}|Near Mint|EN|unl|Blue Binder|`;
   await change(page, "PUT", `/card-scans/${scan}/link`, { file, key });
+  const paid = async () => {
+    const { entries } = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()) as { entries: { set_code: string[]; bought: (string | null)[]; paid_cents: (number | null)[]; added: (string | null)[] } };
+    const row = entries.bought.indexOf("2025-03-04");
+    return [entries.set_code[row], entries.paid_cents[row], entries.added[row]];
+  };
+  await change(page, "PATCH", `/collections/${encodeURIComponent(file)}/entries`, {
+    entry: { card_id: CARD, ...first, language: "EN", condition: "Near Mint", first_edition: false, storage_location: "Blue Binder" }, changes: { purchase_price: 2.5, purchase_date: "2025-03-04" },
+  });
+  const added = (await paid())[2];
   await page.goto(`/cards/${CARD}`);
   await copies(page).getByRole("listitem").filter({ hasText: "Blue Binder" }).getByRole("button", { name: /^Edit / }).click();
   const form = page.getByRole("dialog", { name: "Edit copy" });
@@ -131,9 +140,11 @@ test("another printing for a copy takes its scan along, and Undo brings both bac
   await expect.poll(async () => (await seen()).printing.set_code).toBe(second.set_code);
   expect((await seen()).link!.key).not.toBe(key);
   expect((await seen()).link!.key).toContain("Blue Binder");
+  expect(await paid()).toEqual([second.set_code, 250, added]);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect.poll(async () => (await seen()).printing.set_code).toBe(first.set_code);
   expect((await seen()).link!.key).toBe(key);
+  expect(await paid()).toEqual([first.set_code, 250, added]);
 });
 
 test("a copy that becomes equal to another one is counted together only if that was chosen", async ({ page }) => {

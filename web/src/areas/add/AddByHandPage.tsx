@@ -8,7 +8,6 @@ import { cardAddress } from "../../data/addresses";
 import { summarise } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
-import { MOST_AT_ONCE } from "../../data/move";
 import { collectionName } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, SORT_LABELS, sortBy } from "../../data/query/evaluate";
@@ -33,8 +32,8 @@ import { MenuButton } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { PartsSaved } from "../../ui/PartsSaved";
 import { reloadPage } from "../../ui/reloadPage";
-import { say } from "../../ui/say";
 import { useMedia } from "../../ui/useMedia";
 import { VirtualWall } from "../../ui/Virtual";
 import { useAdded } from "./added";
@@ -61,6 +60,7 @@ export function Component() {
   const add = useAddCopies(file);
   const added = useAdded(file);
   const beside = useMedia("(min-width: 1100px)");
+  const phone = useMedia("(max-width: 699px)");
   const undo = useUndoEntry();
   const { module: more, failed } = windows.useLater(window_ !== undefined && window_ !== "added");
   const standsFor = useMemo(() => library && onePerPrinting(library, copies.language), [library, copies.language]);
@@ -80,21 +80,20 @@ export function Component() {
   }
   if (!library || !result || !standsFor) return <Page title="Add by hand"><LoadingWall label="Loading the cards" /></Page>;
 
-  const addition = (printing: number, quantity = 1, rarity?: string): Addition => ({ key: idOfPrinting(library, printing), operation: addOperation(library, printing, copies, quantity, rarity) });
-  const several = (additions: Addition[], what: string) => {
-    if (additions.length > MOST_AT_ONCE) say(`At most ${MOST_AT_ONCE.toLocaleString("en-US")} printings can be added in one step. Set a filter first.`, { bad: true });
-    else if (!add.addAll(additions, what)) say("The last copies are not saved yet. Try again in a moment.", { bad: true });
-  };
-  const addAll = () => several(Array.from(result.printing, (printing) => addition(printing)), `Added ${counted(rows, "copy")}, one of each`);
+  const addition = (printing: number, quantity = 1, rarity?: string): Addition => ({ file, key: idOfPrinting(library, printing), operation: addOperation(library, printing, copies, quantity, rarity) });
+  const addAll = () => add.addAll(Array.from(result.printing, (printing) => addition(printing)), `Added ${counted(rows, "copy")}, one of each`);
   const isFiltered = searches || activeFilters(filter).length > 0;
   const close = () => setWindow(undefined);
+  const allLabel = `Add all ${rows.toLocaleString("en-US")}`;
+  const startAll = () => (isFiltered ? addAll() : setWindow("all"));
+  const canAddAll = rows > 0 && open.file !== null;
   const addedTitle = `Added now, ${counted(lines.copies, "copy")}`;
   return (
     <Page
       title="Add by hand"
       isOld={isOld}
       intro={<NewIn library={library} file={open.file} copies={copies} onChange={() => setWindow("copies")} />}
-      actions={
+      actions={!phone &&
         <div className="add-top">
           <Button disabled={!open.file} onClick={() => setWindow("deck")}><Icon name="sealed" />Structure deck</Button>
           {!beside && <MenuButton label="More" entries={[undo]} />}
@@ -110,10 +109,21 @@ export function Component() {
           </div>
           <div className="add-count">
             <span role="status">{counted(rows, "printing")}</span>
-            {rows > 0 && open.file && <Button small look="quiet" onClick={() => (isFiltered ? addAll() : setWindow("all"))}>Add all {rows.toLocaleString("en-US")}</Button>}
-            {!beside && <Button small onClick={() => setWindow("added")}>{addedTitle}</Button>}
+            {canAddAll && !phone && <Button small look="quiet" onClick={startAll}>{allLabel}</Button>}
+            {!beside && lines.copies > 0 && <Button small onClick={() => setWindow("added")}>{addedTitle}</Button>}
+            {phone && (
+              <MenuButton
+                label="More"
+                entries={[
+                  { label: "Add a structure deck", icon: "sealed", disabled: !open.file, onSelect: () => setWindow("deck") },
+                  { label: allLabel, icon: "plus", disabled: !canAddAll, onSelect: startAll },
+                  "line",
+                  undo,
+                ]}
+              />
+            )}
           </div>
-          <NotSavedNote change={add} />
+          <div className="add-note"><NotSavedNote change={add} /><NotSavedNote change={add.many} /><PartsSaved progress={add.many.progress} /></div>
           {unlisted.length > 0 && (
             <p className="small">
               No printing is known of {unlisted.slice(0, MOST_NAMED).map((card, index) => <span key={card}>{index > 0 && ", "}<Link to={`${cardAddress(library.cards.id[card]!)}?add=1`}>{library.cards.name[card]}</Link></span>)}
@@ -155,7 +165,7 @@ export function Component() {
             open={window_ === "deck"}
             library={library}
             copies={copies}
-            onAdd={(title, cards) => several(cards.map(({ printing, rarity, quantity }) => addition(printing, quantity, rarity)), `Added ${counted(cards.reduce((sum, { quantity }) => sum + quantity, 0), "copy")} from ${title}`)}
+            onAdd={(title, cards) => add.addAll(cards.map(({ printing, rarity, quantity }) => addition(printing, quantity, rarity)), `Added ${counted(cards.reduce((sum, { quantity }) => sum + quantity, 0), "copy")} from ${title}`)}
             onClose={close}
           />
         </>

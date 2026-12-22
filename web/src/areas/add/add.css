@@ -16,6 +16,8 @@
 .add-bar > .input + .chips + * { margin-left: auto; }
 .add-count { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--mute); font-size: var(--t-ui); }
 .add-count > :first-child { margin-right: auto; }
+.add-note { position: sticky; top: calc(var(--header) + 8px); z-index: 4; }
+.add-note > * + :not(:empty) { margin-top: 8px; }
 .add-match { margin: 0; color: var(--mute); }
 .add-match b { color: var(--ink); }
 
