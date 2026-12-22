@@ -415,6 +415,7 @@ class FolderDeleteResponse(BaseModel):
     mode: str
     moved: List[Dict[str, str]]
     left: List[str] = Field([], description="Other files in the folder. If there are any, the folder stays with them")
+    errors: List[Dict[str, str]] = Field([], description="Decks that could not be moved or deleted: `folder`, `filename` and `error`")
 
 
 class OwnershipLineModel(BaseModel):

@@ -21473,6 +21473,18 @@
             "title": "Left",
             "description": "What is still in the folder, as paths inside it"
           },
+          "errors": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Errors",
+            "description": "Decks that could not be moved or deleted: `folder`, `filename` and `error`",
+            "default": []
+          },
           "folder_stays": {
             "type": "boolean",
             "title": "Folder Stays",
@@ -23774,11 +23786,19 @@
             },
             "type": "array",
             "title": "Imports"
+          },
+          "unreadable": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unreadable"
           }
         },
         "type": "object",
         "required": [
-          "imports"
+          "imports",
+          "unreadable"
         ],
         "title": "ImportList"
       },
@@ -31770,6 +31790,18 @@
             "title": "Reason",
             "description": "Why not",
             "default": ""
+          },
+          "undo_first": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo First",
+            "description": "The later change of the same cards that has to be undone before"
           }
         },
         "type": "object",

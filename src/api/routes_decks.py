@@ -315,7 +315,7 @@ async def deck_folder_tree() -> List[FolderNodeModel]:
 async def create_deck(request: DeckCreateRequest) -> DeckPage:
     folder, filename = _deck_path(request.name, request.folder)
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
-    await _call(common.persistence_manager().save_deck, deck, filename, folder, create=True)
+    await _call(common.deck_library().add_deck, deck, filename, folder)
     return await _detail(folder, filename, deck)
 
 
@@ -377,18 +377,11 @@ async def import_deck(
             name=filename[:-4], folder=folder, exists=exists, main=deck.main, extra=deck.extra, side=deck.side,
             free_name=(await _io_bound(_free_filename, folder, filename))[:-4], total=len(ids),
             known=len(ids) - len(unknown), unknown_card_ids=sorted(set(unknown)))
-    while True:
-        deck.name = filename[:-4]
-        try:
-            await _io_bound(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename,
-                            folder, create=not request.overwrite)
-            break
-        except FileExistsError as exc:
-            if not request.keep_both:
-                raise conflict(str(exc)) from exc
-            filename = await _io_bound(_free_filename, folder, filename)  # again, if somebody was faster
-        except (FileNotFoundError, ValueError) as exc:
-            raise _map_errors(exc) from exc
+    text = deck_export.deck_to_ydk(deck)
+    if request.overwrite and exists:
+        await _call(common.persistence_manager().save_deck_content, text, filename, folder)
+    else:
+        filename = await _call(common.deck_library().add_deck, text, filename, folder, next_free=request.keep_both)
     return await _detail(folder, filename, await _load(folder, filename))
 
 
@@ -483,8 +476,12 @@ async def save_deck(
     """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids)."""
     folder, filename = _deck_path(filename, folder)
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
+    expected = _expected(if_match)
+    if expected is None and not await _io_bound(_deck_exists, folder, filename):
+        await _call(common.deck_library().add_deck, deck, filename, folder)
+        return await _detail(folder, filename, deck, response)
     try:
-        await _io_bound(common.persistence_manager().save_deck, deck, filename, folder, expected=_expected(if_match))
+        await _io_bound(common.persistence_manager().save_deck, deck, filename, folder, expected=expected)
     except RevisionError as exc:
         current = await _detail(folder, filename, await _load(folder, filename)) if exc.current else None
         raise ApiError(status.HTTP_412_PRECONDITION_FAILED, str(exc), "revision_changed", current=current) from exc
@@ -663,12 +660,13 @@ async def delete_deck_folder(
     """Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays."""
     clean = _folder(path)
     undo: List[str] = []
-    moved = await _call(common.deck_library().delete_folder, clean, mode, undo)
+    errors: List[Dict[str, str]] = []
+    moved = await _call(common.deck_library().delete_folder, clean, mode, undo, errors)
     left = await _io_bound(common.deck_library().files_left, clean)
     return DeckFolderDeleted(
         deleted=clean, mode=mode, folder_stays=left is not None, undo=undo,
         moved=[{"from": f"{old_folder}/{old_name}", "to": f"main/{new_name}"} for old_folder, old_name, new_name in moved],
-        left=left or [],
+        left=left or [], errors=errors,
     )
 
 

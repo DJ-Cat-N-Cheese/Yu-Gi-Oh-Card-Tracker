@@ -4916,6 +4916,14 @@ export interface components {
              */
             left: string[];
             /**
+             * Errors
+             * @description Decks that could not be moved or deleted: `folder`, `filename` and `error`
+             * @default []
+             */
+            errors: {
+                [key: string]: string;
+            }[];
+            /**
              * Folder Stays
              * @description Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted
              */
@@ -5837,6 +5845,8 @@ export interface components {
         ImportList: {
             /** Imports */
             imports: components["schemas"]["ImportHead"][];
+            /** Unreadable */
+            unreadable: string[];
         };
         /** ImportOut */
         ImportOut: {
@@ -8586,6 +8596,11 @@ export interface components {
              * @default
              */
             reason: string;
+            /**
+             * Undo First
+             * @description The later change of the same cards that has to be undone before
+             */
+            undo_first?: string | null;
         };
         /** UndoInput */
         UndoInput: {

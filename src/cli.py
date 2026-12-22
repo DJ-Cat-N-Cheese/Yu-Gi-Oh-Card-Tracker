@@ -101,9 +101,9 @@ def _cmd_backup_export(_service, args: argparse.Namespace) -> int:
     audit.record("backup", "export", "export", after=manifest["counts"],
                  summary=f"Exported a backup ({manifest['counts']['files']} files)",
                  metadata={"format_version": manifest["format_version"], "bytes": manifest["total_bytes"],
-                           "overlay_migration": manifest.get("overlay_migration")})
+                           "overlay_migration": manifest.get("overlay_migration"), "left_out": manifest["left_out"][:50]})
     _print_json({"output": output, "bytes": manifest["total_bytes"], "counts": manifest["counts"],
-                 "overlay_migration": manifest.get("overlay_migration")})
+                 "overlay_migration": manifest.get("overlay_migration"), "left_out": manifest["left_out"]})
     return 0
 
 

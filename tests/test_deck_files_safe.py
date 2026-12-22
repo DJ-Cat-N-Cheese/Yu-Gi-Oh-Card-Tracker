@@ -1,11 +1,14 @@
 """Ways to lose a deck, its notes or other files, and what keeps them."""
 
+import json
+import os
 import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from src.core.models import Deck
 from src.services.deck_library import DeckLibraryService
 from tests.api_coverage_helpers import client, env, history  # noqa: F401
 
@@ -48,6 +51,41 @@ def test_deleting_a_folder_touches_only_decks(client, env, mode):  # noqa: F811
     assert DeckLibraryService(env.pm).files_left("Casual") == ["rules.txt", "scans/photo.jpg"]
     if mode == "move_to_main":
         assert notes_after_restart(env)["main/Magic.ydk"] == "mine"
+
+
+@pytest.mark.parametrize("mode", ["move_to_main", "delete_contents"])
+def test_a_deck_that_stays_in_a_deleted_folder_is_named_with_its_reason(client, env, monkeypatch, mode):  # noqa: F811
+    from src.core import persistence
+
+    for name in "AB":
+        make(client, name, "Tour")
+
+    class Locked:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def remove(self, path):
+            return self.refuse(os.remove, path)
+
+        def replace(self, path, target):
+            return self.refuse(os.replace, path, target)
+
+        def refuse(self, change, path, *rest):
+            if str(path).endswith("B.ydk"):
+                raise PermissionError(13, "Permission denied")
+            return change(path, *rest)
+
+    monkeypatch.setattr(persistence, "os", Locked())
+    answer = client.request("DELETE", f"{API}/deck-folders", params={"path": "Tour", "mode": mode}).json()
+    assert answer["errors"] == [{"folder": "Tour", "filename": "B.ydk", "error": "Permission denied"}]
+    assert "Tour/B.ydk could not be" in history("deck_folder")[0]["summary"]
+    assert "Tour/B.ydk" in decks_on_disk(env)
+
+
+def test_a_comment_never_becomes_a_card(client, env):  # noqa: F811
+    text = "#Deck\u0085 2024\n#main\r\n1\r2\n# a\u20285\n!side\n3"
+    deck = client.post(f"{API}/decks/import", json={"name": "A", "ydk": text}).json()
+    assert (deck["main"], deck["side"]) == ([1, 2], [3])
 
 
 @pytest.mark.parametrize("mode", ["move_to_main", "delete_contents"])
@@ -239,6 +277,25 @@ def test_a_stop_in_a_bulk_move_costs_no_details(client, env, monkeypatch):  # no
     assert notes_after_restart(env) == {"New/A.ydk": "notes A", "New/B.ydk": "notes B", "main/C.ydk": "notes C"}
 
 
+def test_a_folder_that_is_half_deleted_costs_no_details(client, env, monkeypatch):  # noqa: F811
+    for name in "ABC":
+        make(client, name, "Old", notes=f"notes {name}")
+    resolve, asked = env.pm._resolve_safe_deck_path, []
+
+    def stop(*parts):
+        if str(parts[-1]).endswith(".ydk"):
+            asked.append(parts)
+            if len(asked) == 3:
+                raise RuntimeError("anything but a file error")
+        return resolve(*parts)
+
+    monkeypatch.setattr(env.pm, "_resolve_safe_deck_path", stop)
+    with pytest.raises(RuntimeError):
+        DeckLibraryService(env.pm).delete_folder("Old")
+    monkeypatch.setattr(env.pm, "_resolve_safe_deck_path", resolve)
+    assert notes_after_restart(env) == {"main/A.ydk": "notes A", "main/B.ydk": "notes B", "Old/C.ydk": "notes C"}
+
+
 def test_a_refused_move_leaves_the_details_of_both_decks(client, env):  # noqa: F811
     make(client, "A", notes="mine")
     make(client, "A", "New", notes="theirs")
@@ -269,6 +326,57 @@ def test_details_wait_for_a_file_that_is_missing_for_a_while(client, env, monkey
     assert notes_after_restart(env) == {"main/A.ydk": ""}
 
 
+@pytest.mark.parametrize("what", ["deck", "folder"])
+def test_changing_the_case_of_a_name_keeps_the_changes_of_both(client, env, what):  # noqa: F811
+    make(client, "Blue", "Tour")
+    open_elsewhere = env.pm.load_deck("Blue.ydk", "Tour")
+    if what == "deck":
+        client.post(f"{API}/decks/Blue/rename", params={"folder": "Tour"}, json={"new_name": "BLUE"})
+    else:
+        client.post(f"{API}/deck-folders/rename", json={"path": "Tour", "new_path": "TOUR"})
+    now = env.pm.load_deck("blue.ydk", "tour")
+    now.main.append(5)
+    env.pm.save_deck(now, "blue.ydk", "tour")
+    open_elsewhere.main.append(7)
+    env.pm.save_deck(open_elsewhere, "Blue.ydk", "Tour")
+    assert env.pm.load_deck("blue.ydk", "tour").main == [1, 5, 7]
+    assert len(decks_on_disk(env)) == 1
+
+
+NEW_DECKS = {
+    "create": ("POST", "decks", {"name": "A", "main": [2]}),
+    "import": ("POST", "decks/import", {"name": "A", "ydk": "#main\n2\n"}),
+    "import and replace": ("POST", "decks/import", {"name": "A", "ydk": "#main\n2\n", "overwrite": True}),
+    "save": ("PUT", "decks/A", {"main": [2]}),
+    "copy": ("POST", "decks/B/duplicate", {"new_name": "A"}),
+}
+
+
+@pytest.mark.parametrize("how", NEW_DECKS)
+@pytest.mark.parametrize("seen_missing", [True, False])
+def test_a_new_deck_never_gets_the_notes_of_another_one(client, env, how, seen_missing):  # noqa: F811
+    make(client, "A", notes="of the first deck")
+    client.post(f"{API}/decks", json={"name": "B", "main": [2]})
+    (env.tmp / "decks" / "A.ydk").unlink()  # not by the app, so the notes wait for it
+    if seen_missing:
+        client.get(f"{API}/decks")
+    method, path, body = NEW_DECKS[how]
+    assert client.request(method, f"{API}/{path}", json=body).status_code in (200, 201)
+    assert notes_after_restart(env) == {"main/A.ydk": "", "main/B.ydk": ""}
+
+
+def test_notes_keep_waiting_if_the_new_deck_cannot_be_saved(client, env, monkeypatch):  # noqa: F811
+    make(client, "A", notes="mine")
+    path = env.tmp / "decks" / "A.ydk"
+    content = path.read_bytes()
+    path.unlink()
+    monkeypatch.setattr(env.pm, "save_deck", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left")))
+    with pytest.raises(OSError):
+        DeckLibraryService(env.pm).add_deck(Deck(main=[2]), "A")
+    path.write_bytes(content)
+    assert notes_after_restart(env) == {"main/A.ydk": "mine"}
+
+
 # --------------------------------------------------------------------------- the details file
 
 
@@ -276,7 +384,7 @@ def sidecar(env):  # noqa: F811
     return env.tmp / "decks" / ".deck_library.json"
 
 
-@pytest.mark.parametrize("damage", [lambda text: text[:-5], lambda text: "[]", lambda text: '{"decks": {"main/A.ydk": 1}}'])
+@pytest.mark.parametrize("damage", [lambda text: text[:-5], lambda text: "[]"])
 def test_a_damaged_details_file_is_put_aside(client, env, damage):  # noqa: F811
     make(client, "A", notes="mine")
     damaged = damage(sidecar(env).read_text())
@@ -287,6 +395,53 @@ def test_a_damaged_details_file_is_put_aside(client, env, damage):  # noqa: F811
     assert [path.read_text() for path in kept] == [damaged]
     assert kept[0].name in library.details_problem()
     assert kept[0].name in history("deck_folder")[0]["summary"]
+
+
+@pytest.mark.parametrize("bad", [None, 1, {"cover_card_id": "x"}, {"tags": [5]}])
+def test_one_damaged_entry_costs_only_that_entry(client, env, bad):  # noqa: F811
+    from src.api import common
+
+    make(client, "A", notes="mine")
+    make(client, "B", notes="gone")
+    data = json.loads(sidecar(env).read_text())
+    data["decks"]["main/B.ydk"] = bad
+    damaged = json.dumps({**data, "folders": []})
+    sidecar(env).write_text(damaged)
+    library = common.deck_library()
+    library._meta_cache = None
+    assert {deck["key"]: deck["notes"] for deck in client.get(f"{API}/decks").json()} \
+        == {"main/A.ydk": "mine", "main/B.ydk": ""}
+    assert notes_after_restart(env) == {"main/A.ydk": "mine", "main/B.ydk": ""}
+    kept = list((env.tmp / "decks").glob(".deck_library.damaged-*.json"))
+    assert [path.read_text() for path in kept] == [damaged]  # one copy, however often it is read
+
+
+def test_a_partly_damaged_file_on_a_full_disk_is_kept_once(client, env, monkeypatch):  # noqa: F811
+    make(client, "A", notes="mine")
+    damaged = json.dumps({**json.loads(sidecar(env).read_text()), "folders": {"Old": None}})
+    sidecar(env).write_text(damaged)
+    full_disk_for_details(env, monkeypatch, 0)
+    library = DeckLibraryService(env.pm)
+    for _ in range(3):
+        assert [entry.notes for entry in library.list_deck_entries()] == ["mine"]
+    assert sidecar(env).read_text() == damaged
+    assert len(list((env.tmp / "decks").glob(".deck_library.damaged-*.json"))) == 1
+
+
+def test_missing_details_are_explained_on_the_page_and_in_the_answer(client, env):  # noqa: F811
+    from src.api import common
+    from src.ui.components.deck_library_view import DeckLibraryController
+
+    make(client, "A", notes="mine")
+    page = DeckLibraryController(common.deck_library())
+    page.refresh()
+    assert page.details_problem is None
+    assert client.get(f"{API}/decks/tree").json()[0]["problem"] is None
+    sidecar(env).write_text("cut off {")
+    page.refresh()
+    for told in (page.details_problem, client.get(f"{API}/decks/tree").json()[0]["problem"],
+                 client.get(f"{API}/deck-folders").json()[0]["problem"]):
+        assert "damaged" in told and next((env.tmp / "decks").glob(".deck_library.damaged-*")).name in told
 
 
 def test_a_details_file_that_cannot_be_read_is_never_replaced(client, env):  # noqa: F811
@@ -304,9 +459,12 @@ def test_a_details_file_that_cannot_be_read_is_never_replaced(client, env):  # n
                        client.post(f"{API}/decks/A/rename", json={"new_name": "B"}),
                        client.post(f"{API}/decks/A/move", json={"destination_folder": "New"}),
                        client.delete(f"{API}/decks/A"),
+                       client.post(f"{API}/decks/A/duplicate", json={}),
+                       client.post(f"{API}/deck-folders", json={"path": "New"}),
                        client.patch(f"{API}/deck-folders", json={"path": "main", "color": "red"})):
             assert answer.status_code == 503 and "cannot be read" in answer.json()["detail"]
         assert decks_on_disk(env) == ["A.ydk"]
+        assert not (env.tmp / "decks" / "New").exists()
     finally:
         sidecar(env).chmod(0o600)
     assert sidecar(env).read_bytes() == saved

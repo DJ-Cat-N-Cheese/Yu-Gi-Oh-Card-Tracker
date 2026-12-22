@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router
 from src.core.persistence import SaveConflictError, sanitize_collection_filename
 from src.services import operations as combined
-from src.services.ledger.process_lock import LockTimeout
+from src.core.process_lock import LockTimeout
 from src.services.ledger.service import CombinedOperation, ConflictError, NotFoundError
 from src.services.undo_service import UndoError, UndoService
 
@@ -28,6 +28,7 @@ class UndoEntry(BaseModel):
     affects: List[Literal["collection", "ledger", "import"]]
     possible: bool = Field(description="Whether it can be tried. Later changes that build on it can still refuse it")
     reason: str = Field("", description="Why not")
+    undo_first: Optional[str] = Field(None, description="The later change of the same cards that has to be undone before")
 
 
 class UndoList(BaseModel):
@@ -99,25 +100,33 @@ def _affects(record: Dict[str, Any]) -> List[str]:
 
 def _of_collection(filename: str, limit: int) -> List[UndoEntry]:
     known = {r["id"]: r for r in combined.operations.list(limit=1_000_000)}
-    out = []
-    for entry in reversed(combined.operations.changelog.load_history(filename)[-limit:]):
+    out, blockers = [], combined.operations.blockers(filename)
+    for place, entry in enumerate(reversed(combined.operations.changelog.load_history(filename)[-limit:])):
         operation = known.get(entry.get("operation_id") or "")
-        card = entry.get("card_data") or {}
-        text = entry.get("description") or f"{entry.get('action', '').capitalize()} {entry.get('quantity')} {card.get('name') or ''}".strip()
-        out.append(UndoEntry(id=operation["id"] if operation else f"{filename}#{entry.get('id')}", at=_time(entry.get("timestamp") or 0),
-                             summary=text, affects=_affects(operation) if operation else ["collection"], possible=True))
+        name = operation["id"] if operation else f"{filename}#{entry.get('id')}"
+        first = blockers.get(name)
+        possible = place == 0 or (operation is not None and first is None)
+        out.append(UndoEntry(id=name, at=_time(entry.get("timestamp") or 0), undo_first=first[0] if first else None,
+                             summary=combined.describe(entry), affects=_affects(operation) if operation else ["collection"], possible=possible,
+                             reason="" if possible else f"undo \"{first[1]}\" first" if first else "undo the later changes first"))
     return out
 
 
 def _of_ledger(limit: int) -> List[UndoEntry]:
     known = {r["id"]: r for r in combined.operations.list(limit=1_000_000)}
-    out = []
+    out: List[UndoEntry] = []
+    blockers: Dict[str, Any] = {}  # by collection
     for row in combined.operations.ledger.operations(limit):
         if row["undone"] or row["undoes"]:
             continue
         operation = known.get(combined.operations.ledger.combined_id(row["id"]) or "")
+        file = operation["collection"] if operation else None
+        if file and file not in blockers:
+            blockers[file] = combined.operations.blockers(file)
+        first = blockers[file].get(operation["id"]) if file else None
         out.append(UndoEntry(id=operation["id"] if operation else row["id"], at=row["at"], summary=row["summary"] or row["name"],
-                             affects=_affects(operation) if operation else ["ledger"], possible=True))
+                             affects=_affects(operation) if operation else ["ledger"], possible=first is None,
+                             reason=f"undo \"{first[1]}\" first" if first else "", undo_first=first[0] if first else None))
     return out
 
 

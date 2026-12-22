@@ -14,15 +14,17 @@ import copy
 import json
 import logging
 import os
+import shutil
 import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from src.core import audit_snapshots
 from src.core.audit import audit
 from src.core.file_locks import lock_for
+from src.core.models import Deck
 from src.core.persistence import (
     MAX_DECK_FOLDER_DEPTH,
     PersistenceManager,
@@ -191,6 +193,19 @@ def _has_details(entry: Mapping[str, Any]) -> bool:
     return any(entry.get(field, value) != value for field, value in _default_deck_meta().items())
 
 
+def _is_usable(section: str, entry: Any) -> bool:
+    """Whether an entry of the details file can be shown; ``section`` is ``folders`` or ``decks``."""
+    if not isinstance(entry, dict):
+        return False
+    if section == "folders":
+        return True
+    try:
+        int(entry.get("cover_card_id") or 0)
+        return all(isinstance(tag, str) for tag in entry.get("tags") or [])
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
 def _normalize_tags(tags: Sequence[str]) -> List[str]:
     cleaned: List[str] = []
     seen_lower: set[str] = set()
@@ -286,7 +301,7 @@ class DeckLibraryService:
     def _load_metadata(self) -> Dict[str, Any]:
         """Load ``.deck_library.json`` using an mtime-validated in-memory cache.
 
-        A file that is damaged is put aside. One that is there but cannot be read raises
+        A file that is damaged is put aside; if only some entries are, a copy is, and the others stay. One that is there but cannot be read raises
         :class:`DeckDetailsUnreadable`: it is not the same as an empty one, and must not be replaced.
         """
         path = self.sidecar_path
@@ -309,13 +324,24 @@ class DeckLibraryService:
             raise DeckDetailsUnreadable(exc) from exc
         try:
             raw = json.loads(content)
-            folders, decks = raw.get("folders") or {}, raw.get("decks") or {}
-            if not all(isinstance(entry, dict) for section in (folders, decks) for entry in section.values()):
-                raise ValueError("an entry is not an object")
-            data = {"version": SIDECAR_VERSION, "folders": folders, "decks": decks}
+            data, bad = _empty_metadata(), []
+            for section in ("folders", "decks"):
+                entries = raw.get(section) or {}
+                if not isinstance(entries, dict):
+                    bad.append(section)
+                    continue
+                data[section] = {key: entry for key, entry in entries.items() if _is_usable(section, entry)}
+                bad += [f"{section}: {key}" for key in entries if key not in data[section]]
         except (ValueError, AttributeError, RecursionError) as exc:
             self._put_aside(path, exc)
             data, stat_key = _empty_metadata(), None
+        else:
+            if bad:
+                self._put_aside(path, ValueError(f"not usable: {', '.join(bad[:5])}"), keep=True)
+                self._tidy_metadata(data)
+                with contextlib.suppress(OSError):  # also if it was not saved: one copy is enough
+                    st = os.stat(path)
+                    stat_key = (st.st_mtime_ns, st.st_size)
         self._meta_cache = data
         self._meta_stat = stat_key
         return data
@@ -328,15 +354,16 @@ class DeckLibraryService:
             logger.error("Decks are shown without details: %s", exc.__cause__)
             return _empty_metadata(), False
 
-    def _put_aside(self, path: str, reason: Exception) -> None:
+    def _put_aside(self, path: str, reason: Exception, *, keep: bool = False) -> None:
+        """Move a damaged file out of the way, or with ``keep`` make a copy of it."""
         aside = f"{DAMAGED_PREFIX}{time.strftime('%Y%m%d-%H%M%S')}-{uuid.uuid4().hex[:4]}.json"
         try:
-            os.replace(path, os.path.join(os.path.dirname(path), aside))
+            (shutil.copyfile if keep else os.replace)(path, os.path.join(os.path.dirname(path), aside))
         except OSError as exc:
             raise DeckDetailsUnreadable(exc) from exc
         logger.error("Deck details at %s are damaged (%s); kept as %s", path, reason, aside)
         audit.record("deck_folder", "main", "update", before={"details": SIDECAR_FILENAME}, after={"details": aside},
-                     summary=f"The file with the deck details was damaged and is kept as {aside}")
+                     summary=f"The file with the deck details was {'partly ' if keep else ''}damaged and is kept as {aside}")
 
     def details_problem(self) -> Optional[str]:
         """What to tell the user about notes, tags and folder colours that are missing right now."""
@@ -352,7 +379,8 @@ class DeckLibraryService:
             return None
         if age > TELL_DAMAGED_SECONDS:
             return None
-        return f"The file with notes, tags and folder colours was damaged. It is kept as {aside} in the decks folder."
+        return ("The file with notes, tags and folder colours was damaged, so some or all of them are missing. "
+                f"The damaged file is kept as {aside} in the decks folder.")
 
     def _save_metadata(self, data: Dict[str, Any]) -> None:
         """Atomically persist ``.deck_library.json`` via temp file + ``os.replace``."""
@@ -383,12 +411,12 @@ class DeckLibraryService:
             logger.warning("Deck details could not be tidied up: %s", exc)
 
     @contextlib.contextmanager
-    def _details_follow(self, decks: Mapping[str, str], folders: Optional[Mapping[str, str]] = None) -> Iterator[set]:
+    def _details_follow(self, decks: Mapping[str, str], folders: Optional[Mapping[str, str]] = None) -> Iterator[None]:
         """Take details along when files move: ``{old key: new key}``.
 
         They are saved under the new names before a file moves and stay under the old ones until it
-        has, so a stop or a full disk in between never leaves a deck without them. The caller puts
-        the old keys that did move into the set it gets.
+        has, so a stop or a full disk in between never leaves a deck without them. What did move is
+        read from the disk, so it is right however the move ended.
         """
         meta = self._load_metadata()
         there, files = self._scan_filesystem()
@@ -399,17 +427,18 @@ class DeckLibraryService:
                 if new not in live[section]:
                     meta[section][new] = copy.deepcopy(meta[section].get(old) or {})
         self._save_metadata(meta)
-        moved: set = set()
         try:
-            yield moved
+            yield
         finally:
             meta = self._load_metadata()
+            there, files = self._scan_filesystem()
+            now = {"folders": set(there), "decks": {_deck_key(folder, name) for folder, name, *_ in files}}
             for section, renamed in names.items():
                 for new in renamed.values():
                     if new not in live[section]:
                         meta[section].pop(new, None)
                 for old, new in renamed.items():
-                    if old in moved:
+                    if old not in now[section] and new in now[section] and new not in live[section]:
                         meta[section][new] = meta[section].pop(old, None) or {}
             self._tidy_metadata(meta)
 
@@ -731,6 +760,7 @@ class DeckLibraryService:
         description: str = "",
     ) -> str:
         with self._lock:
+            self._load_metadata()  # if it cannot be read, nothing is changed at all
             clean_path = self.persistence.create_deck_group(path)
             meta = self._load_metadata()
             if clean_path != "main" or color or description:
@@ -776,9 +806,8 @@ class DeckLibraryService:
 
             decks = renamed(_deck_key(folder, name) for folder, name, *_ in files)
             folders = renamed(self._load_metadata()["folders"])
-            with self._details_follow(decks, folders) as moved:
+            with self._details_follow(decks, folders):
                 self.persistence.rename_deck_group(clean_old, new_path)
-                moved.update(decks, folders)
             return clean_new
 
     def delete_folder(
@@ -786,8 +815,10 @@ class DeckLibraryService:
         path: str,
         mode: str = "move_to_main",
         restore_ids: Optional[List[str]] = None,
+        errors: Optional[List[Dict[str, str]]] = None,
     ) -> List[Tuple[str, str, str]]:
-        """Delete a folder. ``restore_ids`` receives what :meth:`restore_decks` takes for the deleted decks."""
+        """Delete a folder. ``restore_ids`` receives what :meth:`restore_decks` takes for the deleted decks,
+        ``errors`` the decks that stayed, each with its reason."""
         with self._names_locked():
             clean_path = self.persistence.normalize_deck_group(path)
             to_main = {}
@@ -796,10 +827,9 @@ class DeckLibraryService:
                 to_main = {_deck_key(folder, name): _deck_key("main", new_name)
                            for folder, name, new_name in self.persistence.names_in_main(group_dir)}
             details = copy.deepcopy(_user_facing_metadata(self._load_metadata())["decks"])
-            with self._details_follow(to_main) as done:
+            with self._details_follow(to_main):
                 moved = self.persistence.delete_deck_group(clean_path, mode=mode, details=details,
-                                                           restore_ids=restore_ids)
-                done.update(_deck_key(folder, name) for folder, name, _new_name in moved)
+                                                           restore_ids=restore_ids, errors=errors)
 
             meta = self._load_metadata()
             prefix = clean_path + "/"
@@ -824,6 +854,33 @@ class DeckLibraryService:
         """What is still in a folder after :meth:`delete_folder`; ``None``: the folder is gone."""
         return self.persistence.files_in_deck_group(path)
 
+    def add_deck(self, content: Union[Deck, str], filename: str, folder: str = "main", *,
+                 next_free: bool = False) -> str:
+        """Save a new deck, given as cards or as the text of its file, and return its file name.
+
+        It never replaces a deck: ``FileExistsError`` if the name is taken, or with ``next_free`` the
+        next free number. Nor does it get the notes of an earlier deck of that name.
+        """
+        with self._names_locked():
+            clean_folder = self.persistence.normalize_deck_group(folder)
+            ydk = self.persistence.new_deck_filename(filename)
+            if next_free:
+                ydk = self.persistence.free_deck_name(clean_folder, ydk)
+            meta, key = self._load_metadata(), _deck_key(clean_folder, ydk)
+            taken = self.persistence.deck_name_is_taken(clean_folder, ydk)
+            waiting = None if taken else meta["decks"].pop(key, None)
+            if waiting is not None:
+                self._save_metadata(meta)
+            save = self.persistence.save_deck_content if isinstance(content, str) else self.persistence.save_deck
+            try:
+                save(content, ydk, clean_folder, create=True)
+            except BaseException:
+                if waiting is not None:
+                    meta["decks"][key] = waiting
+                    self._tidy_metadata(meta)
+                raise
+            return ydk
+
     def rename_deck(
         self,
         old_filename: str,
@@ -835,10 +892,8 @@ class DeckLibraryService:
             new_ydk = self.persistence.new_deck_filename(new_filename)
             if new_ydk == old_ydk:
                 return old_ydk
-            old_key = _deck_key(clean_folder, old_ydk)
-            with self._details_follow({old_key: _deck_key(clean_folder, new_ydk)}) as moved:
+            with self._details_follow({_deck_key(clean_folder, old_ydk): _deck_key(clean_folder, new_ydk)}):
                 self.persistence.rename_deck(old_ydk, new_ydk, group=clean_folder)
-                moved.add(old_key)
             return new_ydk
 
     def duplicate_deck(
@@ -854,6 +909,7 @@ class DeckLibraryService:
                 target_folder if target_folder is not None else clean_folder
             )
             dst_arg = _ensure_ydk(new_filename) if new_filename is not None else None
+            self._load_metadata()  # if it cannot be read, nothing is changed at all
             created = self.persistence.duplicate_deck(
                 src_ydk,
                 new_filename=dst_arg,
@@ -864,12 +920,14 @@ class DeckLibraryService:
             meta = self._load_metadata()
             src_key = _deck_key(clean_folder, src_ydk)
             dst_key = _deck_key(clean_target, created)
+            waiting = meta["decks"].pop(dst_key, None)  # of an earlier deck of that name
             src_meta = meta["decks"].get(src_key)
             if src_meta:
                 cloned = copy.deepcopy(src_meta)
                 cloned["favorite"] = False
                 cloned.pop("cache", None)
                 meta["decks"][dst_key] = cloned
+            if src_meta or waiting:
                 self._save_metadata(meta)
             return created
 
@@ -884,10 +942,8 @@ class DeckLibraryService:
             clean_dst = self.persistence.normalize_deck_group(destination_folder)
             if clean_src == clean_dst:
                 raise ValueError("Source and destination deck groups must be different")
-            old_key = _deck_key(clean_src, ydk)
-            with self._details_follow({old_key: _deck_key(clean_dst, ydk)}) as moved:
+            with self._details_follow({_deck_key(clean_src, ydk): _deck_key(clean_dst, ydk)}):
                 self.persistence.move_deck(ydk, clean_src, clean_dst)
-                moved.add(old_key)
 
     def bulk_move_decks(
         self,
@@ -911,14 +967,13 @@ class DeckLibraryService:
 
             if found:
                 names = {_deck_key(folder, ydk): _deck_key(clean_dst, ydk) for folder, ydk in found}
-                with self._details_follow(names) as done:
+                with self._details_follow(names):
                     for folder, ydk in found:
                         try:
                             self.persistence.move_deck(ydk, folder, clean_dst)
                         except Exception as exc:
                             errors.append({"folder": folder, "filename": ydk, "error": str(exc)})
                         else:
-                            done.add(_deck_key(folder, ydk))
                             moved.append((clean_dst, ydk))
             return {"moved": moved, "errors": errors}
 

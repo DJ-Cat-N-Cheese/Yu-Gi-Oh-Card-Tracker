@@ -7,18 +7,20 @@ import yaml
 import os
 import re
 import tempfile
+import threading
 import time
 import uuid
 import logging
 import unicodedata
 from urllib.parse import unquote
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots, collection_change, live, ydk
 from src.core.collection_change import SavedChange
 from src.core.file_locks import deck_files_under, lock_for, locks_for
+from src.core.process_lock import LockTimeout, lock_if_possible
 from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
 
 DATA_DIR = "data"
@@ -163,6 +165,57 @@ class WrongCollectionFileError(ValueError):
     def __init__(self, source: str, target: str):
         self.source, self.target = source, target
         super().__init__(f"Not saved: this collection was loaded from {source}, not from {target}")
+
+
+BUSY_SECONDS = 3.0  # pages, API and agents wait for another process no longer than this
+
+
+class CollectionBusyError(LockTimeout):
+    """Another process is changing the collection. Nothing was saved."""
+
+    def __init__(self, filename: str):
+        super().__init__(f"{filename} is being changed by another OpenYuGi process, so nothing was saved. Try again in a moment.")
+
+
+_held: Dict[str, Tuple[int, int]] = {}  # lock file: (thread, how often it entered)
+
+
+@contextmanager
+def exclusive_files(*filepaths: str) -> Iterator[None]:
+    """Keep every other thread and OpenYuGi process from changing these collection files. Re-entrant.
+
+    Files are locked in one global order. A file system without locks only keeps the threads apart, as before."""
+    deadline = time.monotonic() + BUSY_SECONDS  # one time for all: who queued behind a waiting thread does not start anew
+    lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", os.path.basename(p).lower() + ".lock"): p
+                  for p in filepaths}
+    with locks_for(filepaths), ExitStack() as held:
+        for lock_file in sorted(lock_files):
+            held.enter_context(_process_lock(lock_file, os.path.basename(lock_files[lock_file]), deadline))
+        yield
+
+
+@contextmanager
+def _process_lock(lock_file: str, filename: str, deadline: float) -> Iterator[None]:
+    me = threading.get_ident()
+    thread, depth = _held.get(lock_file, (me, 0))
+    if depth and thread == me:
+        _held[lock_file] = (me, depth + 1)
+        try:
+            yield
+        finally:
+            _held[lock_file] = (me, depth)
+        return
+    lock: Any = lock_if_possible(lock_file, max(0.05, deadline - time.monotonic()))
+    try:
+        lock.__enter__()
+    except LockTimeout:
+        raise CollectionBusyError(filename) from None
+    _held[lock_file] = (me, 1)
+    try:
+        yield
+    finally:
+        _held.pop(lock_file, None)
+        lock.__exit__(None, None, None)
 
 
 class PersistenceManager:
@@ -338,7 +391,7 @@ class PersistenceManager:
 
         # One writer per file from "before" to the history entry, so the
         # recorded change is exactly what this write did to the file on disk.
-        with lock_for(filepath):
+        with exclusive_files(filepath):
             same_file = collection._base_path == self._path_key(filepath)
             if collection._base_path is not None and not same_file and not save_as:
                 error = WrongCollectionFileError(os.path.basename(collection._base_path), filename)
@@ -402,7 +455,7 @@ class PersistenceManager:
         ``Main.json`` are the same file on Windows and macOS.
         """
         filename = sanitize_collection_filename(filename)
-        with lock_for(os.path.join(self.data_dir, filename)):
+        with exclusive_files(os.path.join(self.data_dir, filename)):
             if any(f.lower() == filename.lower() for f in self.list_collections()):
                 raise FileExistsError(f"Collection file {filename} already exists.")
             self.save_collection(collection, filename, save_as=True)
@@ -430,10 +483,19 @@ class PersistenceManager:
 
     @contextmanager
     def collection_lock(self, filename: str) -> Iterator[None]:
-        """Hold the collection file's lock across a load -> change -> save."""
+        """Hold the collection file's lock across a load -> change -> save. Raises
+        :class:`CollectionBusyError` if another process keeps it for too long."""
         filename = sanitize_collection_filename(filename)
-        with lock_for(os.path.join(self.data_dir, filename)):
+        with exclusive_files(os.path.join(self.data_dir, filename)):
             yield
+
+    def load_with_revision(self, filename: str) -> Tuple[Collection, Optional[str]]:
+        """A collection and the revision it has. Only reads, so it never waits for a save, here or in another process."""
+        while True:
+            revision = self.collection_revision(filename)
+            collection = self.load_collection(filename)
+            if self.collection_revision(filename) == revision:
+                return collection, revision
 
     def collection_revision(self, filename: str) -> Optional[str]:
         """Short id of the stored content; it changes with every change of the
@@ -478,7 +540,7 @@ class PersistenceManager:
         filepath = os.path.join(self.data_dir, filename)
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"Collection file {filename} not found.")
-        with lock_for(filepath):
+        with exclusive_files(filepath):
             self.check_revision(filename, expected)
             before = self._collection_snapshot_on_disk(filename, filepath)
             os.remove(filepath)
@@ -500,7 +562,7 @@ class PersistenceManager:
             raise ValueError("Unsupported file format")
         old_path = os.path.join(self.data_dir, old_filename)
         new_path = os.path.join(self.data_dir, new_filename)
-        with locks_for([old_path, new_path]):
+        with exclusive_files(old_path, new_path):
             if not os.path.exists(old_path):
                 raise FileNotFoundError(f"Collection file {old_filename} not found.")
             self.check_revision(old_filename, expected)
@@ -818,7 +880,8 @@ class PersistenceManager:
     @_deck_names_locked
     def delete_deck_group(self, group: str, mode: str = "move_to_main",
                           details: Optional[Mapping[str, Mapping[str, Any]]] = None,
-                          restore_ids: Optional[List[str]] = None) -> List[Tuple[str, str, str]]:
+                          restore_ids: Optional[List[str]] = None,
+                          errors: Optional[List[Dict[str, str]]] = None) -> List[Tuple[str, str, str]]:
         """Delete a deck group folder.
 
         Modes:
@@ -829,6 +892,7 @@ class PersistenceManager:
         Other files are never deleted: their folder stays, see :meth:`files_in_deck_group`.
         ``details`` maps ``folder/name.ydk`` to the tags, notes, ... kept with a deleted deck;
         ``restore_ids`` receives what :meth:`restore_deck` takes for each.
+        ``errors`` receives ``folder``, ``filename`` and ``error`` of every deck that could not be moved or deleted.
         """
         clean_group = self.normalize_deck_group(group)
         if clean_group == 'main':
@@ -855,11 +919,12 @@ class PersistenceManager:
                          if f.lower().endswith('.ydk')]
         with locks_for(affected):
             return self._delete_deck_group_locked(clean_group, mode, group_dir, details or {},
-                                                  restore_ids if restore_ids is not None else [])
+                                                  restore_ids if restore_ids is not None else [],
+                                                  errors if errors is not None else [])
 
     def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str,
                                   details: Mapping[str, Mapping[str, Any]],
-                                  restore_ids: List[str]) -> List[Tuple[str, str, str]]:
+                                  restore_ids: List[str], errors: List[Dict[str, str]]) -> List[Tuple[str, str, str]]:
         """Move or delete the decks one by one, then remove the folders that are empty.
 
         Only decks the app lists are touched. A folder with anything else in it stays.
@@ -878,6 +943,7 @@ class PersistenceManager:
                     os.replace(path, self._resolve_safe_deck_path(new_name))
                 except OSError as exc:
                     logger.error(f"Deck {deck_id} stays in its folder: {exc}")
+                    errors.append({"folder": old_dir, "filename": name, "error": exc.strerror or str(exc)})
                     continue
                 moved.append((old_dir, name, new_name))
                 audit.record("deck", deck_id, "move", before={"deck": deck_id}, after={"deck": f"main/{new_name}"},
@@ -886,12 +952,14 @@ class PersistenceManager:
             self._remove_empty_folders(group_dir)
             left = self.files_in_deck_group(clean_group)
             stays = left is not None
+            reason = "; ".join(f"{e['folder']}/{e['filename']} could not be taken out ({e['error']})"
+                               for e in errors) or "it has other files"
             audit.record("deck_folder", clean_group, "update" if stays else "delete",
                          before={"folder": clean_group, "mode": mode},
-                         after={"folder": clean_group, "other_files": len(left)} if left is not None else None,
-                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays, it has other files"
+                         after={"folder": clean_group, "other_files": len(left) - len(errors)} if left is not None else None,
+                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays: {reason}"
                                   if stays else f"Deleted deck folder {clean_group} ({mode})"),
-                         metadata={"moved": len(moved), "deleted_decks": len(restore_ids)})
+                         metadata={"moved": len(moved), "deleted_decks": len(restore_ids), **({"errors": errors} if errors else {})})
         return moved
 
     def names_in_main(self, group_dir: str) -> List[Tuple[str, str, str]]:
@@ -977,6 +1045,18 @@ class PersistenceManager:
             logger.error(f"Error loading deck {filename}: {e}")
             raise
 
+    def _is_same_deck(self, loaded_from: Optional[str], filepath: str) -> bool:
+        """Whether a deck was read from ``filepath``, also if only the case of a name has changed since."""
+        target = self._path_key(filepath)
+        if loaded_from is None or loaded_from == target:
+            return loaded_from is not None
+        if _same_name(loaded_from) != _same_name(target):
+            return False
+        try:
+            return not os.path.exists(loaded_from) or os.path.samefile(loaded_from, target)
+        except OSError:  # only one of them is there: two decks on a disk that tells the names apart
+            return False
+
     @staticmethod
     def _check_name_is_free(group: str, filename: str, filepath: str) -> None:
         if _names_like(os.path.dirname(filepath), filename):
@@ -1020,7 +1100,7 @@ class PersistenceManager:
                 if current not in expected:
                     raise RevisionError(filename, current)
             before = audit_snapshots.read_ydk_sections(filepath)
-            base = deck._base_sections if deck._base_path == self._path_key(filepath) else None
+            base = deck._base_sections if self._is_same_deck(deck._base_path, filepath) else None
             if base is not None and before is None and not force:
                 raise SaveConflictError(f"Deck {clean_group}/{filename}", [], gone=True)
             if not force and base is not None and before is not None and before != base:

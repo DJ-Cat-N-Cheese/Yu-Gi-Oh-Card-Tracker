@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional
 
 SECTIONS = ("main", "extra", "side")
@@ -30,7 +31,7 @@ def read_sections(text: str) -> Dict[str, List[int]]:
     """The cards by section. A line that is not a card is skipped."""
     sections: Dict[str, List[int]] = {name: [] for name in SECTIONS}
     current = "main"
-    for raw in text.splitlines():
+    for raw in re.split(r"[\r\n]", text):  # splitlines() also ends a line at characters a comment can have
         line = raw.strip()
         if line.startswith("#"):
             current = next((name for name in SECTIONS if name in line.lower()), current)
