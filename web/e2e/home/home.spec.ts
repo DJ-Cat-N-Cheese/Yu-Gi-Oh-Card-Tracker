@@ -158,6 +158,10 @@ test("what is only known as a price of the card stands beside the value and neve
     await expect(page.locator("main")).not.toContainText("€0.00");
     await expectNoSidewaysScroll(page);
     await expectAccessible(page);
+    // "No price" is one line, and the arrow stays beside the first line of the figures.
+    expect(await page.locator("main .total").evaluateAll((all) => all.every((one) => one.getClientRects().length === 1 && one.getBoundingClientRect().height < 40))).toBe(true);
+    const more = page.locator(".figures-more");
+    if (address === "/cards") expect(Math.abs((await more.boundingBox())!.y - (await page.locator(".figures").boundingBox())!.y)).toBeLessThan(12);
     await page.screenshot({ path: `test-results/look-general${address.replaceAll("/", "-")}-${test.info().project.name}.png` });
   }
 });

@@ -21,11 +21,12 @@ from src.api.models_pictures import (ArtworkAdded, CardPictures, CardScan, CardS
                                      PictureOverview, ScanLink, ScanLinkRequest, ScanPrinting, ScanPrintingRequest, ScanUndoRequest)
 from src.core.models import ApiCard
 from src.core.utils import normalize_set_code
-from src.services import card_pictures
+from src.services import card_pictures, catalog_overlay, updates
 from src.services.card_scans import MAX_PICTURE_BYTES, CardScans, OtherPrinting, ScanError, UnknownScan
 from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS, PictureNotFetched, fetch_picture
+from src.services.scan_departures import departures
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
@@ -52,6 +53,15 @@ async def _change(method: Any, *args: Any, **kwargs: Any) -> Any:
 
 
 # --------------------------------------------------------------------------- reading
+
+
+async def _with_departures(scans: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    try:
+        gone = await _io_bound(departures, scans)
+    except (OSError, ValueError):
+        logger.exception("Whether the copies of scans were sold cannot be read")
+        return scans  # that they are gone is known without it
+    return [{**scan, "departure": gone.get(scan["scan_id"])} for scan in scans]
 
 
 def _counts(scans: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -96,7 +106,7 @@ async def get_card_pictures(card_id: int) -> Any:
         "catalog": await _io_bound(card_pictures.catalog_pictures, card) if card else [],
         "real": await _io_bound(card_pictures.real_pictures, known),
         "confirmed": await _io_bound(card_pictures.confirmed_artworks, known),
-        "scans": [scan for scan in scans if scan["state"] == "assigned"],
+        "scans": await _with_departures([scan for scan in scans if scan["state"] == "assigned"]),
         "open_scans": sum(scan["state"] == "open" for scan in scans),
         "deleted_scans": deleted,
     }
@@ -125,7 +135,7 @@ async def list_card_scans(
                         for name, value in (("file", file), ("key", key))))
 
     found = [scan for scan in await _scans(CardScans.all, deleted=deleted) if wanted(scan)]
-    return {"items": found[offset:offset + limit], "total": len(found)}
+    return {"items": await _with_departures(found[offset:offset + limit]), "total": len(found)}
 
 
 @router.get("/card-scans/{scan_id}/picture", response_class=Response,
@@ -330,14 +340,18 @@ async def add_artwork(card_id: int, request: Request) -> Any:
         raise ApiError(422, str(error), "picture_unusable", field="file") from error
     image_id = await _io_bound(card_pictures.store_artwork, cards, *files)
     try:
-        new_id = await _use_artwork(card, printing, image_id, uploads.form_text(form, "replace") == "true")
-    except BaseException:
+        replace = uploads.form_text(form, "replace") == "true"
+        new_id, undo_id = await updates.catalog_updates.edits.change(
+            "en", "Artwork added", lambda: _use_artwork(card, printing, image_id, replace))
+    except BaseException as error:
         # The catalog notes the printing before it writes its file, and brings it back at the next load.
         if not await _io_bound(card_pictures.is_noted, card.id, image_id):
             await _io_bound(card_pictures.remove_artwork, image_id)
+        if isinstance(error, catalog_overlay.OverlayError):
+            raise ApiError(409, str(error), "conflict") from error
         raise
     return {"picture_id": image_id, "variant_id": new_id, "set_code": printing.set_code,
-            "rarity": printing.set_rarity}
+            "rarity": printing.set_rarity, "undo_id": undo_id}
 
 
 async def _use_artwork(card: ApiCard, printing: Any, image_id: int, replace: bool) -> Optional[str]:

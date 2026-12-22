@@ -3756,6 +3756,140 @@
         }
       }
     },
+    "/api/v1/collections/merges": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "List Open Merges",
+        "description": "Merges whose old collections are still there, so that their copies count twice. The newest first.",
+        "operationId": "list_open_merges_api_v1_collections_merges_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenMerges"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/collections/deleted": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "List Deleted Collections",
+        "description": "Collections that were deleted and can come back: the latest 20, the newest first.",
+        "operationId": "list_deleted_collections_api_v1_collections_deleted_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KeptCollections"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/collections/{filename}": {
       "get": {
         "tags": [
@@ -3876,7 +4010,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
+                  "$ref": "#/components/schemas/CollectionDeleted"
                 }
               }
             }
@@ -4353,6 +4487,99 @@
             "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
           }
         ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergeStep"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/collections/deleted/{deleted_id}/restore": {
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Restore Collection",
+        "description": "Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it\nagain. With a ``name`` it comes back under this one.",
+        "operationId": "restore_collection_api_v1_collections_deleted__deleted_id__restore_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "deleted_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Deleted Id"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/src__api__models_merge__RestoreRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Request"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -18115,7 +18342,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/RestoreRequest",
+                "$ref": "#/components/schemas/src__api__routes_recovery__RestoreRequest",
                 "default": {
                   "maybe_saved": false
                 }
@@ -28319,6 +28546,18 @@
       },
       "ArtworkAdded": {
         "properties": {
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For `POST /db/edits/{edit_id}/undo`"
+          },
           "picture_id": {
             "type": "integer",
             "title": "Picture Id"
@@ -31658,6 +31897,17 @@
               }
             ]
           },
+          "departure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanDeparture"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Set if the copies are gone, where scans are listed"
+          },
           "link_unclear": {
             "type": "boolean",
             "title": "Link Unclear",
@@ -34148,6 +34398,30 @@
         ],
         "title": "CollectionDay",
         "description": "What was known on that day; never calculated again."
+      },
+      "CollectionDeleted": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "deleted_id": {
+            "type": "string",
+            "title": "Deleted Id",
+            "description": "For ``POST /collections/deleted/{deleted_id}/restore``; the latest 20 can come back"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message",
+          "deleted_id",
+          "copies"
+        ],
+        "title": "CollectionDeleted"
       },
       "CollectionEntry": {
         "properties": {
@@ -42488,6 +42762,66 @@
         ],
         "title": "KeptCard"
       },
+      "KeptCollection": {
+        "properties": {
+          "deleted_id": {
+            "type": "string",
+            "title": "Deleted Id"
+          },
+          "file": {
+            "type": "string",
+            "title": "File",
+            "description": "Its name when it was deleted"
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "description": "When it was deleted"
+          },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies",
+            "description": "Null: not known"
+          },
+          "taken": {
+            "type": "boolean",
+            "title": "Taken",
+            "description": "Another collection has this name now, so it can only come back under a new one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted_id",
+          "file",
+          "at",
+          "copies",
+          "taken"
+        ],
+        "title": "KeptCollection"
+      },
+      "KeptCollections": {
+        "properties": {
+          "collections": {
+            "items": {
+              "$ref": "#/components/schemas/KeptCollection"
+            },
+            "type": "array",
+            "title": "Collections"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collections"
+        ],
+        "title": "KeptCollections"
+      },
       "KeptEdits": {
         "properties": {
           "name": {
@@ -45010,19 +45344,6 @@
         ],
         "title": "MergedCollection"
       },
-      "MessageResponse": {
-        "properties": {
-          "message": {
-            "type": "string",
-            "title": "Message"
-          }
-        },
-        "type": "object",
-        "required": [
-          "message"
-        ],
-        "title": "MessageResponse"
-      },
       "MigrationReview": {
         "properties": {
           "language": {
@@ -45964,6 +46285,59 @@
           "action"
         ],
         "title": "OlderCards"
+      },
+      "OpenMerge": {
+        "properties": {
+          "merge_id": {
+            "type": "string",
+            "title": "Merge Id"
+          },
+          "file": {
+            "type": "string",
+            "title": "File",
+            "description": "The merged collection"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left",
+            "description": "Old collections that are still there"
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Changed",
+            "description": "Those of them that were changed since the merge; then ``delete-sources`` refuses"
+          }
+        },
+        "type": "object",
+        "required": [
+          "merge_id",
+          "file",
+          "left",
+          "changed"
+        ],
+        "title": "OpenMerge"
+      },
+      "OpenMerges": {
+        "properties": {
+          "merges": {
+            "items": {
+              "$ref": "#/components/schemas/OpenMerge"
+            },
+            "type": "array",
+            "title": "Merges"
+          }
+        },
+        "type": "object",
+        "required": [
+          "merges"
+        ],
+        "title": "OpenMerges"
       },
       "OpenRows": {
         "properties": {
@@ -53008,31 +53382,6 @@
         ],
         "title": "ResolveRequest"
       },
-      "RestoreRequest": {
-        "properties": {
-          "maybe_saved": {
-            "type": "boolean",
-            "title": "Maybe Saved",
-            "description": "Save although an earlier attempt may have saved them already",
-            "default": false
-          },
-          "overwrite": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overwrite",
-            "description": "`current.answer` of a `save_conflict`: keep the edits where both changed something"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "title": "RestoreRequest"
-      },
       "Restored": {
         "properties": {
           "collection": {
@@ -57052,6 +57401,34 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ScanDefaultsChange"
+      },
+      "ScanDeparture": {
+        "properties": {
+          "how": {
+            "type": "string",
+            "enum": [
+              "sold",
+              "lost",
+              "damaged",
+              "given_away",
+              "removed"
+            ],
+            "title": "How",
+            "description": "removed: no sale or loss is known for it"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "description": "The day of the ledger entry; for `removed` the moment"
+          }
+        },
+        "type": "object",
+        "required": [
+          "how",
+          "date"
+        ],
+        "title": "ScanDeparture",
+        "description": "What became of the copies."
       },
       "ScanEngineState": {
         "properties": {
@@ -63287,6 +63664,27 @@
         ],
         "title": "DeckRef"
       },
+      "src__api__models_merge__RestoreRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name",
+            "description": "A new name, if its own is taken"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RestoreRequest"
+      },
       "src__api__models_pictures__ScanUndoRequest": {
         "properties": {
           "correlation_id": {
@@ -63481,6 +63879,31 @@
           "opening_id"
         ],
         "title": "MoveInput"
+      },
+      "src__api__routes_recovery__RestoreRequest": {
+        "properties": {
+          "maybe_saved": {
+            "type": "boolean",
+            "title": "Maybe Saved",
+            "description": "Save although an earlier attempt may have saved them already",
+            "default": false
+          },
+          "overwrite": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overwrite",
+            "description": "`current.answer` of a `save_conflict`: keep the edits where both changed something"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "RestoreRequest"
       },
       "src__api__routes_values__PricePoint": {
         "properties": {

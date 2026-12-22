@@ -66,8 +66,12 @@ class Departures:
                 if to:
                     renamed.append((moment, entry["entity_id"], to, entry.get("correlation_id")))
                 if about.get("restores"):  # it was deleted, and brought back
-                    self.renamed, renamed = ([one for one in rows if one[1] != entry["entity_id"] or one[3] != about["restores"]]
+                    self.renamed, renamed = ([one for one in rows if one[1] != (about.get("was") or entry["entity_id"]) or one[3] != about["restores"]]
                                              for rows in (self.renamed, renamed))
+                    self.left, left = ([one for one in rows if one[1] != (about.get("was") or entry["entity_id"]) or one[3] != about["restores"]]
+                                       for rows in (self.left, left))  # its copies did not leave either
+                    if about.get("was"):  # under another name: from the deletion on, for its old one may be another collection's
+                        renamed.append((moment_of(about["until"]), about["was"], entry["entity_id"], entry.get("correlation_id")))
                 if about.get("merged_into"):  # its copies did not leave, they are in the other file
                     continue
                 if not (entry.get("before") or {}).get("cards"):
@@ -77,7 +81,7 @@ class Departures:
                     for row in ((_whole(entry).get(side) or {}).get("cards") or {}).values():
                         copies[row.get("card_id"), row.get("variant_id")] += sign * (row.get("quantity") or 0)
                 left += [(moment, entry["entity_id"], printing, entry.get("correlation_id")) for printing, step in copies.items() if step < 0]
-            self.left, self.renamed = self.left + left, self.renamed + renamed
+            self.left, self.renamed = self.left + left, sorted(self.renamed + renamed, key=lambda one: one[0])
 
     def file_now(self, name: str, at: datetime) -> str:
         """What a file of this name at that moment is called today, if OpenYuGi renamed it."""

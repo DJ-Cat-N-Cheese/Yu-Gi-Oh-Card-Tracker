@@ -876,6 +876,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections/merges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Open Merges
+         * @description Merges whose old collections are still there, so that their copies count twice. The newest first.
+         */
+        get: operations["list_open_merges_api_v1_collections_merges_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/deleted": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Deleted Collections
+         * @description Collections that were deleted and can come back: the latest 20, the newest first.
+         */
+        get: operations["list_deleted_collections_api_v1_collections_deleted_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}": {
         parameters: {
             query?: never;
@@ -992,6 +1032,27 @@ export interface paths {
          * @description Remove the merged collection, if both old ones are there and it was not changed since.
          */
         post: operations["undo_merge_api_v1_collections_merges__merge_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/deleted/{deleted_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore Collection
+         * @description Take back ``DELETE /collections/{filename}``: the file as it was, with its undo log; scans and purchases find it
+         *     again. With a ``name`` it comes back under this one.
+         */
+        post: operations["restore_collection_api_v1_collections_deleted__deleted_id__restore_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6098,6 +6159,11 @@ export interface components {
         };
         /** ArtworkAdded */
         ArtworkAdded: {
+            /**
+             * Undo Id
+             * @description For `POST /db/edits/{edit_id}/undo`
+             */
+            undo_id?: string | null;
             /** Picture Id */
             picture_id: number;
             /**
@@ -7263,6 +7329,8 @@ export interface components {
             /** @description null: not known */
             printing?: components["schemas"]["ScanPrinting"] | null;
             link?: components["schemas"]["ScanLink"] | null;
+            /** @description Set if the copies are gone, where scans are listed */
+            departure?: components["schemas"]["ScanDeparture"] | null;
             /**
              * Link Unclear
              * @description true: it was linked, but nobody can say any more to which copy it belongs. Offer to choose one
@@ -8169,6 +8237,18 @@ export interface components {
             usd_per_eur: number | null;
             /** Rule Version */
             rule_version: string;
+        };
+        /** CollectionDeleted */
+        CollectionDeleted: {
+            /** Message */
+            message: string;
+            /**
+             * Deleted Id
+             * @description For ``POST /collections/deleted/{deleted_id}/restore``; the latest 20 can come back
+             */
+            deleted_id: string;
+            /** Copies */
+            copies: number;
         };
         /** CollectionEntry */
         CollectionEntry: {
@@ -11375,6 +11455,36 @@ export interface components {
             /** Reason */
             reason: string;
         };
+        /** KeptCollection */
+        KeptCollection: {
+            /** Deleted Id */
+            deleted_id: string;
+            /**
+             * File
+             * @description Its name when it was deleted
+             */
+            file: string;
+            /**
+             * At
+             * @description When it was deleted
+             */
+            at: string;
+            /**
+             * Copies
+             * @description Null: not known
+             */
+            copies: number | null;
+            /**
+             * Taken
+             * @description Another collection has this name now, so it can only come back under a new one
+             */
+            taken: boolean;
+        };
+        /** KeptCollections */
+        KeptCollections: {
+            /** Collections */
+            collections: components["schemas"]["KeptCollection"][];
+        };
         /** KeptEdits */
         KeptEdits: {
             /**
@@ -12360,11 +12470,6 @@ export interface components {
              */
             merge_id: string;
         };
-        /** MessageResponse */
-        MessageResponse: {
-            /** Message */
-            message: string;
-        };
         /**
          * MigrationReview
          * @description What the old version left open.
@@ -12745,6 +12850,31 @@ export interface components {
              * @enum {string}
              */
             action: "take" | "leave";
+        };
+        /** OpenMerge */
+        OpenMerge: {
+            /** Merge Id */
+            merge_id: string;
+            /**
+             * File
+             * @description The merged collection
+             */
+            file: string;
+            /**
+             * Left
+             * @description Old collections that are still there
+             */
+            left: string[];
+            /**
+             * Changed
+             * @description Those of them that were changed since the merge; then ``delete-sources`` refuses
+             */
+            changed: string[];
+        };
+        /** OpenMerges */
+        OpenMerges: {
+            /** Merges */
+            merges: components["schemas"]["OpenMerge"][];
         };
         /** OpenRows */
         OpenRows: {
@@ -15198,20 +15328,6 @@ export interface components {
              */
             quantity?: number | null;
         };
-        /** RestoreRequest */
-        RestoreRequest: {
-            /**
-             * Maybe Saved
-             * @description Save although an earlier attempt may have saved them already
-             * @default false
-             */
-            maybe_saved: boolean;
-            /**
-             * Overwrite
-             * @description `current.answer` of a `save_conflict`: keep the edits where both changed something
-             */
-            overwrite?: string | null;
-        };
         /** Restored */
         Restored: {
             /** Collection */
@@ -16568,6 +16684,23 @@ export interface components {
             condition?: ("Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged") | null;
             /** Storage */
             storage?: string | null;
+        };
+        /**
+         * ScanDeparture
+         * @description What became of the copies.
+         */
+        ScanDeparture: {
+            /**
+             * How
+             * @description removed: no sale or loss is known for it
+             * @enum {string}
+             */
+            how: "sold" | "lost" | "damaged" | "given_away" | "removed";
+            /**
+             * Date
+             * @description The day of the ledger entry; for `removed` the moment
+             */
+            date: string;
         };
         /** ScanEngineState */
         ScanEngineState: {
@@ -18861,6 +18994,14 @@ export interface components {
             /** Filename */
             filename: string;
         };
+        /** RestoreRequest */
+        src__api__models_merge__RestoreRequest: {
+            /**
+             * Name
+             * @description A new name, if its own is taken
+             */
+            name?: string | null;
+        };
         /** ScanUndoRequest */
         src__api__models_pictures__ScanUndoRequest: {
             /** Correlation Id */
@@ -18945,6 +19086,20 @@ export interface components {
             opening_id: string;
             /** Pack */
             pack?: number | null;
+        };
+        /** RestoreRequest */
+        src__api__routes_recovery__RestoreRequest: {
+            /**
+             * Maybe Saved
+             * @description Save although an earlier attempt may have saved them already
+             * @default false
+             */
+            maybe_saved: boolean;
+            /**
+             * Overwrite
+             * @description `current.answer` of a `save_conflict`: keep the edits where both changed something
+             */
+            overwrite?: string | null;
         };
         /** PricePoint */
         src__api__routes_values__PricePoint: {
@@ -21329,6 +21484,88 @@ export interface operations {
             };
         };
     };
+    list_open_merges_api_v1_collections_merges_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenMerges"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_deleted_collections_api_v1_collections_deleted_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KeptCollections"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_collection_api_v1_collections__filename__get: {
         parameters: {
             query?: never;
@@ -21392,7 +21629,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["MessageResponse"];
+                    "application/json": components["schemas"]["CollectionDeleted"];
                 };
             };
             /** @description The request was refused */
@@ -21650,6 +21887,53 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergeStep"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    restore_collection_api_v1_collections_deleted__deleted_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path: {
+                deleted_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["src__api__models_merge__RestoreRequest"] | null;
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {
@@ -28969,7 +29253,7 @@ export interface operations {
         };
         requestBody?: {
             content: {
-                "application/json": components["schemas"]["RestoreRequest"];
+                "application/json": components["schemas"]["src__api__routes_recovery__RestoreRequest"];
             };
         };
         responses: {

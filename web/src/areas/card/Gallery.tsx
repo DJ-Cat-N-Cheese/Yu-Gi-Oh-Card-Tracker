@@ -12,7 +12,7 @@ import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";
-import { cardPicturesQuery, pictureId, POOR, scanDate, stackOfScan } from "./pictures";
+import { cardPicturesQuery, departedOn, pictureId, POOR, scanDate, stackOfScan } from "./pictures";
 import { ScanViewer } from "./ScanViewer";
 
 export interface GalleryProps {
@@ -161,6 +161,7 @@ function ScanCaption({ library, card, file, scan }: { library: Library; card: nu
       <b><Icon name="camera" /> Your card</b>
       <small>{scan.printing && <PrintingWords library={library} printing={scan.printing} />}</small>
       <small>{[language, traits?.condition.label].filter(Boolean).join(", ")}</small>
+      {departedOn(scan) && <small className="card-gallery-departed">{departedOn(scan)}</small>}
       {scan.quality === "poor" && <small className="card-gallery-poor"><Icon name="warning" /> {POOR[scan.quality_reason ?? ""] ?? "Hard to read"}</small>}
       <small>{scanDate(scan)}</small>
     </>

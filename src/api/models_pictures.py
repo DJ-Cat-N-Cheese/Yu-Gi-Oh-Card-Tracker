@@ -84,6 +84,14 @@ class ScanLink(BaseModel):
     gone_at: Optional[str] = Field(None, description="Set: these copies were sold or removed")
 
 
+class ScanDeparture(BaseModel):
+    """What became of the copies."""
+
+    how: Literal["sold", "lost", "damaged", "given_away", "removed"] = Field(..., description="removed: no sale or loss "
+                                                                                              "is known for it")
+    date: str = Field(..., description="The day of the ledger entry; for `removed` the moment")
+
+
 class ScanPrinting(ExactPrinting):
     variant_id: Optional[str] = None
 
@@ -94,6 +102,7 @@ class CardScan(BaseModel):
     state: Literal["assigned", "open"] = Field(..., description="open: its printing is not certain")
     printing: Optional[ScanPrinting] = Field(None, description="null: not known")
     link: Optional[ScanLink] = None
+    departure: Optional[ScanDeparture] = Field(None, description="Set if the copies are gone, where scans are listed")
     link_unclear: bool = Field(False, description="true: it was linked, but nobody can say any more to which copy it "
                                                   "belongs. Offer to choose one")
     source_file: Optional[str] = Field(None, description="Set for a picture of the old scan page. Such a file always "
@@ -161,6 +170,7 @@ class ScanUndoRequest(BaseModel):
 
 
 class ArtworkAdded(BaseModel):
+    undo_id: Optional[str] = Field(None, description="For `POST /db/edits/{edit_id}/undo`")
     picture_id: int
     variant_id: Optional[str] = Field(None, description="The printing that has the artwork now")
     set_code: str

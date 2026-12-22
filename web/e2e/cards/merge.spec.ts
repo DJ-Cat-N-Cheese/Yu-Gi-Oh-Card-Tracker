@@ -44,7 +44,7 @@ test("two collections become a new one, on a slow line too; Undo takes it away a
   await expect(page.locator(".figures")).toContainText("4 copies");
   expect(await files(page)).toEqual(expect.arrayContaining([first, second, `${together}.json`]));
   await toast(page, "made").getByRole("button", { name: "Undo" }).click();
-  await expect(toast(page, "Undone")).toBeVisible();
+  await expect(toast(page, `merged into ${together}`)).toHaveText(/^Undone: /);
   const left = await files(page);
   expect(left).toEqual(expect.arrayContaining([first, second]));
   expect(left).not.toContain(`${together}.json`);
@@ -89,6 +89,39 @@ test("the two old ones can be deleted from the message, and come back", async ({
   await expect(toast(page, "Undone")).toBeVisible();
   expect(await files(page)).not.toContain(`${together}.json`);
   await expect(page.locator(".figures")).toContainText("1 copy");
+});
+
+test("the old ones can be deleted later too, and a lost answer is not called a failure", async ({ page }) => {
+  const { first, second, together } = await start(page);
+  await page.getByLabel("Second collection").selectOption(second);
+  await field(page).fill(together);
+  await page.getByRole("button", { name: "Merge", exact: true }).click();
+  await expect(toast(page, "made")).toBeVisible();
+  await page.goto("/collections/merge");
+  const later = page.getByRole("button", { name: new RegExp(`merged into ${together}$`) });
+  await expect(later).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  let sent = 0;
+  await page.route("**/delete-sources", async (route) => {
+    if (++sent > 1) return route.continue();
+    await route.fetch();
+    await route.abort("connectionreset");
+  });
+  await later.dblclick();
+  await expect(toast(page, "The connection broke off before the answer came. Trying again is safe")).toHaveCount(1);
+  await expect(toast(page, "Not deleted")).toHaveCount(0);
+  expect(sent).toBe(1);
+  expect(await files(page)).not.toContain(first);
+  await toast(page, "The connection broke off").getByRole("button", { name: "Try again" }).click();
+  await expect(toast(page, "Deleted")).toBeVisible();
+  await expect(later).toHaveCount(0);
+  await toast(page, "Deleted").getByRole("button", { name: "Undo" }).click();
+  await expect(later).toBeVisible();
+  // Changed since: it says so, and the menu of the collection is the way.
+  await change(page, "POST", `/collections/${encodeURIComponent(second)}/batch`, { operations: [{ op: "add", quantity: 1, card_id: 1012, set_code: "DS22-DE012", rarity: "Common" }] });
+  await expect(page.getByText(`${nameOf(second)} changed since the merge`)).toBeVisible();
+  await expect(later).toHaveCount(0);
 });
 
 test("Merge after a lost answer finds out what became of the first", async ({ page }) => {

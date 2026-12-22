@@ -45,3 +45,8 @@
 .card-artworks img { display: block; width: 100%; aspect-ratio: 59/86; object-fit: cover; border-radius: var(--r-card); background: var(--up2); }
 .card-artworks input:checked + img { outline: 3px solid var(--act); outline-offset: 2px; }
 .card-artworks input:focus-visible + img { outline: 2px solid var(--focus); outline-offset: 4px; }
+
+/* What was paid, per printing */
+.card-bought + .card-bought { margin-top: 16px; }
+.card-bought h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 0 0 4px; font-size: 1rem; }
+.card-bought h3 small { color: var(--mute); font-weight: 400; }

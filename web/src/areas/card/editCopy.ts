@@ -5,6 +5,8 @@ import { type Schemas } from "./queries";
 /** What the form of a copy holds. */
 export interface CopyForm {
   printing: number;
+  /** Instead of `printing`: what is on the card, if the catalog does not have this printing. */
+  typed?: { code: string; rarity: string } | undefined;
   language: string;
   condition: string;
   firstEdition: boolean;
@@ -26,10 +28,14 @@ export function formOf(library: Library, stack: number): CopyForm {
 
 /** The code on the card after the change. One that stays as it is keeps its spelling. */
 export function codeOf(library: Library, stack: number, form: CopyForm): string {
+  if (form.typed) return form.typed.code;
   const before = formOf(library, stack);
   if (form.printing === before.printing && form.language === before.language) return library.stacks.code[stack]!;
   return codeForLanguage(library.printings.code[form.printing]!, form.language, library.vocabulary.regions);
 }
+
+const rarityOf = ({ printings, rarities }: Library, form: CopyForm): string => form.typed?.rarity ?? rarities[printings.rarity[form.printing]!]!.label;
+const imageOf = ({ printings, cards }: Library, printing: number): number | null => printings.image[printing] ?? cards.images[printings.card[printing]!]![0] ?? null;
 
 /** Another stack that is exactly like this one after the change; they would be counted together. */
 export function equalStack(library: Library, stack: number, form: CopyForm, stacks: readonly number[]): number | undefined {
@@ -38,7 +44,7 @@ export function equalStack(library: Library, stack: number, form: CopyForm, stac
     if (other === stack || library.stacks.quantity[other]! <= 0) return false;
     const one = formOf(library, other);
     return (
-      one.printing === form.printing && library.stacks.code[other] === code && one.language === form.language && one.condition === form.condition &&
+      rarityOf(library, one) === rarityOf(library, form) && imageOf(library, one.printing) === imageOf(library, form.printing) && library.stacks.code[other] === code && one.language === form.language && one.condition === form.condition &&
       one.firstEdition === form.firstEdition && one.storage === form.storage && one.position === form.position.trim()
     );
   });
@@ -49,10 +55,10 @@ type Entry = Schemas["CollectionEntry"];
 
 /** The change as one step on the server: cost, dates and scans stay with the copies, also if their printing was wrong. */
 export function operationOf(library: Library, stack: number, form: CopyForm, entry: Schemas["EntryRefModel"]): Operation {
-  const { stacks, cards, printings, rarities } = library;
+  const { stacks } = library;
   const before = formOf(library, stack);
   const code = codeOf(library, stack, form);
-  const reprinted = code !== stacks.code[stack] || form.printing !== before.printing;
+  const reprinted = code !== stacks.code[stack] || form.printing !== before.printing || rarityOf(library, form) !== rarityOf(library, before);
   return {
     op: "edit",
     entry,
@@ -63,8 +69,8 @@ export function operationOf(library: Library, stack: number, form: CopyForm, ent
     ...(form.quantity < before.quantity && { copies: form.quantity }),
     ...(reprinted && {
       printing: {
-        set_code: code, rarity: rarities[printings.rarity[form.printing]!]!.label,
-        image_id: printings.image[form.printing] ?? cards.images[printings.card[form.printing]!]![0] ?? null,
+        set_code: code, rarity: rarityOf(library, form),
+        image_id: imageOf(library, form.printing), // a typed one keeps the artwork that the copy has
       },
     }),
   };

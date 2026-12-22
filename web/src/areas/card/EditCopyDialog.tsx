@@ -11,11 +11,16 @@ import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select, TextField } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
 import { Note } from "../../ui/Note";
+import { fieldsReady } from "../../ui/useField";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
 import { codeOf, type CopyForm, equalStack, formOf, operationOf } from "./editCopy";
+import { OtherPrinting, useOtherPrinting } from "./OtherPrinting";
 import { stackWithKey } from "./pictures";
 import { printingWords } from "./queries";
+
+/** Stands for a printing that the catalog does not have. */
+const OTHER = -1;
 
 interface EditProps {
   library: Library;
@@ -72,8 +77,12 @@ function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, on
   const client = useQueryClient();
   // As it was when the window opened: the server refuses if somebody else changed it since.
   const [start] = useState(() => ({ library, stack, form: formOf(library, stack), entry: entryOf(library, stack) }));
-  const [form, setForm] = useState<CopyForm>(start.form);
-  const set = (changes: Partial<CopyForm>) => setForm({ ...form, ...changes });
+  const [chosen, setForm] = useState<CopyForm>(start.form);
+  const [other, setOther] = useState(false);
+  // What the copy has now, so that a wrong letter is quickly put right.
+  const byHand = useOtherPrinting(other, { code: stacks.code[stack]!, rarity: library.rarities[library.printings.rarity[start.form.printing]!]!.label });
+  const form: CopyForm = byHand.typed ? { ...chosen, printing: start.form.printing, typed: byHand.typed } : chosen;
+  const set = (changes: Partial<CopyForm>) => setForm({ ...chosen, ...changes });
   const all = start.form.quantity;
   const storageKept = form.storage === "" || storages.some(({ name }) => name === form.storage);
   const change = useCollectionChange<{ form: CopyForm }>({
@@ -91,8 +100,9 @@ function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, on
     onNotSaved: () => onBusy(false),
   });
   const twin = equalStack(library, stack, form, stacksOfCard(library, card));
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (!merges && !fieldsReady(event.currentTarget, byHand.fields)) return;
     if (JSON.stringify(form) === JSON.stringify(start.form)) return onDone();
     if (twin !== undefined && !merges) return onMerges(true);
     onBusy(true);
@@ -112,9 +122,15 @@ function EditForm({ library, file, card, stack, id, merges, onMerges, onBusy, on
   }
   return (
     <form id={id} className="card-form" onSubmit={submit}>
-      <Select label="Printing" value={form.printing} onChange={(event) => set({ printing: Number(event.target.value) })}>
+      <Select label="Printing" value={other ? OTHER : form.printing} onChange={(event) => {
+        const printing = Number(event.target.value);
+        setOther(printing === OTHER);
+        if (printing !== OTHER) set({ printing });
+      }}>
         {[...groupOf(library.printingsOfCard, card)].map((one) => <option key={one} value={one}>{printingWords(library, one)}</option>)}
+        <option value={OTHER}>Not in this list</option>
       </Select>
+      {other && <OtherPrinting library={library} other={byHand} />}
       <Select label="Language" value={form.language} onChange={(event) => set({ language: event.target.value })}>
         {!vocabulary.languages.some((one) => one.id === form.language) && <option>{form.language}</option>}
         {vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}

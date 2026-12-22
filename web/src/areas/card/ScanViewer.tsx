@@ -13,7 +13,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";
 import { MOVE } from "./icons";
-import { dayText, goneOn, pictureId, POOR, scanDate, scanDownload, scanPicture, stackOfScan, useScanAction } from "./pictures";
+import { dayText, departedOn, goneOn, pictureId, POOR, scanDate, scanDownload, scanPicture, stackOfScan, useScanAction } from "./pictures";
 
 interface ViewerProps {
   library: Library;
@@ -124,7 +124,7 @@ function ScanFacts({ library, card, file, scan }: { library: Library; card: numb
     <dl className="card-details">
       <Fact label="Scanned">{scanDate(scan)}</Fact>
       {scan.printing && <Fact label="Printing"><PrintingWords library={library} printing={scan.printing} /></Fact>}
-      <Fact label="Copy">{traits ? [language, traits.condition.label].filter(Boolean).join(", ") : scan.link?.gone_at ? `Not here any more since ${dayText(scan.link.gone_at)}` : "Not said which"}</Fact>
+      <Fact label="Copy">{traits ? [language, traits.condition.label].filter(Boolean).join(", ") : departedOn(scan) ?? "Not said which"}</Fact>
       {traits?.storage && <Fact label="Storage">{[traits.storage, traits.position].filter(Boolean).join(" ")}</Fact>}
       {scan.quality === "poor" && <Fact label="Quality">{POOR[scan.quality_reason ?? ""] ?? "Hard to read"}</Fact>}
     </dl>

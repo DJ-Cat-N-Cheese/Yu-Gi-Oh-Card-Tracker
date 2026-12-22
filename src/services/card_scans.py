@@ -819,16 +819,22 @@ class CardScans:
             undone = {"line": event["id"], "file": filename, "scans": {}} if event["undoes"] is not None else \
                 undone if undone and undone["file"] != filename else None
             arrived: List[str] = []
-            for scan_id in linked.get(filename, ()):
+            was = event.get("was")  # a deleted file that is back: its name then
+            for scan_id in list(linked.get(was or filename, ())):
                 if number <= place.get(records[scan_id]["followed"], -1):
                     if undone and undone["line"] == event["id"]:
                         undone = None  # done before a crash: what it did to the links is not known any more
                     continue
                 old = now[scan_id][0] if scan_id in now else records[scan_id]
+                if was:
+                    old = _of_the_deleted(old, event["undoes"], filename)
                 record = _renamed(old, filename, renamed) if renamed else _reverted(old, event, before["scans"]) if before \
                     else _moved(old, event)
-                if record != old:
+                if record != (now[scan_id][0] if scan_id in now else records[scan_id]):
                     now[scan_id] = record, event
+                    if was and was != filename:
+                        files[filename] = event["to"]
+                        linked.setdefault(filename, set()).add(scan_id)
                     if event.get("into"):  # from here on it follows the merged collection
                         files.setdefault(event["into"]["file"], event["into"]["revision"])
                         arrived.append(scan_id)
@@ -837,7 +843,7 @@ class CardScans:
             if arrived:
                 linked.setdefault(event["into"]["file"], set()).update(arrived)
             if renamed and renamed != filename and filename in linked:
-                linked.setdefault(renamed, set()).update(linked.pop(filename))
+                linked.setdefault(renamed, set()).update(linked[filename])  # links into a deleted one keep the old name
         for scan_id, (record, event) in now.items():
             Context().run(self._write_followed, records[scan_id], {**record, "followed": events[-1]["id"]}, event)
         self._write_state({**state, "last": events[-1]["id"], "undone": undone})
@@ -1049,18 +1055,39 @@ def _loosened(record: Record, before: Link, change: str) -> Record:
 
 
 def _renamed(record: Record, old_name: str, new_name: str) -> Record:
-    return _with_links(record, lambda link: {**link, "file": new_name} if link and link["file"] == old_name else link, stock=True)
+    """A link into a deleted collection stays: the one that is renamed is another of the same name."""
+    return _with_links(record, lambda link: {**link, "file": new_name}
+                       if link and link["file"] == old_name and not link.get("deleted") else link, stock=True)
+
+
+def _of_the_deleted(record: Record, change: str, name: str) -> Record:
+    """The collection that this history group deleted is back, as ``name``: its links are links into a file again."""
+    def where(link: Link) -> Link:
+        if not link or link.get("deleted") != change:
+            return link
+        return {**{key: value for key, value in link.items() if key != "deleted"}, "file": name}
+
+    return _with_links(record, where, stock=True)
 
 
 def _moved(old: Record, event: Mapping[str, Any]) -> Record:
     """The record after one save of a collection."""
+    record = _after_save(old, event)
+    if event["to"] is not None:
+        return record
+    # The file is deleted. A later one of its name is another collection, so the links say which one they mean.
+    return _with_links(record, lambda link: {**link, "deleted": event["change"]}
+                       if link and link["file"] == event["file"] and not link.get("deleted") else link, stock=True)
+
+
+def _after_save(old: Record, event: Mapping[str, Any]) -> Record:
     step = _undone_step(old, event) if event["undoes"] else None
     now, gone, into = _now(), event["to"] is None, event.get("into")
 
     def where(link: Link) -> Link:
-        if step and link == step["to"]:
+        if step and (link == step["to"] or link is old["link"]):
             return step["before"]["link"]
-        if link is None or link["file"] != event["file"] or link["gone_at"]:
+        if link is None or link["file"] != event["file"] or link["gone_at"] or link.get("deleted"):
             return link
         key = link["key"]
         if key in event["unclear"]:
@@ -1104,7 +1131,9 @@ def _undone_step(record: Record, event: Mapping[str, Any]) -> Optional[Dict[str,
             continue
         before = step["before"]["link"]
         since = [one["before"]["link"] for one in record["trail"][number + 1:] if not one.get("stock") and one["before"]]
-        if (step["to"] == record["link"] and all(link == step["to"] for link in since)
+        # The merged collection may have been deleted since: then the copy is marked as gone in it, and is back now.
+        there = record["link"] and event["from"] is None and step["to"] and {**record["link"], "gone_at": step["to"]["gone_at"]} == step["to"]
+        if ((step["to"] == record["link"] or there) and all(link == step["to"] for link in since)
                 and before["file"] == event["file"] and before["key"] in event["back"]):
             return step
     return None

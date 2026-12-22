@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ClipboardEvent, type FormEvent, useEffect, useMemo, useState } from "react";
 
 import { api, take } from "../../api/client";
@@ -6,6 +6,7 @@ import { ApiError } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import { groupOf, type Library } from "../../data/library";
+import { sayWithUndo } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select, TextField } from "../../ui/Field";
@@ -43,6 +44,7 @@ interface Artwork {
 function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number; printing: number; onClose: () => void }) {
   const [{ library, printing }] = useState(now); // positions in a newer library can be other printings
   const id = library.cards.id[card]!;
+  const client = useQueryClient();
   const full = useQuery(fullCardQuery(id));
   const [from, setFrom] = useState<From>("file");
   const [file, setFile] = useState<File>();
@@ -53,7 +55,7 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
   const [replace, setReplace] = useState(false);
   const [missing, setMissing] = useState(false);
   const [picked, setPicked] = useState<number>();
-  const change = useChange<Artwork, unknown>({
+  const change = useChange<Artwork, { undo_id?: string | null | undefined }>({
     send: (artwork, once) => {
       if (artwork.known) return take(api.POST("/api/v1/db/cards/{card_id}/variants", { params: { path: { card_id: id } }, body: artwork.known, headers: once }));
       const body = new FormData();
@@ -66,8 +68,10 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
       return take(api.POST("/api/v1/db/cards/{card_id}/artworks", { params: { path: { card_id: id } }, body: body as never, headers: once }));
     },
     refreshes: ["app", "images"],
-    onSaved: () => {
-      say("Artwork added");
+    onSaved: (saved) => {
+      const edit = saved?.undo_id;
+      if (edit) sayWithUndo(client, "Artwork added", ["app", "images"], (once) => take(api.POST("/api/v1/db/edits/{edit_id}/undo", { params: { path: { edit_id: edit } }, headers: once })));
+      else say("Artwork added");
       onClose();
     },
   });
@@ -81,7 +85,8 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
   const main = library.cards.images[card]![0];
   // Those that this code and rarity have already are no choice.
   const taken = new Set(known.filter((one) => printings.code[one] === printings.code[chosen] && printings.rarity[one] === printings.rarity[chosen]).map((one) => printings.image[one] ?? main));
-  const others = library.cards.images[card]!.filter((image) => !taken.has(image));
+  const every = [...new Set([...library.cards.images[card]!, ...known.map((one) => printings.image[one] ?? main!)])]; // some are named by a printing only
+  const others = every.filter((image) => !taken.has(image));
   const other = others.find((image) => image === picked);
   const has = from === "card" ? other !== undefined : from === "link" ? /^https?:\/\/\S+$/i.test(link.trim()) : file !== undefined;
   const submit = (event: FormEvent) => {
@@ -98,7 +103,7 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
   };
   return (
     <form onSubmit={submit}>
-      <Segmented label="Where the picture comes from" value={from} onChange={(next) => { setFrom(next); setMissing(false); }} options={[{ value: "file", label: "File" }, { value: "link", label: "Link" }, { value: "paste", label: "Paste" }, ...(library.cards.images[card]!.length > 1 ? [{ value: "card" as const, label: "This card" }] : [])]} />
+      <Segmented label="Where the picture comes from" value={from} onChange={(next) => { setFrom(next); setMissing(false); }} options={[{ value: "file", label: "File" }, { value: "link", label: "Link" }, { value: "paste", label: "Paste" }, ...(every.length > 1 ? [{ value: "card" as const, label: "This card" }] : [])]} />
       {from === "file" && <FileDrop label="Choose a picture or drop it here" hint="JPEG, PNG, WebP or GIF, at most 15 MB" accept={KINDS} onFiles={take1} />}
       {from === "link" && (
         <TextField label="Link to the picture" type="url" inputMode="url" placeholder="https://" value={link} error={missing && !has ? "Enter a link that starts with https://" : field === "link" ? (error as ApiError).message : undefined} onChange={(event) => setLink(event.target.value)} />
@@ -110,7 +115,7 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
           {others.map((image) => (
             <label key={image}>
               <input type="radio" name="artwork" value={image} checked={image === other} onChange={() => { setPicked(image); setMissing(false); }} />
-              <img src={cardPicture(image)} alt={`Artwork ${library.cards.images[card]!.indexOf(image) + 1}`} loading="lazy" />
+              <img src={cardPicture(image)} alt={`Artwork ${every.indexOf(image) + 1}`} loading="lazy" />
             </label>
           ))}
         </fieldset>
