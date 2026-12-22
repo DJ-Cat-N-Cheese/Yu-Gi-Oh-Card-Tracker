@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 
 import { closeMessage, messageStore } from "../ui/say";
 import type { CollectionChange } from "./collectionChange";
-import { undoLast } from "./lastUndo";
+import { forgetUndo, savingEnded, savingStarted, setLastUndo, undoLast } from "./lastUndo";
 import { fileRenamed, rememberDone, type SameKind, sayDone } from "./undo";
 
 /** What the server was asked to undo, and what it refuses. */
@@ -35,6 +35,9 @@ beforeEach(() => {
 });
 afterEach(() => {
   for (const { id } of messageStore.get()) closeMessage(id);
+  const none = () => undefined;
+  setLastUndo(none);
+  forgetUndo(none);
   vi.unstubAllGlobals();
 });
 
@@ -46,18 +49,57 @@ test("changes of the same kind share one message, and its Undo takes all of them
   closeMessage(messageStore.get()[1]!.id);
   await press("Undo");
   expect(undone).toEqual(["a.json#2", "a.json#1"]);
-  expect(texts()).toEqual(["Undone"]);
+  expect(texts()).toEqual(["Undone: Moved 5 cards"]);
 });
 
-test("after the message is gone the next change starts a new one, and Undo last takes back only that", async () => {
+test("after the message is gone the next change starts a new one, and Undo last takes back one at a time", async () => {
   sayDone(client, "Moved 2 cards to A", change("a.json#1"), moved(2));
   closeMessage(messageStore.get()[0]!.id);
   sayDone(client, "Moved 3 cards to B", change("a.json#2"), moved(3));
   expect(texts()).toEqual(["Moved 3 cards to B"]);
   undoLast();
-  undoLast(); // there is only one last change
-  await vi.waitFor(() => expect(texts()).toContain("Undone"));
+  undoLast();
+  undoLast(); // there are only two
+  await vi.waitFor(() => expect(texts()).toEqual(["Undone: Moved 3 cards to B", "Undone: Moved 2 cards to A"]));
+  expect(undone).toEqual(["a.json#2", "a.json#1"]);
+});
+
+test("five changes that shared a message are taken back one by one once it is closed, and all together before", async () => {
+  for (let one = 1; one <= 5; one++) sayDone(client, `Moved 1 card to ${one}`, change(`a.json#${one}`), moved(1));
+  closeMessage(messageStore.get()[0]!.id);
+  undoLast();
+  await vi.waitFor(() => expect(texts()).toEqual(["Undone: Moved 1 card to 5"]));
+  expect(undone).toEqual(["a.json#5"]);
+  sayDone(client, "Moved 1 card to 6", change("a.json#6"), moved(1));
+  sayDone(client, "Moved 1 card to 7", change("a.json#7"), moved(1));
+  undoLast(); // the message is open: what its button does
+  await vi.waitFor(() => expect(undone).toEqual(["a.json#5", "a.json#7", "a.json#6"]));
+  undoLast();
+  await vi.waitFor(() => expect(undone.at(-1)).toBe("a.json#4"));
+});
+
+test("while a change is being saved, undoing waits for it, and forgets it if it was not saved", async () => {
+  sayDone(client, "Moved 1 card to A", change("a.json#1"), moved(1));
+  closeMessage(messageStore.get()[0]!.id);
+  savingStarted();
+  undoLast();
+  sayDone(client, "Moved 1 card to B", change("a.json#2"), moved(1));
+  closeMessage(messageStore.get()[0]!.id);
+  expect(undone).toEqual([]);
+  savingEnded(true);
+  await vi.waitFor(() => expect(undone).toEqual(["a.json#2"]));
+  savingStarted();
+  undoLast();
+  savingEnded(false);
+  await new Promise((resolve) => setTimeout(resolve, 10));
   expect(undone).toEqual(["a.json#2"]);
+});
+
+test("a change of several requests is one step", async () => {
+  sayDone(client, "Removed 12,000 copies", { undo_ids: ["a.json#1", "a.json#2"] });
+  await press("Undo");
+  expect(undone).toEqual(["a.json#2", "a.json#1"]);
+  expect(texts()).toEqual(["Undone: Removed 12,000 copies"]);
 });
 
 test("a change that was undone by its message is not the last one any more", async () => {
@@ -80,7 +122,7 @@ test("undone already is as good as undone", async () => {
   sayDone(client, "Moved 2 cards to A", change("a.json#1"), moved(2));
   refused = { "a.json#1": [409, "already_undone"] };
   await press("Undo");
-  expect(texts()).toEqual(["Undone"]);
+  expect(texts()).toEqual(["Undone: Moved 2 cards to A"]);
 });
 
 test("a change can be undone after its collection got another name", async () => {

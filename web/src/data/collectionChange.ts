@@ -3,6 +3,7 @@ import type { QueryClient } from "@tanstack/react-query";
 import type { components } from "../api/schema";
 import { collectionKey } from "./keys";
 import { type Once, useChange } from "./change";
+import { savingEnded, savingStarted } from "./lastUndo";
 import { reload } from "./refresh";
 import type { NotSaved } from "./tries";
 
@@ -156,7 +157,23 @@ export function useCollectionChange<Input>(options: {
   onSaved?: (change: CollectionChange | undefined, input: Input) => void;
   onNotSaved?: (problem: NotSaved, input: Input) => void;
 }) {
-  return useChange<Input, CollectionChange>({ ...options, refreshes: DEPENDENT, apply: takeCollectionChange });
+  return useChange<Input, CollectionChange>({
+    ...options,
+    // "Undo last" may be pressed before the answer: it means this change.
+    send: async (input, once) => {
+      savingStarted();
+      let isSaved = false;
+      try {
+        const saved = await options.send(input, once);
+        isSaved = true;
+        return saved;
+      } finally {
+        setTimeout(() => savingEnded(isSaved)); // after `onSaved`
+      }
+    },
+    refreshes: DEPENDENT,
+    apply: takeCollectionChange,
+  });
 }
 
 /** With `response: "summary"` the server always answers with the change; the schema also knows the long answers. */
