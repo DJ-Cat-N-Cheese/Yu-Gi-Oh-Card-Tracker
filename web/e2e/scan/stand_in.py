@@ -139,6 +139,29 @@ class StandIn:
         return lambda *_values: None
 
 
+class NoModel:
+    """The files of the second look: a download that never ends, so that nothing is fetched and it can be cancelled."""
+
+    program, total, started = object(), 1_570_092_819, False
+
+    def ready(self) -> bool:
+        return False
+
+    def there(self) -> bool:
+        return self.started
+
+    def fetch(self, progress: Any, cancelled: Any) -> None:
+        from src.services.local_model import Cancelled
+
+        self.started = True
+        progress(431_000_000)
+        cancelled.wait()
+        raise Cancelled
+
+    def delete(self) -> None:
+        self.started = False
+
+
 def install() -> None:
     """Before the app is made: the scan session asks this instead of the scanner."""
     from src.services import scanning
@@ -146,3 +169,4 @@ def install() -> None:
     core = scanning.scan_session.core
     core._make_engine = lambda cards, *_places, **_options: StandIn(cards)
     core._meta_type = lambda: Meta
+    scanning.second_look._files = NoModel()

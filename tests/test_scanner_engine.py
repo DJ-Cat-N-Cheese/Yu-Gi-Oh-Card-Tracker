@@ -19,7 +19,7 @@ from src.services.scanner.core import readers
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import choosing, confirming, crashing, limited, mac_helpers, mac_reader, no_download, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, second_opinion, unavailable
+from tests_support_scanner import asks, choosing, confirming, crashing, limited, mac_helpers, mac_reader, no_download, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, second_opinion, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -734,6 +734,25 @@ def test_without_a_page_that_listens_it_comes_with_the_next_picture(engine):
     scanner.add_frame(PICTURE, FrameMeta("a"))
     wait_for(lambda: scanner._late)
     assert "item-1" in [event.item.id for event in scanner.add_frame(PICTURE, FrameMeta("b")) if event.item]
+
+
+def test_questions_come_out_at_once_and_an_answer_brings_the_item(engine):
+    came, questions = [], []
+    scanner = engine(asks, on_item=came.append, on_question=questions.append)
+    scanner.take_help("too early")                          # starts nothing
+    assert scanner.status == "stopped"
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    assert questions == []                                  # nobody answers
+    scanner.use_helper(True)
+    scanner.add_frame(PICTURE, FrameMeta("b"))
+    scanner.take_help("item-1")
+    scanner.take_help("")
+    assert questions == ["asks b"] and [item.id for item in came] == ["item-1"]
+    scanner.stop()
+    scanner.add_frame(PICTURE, FrameMeta("c"))              # another process knows it, too
+    scanner.use_helper(False)
+    scanner.add_frame(PICTURE, FrameMeta("d"))
+    assert questions == ["asks b", "asks c"]
 
 
 def test_the_makers_release_page_helps_when_docTRs_address_does_not_answer(tmp_path, monkeypatch):

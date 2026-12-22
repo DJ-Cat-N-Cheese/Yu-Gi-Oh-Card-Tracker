@@ -272,6 +272,7 @@ class SessionSettings(BaseModel):
     keep_camera_pictures: bool = False
     reading_paused: bool = False  # pictures are taken, and wait
     reader: Reader = "automatic"
+    second_look: bool = False  # a small language model reads what the scanner left open; it has to be downloaded first
     result_ms: int = Field(2500, ge=0, le=10_000)  # how long the card that was read stands over the camera picture
     not_from: List[str] = Field(default_factory=list)  # openings and sealed products nobody wants to be asked about again
 
@@ -734,6 +735,7 @@ class ScanSession:
         self.core = core
         self.core.on_status = self._tell_engine
         self.core.known = self.known_cards
+        self.second_look_switched: Callable[[bool], None] = lambda on: None  # may take a moment, so without the lock
         self.core.wanted_reader = lambda: self.state.settings.reader
         self.core.on_item = self._item_followed
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
@@ -1646,7 +1648,9 @@ class ScanSession:
             words = edition_words(first, len(answered)) if first is not None and answered else ""
             settings = self._update_settings(changes, answered, words)
             self.done_with(item_id for item_id, fields in answered.items() if fields.get("state") == "ready")
-            return settings
+        if "second_look" in changes:
+            self.second_look_switched(settings.second_look)
+        return settings
 
     def _update_settings(self, changes: Dict[str, Any], answered: Dict[str, Dict[str, Any]], words: str) -> SessionSettings:
         with self.change(words, undo="scan" if answered else None) as draft:

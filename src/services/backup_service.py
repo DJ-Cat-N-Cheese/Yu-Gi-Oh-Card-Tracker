@@ -58,7 +58,7 @@ LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "db/overlay.last-good
 # Only while own card changes are missing in overlay.json: the good copy that has them, under a name that earlier versions
 # accept too. A restore makes the safety copy of it again, so the question what to do is asked there as well.
 OVERLAY_QUESTION = "db/overlay.missing.json"
-LOCAL_ONLY_TREES = ("db/pre_overlay/",)
+LOCAL_ONLY_TREES = ("db/pre_overlay/", "models/second_look/")  # and 1.6 GB that can be downloaded again
 FORMER_OVERLAY = re.compile(r"db/overlay\.last-good-[0-9-]{22}\.json")
 # ...except the migration reports kept there: the review list of possible deletions travels.
 MIGRATION_REPORT = re.compile(r"db/pre_overlay/migration_report_[a-z0-9]{1,8}\.json")

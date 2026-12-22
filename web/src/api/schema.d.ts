@@ -4344,6 +4344,30 @@ export interface paths {
         patch: operations["change_session_api_v1_scan_session_patch"];
         trace?: never;
     };
+    "/api/v1/scan/second-look": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Second Look
+         * @description How the second look at hard cards is doing. It is switched with `second_look` in `PATCH /scan/session`.
+         */
+        get: operations["get_second_look_api_v1_scan_second_look_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Second Look
+         * @description Switch it off and delete its files. It can be downloaded again.
+         */
+        delete: operations["delete_second_look_api_v1_scan_second_look_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/scan/session/older": {
         parameters: {
             query?: never;
@@ -19397,6 +19421,11 @@ export interface components {
              */
             reader?: ("automatic" | "accurate" | "fast" | "doctr") | null;
             /**
+             * Second Look
+             * @description A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`
+             */
+            second_look?: boolean | null;
+            /**
              * Result Ms
              * @description How long the card that was read stands over the camera picture
              */
@@ -19500,6 +19529,11 @@ export interface components {
              * @enum {string}
              */
             reader: "automatic" | "accurate" | "fast" | "doctr";
+            /**
+             * Second Look
+             * @description A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`
+             */
+            second_look: boolean;
             /**
              * Result Ms
              * @description How long the card that was read stands over the camera picture
@@ -19715,6 +19749,48 @@ export interface components {
              * @description File of the own picture, `GET /sealed/products/{id}/image`. Null: none; changed only there
              */
             picture?: string | null;
+        };
+        /**
+         * SecondLookOut
+         * @description The small language model that reads a set code or an edition the scanner left open.
+         */
+        SecondLookOut: {
+            /**
+             * State
+             * @description missing: switched on, but not downloaded; send `second_look: true` again. paused: it failed and is tried again. unavailable: not for this computer
+             * @enum {string}
+             */
+            state: "off" | "missing" | "downloading" | "ready" | "loading" | "paused" | "unavailable";
+            /**
+             * Message
+             * @description Why, in words
+             */
+            message?: string | null;
+            /**
+             * Done Bytes
+             * @description Of the download, while it runs
+             */
+            done_bytes: number;
+            /**
+             * Download Bytes
+             * @description Size of the whole download; about as much stays on the disk
+             */
+            download_bytes: number;
+            /**
+             * Memory Bytes
+             * @description About what it needs while it is loaded. Given back after some minutes without a question
+             */
+            memory_bytes: number;
+            /**
+             * Downloaded
+             * @description Completely: it can be switched on without a download
+             */
+            downloaded: boolean;
+            /**
+             * On Disk
+             * @description Something of it is on the disk and can be deleted
+             */
+            on_disk: boolean;
         };
         /** SeenRevision */
         SeenRevision: {
@@ -33323,6 +33399,88 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanSessionOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_second_look_api_v1_scan_second_look_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondLookOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_second_look_api_v1_scan_second_look_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecondLookOut"];
                 };
             };
             /** @description The request was refused */

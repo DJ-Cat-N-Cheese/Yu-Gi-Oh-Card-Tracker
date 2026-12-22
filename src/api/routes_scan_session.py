@@ -139,6 +139,32 @@ async def change_session(change: m.ScanSessionChange, device_id: Optional[str] =
     return await one_step(work)
 
 
+def second_look_out() -> m.SecondLookOut:
+    return m.SecondLookOut(**vars(scanning.second_look.state()))
+
+
+@router.get("/scan/second-look", response_model=m.SecondLookOut)
+async def get_second_look() -> m.SecondLookOut:
+    """How the second look at hard cards is doing. It is switched with `second_look` in `PATCH /scan/session`."""
+    return await _io_bound(second_look_out)
+
+
+@router.delete("/scan/second-look", response_model=m.SecondLookOut)
+@answers
+async def delete_second_look() -> m.SecondLookOut:
+    """Switch it off and delete its files. It can be downloaded again."""
+    def work() -> m.SecondLookOut:
+        if scanning.scan_session.state.settings.second_look:
+            scanning.scan_session.update_settings({"second_look": False})
+        try:
+            scanning.second_look.delete()
+        except OSError as error:
+            raise ApiError(409, f"The files were not deleted: {error.strerror or 'the disk refused it'}.", "not_deleted") from error
+        return second_look_out()
+
+    return await _io_bound(work)
+
+
 @router.delete("/scan/session", response_model=m.ScanCleared)
 @answers
 async def clear_session() -> m.ScanCleared:

@@ -23,6 +23,7 @@ from src.services.scanner.core.portrait import from_frame
 from src.services.scanner.core.rarity import by_likelihood
 from src.services.scanner.core.readers import Line, ReaderUnavailable
 from src.services.scanner.core.second import SecondLook, Waiting
+from src.services.scanner.core.helper import Answer
 from src.services.scanner.core.session import FrameMeta, Known, ScanSession
 from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, PrintLook, ctc_score
 
@@ -1160,6 +1161,98 @@ def test_an_unread_picture_of_a_new_card_does_not_vanish_behind_the_one_before(s
 
 
 # -- no wrong printing ---------------------------------------------------
+
+# -- a helper reads what stays open --------------------------------------------------------------
+
+
+@pytest.fixture
+def asked(table):
+    """The name is read, the code and the edition are not, and somebody answers questions."""
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, edition=False)
+    session.use_helper(True)
+    return session, reader, cards
+
+
+def ask(session, picture, name, **meta):
+    session.add_frame(picture, FrameMeta(name, **meta))
+    return session.take_questions()
+
+
+def test_a_card_that_stays_open_is_a_question_with_pictures_of_both_places(asked):
+    session, _reader, cards = asked
+    question, = ask(session, photo(cards[10000001]), "a")
+    assert (question.item_id, question.card_id) == ("item-1", 10000001) and {"TSTA-EN001", "TSTB-EN044"} < set(question.codes)
+    sizes = [cv2.imdecode(np.frombuffer(one, np.uint8), 0).shape for one in (question.code, *question.edition)]
+    assert sizes == [(288, 864), (150, 828), (180, 828)]
+    assert ask(session, photo(cards[10000001]), "b") == []          # no sharper than the one before
+    session.use_helper(False)
+    assert ask(session, photo(cards[10000002]), "c", placement="2") == []
+
+
+def test_what_the_helper_read_settles_the_card_like_any_other_evidence(asked):
+    session, _reader, cards = asked
+    ask(session, photo(cards[10000001]), "a")
+    session._touched.clear()
+    item = session.take_help(Answer("item-1", 10000001, "TSTA-EN001"))
+    assert (item.set_code.value, item.rarity.value, item.open) == ("TSTA-EN001", "Super Rare", ("edition",)) and session._touched == {"item-1"}
+    item = session.take_help(Answer("item-1", 10000001, None, True))
+    assert item.state == "ready" and item.first_edition.value is True
+    assert session.take_help(Answer("item-1", 10000001, "TSTB-EN044")) is None and session._table.shown is item
+    settled, = session.take_questions()
+    assert not settled and settled.item_id == "item-1"
+    session.add_frame(photo(cards[10000001]), FrameMeta("b"))
+    assert session._table.shown.set_code.value == "TSTA-EN001"
+
+
+def test_it_counts_for_a_card_that_lies_there_no_more(asked):
+    session, _reader, cards = asked
+    ask(session, photo(cards[10000001]), "a", device="d", placement="1")
+    placed = session._table
+    placed.evidence.release()                                       # as for every older card
+    session.add_frame(photo(cards[10000002]), FrameMeta("b", device="d", placement="2"))
+    assert session.take_help(Answer(placed.id, 10000001, "TSTA-EN001", True)).state == "ready"
+
+
+@pytest.mark.parametrize("why", ["person", "cleared", "unknown item", "another card", "code of another card", "another code in between"])
+def test_an_answer_that_comes_too_late_or_fits_nothing_changes_nothing(asked, why):
+    session, reader, cards = asked
+    ask(session, photo(cards[10000001]), "a")
+    shown, answer = session._table.shown, Answer("item-1", 10000001, "TSTA-EN001", True)
+    if why == "person":
+        session.forget("item-1")
+    elif why == "cleared":
+        session.clear()
+    elif why == "unknown item":
+        answer = replace(answer, item_id="item-9")
+    elif why == "another card":
+        answer = replace(answer, card_id=10000002)
+    elif why == "code of another card":
+        answer = replace(answer, code="TSTC-EN003", first_edition=False)
+    else:
+        session._table.other = session._table.evidence
+    if why in ("person", "cleared"):
+        assert [bool(one) for one in session.take_questions()] == [False]       # nobody has to look any more
+    assert session.take_help(answer) is None
+    assert session._table is None or session._table.shown == shown
+
+
+@pytest.mark.parametrize("read, times, code", [
+    ("TSTA-EN001", 1, "TSTA-EN001"), ("TSTA-ENOOI", 1, "TSTA-EN001"), ("TSTB-EN044", 1, None),     # another one of this card
+    ("TSTA-EN007", 1, None), ("ZZTA-EN003", 2, None)])                                             # another digit; a code the catalogue lacks
+def test_the_helper_never_stands_against_what_was_read(tmp_path, read, times, code):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001", "TSTB-EN044"], None, times, lower=[line(read, 760, 40)])
+    evidence.help("TSTA-EN001", False)
+    assert evidence.code() == code
+
+
+def test_the_edition_of_the_helper_does_not_stand_against_another_line_and_adds_no_language(tmp_path):
+    limited = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[line("Limited Edition", 200, 420)])
+    nothing = evidence_of(tmp_path, ["TSTA-EN001"], None)
+    for evidence, first in ((limited, False), (nothing, True)):
+        evidence.help(None, True)
+        assert evidence.first_edition() is first and evidence.language is None and evidence.code() is None
+
 
 def evidence_of(tmp_path, codes, net, frames=1, lower=(), whole=(), **options):
     card = photo(picture_of(1, tmp_path))

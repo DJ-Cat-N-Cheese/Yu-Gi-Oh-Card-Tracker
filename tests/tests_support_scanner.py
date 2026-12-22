@@ -307,6 +307,32 @@ class SecondOpinion(CrashingSession):
         return [] if self.left else [SimpleNamespace(id="item-1")]
 
 
+class Asks(CrashingSession):
+    """Every picture leaves a question, as long as somebody answers them; an answer settles its item."""
+
+    def __init__(self):
+        super().__init__()
+        self.on, self.left = False, []
+
+    def use_helper(self, on):
+        self.on = on
+
+    def add_frame(self, image, meta):
+        self.left = [f"asks {meta.capture_id}"] if self.on else []
+        return super().add_frame(image, meta)
+
+    def take_questions(self):
+        left, self.left = self.left, []
+        return left
+
+    def take_help(self, answer):
+        return SimpleNamespace(id=answer) if answer else None
+
+
+def asks(cards, images_dir, network_dir):
+    return Asks()
+
+
 def second_opinion(cards, images_dir, network_dir):
     return SecondOpinion()
 

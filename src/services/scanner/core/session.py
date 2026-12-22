@@ -24,13 +24,14 @@ import numpy as np
 from .align import Picture, Placement, place_by_name, place_by_text
 from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language, fold
 from .crop import Suggestion, suggest
+from .helper import Answer, Question
 from .light import BLUR, Light, measure
 from . import portrait
 from .portrait import CardPicture
 from .rarity import by_likelihood
 from .readers import Line, TextReader, choose_reader, read_with_each
 from .second import SecondLook, Waiting
-from .small_print import GlyphNet, PrintEvidence, PrintLook, code_area, lower_card
+from .small_print import GlyphNet, PrintEvidence, PrintLook, code_area, code_cut, edition_cuts, lower_card
 
 logger = logging.getLogger(__name__)
 
@@ -230,6 +231,7 @@ class ScanSession:
     NUDGED = .35
     SAME_VIEW = .8
     ARRIVING = 1.                       # seconds
+    SHARPER = 1.15                      # than the picture the helper has already
 
     def __init__(self, catalog: CoreCatalog, reader: TextReader, images_dir: str,
                  net: Optional[GlyphNet] = None, new_id: Callable[[], str] = lambda: uuid.uuid4().hex, reader_folder: str = ""):
@@ -245,6 +247,9 @@ class ScanSession:
         self._nudges = 0
         self._answered: "OrderedDict[tuple, List[Event]]" = OrderedDict()
         self._second = SecondLook(self._look_again, self._second_reader)
+        self._helper = False                    # somebody answers questions about what stays open
+        self._asked: "OrderedDict[str, float]" = OrderedDict()      # items with a question, and how sharp its picture was
+        self._questions: Dict[str, Question] = {}       # since the last ``take_questions``
 
     @property
     def _table(self) -> Optional[_Placed]:
@@ -274,6 +279,7 @@ class ScanSession:
             return self.unread(meta)
         events = self._answered[key] = self._use(seen, image, meta)
         self._ask_second(events[0], seen, image, meta)
+        self._ask_helper(events[0], seen, image)
         while len(self._answered) > self.ANSWERS:
             self._answered.popitem(last=False)
         return events
@@ -401,6 +407,65 @@ class ScanSession:
         return code is not None and any(fold(read) != fold(code) for read in (*placed.evidence.free, *placed.evidence.reads)) \
             or placed.evidence.edition_hint() is False and bool(second.evidence.first_edition())
 
+    # -- a helper ---------------------------------------------------------
+
+    def use_helper(self, on: bool) -> None:
+        self._helper = on
+        if not on:
+            self._asked.clear()
+            self._questions.clear()
+
+    def take_questions(self) -> List[Question]:
+        questions, self._questions = [*self._questions.values()], {}
+        return questions
+
+    def _ask_helper(self, event, seen, image) -> None:
+        """Offer what this picture shows of an open code or edition. Of the pictures of a card only clearly sharper ones."""
+        placed = self._known.get(event.item_id) if self._helper else None
+        if placed is None:
+            return
+        parts = self._open_print(placed)
+        if not parts:
+            self._ask_no_more(placed.id)
+            return
+        if not event.accepted or seen.place is None or seen.match is None or seen.match.card is not placed.card \
+                or seen.light.sharpness < self.SHARPER * self._asked.get(placed.id, 0.):
+            return
+        card = placed.card
+        code = code_cut(image, seen.place, card.link, card.pendulum) if "set_code" in parts else None
+        self._questions[placed.id] = Question(
+            placed.id, card.ids[0], code, tuple(placed.evidence.spellings) if code else (),
+            edition_cuts(image, seen.place, card.link, card.pendulum) if "edition" in parts else ())
+        self._asked[placed.id] = seen.light.sharpness
+        while len(self._asked) > self.KEEP:
+            self._asked.popitem(last=False)
+
+    def _ask_no_more(self, item_id: str) -> None:
+        if self._asked.pop(item_id, None) is not None:
+            self._questions[item_id] = Question(item_id, 0)
+
+    @staticmethod
+    def _open_print(placed) -> set:
+        """What the helper may settle. Which card it is must be certain, and that no other copy came in between."""
+        if placed.done or placed.shown is None or placed.evidence is None or not placed.certain or placed.other is not None:
+            return set()
+        return {"set_code", "edition"} & set(placed.shown.open)
+
+    def take_help(self, answer: Answer) -> Optional[Item]:
+        """The item, if the answer settled something that is still open. By the rules for all evidence, see ``help``."""
+        placed = self._known.get(answer.item_id)
+        if placed is None or not self._open_print(placed) or placed.card.ids[0] != answer.card_id:
+            return None
+        before = placed.shown
+        self._touched.add(placed.id)
+        placed.evidence.help(answer.code, answer.first_edition)
+        placed.shown = self._item(placed)
+        if placed.done:
+            placed.evidence.release()
+        if not self._open_print(placed):
+            self._ask_no_more(placed.id)
+        return placed.shown if placed.shown != before else None
+
     def clear(self) -> None:
         """Forget all cards seen, for example when the collection changes."""
         self._tables.clear()
@@ -408,6 +473,8 @@ class ScanSession:
         self._known.clear()
         self._touched.clear()
         self._second.clear()
+        self._questions = {item_id: Question(item_id, 0) for item_id in self._asked}
+        self._asked.clear()
         self._cleared = True
 
     def forget(self, item_id: str) -> None:
@@ -421,6 +488,7 @@ class ScanSession:
             placed.asked, placed.repeats = placed.repeats or placed.asked, None
             placed.closed, placed.picture, placed.second = True, None, None
             self._second.forget(item_id)
+            self._ask_no_more(item_id)
             if placed.evidence is not None:
                 placed.evidence.release()
 

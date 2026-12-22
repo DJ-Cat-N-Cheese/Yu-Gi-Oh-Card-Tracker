@@ -41,6 +41,7 @@ class ScanCounts(BaseModel):
 
 Reader = Literal["accurate", "fast", "doctr"]
 READER = "The text reader. automatic: the best one of this computer"
+SECOND_LOOK = "A small language model on this computer reads a set code or an edition that stayed open. Switching it on downloads it if it is missing, switching it off ends that; see `GET /scan/second-look`"
 
 
 class ScanEngineState(BaseModel):
@@ -91,6 +92,7 @@ class ScanSettings(BaseModel):
     keep_camera_pictures: bool = Field(..., description="Keep the whole camera picture of each saved card: it may show the table, and it is in the backup")
     reading_paused: bool = Field(..., description="Pictures are taken, but wait to be read")
     reader: Literal["automatic", "accurate", "fast", "doctr"] = Field(..., description=READER)
+    second_look: bool = Field(..., description=SECOND_LOOK)
     result_ms: int = Field(..., description="How long the card that was read stands over the camera picture")
     not_from: List[str] = Field(..., description="Openings and sealed products these cards are not from")
 
@@ -197,6 +199,7 @@ class ScanSessionChange(Strict):
     keep_camera_pictures: Optional[bool] = None
     reading_paused: Optional[bool] = Field(None, description="Pictures are taken, but wait to be read")
     reader: Optional[Literal["automatic", "accurate", "fast", "doctr"]] = Field(None, description=READER)
+    second_look: Optional[bool] = Field(None, description=SECOND_LOOK)
     result_ms: Optional[int] = Field(None, ge=0, le=10_000, description="How long the card that was read stands over the camera picture")
     not_from: Optional[List[ItemId]] = Field(None, max_length=200, description="Openings and sealed products that these cards are not from, whatever fits. Empty after the list was cleared")
 
@@ -207,6 +210,18 @@ class ScanSessionChange(Strict):
             if sent.get(part):
                 sent[part] = {name: value for name, value in sent[part].items() if value is not None or name == "storage"}
         return {name: value for name, value in sent.items() if value is not None or name == "collection"}
+
+
+class SecondLookOut(BaseModel):
+    """The small language model that reads a set code or an edition the scanner left open."""
+
+    state: Literal["off", "missing", "downloading", "ready", "loading", "paused", "unavailable"] = Field(..., description="missing: switched on, but not downloaded; send `second_look: true` again. paused: it failed and is tried again. unavailable: not for this computer")
+    message: Optional[str] = Field(None, description="Why, in words")
+    done_bytes: int = Field(..., description="Of the download, while it runs")
+    download_bytes: int = Field(..., description="Size of the whole download; about as much stays on the disk")
+    memory_bytes: int = Field(..., description="About what it needs while it is loaded. Given back after some minutes without a question")
+    downloaded: bool = Field(..., description="Completely: it can be switched on without a download")
+    on_disk: bool = Field(..., description="Something of it is on the disk and can be deleted")
 
 
 class OlderCards(Strict):

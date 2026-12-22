@@ -24,6 +24,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 import numpy as np
 
 from .crop import CropMatch, match_crop
+from .helper import Answer, Question
 from .network import NetworkSetup
 from .portrait import CardPicture
 from .readers import PICTURE, PREPARING, SPACE_GB, ReaderUnavailable, available_readers
@@ -72,7 +73,7 @@ def _default_session(cards: Cards, images_dir: str, network_dir: str):
     return ScanSession(CoreCatalog(cards), create_reader(folder=folder), images_dir, GlyphNet.load(network_dir), reader_folder=folder)
 
 
-_CHANGES = {"add_frame", "unread", "forget", "confirm_copy", "remember", "clear", "second_opinions"}       # commands that change the memory
+_CHANGES = {"add_frame", "unread", "forget", "confirm_copy", "remember", "clear", "second_opinions", "take_help"}       # commands that change the memory
 
 
 @dataclass
@@ -136,6 +137,11 @@ def _state(session) -> tuple:
     return getattr(reader, "state", "ready"), getattr(reader, "accurate", None), getattr(session, "waiting", False), getattr(reader, "reason", None)
 
 
+def _questions(session) -> list:
+    """What this command left open for the helper, see ``use_helper``."""
+    return getattr(session, "take_questions", list)()
+
+
 def _serve(pipe, make_session, cards, images_dir, network_dir, memory) -> None:
     own_group = _own_group()
     session = None
@@ -161,7 +167,7 @@ def _serve(pipe, make_session, cards, images_dir, network_dir, memory) -> None:
                 change = _change(session) if command in _CHANGES else None
                 if change:
                     memory.update(change)
-                pipe.send(("ok", answer, change, _state(session)))
+                pipe.send(("ok", answer, change, _state(session), _questions(session)))
             except ValueError as error:
                 pipe.send(("invalid", str(error)))
             except (OSError, EOFError) as error:            # the text reader, even at the second try
@@ -213,10 +219,12 @@ class ScanEngine:
                  on_status: Callable[[str, Optional[str]], None] = lambda status, message: None,
                  make_session: Callable = _default_session,
                  network: Optional[NetworkSetup] = None,
-                 on_item: Optional[Callable[[Item], None]] = None):
+                 on_item: Optional[Callable[[Item], None]] = None,
+                 on_question: Callable[[Question], None] = lambda question: None):
         self._load_cards, self._images_dir, self._network_dir = load_cards, images_dir, network_dir
         self._idle, self._start_timeout, self._timeout = idle_seconds, start_timeout, timeout
         self._on_status, self._make_session, self._on_item = on_status, make_session, on_item
+        self._on_question = on_question
         self._lock = threading.RLock()
         self._process = self._pipe = self._timer = None
         self._memory = _Memory()
@@ -236,6 +244,7 @@ class ScanEngine:
         self._new_limits = False
         self._chosen: Optional[str] = None
         self._new_reader = False
+        self._helper = self._new_helper = False
         self._failures, self._paused_until = 0, 0.
         self._used, self._live = 0., float("-inf")      # the last command, the last picture of the camera
         self.status, self.message = "stopped", None
@@ -281,6 +290,23 @@ class ScanEngine:
             raise ValueError(f"The text reader {name} is not available on this computer.")
         if name != self._chosen:
             self._chosen, self._new_reader = name, True
+
+    def use_helper(self, on: bool) -> None:
+        """Whether somebody answers questions about what stays open. Then ``on_question`` gets them, from any thread and
+        while a picture may be waiting, so it must return at once. Never waits; counts from the next picture on."""
+        if on != self._helper:
+            self._helper, self._new_helper = on, True
+
+    def take_help(self, answer: Answer) -> None:
+        """What the helper read. If it settles something, ``on_item`` gets the item. Waits while a picture is read."""
+        item = None
+        try:
+            with self._answering(), self._busy():
+                if self._process is not None and self._helper:
+                    item = self._command("take_help", answer)
+        except (EngineError, ValueError) as error:
+            logger.warning("Answer of the helper not taken (%s)", error)
+        self._deliver([item] if item is not None else [])
 
     def read_with_each(self, image: np.ndarray) -> List[Dict[str, Any]]:
         """For the lab: what each of ``readers()`` sees in this picture, one after the other. Decides nothing.
@@ -577,6 +603,9 @@ class ScanEngine:
             if self._new_reader:
                 self._new_reader = False
                 self.reader = self._command("use_reader", self._chosen)
+            if self._new_helper:
+                self._new_helper = False
+                self._command("use_helper", self._helper)
             if self._remembered:
                 known, self._remembered = self._remembered, []      # once, whatever becomes of it
                 try:
@@ -591,8 +620,10 @@ class ScanEngine:
         kind, *answer = self._exchange((self._timeout, command, *values), self._timeout + self.GRACE)
         self._used = time.monotonic()
         if kind == "ok":
-            value, change, state = answer
+            value, change, state, questions = answer
             self._reader_is(state)
+            for question in questions:
+                self._on_question(question)
             if change:
                 self._memory.update(change)
             return value
@@ -665,7 +696,7 @@ class ScanEngine:
             raise ReaderUnavailable(answer[1], answer[2])
         self._used = time.monotonic()
         self._new_limits, self._new_reader = bool(self._limits), self._chosen is not None
-        self.reader, self._new_network = answer[1], False
+        self.reader, self._new_network, self._new_helper = answer[1], False, self._helper
         self._reader_state, self._accurate, self._waiting, self._reader_reason = answer[3]
         if self._network_dir:
             self.network.found(answer[2])

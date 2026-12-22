@@ -144,6 +144,18 @@ The small print network is optional; without it more cards end in review. It is 
 
 `engine.details()` gives the status for the page: `reader`, and `network` with `state` (`unknown`, `preparing`, `ready`, `missing`), `source` and `reason` (`not_installed`, `download_failed`, `checksum`, `failed`). After a failure it tries again after six hours or the next start of the app.
 
+### The second look: a small language model
+
+Optional and off at first (`second_look` in the settings of the scan session, "Second look at hard cards" on the scan page). It reads the set code and the edition of cards that the scanner knows by name but leaves open.
+
+**What it is.** Qwen3-VL 2B (Apache 2.0) from its makers' page on Hugging Face, run by `llama-server` of llama.cpp (MIT) as its makers build it. Switching it on downloads both into `data/models/second_look`, 1.6 GB in fixed versions, compared with the SHA-256 in `local_model.py`; nothing of it is in this repository, in the builds or in a backup. A download that broke off goes on where it was. There are programs for Macs with Apple silicon (it uses the graphics chip) and for Windows and Linux on Intel and AMD processors (processor only, so slower); elsewhere the switch says that it is not available.
+
+**How it runs.** `src/services/second_look.py` keeps the questions, `local_model.py` the files and the program. The program starts with the first question, listens on 127.0.0.1 with a port and a key of its own, has low priority, and ends after five minutes without a question, when the switch goes off, and with the app, also if that is killed. One question at a time, at most 20 seconds each. Six cards wait at most, the oldest makes room, and one card is asked about three times at most. If the program does not start or is too slow twice in a row, it rests for ten minutes and the settings say so.
+
+**Beside the scanner.** `ScanEngine(on_question=...)` and `use_helper(True)`: with a picture that leaves a code or an edition open, the core hands out a `helper.Question` with pictures of the printed places. It is asked after 1.5 seconds, because the next pictures often settle the card; then an empty question takes it back. `take_help(answer)` gives the answer to the session as evidence, and the item that changed comes through `on_item`, as from the second reader. Cards that a person saved, corrected or removed, or that are ready, stay as they are.
+
+**What counts** (`core/helper.py`, `catalog.nearest`, `edition.py`). The model reads freely. A code counts if it is one of the card, apart from at most two glyphs that are often taken for each other, and every other code of the card is at least two further away. Then the same model has to pick it among similar codes, which can only refuse. "1st Edition" counts if the whole line is read in any language and picked as well; that there is none is never concluded. Neither stands against what the scanner read itself. On 168 recorded pictures this settled 12 of 37 open codes and 3 open editions, none wrong, also where the right code had been taken off the list, was painted over or was another one than listed.
+
 ### Why the older recognition is gone
 
 Until 2026 the artwork was compared with vectors of a YOLO network (Ultralytics), and EasyOCR read the text. In a comparison on 53 cards from camera recordings, in colour, the network's first choice was right for 1 card with the old crop and for 6 with a perfect one; plain gradient directions were right for 41 with that perfect crop. The network did find 20 of 21 catalog pictures among all of them, so it works, but not on camera pictures.
