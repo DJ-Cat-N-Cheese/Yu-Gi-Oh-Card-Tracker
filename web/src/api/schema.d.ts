@@ -8461,7 +8461,7 @@ export interface components {
             id: string;
             /**
              * Kind
-             * @description unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over
+             * @description unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over (field cards: how many it has, now and then)
              * @enum {string}
              */
             kind: "printing" | "artwork" | "field" | "unlisted" | "renumbered" | "many_changes";
@@ -8497,6 +8497,11 @@ export interface components {
              * @description Pictures to choose from, for 'artwork'
              */
             image_ids?: number[] | null;
+            /**
+             * Current Images
+             * @description Pictures that this code has now, for 'artwork'; they stay
+             */
+            current_images?: number[] | null;
             /** Rarities */
             rarities?: string[] | null;
             /** Field */
@@ -8505,6 +8510,18 @@ export interface components {
             current?: string | number | boolean | (string | number | null)[] | null;
             /** Proposed */
             proposed?: string | number | boolean | (string | number | null)[] | null;
+            /**
+             * Examples
+             * @description The first cards that change, for 'many_changes'
+             * @default []
+             */
+            examples: components["schemas"]["ChangeExample"][];
+            /**
+             * Copies
+             * @description Owned copies of an 'unlisted' printing; as long as there are any it cannot be removed
+             * @default 0
+             */
+            copies: number;
         };
         /** CatalogQuestions */
         CatalogQuestions: {
@@ -8667,6 +8684,25 @@ export interface components {
              * @description Languages whose card texts are on this server
              */
             languages: string[];
+        };
+        /**
+         * ChangeExample
+         * @description What a download changes at one card.
+         */
+        ChangeExample: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /**
+             * Field
+             * @description id: the card is gone; card_sets: a printing (set code, rarity)
+             */
+            field: string;
+            /** Current */
+            current: string | number | boolean | (string | number | null)[] | null;
+            /** Proposed */
+            proposed: string | number | boolean | (string | number | null)[] | null;
         };
         /**
          * ChangeOut
@@ -17109,6 +17145,8 @@ export interface components {
              * @description Possible corrections of a printing
              */
             options: components["schemas"]["PrintingChoice-Output"][];
+            /** @description Topic 'left': what the correction would have made of the printing */
+            wanted?: components["schemas"]["PrintingChoice-Output"] | null;
         };
         /** RepairInput */
         RepairInput: {

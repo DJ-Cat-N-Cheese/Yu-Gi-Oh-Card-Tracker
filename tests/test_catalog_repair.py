@@ -745,6 +745,7 @@ def test_a_card_that_cannot_be_corrected_does_not_hold_up_the_others(world, monk
     (group,) = world.repair.status()["groups"]
     (question,) = group["entries"]
     assert (question["topic"], question["card_id"], question["copies"], question["name"]) == ("left", 1, 2, CARD)
+    assert question["current"]["set_code"] == "GAM-G050" and question["wanted"] == {"set_code": "GAM-DE050", "rarity": "Super Rare"}
     after = world.files()
     cu.write_json(world.store.path("repair"), {**world.repair.state(), "stamp": None})
     assert run(world.repair.run(languages))["corrected"] == 0 and world.files() == after

@@ -8,6 +8,7 @@ import { useChange } from "../../data/change";
 import type { Library } from "../../data/library";
 import { migrationQuery } from "../../data/ownChanges";
 import { sayDone, sayWithUndo } from "../../data/undo";
+import { BeforeAfter } from "../../ui/BeforeAfter";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Fold } from "../../ui/Fold";
@@ -112,6 +113,8 @@ function FromOldVersion() {
 
 const STATES = { pending: "Open", applied: "Hidden", dismissed: "Kept" } as const;
 type State = keyof typeof STATES;
+/** What "Hide" would do, or what was done: hidden, or kept as it is. */
+const ends = (state: State, what: string) => ({ before: what, after: { pending: "hidden", applied: "hidden", dismissed: "kept" }[state] });
 const DONE = { apply: "hidden", dismiss: "kept", undo: "open again" } as const;
 
 function Deletions({ client }: { client: ReturnType<typeof useQueryClient> }) {
@@ -154,7 +157,7 @@ function Deletions({ client }: { client: ReturnType<typeof useQueryClient> }) {
                 <Row
                   key={one.id}
                   title={one.name ?? `Card ${one.card_id}`}
-                  detail={one.kind === "card" ? `Whole card, ${one.printings?.map(({ set_code }) => set_code).join(", ")}` : [one.set_code, one.set_rarity].filter(Boolean).join(", ")}
+                  detail={<BeforeAfter {...ends(state, one.kind === "card" ? `Whole card, ${one.printings?.map(({ set_code }) => set_code).join(", ")}` : [one.set_code, one.set_rarity].filter(Boolean).join(", "))} />}
                   select={{ name: `${one.name}, ${one.set_code ?? "whole card"}`, checked: picked.has(one.id), onChange: (isOn) => setPicked(new Set(isOn ? [...picked, one.id] : [...picked].filter((other) => other !== one.id))) }}
                 />
               ))}

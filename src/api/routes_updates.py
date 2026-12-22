@@ -225,6 +225,16 @@ class CatalogUpdateDetail(CatalogUpdate):
 QuestionKind = Literal["printing", "artwork", "field", "unlisted", "renumbered", "many_changes"]
 
 
+class ChangeExample(BaseModel):
+    """What a download changes at one card."""
+
+    card_id: int
+    name: str
+    field: str = Field(description="id: the card is gone; card_sets: a printing (set code, rarity)")
+    current: FieldValue
+    proposed: FieldValue
+
+
 class CatalogQuestion(BaseModel):
     """Something the sources disagree on or do not say. Nothing was changed; the answer becomes a local edit."""
 
@@ -232,7 +242,7 @@ class CatalogQuestion(BaseModel):
     kind: QuestionKind = Field(description="unlisted: a printing from one source "
                                            "that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: "
                                            "current and proposed number); many_changes: a download with far more changes than usual, "
-                                           "accept takes it over")
+                                           "accept takes it over (field cards: how many it has, now and then)")
     card_id: int
     name: str
     languages: List[str]
@@ -243,10 +253,13 @@ class CatalogQuestion(BaseModel):
     rarity: Optional[str] = None
     artworks: Optional[int] = Field(None, description="Number of artworks this code has according to Yugipedia")
     image_ids: Optional[List[int]] = Field(None, description="Pictures to choose from, for 'artwork'")
+    current_images: Optional[List[int]] = Field(None, description="Pictures that this code has now, for 'artwork'; they stay")
     rarities: Optional[List[str]] = None
     field: Optional[str] = None
     current: FieldValue = None
     proposed: FieldValue = None
+    examples: List[ChangeExample] = Field([], description="The first cards that change, for 'many_changes'")
+    copies: int = Field(0, description="Owned copies of an 'unlisted' printing; as long as there are any it cannot be removed")
 
 
 class CatalogQuestions(BaseModel):
@@ -375,6 +388,7 @@ class RepairEntry(BaseModel):
     current: Union[PrintingChoice, FieldValue] = Field(description="For a printing {set_code, rarity}")
     proposed: FieldValue = Field(description="What both sources say about the value")
     options: List[PrintingChoice] = Field(description="Possible corrections of a printing")
+    wanted: Optional[PrintingChoice] = Field(None, description="Topic 'left': what the correction would have made of the printing")
 
 
 class RepairQuestion(BaseModel):
@@ -566,7 +580,8 @@ async def catalog_questions(kind: Optional[QuestionKind] = None,
     for item in found:
         kinds[item["kind"]] = kinds.get(item["kind"], 0) + 1
     chosen = [item for item in found if kind in (None, item["kind"])]
-    return {"total": len(chosen), "kinds": kinds, "items": chosen[offset:offset + limit]}
+    shown = await _catalog(updates.catalog_updates.with_copies, chosen[offset:offset + limit])
+    return {"total": len(chosen), "kinds": kinds, "items": shown}
 
 
 @router.post("/updates/catalog/questions", response_model=AnswersResult, dependencies=ADMIN)

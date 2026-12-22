@@ -36392,7 +36392,7 @@
               "many_changes"
             ],
             "title": "Kind",
-            "description": "unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over"
+            "description": "unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over (field cards: how many it has, now and then)"
           },
           "card_id": {
             "type": "integer",
@@ -36478,6 +36478,21 @@
             ],
             "title": "Image Ids",
             "description": "Pictures to choose from, for 'artwork'"
+          },
+          "current_images": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Images",
+            "description": "Pictures that this code has now, for 'artwork'; they stay"
           },
           "rarities": {
             "anyOf": [
@@ -36575,6 +36590,21 @@
               }
             ],
             "title": "Proposed"
+          },
+          "examples": {
+            "items": {
+              "$ref": "#/components/schemas/ChangeExample"
+            },
+            "type": "array",
+            "title": "Examples",
+            "description": "The first cards that change, for 'many_changes'",
+            "default": []
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies",
+            "description": "Owned copies of an 'unlisted' printing; as long as there are any it cannot be removed",
+            "default": 0
           }
         },
         "type": "object",
@@ -37000,6 +37030,105 @@
           "languages"
         ],
         "title": "CatalogVersion"
+      },
+      "ChangeExample": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "id: the card is gone; card_sets: a printing (set code, rarity)"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "proposed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "field",
+          "current",
+          "proposed"
+        ],
+        "title": "ChangeExample",
+        "description": "What a download changes at one card."
       },
       "ChangeOut": {
         "properties": {
@@ -59112,6 +59241,17 @@
             "type": "array",
             "title": "Options",
             "description": "Possible corrections of a printing"
+          },
+          "wanted": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintingChoice-Output"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Topic 'left': what the correction would have made of the printing"
           }
         },
         "type": "object",
