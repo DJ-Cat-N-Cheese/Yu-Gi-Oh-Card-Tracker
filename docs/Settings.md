@@ -180,3 +180,32 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
 - CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--no-photos] [--allow-pending-migration]`, `backup verify FILE`,
   `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first. One that runs
   notices it with the next request and starts again; edits it had not saved are offered on Home).
+
+## Coming from a version before the web app
+
+The first start takes over your last choices, once. A choice made in the new app always wins, also one you removed there.
+The old files stay as they are.
+
+| Old setting | What happens |
+| --- | --- |
+| **`data/ui_state.json`** | |
+| Last collection (`collection_selected_file`, `last_collection`, `bulk_selected_collection`, `storage_selected_file`, `deck_builder_last_collection`, `import_last_collection`) | Taken over. There is one open collection now; the first of these that still exists counts |
+| New cards on Bulk Add: language, condition, 1st edition, storage | Taken over for Add by hand. If no language was chosen, the language of the card database counts, as before |
+| Collection: only owned, cards or printings, pictures or list, order | Taken over |
+| Order on Bulk Add (both sides), in a storage, of the storages, in the deck search | Taken over. "Newest" was the newest card, now "Release date" |
+| Card editor: order, pictures or list | Taken over for the printings in the card catalog |
+| Decks: last deck, ban list, only owned | Taken over. "No ban list" is the start anyway |
+| Scan: collection, language, condition, storage, slots, hands-free, sound; what "Update" changes | Taken over |
+| Scan: 1st edition for new cards (`scan_default_first`) | **Not taken over.** Edition is read or asked now; say it once in the scan settings for the cards that lie there |
+| Scan: order of the list | Not taken over. Each browser remembers it for itself |
+| Bulk Add: what "Update" changes (`bulk_update_apply_*`) | Not taken over. The new window begins with "leave as it is", so no old choice changes many cards by accident |
+| **`config.json`** | |
+| Name, password, language of the card database | Still used from the same file |
+| Cards per page (Bulk Add, Deck Builder) | No meaning any more; there are no pages |
+| Which totals the collection shows, price preview | Not taken over. The totals fold open, and prices have one switch: the eye on the page of the cards |
+| Theme | Had no effect before either |
+| **`data/scanner_config.json`** | |
+| Rotation, how long the result shows, keep card pictures | Taken over. 1000 ms counts as not chosen |
+| Keep whole camera pictures (`save_raw_scan`) | Not taken over. Hands-free scanning never kept them, and they show your table, also in backups. Switch it on in the scan settings |
+| Text readers, preprocessing, art matching and its thresholds, ambiguity threshold | No meaning any more; the new scanner decides by itself |
+| **Keys, sessions** | API keys stay. Everybody signs in once more |
