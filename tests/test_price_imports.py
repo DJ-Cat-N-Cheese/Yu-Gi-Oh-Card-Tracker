@@ -48,6 +48,8 @@ def prices(server, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(ygo_service, "load_card_database", load)
     monkeypatch.setattr(ygo_service, "_cards_cache", {"en": [CARD]})
+    for name in ("_cards_by_id", "_variants_by_exact_set_code", "_variants_by_format_safe_set_code", "_cards_by_passcode", "_cards_by_normalized_name"):
+        monkeypatch.setattr(ygo_service, name, {})  # an earlier test file may have filled them from its own cards
     client = server.browser()
     client.headers.update(WEB)
     yield SimpleNamespace(client=client, history=history, server=server, folder=server.tmp / "prices" / "imports")

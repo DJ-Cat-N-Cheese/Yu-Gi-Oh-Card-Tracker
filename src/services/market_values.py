@@ -412,7 +412,7 @@ class PriceBook:
     def printings_by_product(self, cards: Iterable[Any]) -> Dict[int, List[CardRef]]:
         """The other way round: Cardmarket's product -> its printings. Only links that are certain or stated."""
         found: Dict[int, List[CardRef]] = defaultdict(list)
-        for ref in _references(cards):
+        for ref in references(cards):
             products = self._products(ref)
             if products and products.link.confirmed and len(products.link.products) == 1 and not products.other_language:
                 found[products.link.products[0]].append(ref)
