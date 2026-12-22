@@ -10,7 +10,7 @@ import { GUIDE, HEIGHT, type Outline } from "./follow";
 import { onPlane, placeInView, type Plane } from "./frames";
 import { SOUND } from "./icons";
 import { ItemPrinting, Place } from "./ItemRow";
-import { cameraPossible, type Camera } from "./useCamera";
+import { cameraPossible, type Camera } from "../../ui/useCamera";
 import type { Scanner } from "./useScanner";
 
 const GUIDE_MIDDLE = (GUIDE[0][1] + GUIDE[2][1]) / 2 / HEIGHT;

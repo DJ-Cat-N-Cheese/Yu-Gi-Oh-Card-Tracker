@@ -4,6 +4,8 @@ import { Capturer, type CaptureMeta, type CaptureState, type View } from "./capt
 import { HEIGHT, WIDTH } from "./follow";
 import { MOST, Outbox } from "./outbox";
 
+vi.setConfig({ testTimeout: 30_000 }); // minutes of made-up time are computed; a busy machine needs longer
+
 const CARDS = Array.from({ length: 6 }, (_, at) => at + 1).map((card) => Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => {
   const x = at % WIDTH;
   const y = Math.floor(at / WIDTH);

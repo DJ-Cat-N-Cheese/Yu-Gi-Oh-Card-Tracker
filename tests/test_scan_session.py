@@ -2,7 +2,9 @@
 
 import json
 import os
-from types import SimpleNamespace
+import sys
+from collections import deque
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -10,7 +12,7 @@ from src.core import live
 from src.core.persistence import persistence
 from src.services import scan_session as module
 from src.services.review_queue import ReviewQueueService
-from src.services import scan_core
+from src.services import lab_scanner, scan_core
 from src.services.scan_core import Known, ScanCore
 from src.services.review_desk import Answer, ReviewDesk
 from src.services.scan_session import PictureKept, SessionError, acting_device
@@ -915,3 +917,22 @@ def test_nothing_is_taken_over_while_the_older_pages_exist(tmp_path):
     (tmp_path / "scans").mkdir()
     (tmp_path / "scans" / "scans_temp.json").write_text(json.dumps([{"card_id": 1, "set_code": "AAA-EN001", "rarity": "Common"}]))
     assert not Scanner(tmp_path, take_over=False).items()
+
+
+def test_the_scan_lab_hears_of_every_picture_and_can_change_the_pace(tmp_path, monkeypatch):
+    monkeypatch.setattr(lab_scanner, "_decisions", deque(maxlen=5))
+    monkeypatch.setattr(lab_scanner, "_limits", {})
+    monkeypatch.setattr(lab_scanner, "_changed", {})
+    core = ModuleType("core")
+    core.ScanSession = SimpleNamespace(LIMITS={"SLOW": (0.5, 10.0), "UNKNOWN": (0, 1)})
+    monkeypatch.setitem(sys.modules, "src.services.scanner.core.session", core)
+    scanner, pace = Scanner(tmp_path), []
+    scanner.engine.set_limits = pace.append
+    light = SimpleNamespace(sharpness=88.0, brightness=120.0, glare=0.0, problems=())
+    scanner.scan([frame("a", light=light), SimpleNamespace(type="item", item=seen("a"))])
+    scanner.scan([frame(None, accepted=False, reason="no_card", light=light)])
+    refused, used = lab_scanner.decisions()
+    assert (refused["used"], refused["reason"], refused["card"]) == (False, "no_card", None)
+    assert (used["used"], used["reason"], used["card"], used["measured"]["sharpness"]) == (True, None, seen("a").name, 88)
+    assert [limit["name"] for limit in lab_scanner.limits()] == ["SLOW"]
+    assert lab_scanner.change("SLOW", 4) and pace == [{"SLOW": 4.0}]

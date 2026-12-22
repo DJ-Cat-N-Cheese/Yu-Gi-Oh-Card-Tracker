@@ -520,3 +520,20 @@ def test_the_route_reads_what_it_got(prices, monkeypatch):
     done = prices.client.post(f"{URL}/address", json={"address": "https://shop.example/page", "offers": False}).json()
     assert done["saved"] == 2
     assert prices.client.get(URL).json()[0]["name"] == "shop.example"
+
+
+IMPORT_ROUTES = {
+    ("GET", "/api/v1/prices/imports"),
+    ("POST", "/api/v1/prices/imports"),
+    ("POST", "/api/v1/prices/imports/address"),
+    ("GET", "/api/v1/prices/imports/pages"),
+    ("POST", "/api/v1/prices/imports/pages"),
+    ("POST", "/api/v1/prices/imports/ygoprodeck"),
+    ("POST", "/api/v1/prices/imports/{import_id}/undo"),
+}
+
+
+def test_a_reading_key_changes_no_prices(prices):
+    for method, path in IMPORT_ROUTES:
+        answer = prices.server.browser(signed_in=False).request(method, path, headers=prices.server.bearer("read"))
+        assert answer.status_code == (200 if method == "GET" else 403), (method, path)

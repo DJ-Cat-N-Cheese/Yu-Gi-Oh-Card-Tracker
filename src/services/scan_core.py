@@ -15,6 +15,7 @@ import os
 from dataclasses import dataclass, fields
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from src.services import lab_scanner
 from src.services.card_scans import contradiction
 
 logger = logging.getLogger(__name__)
@@ -22,6 +23,14 @@ logger = logging.getLogger(__name__)
 PACKAGE = "src.services.scanner.core"
 IMAGES_DIR = os.path.join("data", "images")
 NETWORK_DIR = os.path.join("data", "models", "small_print")
+
+
+# What may be changed in the scan lab: label, step and usual value. The core has the bounds (``ScanSession.LIMITS``).
+LIMITS = {
+    "ENOUGH_PICTURES": ("Sharp pictures of a card at full pace", 1, 6),
+    "MOST_PICTURES": ("Most pictures of a card", 1, 12),
+    "SLOW": ("Seconds between pictures after that", 0.5, 2),
+}
 
 
 @dataclass(frozen=True)
@@ -122,6 +131,13 @@ def reading_of(events: List[Any]) -> Reading:
                    cards=cards)
 
 
+def _tell_the_lab(events: List[Any], reading: Reading) -> None:
+    card = reading.cards[-1] if reading.cards else None
+    light = next((event.light for event in events if getattr(event, "light", None) is not None), None)
+    measured = {name: getattr(light, name) for name in ("sharpness", "brightness", "glare")} if light is not None else None
+    lab_scanner.decided(reading.accepted, reading.reason or (card.reason if card else None), card.name if card else None, measured)
+
+
 def _pixels(jpeg: bytes) -> Any:
     import numpy as np
     from PIL import Image, ImageOps
@@ -220,11 +236,33 @@ class ScanCore:
                 make = importlib.import_module(f"{PACKAGE}.engine").ScanEngine
             self._engine = make(self._catalog, IMAGES_DIR, NETWORK_DIR,
                                 on_status=lambda _status, _message: self.on_status())
+            self._offer_limits(self._engine)
             self._tell("remember", self.known())
         return self._engine
 
+    @staticmethod
+    def _offer_limits(engine: Any) -> None:
+        if not hasattr(engine, "set_limits"):
+            return
+        bounds = importlib.import_module(f"{PACKAGE}.session").ScanSession.LIMITS
+        for name, (label, step, usual) in LIMITS.items():
+            if name in bounds:
+                low, high = bounds[name]
+                lab_scanner.offer(lab_scanner.Limit(name, label, low, high, step, usual,
+                                                    lambda value, name=name: engine.set_limits({name: value})))
+
     def read(self, jpeg: bytes, capture: Dict[str, Any]) -> Reading:
         """Recognise one picture. ``capture`` holds the fields of the core's ``FrameMeta``."""
+        try:
+            events = self._events(jpeg, capture)
+            reading = reading_of(events)
+        except PictureFailed as error:
+            lab_scanner.decided(False, error.code)
+            raise
+        _tell_the_lab(events, reading)
+        return reading
+
+    def _events(self, jpeg: bytes, capture: Dict[str, Any]) -> List[Any]:
         try:
             engine = self._start()
             cards = getattr(self._service, "_cards_cache", {}).get("en")
@@ -234,12 +272,11 @@ class ScanCore:
                 self._cards = cards
             meta_type = self._meta_type()
             known = {field.name for field in fields(meta_type)}
-            events = engine.add_frame(_pixels(jpeg), meta_type(**{k: v for k, v in capture.items() if k in known}))
+            return list(engine.add_frame(_pixels(jpeg), meta_type(**{k: v for k, v in capture.items() if k in known})))
         except (CoreUnavailable, PictureFailed):
             raise
         except Exception as error:
             raise self._translated(error) from error
-        return reading_of(events)
 
     def _meta_type(self) -> Any:
         return importlib.import_module(f"{PACKAGE}.session").FrameMeta

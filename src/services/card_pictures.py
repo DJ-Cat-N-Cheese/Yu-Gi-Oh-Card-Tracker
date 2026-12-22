@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
 from src.core.models import ApiCard, ApiCardSet
+from src.core.rarities import RARITIES
 from src.core.utils import extract_language_code
 from src.services import image_sync
 from src.services.image_manager import image_manager
@@ -55,7 +56,7 @@ def printed_card(filename: str) -> Optional[PrintedCard]:
     parts = filename.rsplit(".", 1)[0].split("-")
     if not 5 <= len(parts) <= 6 or _PROXIES & set(parts[1:]) or parts[4] not in _EDITIONS:
         return None
-    if parts[3] not in image_sync.RARITY_ABBR.values():
+    if parts[3] not in {rarity.yugipedia_short for rarity in RARITIES}:
         return None
     return PrintedCard(parts[1].upper(), parts[2].upper(), parts[3], _EDITIONS[parts[4]])
 

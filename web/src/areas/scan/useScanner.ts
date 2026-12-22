@@ -13,7 +13,7 @@ import { Frames, pictureOf, type Plane, planeOf } from "./frames";
 import { cameraLine, type Doing, isSameAgain, type Line } from "./line";
 import { mayPass, outbox, send, setScanning } from "./sending";
 import { signals } from "../../ui/signals";
-import { type Camera, useCamera } from "./useCamera";
+import { type Camera, useCamera } from "../../ui/useCamera";
 
 const EVERY_MS = 66;
 const SHOWN_MS = 2500;

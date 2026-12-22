@@ -1,7 +1,7 @@
 import type { Item, ScanSession } from "../../data/scan";
 import type { CaptureState } from "./capture";
+import type { CameraStatus } from "../../ui/useCamera";
 
-export type CameraStatus = "off" | "starting" | "on" | "blocked" | "none" | "gone";
 export type Doing = "retry" | "takeOver" | "oneMore" | "resume";
 
 /** The one line on the picture. It says what to do, or what the app is doing. */

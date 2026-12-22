@@ -205,3 +205,7 @@ def test_a_sample_collection_never_takes_the_place_of_another(server, tmp_path, 
     monkeypatch.setattr(ygo_service, "load_card_database", nothing)
     monkeypatch.setattr(ygo_service, "fetch_card_database", nothing)
     assert client.post("/api/v1/collections/sample", headers=WEB).json()["code"] == "no_card_database"
+
+
+# Their rights are tested above.
+SAMPLE_AND_SET_PICTURES = {("POST", "/api/v1/images/sets"), ("POST", "/api/v1/collections/sample")}

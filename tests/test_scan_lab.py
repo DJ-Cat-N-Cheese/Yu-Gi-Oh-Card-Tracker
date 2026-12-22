@@ -292,3 +292,27 @@ def test_without_the_private_folder_nothing_is_kept(camera):
     assert camera.client.post(f"{URL}/recordings", json={**CLIP, "container": "webm"}).json()["code"] == "recording_unavailable"
     assert camera.client.post(f"{URL}/picture").status_code == 409
     assert list(camera.folder.iterdir()) == []
+
+
+LAB_ROUTES = {
+    ("GET", "/api/v1/scan/lab"),
+    ("GET", "/api/v1/scan/lab/scanner"),
+    ("PUT", "/api/v1/scan/lab/limits/{name}"),
+    ("POST", "/api/v1/scan/lab/analyse"),
+    ("POST", "/api/v1/scan/lab/labels"),
+    ("POST", "/api/v1/scan/lab/benchmark"),
+    ("POST", "/api/v1/scan/lab/index"),
+    ("POST", "/api/v1/scan/lab/recordings"),
+    ("POST", "/api/v1/scan/lab/recordings/{recording}/chunks"),
+    ("POST", "/api/v1/scan/lab/recordings/{recording}/end"),
+    ("POST", "/api/v1/scan/lab/picture"),
+    ("PUT", "/api/v1/scan/lab/picture/{shared}"),
+    ("DELETE", "/api/v1/scan/lab/picture/{shared}"),
+}
+
+
+def test_every_route_of_the_lab_is_for_administrators(server):
+    for scope in ("read", "write"):
+        key = server.bearer(scope)
+        for method, path in LAB_ROUTES:
+            assert server.browser(signed_in=False).request(method, path, headers=key).status_code == 403, (method, path, scope)
