@@ -118,7 +118,7 @@ corrects them (`catalog_repair.py`, rules in `catalog_faults.py`). It does nothi
 | `SP17-G037` becomes `SP17-DE037`, and other codes with wrong or lost letters | the set's list for the language of the copies is complete, no code of the set is written the old way, and exactly one code there has this card, number and rarity. Where a set has several codes per number (`DE`, `DEG`, `DES`), the rarity decides; it cannot if two of them have it, if none has it, or if the rarity itself is unclear |
 | "New" or "2" becomes the real rarity | the list has exactly one for this code |
 | one spelling per rarity ("Starfoil" is "Starfoil Rare") | a source lists that rarity for the code |
-| rows without a real rarity go, doubled printings become one | the real rarity of the code is known; no collection uses the row |
+| rows without a real rarity go, doubled printings become one | the real rarity of the code is known; nothing uses the row, also no purchase, scan or question of Review. Else it goes once nothing uses it any more |
 | an owned printing that is missing in the card database is added | it is on the list |
 | a link rating stored as level, "Effect Monster" for every type | the marks of an earlier import, and both sources agree on another value |
 | a local copy of an official card goes | nothing differs |
@@ -126,6 +126,10 @@ corrects them (`catalog_repair.py`, rules in `catalog_faults.py`). It does nothi
 Everything else is a question, one per kind of fault: "Common or Short Print", other rarities that contradict the list,
 codes with several possible targets, names, texts and values where both sources agree against yours. "Keep mine" answers
 it for good. A rarity that contradicts the list is never replaced without asking.
+
+**One card never stops the others.** Everything is tried before anything is written. A card that cannot be corrected without
+losing or changing something else stays as it is in every file and becomes a question; the rest is corrected. With more than
+50 such cards the correction itself must be wrong, and nothing is written.
 
 **Collections.** Owned copies follow a corrected printing. Number, price, date, condition, language, edition, storage and
 position stay. Two stacks in the same place are only joined if nothing but their number differs; else it is a question.

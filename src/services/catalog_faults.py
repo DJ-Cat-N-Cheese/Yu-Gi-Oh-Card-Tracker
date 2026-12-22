@@ -32,6 +32,7 @@ TOPICS = {
     "no_rarity": "Rarity is not known",
     "code": "Set code is not on the list of this set",
     "stacks": "Correcting would join two stacks with different details",
+    "left": "Could not be corrected automatically",
     "used": "Two codes share one inner id that purchases or other files use",
     "name": "Card names",
     "text": "Card texts",

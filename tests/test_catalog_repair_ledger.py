@@ -608,6 +608,7 @@ def test_figures_that_would_not_add_up_stop_the_correction(shop, monkeypatch, ba
         return changed
 
     monkeypatch.setattr(printing_moves.Moves, "apply", wrong)
-    with pytest.raises(RuntimeError, match=message):
-        run(shop.repair.run(["en"]))
+    run(shop.repair.run(["en"]))
+    (question,) = shop.repair.status()["groups"][0]["entries"]
+    assert question["topic"] == "left" and message in question["reason"] and question["current"]["set_code"] == WRONG[0]
     assert owned(shop) == booked(shop) == {OLD: (*WRONG, 3)}

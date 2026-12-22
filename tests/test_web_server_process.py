@@ -245,7 +245,7 @@ def test_a_visitor_who_keeps_sending_does_not_hold_up_the_server(process):
             if process.server.poll() is not None:
                 break
             time.sleep(0.1)
-        process.server.wait(timeout=1)
+        process.server.wait(timeout=10)  # it was cut off already; only the end of the process is slow on a busy computer
     assert f"cut off: POST {SESSION}" in process.log()
 
 

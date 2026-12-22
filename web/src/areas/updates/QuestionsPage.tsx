@@ -7,7 +7,7 @@ import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { useUndoEntry } from "../../data/lastUndo";
 import { overviewQuery } from "../../data/rowPicture";
-import { Button } from "../../ui/Button";
+import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
@@ -120,7 +120,7 @@ interface QuestionRowProps {
 }
 
 function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
-  const { card, name, detail, texts, copies, reason, images, yes, no } = question;
+  const { card, name, detail, texts, copies, reason, images, yes, no, onCard } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
   const [looking, setLooking] = useState(false);
@@ -131,6 +131,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
   };
   const buttons = (
     <>
+      {onCard && card !== undefined && <ButtonLink small to={cardAddress(card)}>Open card<span className="sr">, {name}</span></ButtonLink>}
       {yes.map((choice) => <Button key={choice.label} small disabled={images.length > 0 && chosen.length === 0} onClick={answer(choice)}>{choice.label}<span className="sr">, {name}</span></Button>)}
       <Button small look="quiet" onClick={answer(no)}>{no.label}<span className="sr">, {name}</span></Button>
     </>

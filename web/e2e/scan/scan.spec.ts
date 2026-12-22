@@ -160,6 +160,18 @@ test("a blocked camera says how to allow it", async ({ page }) => {
   await expectNoSidewaysScroll(page);
 });
 
+test("a camera whose picture the browser does not play goes off again", async ({ page }) => {
+  await emptySession(page, "Not played");
+  await fakeCamera(page);
+  await page.addInitScript(() => {
+    HTMLMediaElement.prototype.play = () => Promise.reject(new DOMException("Refused by the test", "NotAllowedError"));
+  });
+  await page.goto("/scan");
+  await page.getByRole("button", { name: "Start scanning" }).click();
+  await expect(line(page)).toHaveText("The browser blocks the camera");
+  expect(await page.evaluate(() => [window.fakeCamera.asked, window.fakeCamera.stopped])).toEqual([1, 1]);
+});
+
 test("without a live camera, pictures work as files", async ({ page }) => {
   await emptySession(page, "Files");
   await fakeCamera(page, { none: true });
