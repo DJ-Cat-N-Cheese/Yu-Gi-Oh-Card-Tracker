@@ -14,6 +14,7 @@ from src.core.models import ApiCard
 from src.services.review_desk import ReviewDesk
 from src.services.scan_core import ScanCore
 from src.services.scan_session import ScanSession
+from tests import lock_order
 
 
 @dataclass(frozen=True)
@@ -124,7 +125,7 @@ class Scanner:
         self.engine = FakeEngine()
         core = ScanCore(SimpleNamespace(_cards_cache=catalog()), make_engine=lambda *_a, **_k: self.engine)
         core._meta_type = lambda: Meta  # type: ignore[method-assign]
-        self.session = ScanSession(str(self.folder / "scans"), str(self.folder / "scan_frames"), core=core, start_worker=False, **self.options)
+        self.session = lock_order.watch(ScanSession(str(self.folder / "scans"), str(self.folder / "scan_frames"), core=core, start_worker=False, **self.options))
         self.desk = ReviewDesk(self.session, catalog, self.options.get("old_queue", lambda: None))
 
     def send(self, *, capture_id: Optional[str] = None, **meta: Any) -> Dict[str, Any]:

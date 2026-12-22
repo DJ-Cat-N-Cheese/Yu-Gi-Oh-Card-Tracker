@@ -331,14 +331,15 @@ class OpeningFiler:
         before = {name: getattr(item, name) for name in changes}
         # The copy may have another condition by now. What nobody changed here stays as it is there.
         said = card_of(item, **changes).model_copy(update={name: None for name in ("condition", "first_edition", "language") if name not in changes})
-        _, operation_id, _ = self.scanner.correct(item.id, said, follow=self._change(item, changes), undo_follow=self._change(item, before))
+        _, operation_id, _ = self.scanner.correct(item.id, said, follow=self._change(item, changes), undo_follow=self._change(item, before), locks=[lambda: self.session.lock])
         self._note(summary_of("Changed", [item]), operation_id, [item.id])
         return self.session.item(item_id), operation_id
 
     def take_out(self, item_id: str, revision: int) -> str:
         """It should not have been saved, for example because it was scanned twice: out of the collection and its pack."""
         item = self._filed(item_id, revision)
-        _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}))
+        _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}),
+                                                    locks=[lambda: self.session.lock])
         self._note(summary_of("Removed", [item]), operation_id, [item.id])
         return operation_id
 
@@ -351,7 +352,7 @@ class OpeningFiler:
             for place, item in enumerate(items, 1):
                 back = {"item_ids": [item.id], "take_back": item.operation_id, "step": step if place == len(items) else None}
                 again = item.model_dump(mode="json", exclude={"id", "order", "revision", "created_at", "changed_at"})
-                self.scanner.take_out(item.id, whole=True, follow=[{"store": STORE, "data": back}], undo_follow=self._change(item, again))
+                self.scanner.take_out(item.id, whole=True, follow=[{"store": STORE, "data": back}], undo_follow=self._change(item, again), locks=[lambda: self.session.lock])
         except Exception as error:
             refused = saving_error(error)
             if place > 1:  # somebody changed it between the look and the work
