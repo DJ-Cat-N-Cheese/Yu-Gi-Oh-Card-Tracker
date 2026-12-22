@@ -67,7 +67,7 @@ export const AREAS: Area[] = [
   },
 ];
 
-export const DOCUMENTATION_URL = "https://github.com/NilsAIRepos/Yu-Gi-Oh-Card-Tracker/tree/main/docs";
+export const DOCUMENTATION_URL = "https://github.com/DJ-Cat-N-Cheese/Yu-Gi-Oh-Card-Tracker/tree/main/docs";
 export const MORE = "/more";
 const IN_THE_BOTTOM_BAR = new Set(["/", "/cards", "/scan", "/decks"]);
 
