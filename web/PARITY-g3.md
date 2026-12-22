@@ -61,3 +61,30 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 ## Differences on purpose
 - A card dropped in the wrong area goes to the right one with a note and undo. The old page put it back.
 - The archetype count leaves out the Side Deck, as in the approved design; the old page counted it.
+
+## The 21 concepts for behaviour, decks
+What applies on the deck screens. Shared behaviour (undo note, placeholders, saving, field checks, haptics, transitions) comes from the foundation. "Ready" means the logic or server part exists; every line is still to be checked on the screen.
+
+| # | Concept | Where | Checked by |
+|---|---|---|---|
+| 1 | Microinteraction | A card lands on its stack, its number changes | screen |
+| 2 | Progressive disclosure | Deck first; test hand, pull list and stats in tabs; ban list, folders and export in menus | this list |
+| 3 | Microcopy | "Move 2 decks", "Delete folder and 4 decks" | all texts read |
+| 4 | Signifier | Plus and minus visible on touch; drag handle | phone, no hover |
+| 5 | Optimistic UI | Adding, taking out, moving, sorting, favourite, tags: at once, back to the true deck if saving fails. Not for deleting and importing | ready: `deck.ts`; connection cut |
+| 6 | Skeleton screen | Deck rows, deck areas | layout shift |
+| 7 | Perceived performance | Counts change in the browser; rules, price and chances follow from the server, the old ones stay until then | ready: `POST /decks/summary` |
+| 8 | Smart defaults | Last collection, storage, ban list, sort and view; the open folder for a new deck | second visit; ban list and storage need a place in `Preferences` |
+| 9 | Inline validation | Deck and folder names: taken, or a character that is not allowed | screen |
+| 10 | Forgiving format | Deck link with or without `https://` and `www`; deck text pasted with empty lines and comments | text ready: `parse_ydk`; link open |
+| 11 | Reversibility | Undo for every deck change; moving, renaming and folders can be turned back. Deleting asks as long as the server cannot bring back a deck with its notes and tags | ready for card changes: `undo` |
+| 12 | Direct manipulation | Drag from the search, between and inside the areas, out of the deck; the same with buttons and by keyboard | ready: `add`, `move`, `takeOut` |
+| 13 | Spatial continuity | Back from a deck: same place, search and filters | back button |
+| 14 | Haptic feedback | Dropping a card | real phone |
+| 15 | Empty state | No deck yet, nothing found, empty deck, no collection, loading failed | each one |
+| 16 | Contextual help | One archetype per card, not checked, missing cost | screen |
+| 17 | Chunking | Main, Extra, Side; pull list by storage | screen |
+| 18 | Visual hierarchy | List: New deck. Editor: Add cards | 390 and 1440 px |
+| 19 | Recognition over recall | Cover chosen from the pictures of the deck; tags already used are offered | ready: `allTags` |
+| 20 | Wayfinding | Address for deck, folder and tab | reload |
+| 21 | Scent of information | "Pull list 52", "11 missing, €36.30" | ready: summary |
