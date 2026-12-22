@@ -104,10 +104,10 @@ def test_one_failed_heartbeat_does_not_end_the_heartbeat(lock, monkeypatch):
 
     async def work():
         async with a.hold():
-            await asyncio.sleep(0.3)
-            return json.loads(Path(a.path).read_text())["count"]
+            while json.loads(Path(a.path).read_text())["count"] < 3:
+                await asyncio.sleep(0.01)
 
-    assert asyncio.run(work()) > 2
+    asyncio.run(asyncio.wait_for(work(), 20))
 
 
 def test_work_stops_before_somebody_else_may_take_over(lock, monkeypatch):

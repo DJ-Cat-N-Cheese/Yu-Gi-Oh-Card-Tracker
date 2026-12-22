@@ -211,10 +211,19 @@ def read_json(path: str) -> Optional[Any]:
 class SourceStore:
     def __init__(self, directory: Optional[str] = None):
         self._directory = directory
+        self._spread: Optional[int] = None
 
     @property
     def directory(self) -> str:
         return self._directory or SOURCES_DIR
+
+    def write_problem(self) -> Optional[str]:
+        """Text for people if this folder cannot be written, else None. Changes nothing."""
+        folder = os.path.abspath(self.directory)
+        while not os.path.exists(folder) and os.path.dirname(folder) != folder:
+            folder = os.path.dirname(folder)
+        return None if os.access(folder, os.W_OK | os.X_OK) else (
+            "The data folder cannot be written, so nothing can be updated. Check its permissions.")
 
     @property
     def status_path(self) -> str:
@@ -293,8 +302,11 @@ class SourceStore:
         path = os.path.join(self.directory, "installation.json")
         seconds = (read_json(path) or {}).get("delay")
         if not isinstance(seconds, (int, float)) or not 0 <= seconds <= SPREAD:
-            seconds = random.randint(0, SPREAD)
-            write_json(path, {"delay": seconds})
+            seconds = self._spread = random.randint(0, SPREAD) if self._spread is None else self._spread
+            try:
+                write_json(path, {"delay": seconds})
+            except OSError:  # kept in memory until the folder can be written
+                pass
         return timedelta(seconds=seconds)
 
     def write(self, name: str, body: bytes) -> None:

@@ -55,6 +55,7 @@ class UpdateStatus(BaseModel):
     contact: str = Field(description="Address sent with every request, so that a source can reach the app's makers")
     active: bool = Field(description="The scheduler runs in this process")
     other_process: bool = Field(description="Another app on the same data folder is updating; this one waits")
+    problem: Optional[str] = Field(None, description="Text for people: why nothing can be updated, e.g. a folder without write access")
     running: Optional[str]
     jobs: List[UpdateJob]
     sources: List[UpdateSource]
@@ -79,7 +80,7 @@ class CollectedPrices(BaseModel):
     days: int
     first_day: Optional[str]
     last_day: Optional[str]
-    missing_days: List[str] = Field(description="Days without a file between the first and the last")
+    missing_days: List[str] = Field(description="Days without a file between the first and the last, and refused days")
     bytes: int
 
 

@@ -67,6 +67,18 @@ def _price(value: Any) -> Optional[float]:
     return round(float(value), 4) if math.isfinite(value) and value > 0 else None
 
 
+def usable_prices(columns: Dict[str, List[Any]]) -> int:
+    """How many rows have a price that can be used later."""
+    known = [columns[name] for name in ("trend", "avg", "low", "market", "mid") if name in columns]
+    return sum(1 for row in zip(*known) if any(row))
+
+
+def no_prices(columns: Dict[str, List[Any]]) -> Optional[str]:
+    """Why a day is no good whatever its size: hardly any price. True for every source."""
+    rows, priced = len(columns["product"]), usable_prices(columns)
+    return f"only {priced} of {rows} products have a price" if not priced or priced < rows * 0.5 else None
+
+
 class PriceArchive:
     """The daily files on disk."""
 
@@ -117,6 +129,9 @@ class PriceArchive:
     def store(self, document: Dict[str, Any]) -> bool:
         """Write a day. False if this day is there already, from the same or a later publication."""
         source, day = document["source"], document["date"]
+        problem = no_prices(document["columns"])
+        if problem:
+            raise ValueError(f"{source} {day}: {problem}")
         path = self.path(source, day)
         with lock_for(path):
             old = self._read(path)
@@ -143,7 +158,7 @@ class PriceArchive:
         return (max(known), rates[max(known)]) if known else None
 
     def summary(self, source: str) -> Dict[str, Any]:
-        """Collected days and the days missing between the first and the last."""
+        """Collected days, and the days missing between the first and the last or refused since."""
         days = self.days(source)
         missing = []
         if days:
@@ -152,9 +167,22 @@ class PriceArchive:
                 if day.isoformat() not in have:
                     missing.append(day.isoformat())
                 day += timedelta(days=1)
+        missing = sorted({*missing, *(d for d in self._refused_days(source) if d not in days)})
         size = sum(os.path.getsize(self.path(source, d)) for d in days)
         return {"source": source, "days": len(days), "first_day": days[0] if days else None,
                 "last_day": days[-1] if days else None, "missing_days": missing, "bytes": size}
+
+    @property
+    def refused(self) -> str:
+        return os.path.join(self.directory, "raw", "refused")
+
+    def _refused_days(self, source: str) -> List[str]:
+        try:
+            names = os.listdir(self.refused)
+        except OSError:
+            return []
+        found = (re.fullmatch(rf"{source}-(\d{{4}}-\d{{2}}-\d{{2}})(?:\.json)?\.gz", name) for name in names)
+        return [match.group(1) for match in found if match]
 
 
 # --------------------------------------------------------------------------- Cardmarket
@@ -246,20 +274,16 @@ class PriceCollection:
     def _keep_aside(self, body: bytes) -> None:
         """A guide that looks wrong is not used, but it is not lost either: its day cannot be fetched again."""
         day = self.client.clock().date().isoformat()
-        write_atomic(os.path.join(self._refused, f"cardmarket-{day}.gz"), gzip.compress(body, 9, mtime=0))
-
-    @property
-    def _refused(self) -> str:
-        return os.path.join(self.archive.directory, "raw", "refused")
+        write_atomic(os.path.join(self.archive.refused, f"cardmarket-{day}.gz"), gzip.compress(body, 9, mtime=0))
 
     def _recover(self, source: str, days: List[str], count: int, before: int) -> None:
         """The smaller size is believed now: the days that were refused only because of it become normal days."""
         try:
-            names = sorted(n for n in os.listdir(self._refused) if n.startswith(f"{source}-") and n.endswith(".gz"))
+            names = sorted(n for n in os.listdir(self.archive.refused) if n.startswith(f"{source}-") and n.endswith(".gz"))
         except OSError:
             return
         for name in names:
-            path = os.path.join(self._refused, name)
+            path = os.path.join(self.archive.refused, name)
             document = self.archive._read(path)
             try:
                 if document and source == "cardmarket":
@@ -310,16 +334,25 @@ class PriceCollection:
                 if n % SAVE_EVERY == 0:
                     await io_bound(self.archive.write_file, partial_path, partial)
         finally:
-            await io_bound(self.archive.write_file, partial_path, partial)
+            try:
+                await io_bound(self.archive.write_file, partial_path, partial)
+            except OSError as exc:  # must not hide an error or a stop
+                logger.warning("The unfinished TCGplayer day could not be saved: %s", exc)
         if len(partial["failed"]) > len(ids) * MISSING_GROUPS:
             raise SourceError("tcgcsv", f"{len(partial['failed'])} of {len(ids)} sets have no readable prices")
         document = await io_bound(tcg_document, partial, day, iso(self.client.clock()))
+        aside = os.path.join(self.archive.refused, f"tcgplayer-{day}.json.gz")
+        problem = await io_bound(no_prices, document["columns"])
+        if problem:  # never a day, however often it comes; the sets are asked again
+            await io_bound(self.archive.write_file, aside, document)
+            await io_bound(_remove, partial_path)
+            raise SourceError("tcgcsv", problem, self.client.clock() + timedelta(seconds=BUSY_BACKOFF))
         before, count = await io_bound(self._last_count, "tcgplayer", day), len(document["columns"]["product"])
         days: List[str] = []
         if before and count < before * (1 - MAX_SHRINK):
             days = await io_bound(self.client.store.smaller, "tcgcsv", "tcgplayer_prices", count, before, day)
             if len(days) < SMALLER_DAYS:
-                await io_bound(self.archive.write_file, os.path.join(self._refused, f"tcgplayer-{day}.json.gz"), document)
+                await io_bound(self.archive.write_file, aside, document)
                 raise SourceError("tcgcsv", f"only {count} prices, the last day had {before}",
                                   self.client.clock() + timedelta(seconds=BUSY_BACKOFF))
             document["smaller_than"] = before

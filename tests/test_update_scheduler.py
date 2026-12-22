@@ -15,6 +15,7 @@ import pytest
 
 from src.core.actor_context import get_current_actor
 from src.core.audit import audit
+from src.services import update_scheduler
 from src.services.sources import SourceError, SourceStore
 from src.services.update_scheduler import SCHEDULER_OFF_ENV, Job, UpdateScheduler, UpdatesOff
 from tests.test_sources import settings
@@ -173,6 +174,65 @@ def test_an_orderly_stop_is_not_a_failure(make):
     asyncio.run(life())
     assert state(s, "a")["last_started"] and state(s, "a")["state"] == "due" and state(s, "a")["last_error"] is None
     assert not (Path(s.store.directory) / "updates.lock").exists()
+
+
+@pytest.fixture
+def read_only(tmp_path):
+    folder = tmp_path / "locked"
+    folder.mkdir()
+    yield folder
+    folder.chmod(0o755)
+
+
+@pytest.mark.skipif(os.name == "nt" or (hasattr(os, "geteuid") and os.geteuid() == 0), reason="needs file permissions")
+def test_a_folder_that_cannot_be_written_stops_neither_the_app_nor_the_status(make, read_only):
+    from src.services.price_collection import PriceArchive, PriceCollection
+    from src.services.sources import SourceClient
+
+    async def slow(_):
+        await asyncio.sleep(30)
+
+    s = make([job("a", slow)], start_delay=(0, 0), tick=0.01)
+    s.store = SourceStore(str(read_only))
+
+    async def life():
+        await s.start()
+        while s.running is None:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        read_only.chmod(0o555)
+        await asyncio.wait_for(s.stop(), 5)
+
+    asyncio.run(life())
+    client = SourceClient(s.store, s.settings)
+    due = UpdateScheduler(PriceCollection(client, PriceArchive(str(read_only / "p"))).jobs(), s.store, s.settings)
+    assert due.status()["problem"].startswith("The data folder cannot be written")
+    assert s.store.spread() == s.store.spread()
+    read_only.chmod(0o755)
+    assert due.status()["problem"] is None
+
+
+def test_the_end_of_the_app_does_not_wait_for_a_job_that_hangs(make, monkeypatch, caplog):
+    monkeypatch.setattr(update_scheduler, "STOP_WAIT", 0.1)
+
+    async def stubborn(_):
+        for _ in range(3):
+            try:
+                await asyncio.sleep(1)
+            except asyncio.CancelledError:
+                pass
+
+    s = make([job("a", stubborn)], start_delay=(0, 0), tick=0.01)
+
+    async def life():
+        await s.start()
+        while s.running is None:
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.05)
+        await asyncio.wait_for(s.stop(), 1)
+
+    asyncio.run(life())
+    assert "did not stop in time" in caplog.text
 
 
 def test_every_shutdown_handler_of_the_app_runs():

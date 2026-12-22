@@ -38,7 +38,10 @@ class UpdateLock:
 
     @property
     def held_by_other(self) -> bool:
-        content = self._read(self.path)
+        try:
+            content = self._read(self.path)
+        except OSError:
+            return False
         return content is not None and not self._mine(content)
 
     @staticmethod

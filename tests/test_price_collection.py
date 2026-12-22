@@ -122,8 +122,10 @@ def test_installations_do_not_ask_in_the_same_minute(make):
     path, seen = make.tmp / "sources/installation.json", set()
     for _ in range(20):
         path.unlink(missing_ok=True)
-        delay = make.c.client.store.spread()
-        assert timedelta(0) <= delay <= timedelta(minutes=45) and make.c.client.store.spread() == delay
+        store = SourceStore(str(make.tmp / "sources"))
+        delay = store.spread()
+        assert timedelta(0) <= delay <= timedelta(minutes=45) and store.spread() == delay
+        assert SourceStore(store.directory).spread() == delay  # the next start of the same installation
         seen.add(delay)
     assert len(seen) > 5
     write_json(str(path), {"delay": 2700})
@@ -164,6 +166,50 @@ def test_a_lasting_smaller_size_is_believed_on_the_third_day_and_no_day_is_lost(
     assert make.a.read(source, "2026-12-25")["smaller_than"] and "smaller_than" not in make.a.read(source, "2026-12-27")
     assert not next(s for s in make.s.status()["sources"] if s["key"] == key)["smaller"]
     assert not list((make.tmp / "prices/raw/refused").glob(f"{source}*"))
+
+
+def empty_sets(m, kind):
+    for group in (7, 8, 9):
+        page = m.site.pages[f"{pc.TCGCSV}tcgplayer/2/{group}/prices"]
+        page["results"] = [] if kind == "no rows" else [
+            {**row, "lowPrice": None, "midPrice": 0, "highPrice": None} for row in page["results"]]
+
+
+@pytest.mark.parametrize("kind", ["no rows", "only empty prices"])
+@pytest.mark.parametrize("first_run", [True, False])
+def test_a_tcgplayer_day_without_prices_is_never_recorded(make, kind, first_run):
+    normal = {url: json.loads(json.dumps(page)) for url, page in make.site.pages.items() if url.endswith("/prices")}
+
+    def pages(day):
+        make.site.pages[pc.CARDMARKET_GUIDE] = guide(day)
+        make.site.pages[pc.TCGCSV + "last-updated.txt"] = f"{day}T00:10:00+0000"
+        if day == "2026-12-28":
+            make.site.pages.update(normal)
+        elif first_run or day > "2026-12-22":
+            empty_sets(make, kind)
+
+    days(make, "2026-12-22", 5, pages)
+    recorded = [] if first_run else ["2026-12-22"]
+    gap = [f"2026-12-{d}" for d in range(22 if first_run else 23, 27)]
+    summary = make.a.summary("tcgplayer")
+    assert make.a.days("tcgplayer") == recorded and summary["missing_days"] == gap
+    assert "have a price" in job(make, "prices_tcgplayer")["last_error"]
+    assert not next(s for s in make.s.status()["sources"] if s["key"] == "tcgcsv")["smaller"]
+    days(make, "2026-12-28", 1, pages)
+    assert make.a.days("tcgplayer") == [*recorded, "2026-12-28"] and make.a.summary("tcgplayer")["missing_days"][:4] == gap[:4]
+
+
+def test_no_source_can_store_a_day_without_prices(make):
+    for source, columns in (("cardmarket", {"trend": [None, None]}), ("tcgplayer", {"market": [None, None]}), ("cardmarket", {})):
+        with pytest.raises(ValueError, match="have a price"):
+            make.a.store({"source": source, "date": "2026-12-22", "currency": "EUR", "published_at": "x",
+                          "columns": {"product": [1, 2], **columns}})
+    make.site.pages[pc.CARDMARKET_GUIDE] = guide(trend=0) | {"priceGuides": [{"idProduct": n} for n in range(9)]}
+    for _ in range(4):
+        make.clock.now += timedelta(days=1)
+        with pytest.raises(SourceError):
+            asyncio.run(make.c.cardmarket())
+    assert make.a.days("cardmarket") == []
 
 
 def test_one_bad_file_between_normal_days_is_never_believed(make):

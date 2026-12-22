@@ -15,7 +15,8 @@ that was missed cannot be fetched again: the files only exist for one day.
 
 ## Rules
 
-- **Sanity checks.** A download with more than 5 % fewer entries than the last good one, without prices or in an
+- **Sanity checks.** A price file in which fewer than half of the products have a price is never a recorded day,
+  for no source and however often it comes; the day is listed in `missing_days`. A download with more than 5 % fewer entries than the last good one or in an
   unknown format is refused, and so is one dated in the future. Refused price files are kept in
   `data/prices/raw/refused/`. If a price file keeps its smaller size on three days without a normal one in between, it is
   believed: that day and the two held back are recorded, marked with `smaller_than`. Until then `GET /api/v1/updates`
@@ -28,6 +29,7 @@ that was missed cannot be fetched again: the files only exist for one day.
 - **One process per data folder.** A second app on the same folder waits (`data/sources/updates.lock`, shown as
   `other_process`) and finds the work done. If the first one crashed, the second takes over after three minutes. An app
   that cannot write to the folder for 90 seconds stops its job.
+  `GET /api/v1/updates` still answers then and names the reason in `problem`.
 - **Pages fetched on request** (a deck from YGOPRODeck, ban lists, a price page) use the same honest name. A site that
   refuses it is not asked again for a day, and the app says so.
 - **Currencies are never mixed.** Every file has one currency. Rates are kept by day; for a weekend the last rate

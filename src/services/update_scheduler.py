@@ -31,6 +31,7 @@ TICK = 60.0
 RETRY_FIRST = timedelta(minutes=15)
 RETRY_MAX = timedelta(hours=6)
 RETRY_SANE = timedelta(days=2)  # a later date can only come from a wrong clock
+STOP_WAIT = 10.0  # the app's end does not wait longer than this for a job
 SCHEDULER_OFF_ENV = "OPENYUGI_AUTO_UPDATES"  # "off" stops the scheduler whatever the settings say
 
 Progress = Callable[[str], None]
@@ -67,6 +68,7 @@ class UpdateScheduler:
         self.running: Optional[str] = None
         self.progress = ""
         self.queue: List[str] = []
+        self.trouble: Optional[str] = None  # what kept the scheduler itself from working at the last try
         self._task: Optional[asyncio.Task] = None
         self._wake: Optional[asyncio.Event] = None
         self._one = asyncio.Lock()
@@ -120,6 +122,7 @@ class UpdateScheduler:
             })
         return {
             "enabled": settings["enabled"] and not switched_off(), "contact": settings["contact"], "active": self._task is not None,
+            "problem": self.store.write_problem() or self.trouble,
             "other_process": self.lock.held_by_other, "running": self.running, "jobs": jobs,
             "sources": [{
                 "key": s.key, "title": s.title, "note": s.note, "on": settings["sources"][s.key],
@@ -166,7 +169,10 @@ class UpdateScheduler:
                 values = {"last_success": iso(self.clock()), "last_error": None, "retry_at": None, "failures": 0,
                           "result": result}
             except asyncio.CancelledError:  # an orderly stop: go on right after the next start
-                self._record(key, unfinished=False)
+                try:
+                    self._record(key, unfinished=False)
+                except OSError as exc:
+                    logger.warning("The stop of the update %s could not be noted: %s", key, exc)
                 raise
             except Exception as exc:
                 failures, retry = self._next_try((await io_bound(self._state)).get(key) or {})
@@ -232,12 +238,19 @@ class UpdateScheduler:
         self._wake = asyncio.Event()
         if delay:
             await self._sleep(random.uniform(*self.start_delay))
-        while True:
+        while self._task is asyncio.current_task():  # also ends if a stop came out as another error
             try:
-                if await self.step():
+                ran = await self.step()
+                self.trouble = None
+                if ran:
                     continue
-            except Exception:
-                logger.exception("The update scheduler had a problem and goes on")
+            except Exception as exc:
+                trouble = f"{type(exc).__name__}: {getattr(exc, 'strerror', None) or exc}"[:300]
+                if trouble != self.trouble:  # once, not every minute
+                    logger.exception("The update scheduler had a problem and goes on")
+                self.trouble = trouble
+                if self._task is not asyncio.current_task():
+                    return
             await self._sleep(self.tick)
 
     async def _sleep(self, seconds: float) -> None:
@@ -260,4 +273,6 @@ class UpdateScheduler:
         task, self._task = self._task, None
         if task:
             task.cancel()
-            await asyncio.gather(task, return_exceptions=True)
+            _, waiting = await asyncio.wait({task}, timeout=STOP_WAIT)
+            if waiting:
+                logger.warning("The update %s did not stop in time; the app ends without it", self.running)
