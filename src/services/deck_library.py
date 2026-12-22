@@ -379,12 +379,12 @@ class DeckLibraryService:
             logger.warning("Deck details could not be tidied up: %s", exc)
 
     @contextlib.contextmanager
-    def _details_follow(self, decks: Mapping[str, str], folders: Optional[Mapping[str, str]] = None) -> Iterator[set]:
+    def _details_follow(self, decks: Mapping[str, str], folders: Optional[Mapping[str, str]] = None) -> Iterator[None]:
         """Take details along when files move: ``{old key: new key}``.
 
         They are saved under the new names before a file moves and stay under the old ones until it
-        has, so a stop or a full disk in between never leaves a deck without them. The caller puts
-        the old keys that did move into the set it gets.
+        has, so a stop or a full disk in between never leaves a deck without them. What did move is
+        read from the disk, so it is right however the move ended.
         """
         meta = self._load_metadata()
         there, files = self._scan_filesystem()
@@ -395,17 +395,18 @@ class DeckLibraryService:
                 if new not in live[section]:
                     meta[section][new] = copy.deepcopy(meta[section].get(old) or {})
         self._save_metadata(meta)
-        moved: set = set()
         try:
-            yield moved
+            yield
         finally:
             meta = self._load_metadata()
+            there, files = self._scan_filesystem()
+            now = {"folders": set(there), "decks": {_deck_key(folder, name) for folder, name, *_ in files}}
             for section, renamed in names.items():
                 for new in renamed.values():
                     if new not in live[section]:
                         meta[section].pop(new, None)
                 for old, new in renamed.items():
-                    if old in moved:
+                    if old not in now[section] and new in now[section] and new not in live[section]:
                         meta[section][new] = meta[section].pop(old, None) or {}
             self._tidy_metadata(meta)
 
@@ -770,9 +771,8 @@ class DeckLibraryService:
 
             decks = renamed(_deck_key(folder, name) for folder, name, *_ in files)
             folders = renamed(self._load_metadata()["folders"])
-            with self._details_follow(decks, folders) as moved:
+            with self._details_follow(decks, folders):
                 self.persistence.rename_deck_group(clean_old, new_path)
-                moved.update(decks, folders)
             return clean_new
 
     def delete_folder(
@@ -787,9 +787,8 @@ class DeckLibraryService:
                 group_dir = self.persistence._get_group_dir(clean_path, create=False)
                 to_main = {_deck_key(folder, name): _deck_key("main", new_name)
                            for folder, name, new_name in self.persistence.names_in_main(group_dir)}
-            with self._details_follow(to_main) as done:
+            with self._details_follow(to_main):
                 moved = self.persistence.delete_deck_group(clean_path, mode=mode)
-                done.update(_deck_key(folder, name) for folder, name, _new_name in moved)
 
             meta = self._load_metadata()
             prefix = clean_path + "/"
@@ -825,10 +824,8 @@ class DeckLibraryService:
             new_ydk = self.persistence.new_deck_filename(new_filename)
             if new_ydk == old_ydk:
                 return old_ydk
-            old_key = _deck_key(clean_folder, old_ydk)
-            with self._details_follow({old_key: _deck_key(clean_folder, new_ydk)}) as moved:
+            with self._details_follow({_deck_key(clean_folder, old_ydk): _deck_key(clean_folder, new_ydk)}):
                 self.persistence.rename_deck(old_ydk, new_ydk, group=clean_folder)
-                moved.add(old_key)
             return new_ydk
 
     def duplicate_deck(
@@ -874,10 +871,8 @@ class DeckLibraryService:
             clean_dst = self.persistence.normalize_deck_group(destination_folder)
             if clean_src == clean_dst:
                 raise ValueError("Source and destination deck groups must be different")
-            old_key = _deck_key(clean_src, ydk)
-            with self._details_follow({old_key: _deck_key(clean_dst, ydk)}) as moved:
+            with self._details_follow({_deck_key(clean_src, ydk): _deck_key(clean_dst, ydk)}):
                 self.persistence.move_deck(ydk, clean_src, clean_dst)
-                moved.add(old_key)
 
     def bulk_move_decks(
         self,
@@ -901,14 +896,13 @@ class DeckLibraryService:
 
             if found:
                 names = {_deck_key(folder, ydk): _deck_key(clean_dst, ydk) for folder, ydk in found}
-                with self._details_follow(names) as done:
+                with self._details_follow(names):
                     for folder, ydk in found:
                         try:
                             self.persistence.move_deck(ydk, folder, clean_dst)
                         except Exception as exc:
                             errors.append({"folder": folder, "filename": ydk, "error": str(exc)})
                         else:
-                            done.add(_deck_key(folder, ydk))
                             moved.append((clean_dst, ydk))
             return {"moved": moved, "errors": errors}
 

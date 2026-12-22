@@ -239,6 +239,25 @@ def test_a_stop_in_a_bulk_move_costs_no_details(client, env, monkeypatch):  # no
     assert notes_after_restart(env) == {"New/A.ydk": "notes A", "New/B.ydk": "notes B", "main/C.ydk": "notes C"}
 
 
+def test_a_folder_that_is_half_deleted_costs_no_details(client, env, monkeypatch):  # noqa: F811
+    for name in "ABC":
+        make(client, name, "Old", notes=f"notes {name}")
+    resolve, asked = env.pm._resolve_safe_deck_path, []
+
+    def stop(*parts):
+        if str(parts[-1]).endswith(".ydk"):
+            asked.append(parts)
+            if len(asked) == 3:
+                raise RuntimeError("anything but a file error")
+        return resolve(*parts)
+
+    monkeypatch.setattr(env.pm, "_resolve_safe_deck_path", stop)
+    with pytest.raises(RuntimeError):
+        DeckLibraryService(env.pm).delete_folder("Old")
+    monkeypatch.setattr(env.pm, "_resolve_safe_deck_path", resolve)
+    assert notes_after_restart(env) == {"main/A.ydk": "notes A", "main/B.ydk": "notes B", "Old/C.ydk": "notes C"}
+
+
 def test_a_refused_move_leaves_the_details_of_both_decks(client, env):  # noqa: F811
     make(client, "A", notes="mine")
     make(client, "A", "New", notes="theirs")
