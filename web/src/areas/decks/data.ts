@@ -105,8 +105,27 @@ export function changedDay(seconds: number): string {
 export const decksCounted = (number: number): string => `${number.toLocaleString("en-US")} ${number === 1 ? "deck" : "decks"}`;
 export const cardsCounted = (number: number): string => `${number.toLocaleString("en-US")} ${number === 1 ? "card" : "cards"}`;
 
-/** Says that decks were deleted and offers to bring them back, also after the page was left. `after` runs when they are back. */
-export function sayDeleted(client: QueryClient, text: string, ids: readonly string[], after?: () => Promise<unknown>): void {
+/**
+ * Changes the loaded lists of decks at once; the server's own list follows. It can be slow, and it starts again with
+ * every change made elsewhere, so nobody should have to wait for it to see what was just done.
+ */
+async function changeLists(client: QueryClient, change: (decks: DeckItem[], key: string) => DeckItem[]): Promise<void> {
+  const lists = { queryKey: ["decks", "list"] as const };
+  await client.cancelQueries(lists); // also puts back what was there before, so first
+  for (const [key, decks] of client.getQueriesData<DeckItem[]>(lists)) if (decks) client.setQueryData(key, change(decks, JSON.stringify(key)));
+  await refresh(client, ["decks"]);
+}
+
+/**
+ * Says that decks were deleted, takes them out of the lists and offers to bring them back, also after the page was left.
+ * `isGone` names them, `ids` is what the server brings them back with.
+ */
+export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Place) => boolean, ids: readonly string[]): void {
+  const gone = new Map<string, DeckItem[]>();
+  void changeLists(client, (decks, key) => {
+    gone.set(key, decks.filter((deck) => isGone(deck)));
+    return decks.filter((deck) => !isGone(deck));
+  });
   if (ids.length === 0) {
     say(text);
     return;
@@ -119,17 +138,26 @@ export function sayDeleted(client: QueryClient, text: string, ids: readonly stri
     const attempt = tries.attempt(ids, undefined);
     try {
       const { errors } = await take(api.POST("/api/v1/decks/restore", { body: { undo: [...ids] }, headers: { "Idempotency-Key": attempt.key } }));
-      await after?.();
-      if (errors.length === 0) say("Undone");
-      else say(`${errors.map(({ filename }) => deckName(filename)).join(", ")} cannot be brought back. ${errors[0]!.error}.`, { bad: true });
+      if (errors.length === 0) {
+        say("Undone");
+        void changeLists(client, (decks, key) => {
+          const there = new Set(decks.map((deck) => `${deck.folder}/${deck.filename}`));
+          return [...decks, ...(gone.get(key) ?? []).filter((deck) => !there.has(`${deck.folder}/${deck.filename}`))];
+        });
+        return;
+      }
+      say(`${errors.map(({ filename }) => deckName(filename)).join(", ")} cannot be brought back. ${errors[0]!.error}.`, { bad: true });
     } catch (error) {
       if (error instanceof ApiError && error.code === "already_done") say("Undone");
       else say(tries.failed(attempt, error).text.replace("Not saved", "Not undone"), { bad: true, action: { label: "Try again", run: () => void undo() } });
     } finally {
       running = false;
-      void refresh(client, ["decks"]);
     }
+    void refresh(client, ["decks"]);
   };
   setLastUndo(() => void undo());
   say(text, { undo: () => void undo() });
 }
+
+/** For `sayDeleted`: exactly these decks. */
+export const oneOf = (places: readonly Place[]) => (deck: Place): boolean => places.some(({ folder, filename }) => folder === deck.folder && filename === deck.filename);

@@ -26,7 +26,7 @@ import { useAddressTab } from "../../ui/useAddressTab";
 import { AddCards, type AddSearch, FIRST_SEARCH } from "./AddCards";
 import { CardWindow, type OpenCard } from "./CardWindow";
 import { useDeckChoices } from "./choices";
-import { banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
+import { banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, oneOf, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
 import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, setCopies, sorted, stacks } from "./deck";
 import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
 import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
@@ -175,7 +175,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
     onSaved: (result) => {
       if (result && result.errors.length > 0) return void say(`${deckName(place.filename)} not deleted. ${result.errors[0]!.error}`, { bad: true });
       void go("/decks");
-      sayDeleted(client, `${deckName(place.filename)} deleted`, result?.undo ?? []);
+      sayDeleted(client, `${deckName(place.filename)} deleted`, oneOf([place]), result?.undo ?? []);
     },
   });
 

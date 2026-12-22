@@ -22,7 +22,7 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useDeckChoices } from "./choices";
-import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, type Place, sayDeleted } from "./data";
+import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, oneOf, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
 import { allTags, type DeckFilter, type DeckItem, flatFolders, folderColor, type FolderNode, NO_FOLDER, selectDecks, type Sort, SORTS } from "./deckList";
@@ -136,7 +136,7 @@ export function Component() {
       setChosen(undefined);
       const done = result?.done ?? places;
       if (result && result.errors.length > 0) say(failedText(result.errors, "deleted"), { bad: true });
-      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, result?.undo ?? []);
+      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, oneOf(done), result?.undo ?? []);
     },
   });
 

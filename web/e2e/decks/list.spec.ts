@@ -66,6 +66,30 @@ test("deletes without a question, and Undo brings the deck back with its notes",
   await expect(row(page, "Lantern")).toContainText("Local");
 });
 
+test("deleting and Undo show at once, also when the list is slow and things keep changing", async ({ page, browser }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await open(page, folder);
+  await expect(row(page, "Lantern")).toHaveCount(1);
+  await page.route("**/api/v1/decks?**", async (route) => {
+    await new Promise((done) => setTimeout(done, 2500));
+    await route.continue().catch(() => undefined); // stopped by the page
+  });
+  const elsewhere = await (await browser.newContext()).newPage();
+  await openSignedIn(elsewhere, "/history");
+  let made = 0;
+  const changes = setInterval(() => void change(elsewhere, "PATCH", `/decks/Harbour.ydk/metadata?folder=${encodeURIComponent(folder)}`, { notes: `Note ${made++}` }).catch(() => undefined), 400);
+  try {
+    await page.getByRole("button", { name: "More for Lantern" }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await expect(row(page, "Lantern")).toHaveCount(0, { timeout: 2000 });
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(row(page, "Lantern")).toHaveCount(1, { timeout: 2000 });
+    await expect(row(page, "Harbour")).toContainText("Note ", { timeout: 9000 }); // and the news arrive too
+  } finally {
+    clearInterval(changes);
+  }
+});
+
 test("several decks are moved and deleted together", async ({ page }) => {
   const folder = await ownDecks(page, ["Lantern", "Harbour", "Quarry"]);
   await open(page, folder);

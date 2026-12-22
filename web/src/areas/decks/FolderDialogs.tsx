@@ -6,7 +6,7 @@ import { useChange } from "../../data/change";
 import { RadioList, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { say } from "../../ui/say";
-import { deckName, decksCounted, folderName, sayDeleted } from "./data";
+import { deckName, decksCounted, folderName, type Place, sayDeleted } from "./data";
 import { FolderSelect, FormDialog } from "./DeckDialogs";
 import { flatFolders, folderColor, type FolderNode, folderPath, isInside, NO_FOLDER } from "./deckList";
 
@@ -100,7 +100,8 @@ export function useDeleteFolder(onDeleted: () => void) {
           : `${folder.name} stays: ${result.left.slice(0, 3).join(", ")} ${result.left.length === 1 ? "is" : "are"} still in it`, { bad: true });
       } else onDeleted();
       const deleted = result?.undo.length ?? 0;
-      if (deleted > 0) sayDeleted(client, stays ? `${decksCounted(deleted)} deleted` : `${folder.name} and ${decksCounted(deleted)} deleted`, result!.undo);
+      const isGone = (deck: Place) => `${deck.folder}/`.startsWith(`${folder.path}/`) && !result!.errors.some((left) => left["folder"] === deck.folder && left["filename"] === deck.filename);
+      if (deleted > 0) sayDeleted(client, stays ? `${decksCounted(deleted)} deleted` : `${folder.name} and ${decksCounted(deleted)} deleted`, isGone, result!.undo);
       else if (!stays && count > 0) say(`${folder.name} deleted. ${decksCounted(count)} moved to ${folderName(NO_FOLDER)}`);
       else if (!stays) say(`${folder.name} deleted`, { undo: () => bringBack.run(flatFolders([folder])) });
     },
