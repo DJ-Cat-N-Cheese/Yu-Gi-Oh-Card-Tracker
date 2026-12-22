@@ -146,6 +146,13 @@ test("a filter takes several values", async ({ page }) => {
 
 test("drags a card to another area, and out of the deck", async ({ page }) => {
   test.skip(isPhone(page), "with the mouse");
+  // The moment that a slow device hits: the picture has just flown back to where the card came from, and lies over the next one.
+  await page.addInitScript(() => {
+    const animate = Element.prototype.animate;
+    Element.prototype.animate = function (frames, options) {
+      return Array.isArray(frames) && typeof options === "object" ? animate.call(this, [frames.at(-1)!, frames.at(-1)!], { ...options, duration: 2_000 }) : animate.call(this, frames, options);
+    };
+  });
   const folder = await openDeck(page, "Lantern", [1002, 1003, 1003]);
   await card(page, 3).scrollIntoViewIfNeeded();
   const drag = async (to: { x: number; y: number }) => {
