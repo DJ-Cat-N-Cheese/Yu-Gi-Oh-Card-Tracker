@@ -101,7 +101,8 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   const id = printing < 0 ? "" : idOfPrinting(library, printing);
   // A list of cards names a printing for the price only (`by=card`): nobody chose it.
   const chosen = wanted !== undefined && params.get("by") !== "card" && id === printingId(wanted) ? printing : undefined;
-  const { data: pictures, arrived: hasPictures } = useCardPictures(cards.id[card]!);
+  const answer = useCardPictures(cards.id[card]!);
+  const { data: pictures, arrived: hasPictures } = answer;
   const isWide = useMedia("(min-width: 700px)"); // on a phone everything stands below the pictures
   const undo = useUndoEntry();
   const [copy, setCopy] = useState<string>();
@@ -187,7 +188,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
     <Page
       isOld={isOld}
       title={name}
-      beside={<Gallery library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} beside={price && <div className="card-gallery-price">{price}</div>} />}
+      beside={<Gallery answer={answer} library={library} card={card} file={file} printing={chosen} stack={shownStack} onPrinting={(one) => show(one)} beside={price && <div className="card-gallery-price">{price}</div>} />}
       intro={<Facts library={library} card={card} />}
     >
       {!isWide && !hasPictures ? <Loading lines={6} label="Loading the card" /> : (

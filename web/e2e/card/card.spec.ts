@@ -212,24 +212,34 @@ test("the buttons stay where they are when the scans arrive", async ({ page }) =
 });
 
 test("no answer for the pictures: the buttons come all the same, and stay where they are when it arrives late", async ({ page }) => {
-  const { first } = await start(page);
+  const { first, second } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await addScan(page, { card_id: CARD, ...second, colour: BLUE! });
+  const button = page.getByRole("button", { name: "Add copy" });
+  const place = async () => (await button.boundingBox())!.y + (await page.evaluate(() => window.scrollY));
   for (const [address, of] of [[`/cards/${CARD}`, "card"], [at(first), "printing"]] as const) {
     const answer = later();
     await page.route("**/api/v1/card-pictures/**", async (route) => {
       await answer.promise;
-      await route.continue();
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...((await response.json()) as object), open_scans: 1 } });
     });
     await page.goto(address);
-    const button = page.getByRole("button", { name: "Add copy" });
     await expect(button).toBeVisible();
     await expect(page.getByText("Your scans are still loading.")).toBeVisible();
     await page.waitForTimeout(500);
-    const before = (await button.boundingBox())!.y;
+    if (of === "printing") { // another printing makes the gallery anew, but nothing waits a second time
+      const before = await place();
+      await copies(page).getByRole("button", { name: second.set_code }).first().click();
+      await expect(page).toHaveURL(new RegExp(second.set_code));
+      await expect(page.getByText("Your scans are still loading.")).toBeVisible({ timeout: 500 });
+      expect(Math.abs((await place()) - before)).toBeLessThan(2);
+    }
+    const before = await place();
     answer.resolve();
     await expect(strip(page, of).nth(1)).toBeVisible();
-    await expect(page.getByText("Your scans are still loading.")).toHaveCount(0);
-    expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
+    await expect(page.getByText("1 scan waits in Review")).toBeVisible();
+    expect(Math.abs((await place()) - before)).toBeLessThan(2);
     await page.unrouteAll({ behavior: "ignoreErrors" });
   }
 });

@@ -157,6 +157,21 @@ def test_a_collection_made_or_deleted_at_the_same_moment_does_not_stop_the_save(
     assert seen and there(imports)[0].purchase_price is not None
 
 
+def test_a_collection_renamed_while_the_others_are_read_is_counted(imports, monkeypatch):
+    with_entries(imports, {"quantity": 2, "storage_location": "Binder"})
+    results, real, seen = ResultsService(imports.ledger, imports.store), ResultsService._read, []
+    (file,) = imports.store.list_collections()
+
+    def slow(self, name, mark):
+        if not seen:
+            seen.append(name)
+            os.rename(os.path.join(self.store.data_dir, name), os.path.join(self.store.data_dir, "Renamed.json"))
+        return real(self, name, mark)
+
+    monkeypatch.setattr(ResultsService, "_read", slow)
+    assert sum(copies for _, copies in results.owned_copies()) == 2 and seen == [file]
+
+
 def test_an_order_pays_for_the_copies_that_are_there(imports):
     with_entries(imports, {"quantity": 1, "storage_location": "Binder"}, {"quantity": 3, "storage_location": "Box"})
     held, cost = totals(imports)
