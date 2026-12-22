@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.services.exchange_rates import Rate, exchange_rates
 from src.services.ledger.money import BASE_CURRENCY
+from src.services.order_times import Moments
 from src.services.sealed.products import ProductInput
 
 RowKind = Literal["card", "sealed", "accessory", "storage", "unread"]
@@ -101,6 +102,8 @@ class Order(_Stored):
     reference: Optional[str] = None
     seller: str = ""
     date: Optional[str] = None
+    # When it was ordered, paid, sent and arrived, as far as the source says it, and the tracking code.
+    moments: Moments = Field(default_factory=Moments)
     currency: str = "EUR"
     fx_rate: Optional[str] = None
     rates: Dict[str, str] = Field(default_factory=dict)  # of the other currencies among the rows

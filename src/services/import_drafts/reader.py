@@ -34,6 +34,7 @@ from src.services.importers.models import (
 )
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.money import MAX_MINOR, exponent, format_amount
+from src.services.order_times import Moments
 from src.services.sealed.products import type_from_text
 from src.services.sealed.yugioh import CardInput, check_language
 
@@ -43,6 +44,9 @@ MAX_ALTERNATIVES = 20
 MAX_ROWS = 50_000
 MAX_COPIES = 100_000
 MAX_YAML = 3_000_000
+ADDRESSES = "Names and addresses of the seller and the buyer: neither shown nor kept"
+_MOMENTS = {"ordered": "Ordered", "paid": "Paid", "sent": "Sent", "arrived": "Arrived"}
+_REGION = re.compile(r"-(?:KR|JP|AE|CN|TC|SC)$")  # the set in a language of its own; the line names the language too
 IDENTIFIERS = ("name", "set_code", "card_id", "passcode")
 CSV_FIELDS = tuple(CSV_PRESETS["custom"])
 
@@ -123,6 +127,17 @@ def read_date(text: Optional[str]) -> Tuple[Optional[str], str]:
     except ValueError:
         pass
     return (day.isoformat(), "") if day else (None, f"The date {text[:40]!r} could not be read.")
+
+
+def read_moment(text: Optional[str]) -> Tuple[Optional[str], str]:
+    """``"03.11.2026 14:02"`` -> ``"2026-11-03T14:02"``; without a time only the day."""
+    day, note = read_date(text and re.split(r",?\s+(?=\d{1,2}:)", text)[0].replace(" ", ""))
+    time = re.search(r"\s(\d{1,2}):(\d\d)(?::\d\d)?$", text or "")
+    if day is None or time is None:
+        return day, note
+    if int(time.group(1)) > 23 or int(time.group(2)) > 59:
+        return day, f"The time of {text!r} could not be read."
+    return f"{day}T{int(time.group(1)):02d}:{time.group(2)}", note
 
 
 def decode(content: bytes) -> str:
@@ -233,10 +248,16 @@ def _looks_like_csv(text: str) -> bool:
 
 def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> None:
     draft.kind = "cardmarket_order"
+    text, had_addresses = CardmarketParser.without_addresses(text)
+    if had_addresses:
+        draft.ignored_lines.append(ADDRESSES)
     meta = parse_order_meta(text)
     order = draft.order
     order.platform, order.reference, order.seller = "cardmarket", meta.order_id, meta.seller or ""
-    order.date = _warned(draft, "Date of the order", read_date(meta.date_text))
+    said = {name: _warned(draft, label, read_moment(meta.step_texts.get(name))) for name, label in _MOMENTS.items()}
+    order.moments = Moments(**said, tracking=meta.tracking)
+    # The entry goes by the day the money went, as before; only an order that is not paid yet goes by its own day.
+    order.date = _warned(draft, "Date of the order", read_date(meta.date_text)) or (said["ordered"] or "")[:10] or None
     lines = CardmarketParser.parse_order(text)
     _not_too_many(sum(1 for line in lines if line.kind != "text"))
     currencies = Counter(currency_of(line.price_text) for line in lines if line.price_text)
@@ -297,7 +318,7 @@ def _order_row(line: OrderLine, number: int, currency: str, resolver: VariantRes
         row.condition, row.first_edition, row.version_hint = card.set_condition, card.first_edition, card.version_hint
         if card.condition not in CardmarketParser.CONDITION_MAP:
             row.notes.append(f"The condition {card.condition!r} is not known; {row.condition} is assumed.")
-        _match(row, ImportRecord(name=card.name, set_prefix=card.set_prefix, card_number=card.number, quantity=card.quantity,
+        _match(row, ImportRecord(name=card.name, set_prefix=_REGION.sub("", card.set_prefix), card_number=card.number, quantity=card.quantity,
                                  rarity=card.set_rarity, language=row.language), resolver)
     return row
 
