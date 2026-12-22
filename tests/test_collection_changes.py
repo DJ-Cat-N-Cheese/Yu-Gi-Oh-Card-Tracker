@@ -260,7 +260,7 @@ def test_undo_takes_only_ids_that_it_gave(app, log):
         assert answer.status_code in (400, 404, 409, 422), wrong
 
 
-def test_a_stack_that_the_file_lists_twice_is_one_for_who_saw_the_sum(app):
+def test_a_stack_that_the_file_lists_twice_is_one_for_who_saw_the_sum(app, log):
     collection = app.pm.load_collection("Main.json")
     collection.cards[0].variants[0].entries = [CollectionEntry(quantity=2, purchase_price=1), CollectionEntry(quantity=3, purchase_price=2)]
     app.pm.save_collection(collection, "Main.json")
@@ -274,5 +274,5 @@ def test_a_stack_that_the_file_lists_twice_is_one_for_who_saw_the_sum(app):
     assert [stack["quantity"] for stack in changed["changed"]] == [6]
     (stored,) = app.pm.load_collection("Main.json").cards[0].variants[0].entries
     assert (stored.quantity, stored.priced_quantity, stored.purchase_price) == (6, 5, 1.6)
-    assert app.client.post("/api/v1/undo", json={"operation_id": changed["undo_id"]}).status_code == 200
+    _undo(app, changed)
     assert app.client.get("/api/v1/collections/Main.json/compact").json()["entries"]["quantity"] == [5]
