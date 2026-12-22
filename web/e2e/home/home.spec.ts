@@ -125,6 +125,12 @@ test("without cards it says how to begin; all collections count together", async
   await expect(page.getByText("No cards yet")).toBeVisible();
   await expect(part(page, "What you own")).toHaveCount(0);
   await expectAccessible(page);
+  let isHeld = true;
+  await page.route("**/api/v1/app/catalog/**", (route) => (isHeld ? undefined : route.continue()));
+  await page.reload();
+  await expect(page.getByRole("link", { name: "Add by hand" })).toBeVisible();
+  await expect(page.locator(".home-fan")).toHaveCount(0); // no places that go away again
+  isHeld = false;
   const [one, two] = [await makeCollection(page, "One", [DRAGON]), await makeCollection(page, "Two", [KNIGHT])];
   await page.route("**/api/v1/collections", (route) => route.fulfill({ json: { collections: [empty, one, two] } }));
   await ownPreferences(page, { collection: empty, owned_from: "all" });

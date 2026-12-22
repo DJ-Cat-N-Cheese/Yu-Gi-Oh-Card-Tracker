@@ -4,9 +4,9 @@ The browser only ever talks to this server. A picture that is not stored yet is
 fetched here, from the address in the card catalog, and kept. ``?v=`` with the
 picture's version lets the browser keep it for a year; with an old one the
 browser asks again, and gets ``304`` if nothing changed. So it does without one,
-except for cards and flags: those it keeps for a day, and shows for a week more
-while it asks. A person never replaces such a picture; an own artwork gets a new
-number and so a new address. The pictures of sets and storage can be replaced.
+except for cards and flags: those it keeps for an hour, and shows for a week more
+while it asks. A person never replaces such a picture, only the app does when it
+repairs one; an own artwork gets a new number and so a new address. The pictures of sets and storage can be replaced.
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ router = APIRouter(prefix="/media", include_in_schema=False, dependencies=[Depen
 
 IMMUTABLE = "private, max-age=31536000, immutable"
 REVALIDATE = "private, no-cache"
-KEEP = "private, max-age=86400, stale-while-revalidate=604800"
+KEEP = "private, max-age=3600, stale-while-revalidate=604800"
 RETRY_AFTER_SECONDS = 600  # a picture that could not be fetched is not asked for again for this long
 MAX_REMEMBERED_FAILURES = 10_000
 STORAGE_SUFFIXES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",

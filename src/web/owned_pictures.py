@@ -29,8 +29,9 @@ _task: Optional[asyncio.Task] = None
 
 
 def _missing() -> List[int]:
-    """The main picture of each owned card and that of each owned printing, if it is not here."""
+    """The main picture of each owned card and that of each owned printing, if it is not here and the catalog has an address for it."""
     index, wanted = ygo_service.get_card_index(), {}
+    to_be_had = {image.id for card in index.values() for image in card.card_images if image.image_url_small}
     for name in persistence.list_collections():
         try:
             cards = persistence.load_collection(name).cards
@@ -43,7 +44,7 @@ def _missing() -> List[int]:
             for image_id in (main, *(variant.image_id for variant in card.variants)):
                 if image_id:
                     wanted[image_id] = None
-    return [image_id for image_id in wanted if not os.path.isfile(image_manager.get_local_path(image_id))]
+    return [image_id for image_id in wanted if image_id in to_be_had and not os.path.isfile(image_manager.get_local_path(image_id))]
 
 
 async def fetch_missing() -> int:
