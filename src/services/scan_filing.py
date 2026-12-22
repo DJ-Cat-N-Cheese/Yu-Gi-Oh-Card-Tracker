@@ -20,7 +20,7 @@ from src.core.actor_context import Actor, acting_as
 from src.core.utils import generate_variant_id
 from src.services.ledger.model import Hold, Pull, Transaction
 from src.services.scan_session import NO_PRODUCT, STORE, ScanItem, ScanSession, SessionError, summary_of
-from src.services.sealed.matching import Suggestion
+from src.services.sealed.matching import TICKED, Suggestion
 from src.services.sealed.openings import Assignment
 from src.services.sealed.yugioh import CardInput
 
@@ -68,6 +68,7 @@ class OpeningFiler:
         self.session, self.scanner = session, scanner
         self._looked: Dict[str, Tuple[int, Any]] = {}  # card -> what was known when it fitted nowhere, or its place was kept
         self._closed: Dict[str, List[Any]] = {}  # card -> products it could come from that are still marked as sealed
+        self._ticked = (-1, 0)  # entries in the ledger, cards ticked off
         self._again_at = 0.0
         session.file_cards = self.step
         session.to_be_filed = self.waiting
@@ -94,7 +95,14 @@ class OpeningFiler:
         running, settings = self._running(), self.session.state.settings
         if not running and not self._sealed():
             return None
-        return (tuple(sorted(running)), self.openings.scanning_into(), tuple(settings.not_from), settings.collection)
+        return (tuple(sorted(running)), self._ticks(), self.openings.scanning_into(), tuple(settings.not_from), settings.collection)
+
+    def _ticks(self) -> int:
+        """How many cards were ticked off. One that was scanned before can be among them."""
+        written = len(self.ledger.journal.operations)
+        if self._ticked[0] != written:
+            self._ticked = written, sum(1 for pull in self.ledger.records("pull", Pull).values() if (pull.source_ref or "").startswith(TICKED))
+        return self._ticked[1]
 
     def _order(self, situation: Any) -> List[ScanItem]:
         """Cards that still have to be looked at. The rest waits for one that is still being read."""
@@ -186,6 +194,10 @@ class OpeningFiler:
             found = self.suggestion(item)
             self._closed[item.id] = list(found.closed)
             fits = {one.opening_id for one in found.candidates}
+            if found.ticked and not fits and not found.orders:
+                self.session.ask_product(item, f"It is ticked off in {found.ticked}, so your collection has it already. Discard this scan, "
+                                               "or say \"Not from a product\" if it is one more copy.")
+                return True
             if found.decision == "auto" and found.opening_id not in fits or not fits and not found.orders and found.decision != "assigned":
                 self._looked[item.id] = seen  # it is from no opened product, and is saved with the others
                 return False
@@ -193,7 +205,7 @@ class OpeningFiler:
                 self._looked[item.id] = seen  # an order alone does not take cards out of the list
                 return False
             if found.decision == "choose":
-                self.session.ask_product(item, "You took this card out before." if len(fits) <= 1 and not found.orders else "")
+                self.session.ask_product(item, found.note)
                 return True
         try:
             saved = self._save(item)
@@ -259,8 +271,15 @@ class OpeningFiler:
             else:
                 done = self.openings.move(ids, opening_id, pack=pack)
         if done.operation_id:
-            self.session.note_operation(summary_of("Moved", items), done.operation_id, ids)
+            self._note(summary_of("Moved", items), done.operation_id, ids)
         return done.operation_id
+
+    def _note(self, summary: str, operation_id: str, item_ids: Sequence[str]) -> None:
+        """For Undo on this page. The change is saved by now, so a full disk must not make it look refused."""
+        try:
+            self.session.note_operation(summary, operation_id, item_ids)
+        except OSError as error:
+            logger.warning("A change is saved, but not in the undo list of the scan page (%s)", type(error).__name__)
 
     @staticmethod
     def _refuse_changed(items: Sequence[ScanItem], seen: Mapping[str, int]) -> None:
@@ -286,15 +305,17 @@ class OpeningFiler:
             return item, ""
         self.session.refuse_contradiction(item, changes.get("card_id", item.card_id), changes.get("set_code", item.set_code), changes.get("language", item.language))
         before = {name: getattr(item, name) for name in changes}
-        _, operation_id, _ = self.scanner.correct(item.id, card_of(item, **changes), follow=self._change(item, changes), undo_follow=self._change(item, before))
-        self.session.note_operation(summary_of("Changed", [item]), operation_id, [item.id])
+        # The copy may have another condition by now. What nobody changed here stays as it is there.
+        said = card_of(item, **changes).model_copy(update={name: None for name in ("condition", "first_edition", "language") if name not in changes})
+        _, operation_id, _ = self.scanner.correct(item.id, said, follow=self._change(item, changes), undo_follow=self._change(item, before))
+        self._note(summary_of("Changed", [item]), operation_id, [item.id])
         return self.session.item(item_id), operation_id
 
     def take_out(self, item_id: str, revision: int) -> str:
         """It should not have been saved, for example because it was scanned twice: out of the collection and its pack."""
         item = self._filed(item_id, revision)
         _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}))
-        self.session.note_operation(summary_of("Removed", [item]), operation_id, [item.id])
+        self._note(summary_of("Removed", [item]), operation_id, [item.id])
         return operation_id
 
     @staticmethod

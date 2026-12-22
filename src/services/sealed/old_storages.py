@@ -81,20 +81,41 @@ def find() -> List[OldStorage]:
     return out
 
 
+class Kept(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    collection: CollectionFile = Field(min_length=1, max_length=200)
+    storage: str = Field(min_length=1, max_length=300)
+
+
+def _named(collection: Collection, filename: str, name: str) -> StorageDefinition:
+    named = [s for s in collection.storage_definitions if s.name == name]
+    if not named:
+        raise NotFoundError(f"storage {name} not found")
+    if len(named) > 1:
+        raise ConflictError(f"{filename} has {len(named)} storages called {name}; rename them first")
+    if named[0].type != OLD_TYPE:
+        raise ConflictError(f"{name} is no storage of the type \"{OLD_TYPE}\" any more")
+    return named[0]
+
+
+def keep(data: Kept, *, request_id: Optional[str] = None) -> Outcome:
+    """It is a storage and nothing else: a box from now on, so nobody is asked about it again."""
+    def prepare(collection: Collection) -> Parts:
+        _named(collection, data.collection, data.storage).type = "Box"
+        return Parts(summary=f"{data.storage} stays a storage")
+
+    done = combined.operations.run("keep storage", prepare, collection=data.collection, request_id=request_id, payload=data, uses_ledger=False)
+    return Outcome(done.result, done.operation_id, done.replayed)
+
+
 def convert(data: Conversion, *, request_id: Optional[str] = None) -> Outcome:
     """Product, stock and storage in one operation with one undo."""
     products = sealed.product_service
     ledger = combined.operations.ledger
 
     def prepare(collection: Collection) -> Parts:
-        named = [s for s in collection.storage_definitions if s.name == data.storage]
-        if not named:
-            raise NotFoundError(f"storage {data.storage} not found")
-        if len(named) > 1:
-            raise ConflictError(f"{data.collection} has {len(named)} storages called {data.storage}; rename them first")
-        storage = named[0]
-        if storage.type != OLD_TYPE:
-            raise ConflictError(f"{data.storage} is no storage of the type \"{OLD_TYPE}\" any more")
+        storage = _named(collection, data.collection, data.storage)
         cards, warnings = _cards_in(collection, storage.name), []
         if cards:
             storage.type = "Box"

@@ -51,4 +51,7 @@ class ScanTarget:
         """A card was assigned: the session goes on."""
         data = self._read()
         if data and time.time() - data["used_at"] > TOUCH_SECONDS:
-            self.set(data["opening_id"])
+            try:
+                self.set(data["opening_id"])
+            except OSError as error:  # the card itself is saved; losing this costs one tap
+                logger.warning("It is not noted that the product to scan into is still in use (%s)", type(error).__name__)

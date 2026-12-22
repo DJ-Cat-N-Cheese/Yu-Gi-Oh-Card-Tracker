@@ -2705,7 +2705,8 @@ export interface paths {
         put?: never;
         /**
          * Tick Contents
-         * @description Tick cards off the list of fixed contents (structure decks, promos) without scanning them.
+         * @description Tick cards off the list of fixed contents (structure decks, promos) without scanning them. Cards that were scanned
+         *     into this product already are not on the list any more, so nothing is added twice.
          */
         post: operations["tick_contents_api_v1_openings__opening_id__contents_post"];
         delete?: never;
@@ -2726,7 +2727,7 @@ export interface paths {
         /**
          * Finish Opening
          * @description Settle the cost. 409 ``not_all_recorded`` says how many packs and cards are missing; then send
-         *     ``packs_left`` and ``accept_missing_cards``.
+         *     ``packs`` (a number for each answer) or ``packs_left`` (one answer for all), and ``accept_missing_cards``.
          */
         post: operations["finish_opening_api_v1_openings__opening_id__finish_post"];
         delete?: never;
@@ -4032,6 +4033,26 @@ export interface paths {
          * @description Turn one such storage into sealed stock: product, copies and storage in one operation with one undo.
          */
         post: operations["convert_old_storage_api_v1_sealed_old_storages_convert_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sealed/old-storages/keep": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Keep Old Storage
+         * @description It is no sealed product: the storage becomes a box and is not listed any more. One undo.
+         */
+        post: operations["keep_old_storage_api_v1_sealed_old_storages_keep_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7571,6 +7592,8 @@ export interface components {
             slots?: {
                 [key: string]: number;
             } | null;
+            /** @description Also add the copies to this collection, as one operation with one undo. Without it they are only recorded in the opening */
+            into?: components["schemas"]["NewCopiesInput"] | null;
         };
         /**
          * Conversion
@@ -9536,6 +9559,13 @@ export interface components {
             /** Ended At */
             ended_at?: string | null;
         };
+        /** Kept */
+        Kept: {
+            /** Collection */
+            collection: string;
+            /** Storage */
+            storage: string;
+        };
         /** KeptCard */
         KeptCard: {
             /** Card Id */
@@ -10214,6 +10244,35 @@ export interface components {
             card_id: number;
             /** Picture Id */
             picture_id: number;
+        };
+        /**
+         * NewCopiesInput
+         * @description Where the copies go and what they are.
+         */
+        NewCopiesInput: {
+            /**
+             * Collection
+             * @description File name
+             */
+            collection: string;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Condition
+             * @default Near Mint
+             * @enum {string}
+             */
+            condition: "Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged";
+            /**
+             * Language
+             * @description A set code of another language is changed to this one. Default: the language of the opened product, else the one the set code names, else EN
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @default false
+             */
+            first_edition: boolean;
         };
         /** NotOwnedOut */
         NotOwnedOut: {
@@ -11707,6 +11766,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Stored In
+             * @description Where the copies are, in the owner's words. In a change, null keeps what was said
+             */
+            stored_in?: string | null;
         };
         /** ProductLink */
         ProductLink: {
@@ -14710,6 +14774,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Stored In
+             * @description Where the copies are, in the owner's words. In a change, null keeps what was said
+             */
+            stored_in?: string | null;
             /** Id */
             id: string;
             /** Origin */
@@ -27093,6 +27162,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StockChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    keep_old_storage_api_v1_sealed_old_storages_keep_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Kept"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChangeOut"];
                 };
             };
             /** @description The request was refused */

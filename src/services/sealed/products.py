@@ -12,11 +12,12 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Literal, Optional, Protocol
+from typing import Any, Dict, List, Literal, Mapping, Optional, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.services.ledger.model import ItemRef, Transaction, Valuation
+from src.services.ledger.money import portion
 from src.services.ledger.service import (
     Amount, ConflictError, Draft, LedgerService, LineInput, NotFoundError, Outcome, TransactionInput, ledger_service,
     new_id,
@@ -65,6 +66,7 @@ class ProductInput(BaseModel):
     fixed_cards: List[FixedCard] = Field(default_factory=list, max_length=500)
     external_ids: Dict[str, str] = Field(default_factory=dict)
     note: str = Field("", max_length=2000)
+    stored_in: Optional[str] = Field(None, max_length=200, description="Where the copies are, in the owner's words. In a change, null keeps what was said")
 
     @field_validator("name")
     @classmethod
@@ -148,6 +150,20 @@ class Stock:
     price: Optional[Valuation] = None
 
 
+def closed_quote(products: Mapping[str, SealedProduct], item: ItemRef, day: str) -> Valuation:
+    """What a closed product is worth. A loose pack without a price of its own counts as its share of the product it is from."""
+    own, pack = prices.price_adapter.quote(item, day), products.get(item.key) if item.kind == "sealed" else None
+    if own.amount is not None or pack is None or pack.type != "booster_pack":
+        return own
+    boxes = [p for p in products.values() if p.contains_product_id == pack.id and p.packs_per_box and p.type != "case"]
+    for box in sorted(boxes, key=lambda p: (p.name.lower(), p.id)):
+        whole = prices.price_adapter.quote(box.item(item.facets.get("language")), day)
+        if whole.amount is not None:
+            share = {name: None if getattr(whole, name) is None else portion(getattr(whole, name), box.packs_per_box, 0, 1) for name in ("amount", "low", "high")}
+            return whole.model_copy(update={**share, "confidence": "low", "notes": [*whole.notes, f"A share of the price of {box.name}."]})
+    return own
+
+
 def _with_items(data: ProductInput, draft: Draft) -> ProductInput:
     from src.services.sealed.items import complete_item
 
@@ -195,6 +211,8 @@ class ProductService:
                 values[name], origin[name] = known[name], "catalog"
             elif name in by_type:
                 values[name], origin[name] = by_type[name], "product type"
+        if data.stored_in is None and old is not None:  # from a client that does not know it
+            values["stored_in"] = old.stored_in
         return SealedProduct(**values, id=old.id if old else new_id("sp-"), origin=origin)
 
     def _check(self, draft: Draft, product: SealedProduct) -> None:
@@ -307,7 +325,7 @@ class ProductService:
                 row.known_cost = None
         if with_prices and day:
             for row in rows.values():
-                row.price = prices.price_adapter.quote(row.product.item(), day)
+                row.price = closed_quote(products, row.product.item(), day)
         return sorted(rows.values(), key=lambda r: r.product.name.lower())
 
 

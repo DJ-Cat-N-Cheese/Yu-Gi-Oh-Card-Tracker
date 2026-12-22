@@ -35,6 +35,10 @@ from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import CardInput, check_language, same_language, same_printing, set_prefix
 
 
+class StateChanged(ConflictError):
+    """It is no longer as the caller saw it, so the same request can never succeed."""
+
+
 class MissingValues(ValueError):
     """The product's contents are not known yet; ``fields`` must be entered once."""
 
@@ -352,8 +356,8 @@ class OpeningService:
         if language is not None:
             lots = [lot for lot in lots if same_language(lot.item.facets.get("language")) in (None, language)]
         if not lots:
-            raise ConflictError(f"no sealed copy of {product.name} is in stock"
-                                + (f" in {language}" if language else "") + "; add it first")
+            raise StateChanged(f"no sealed copy of {product.name} is in stock"
+                               + (f" in {language}" if language else "") + "; add it first")
         lots, ordered = [lot for lot in lots if lot.on_hand > 0], lots
         if not lots:
             raise ConflictError(f"{product.name} is still on its way; confirm first that it arrived", ordered[0].transaction_id)
@@ -649,7 +653,7 @@ class OpeningService:
             if tx is None or tx.type != "open":
                 raise NotFoundError(f"opening {opening_id} not found")
             if tx.open.finished:
-                raise ConflictError("this opening is already finished")
+                raise StateChanged("this opening is already finished")
         self.target.set(opening_id)
         return opening_id
 
@@ -793,7 +797,9 @@ class OpeningService:
             [pull] = self._selected(draft, [pull_id])
             tx = self._opening(draft, pull.opening_id)
             if card is not None:
+                was = pull.item.facets  # what is not said stays as it is
                 pull.item = card.item()
+                pull.item.facets = {**{name: value for name, value in was.items() if name in ("condition", "edition", "language")}, **pull.item.facets}
                 self._correct_uses(draft, pull)
                 state = self._state(draft, tx, [pull.id])
                 if state.info.fixed_slots and pull.unit == 0:
@@ -919,7 +925,15 @@ class OpeningService:
 
     def tick_fixed(self, opening_id: str, slots: Optional[Dict[str, int]] = None, *,
                    request_id: Optional[str] = None) -> Outcome:
-        """Record cards from the list of fixed contents without scanning them (default: all that are left)."""
+        """Record cards from the list of fixed contents without scanning them (default: all that are left). Only in the
+        ledger; ``OpeningScanner.tick`` also puts the copies into a collection."""
+        return self.ledger.run("tick contents", self.ticking(opening_id, slots), summary=lambda r: f"Ticked off {_count(len(r['pull_ids']), 'card')}",
+                               request_id=request_id, payload=[opening_id, slots], entity="opening", action="create")
+
+    def ticking(self, opening_id: str, slots: Optional[Dict[str, int]] = None,
+                copy_of: Optional[Callable[[ItemRef, int, Optional[str]], Tuple[ItemRef, str]]] = None) -> Callable[[Draft], Dict[str, Any]]:
+        """The change :meth:`tick_fixed` makes; also a part of a combined operation. ``copy_of(item, number, language of the
+        opened product)`` names the copy that goes into a collection, and its ``source_ref``."""
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
             state = self._state(draft, tx)
@@ -935,21 +949,22 @@ class OpeningService:
                     raise NotFoundError(f"no entry {slot} on the list of contents")
                 left = entries[slot]["quantity"] - state.slot_counts[slot]
                 if slots is not None and wanted > left:
-                    raise ConflictError(f"only {left} left of {entries[slot]['item']['label']}")
+                    raise StateChanged(f"only {left} left of {entries[slot]['item']['label']}")
                 for _ in range(min(wanted, left)):
                     pull = Pull(id=new_id("p-"), seq=draft.seq, order=len(added), opening_id=tx.id, item=entries[slot]["item"], unit=0,
                                 slot=slot, assigned_by="checklist", reasons=["Ticked off the list of contents."],
                                 created_at=draft.now)
                     language = tx.open.plan.get("language")
-                    if language:
+                    if copy_of is not None:
+                        pull.item, pull.source_ref = copy_of(pull.item, len(added), same_language(language))
+                    elif language:
                         pull.item.facets.setdefault("language", language)
                     pull.valuation = self._value(pull.item, tx.date, None)
                     draft.put("pull", pull.id, pull)
                     added.append(pull.id)
             return {"id": tx.id, "pull_ids": added}
 
-        return self.ledger.run("tick contents", change, summary=lambda r: f"Ticked off {_count(len(r['pull_ids']), 'card')}",
-                               request_id=request_id, payload=[opening_id, slots], entity="opening", action="create")
+        return change
 
     @staticmethod
     def _list_from_product(draft: Draft, tx: Transaction) -> bool:
@@ -1107,7 +1122,7 @@ class OpeningService:
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
             if tx.open.finished:
-                raise ConflictError("this opening is already finished")
+                raise StateChanged("this opening is already finished")
             if given.cards_per_pack is not None:
                 tx.open.unit_size = given.cards_per_pack
             self._size_from_product(draft, tx)
@@ -1157,7 +1172,7 @@ class OpeningService:
             return ClosedPacks(**{_ONE_ANSWER[given.packs_left]: packs}) if packs and given.packs_left else ClosedPacks()
         said = given.packs.taken + given.packs.not_scanned
         if said != packs:
-            raise ConflictError(f"{_count(packs, 'pack')} not opened yet, but the answer is for {said}")
+            raise StateChanged(f"{_count(packs, 'pack')} not opened yet, but the answer is for {said}")
         return given.packs
 
     @staticmethod
@@ -1183,7 +1198,7 @@ class OpeningService:
         def change(draft: Draft) -> Dict[str, Any]:
             tx = self._opening(draft, opening_id)
             if not tx.open.finished:
-                raise ConflictError("this opening is still running")
+                raise StateChanged("this opening is still running")
             tx.open.finished, tx.open.finished_on = False, None
             draft.put_transaction(tx)
             return {"id": tx.id}
@@ -1207,6 +1222,10 @@ class OpeningService:
                                request_id=request_id, payload=opening_id, entity="opening", action="delete")
 
     # ------------------------------------------------------------------ reading
+    def name_of(self, opening_id: str) -> str:
+        tx = self.view(opening_id).transaction
+        return tx.open.plan.get("product_name") or tx.lines[0].item.label
+
     def view(self, opening_id: str) -> OpeningView:
         found = self.views([opening_id])
         if not found:

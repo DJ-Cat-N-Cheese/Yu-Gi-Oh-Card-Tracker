@@ -29,7 +29,7 @@ from src.services.ledger.service import (
 from src.services.purchase_orders import KIND as ORDER, OrderRecord
 from src.services.sealed import prices
 from src.services.sealed.openings import OpeningService
-from src.services.sealed.products import SealedProduct
+from src.services.sealed.products import SealedProduct, closed_quote
 from src.services.sealed.yugioh import GAME, CardInput, set_prefix
 
 from src.services.stack_history import Departures, moment_of
@@ -93,14 +93,14 @@ class State:
     def quote(self, item: ItemRef) -> Valuation:
         found = self._quotes.get(identity(item))
         if found is None:
-            found = self._quotes[identity(item)] = prices.price_adapter.quote(item, self.day)
+            found = self._quotes[identity(item)] = closed_quote(self.products, item, self.day)
             if found.rule:
                 self.rules.add(found.rule)
         return found
 
     def pack_value(self, tx: Transaction, left: int) -> PackValue:
         """What the packs still closed would bring: loose packs if they have a price, else a share of the closed product."""
-        return OpeningService.pack_value(self.products, tx, left, self.day, self.quote)
+        return OpeningService.pack_value(self.products, tx, left, self.day, lambda item: prices.price_adapter.quote(item, self.day))
 
     def set_of(self, item: ItemRef) -> Tuple[str, str]:
         if item.kind == "card":
@@ -292,7 +292,9 @@ class ResultsService:
             if row["undone"] or row["undoes"] or row["state"] != "done" or not row["collection"]:
                 continue
             result = row["result"]
-            if result.get("source_ref"):
+            if result.get("copies"):  # ticked off together
+                scans.update(dict.fromkeys(result["copies"], today(row)))
+            elif result.get("source_ref"):
                 scans[result["source_ref"]] = today(row) if result.get("copy") and not result["copy"].get("gone") else None
             elif result.get("transaction_id"):
                 imports[result["transaction_id"]] = today(row)
