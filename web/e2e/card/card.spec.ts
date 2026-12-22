@@ -108,7 +108,7 @@ test("copies are edited in place, with one Undo", async ({ page }) => {
 });
 
 test("the printings can be searched, and a copy added to one", async ({ page }) => {
-  const { second } = await start(page);
+  const { first, second } = await start(page);
   await page.goto(`/cards/${CARD}`);
   await page.getByRole("tab", { name: /^Printings/ }).click();
   await expect(page).toHaveURL(/tab=printings/);
@@ -116,6 +116,11 @@ test("the printings can be searched, and a copy added to one", async ({ page }) 
   const form = page.getByRole("dialog", { name: "Add copy" });
   await expect(form.getByLabel("Printing")).toContainText(second.set_code);
   await expect(form.getByLabel("1st edition")).not.toBeChecked();
+  // Another one opened while the window is still closing: it is about that printing, not the one before.
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await page.getByRole("button", { name: `Add a copy of ${first.set_code}` }).first().dispatchEvent("click");
+  await expect(form.getByLabel("Printing")).toContainText(first.set_code);
+  expect(await form.getByLabel("Printing").evaluate((field: HTMLSelectElement) => field.selectedOptions[0]!.text)).toContain(first.set_code);
   await form.getByRole("button", { name: "Cancel" }).click();
   await expect(form).toHaveCount(0);
   await page.getByRole("tab", { name: "Card text" }).click();
