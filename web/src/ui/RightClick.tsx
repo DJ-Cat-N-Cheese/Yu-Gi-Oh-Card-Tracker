@@ -1,14 +1,12 @@
 import { type ReactNode, useEffect, useEffectEvent, useRef } from "react";
 
-import { pressedHere } from "./onePlace";
-
 const TEXT = "input:not([type=checkbox]), textarea, select, [contenteditable]";
+/** Presses that follow each other faster than this belong together. */
+const SERIES_MS = 500;
 
 interface RightClickProps {
   /** Does it, and says whether there was something to do it with. */
   run: (target: Element) => boolean;
-  /** Which card a part of the page belongs to, from what stands in the page: fast presses only count for the first one. */
-  whatIs: (target: Element) => string | undefined;
   className?: string;
   children: ReactNode;
 }
@@ -18,20 +16,29 @@ interface RightClickProps {
  * for the menu key and for a finger that is held, the browser shows its own menu. An extra: the page must offer the same
  * with buttons.
  */
-export function RightClick({ run, whatIs, className, children }: RightClickProps) {
+export function RightClick({ run, className, children }: RightClickProps) {
   const place = useRef<HTMLDivElement>(null);
+  const last = useRef(-SERIES_MS);
   const latest = useEffectEvent((event: MouseEvent, target: Element) => {
-    if (!run(target)) return;
-    event.preventDefault();
-    pressedHere(event, whatIs);
+    const isSeries = event.timeStamp - last.current < SERIES_MS;
+    // Fast presses go on where the last copy has just gone; the browser's menu would be in the way there.
+    if (run(target) || isSeries || target.closest(".kept-place")) {
+      event.preventDefault();
+      last.current = event.timeStamp;
+    }
   });
   useEffect(() => {
     const element = place.current!;
     let byMouse = false;
-    const down = ({ pointerType }: PointerEvent) => { byMouse = pointerType === "mouse"; };
+    let pressed: EventTarget | null = null;
+    const down = ({ pointerType, target }: PointerEvent) => {
+      byMouse = pointerType === "mouse";
+      pressed = target;
+    };
     const key = () => { byMouse = false; };
     const menu = (event: MouseEvent) => {
-      if (byMouse && event.target instanceof Element && !event.target.closest(TEXT)) latest(event, event.target);
+      // What was under the mouse when the button went down; some systems report this only when it comes up.
+      if (byMouse && pressed instanceof Element && !pressed.closest(TEXT)) latest(event, pressed);
     };
     element.addEventListener("pointerdown", down, true);
     element.addEventListener("keydown", key, true);

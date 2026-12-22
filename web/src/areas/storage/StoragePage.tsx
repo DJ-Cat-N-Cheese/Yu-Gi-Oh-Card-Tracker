@@ -80,7 +80,7 @@ function StorageView({ name }: { name: string }) {
   const remember = useRememberChoice();
   const [hasSigns, setSigns] = useChoice("storage.signs", true);
   const overview = useQuery(overviewQuery).data;
-  const { module: more, failed } = windows.useLater(window_ !== undefined);
+  const { module: more, failed } = windows.useWindows(window_ !== undefined);
   const move = useMove();
   const remove = useDeleteStorage(file, () => void navigate("/storage", { replace: true }));
 
@@ -274,6 +274,7 @@ function StorageView({ name }: { name: string }) {
     pick(undefined);
     put({ look: next === "list" ? "list" : undefined });
   };
+  const keyOfRow = (row: number) => keyOf(collection, result.stack[row]!);
   const parts = (row: number): RowParts => {
     const stack = result.stack[row]!;
     const printing = stacks.printing[stack]!;
@@ -295,8 +296,8 @@ function StorageView({ name }: { name: string }) {
   const list = result.totals.rows === 0
     ? <NothingHere elsewhere={elsewhere} filtered={isFiltered} name={name} kind={tab === ALL ? kind : "section"} onClear={clear} />
     : asList
-      ? <CardLines id={`storage-${name}`} library={library} result={result} parts={parts} goTo={goTo} />
-      : <StackWall id={`storage-${name}-${tab}`} library={library} result={result} parts={parts} lifts={!picked && !elsewhere && sections.length > 0} goTo={goTo} />;
+      ? <CardLines id={`storage-${name}`} library={library} result={result} parts={parts} keyAt={keyOfRow} goTo={goTo} />
+      : <StackWall id={`storage-${name}-${tab}`} library={library} result={result} parts={parts} keyAt={keyOfRow} lifts={!picked && !elsewhere && sections.length > 0} goTo={goTo} />;
   const inSection = (test: (section: string | undefined) => boolean) => copiesIn(library, inside.filter((stack) => test(readSection(stacks.position[stack])))).toLocaleString("en-US");
   const tabs = [
     { value: ALL, label: <>All <small>{inSection(() => true)}</small></>, content: tab === ALL && list },
@@ -394,7 +395,7 @@ function StorageView({ name }: { name: string }) {
             ]}
           />
         </div>
-        <RightClick run={rightClick} whatIs={whatIs} className="storage-cards"><LargePicture>
+        <RightClick run={rightClick} className="storage-cards"><LargePicture>
           {asPages ? (
             <BinderPages
               library={library}
@@ -484,11 +485,6 @@ function StorageView({ name }: { name: string }) {
 /** The key of the stack that a picture or a line shows. */
 const keyAt = (target: Element): string | undefined =>
   (target.closest<HTMLElement>("[data-stack]") ?? target.closest(".lines-list li")?.querySelector<HTMLElement>("[data-stack]"))?.dataset.stack;
-/** The same for a slot: with what is in it, because it stays when that has gone. */
-const whatIs = (target: Element): string | undefined => {
-  const slot = target.closest<HTMLElement>("[data-slot]");
-  return slot ? `${slot.dataset.slot}: ${slot.dataset.holds}` : keyAt(target);
-};
 
 function DropLabel({ place, children }: { place: string; children: ReactNode }) {
   return <span className="storage-tab" {...useDrop(place)}>{children}</span>;

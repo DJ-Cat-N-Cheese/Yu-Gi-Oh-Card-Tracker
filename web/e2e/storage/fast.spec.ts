@@ -42,8 +42,8 @@ test("fast right clicks in a box only take copies of the first card, as a pictur
   await expect(tiles).toHaveCount(5);
   await expect.poll(() => count(page, file, "Staples - x2")).toBe(5);
   expect(await count(page, file, ": - - x2")).toBe(1);
-  // The place counts again after a moment ...
-  await page.waitForTimeout(1300);
+  // The place of the first card closes after a moment, and then the next press means the card that is there now ...
+  await expect(page.locator(".kept-place")).toHaveCount(0);
   await presses(page, 1, 0, "right");
   await expect.poll(() => count(page, file, "Staples - x1")).toBe(1);
   // ... and at once for another card when the mouse has moved there.
@@ -105,9 +105,9 @@ test("in the whole collection fast presses stay with the first card: right butto
     await route.continue();
   });
   await goTo(page, lines.first().getByRole("button", { name: "One less" }));
-  await presses(page, 2, 50, "left");
+  await presses(page, 12, 200, "left"); // some before the line goes, some after it
   await expect(lines).toHaveCount(5);
-  await presses(page, 1, 700, "left");
+  await page.waitForTimeout(700);
   expect(await count(page, file, "x2")).toBe(5);
   await page.unroute("**/entries?*");
 
@@ -166,4 +166,118 @@ test("Undo of the last copy, pressed before the answer is there, brings it back"
   expect((await (await taken).json()) as unknown).toMatchObject({ removed: [expect.any(String)] });
   await expect.poll(async () => (await places(page, file)).length).toBe(1);
   await expect(line.getByRole("textbox")).toHaveValue("1");
+});
+
+/** Nothing is empty any more, so the next card stands where the last one was. */
+const closed = (page: Page) => expect(page.locator(".kept-place")).toHaveCount(0);
+
+test("a press at the same place counts as soon as the next card is there", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 5);
+  const file = await stored(page, "Slow", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy, storage: "Staples" })));
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(5);
+  await goTo(page, tiles.first().locator(".art"));
+  for (const left of [4, 3, 2, 1]) {
+    await presses(page, 1, 0, "right");
+    await expect(tiles).toHaveCount(left);
+    await closed(page);
+  }
+  await expect.poll(() => count(page, file, ": Staples")).toBe(1);
+
+  await page.goto("/add/collection");
+  const lines = main(page).getByRole("list", { name: "Copies" }).getByRole("listitem");
+  await expect(lines).toHaveCount(5);
+  await goTo(page, lines.first().getByRole("button", { name: "One less" }));
+  for (const left of [4, 3, 2, 1]) {
+    await presses(page, 1, 0, "left");
+    await expect(lines).toHaveCount(left);
+    await closed(page);
+  }
+  await expect.poll(async () => (await places(page, file)).length).toBe(1);
+});
+
+test("fast presses do not reach the next card when the hand slips", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse");
+  const copies = await demoCopies(page, 6);
+  const file = await stored(page, "Slips", [{ name: "Staples", type: "Box" }], copies.map((copy) => ({ copy: { ...copy, quantity: 2 }, storage: "Staples" })));
+  const others = async () => (await places(page, file)).filter((one) => one.includes("Staples - x2")).length;
+  /** Presses with a step of so many pixels after each. */
+  const slipping = async (element: Locator, pixels: number, button: "left" | "right") => {
+    const [x, y] = await middle(element);
+    await page.mouse.move(x - 30, y - 5);
+    for (let press = 0; press < 12; press++) {
+      await page.mouse.move(x + (press % 2 ? pixels : 0), y);
+      await presses(page, 1, 120, button);
+    }
+  };
+  await openSignedIn(page, "/storage/Staples");
+  const tiles = page.locator(".wall:not(.wall--measure) .tile");
+  await expect(tiles).toHaveCount(6);
+  await slipping(tiles.first().locator(".art"), 6, "right");
+  await expect.poll(others).toBe(5);
+  await closed(page);
+  await slipping(tiles.first().locator(".art"), 15, "right");
+  await expect.poll(others).toBe(4);
+  await page.waitForTimeout(500);
+  expect(await others()).toBe(4);
+
+  await page.goto("/add/collection?storages=Staples");
+  const lines = main(page).getByRole("list", { name: "Copies" }).getByRole("listitem");
+  await expect(lines).toHaveCount(4);
+  await slipping(lines.first().getByRole("button", { name: "One less" }), 5, "left");
+  await expect(lines).toHaveCount(3);
+  await page.waitForTimeout(700);
+  expect(await others()).toBe(3);
+});
+
+test("with a finger fast taps on minus stay with the first line", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a finger");
+  const copies = await demoCopies(page, 4);
+  const file = await stored(page, "Taps", [], copies.map((copy) => ({ copy: { ...copy, quantity: 2 }, storage: null })));
+  await openSignedIn(page, "/add/collection");
+  const lines = main(page).getByRole("list", { name: "Copies" }).getByRole("listitem");
+  await expect(lines).toHaveCount(4);
+  const [x, y] = await middle(lines.first().getByRole("button", { name: "One less" }));
+  for (let tap = 0; tap < 12; tap++) {
+    await page.touchscreen.tap(x + (tap % 3) * 5, y);
+    await page.waitForTimeout(120);
+  }
+  await expect(lines).toHaveCount(3);
+  await page.waitForTimeout(700);
+  expect(await count(page, file, "x2")).toBe(3);
+  await closed(page);
+  await page.touchscreen.tap(x, y);
+  await expect.poll(() => count(page, file, "x1")).toBe(1);
+});
+
+test("plus while the last copy is being saved brings it back and counts, every press", async ({ page }) => {
+  const [copy] = await demoCopies(page, 1);
+  const file = await stored(page, "Back", [], [{ copy: copy!, storage: null }]);
+  await openSignedIn(page, "/add/collection");
+  const line = main(page).getByRole("list", { name: "Copies" }).getByRole("listitem").first();
+  await page.route("**/entries?*", async (route) => {
+    const answer = await route.fetch(); // the news of it may be here before the answer
+    await new Promise((done) => setTimeout(done, 1500));
+    await route.fulfill({ response: answer });
+  });
+  const sent = page.waitForRequest((request) => request.method() === "PATCH" && request.url().includes("/entries"));
+  await line.getByRole("button", { name: "One less" }).click();
+  await sent;
+  for (let press = 1; press <= 8; press++) {
+    await line.getByRole("button", { name: "One more" }).click();
+    await expect(line.getByRole("textbox")).toHaveValue(`${press}`);
+    await page.waitForTimeout(250); // some before the answer, some after it
+  }
+  await expect.poll(async () => (await places(page, file)).map((one) => one.split(" ").at(-1)), { timeout: 20_000 }).toEqual(["x8"]);
+  await expect(line.getByRole("textbox")).toHaveValue("8");
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
+test("the search finds the name of a section", async ({ page }) => {
+  const copies = await demoCopies(page, 3);
+  await stored(page, "Sections", [{ name: "Staples", type: "Box" }], copies.map((copy, at) => ({ copy, storage: "Staples", ...(at === 0 && { position: "Div: Hand traps" }) })));
+  await openSignedIn(page, "/cards?q=traps");
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toHaveCount(1);
 });

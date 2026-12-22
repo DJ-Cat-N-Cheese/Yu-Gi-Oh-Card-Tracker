@@ -53,6 +53,7 @@ test("search, order and limits stand in the address", async ({ page }) => {
   await form.getByRole("button", { name: "Show sets" }).click();
   await expect(form).toContainText("This is before the first day");
   await form.getByLabel("Released until").fill("31.12.2021");
+  await expect(page.locator(".toast")).toHaveCount(0, { timeout: 2000 }); // the day is right now
   await expectAccessible(page, "[role=dialog]");
   await form.getByRole("button", { name: "Show sets" }).click();
   await expect(tiles(page)).toHaveCount(2);
@@ -200,5 +201,9 @@ test("a set without a picture shows its rarest cards, and the import by link is 
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sets-fan-${test.info().project.name}.png` });
-  await expect(page.getByRole("link", { name: "Import from a link" })).toHaveAttribute("href", "/catalog?add=set");
+  await page.getByRole("link", { name: "Import from a link" }).click();
+  const byLink = page.getByRole("dialog", { name: "Add by link" });
+  await expect(byLink.getByRole("radio", { name: "Set", exact: true })).toBeChecked();
+  await byLink.getByRole("button", { name: "Cancel" }).click();
+  await expect(byLink).toBeHidden();
 });

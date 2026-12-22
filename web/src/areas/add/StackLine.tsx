@@ -8,6 +8,7 @@ import { useQuantity } from "../../data/quantity";
 import { rowPicture } from "../../data/rowPicture";
 import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
 import { useDrag } from "../../ui/dnd/Places";
+import { useStay } from "../../ui/keptPlaces";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
@@ -43,7 +44,8 @@ export function StackLine({ library, overview, file, stack, line, lines, lifts =
   const traits = traitsOf(library, stack);
   const name = cards.name[card]!;
   const code = stacks.code[stack]!;
-  const { quantity, set, undo, hold, locked, refused, change } = useQuantity(file, entryOf(library, stack), name);
+  const { quantity, set, undo, hold, locked, refused, isOpen, change } = useQuantity(file, entryOf(library, stack), name);
+  useStay(line, isOpen);
   const words = `${name}, ${code}, ${copyWords(traits)}`;
   const count = Math.max(0, quantity - before);
   const takeOne = useEffectEvent(() => {

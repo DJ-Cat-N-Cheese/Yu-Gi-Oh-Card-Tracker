@@ -49,7 +49,7 @@ export function Component() {
   const [filtering, setFiltering] = useState(false);
   const choices = usePreferences()?.sets;
   const remember = useRememberChoice();
-  const { module: more, failed } = windows.useLater(filtering);
+  const { module: more, failed } = windows.useWindows(filtering);
   const progress = useMemo(() => library && setProgress(library), [library]);
   const now = today();
   // Without a collection nobody can own anything, and nothing says so.

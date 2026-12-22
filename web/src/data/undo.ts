@@ -214,13 +214,21 @@ let line: Promise<unknown> = Promise.resolve();
 
 /** Takes back all of `changes`, the newest first. What is done is not done again after "Try again". `onStart`: also with Ctrl+Z. */
 function undoOnce(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void): () => void {
+  const run = undoing(client, changes, text, onStart);
+  return () => void run();
+}
+
+/** Takes back `changes` as a part of something else, so without a word unless it fails. True once the page shows it. */
+export const takeBackNow = (client: QueryClient, changes: readonly string[]): Promise<boolean> => undoing(client, changes, undefined, undefined, true)();
+
+function undoing(client: QueryClient, changes: readonly string[], text?: string, onStart?: () => void, isPart = false): () => Promise<boolean> {
   const tries = new Tries<string>();
   const waiting = [...changes];
   let running = false;
   let kept = 0;
   let back: string | undefined;
-  const run = async () => {
-    if (running) return;
+  const run = async (): Promise<boolean> => {
+    if (running) return false;
     running = true;
     onStart?.();
     const before = line;
@@ -229,11 +237,13 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
     const stopSaying = sayIfSlow(`Undoing${text ? `: ${text}` : ""}`);
     try {
       await before;
-      while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return;
+      while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return false;
       const [only] = changes;
       if (kept > 0) say(`Undone, except ${counted(kept, "card")} changed since`);
       else if (text && changes.length === 1 && isOfDecks(only!)) sayTakenBack(client, text, back, () => sayDone(client, text, { undo_id: only! }));
-      else sayUndone(text, whereOf(client, changes));
+      else if (!isPart) sayUndone(text, whereOf(client, changes));
+      if (isPart) await refresh(client, ["collections"]);
+      return true;
     } finally {
       stopSaying();
       free();
@@ -265,8 +275,6 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
     waiting.pop();
     return true;
   };
-  function undo(): void {
-    void run();
-  }
-  return undo;
+  const undo = () => void run();
+  return run;
 }
