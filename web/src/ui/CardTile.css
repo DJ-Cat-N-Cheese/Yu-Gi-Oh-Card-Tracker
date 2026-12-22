@@ -44,7 +44,7 @@ button.tile-open { width: 100%; padding: 0; border: 0; background: none; font: i
 }
 .tile-facts { margin-top: 4px; color: var(--mute); font-size: var(--t-tiny); line-height: 1.35; }
 .tile .meta { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; margin-top: 5px; }
-.tile .price { margin-left: auto; font-size: var(--t-small); }
+.tile .price { margin-left: auto; font-size: var(--t-small); text-align: right; white-space: normal; } /* "from" gets a line of its own where it has to */
 .tile .code { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 6px; margin-top: 5px; color: var(--mute); font-size: var(--t-tiny); overflow-wrap: anywhere; }
 .tile .check { position: absolute; left: 8px; top: 8px; z-index: 1; min-height: 0; }
 .tile .check i { background: var(--shade); border-color: var(--ink); }

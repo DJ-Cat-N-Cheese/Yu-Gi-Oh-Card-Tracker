@@ -570,12 +570,13 @@ test("deleting an order: its sales stay, and an opened product is in the way", a
   const box = await product(page, ownName("Box"));
   const other = ownName("Store");
   await record(page, { type: "buy", counterparty: other, lines: [{ item: { kind: "sealed", key: box, game: "yugioh", label: "" }, quantity: 1, amount: "50.00" }] });
-  await send(page, "POST", "/openings", { product_id: box });
+  const { opening } = await send<{ opening: { id: string } }>(page, "POST", "/openings", { product_id: box });
   await open(page, other);
   await row(page, other).click();
   await button(list(page), "Delete").click();
   await expect(window).toContainText("was opened");
   await expect(window.getByRole("button", { name: "Delete order" })).toHaveCount(0);
+  await send(page, "DELETE", `/openings/${opening.id}`); // or the cards of the scan tests go into this product
 });
 
 test("ordered copies arrive, and one that was not sent brings money back", async ({ page }) => {

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownPreferences } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownPreferences, silent } from "../app/helpers";
 import { choose, ownDecks, shot } from "./decks";
 
 
@@ -172,6 +172,7 @@ test("an empty folder is deleted without a question and comes back with Undo", a
 
 test("a list that cannot be loaded says so and can be tried again", async ({ page }) => {
   await ownPreferences(page, {});
+  await silent(page); // or the page repairs itself before the press
   await page.route("**/api/v1/decks?**", (route) => route.fulfill({ status: 500, json: { detail: "broken" } }));
   await openSignedIn(page, "/decks");
   await expect(page.getByText("Your decks could not be loaded")).toBeVisible({ timeout: 20_000 });

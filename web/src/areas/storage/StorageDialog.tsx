@@ -70,6 +70,7 @@ function StorageForm({ storage: now, start = "", file: opened, names, sections: 
   const rows = useField(`${storage?.rows ?? binder.rows}`, whole(20));
   const cols = useField(`${storage?.cols ?? binder.cols}`, whole(20));
   const [sections, setSections] = useState<Section[]>(() => [...new Set([...(storage?.dividers ?? []), ...used])].map((one) => ({ id: newId(), name: one, was: one })));
+  const [typed, setTyped] = useState(""); // in the field for new sections
   const [photo, setPhoto] = useState<File | null>();
   const done = (saved: CollectionChange | undefined, of: string) => sayDone(client, `Saved ${of}`, saved, { kind: `storage ${of}`, count: 1, all: () => `Saved ${of}` });
   const finish = (of: string) => {
@@ -120,7 +121,8 @@ function StorageForm({ storage: now, start = "", file: opened, names, sections: 
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [name, ...inside])) return;
-    const kept = layout === "box" ? sections.map((one) => ({ ...one, name: one.name.trim() })).filter((one) => one.name) : [];
+    // What is still in the field counts too: a quick press on Save can come before the field has handed it over.
+    const kept = layout === "box" ? withNew(sections, typed).map((one) => ({ ...one, name: one.name.trim() })).filter((one) => one.name) : [];
     const renamed = Object.fromEntries((storage?.dividers ?? []).concat(used).flatMap((before) => {
       const after = kept.find((one) => one.was === before)?.name ?? null;
       return layout === "box" && after !== before ? [[before, after]] : [];
@@ -165,7 +167,7 @@ function StorageForm({ storage: now, start = "", file: opened, names, sections: 
           <TextField label="Cards in a row" inputMode="numeric" {...cols.props} />
         </div>
       )}
-      {layout === "box" && <Sections sections={sections} onChange={setSections} />}
+      {layout === "box" && <Sections sections={sections} onChange={setSections} text={typed} onText={setTyped} />}
       <section>
         <h3>Photo</h3>
         {(photo || present) && <Preview file={photo ?? undefined} address={present} onRemove={() => setPhoto(storage?.image_path ? null : undefined)} />}
@@ -177,13 +179,16 @@ function StorageForm({ storage: now, start = "", file: opened, names, sections: 
   );
 }
 
-function Sections({ sections, onChange }: { sections: Section[]; onChange: (sections: Section[]) => void }) {
-  const [text, setText] = useState("");
+/** Several at once with commas, as before. */
+function withNew(sections: Section[], text: string): Section[] {
+  const fresh = text.split(",").map((one) => one.trim()).filter((one) => one && sections.every((other) => other.name !== one));
+  return fresh.length > 0 ? [...sections, ...fresh.map((one) => ({ id: newId(), name: one }))] : sections;
+}
+
+function Sections({ sections, onChange, text, onText }: { sections: Section[]; onChange: (sections: Section[]) => void; text: string; onText: (text: string) => void }) {
   const add = () => {
-    // Several at once with commas, as before.
-    const fresh = text.split(",").map((one) => one.trim()).filter((one) => one && sections.every((other) => other.name !== one));
-    if (fresh.length > 0) onChange([...sections, ...fresh.map((one) => ({ id: newId(), name: one }))]);
-    setText("");
+    onChange(withNew(sections, text));
+    onText("");
   };
   return (
     <section className="storage-sections">
@@ -205,7 +210,7 @@ function Sections({ sections, onChange }: { sections: Section[]; onChange: (sect
           label="New section"
           placeholder="Hand traps"
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => onText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
             event.preventDefault(); // else the whole form is sent

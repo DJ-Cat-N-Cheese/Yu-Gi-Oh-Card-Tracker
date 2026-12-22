@@ -1,11 +1,11 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useEffect, useEffectEvent, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { collectionQuery } from "../../data/catalog";
 import { useChange } from "../../data/change";
-import { nameProblem } from "../../data/collectionNames";
+import { nameProblem, setCollections } from "../../data/collectionNames";
 import type { Library } from "../../data/library";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { Button } from "../../ui/Button";
@@ -38,6 +38,7 @@ export function NewCopiesDialog({ open, ...rest }: Props & { open: boolean }) {
 
 function CopiesForm({ library: { vocabulary }, copies, onChoose, onClose }: Props) {
   const { file, files = [], choose } = useOpenCollection();
+  const client = useQueryClient();
   const [into, setInto] = useState(file ?? NEW);
   const [language, setLanguage] = useState(copies.language);
   const [condition, setCondition] = useState(copies.condition);
@@ -59,7 +60,12 @@ function CopiesForm({ library: { vocabulary }, copies, onChoose, onClose }: Prop
   const create = useChange<{ name: string }, unknown>({
     send: (body, once) => take(api.POST("/api/v1/collections", { body, headers: once })),
     refreshes: ["collections"],
-    onSaved: (_, { name: made }) => finish(`${made}.json`),
+    onSaved: (_, { name: called }) => {
+      const made = `${called}.json`;
+      // It is only open once it is in the list; until then a tap would add to the one before.
+      setCollections(client, (known) => (known.includes(made) ? known : [...known, made]));
+      finish(made);
+    },
   });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();

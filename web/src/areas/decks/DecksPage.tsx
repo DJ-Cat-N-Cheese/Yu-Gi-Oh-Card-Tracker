@@ -24,6 +24,7 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useAddressText } from "../../ui/useAddressText";
+import { useArrived } from "../../ui/useArrived";
 import { useDeckChoices, useLastDeck } from "./choices";
 import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, type Listed, noteLists, oneOf, otherFolders, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
@@ -94,7 +95,8 @@ export function Component() {
   const { library } = useOwnedLibrary();
   const { from, banlist, ready } = useDeckChoices();
   const { data: decks, error, refetch } = useQuery({ ...decksQuery(from, banlist), enabled: ready });
-  const { data: tree, isFetching: isTreeLoading } = useQuery(foldersQuery);
+  const { data: tree, isFetching: isTreeLoading, isPending: noFolders } = useQuery(foldersQuery);
+  const arrived = useArrived(noFolders);
   const { filter, typed, tiles, showAll, setLook, search, setSort, setInside, show, setTags } = useDeckFilter();
   const [open, setOpen] = useState<Open>();
   const [chosen, setChosen] = useState<ReadonlySet<string>>();
@@ -154,7 +156,7 @@ export function Component() {
       </Page>
     );
   }
-  if (!decks) return <Page title="Decks"><LoadingRows label="Loading your decks" /></Page>;
+  if (!decks || !arrived) return <Page title="Decks"><LoadingRows label="Loading your decks" /></Page>;
 
   const folders = flatFolders(tree ?? []).filter(({ path }) => path !== NO_FOLDER);
   const current = typeof filter.view === "object" ? folders.find(({ path }) => path === (filter.view as { folder: string }).folder) : undefined;

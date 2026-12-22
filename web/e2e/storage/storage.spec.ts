@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, type TestCopy } from "../app/helpers";
+import { change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, type TestCopy } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "./helpers";
 
 const BINDER = { name: "Blue", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 };
@@ -152,31 +152,53 @@ test("dragging: into a slot, onto a section, and to the next page", async ({ pag
   test.skip(isPhone(page), "a mouse");
   const file = await stored(page, "Drag", [BINDER, BOX], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[11]!, storage: "Staples" }]);
   await openSignedIn(page, "/storage/Blue");
-  const middle = async (what: ReturnType<typeof slot>) => {
-    const box = (await what.boundingBox())!;
-    return [box.x + box.width / 2, box.y + box.height / 2] as const;
-  };
-  await page.mouse.move(...(await middle(slot(page, "P1-S1"))));
+  await page.mouse.move(...(await middleOf(slot(page, "P1-S1"))));
   await page.mouse.down();
-  await page.mouse.move(...(await middle(slot(page, "P1-S2"))), { steps: 6 });
+  await page.mouse.move(...(await middleOf(slot(page, "P1-S2"))), { steps: 6 });
   await expect(slot(page, "P1-S2")).toHaveAttribute("data-over", "true");
   await page.mouse.up();
   await expect.poll(() => places(page, file)).toContain("Azure Wizard 24: Blue P1-S2 x1");
   await expect(page).toHaveURL(/\/storage\/Blue/); // the drag did not open the card
-  await page.mouse.move(...(await middle(slot(page, "P1-S2"))));
+  await page.mouse.move(...(await middleOf(slot(page, "P1-S2"))));
   await page.mouse.down();
-  await page.mouse.move(...(await middle(button(page, "Next page"))), { steps: 6 });
+  await page.mouse.move(...(await middleOf(button(page, "Next page"))), { steps: 6 });
   await expect(slot(page, "P3-S1").or(slot(page, "P2-S1")).first()).toBeVisible();
   await expect(slot(page, "P1-S1")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await page.goto("/storage/Staples");
-  await page.mouse.move(...(await middle(tiles(page).first().locator(".art"))));
+  await page.mouse.move(...(await middleOf(tiles(page).first().locator(".art"))));
   await page.mouse.down();
-  await page.mouse.move(...(await middle(page.getByRole("tab", { name: /^Spells/ }))), { steps: 6 });
+  await page.mouse.move(...(await middleOf(page.getByRole("tab", { name: /^Spells/ }))), { steps: 6 });
   await page.mouse.up();
   await expect.poll(() => places(page, file)).toContain("Azure Knight 12: Staples Div: Spells x1");
   await expect(page.getByRole("tab", { name: "Spells 1" })).toBeVisible();
+});
+
+test("a card lands where the mouse lets go, also if the page has not drawn the way there yet", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  const file = await stored(page, "Quick", [BINDER], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }]);
+  await openSignedIn(page, "/storage/Blue");
+  await expect(slot(page, "P1-S1").locator("img")).toHaveCount(1);
+  const [one, two, three] = [await middleOf(slot(page, "P1-S1")), await middleOf(slot(page, "P1-S2")), await middleOf(slot(page, "P1-S3"))];
+  // Escape puts it back, however fast.
+  await dragAtOnce(page, one, two, true);
+  await page.waitForTimeout(300);
+  expect(await places(page, file)).toEqual(["Azure Wizard 24: Blue P1-S1 x1"]);
+  await dragAtOnce(page, one, two);
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue P1-S2 x1"]);
+  await expect(page).toHaveURL(/\/storage\/Blue/);
+  // Over one slot first, long enough to be drawn, and let go over the next.
+  await expect(slot(page, "P1-S2").locator("img")).toHaveCount(1);
+  await page.mouse.move(...two);
+  await page.mouse.down();
+  await page.mouse.move(...one, { steps: 6 });
+  await expect(slot(page, "P1-S1")).toHaveAttribute("data-over", "true");
+  await page.evaluate(([x, y]) => {
+    for (const name of ["mousemove", "mouseup"]) document.elementFromPoint(x, y)!.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+  }, three);
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue P1-S3 x1"]);
+  await page.mouse.up();
 });
 
 test("a box: sections, renaming one, putting cards in from no storage, and taking out", async ({ page }) => {
@@ -262,6 +284,16 @@ test("on a slow line a second move waits for the first, and both are saved; Undo
   expect(await places(page, file)).toEqual(before);
 });
 
+test("a section that is still in its field is saved too", async ({ page }) => {
+  await stored(page, "Typed", [BOX], []);
+  await openSignedIn(page, "/storage/Staples");
+  await menu(page, "More", "Edit");
+  await page.getByRole("dialog", { name: "Edit Staples" }).getByRole("textbox", { name: "New section" }).fill("Fields, Extra");
+  await page.locator(".storage-form").evaluate((form: HTMLFormElement) => form.requestSubmit()); // the field has not lost the focus
+  await expect(page.getByRole("tab", { name: "Extra 0" })).toBeAttached();
+  await expect(page.getByRole("tab", { name: "Fields 0" })).toBeAttached();
+});
+
 test("a refused move goes back, says so, and the next ones are saved all the same", async ({ page }) => {
   const file = await stored(page, "Refused", [BINDER], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }]);
   await openSignedIn(page, "/storage/Blue");
@@ -279,6 +311,23 @@ test("a refused move goes back, says so, and the next ones are saved all the sam
   await expect.poll(async () => (await places(page, file)).map((line) => line.split(" ").at(-2)).toSorted()).toEqual(["P1-S1", "P1-S6"]);
   await expect(slot(page, "P1-S1").locator("img")).toHaveCount(1);
   await expect(slot(page, "P1-S5").locator("img")).toHaveCount(0);
+});
+
+test("that a move was refused is still said after the next one", async ({ page }) => {
+  const file = await stored(page, "Said", [BINDER], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }]);
+  await openSignedIn(page, "/storage/Blue");
+  await page.route("**/batch?*", (route) => route.fulfill({ status: 409, json: { detail: "Somebody else has this card", code: "conflict" } }), { times: 1 });
+  await button(page, "Move").click();
+  await slot(page, "P1-S1").getByRole("button").click();
+  await slot(page, "P1-S5").getByRole("button").click();
+  const note = page.locator("main").getByText("Not saved. Somebody else has this card");
+  await expect(note).toBeVisible();
+  await expect(toast(page, "Not saved. Somebody else has this card")).toHaveCount(0); // not twice
+  await slot(page, "P1-S2").getByRole("button").click();
+  await slot(page, "P1-S6").getByRole("button").click();
+  await expect(toast(page, "Not saved. Somebody else has this card")).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await expect.poll(async () => (await places(page, file)).map((line) => line.split(" ").at(-2)).toSorted()).toEqual(["P1-S1", "P1-S6"]);
 });
 
 test("a copy in another condition is not put into the slot without a question; a full binder offers no free slots", async ({ page }) => {

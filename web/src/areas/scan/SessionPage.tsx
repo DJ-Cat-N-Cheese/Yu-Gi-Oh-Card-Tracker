@@ -26,6 +26,7 @@ import { RangeField } from "../../ui/RangeField";
 import { Row } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useArrived } from "../../ui/useArrived";
 import { VirtualList, VirtualWall } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOut } from "./data";
 import { exportSession } from "./export";
@@ -51,9 +52,10 @@ export function Component() {
   const session = useQuery(sessionQuery);
   const items = useQuery(itemsQuery);
   const target = useTarget();
+  const arrived = useArrived(!target.arrived);
   const save = useSave();
   const back = <ButtonLink to="/scan"><Icon name="camera" />Scan more</ButtonLink>;
-  if (session.data && items.data) return items.data.length > 0 ? <All save={save} session={session.data} items={items.data} target={target} /> : (
+  if (session.data && items.data && (arrived || items.data.length === 0)) return items.data.length > 0 ? <All save={save} session={session.data} items={items.data} target={target} /> : (
     <Page title="Scanned cards"><NotSavedNote change={save} /><Empty icon="camera" title="No scanned cards" action={back}>Cards you scan wait here until you save them.</Empty></Page>
   );
   const error = session.error ?? items.error;

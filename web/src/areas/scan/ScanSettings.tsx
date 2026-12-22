@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import { recordingType } from "../../data/recorder";
+import { NOT_HERE, recordingType } from "../../data/recorder";
 import { labQuery, type ScanSession } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Select, Switch, TextField } from "../../ui/Field";
@@ -146,6 +146,7 @@ function ForTests({ scanner: { camera, recording, sharing } }: { scanner: Scanne
           : <Button small busy={sharing.isStarting} onClick={() => void sharing.start()}>Share picture</Button>)}
         <ButtonLink small look="quiet" to="/scan/lab">Open scan lab</ButtonLink>
       </div>
+      {canKeep && !recordingType() && <p className="small">{NOT_HERE}</p>}
       {problem && <Note kind="bad">{problem}</Note>}
     </>
   );
