@@ -60,18 +60,17 @@ test("the quick search shows what was searched and opened last, until it is clea
 });
 
 test("all collections count together, and nothing can be changed there", async ({ page }) => {
-  await ownCollection(page, "Wishes", [DRAGON]);
+  const first = await ownCollection(page, "Wishes", [DRAGON]);
   const second = await makeCollection(page, "Second", [{ ...DRAGON, quantity: 3 }]);
+  await page.route("**/api/v1/collections", (route) => route.fulfill({ json: { collections: [first, second] } })); // not those of the other tests
   await openSignedIn(page, "/cards");
   await expect(page.locator(".tile .count")).toContainText("2");
-  const name = (await page.locator(".tile .name").textContent())!;
-  await page.getByRole("searchbox", { name: "Search" }).fill(name); // there are many cards in the collections of the other tests
   const chooser = page.locator(".chooser").getByRole("button");
   await chooser.click();
   await page.getByRole("menuitemcheckbox", { name: "All collections" }).click();
   await expect(chooser).toHaveAccessibleName("Collection: All collections");
-  const tile = page.locator(".tile", { has: page.locator('a[href*="/cards/1024"]') });
-  await expect.poll(async () => Number(await tile.locator(".count span[aria-hidden]").textContent())).toBeGreaterThanOrEqual(5);
+  const tile = page.locator(".tile");
+  await expect(tile.locator(".count")).toContainText("5");
   // The page of a card is about one collection again.
   await tile.getByRole("link").click();
   await expect(page.locator(".grown")).toBeVisible();
@@ -96,4 +95,20 @@ test("without a connection a change says so at once and nothing is sent", async 
   await expect(page.getByText("Connection lost, trying again")).toBeHidden({ timeout: 15_000 });
   await page.getByRole("button", { name: "Try again" }).first().click();
   await expect(copies.getByRole("textbox")).toHaveValue("3");
+});
+
+test("a card pressed right after typing opens, and the search is there on the way back", async ({ page }) => {
+  await ownCollection(page, "Typed", [DRAGON]);
+  await openSignedIn(page, "/cards");
+  const name = (await page.locator(".tile .name").textContent())!;
+  await page.route("**/assets/CardPage*", async (route) => {
+    await new Promise((done) => setTimeout(done, 600)); // longer than the address waits
+    await route.continue();
+  });
+  const search = page.getByRole("searchbox", { name: "Search" });
+  await search.fill(name);
+  await cards(page).first().click();
+  await expect(page).toHaveURL(/\/cards\/1024/);
+  await page.goBack();
+  await expect(search).toHaveValue(name);
 });
