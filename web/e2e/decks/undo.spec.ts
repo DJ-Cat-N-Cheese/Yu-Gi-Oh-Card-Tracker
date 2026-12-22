@@ -180,6 +180,7 @@ test("Undo of a rename shows the deck, also if the page had already heard that i
         refused = true;
         return new Response('{"detail":"There is no such deck","code":"not_found"}', { status: 404, headers: { "Content-Type": "application/json" } });
       }
+      if (url.endsWith("/api/v1/undo")) renamed = false; // from here on the old name is there again
       const answer = await real(input, init);
       if (url.includes("/Lantern.ydk/rename")) renamed = true;
       return answer;
