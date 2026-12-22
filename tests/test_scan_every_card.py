@@ -311,3 +311,15 @@ def test_an_unread_card_keeps_its_line_when_another_is_laid_on_it(scanner):
     for began in ("laid", None):
         scanner.scan(reads(2), placement=f"3{began}", card=True, began=began)
         assert len([item for item in scanner.items() if item.unseen]) == 1
+
+
+@pytest.mark.parametrize("second", ["read", "blurred", "never sent"])
+def test_a_card_that_could_not_be_read_keeps_its_line_when_the_next_one_is_moved(scanner, second):
+    scanner.scan(nothing(), placement="a.1", card=True, began="laid")
+    if second != "never sent":
+        scanner.scan(reads(2) if second == "read" else nothing(), placement="a.2", card=True, began="laid")
+    name = in_order(scanner)[-1].id
+    for _ in range(2):
+        scanner.scan([frame(name)] if second == "read" else reads(2, more=True), placement="a.3", card=True, began="moved")
+        assert len(scanner.items()) == 2
+    assert in_order(scanner)[0].unseen
