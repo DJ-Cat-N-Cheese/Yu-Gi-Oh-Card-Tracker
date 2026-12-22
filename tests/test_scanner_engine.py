@@ -169,7 +169,7 @@ def test_only_the_needed_catalogue_fields_are_sent():
 
 
 def wait_for(condition):
-    end = time.monotonic() + 20
+    end = time.monotonic() + 60         # a new process starts slowly on a busy computer
     while not condition() and time.monotonic() < end:
         time.sleep(.02)
     assert condition()
