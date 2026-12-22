@@ -1,4 +1,4 @@
-import { expect as plain, type Locator, type Page } from "@playwright/test";
+import { expect as plain, type Locator, type Page, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
 import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
@@ -700,6 +700,41 @@ test("the item that somebody chose stays, whatever arrives meanwhile", async ({ 
   await button(wrong, "Save").click();
   await expect(wrong).toContainText("changed since it was shown");
   await expect(chosen(wrong)).toContainText(/7$/);
+});
+
+const refuse = (route: Route) => (route.request().method() === "POST" ? route.fulfill({ status: 422, headers: { "Idempotency-Replayed": "false" }, json: { detail: "The file says no", code: "invalid" } }) : route.continue());
+
+test("a refusal that was cancelled is not shown when the window is opened again", async ({ page }) => {
+  await twoOrdered(page);
+  for (const address of ["**/api/v1/ledger/transactions?*", "**/api/v1/money/entries/*/arrived?*"]) await page.route(address, refuse);
+  const arrived = async () => {
+    await button(list(page), "Arrived").click();
+    return dialog(page, "What arrived?");
+  };
+  for (const ask of [() => somethingWrong(page), arrived]) {
+    const window = await ask();
+    await button(window, "Save").click();
+    await expect(window).toContainText("The file says no");
+    await button(window, "Cancel").click();
+    await expect(window).toBeHidden();
+    await expect(button(await ask(), "Save")).toBeVisible();
+    await expect(window).not.toContainText("The file says no");
+    await button(window, "Cancel").click();
+    await expect(window).toBeHidden();
+  }
+});
+
+test("a lost answer stays when the window is closed, so the same report is not saved twice", async ({ page }) => {
+  const { id } = await twoOrdered(page);
+  await loseFirstAnswer(page);
+  const wrong = await somethingWrong(page);
+  await button(wrong, "Save").click();
+  await expect(button(wrong, "Try again")).toBeVisible();
+  await button(wrong, "Cancel").click();
+  await expect(wrong).toBeHidden();
+  await button(await somethingWrong(page), "Try again").click();
+  await expect(wrong).toBeHidden();
+  expect((await neverCame(page, id)).toSorted()).toEqual([0, 1]);
 });
 
 test("the filters stand in the address, and what they leave is said", async ({ page }) => {
