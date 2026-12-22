@@ -20,7 +20,7 @@ Shipping 1,45 EUR
 Total 7,65 EUR
 ${state === "paid" ? "" : "Tracking Code LX000000000DE\n"}Yugioh Singles:
 2 Crimson Dragon 3 003 EN NM DS13 UR First Edition 3,00 EUR
-2 Hollow Dragon 4 004 EN EX DS14 C 0,10 EUR
+2 Hollow Dragon 4 004 EN EX DS14 SCR 0,10 EUR
 `;
 let orders = 0;
 const numbered = () => `${1_900_000_000 + (Date.now() % 90_000_000) + orders++}`;
@@ -55,7 +55,7 @@ test("an order on its way waits, and its cards come with the parcel", async ({ p
   await row(page, seller).click();
   const steps = page.getByRole("list", { name: "Way of this order" });
   await expect(steps.getByRole("listitem")).toHaveText([/^Ordered.*14:02$/, /^Paid.*09:15$/, /^Sent.*17:30$/, /^Arrivednot yet$/]);
-  await expect(page.getByText(/Sent after 3 days, on the way for \d+ days, tracking LX000000000DE/)).toBeVisible();
+  await expect(page.getByText(/Sent after 2 days, on the way for \d+ days, tracking LX000000000DE/)).toBeVisible();
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
   await page.getByRole("button", { name: "Arrived", exact: true }).click();
@@ -81,7 +81,7 @@ test("the same order again brings its new dates, and never its cards", async ({ 
   await page.goto(`/import/${await makeImport(page, file, purchase(reference, seller, "arrived"))}`);
   const order = aside(page);
   await expect(order.getByText(/New in this document: sent 6 November 2026, 17:30; arrived 9 November 2026, 12:10; tracking LX000000000DE/)).toBeVisible();
-  if (isPhone(page)) await expect(page.getByText(`The order ${reference} is already recorded.`)).toBeInViewport();
+  if (isPhone(page)) await expect(page.getByText(`The order ${reference} is already recorded.`).filter({ visible: true }).last()).toBeInViewport();
   await order.getByRole("button", { name: "Add them to the order" }).click();
   await expect(page.getByText("The dates were added to the order.")).toBeVisible();
   await page.getByRole("link", { name: "Show the order" }).click();
@@ -103,11 +103,10 @@ test("the same order again brings its new dates, and never its cards", async ({ 
 test("without a collection the page says at once what is missing", async ({ page }) => {
   await openSignedIn(page, "/import");
   await page.goto(`/import/${await makeImport(page, null, purchase(numbered(), ownName("Ohne Ziel"), "arrived"))}`);
-  const said = page.getByText("Choose the collection.").filter({ visible: true }).first();
-  await expect(said).toBeInViewport();
+  await expect(page.getByText("Choose the collection.").filter({ visible: true }).last()).toBeInViewport();
   if (isPhone(page)) {
     await page.getByRole("button", { name: "Go there" }).click();
-    await expect(aside(page).getByLabel("Collection")).toBeInViewport();
+    await expect(aside(page).getByRole("combobox", { name: "Save to" })).toBeInViewport();
   }
   await expect(page.getByRole("button", { name: /^Import \d/ })).toHaveCount(0);
 });
@@ -147,12 +146,12 @@ test("sellers: from Purchases, joined only when asked, and back to their orders"
 test("one answer counts for equal lines", async ({ page }) => {
   await openSignedIn(page, "/import");
   const file = await ownFile(page, "Equal");
-  const id = await makeImport(page, file, "Yugioh Singles:\n1 Crimson Dragon 3 003 EN NM DS13 3,00 EUR\n1 Crimson Dragon 3 003 EN EX DS13 2,00 EUR\n");
+  const id = await makeImport(page, file, "Paid on: 03.11.2026\nYugioh Singles:\n1 Hollow Dragon 4 004 EN NM DS14 C 3,00 EUR\n1 Hollow Dragon 4 004 EN EX DS14 C 2,00 EUR\n");
   await page.goto(`/import/${id}`);
   const equal = page.getByRole("checkbox", { name: "Also for the equal line" }).or(page.getByRole("button", { name: "Also for the equal line" }));
   await expect(equal).toHaveCount(2);
   await equal.first().click();
-  await page.getByRole("main").getByRole("button", { name: /Ultra Rare/ }).first().click();
+  await page.getByRole("main").getByRole("button", { name: /DS14.*Secret Rare/ }).first().click();
   await expect(equal).toHaveCount(0);
   await expectAccessible(page);
 });

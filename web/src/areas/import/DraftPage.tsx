@@ -109,6 +109,12 @@ function OrderPage({ draft, library, save }: WithSave) {
   const lost = Number(money.not_received) > 0;
   const unread = draft.counts.unread ?? 0;
   const aside = useRef<HTMLElement>(null);
+  const where = useRef<HTMLDivElement>(null);
+  const goToReason = () => {
+    const field = into ? null : where.current?.querySelector("select");
+    (field ?? aside.current)?.scrollIntoView({ block: field ? "center" : "start" });
+    (field ?? aside.current)?.focus({ preventScroll: true });
+  };
   return (
     <Page title={titleOf(draft)} intro={[order.seller, order.reference && `order ${order.reference}`, order.date && longDate(order.date)].filter(Boolean).join(", ")}>
       <div className="import-page">
@@ -132,7 +138,7 @@ function OrderPage({ draft, library, save }: WithSave) {
           <SaveNotes draft={draft} save={save} />
           <div className="import-buttons import-buttons--order"><SaveButton draft={draft} save={save} wide /><Discard draft={draft} /></div>
           <Fold title={<>Where the cards go<small>{into ? collectionName(into) : "Choose a collection"}</small></>} open={!into}>
-            <div className="import-form"><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
+            <div className="import-form" ref={where}><Target draft={draft} library={library} /><SaveTo draft={draft} library={library} /></div>
           </Fold>
           <Fold title={<>Order details<small>Seller, date, postage</small></>} open={order.unclear.length > 0 || order.date === null}>
             <OrderDetails draft={draft} />
@@ -141,7 +147,7 @@ function OrderPage({ draft, library, save }: WithSave) {
         </section>
         {draft.block_reason && <div className="import-bar import-bar--phone">
           <span>{draft.block_reason}</span>
-          <Button small onClick={() => { aside.current?.scrollIntoView({ block: "start" }); aside.current?.focus({ preventScroll: true }); }}>Go there</Button>
+          <Button small onClick={goToReason}>Go there</Button>
         </div>}
         {!draft.block_reason && <div className="import-bar import-bar--phone">
           <span>{lost ? <><b>{sum(money.not_received)}</b><small>to claim back</small></> : <><b>{sum(money.total)}</b><small>paid</small></>}</span>
