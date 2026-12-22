@@ -33,6 +33,8 @@ export function AddToDeckDialog({ open, onClose, library, card, image }: { open:
   );
 }
 
+const ROOT = "main"; // decks that are in no folder
+
 function DeckChoice({ library, card, image, onClose }: { library: Library; card: number; image: number; onClose: () => void }) {
   const decks = useQuery(decksQuery);
   const [key, setKey] = useState<string>();
@@ -53,7 +55,7 @@ function DeckChoice({ library, card, image, onClose }: { library: Library; card:
   return (
     <>
       <Select label="Deck" value={chosen.key} onChange={(event) => setKey(event.target.value)}>
-        {decks.data.map((deck) => <option key={deck.key} value={deck.key}>{deck.folder ? `${deck.folder} / ${deck.display_name}` : deck.display_name}</option>)}
+        {decks.data.map((deck) => <option key={deck.key} value={deck.key}>{deck.folder === ROOT ? deck.display_name : `${deck.folder} / ${deck.display_name}`}</option>)}
       </Select>
       <IntoDeck key={chosen.key} library={library} card={card} image={image} deck={chosen} onClose={onClose} />
     </>

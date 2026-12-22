@@ -33,8 +33,8 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-viewer { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 .card-viewer:has(.card-viewer-side) { grid-template-columns: minmax(0, 1fr) 300px; }
 .card-viewer-stage { display: flex; align-items: center; justify-content: center; gap: var(--s4); min-width: 0; }
-.card-viewer-one, .card-viewer-two { display: grid; flex: 0 1 auto; gap: var(--s5); min-width: 0; width: min(100%, calc((100dvh - 330px) * .686)); }
-.card-viewer-two { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, calc((100dvh - 330px) * 1.372 + var(--s5))); }
+.card-viewer-one, .card-viewer-two { display: grid; flex: 0 1 auto; gap: var(--s5); min-width: 0; width: min(100%, calc((100dvh - 370px) * .686)); }
+.card-viewer-two { grid-template-columns: repeat(2, minmax(0, 1fr)); width: min(100%, calc((100dvh - 370px) * 1.372 + var(--s5))); }
 .card-viewer figure { min-width: 0; margin: 0; display: grid; gap: 10px; align-content: start; }
 .card-viewer figcaption { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 7px; color: var(--ink); font-size: var(--t-small); font-weight: 600; }
 .card-viewer figcaption .icon { width: 16px; height: 16px; }

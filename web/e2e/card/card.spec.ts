@@ -125,7 +125,7 @@ test("a copy that becomes equal to another one is counted together only if that 
   const question = page.getByRole("dialog", { name: "You already have this copy" });
   await expect(question).toContainText("3 copies in one line");
   await expectAccessible(page, "[role=dialog]");
-  await expect(rows).toHaveCount(2); // nothing is saved yet
+  await expect(page.locator(".card-copies li")).toHaveCount(2); // nothing is saved yet
   await question.getByRole("button", { name: "Count together" }).click();
   await expect(rows).toHaveCount(1);
   await expect(rows.getByRole("textbox").or(rows.getByRole("spinbutton"))).toHaveValue("3");
@@ -142,7 +142,7 @@ test("copies go into the chosen part of a deck, three at most", async ({ page })
   const form = page.getByRole("dialog", { name: "Add to deck" });
   await form.getByLabel("Deck").selectOption({ label: name });
   await expect(form).toContainText("1 already in the deck");
-  await form.getByText(/^Side/).click();
+  await form.getByRole("radio", { name: /Side/ }).check({ force: true });
   await form.getByRole("button", { name: "One more" }).click();
   await expect(form.getByRole("button", { name: "One more" })).toBeDisabled();
   await form.getByRole("button", { name: "Add 2" }).click();
