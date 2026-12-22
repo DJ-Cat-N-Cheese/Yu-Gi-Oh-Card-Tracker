@@ -33,6 +33,12 @@ test("the storages are found, sorted and lead to their cards; cards without one 
   await expect(page.getByRole("list", { name: "Storages" }).getByRole("listitem").first()).toContainText("Binder, 6 pages of 9");
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
+  const add = await button(page, "New storage").evaluate((element) => {
+    const { right, height } = element.getBoundingClientRect();
+    return { free: document.documentElement.clientWidth - right, height, one: parseFloat(getComputedStyle(element).minHeight) };
+  });
+  expect(add.free, "as far from the edge as the rest of the page").toBeGreaterThanOrEqual(16);
+  expect(add.height, "in one line").toBe(add.one);
   await menu(page, "Sort: Name", "Reversed");
   await expect(names).toHaveText(["Tin 10", "Tin 9", "Staples", "Blue", "No storage yet"]);
   await page.locator("main").getByRole("searchbox").fill("desk");
