@@ -5,7 +5,7 @@
 import { chromium, devices } from "@playwright/test";
 
 const RUNS = 9;
-const ADDRESS = "http://127.0.0.1:8110";
+const ADDRESS = `http://127.0.0.1:${process.env.WEB_TEST_PORT ?? "8110"}`;
 const browser = await chromium.launch();
 
 const median = (values) => values.toSorted((a, b) => a - b)[Math.floor(values.length / 2)];

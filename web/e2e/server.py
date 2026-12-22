@@ -1,6 +1,6 @@
 """The server for the browser tests: real routes and pages, fictional data in a temporary folder, no internet.
 
-Started by playwright.config.ts on port 8110 after ``vite build --mode e2e``.
+Started by playwright.config.ts on WEB_TEST_PORT (8110) after ``vite build --mode e2e``.
 """
 
 import os
@@ -9,7 +9,7 @@ import tempfile
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent
-HOST, PORT = "127.0.0.1", 8110
+HOST, PORT = "127.0.0.1", int(os.environ.get("WEB_TEST_PORT") or 8110)
 
 
 async def _offline() -> None:
@@ -29,14 +29,15 @@ def main() -> None:
         write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
         from src.services.api_key_service import FailedAttemptLimiter
         from src.services.ygo_api import ygo_service
-        from src.web import pages, sessions
+        from src.web import pages, sessions, shutdown
         from src.web.app import create_app
 
         pages.DIST_DIR = WEB / ".e2e-dist"
         ygo_service.start_overlay_migration = _offline
         # All tests share one address; the limit itself is tested in tests/test_web_sessions.py.
         sessions.login_limiter = FailedAttemptLimiter(max_failures=1000)
-        uvicorn.run(create_app(), host=HOST, port=PORT, log_level="warning", timeout_graceful_shutdown=2)
+        shutdown.GRACE_SECONDS = 1.0
+        shutdown.GracefulServer(uvicorn.Config(create_app(), host=HOST, port=PORT, log_level="warning")).run()
         os.chdir("/")
 
 

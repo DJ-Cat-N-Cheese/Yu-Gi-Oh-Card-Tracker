@@ -1,8 +1,10 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
 
-// The server the development pages talk to: `python main.py --port 8110 --no-browser`.
-const SERVER = "http://127.0.0.1:8110";
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+
+// The server the development pages talk to: `python main.py --port 8110 --no-browser`, or the port in WEB_TEST_PORT.
+const SERVER = `http://127.0.0.1:${process.env.WEB_TEST_PORT ?? "8110"}`;
 
 export default defineConfig(({ mode }) => ({
   plugins: [react()],
@@ -24,5 +26,5 @@ export default defineConfig(({ mode }) => ({
       "/media": { target: SERVER },
     },
   },
-  test: { include: ["src/**/*.test.ts"], environment: "node" },
+  test: { include: ["src/**/*.test.ts", "scripts/*.test.mjs"], environment: "node" },
 }));

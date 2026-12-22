@@ -1,6 +1,9 @@
 import { defineConfig, devices } from "@playwright/test";
 
-const ADDRESS = "http://127.0.0.1:8110";
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+
+// Several people or agents can test at once, each with a port of their own: WEB_TEST_PORT=8121 npm run e2e
+const ADDRESS = `http://127.0.0.1:${process.env.WEB_TEST_PORT ?? "8110"}`;
 
 const chromium = devices["Desktop Chrome"];
 const webkit = devices["Desktop Safari"];
@@ -11,7 +14,7 @@ export default defineConfig({
   testDir: "e2e",
   outputDir: "test-results",
   fullyParallel: true,
-  workers: 3,
+  workers: 2,
   reporter: "list",
   use: { baseURL: ADDRESS, trace: "retain-on-failure" },
   webServer: { command: "${PYTHON:-python3} e2e/server.py", url: `${ADDRESS}/api/v1/session`, timeout: 60_000, reuseExistingServer: false, gracefulShutdown: { signal: "SIGTERM", timeout: 5_000 } },
