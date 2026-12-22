@@ -13027,6 +13027,17 @@
             "title": "Category Sets",
             "description": "Each combination of monster categories that occurs"
           },
+          "arrow_sets": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Arrow Sets",
+            "description": "Each combination of link arrows that occurs: Top-Left, Top ..."
+          },
           "races": {
             "items": {
               "type": "string"
@@ -13148,6 +13159,21 @@
             "type": "array",
             "title": "Link"
           },
+          "arrows": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Arrows",
+            "description": "The combination of link arrows; null without"
+          },
           "scale": {
             "items": {
               "anyOf": [
@@ -13209,6 +13235,7 @@
           "types",
           "kinds",
           "category_sets",
+          "arrow_sets",
           "races",
           "attributes",
           "archetypes",
@@ -13221,6 +13248,7 @@
           "archetype",
           "level",
           "link",
+          "arrows",
           "scale",
           "attack",
           "defense",

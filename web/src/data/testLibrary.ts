@@ -16,6 +16,7 @@ export interface TestCard {
   attribute?: string;
   archetype?: string;
   level?: number | null;
+  arrows?: string[];
   attack?: number | null;
   defense?: number | null;
   images?: number[];
@@ -134,7 +135,9 @@ export function testSources(
       attribute: cards.map((card) => attributes.orNull(card.attribute)),
       archetype: cards.map((card) => archetypes.orNull(card.archetype)),
       level: cards.map((card) => card.level ?? null),
-      link: cards.map(() => null),
+      link: cards.map((card) => card.arrows?.length ?? null),
+      arrow_sets: cards.map((card) => card.arrows ?? []),
+      arrows: cards.map((card, position) => (card.arrows ? position : null)),
       scale: cards.map(() => null),
       attack: cards.map((card) => card.attack ?? null),
       defense: cards.map((card) => card.defense ?? null),

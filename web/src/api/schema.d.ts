@@ -2836,6 +2836,11 @@ export interface components {
              */
             category_sets: string[][];
             /**
+             * Arrow Sets
+             * @description Each combination of link arrows that occurs: Top-Left, Top ...
+             */
+            arrow_sets: string[][];
+            /**
              * Races
              * @description Monster types (Dragon) and spell and trap types (Quick-Play)
              */
@@ -2865,6 +2870,11 @@ export interface components {
             level: (number | null)[];
             /** Link */
             link: (number | null)[];
+            /**
+             * Arrows
+             * @description The combination of link arrows; null without
+             */
+            arrows: (number | null)[];
             /** Scale */
             scale: (number | null)[];
             /**

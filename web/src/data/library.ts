@@ -56,6 +56,8 @@ export interface Library {
     foldedArchetype: string[];
     level: (number | null)[];
     link: (number | null)[];
+    /** The link arrows: `Top-Left`, `Top` ... */
+    arrows: readonly (readonly string[])[];
     scale: (number | null)[];
     /** -1 is a question mark on the card. */
     attack: (number | null)[];
@@ -225,6 +227,7 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
       foldedArchetype: archetype.map((name) => (name ? fold(name) : "")),
       level: cards.level,
       link: cards.link,
+      arrows: cards.arrows.map((set) => (set === null ? NO_ARROWS : cards.arrow_sets[set]!)),
       scale: cards.scale,
       attack: cards.attack,
       defense: cards.defense,
@@ -232,6 +235,8 @@ function catalogPart({ cards, printings, vocabulary }: Pick<Sources, "cards" | "
     },
   };
 }
+
+const NO_ARROWS: readonly string[] = [];
 
 let lastPart: { cards: unknown; printings: unknown; vocabulary: unknown; part: CatalogPart } | undefined;
 
@@ -368,6 +373,7 @@ function withExtraCards(cards: Library["cards"], extra: { id: number; name: stri
     foldedArchetype: [...cards.foldedArchetype, ...extra.map(() => "")],
     level: [...cards.level, ...none],
     link: [...cards.link, ...none],
+    arrows: [...cards.arrows, ...extra.map(() => NO_ARROWS)],
     scale: [...cards.scale, ...none],
     attack: [...cards.attack, ...none],
     defense: [...cards.defense, ...none],
