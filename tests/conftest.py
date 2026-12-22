@@ -2,6 +2,7 @@ import importlib
 import os
 import pkgutil
 import shutil
+import socket
 import sys
 import tempfile
 
@@ -18,7 +19,21 @@ def pytest_configure(config):
     config._openyugi_isolated_cwd = tempfile.mkdtemp(prefix="openyugi-pytest-")
     os.chdir(config._openyugi_isolated_cwd)
     os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # a test that starts the app must not fetch anything
+    _stay_at_home()
     _load_old_pages()
+
+
+def _stay_at_home():
+    """No test reaches the internet. One that forgot its stand-in downloaded the whole card database, and later tests found it."""
+    look_up = socket.getaddrinfo
+
+    def only_here(host, *args, **kwargs):
+        name = host.decode() if isinstance(host, bytes) else host
+        if name and name != "localhost" and not name.replace(".", "").isdigit() and ":" not in name:
+            raise socket.gaierror(f"A test asked for {name}. Tests have no internet: give it a stand-in.")
+        return look_up(host, *args, **kwargs)
+
+    socket.getaddrinfo = only_here
 
 
 def _load_old_pages():
