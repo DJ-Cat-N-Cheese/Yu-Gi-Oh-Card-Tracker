@@ -191,6 +191,9 @@ class AutoSlot(BaseModel):
     slots_per_page: int = Field(9, ge=1, le=100)
 
 
+Reader = Literal["automatic", "accurate", "fast", "doctr"]
+
+
 class SessionSettings(BaseModel):
     collection: Optional[str] = None
     defaults: Defaults = Defaults()
@@ -204,6 +207,9 @@ class SessionSettings(BaseModel):
     rotation: Literal[0, 90, 180, 270] = 0
     keep_card_pictures: bool = True
     keep_camera_pictures: bool = False
+    reading_paused: bool = False  # pictures are taken, and wait
+    reader: Reader = "automatic"
+    result_ms: int = Field(2500, ge=0, le=10_000)  # how long the card that was read stands over the camera picture
     not_from: List[str] = Field(default_factory=list)  # openings and sealed products nobody wants to be asked about again
 
 
@@ -571,6 +577,7 @@ class ScanSession:
         self.core = core
         self.core.on_status = self._tell_engine
         self.core.known = self.known_cards
+        self.core.wanted_reader = lambda: self.state.settings.reader
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
         self._takes_over = take_over
         self._mine = threading.local()
@@ -593,6 +600,8 @@ class ScanSession:
         self.file_cards: Callable[[], bool] = lambda: False
         self.to_be_filed: Callable[[], Set[str]] = set  # ready cards whose product is not decided yet
         self.is_undone: Callable[[str], bool] = lambda _operation_id: False
+        # Hears once what became of a picture: its id, the card, and why it was of no use.
+        self.was_read: Callable[[str, Optional[CardSeen], Optional[str]], None] = lambda _capture, _card, _failure: None
 
     # ------------------------------------------------------------------ the file
     @property
@@ -692,6 +701,7 @@ class ScanSession:
                 auto_slot=AutoSlot(enabled=old.get("scan_auto_slot", False), page=old.get("scan_slot_page", 1),
                                    slot=old.get("scan_slot_num", 1), slots_per_page=old.get("scan_slots_per_page", 9)),
                 hands_free=old.get("scan_hands_free", True), sound=old.get("scan_chime_enabled", True), rotation=old.get("rotation", 0),
+                result_ms=min(max(int(old.get("result_ms", 2500)), 0), 10_000),
                 keep_card_pictures=old.get("save_warped_scan", True), keep_camera_pictures=old.get("save_raw_scan", False))
         except ValueError as error:
             logger.warning("The settings of the older scan page were not taken over: %s", error)
@@ -951,6 +961,7 @@ class ScanSession:
                 raise SessionError("being_read", "This picture is being read right now. Its card appears in a moment.")
             capture = self._waiting(draft, capture_id)
             draft.set_aside(capture, Reading(accepted=False, reason="discarded"))
+        self.was_read(capture_id, None, "discarded")
 
     def capture_picture(self, capture_id: str) -> Optional[bytes]:
         capture = self.state.captures.get(capture_id)
@@ -1034,7 +1045,7 @@ class ScanSession:
         return bool(errand or capture)
 
     def _next(self) -> Optional[Capture]:
-        if time.monotonic() < self._blocked_until:
+        if time.monotonic() < self._blocked_until or self.state.settings.reading_paused:
             return None
         waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting"]
         # A picture that failed is read again when nothing newer waits: the core knows by ``placement`` where it belongs.
@@ -1085,6 +1096,9 @@ class ScanSession:
                 if reading.item_id:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
+        if not again:
+            card = reading.cards[-1] if reading.cards else None
+            self.was_read(capture.id, card, "not_read" if left else None if reading.accepted else reading.reason or "not_accepted")
         if again or left:
             live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": "not_read", "unread": left})
             return
@@ -1114,6 +1128,8 @@ class ScanSession:
         unread = not error.again or tries >= MAX_TRIES
         with self.change(by_person=False) as draft:
             draft.put_capture(capture.model_copy(update={"tries": tries, "state": "unread" if unread else "waiting", "problem": error.code}))
+        if unread:
+            self.was_read(capture.id, None, error.code)
         live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": error.code, "unread": unread})
 
     def _pictures_of(self, reading: Reading, picture: bytes) -> Tuple[bytes, Dict[str, bytes]]:

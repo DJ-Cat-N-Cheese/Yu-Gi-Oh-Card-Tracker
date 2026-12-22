@@ -146,3 +146,11 @@ export function rarityOf(library: Library | undefined, name: string | null): Rar
   const wanted = name.toLowerCase();
   return library?.rarities.find(({ label }) => label.toLowerCase() === wanted) ?? { label: name, short: name, known: true };
 }
+
+const BUILDING_POLL_MS = 3_000;
+/** The scan lab, for developers. */
+export const labQuery = queryOptions({
+  queryKey: ["scan", "lab"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/lab", { signal })),
+  refetchInterval: ({ state }) => (state.data?.building ? BUILDING_POLL_MS : false),
+});

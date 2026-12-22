@@ -5,6 +5,7 @@ import { api, CLIENT_HEADERS, take } from "../../api/client";
 import { ApiError, ConnectionError, messageOf } from "../../api/errors";
 import { cardsOf, DEVICE, type Item, itemsQuery, sessionQuery, useScanNews } from "../../data/scan";
 import { newKey } from "../../data/tries";
+import { type Recording, useRecording } from "../../data/useRecording";
 import { closeMessage, isOpen, say } from "../../ui/say";
 import { Capturer, type CaptureMeta, type CaptureState, type Heard, NOTHING_YET } from "./capture";
 import { placeOfNewCard, useLeaving, useSettings } from "./data";
@@ -49,6 +50,7 @@ export interface Scanner {
   sendingFiles: boolean;
   act: (doing: Doing) => void;
   pause: (paused: boolean) => void;
+  recording: Recording;
 }
 
 /** Camera, pictures, server and signals together. */
@@ -59,7 +61,10 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const { data: items } = useQuery(itemsQuery);
   const change = useSettings();
   const [capture, setCapture] = useState<CaptureState>(NOTHING_YET);
+  const recording = useRecording(video, session?.settings.rotation ?? 0);
+  const { mark } = recording;
   const [capturer] = useState(() => new Capturer({
+    mark,
     outbox, ask, mayPass, place: () => placeOfNewCard(client), newId: newKey, device: DEVICE, page: PAGE, onChange: setCapture,
     onMissed: () => {
       sayMissed();
@@ -226,7 +231,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
   return {
-    camera, line, latest, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
+    recording, camera, line, latest, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
     takePicture: () => capturer.press(),
     onOutline: useCallback((listener) => {
       outlines.current.add(listener);

@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 QUIET_SECONDS = 60.0  # a recording waits this long for a connection that broke off
 PICTURE_QUIET_SECONDS = 15.0  # an old picture is no use
 REMEMBERED = 20
+MOST_ASKED = 200
 
 
 class NotRunning(LookupError):
@@ -38,6 +39,7 @@ class _Sharing(NamedTuple):
 _lock = threading.RLock()
 _session: Optional[Recording] = None
 _ended: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+_asked: "OrderedDict[str, Optional[Dict[str, Any]]]" = OrderedDict()  # pictures of the scan page; None: its result is known
 _sharing: Optional[_Sharing] = None
 _heard = {"recording": 0.0, "picture": 0.0}
 _watching = False
@@ -132,6 +134,50 @@ def begin_attempt(recording: str, content: bytes, rotation: int, browser_ms: Opt
 
 def finish_attempt(options: Dict[str, Any], decision: Optional[Dict[str, Any]] = None, failure: Optional[str] = None) -> None:
     record_result(options, SimpleNamespace(**(decision or {})), failure)
+
+
+# --------------------------------------------------------------------------- pictures of the scan page
+
+
+def begin_capture(capture: str, content: bytes, rotation: int, *, recording: str, browser_ms: float, trigger: str, force: bool = False) -> Callable[[Optional[str]], None]:
+    """A picture of the scan page while its camera is recorded. Call it before the scanner gets the picture, and what it
+    returns with the reason if the picture was turned down at once. :func:`finish_capture` has the rest."""
+    metrics = {"recording_session": recording, "browser_ms": browser_ms}
+    with _lock:
+        session = _session
+        if capture in _asked or session is None or not session.owns_capture(metrics):
+            return lambda _refused: None
+        options: Dict[str, Any] = {"rotation": rotation}
+        attempt = session.begin(options, trigger, {"browser_ms": browser_ms}, force)
+        if attempt is None:
+            return lambda _refused: None
+        options["field_request"] = capture
+        _asked[capture] = options
+        while len(_asked) > MOST_ASKED:
+            _asked.popitem(last=False)
+
+    def answered(refused: Optional[str]) -> None:
+        decision = None if refused is None else SimpleNamespace(accepted=False, reason=refused)
+        session.finish(attempt, content, None, decision, capture, options)
+        if refused is not None:  # it may be sent again
+            with _lock:
+                _asked.pop(capture, None)
+
+    return answered
+
+
+def finish_capture(capture: str, card: Any = None, failure: Optional[str] = None) -> None:
+    """What the scanner made of it: a ``CardSeen``, or why it turned the picture down."""
+    with _lock:
+        options = _asked.get(capture)
+        if options is None:
+            return
+        _asked[capture] = None
+    found = {} if card is None else {
+        "card_id": card.card_id, "name": card.name, "image_id": card.image_id, "variant_id": card.variant_id, "set_code": card.set_code.value,
+        "rarity": card.rarity.value, "language": card.language.value, "first_edition": card.first_edition.value, "auto_accept": card.ready,
+        "review_reason": card.reason}
+    record_result(options, SimpleNamespace(**found), failure)
 
 
 # --------------------------------------------------------------------------- the present picture

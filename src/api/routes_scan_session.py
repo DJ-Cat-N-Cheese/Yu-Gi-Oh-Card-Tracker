@@ -21,7 +21,7 @@ from src.api.common import _io_bound
 from src.api.errors import ApiError
 from src.api.routes_undo import guarded
 from src.api.routes_storage import MAX_IMAGE_BYTES, _sniff
-from src.services import scan_api, scanning
+from src.services import lab_camera, scan_api, scanning
 from src.services.scan_filing import InProduct
 from src.services.scan_saving import saving_error
 from src.services.scan_session import ScanItem, SessionError, acting_device
@@ -103,10 +103,10 @@ def session_out(device_id: Optional[str]) -> m.ScanSessionOut:
         state, camera = session.state, session.camera_now()
         return m.ScanSessionOut(
             revision=state.revision, settings=m.ScanSettings(**state.settings.model_dump()), counts=m.ScanCounts(**session.counts()),
-            engine=m.ScanEngineState(**session.core.status()),
+            engine=m.ScanEngineState(**session.core.status(), readers=session.core.readers()),
             camera=m.ScanCameraState(name=camera.name, this_device=camera.id == device_id) if camera else None,
             pictures=[m.WaitingPicture(capture_id=c.id, state=c.state, received_at=c.received_at, problem=c.problem,
-                                       picture_url=f"/api/v1/scan/captures/{c.id}/picture" if c.state == "unread" else None)
+                                       picture_url=f"/api/v1/scan/captures/{c.id}/picture")
                       for c in state.captures.values()],
             products=products, can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list(device=device_id)],
             asks_about_older=session.asks_about_older, notice=session.notice)
@@ -289,10 +289,27 @@ async def send_capture(request: Request) -> m.CaptureAnswer:
         raise ApiError(413, str(error), "too_large", field="frame") from None
     except scan_api.InvalidImage as error:
         raise ApiError(422, str(error), "invalid_picture", field="frame") from None
-    fields = about.model_dump(exclude={"capture_id", "device_id", "trigger", "place"}, exclude_none=True)
+    fields = about.model_dump(exclude={"capture_id", "device_id", "trigger", "place", "recording", "browser_ms"}, exclude_none=True)
     if about.place:
         fields["place"] = about.place.model_dump()  # its null is an answer: no storage
-    return m.CaptureAnswer(**await _io_bound(scanning.scan_session.submit, about.capture_id, data, fields, about.device_id))
+    return m.CaptureAnswer(**await _io_bound(_submit, about, data, fields))
+
+
+def _submit(about: m.CaptureMeta, data: bytes, fields: Dict[str, Any]) -> Dict[str, Any]:
+    def submit() -> Dict[str, Any]:
+        return scanning.scan_session.submit(about.capture_id, data, fields, about.device_id)
+
+    if about.recording is None or about.browser_ms is None:
+        return submit()
+    answered = lab_camera.begin_capture(about.capture_id, data, about.rotation or 0, recording=about.recording, browser_ms=about.browser_ms,
+                                        trigger=about.trigger or "auto", force=about.force)
+    try:
+        answer = submit()
+    except Exception:
+        answered("not_taken")
+        raise
+    answered(None if answer["accepted"] else answer["reason"])
+    return answer
 
 
 def _capture_status(capture_id: str) -> m.CaptureStatus:
@@ -315,14 +332,15 @@ async def get_capture(capture_id: str = CAPTURE_ID) -> m.CaptureStatus:
 @router.get("/scan/captures/{capture_id}/picture", response_class=Response, responses=PICTURE)
 @answers
 async def get_capture_picture(capture_id: str = CAPTURE_ID) -> Response:
-    """A picture that could not be read."""
+    """A picture that waits or could not be read."""
     return picture_response(await _io_bound(scanning.scan_session.capture_picture, capture_id))
 
 
 @router.post("/scan/captures/{capture_id}", response_model=m.CaptureStatus)
 @answers
 async def decide_capture(request: m.CaptureAction, capture_id: str = CAPTURE_ID) -> m.CaptureStatus:
-    """What to do with a picture that was not read: try again, ask in Review, or discard. Asking and discarding can be undone."""
+    """What to do with a picture that was not read: try again, ask in Review, or discard. One that still waits can only
+    be discarded. Asking and discarding can be undone."""
     session = scanning.scan_session
     action = {"try_again": session.try_again, "ask": session.ask_about, "discard": session.discard_capture}[request.action]
 

@@ -51,6 +51,18 @@ class LabReading(BaseModel):
     options: List[str] = []
 
 
+class LabLine(BaseModel):
+    text: str
+    confidence: Optional[float] = Field(None, description="0 to 1")
+
+
+class LabReader(BaseModel):
+    reader: str = Field(description="accurate, fast or doctr")
+    ms: Optional[float] = None
+    error: Optional[str] = None
+    lines: List[LabLine] = []
+
+
 class LabAnalysis(BaseModel):
     card_found: bool
     name: Optional[str] = None
@@ -63,6 +75,7 @@ class LabAnalysis(BaseModel):
     text: Dict[str, Optional[str]] = Field(description="What was read, by field")
     readings: List[LabReading] = Field(description="Codes and numbers that look like others")
     methods: List[LabMethod]
+    readers: List[LabReader] = Field([], description="Everything each text reader of this computer saw")
 
 
 class LabFailure(BaseModel):
@@ -92,6 +105,12 @@ class LabDecision(BaseModel):
     measured: Dict[str, float]
 
 
+class LabLogLine(BaseModel):
+    at: str
+    text: str
+    bad: bool
+
+
 class LabLimit(BaseModel):
     name: str
     label: str
@@ -104,6 +123,7 @@ class LabLimit(BaseModel):
 
 class LabScanner(BaseModel):
     decisions: List[LabDecision] = Field(description="About the last 50 pictures of the camera on the scan page, the newest first")
+    log: List[LabLogLine] = Field(description="The last 50 lines of the scanner's log, the newest last. In memory only")
     limits: List[LabLimit] = Field(description="Hold for all scans until the app restarts")
 
 
@@ -209,7 +229,7 @@ async def lab_state() -> LabState:
 
 
 def _scanner() -> LabScanner:
-    return LabScanner(decisions=lab_scanner.decisions(), limits=lab_scanner.limits())
+    return LabScanner(decisions=lab_scanner.decisions(), log=lab_scanner.log(), limits=lab_scanner.limits())
 
 
 @router.get("/scan/lab/scanner", response_model=LabScanner, dependencies=ADMIN)
@@ -256,7 +276,8 @@ async def analyse_photo(request: Request, rotation: int = 0, recording: Optional
         text={key: None if value is None else str(value) for key, value in (steps.get("ocr") or {}).items()},
         readings=[LabReading(kind=str(one["kind"]), read=str(one["read"]), status=str(one["status"]), value=one.get("value"),
                              options=[str(option) for option in one.get("options") or []]) for one in steps.get("corrections") or []],
-        methods=[LabMethod(**{**one, "top": [LabHit(**hit) for hit in one["top"]]}) for one in found["methods"]])
+        methods=[LabMethod(**{**one, "top": [LabHit(**hit) for hit in one["top"]]}) for one in found["methods"]],
+        readers=[LabReader(**one) for one in steps.get("readers") or []])
 
 
 def _upright_jpeg(data: bytes, rotation: int) -> bytes:

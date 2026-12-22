@@ -20364,7 +20364,7 @@
           "scan"
         ],
         "summary": "Decide Capture",
-        "description": "What to do with a picture that was not read: try again, ask in Review, or discard. Asking and discarding can be undone.",
+        "description": "What to do with a picture that was not read: try again, ask in Review, or discard. One that still waits can only\nbe discarded. Asking and discarding can be undone.",
         "operationId": "decide_capture_api_v1_scan_captures__capture_id__post",
         "security": [
           {
@@ -20452,7 +20452,7 @@
           "scan"
         ],
         "summary": "Get Capture Picture",
-        "description": "A picture that could not be read.",
+        "description": "A picture that waits or could not be read.",
         "operationId": "get_capture_picture_api_v1_scan_captures__capture_id__picture_get",
         "security": [
           {
@@ -42388,6 +42388,15 @@
             },
             "type": "array",
             "title": "Methods"
+          },
+          "readers": {
+            "items": {
+              "$ref": "#/components/schemas/LabReader"
+            },
+            "type": "array",
+            "title": "Readers",
+            "description": "Everything each text reader of this computer saw",
+            "default": []
           }
         },
         "type": "object",
@@ -42820,6 +42829,54 @@
         ],
         "title": "LabLimitIn"
       },
+      "LabLine": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "confidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confidence",
+            "description": "0 to 1"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "LabLine"
+      },
+      "LabLogLine": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "bad": {
+            "type": "boolean",
+            "title": "Bad"
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "text",
+          "bad"
+        ],
+        "title": "LabLogLine"
+      },
       "LabMethod": {
         "properties": {
           "method": {
@@ -42892,6 +42949,50 @@
           "image"
         ],
         "title": "LabPicture"
+      },
+      "LabReader": {
+        "properties": {
+          "reader": {
+            "type": "string",
+            "title": "Reader",
+            "description": "accurate, fast or doctr"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "lines": {
+            "items": {
+              "$ref": "#/components/schemas/LabLine"
+            },
+            "type": "array",
+            "title": "Lines",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "reader"
+        ],
+        "title": "LabReader"
       },
       "LabReading": {
         "properties": {
@@ -43111,6 +43212,14 @@
             "title": "Decisions",
             "description": "About the last 50 pictures of the camera on the scan page, the newest first"
           },
+          "log": {
+            "items": {
+              "$ref": "#/components/schemas/LabLogLine"
+            },
+            "type": "array",
+            "title": "Log",
+            "description": "The last 50 lines of the scanner's log, the newest last. In memory only"
+          },
           "limits": {
             "items": {
               "$ref": "#/components/schemas/LabLimit"
@@ -43123,6 +43232,7 @@
         "type": "object",
         "required": [
           "decisions",
+          "log",
           "limits"
         ],
         "title": "LabScanner"
@@ -56462,6 +56572,20 @@
             ],
             "title": "Reader",
             "description": "Which text reader works"
+          },
+          "readers": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "accurate",
+                "fast",
+                "doctr"
+              ]
+            },
+            "type": "array",
+            "title": "Readers",
+            "description": "Text readers that can be chosen here (`settings.reader`). Empty: the scanner chooses by itself",
+            "default": []
           }
         },
         "type": "object",
@@ -57741,6 +57865,50 @@
             ],
             "title": "Keep Camera Pictures"
           },
+          "reading_paused": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reading Paused",
+            "description": "Pictures are taken, but wait to be read"
+          },
+          "reader": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "automatic",
+                  "accurate",
+                  "fast",
+                  "doctr"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader",
+            "description": "The text reader. automatic: the best one of this computer"
+          },
+          "result_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Ms",
+            "description": "How long the card that was read stands over the camera picture"
+          },
           "not_from": {
             "anyOf": [
               {
@@ -57943,6 +58111,27 @@
             "title": "Keep Camera Pictures",
             "description": "Keep the whole camera picture of each saved card: it may show the table, and it is in the backup"
           },
+          "reading_paused": {
+            "type": "boolean",
+            "title": "Reading Paused",
+            "description": "Pictures are taken, but wait to be read"
+          },
+          "reader": {
+            "type": "string",
+            "enum": [
+              "automatic",
+              "accurate",
+              "fast",
+              "doctr"
+            ],
+            "title": "Reader",
+            "description": "The text reader. automatic: the best one of this computer"
+          },
+          "result_ms": {
+            "type": "integer",
+            "title": "Result Ms",
+            "description": "How long the card that was read stands over the camera picture"
+          },
           "not_from": {
             "items": {
               "type": "string"
@@ -57966,6 +58155,9 @@
           "rotation",
           "keep_card_pictures",
           "keep_camera_pictures",
+          "reading_paused",
+          "reader",
+          "result_ms",
           "not_from"
         ],
         "title": "ScanSettings"
@@ -62569,23 +62761,16 @@
             "title": "Problem"
           },
           "picture_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Picture Url",
-            "description": "Only of an unread one"
+            "type": "string",
+            "title": "Picture Url"
           }
         },
         "type": "object",
         "required": [
           "capture_id",
           "state",
-          "received_at"
+          "received_at",
+          "picture_url"
         ],
         "title": "WaitingPicture"
       },

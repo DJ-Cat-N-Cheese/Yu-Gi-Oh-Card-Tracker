@@ -9,6 +9,7 @@ import type { components } from "../../api/schema";
 import { useLibrary } from "../../data/catalog";
 import { useChange } from "../../data/change";
 import { isRunning, jobsQuery } from "../../data/jobs";
+import { labQuery } from "../../data/scan";
 import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
 import { TextField } from "../../ui/Field";
@@ -30,13 +31,6 @@ type Rotation = (typeof ROTATIONS)[number];
 const NO_FILES: string[] = [];
 const PICTURE_KINDS = ".jpg,.jpeg,.png,.webp";
 const TEXTS: Record<string, string> = { set_code: "Set code", name: "Name", passcode: "Passcode", raw: "Everything" };
-
-const BUILDING_POLL_MS = 3_000;
-const labQuery = queryOptions({
-  queryKey: ["scan", "lab"],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/lab", { signal })),
-  refetchInterval: ({ state }) => (state.data?.building ? BUILDING_POLL_MS : false),
-});
 
 function formOf(file: File): never {
   const form = new FormData();

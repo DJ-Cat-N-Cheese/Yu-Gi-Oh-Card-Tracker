@@ -39,10 +39,15 @@ class ScanCounts(BaseModel):
     pictures_unlinked: int = Field(..., description="Saved cards whose picture is kept, but not linked to a copy: moved or sold before it was stored")
 
 
+Reader = Literal["accurate", "fast", "doctr"]
+READER = "The text reader. automatic: the best one of this computer"
+
+
 class ScanEngineState(BaseModel):
     status: Literal["stopped", "starting", "ready", "unavailable"]
     message: Optional[str] = None
     reader: Optional[str] = Field(None, description="Which text reader works")
+    readers: List[Reader] = Field([], description="Text readers that can be chosen here (`settings.reader`). Empty: the scanner chooses by itself")
 
 
 class ScanCameraState(BaseModel):
@@ -85,6 +90,9 @@ class ScanSettings(BaseModel):
     rotation: Literal[0, 90, 180, 270]
     keep_card_pictures: bool = Field(..., description="Keep the straightened picture of each saved card")
     keep_camera_pictures: bool = Field(..., description="Keep the whole camera picture of each saved card: it may show the table, and it is in the backup")
+    reading_paused: bool = Field(..., description="Pictures are taken, but wait to be read")
+    reader: Literal["automatic", "accurate", "fast", "doctr"] = Field(..., description=READER)
+    result_ms: int = Field(..., description="How long the card that was read stands over the camera picture")
     not_from: List[str] = Field(..., description="Openings and sealed products these cards are not from")
 
 
@@ -93,7 +101,7 @@ class WaitingPicture(BaseModel):
     state: Literal["waiting", "unread"]
     received_at: str
     problem: Optional[str] = None
-    picture_url: Optional[str] = Field(None, description="Only of an unread one")
+    picture_url: str
 
 
 class ScanUndoStep(BaseModel):
@@ -180,6 +188,9 @@ class ScanSessionChange(Strict):
     rotation: Optional[Literal[0, 90, 180, 270]] = None
     keep_card_pictures: Optional[bool] = None
     keep_camera_pictures: Optional[bool] = None
+    reading_paused: Optional[bool] = Field(None, description="Pictures are taken, but wait to be read")
+    reader: Optional[Literal["automatic", "accurate", "fast", "doctr"]] = Field(None, description=READER)
+    result_ms: Optional[int] = Field(None, ge=0, le=10_000, description="How long the card that was read stands over the camera picture")
     not_from: Optional[List[ItemId]] = Field(None, max_length=200, description="Openings and sealed products that these cards are not from, whatever fits. Empty after the list was cleared")
 
     def changes(self) -> Dict[str, object]:
@@ -223,6 +234,9 @@ class CaptureMeta(Strict):
     rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
     place: Optional[CapturePlace] = Field(None, description="What the page showed for new cards when the picture was taken. The card gets "
                                                             "this, also if it is read after a change. Default: the settings when it arrives")
+    recording: Optional[Annotated[str, StringConstraints(max_length=64)]] = Field(None, description="The running recording of `/scan/lab/recordings` "
+                                                                                              "that this picture belongs to")
+    browser_ms: Optional[float] = Field(None, description="For the recording: the page's clock when the picture was taken")
 
 
 class CaptureAnswer(BaseModel):

@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, use
 
 import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
+import { recordingWords } from "../../data/useRecording";
 import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Thumb } from "../../ui/Row";
@@ -27,7 +28,7 @@ interface CameraViewProps {
 
 /** The camera picture with one line that says what to do, the frame around the card, and the card that was just read. */
 export function CameraView({ scanner, video, library, rotation, sound, onSound, onSettings }: CameraViewProps) {
-  const { camera, line, latest, plane } = scanner;
+  const { camera, line, latest, plane, recording } = scanner;
   const on = camera.status !== "off";
   return (
     <section className="scan-view" aria-label="Camera">
@@ -41,6 +42,7 @@ export function CameraView({ scanner, video, library, rotation, sound, onSound, 
                 <i className={`scan-dot scan-dot--${line.tone}`} aria-hidden="true" />
                 <span>{line.text}</span>
               </p>
+              {recording.state && <p className="scan-line"><i className="scan-dot scan-dot--bad" aria-hidden="true" /><span>{recording.state.isEnding ? "Saving" : "Recording"} {recordingWords(recording.state)}</span></p>}
               {line.action && <Button small onClick={() => scanner.act(line.action!.does)}>{line.action.label}</Button>}
             </div>
           </div>

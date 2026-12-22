@@ -4132,7 +4132,8 @@ export interface paths {
         put?: never;
         /**
          * Decide Capture
-         * @description What to do with a picture that was not read: try again, ask in Review, or discard. Asking and discarding can be undone.
+         * @description What to do with a picture that was not read: try again, ask in Review, or discard. One that still waits can only
+         *     be discarded. Asking and discarding can be undone.
          */
         post: operations["decide_capture_api_v1_scan_captures__capture_id__post"];
         delete?: never;
@@ -4150,7 +4151,7 @@ export interface paths {
         };
         /**
          * Get Capture Picture
-         * @description A picture that could not be read.
+         * @description A picture that waits or could not be read.
          */
         get: operations["get_capture_picture_api_v1_scan_captures__capture_id__picture_get"];
         put?: never;
@@ -11409,6 +11410,12 @@ export interface components {
             readings: components["schemas"]["LabReading"][];
             /** Methods */
             methods: components["schemas"]["LabMethod"][];
+            /**
+             * Readers
+             * @description Everything each text reader of this computer saw
+             * @default []
+             */
+            readers: components["schemas"]["LabReader"][];
         };
         /** LabBenchmark */
         LabBenchmark: {
@@ -11558,6 +11565,25 @@ export interface components {
              */
             value: number | null;
         };
+        /** LabLine */
+        LabLine: {
+            /** Text */
+            text: string;
+            /**
+             * Confidence
+             * @description 0 to 1
+             */
+            confidence?: number | null;
+        };
+        /** LabLogLine */
+        LabLogLine: {
+            /** At */
+            at: string;
+            /** Text */
+            text: string;
+            /** Bad */
+            bad: boolean;
+        };
         /** LabMethod */
         LabMethod: {
             /** Method */
@@ -11580,6 +11606,23 @@ export interface components {
              * @description data: URL
              */
             image: string;
+        };
+        /** LabReader */
+        LabReader: {
+            /**
+             * Reader
+             * @description accurate, fast or doctr
+             */
+            reader: string;
+            /** Ms */
+            ms?: number | null;
+            /** Error */
+            error?: string | null;
+            /**
+             * Lines
+             * @default []
+             */
+            lines: components["schemas"]["LabLine"][];
         };
         /** LabReading */
         LabReading: {
@@ -11676,6 +11719,11 @@ export interface components {
              * @description About the last 50 pictures of the camera on the scan page, the newest first
              */
             decisions: components["schemas"]["LabDecision"][];
+            /**
+             * Log
+             * @description The last 50 lines of the scanner's log, the newest last. In memory only
+             */
+            log: components["schemas"]["LabLogLine"][];
             /**
              * Limits
              * @description Hold for all scans until the app restarts
@@ -16409,6 +16457,12 @@ export interface components {
              * @description Which text reader works
              */
             reader?: string | null;
+            /**
+             * Readers
+             * @description Text readers that can be chosen here (`settings.reader`). Empty: the scanner chooses by itself
+             * @default []
+             */
+            readers: ("accurate" | "fast" | "doctr")[];
         };
         /**
          * ScanItemChange
@@ -16859,6 +16913,21 @@ export interface components {
             /** Keep Camera Pictures */
             keep_camera_pictures?: boolean | null;
             /**
+             * Reading Paused
+             * @description Pictures are taken, but wait to be read
+             */
+            reading_paused?: boolean | null;
+            /**
+             * Reader
+             * @description The text reader. automatic: the best one of this computer
+             */
+            reader?: ("automatic" | "accurate" | "fast" | "doctr") | null;
+            /**
+             * Result Ms
+             * @description How long the card that was read stands over the camera picture
+             */
+            result_ms?: number | null;
+            /**
              * Not From
              * @description Openings and sealed products that these cards are not from, whatever fits. Empty after the list was cleared
              */
@@ -16947,6 +17016,22 @@ export interface components {
              * @description Keep the whole camera picture of each saved card: it may show the table, and it is in the backup
              */
             keep_camera_pictures: boolean;
+            /**
+             * Reading Paused
+             * @description Pictures are taken, but wait to be read
+             */
+            reading_paused: boolean;
+            /**
+             * Reader
+             * @description The text reader. automatic: the best one of this computer
+             * @enum {string}
+             */
+            reader: "automatic" | "accurate" | "fast" | "doctr";
+            /**
+             * Result Ms
+             * @description How long the card that was read stands over the camera picture
+             */
+            result_ms: number;
             /**
              * Not From
              * @description Openings and sealed products these cards are not from
@@ -18626,11 +18711,8 @@ export interface components {
             received_at: string;
             /** Problem */
             problem?: string | null;
-            /**
-             * Picture Url
-             * @description Only of an unread one
-             */
-            picture_url?: string | null;
+            /** Picture Url */
+            picture_url: string;
         };
         /** WhoAmIResponse */
         WhoAmIResponse: {

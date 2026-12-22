@@ -12,7 +12,7 @@ from src.core import persistence as storage
 from src.core.config import config_manager as app_settings
 from src.core.persistence import persistence
 from src.core.utils import generate_variant_id
-from src.services import background
+from src.services import background, lab_camera
 from src.services.async_utils import io_bound
 from src.services.review_desk import ReviewDesk
 from src.services.review_queue import ReviewQueueService
@@ -38,11 +38,14 @@ def _older_queue() -> ReviewQueueService:
 
 def _older_choices() -> Dict[str, Any]:
     config = config_manager.load_config()
-    return {**persistence.load_ui_state(), "rotation": config.get("rotation"), "save_warped_scan": config.get("save_warped_scan")}
+    shown = config.get("scan_overlay_duration")
+    return {**persistence.load_ui_state(), "result_ms": shown if shown != 1000 else None,  # 1000: nobody chose it
+            "rotation": config.get("rotation"), "save_warped_scan": config.get("save_warped_scan")}
 
 
 scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
                            old_queue=_older_queue, old_settings=_older_choices, take_over=OLDER_PAGES_ARE_GONE)
+scan_session.was_read = lab_camera.finish_capture
 review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
 scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))
 

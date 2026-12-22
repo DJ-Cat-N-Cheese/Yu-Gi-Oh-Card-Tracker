@@ -3,6 +3,7 @@
 import base64
 import io
 import json
+import logging
 import os
 import threading
 import time
@@ -14,9 +15,10 @@ import pytest
 from PIL import Image
 
 from src.api import common
-from src.services import image_sync, lab_benchmark, lab_camera, lab_scanner, scan_api
+from src.services import image_sync, lab_benchmark, lab_camera, lab_scanner, scan_api, scanning
 from src.services.jobs import jobs
 from src.services.scanner import field_recording, lab
+from tests.scan_helpers import Scanner, frame, jpeg, seen, shows, value
 from tests.web_helpers import server  # noqa: F401  (fixture)
 
 URL = "/api/v1/scan/lab"
@@ -109,6 +111,38 @@ def test_the_last_decisions_of_the_camera_and_why(client, scanner):
     found = client.get(f"{URL}/scanner").json()["decisions"]
     assert len(found) == 50 and found[1]["card"] == "Card 59"
     assert (found[0]["used"], found[0]["reason"], found[0]["measured"]) == (False, "blurry", {"sharpness": 3.14})
+
+
+def test_the_log_says_what_became_of_each_picture(client, scanner, monkeypatch, tmp_path):
+    monkeypatch.setattr(lab_scanner, "_log", deque(maxlen=lab_scanner.KEEP))
+    phone = Scanner(tmp_path)
+    phone.scan(shows(seen("a", reason="rarity", rarity=value(None, "unknown", ("Common", "Rare")))), capture_id="first")
+    phone.scan([frame(None, accepted=False, reason="blurry")])
+    logging.getLogger("src.services.scan_session").warning("The disk is slow")
+    lines = client.get(f"{URL}/scanner").json()["log"]
+    text = "\n".join(line["text"] for line in lines)
+    assert "Picture first: reading" in text and "rarity Common/Rare (unknown)" in text and "asks: rarity" in text and "not used, blurry" in text
+    assert [line["text"] for line in lines if line["bad"]] == ["The disk is slow"]
+    for number in range(60):
+        lab_scanner.note(str(number))
+    assert [line["text"] for line in client.get(f"{URL}/scanner").json()["log"]][-1:] == ["59"]
+    assert len(lab_scanner.log()) == 50
+
+
+def test_what_each_text_reader_saw(client, monkeypatch):
+    from src.services.scanner import lab
+
+    analyze = lab.analyze
+
+    def both(content, rotation):
+        found = analyze(content, rotation)
+        found["steps"] = {**found["steps"], "readers": [{"reader": "fast", "ms": 12.5, "lines": [{"text": "DS18-EN001", "confidence": 0.9}]}, {"reader": "doctr", "error": "Not ready"}]}
+        return found
+
+    assert client.post(f"{URL}/analyse", files={"file": ("a.png", picture())}).json()["readers"] == []
+    monkeypatch.setattr(lab, "analyze", both)
+    fast, doctr = client.post(f"{URL}/analyse", files={"file": ("a.png", picture())}).json()["readers"]
+    assert fast["lines"] == [{"text": "DS18-EN001", "confidence": 0.9}] and doctr["error"] == "Not ready"
 
 
 def test_a_limit_of_the_scanner_is_changed_until_the_app_ends(client, scanner):
@@ -267,6 +301,33 @@ def test_a_recording_ends_when_nobody_sends_any_more_or_there_is_no_room(camera)
     assert camera.client.post(f"{url}/chunks", json=piece(0)).json()["code"] == "storage_full"
     assert camera.client.post(f"{url}/end", json={"reason": "stop"}).json()["complete"] is False
     record(camera.client)  # the next one can start
+
+
+def test_hands_free_pictures_of_the_scan_page_are_in_the_recording(camera, tmp_path, monkeypatch):
+    phone = Scanner(tmp_path / "scan")
+    phone.session.was_read = lab_camera.finish_capture
+    monkeypatch.setattr(scanning, "scan_session", phone.session)
+    url, recording = record(camera.client)
+    camera.client.post(f"{url}/chunks", json=piece(0))
+
+    def send(name, **meta):
+        about = {"capture_id": name, "device_id": "phone", "recording": recording, "browser_ms": 1500, "trigger": "auto", **meta}
+        return camera.client.post("/api/v1/scan/captures", files={"frame": ("f.jpg", jpeg(), "image/jpeg")}, data={"meta": json.dumps(about)}).json()
+
+    phone.engine.answers = [shows(seen("a", card_id=1, name="Test Dragon")), [frame(None, accepted=False, reason="blurry")], shows(seen("b"))]
+    assert send("read")["accepted"] and send("read")["accepted"]  # the second time its answer was lost
+    assert send("blurry")["accepted"] and send("other", recording="another")["accepted"]
+    phone.work()
+    phone.session.update_settings({"paused": True})
+    assert send("late")["reason"] == "paused"
+    assert camera.client.post(f"{url}/end", json={"reason": "stop"}).json()["attempts"] == 3
+    told = events(camera, recording)
+    attempts = {one["request_id"]: one for one in told if one["event"] == "attempt"}
+    results = {one["request_id"]: one for one in told if one["event"] == "result"}
+    assert set(attempts) == {"read", "blurry", "late"}
+    assert (results["read"]["name"], results["read"]["attempt_id"]) == ("Test Dragon", attempts["read"]["attempt_id"])
+    assert "blurry" in json.dumps(results["blurry"]) and "paused" in json.dumps(attempts["late"])
+    assert (camera.folder / "recordings" / recording / attempts["read"]["primary"]).read_bytes() == jpeg()
 
 
 def test_the_present_picture(camera):

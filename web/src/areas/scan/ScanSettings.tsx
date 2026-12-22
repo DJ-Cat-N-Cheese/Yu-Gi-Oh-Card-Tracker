@@ -1,10 +1,14 @@
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 
-import type { ScanSession } from "../../data/scan";
+import { recordingType } from "../../data/recorder";
+import { labQuery, type ScanSession } from "../../data/scan";
+import type { Recording } from "../../data/useRecording";
 import { Button } from "../../ui/Button";
 import { Select, Switch, TextField } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
 import { Icon } from "../../ui/Icon";
+import { Note } from "../../ui/Note";
 import { Segmented } from "../../ui/Segmented";
 import { useField } from "../../ui/useField";
 import { PictureButton } from "./CameraView";
@@ -90,7 +94,7 @@ function Count({ label, value, most, onChange }: { label: string; value: number;
 const ENGINE: Record<ScanSession["engine"]["status"], string> = { stopped: "starts with the first card", starting: "starting", ready: "ready", unavailable: "not working" };
 
 /** What works and what does not, for the times when something does not. */
-function Diagnostics({ session: { engine, counts }, scanner: { camera } }: { session: ScanSession; scanner: Scanner }) {
+function Diagnostics({ session: { engine, counts }, scanner: { camera, recording } }: { session: ScanSession; scanner: Scanner }) {
   const { width, height, frameRate } = camera.details ?? {};
   const facts: [string, string][] = [
     ["Recognition", engine.message ?? ENGINE[engine.status]],
@@ -101,7 +105,22 @@ function Diagnostics({ session: { engine, counts }, scanner: { camera } }: { ses
   ];
   return (
     <Fold title={<>Diagnostics <small>{ENGINE[engine.status]}</small></>}>
+      {camera.status === "on" && <RecordForTests recording={recording} />}
       <dl className="scan-facts">{facts.map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}</dl>
     </Fold>
+  );
+}
+
+/** Video and every picture with what became of it, for the scanner tests. Only where the scan lab has its private folder. */
+function RecordForTests({ recording }: { recording: Recording }) {
+  const { data } = useQuery(labQuery);
+  if (!data?.camera || !recordingType()) return null;
+  return (
+    <>
+      {recording.state
+        ? <Button small busy={recording.state.isEnding} onClick={recording.stop}>Stop recording</Button>
+        : <Button small busy={recording.isStarting} onClick={() => void recording.start()}>Record for the scanner tests</Button>}
+      {recording.problem && <Note kind="bad">{recording.problem}</Note>}
+    </>
   );
 }
