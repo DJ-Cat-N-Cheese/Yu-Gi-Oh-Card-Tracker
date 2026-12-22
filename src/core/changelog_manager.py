@@ -172,6 +172,11 @@ class ChangelogManager:
         change = next((c for c in self.load_history(collection_name) if c.get('id') == change_id), None)
         return self._mark_undone(collection_name, change) if change else None
 
+    def _more_of(self, collection_name: str, change: Dict[str, Any]) -> bool:
+        """Whether something else that was done together with ``change`` is not undone."""
+        together = change.get('correlation_id')
+        return bool(together) and any(c.get('correlation_id') == together for c in self.load_history(collection_name))
+
     def _mark_undone(self, collection_name: str, last_item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         marker = {
             "action": "UNDO",
@@ -191,7 +196,7 @@ class ChangelogManager:
             before=last_item,
             after=_inverse_change(last_item),
             summary=f"Undid {_describe_change(last_item)} in {os.path.basename(collection_name)}",
-            metadata={"undoes_changelog_id": last_item.get('id')},
+            metadata={"undoes_changelog_id": last_item.get('id'), **({"part": True} if self._more_of(collection_name, last_item) else {})},
         )
         return last_item
 

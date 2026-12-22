@@ -10,13 +10,16 @@ from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.api import common
 from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, nothing_saved
 from src.core.persistence import SaveConflictError, sanitize_collection_filename
 from src.core.process_lock import LockTimeout
-from src.services import operations as combined
+from src.services import deck_undo, operations as combined
+from src.services.deck_library import DeckDetailsUnreadable
 from src.services.ledger.service import CombinedOperation, ConflictError, NotFoundError
 from src.services.undo_service import UndoError, UndoService
 
+SCOPES = "scope must be collection:<file>, deck:<folder/name> or ledger"
 T = TypeVar("T")
 router = ledger_router("undo")
 
@@ -25,7 +28,7 @@ class UndoEntry(BaseModel):
     id: str = Field(description="For ``operation_id``")
     at: str
     summary: str
-    affects: List[Literal["collection", "ledger", "import"]]
+    affects: List[Literal["collection", "ledger", "import", "decks"]]
     possible: bool = Field(description="Whether it can be tried. Later changes that build on it can still refuse it")
     reason: str = Field("", description="Why not")
     undo_first: Optional[str] = Field(None, description="The later change of the same cards that has to be undone before")
@@ -41,7 +44,7 @@ class UndoRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     operation_id: Optional[str] = Field(None, max_length=300)
-    scope: Optional[str] = Field(None, max_length=300, description="collection:<file> or ledger")
+    scope: Optional[str] = Field(None, max_length=300, description="collection:<file>, deck:<folder/name> or ledger")
 
 
 class UndoDone(BaseModel):
@@ -130,14 +133,44 @@ def _of_ledger(limit: int) -> List[UndoEntry]:
 
 
 @router.get("/undo", response_model=UndoList)
-async def list_undo(scope: str = Query(description="collection:<file> or ledger"), limit: int = Query(20, ge=1, le=200)) -> UndoList:
+async def list_undo(scope: str = Query(description="collection:<file>, deck:<folder/name> or ledger"), limit: int = Query(20, ge=1, le=200)) -> UndoList:
     """What can be undone, newest first."""
     kind, _, name = scope.partition(":")
     if kind == "collection" and name:
         return UndoList(operations=await guarded(lambda: _of_collection(sanitize_collection_filename(name), limit)))
+    if kind == "deck" and name:
+        return UndoList(operations=await guarded(lambda: _of_deck(_deck_key(name), limit)))
     if scope == "ledger":
         return UndoList(operations=await guarded(_of_ledger, limit))
-    raise _error(422, "invalid", "scope must be collection:<file> or ledger")
+    raise _error(422, "invalid", SCOPES)
+
+
+def _deck_key(name: str) -> str:
+    folder, _, filename = name.rpartition("/")
+    clean_folder, clean_name, _ = common.persistence_manager().resolve_deck(filename, folder or "main")
+    return f"{clean_folder}/{clean_name}"
+
+
+def _of_deck(key: str, limit: int) -> List[UndoEntry]:
+    undo = common.deck_library().undo
+    rows = [(one, undo.problem(one)) for one in undo.of_deck(key, limit)]
+    return [UndoEntry(id=one.id or "", at=_time(one.at / 1e9), summary=one.summary, affects=["decks"], possible=why is None, reason=why or "")
+            for one, why in rows]
+
+
+def _undo_decks(target: str) -> UndoDone:
+    undo = common.deck_library().undo
+    try:
+        done = undo.undo(target)
+        return UndoDone(undone_operation_id=target, operation_id=done.id, summary=undo.find(target).summary)
+    except deck_undo.AlreadyUndone as exc:
+        raise _error(409, "already_undone", str(exc)) from None
+    except deck_undo.CannotUndo as exc:
+        raise ConflictError(str(exc)) from None
+    except DeckDetailsUnreadable as exc:
+        raise nothing_saved(503, "busy", str(exc)) from None
+    except FileNotFoundError as exc:
+        raise NotFoundError(str(exc)) from None
 
 
 def _undo(data: UndoRequest, key: Optional[str]) -> UndoDone:
@@ -152,8 +185,15 @@ def _undo(data: UndoRequest, key: Optional[str]) -> UndoDone:
             if last is None:
                 raise NotFoundError("there is nothing to undo")
             target = last.get("operation_id") or f"{name}#{last['id']}"
+        elif kind == "deck" and name:
+            rows = common.deck_library().undo.of_deck(_deck_key(name), 1)
+            if not rows:
+                raise NotFoundError("there is nothing to undo")
+            target = rows[0].id
         elif data.scope != "ledger":
-            raise ValueError("scope must be collection:<file> or ledger")
+            raise ValueError(SCOPES)
+    if target and target.startswith(deck_undo.PREFIX) and "#" not in target:
+        return _undo_decks(target)
     if target and "#" in target:
         name, _, change = target.rpartition("#")
         if not change.isdigit():

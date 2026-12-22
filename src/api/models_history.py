@@ -102,6 +102,7 @@ class HistoryEvent(BaseModel):
     by_key: bool = Field(description="Done with an API key; actor is its name")
     collections: List[str]
     storages: List[str] = Field(description="Where copies went")
+    storage_gone: str = Field(description="The storage that was deleted with it")
     decks: List[str]
     deck_pictures: List[EventDeck] = Field(description="Of the decks whose cards are known")
     folders: List[str] = Field(description="Folders of decks")

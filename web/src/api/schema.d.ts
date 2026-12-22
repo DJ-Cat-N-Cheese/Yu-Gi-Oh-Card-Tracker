@@ -5330,6 +5330,11 @@ export interface components {
              * @default []
              */
             undo: string[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
         };
         /**
          * DeckCard
@@ -5456,6 +5461,11 @@ export interface components {
              * @description What `POST /decks/restore` takes to bring the deck back
              */
             undo: string[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
         };
         /** DeckDetailsRequest */
         DeckDetailsRequest: {
@@ -5484,6 +5494,46 @@ export interface components {
             new_name?: string | null;
             /** Target Folder */
             target_folder?: string | null;
+        };
+        /** DeckFolderChanged */
+        DeckFolderChanged: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Depth */
+            depth: number;
+            /** Direct Count */
+            direct_count: number;
+            /** Total Count */
+            total_count: number;
+            /**
+             * Color
+             * @default
+             */
+            color: string;
+            /**
+             * Icon
+             * @default folder
+             */
+            icon: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Problem
+             * @description Only on `main`: why notes, tags and folder colours are missing right now
+             */
+            problem?: string | null;
+            /** Children */
+            children?: components["schemas"]["FolderNodeModel"][];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
         };
         /** DeckFolderDeleted */
         DeckFolderDeleted: {
@@ -5518,6 +5568,11 @@ export interface components {
              * @description What `POST /decks/restore` takes to bring the deleted decks and their folders back
              */
             undo: string[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
         };
         /** DeckImportOptions */
         DeckImportOptions: {
@@ -5651,6 +5706,89 @@ export interface components {
              * @default 0
              */
             open_suggestions: number;
+        };
+        /** DeckInfoChanged */
+        DeckInfoChanged: {
+            /** Key */
+            key: string;
+            /** Folder */
+            folder: string;
+            /** Filename */
+            filename: string;
+            /** Display Name */
+            display_name: string;
+            /** Main Count */
+            main_count: number;
+            /** Extra Count */
+            extra_count: number;
+            /** Side Count */
+            side_count: number;
+            /** Total Count */
+            total_count: number;
+            /** Owned Count */
+            owned_count: number;
+            /** Ownership Pct */
+            ownership_pct: number;
+            /** Cover Card Id */
+            cover_card_id?: number | null;
+            /**
+             * Favorite
+             * @default false
+             */
+            favorite: boolean;
+            /** Tags */
+            tags?: string[];
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Format Label
+             * @default
+             */
+            format_label: string;
+            /**
+             * Updated At
+             * @default 0
+             */
+            updated_at: number;
+            /**
+             * Chosen Cover Id
+             * @description null: `cover_card_id` is only the default
+             */
+            chosen_cover_id?: number | null;
+            /**
+             * Banlist
+             * @description List this deck is checked with, a file name or a family such as `TCG` (its newest list). Empty: no list. null: never chosen for this deck
+             */
+            banlist?: string | null;
+            /**
+             * Open Suggestions
+             * @description Suggestions of an assistant that wait for a decision
+             * @default 0
+             */
+            open_suggestions: number;
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
+        };
+        /** DeckLastChange */
+        DeckLastChange: {
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`
+             */
+            undo_id: string;
+            /** Summary */
+            summary: string;
+            /**
+             * Reason
+             * @description Why it cannot be undone
+             */
+            reason: string | null;
         };
         /** DeckLegality */
         DeckLegality: {
@@ -5820,6 +5958,13 @@ export interface components {
             warnings?: string[];
             /** Unknown Card Ids */
             unknown_card_ids?: number[];
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`; null: nothing was changed, or it cannot be undone
+             */
+            undo_id?: string | null;
+            /** @description The latest change of its cards that is not undone, also of an earlier visit */
+            last_change?: components["schemas"]["DeckLastChange"] | null;
         };
         /** DeckProblem */
         DeckProblem: {
@@ -6735,6 +6880,11 @@ export interface components {
              * @description Where copies went
              */
             storages: string[];
+            /**
+             * Storage Gone
+             * @description The storage that was deleted with it
+             */
+            storage_gone: string;
             /** Decks */
             decks: string[];
             /**
@@ -6815,6 +6965,11 @@ export interface components {
              * @description Where copies went
              */
             storages: string[];
+            /**
+             * Storage Gone
+             * @description The storage that was deleted with it
+             */
+            storage_gone: string;
             /** Decks */
             decks: string[];
             /**
@@ -10179,7 +10334,7 @@ export interface components {
             /** Summary */
             summary: string;
             /** Affects */
-            affects: ("collection" | "ledger" | "import")[];
+            affects: ("collection" | "ledger" | "import" | "decks")[];
             /**
              * Possible
              * @description Whether it can be tried. Later changes that build on it can still refuse it
@@ -10235,7 +10390,7 @@ export interface components {
             operation_id?: string | null;
             /**
              * Scope
-             * @description collection:<file> or ledger
+             * @description collection:<file>, deck:<folder/name> or ledger
              */
             scope?: string | null;
         };
@@ -13921,7 +14076,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeckInfo"];
+                    "application/json": components["schemas"]["DeckInfoChanged"];
                 };
             };
             /** @description The request was refused */
@@ -14465,7 +14620,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderNodeModel"];
+                    "application/json": components["schemas"]["DeckFolderChanged"];
                 };
             };
             /** @description The request was refused */
@@ -14549,7 +14704,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderNodeModel"];
+                    "application/json": components["schemas"]["DeckFolderChanged"];
                 };
             };
             /** @description The request was refused */
@@ -14591,7 +14746,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderNodeModel"];
+                    "application/json": components["schemas"]["DeckFolderChanged"];
                 };
             };
             /** @description The request was refused */
@@ -19252,7 +19407,7 @@ export interface operations {
     list_undo_api_v1_undo_get: {
         parameters: {
             query: {
-                /** @description collection:<file> or ledger */
+                /** @description collection:<file>, deck:<folder/name> or ledger */
                 scope: string;
                 limit?: number;
                 /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */

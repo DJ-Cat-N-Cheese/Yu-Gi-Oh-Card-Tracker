@@ -12,7 +12,7 @@ from src.api.models_history import (
     EventCard, EventDeal, EventDeck, EventFilter, EventSuggestion, EventUndo, HistoryEntry, HistoryEvent, HistoryEventDetail, HistoryEvents,
     HistoryFull, HistoryPage, HistoryStatus, HistoryTotal,
 )
-from src.api.routes_undo import _of_collection, _of_ledger, guarded
+from src.api.routes_undo import UndoEntry, _of_collection, _of_ledger, guarded
 from src.core.audit import audit
 from src.core.models import ApiCard
 from src.services import deck_suggestions, deck_summary, operations as combined
@@ -68,7 +68,7 @@ def _event(event: Event, cards: int = PICTURES) -> Dict[str, Any]:
     deal = event.deals[0] if len(event.deals) == 1 else None
     return {
         "id": event.id, "at": event.at, "until": event.until, "kind": event.kind, "source": event.source, "via": event.via,
-        "actor": event.actor, "by_key": event.key, "collections": sorted(event.collections), "storages": event.storages,
+        "actor": event.actor, "by_key": event.key, "collections": sorted(event.collections), "storages": event.storages, "storage_gone": event.storage_gone,
         "decks": event.decks, "folders": event.folders, "product": event.product,
         "deal": EventDeal(partner=deal["with"], copies=deal["copies"], total=deal["total"], currency=deal["currency"]) if deal else None,
         "added": event.added, "removed": event.removed, "moved": event.moved,
@@ -106,27 +106,61 @@ def _find_deck_pictures(events: List[Event], cards: List[ApiCard]) -> Dict[str, 
     return found
 
 
+def _parts_of(event: Event) -> List[EventUndo]:
+    """What was done in it and still stands, each with its own undo."""
+    parts: Dict[str, EventUndo] = {}
+
+    def add(row: UndoEntry) -> None:
+        parts[row.id] = EventUndo(possible=row.possible, reason=row.reason and f"{row.reason[0].upper()}{row.reason[1:]}.", operation_id=row.id)
+
+    for file in sorted(event.collections):
+        names = {entry.get("operation_id") or f"{file}#{entry['id']}" for entry in combined.operations.changelog.load_history(file)
+                 if event.id in (entry.get("correlation_id"), entry.get("operation_id"))}
+        for row in _of_collection(file, 100_000) if names else ():
+            if row.id in names:
+                add(row)
+    if event.ledger_ids:
+        names = {combined.operations.ledger.combined_id(one) or one for one in event.ledger_ids}
+        for row in _of_ledger(100_000):
+            if row.id in names:
+                add(row)
+    undo = common.deck_library().undo
+    for one in undo.of_event(event.id):
+        if one.id and not undo.is_undone(one):
+            why = undo.problem(one)
+            parts[one.id] = EventUndo(possible=why is None, reason=f"{why}." if why else "", operation_id=one.id)
+    return list(parts.values())
+
+
+def _why_not(event: Event) -> str:
+    kinds = event.kinds
+    if "deck" in kinds:
+        return "This change of a deck cannot be undone from here."
+    if "storage" in kinds:
+        return "Storages are added, changed and removed on the Storage page. It cannot be undone from here."
+    if "collection" in kinds:
+        return "New, renamed and deleted collections cannot be undone from here."
+    if "settings" in kinds:
+        return "Settings cannot be undone from here. Change them back in Settings."
+    if "update" in kinds:
+        return "Updates of cards, prices and ban lists cannot be undone from here."
+    return "This cannot be undone from here."
+
+
 def _undo_of(event: Event) -> EventUndo:
     """What takes the event back completely, if anything does."""
     if event.undone:
         return EventUndo(possible=False, reason="It was undone already.")
     if "undo" in event.kinds:
         return EventUndo(possible=False, reason="This was an undo. Make the change again if you want it back.")
-    for file in sorted(event.collections):
-        known = next((entry for entry in combined.operations.changelog.load_history(file)
-                      if event.id in (entry.get("correlation_id"), entry.get("operation_id"))), None)
-        if known:
-            name = known.get("operation_id") or f"{file}#{known['id']}"
-            row = next((row for row in _of_collection(file, 100_000) if row.id == name), None)
-            if row:
-                return EventUndo(possible=row.possible, reason=row.reason and f"{row.reason[0].upper()}{row.reason[1:]}.", operation_id=name)
+    parts = _parts_of(event)
+    if len(parts) > 1:
+        where = [file.removesuffix(".json") for file in sorted(event.changed)]
+        places = f" in {', '.join(where[:-1])} and {where[-1]}" if len(where) > 1 else ""
+        return EventUndo(possible=False, reason=f"These are {len(parts)} changes{places} that were made one after the other. They cannot be undone together.")
+    if parts:
+        return parts[0]
     if event.ledger_ids:
-        of_ledger = {row.id: row for row in _of_ledger(100_000)}
-        for one in reversed(event.ledger_ids):
-            name = combined.operations.ledger.combined_id(one) or one
-            if name in of_ledger:
-                row = of_ledger[name]
-                return EventUndo(possible=row.possible, reason=row.reason and f"{row.reason[0].upper()}{row.reason[1:]}.", operation_id=name)
         return EventUndo(possible=False, reason="It was undone already.")
     if event.restore_ids:
         return EventUndo(possible=True, decks=event.restore_ids)
@@ -140,7 +174,7 @@ def _undo_of(event: Event) -> EventUndo:
                          suggestion=EventSuggestion(folder=folder, filename=filename, id=one.id))
     if event.added or event.removed or event.moved:
         return EventUndo(possible=False, reason="This change is too old, or it was made in a way that cannot be undone from here.")
-    return EventUndo(possible=False)
+    return EventUndo(possible=False, reason=_why_not(event))
 
 
 @router.get("/history/events", response_model=HistoryEvents)

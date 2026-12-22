@@ -134,6 +134,10 @@ if the deck is not the one the suggestion was made for, the answer is 409 `deck_
 are kept with the notes and tags of the deck: they follow a new name or folder, deletion and its undo, and the backup, not a copy of
 the deck. At most 30 may be open per deck, texts have at most 400 characters and are plain text; the last 20 decisions are kept.
 
+Every change of a deck or a deck folder answers with `undo_id` (null: nothing changed). `POST /undo` with it as `operation_id`
+takes the whole change back, also much later, or says why not (409); see "Undo of decks" in `docs/History.md`. `last_change` of a
+deck is the latest change of its cards, if it still is as that change left it.
+
 Decks have a `revision` in the answer and in `ETag`. `PUT /decks/{name}` with an old one as `If-Match` answers 412 with
 the deck as it is now in `current`.
 
@@ -181,7 +185,7 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 | Purchases | `GET/POST /purchases`, `GET /purchases/summary`, `GET /purchases/cards/{card_id}`, `GET/PUT/DELETE /purchases/{id}` (see "Purchases" below) |
 | Ledger | `GET/POST /ledger/transactions`, `GET/PUT/DELETE /ledger/transactions/{id}`, `POST /ledger/transactions/{id}/receive`, `GET /ledger/lots`, `/ledger/balance`, `/ledger/operations`, `/ledger/status`, `POST /ledger/undo`, admin: `GET/POST /ledger/repair`, `POST /ledger/missing/accept` (see `docs/Ledger.md`) |
 | Import drafts | `GET/POST /imports`, `GET/PATCH/DELETE /imports/{id}`, `GET /imports/{id}/rows`, `PATCH .../rows/{row}`, `POST .../rows/batch`, `GET .../rows/{row}/printings`, `GET /imports/{id}/removals`, `POST /imports/{id}/commit` (see `docs/ImportTools.md`) |
-| Undo | `GET /undo?scope=collection:<file>` or `ledger` (what can be undone, newest first), `POST /undo` with `operation_id` or `scope` (the latest). Takes back everything an action changed, or nothing (409) |
+| Undo | `GET /undo?scope=collection:<file>`, `deck:<folder/name>` or `ledger` (what can be undone, newest first), `POST /undo` with `operation_id` or `scope` (the latest). Takes back everything an action changed, or nothing (409) |
 | Interrupted actions | `GET /operations/pending`, `POST /operations/{id}/resolve` with `keep` or `take_back` (see `docs/Ledger.md`) |
 | Sealed products | `GET/POST /sealed/products`, `GET/PUT/DELETE /sealed/products/{id}`, `POST .../stock`, `POST .../unpack` (case into boxes), `GET .../contents-proposal` |
 | Openings | `GET/POST /openings`, `GET/PATCH/DELETE /openings/{id}`, `POST /openings/suggest`, `/openings/assign`, `/openings/cards/move`, `/openings/cards/release`, `PATCH /openings/cards/{pull_id}`, `GET/PUT /openings/scan-target`, `PUT /openings/{id}/packs/{n}`, `POST /openings/{id}/packs/take-out`, `/packs/put-back`, `/prices`, `/contents`, `/finish`, `/reopen`, latest event `GET /openings/events/latest` |
