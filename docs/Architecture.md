@@ -139,6 +139,8 @@ A card the owner has shows the price of the cheapest printing they own among tho
 
 How something looks is decided in one place each: prices and sums in `ui/Price.tsx`, language, condition, edition and storage of a copy in `ui/CopyMarks.tsx`, figures and counts in `ui/Figures.tsx`, rarities in `ui/Rarity.tsx`.
 
+A question about a scanned card is `ui/question`, on the page Review and in the window over the scanned cards (`QuestionInWindow`): the same answers, keys and requests, only in another order. That window shows a card as it was when it opened; a later reading of the scanner (`areas/scan/late.ts`) waits there for a press.
+
 Spelling mistakes, names in other languages and card texts are found by the server (`GET /app/search`); these hits come behind the browser's own.
 
 ### Price history chart

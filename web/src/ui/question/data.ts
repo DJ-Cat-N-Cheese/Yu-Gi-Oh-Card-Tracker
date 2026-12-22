@@ -3,7 +3,7 @@ import { queryOptions, useQueryClient } from "@tanstack/react-query";
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
 import { cardsOf, type Item, mine, sayStep } from "../../data/scan";
-import { say } from "../../ui/say";
+import { say } from "../say";
 import type { Answer, Asked, Question } from "./answer";
 
 export const MOST = 1000;

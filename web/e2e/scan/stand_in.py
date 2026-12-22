@@ -109,6 +109,10 @@ class StandIn:
         number, kind = self._kinds.get(item_id, (0, 0))
         return self._item(item_id, number, {SAME_CARD: 0, SAME_CARD_EDITION: EDITION}[kind]) if kind in (SAME_CARD, SAME_CARD_EDITION) else None
 
+    def clear(self) -> None:
+        """A new list. A card of an earlier one is no longer "scanned before"; the app forgets its picture after a while."""
+        self._seen.clear()
+
     @staticmethod
     def readers() -> Any:
         return "accurate", "fast"
@@ -120,7 +124,7 @@ class StandIn:
         return {"status": "ready", "message": None, "reader": "stand-in"}
 
     def __getattr__(self, name: str) -> Any:
-        if name not in ("forget", "clear", "catalog_changed", "stop", "remember"):
+        if name not in ("forget", "catalog_changed", "stop", "remember"):
             raise AttributeError(name)
         return lambda *_values: None
 
