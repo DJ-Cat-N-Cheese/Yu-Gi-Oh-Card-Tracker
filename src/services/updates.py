@@ -14,7 +14,7 @@ from src.services.banlist_service import banlist_service
 from src.services.catalog_updates import CatalogUpdates
 from src.services.collection_values import CollectionTotals
 from src.services.market_products import MarketProducts
-from src.services.market_values import PriceBook
+from src.services.market_values import PriceBook, product_number
 from src.services.jobs import JobRun, jobs
 from src.services.price_archive_import import PriceArchiveImport
 from src.services.price_collection import PriceArchive, PriceCollection
@@ -64,6 +64,17 @@ def _catalog() -> Any:
     return ygo_service
 
 
+def _sealed_number(item: str) -> int:
+    """Cardmarket's number of a closed product, also of one in the ledger."""
+    from src.services.ledger.service import ledger_service
+    from src.services.sealed.products import SealedProduct
+
+    if item.startswith("cm-"):
+        return product_number(item)
+    product = ledger_service.records("product", SealedProduct).get(item)
+    return product_number(f"cm-{product.external_ids.get('cardmarket')}") if product else -1
+
+
 def _fill_rates() -> int:
     from src.services import order_rates
     from src.services.ledger.service import ledger_service
@@ -74,7 +85,7 @@ def _fill_rates() -> int:
 source_client = SourceClient()
 banlist_service.client = source_client
 price_archive = PriceArchive()
-price_book = PriceBook(price_archive, source_client.store, _history)
+price_book = PriceBook(price_archive, source_client.store, _history, sealed_number=_sealed_number)
 shop_products = ShopProducts(lambda: source_client.store)
 shown_prices = ShownPrices(pricing_service, price_book)
 collection_totals = CollectionTotals(price_book, lambda: persistence)
