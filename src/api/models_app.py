@@ -224,6 +224,7 @@ class CardListChoices(BaseModel):
     look: Optional[Literal["tiles", "list"]] = Field(None, description="Pictures side by side, or a line for each")
     near_mint: Optional[bool] = Field(None, description="Show the condition also where it is Near Mint")
     scans: Optional[bool] = Field(None, description="Show the owner's own scans instead of the catalog pictures")
+    prices: Optional[bool] = Field(None, description="Show prices and the value; unset counts as yes")
 
 
 class DeckChoices(BaseModel):

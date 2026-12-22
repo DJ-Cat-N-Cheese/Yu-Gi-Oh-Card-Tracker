@@ -19605,6 +19605,18 @@
             ],
             "title": "Scans",
             "description": "Show the owner's own scans instead of the catalog pictures"
+          },
+          "prices": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prices",
+            "description": "Show prices and the value; unset counts as yes"
           }
         },
         "additionalProperties": false,

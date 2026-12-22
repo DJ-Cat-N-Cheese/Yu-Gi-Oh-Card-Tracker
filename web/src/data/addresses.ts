@@ -24,4 +24,7 @@ export const setAddress = (id: string): string => `/sets/${encodeURIComponent(id
 /** A card's picture; `large` is for one card on a page, not for lists. */
 export const cardPicture = (image: number, size: "normal" | "large" = "normal"): string =>
   `/media/cards/${image}${size === "large" ? "?size=large" : ""}`;
+/** The same picture of a card or a scan in the size for looking at, from its small address. */
+export const largePicture = (address: string): string =>
+  address.startsWith("/media/cards/") ? `${address.split("?")[0]}?size=large` : address.replace("size=small", "size=full");
 export const setPicture = (code: string): string => `/media/sets/${encodeURIComponent(code)}`;
