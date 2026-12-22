@@ -15,6 +15,7 @@ def pytest_configure(config):
     config._openyugi_original_cwd = os.getcwd()
     config._openyugi_isolated_cwd = tempfile.mkdtemp(prefix="openyugi-pytest-")
     os.chdir(config._openyugi_isolated_cwd)
+    os.environ["OPENYUGI_AUTO_UPDATES"] = "off"  # a test that starts the app must not fetch anything
 
 
 def pytest_unconfigure(config):

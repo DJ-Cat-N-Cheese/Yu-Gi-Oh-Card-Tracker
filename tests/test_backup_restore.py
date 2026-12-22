@@ -456,3 +456,35 @@ def test_bundle_carries_the_overlay_and_migration_report_but_not_the_safety_copi
     assert not (target / "db" / "overlay.last-good.json").exists()  # rebuilt from the restored overlay
     assert (target / "db" / "pre_overlay" / "migration_report_en.json").exists()
     assert (target / "db" / "overlay.json").read_bytes() == (instance / "db" / "overlay.json").read_bytes()
+
+
+def test_replace_keeps_price_days_the_bundle_does_not_have(instance, tmp_path):
+    day = lambda n: instance / "prices" / "raw" / "cardmarket" / f"2026-12-{n}.json.gz"  # noqa: E731
+    rates = instance / "prices" / "rates.json"
+    _write(str(day(20)), "old")
+    _write(str(rates), json.dumps({"usd_per_eur": {"2026-12-19": 1.1}}))
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    _write(str(day(20)), "changed here")
+    _write(str(day(21)), "new")
+    _write(str(rates), json.dumps({"usd_per_eur": {"2026-12-19": 9, "2026-12-21": 1.2}}))
+    _write(str(instance / "sources" / "status.json"), json.dumps({
+        "page:shop.example": {"not_before": "2026-12-23T00:00:00Z", "last_error": "refused"},
+        "cardmarket": {"documents": {"cardmarket_guide": {"etag": "x"}}}}))
+    assert "prices" not in bs.plan_restore(str(bundle), str(instance))["removed"]
+
+    report = bs.restore_bundle(str(bundle), str(instance))
+    assert report["verified"] and report["kept_price_files"] == 1
+    assert day(20).read_text() == "old" and day(21).read_text() == "new"
+    assert json.loads(rates.read_text())["usd_per_eur"] == {"2026-12-19": 1.1, "2026-12-21": 1.2}
+    assert json.loads((instance / "sources" / "status.json").read_text()) == {
+        "page:shop.example": {"not_before": "2026-12-23T00:00:00Z", "last_error": "refused"}}
+    assert os.path.exists(os.path.join(report["pre_restore_backup"], "prices", "raw", "cardmarket", "2026-12-21.json.gz"))
+
+
+def test_files_that_exist_for_a_moment_stay_out_of_bundles(instance, tmp_path):
+    _write(str(instance / "prices" / "raw" / "tcgplayer.partial.json.gz"), "x")
+    _write(str(instance / "prices" / "raw" / "cardmarket" / "2026-12-20.json.gz.part"), "x")
+    _write(str(instance / "prices" / "raw" / "cardmarket" / "2026-12-20.json.gz"), "x")
+    names = [rel for rel, _ in bs.iter_data_files(str(instance)) if rel.startswith("prices/raw/")]
+    assert names == ["prices/raw/cardmarket/2026-12-20.json.gz"]

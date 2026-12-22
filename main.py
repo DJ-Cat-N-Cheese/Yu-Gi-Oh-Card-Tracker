@@ -58,9 +58,12 @@ app.on_startup(audit.start_retry_worker)
 # One-time: move catalog edits made before the overlay existed into it (retries while offline).
 from src.services.ygo_api import ygo_service as _ygo_service
 app.on_startup(_ygo_service.start_overlay_migration)
-# Save edits still waiting for their delayed save, before the history worker stops.
+from src.services.updates import update_scheduler
+app.on_startup(update_scheduler.start)
+# Save edits still waiting for their delayed save, then stop the updates; the history worker stops last.
+from src.services.app_shutdown import save_then_stop
 from src.services.collection_autosave import flush_all as _flush_collection_edits
-app.on_shutdown(_flush_collection_edits)
+app.on_shutdown(lambda: save_then_stop(_flush_collection_edits, update_scheduler.stop))
 app.on_shutdown(lambda: audit.stop_retry_worker())  # NiceGUI would pass the app as its timeout
 app.add_middleware(AuthenticationMiddleware)
 install_global_styles()

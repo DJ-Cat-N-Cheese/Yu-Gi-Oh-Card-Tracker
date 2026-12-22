@@ -5,10 +5,12 @@ import logging
 from src.core import audit_snapshots
 from src.core.file_locks import lock_for
 from src.services.async_utils import io_bound
+from src.services.sources import app_user_agent, refused_until, remember_refusal
 from typing import Dict, List, Optional
 from datetime import datetime
 import re
 import email.utils
+from urllib.parse import urlsplit
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
@@ -21,13 +23,24 @@ API_URL = "https://db.ygoprodeck.com/api/v7/cardinfo.php"
 GENESYS_URL = "https://www.yugioh-card.com/en/genesys/"
 
 class BanlistService:
-    HEADERS = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/91.0.4472.124 Safari/537.36"
-    }
-
     def __init__(self):
         self._fetched = False
+        self.problems: List[str] = []  # sites that refused the app in the last fetch
         self._ensure_directory()
+
+    def _request(self, method, url: str):
+        """One request under the app's own name. A site that refused it is not asked again for a day."""
+        host = urlsplit(url).hostname
+        until = refused_until(url)
+        if not until:
+            response = method(url, headers={"User-Agent": app_user_agent()}, timeout=60)
+            if response.status_code not in (401, 403):
+                return response
+            until = remember_refusal(url, response.status_code)
+        problem = f"{host} refused the app and is not asked again before {until}"
+        if problem not in self.problems:
+            self.problems.append(problem)
+        raise ConnectionError(problem)
 
     def _ensure_directory(self):
         if not os.path.exists(BANLIST_DIR):
@@ -42,6 +55,7 @@ class BanlistService:
         # if self._fetched: return
 
         logger.info("Fetching default banlists...")
+        self.problems = []
         await self._fetch_and_save("TCG", "tcg")
         await self._fetch_and_save("OCG", "ocg")
         await self._fetch_and_save("Goat", "goat")
@@ -53,7 +67,7 @@ class BanlistService:
         """Scrapes the official TCG Limited list page to find the effective date."""
         try:
             url = "https://www.yugioh-card.com/en/limited/"
-            response = await io_bound(requests.get, url, headers=self.HEADERS)
+            response = await io_bound(self._request, requests.get, url)
             if response.status_code == 200:
                 # Look for link format: list_YYYY-MM-DD
                 # Pattern: list_(\d{4}-\d{2}-\d{2})
@@ -71,7 +85,7 @@ class BanlistService:
         try:
             # Use HEAD request to get headers first, or GET if we need content anyway
             # Since fetch_genesys_banlist calls GET, we can just do it there, but helper is nice.
-            response = await io_bound(requests.head, GENESYS_URL, headers=self.HEADERS)
+            response = await io_bound(self._request, requests.head, GENESYS_URL)
             if response.status_code == 200:
                 last_modified = response.headers.get("Last-Modified")
                 if last_modified:
@@ -121,7 +135,7 @@ class BanlistService:
         try:
             url = f"{API_URL}?banlist={api_param}"
             # Use io_bound for network request to avoid blocking main thread
-            response = await io_bound(requests.get, url, headers=self.HEADERS)
+            response = await io_bound(self._request, requests.get, url)
 
             if response.status_code == 200:
                 data = response.json()
@@ -173,7 +187,7 @@ class BanlistService:
         logger.info("Fetching Genesys banlist...")
         try:
             # 1. Fetch HTML content
-            response = await io_bound(requests.get, GENESYS_URL, headers=self.HEADERS)
+            response = await io_bound(self._request, requests.get, GENESYS_URL)
             if response.status_code != 200:
                 logger.error(f"Failed to fetch Genesys page: {response.status_code}")
                 return
