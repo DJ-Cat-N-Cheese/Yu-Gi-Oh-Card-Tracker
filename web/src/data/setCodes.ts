@@ -41,8 +41,8 @@ const keyOf = ({ code, rarity, image_id: image }: { code: string; rarity: string
  * The printings of the catalog as they are on a card of this language, each once: LOB-EN001 and LOB-DE001 are the same
  * one for a German card. `set_code` stays the one of the catalog, `code` is the one to show.
  */
-export function onCard<One extends { set_code: string; rarity: string; image_id: number | null; source: string }>(printings: readonly One[], language: string | null | undefined, regions: Regions): (One & { code: string })[] {
-  const shown = printings.map((one) => ({ ...one, code: one.source === "catalog" ? codeOnCard(one.set_code, language, regions) : one.set_code }));
+export function onCard<One extends { set_code: string; rarity: string; image_id: number | null }>(printings: readonly One[], language: string | null | undefined, regions: Regions): (One & { code: string })[] {
+  const shown = printings.map((one) => ({ ...one, code: codeOnCard(one.set_code, language, regions) }));
   const exact = new Set(shown.filter((one) => one.code === one.set_code).map(keyOf));
   const seen = new Set<string>();
   return shown.filter((one) => {

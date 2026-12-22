@@ -338,13 +338,14 @@ class ScanItemChange(Strict):
     condition: Optional[Condition] = None
     storage: Optional[Place] = None
     position: Optional[Place] = None
-    language: Optional[str] = None
+    language: Optional[str] = Field(None, description="Changes the language of the card, and the letters of its set code if a printing is sent too. Only this "
+                                    "field changes it: the letters in a set_code never do")
     first_edition: Optional[bool] = None
     printing_id: Optional[str] = Field(None, max_length=64, description="From GET /scan/printings. The card keeps its language, if none is sent: the set code is written in it")
     card_id: Optional[int] = Field(None, gt=0, description="With printing_id, if it is another card")
     image_id: Optional[int] = Field(None, gt=0, description="With a printing, if the catalog does not know its artwork")
     set_code: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]] = Field(
-        None, description="With rarity, instead of printing_id: any set code")
+        None, description="With rarity, instead of printing_id: any set code. It only chooses the printing: for a German card LOB-EN001 is stored as LOB-DE001, unless language says another one")
     rarity: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = None
     not_in_catalog: bool = Field(False, description="The person says: this set code and rarity exist, the catalog lacks them. Not for a card that is saved already")
     more_copies: int = Field(0, ge=0, le=99, description="So many more of the same, as cards of their own")

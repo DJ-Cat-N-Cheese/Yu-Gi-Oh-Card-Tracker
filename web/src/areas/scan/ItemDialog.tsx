@@ -16,6 +16,7 @@ import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select, SetCodeField, TextField } from "../../ui/Field";
 import { Chip, Chips } from "../../ui/Chip";
 import { Icon } from "../../ui/Icon";
+import { LanguageStays } from "../../ui/LanguageStays";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
@@ -151,6 +152,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
               </Select>
             </div>
           )}
+          {isOther && <LanguageStays code={code.value} language={language} library={library} onChange={setLanguage} />}
           {isOther && !item.filed && (unknown || lacks) && <CheckBox label="It exists, add it to the catalog" checked={lacks} onChange={({ target }) => setLacks(target.checked)} />}
           <div className="scan-pair">
             <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}><Languages library={library} /></Select>

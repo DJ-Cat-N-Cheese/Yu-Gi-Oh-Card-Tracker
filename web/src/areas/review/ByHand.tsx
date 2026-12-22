@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { Combobox } from "../../ui/Combobox";
 import { knownCodes, onCard } from "../../data/setCodes";
 import { Artworks } from "../../ui/Artworks";
+import { LanguageStays } from "../../ui/LanguageStays";
 import { Select, SetCodeField, Switch } from "../../ui/Field";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useSetCode } from "../../ui/useReadField";
@@ -16,6 +17,7 @@ interface ByHandProps {
   details: Details;
   /** The one of the card, if it is known. Codes are shown as they are on a card in it. */
   language: string | null | undefined;
+  onLanguage: (language: string) => void;
   library: Library | undefined;
   busy: boolean;
   onChoose: (printing: Printing, image?: number) => void;
@@ -23,7 +25,7 @@ interface ByHandProps {
 }
 
 /** Any card and any printing of the catalog, or one the catalog lacks. Choosing here only fills the form; the button answers. */
-export function ByHand({ details, language, library, busy, onChoose, onSend }: ByHandProps) {
+export function ByHand({ details, language, onLanguage, library, busy, onChoose, onSend }: ByHandProps) {
   const [card, setCard] = useState(details.card_id === null ? null : `${details.card_id}`);
   const [printing, setPrinting] = useState<string | null>(null);
   const [lacks, setLacks] = useState(false);
@@ -48,7 +50,7 @@ export function ByHand({ details, language, library, busy, onChoose, onSend }: B
       {card !== null && !lacks && <Artworks images={images} value={chosen?.image_id ?? artwork} onChange={(image) => setArtwork(image === artwork ? null : image)} />}
       {card !== null && !lacks && <Combobox label="Printing" options={options} value={printing} onChange={setPrinting} placeholder="Set code or rarity" />}
       {card !== null && <Switch label="The catalog does not have this printing" checked={lacks} onChange={({ target }) => setLacks(target.checked)} />}
-      {card !== null && lacks && <NewPrinting card={Number(card)} details={details} library={library} busy={busy} onSend={onSend} />}
+      {card !== null && lacks && <NewPrinting card={Number(card)} details={details} language={language} onLanguage={onLanguage} library={library} busy={busy} onSend={onSend} />}
       {!lacks && chosen && <Button look="main" busy={busy} onClick={() => onChoose(chosen, artwork ?? undefined)}>It is {chosen.code}, {chosen.rarity}</Button>}
     </div>
   );
@@ -56,7 +58,7 @@ export function ByHand({ details, language, library, busy, onChoose, onSend }: B
 
 const NONE: readonly string[] = [];
 
-function NewPrinting({ card, details, library, busy, onSend }: Omit<ByHandProps, "onChoose" | "language"> & { card: number }) {
+function NewPrinting({ card, details, language, onLanguage, library, busy, onSend }: Omit<ByHandProps, "onChoose"> & { card: number }) {
   const known = knownCodes(library?.printings.code ?? NONE, library?.vocabulary.regions ?? {});
   const code = useSetCode({ known, mayLack: true, start: details.read_code ?? "" });
   const rarity = useField("", (text) => (text ? undefined : "Choose the rarity"));
@@ -69,6 +71,7 @@ function NewPrinting({ card, details, library, busy, onSend }: Omit<ByHandProps,
   return (
     <form className="review-hand" onSubmit={submit} noValidate>
       <SetCodeField label="Set code" {...code.props} />
+      <LanguageStays code={code.value} language={language} library={library} onChange={onLanguage} />
       <Select label="Rarity" value={rarity.value} error={rarity.props.error} onChange={({ target }) => rarity.set(target.value)}>
         <option value="" disabled>Choose the rarity</option>
         {library?.rarities.filter((one) => one.known).map(({ label }) => <option key={label} value={label}>{label}</option>)}

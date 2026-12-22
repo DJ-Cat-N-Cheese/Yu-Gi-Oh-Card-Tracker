@@ -59,11 +59,12 @@ class ReviewAnswer(Strict):
 
     choice_id: Optional[str] = Field(None, max_length=64)
     card_id: Optional[int] = Field(None, gt=0)
-    set_code: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]] = None
+    set_code: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]] = Field(
+        None, description="Only chooses the printing, never the language: for a German card LOB-EN001 is stored as LOB-DE001, unless language says another one")
     rarity: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = None
     image_id: Optional[int] = Field(None, gt=0)
     variant_id: Optional[str] = Field(None, max_length=80)
-    language: Optional[str] = None
+    language: Optional[str] = Field(None, description="Changes the language of the card, and the letters of its set code. Without it a language that is known stays")
     first_edition: Optional[bool] = None
     condition: Optional[Condition] = None
     storage: Optional[Place] = None

@@ -64,19 +64,13 @@ def status_of(item: ScanItem) -> Optional[str]:
 
 
 def language_with(item: ScanItem, new_code: str) -> Tuple[Optional[str], bool]:
-    """The language of a card with the set code a person chose, and whether it follows from the region in it. ``None``: ask.
-    A language that came from the wrong code counts for nothing; one the picture showed must not contradict the new code."""
+    """The language of a card of which none is known, from the region in its set code, and whether it is concluded. ``None``: ask."""
     region, other = language_of_code(new_code), code_of(new_code) != code_of(item.set_code)
-    from_old_code = other and language_of_code(item.set_code or "") == item.language
-    certain = "language" in item.certain
-    shown = item.language if "language" not in item.derived and not from_old_code and (certain or not other) else None
-    if region and shown in (None, region):
-        return region, True
-    if shown and certain and not region:
-        return shown, False
+    if region:  # somebody may have said another language for all cards, or the text looks like one
+        return (region, True) if other or item.language in (None, region) or "language" in item.derived else (None, False)
     # As in fields_of: a set code without a region is an English one, unless the text says something else.
     old = language_of_code(item.set_code or "") if other else None
-    return ("EN", True) if not region and not certain and not set(item.other_languages) - {old} else (None, False)
+    return (None, False) if set(item.other_languages) - {old} else ("EN", True)
 
 
 def _is_in(code: str, language: str) -> bool:
@@ -226,22 +220,25 @@ class ReviewDesk:
         return self.session.core.contradiction(top.card_id, top.set_code, top.language) is None
 
     # ------------------------------------------------------------------ the language of the card
-    def _kept(self, item: ScanItem, listed: str, said: Optional[str]) -> Tuple[str, Optional[str]]:
-        """The set code and the language of a card for which a person picked the printing ``listed`` of the catalog. The catalog
-        names nearly every printing by its English code, so picking one says nothing about the language: what is known of the
-        card stays, and the code is written in it. ``None``: nothing is known, then the code says it."""
+    def _kept(self, item: ScanItem, card_id: Optional[int], named: str, said: Optional[str], *, read: bool = False) -> Tuple[str, Optional[str]]:
+        """The set code and the language of a card for which a person named a printing by the code ``named``: chosen or typed, on
+        a page or over the API. A code only chooses the printing, never the language: the one of the card stays, unless another
+        one is ``said``, and the code is written in it. ``None``: nothing is known about the language, then the code says it.
+        ``read``: the code was read on the card itself, so it is no choice against a language that is only supposed."""
         language = said or (item.language if "language" in item.certain else None)
+        listed = any(p.set_code == named for p in self.printings.of(card_id))
         if language is None:
-            thought = (item.language, language_of_code(item.set_code or ""))
-            other = next((one for one in thought if one and not _is_in(listed, one)), None)
+            # The letters of the code that was read count too, if a printing of the catalog is named: those are mostly English.
+            supposed = () if read else (item.language, language_of_code(item.set_code or "") if listed else None)
+            other = next((one for one in supposed if one and not _is_in(named, one)), None)
             if other:  # perhaps a German card: it does not become an English one without a word
                 raise self._needed(item, "language", first=other)
-            return listed, None
-        if _is_in(listed, language):
-            return listed, language
-        code = transform_set_code(listed, language)
-        if code == listed and said is None:  # no letters to change: this printing does not exist in the language of the card
-            raise self._needed(item, "language", first="EN")
+            return named, None
+        if _is_in(named, language):
+            return named, language
+        code = transform_set_code(named, language)
+        if code == named and listed and said is None:  # no letters to change
+            raise self._needed(item, "language", first="EN", why=f"The catalog has {named} in English only. Say in which language the card is printed, or choose another printing.")
         return code, language
 
     def _in_code(self, printing: Printing, code: str) -> Printing:
@@ -312,11 +309,13 @@ class ReviewDesk:
         chosen = self._chosen(item, answer)
         if chosen and answer.image_id is not None and chosen.image_id not in (None, answer.image_id):
             raise SessionError("answers_differ", "This printing has another artwork.", status=422, field="image_id", current={"item_id": item.id})
-        listed = self._listed(item, answer, chosen)
-        written, kept = self._kept(item, listed, answer.language) if listed else (None, None)
+        card_id = chosen.card_id if chosen else answer.card_id or item.card_id
+        named = chosen.set_code if chosen else self.printings.understood(card_id, answer.set_code)
+        named = printed_code(named) or named  # what is no set code is refused in _find
+        written, kept = self._kept(item, card_id, named, answer.language, read=chosen is not None and chosen.source != "catalog") if named else (None, None)
         said: Dict[str, Any] = {
             "card": chosen.card_id if chosen else answer.card_id,
-            "printing": written or (chosen.set_code if chosen else self.printings.understood(answer.card_id or item.card_id, answer.set_code)) or None,
+            "printing": written,
             "rarity": chosen.rarity if chosen else (answer.rarity or "").strip() or None,
             "artwork": chosen.image_id if chosen and chosen.image_id is not None else answer.image_id,
             "language": answer.language or kept, "edition": answer.first_edition,
@@ -344,7 +343,7 @@ class ReviewDesk:
             if full[part] is None or (part == "rarity" and not concrete_rarity(full[part])):
                 raise self._needed(item, part)
         artwork = said["artwork"] if said["artwork"] is not None else read["artwork"] if "artwork" in item.certain and not other_card else None
-        printing = chosen or self._find(item, answer, {**full, "printing": listed or full["printing"]}, artwork)
+        printing = chosen or self._find(item, answer, {**full, "printing": named or full["printing"]}, artwork)
         if written:
             printing = self._in_code(printing, written)
         self._check_older_rules(item, full, printing, several)
@@ -359,19 +358,10 @@ class ReviewDesk:
             fields["storage"] = answer.storage
         return fields
 
-    def _listed(self, item: ScanItem, answer: Answer, chosen: Optional[Printing]) -> Optional[str]:
-        """The code of a printing that was picked from the catalog. ``None``: the code was read on the card or typed from it, so its
-        letters count."""
-        if chosen:
-            return chosen.set_code if chosen.source == "catalog" else None
-        card = answer.card_id or item.card_id
-        code = self.printings.understood(card, answer.set_code)
-        return code if not answer.not_in_catalog and any(p.set_code == code for p in self.printings.of(card)) else None
-
     @staticmethod
-    def _needed(item: ScanItem, part: str, code: Optional[str] = None, first: Optional[str] = None) -> SessionError:
+    def _needed(item: ScanItem, part: str, code: Optional[str] = None, first: Optional[str] = None, why: Optional[str] = None) -> SessionError:
         """``first``: the language to offer first; otherwise it is the one of the region in ``code``, the set code that was chosen."""
-        return SessionError(f"{part}_needed", _NEEDED[part], status=422, field=part,
+        return SessionError(f"{part}_needed", why or _NEEDED[part], status=422, field=part,
                             current={"item_id": item.id, **({"code_language": first or language_of_code(code or "")} if part == "language" else {})})
 
     def _chosen(self, item: ScanItem, answer: Answer) -> Optional[Printing]:
@@ -438,12 +428,12 @@ class ReviewDesk:
         found = next((p for p in self.printings.choices(card_id or item.card_id) if p.id == printing_id), None)
         if found is None:
             raise SessionError("printing_unknown", "The catalog does not have this printing any more.", status=422, field="printing_id")
-        code, kept = self._kept(item, found.set_code, language)
+        code, kept = self._kept(item, found.card_id, found.set_code, language)
         return self._corrected(item, self._in_code(found, code), image_id, language or kept)
 
     def corrected_by_code(self, item_id: str, set_code: str, rarity: str, card_id: Optional[int] = None, image_id: Optional[int] = None,
                           language: Optional[str] = None, not_in_catalog: bool = False) -> Dict[str, Any]:
-        """Any set code and rarity, also those the catalog lacks, if the person says that they exist."""
+        """Any set code and rarity, also those the catalog lacks, if the person says that they exist. The language stays as in :meth:`corrected`."""
         item = self.session.item(item_id)
         card = card_id or item.card_id
         if card is None:
@@ -453,7 +443,8 @@ class ReviewDesk:
             raise self._needed(item, "rarity")
         answer = Answer(not_in_catalog=not_in_catalog)
         found = self._find(item, answer, {"card": card, "printing": self.printings.understood(card, set_code), "rarity": rarity}, image_id)
-        return self._corrected(item, found, image_id, language)
+        code, kept = self._kept(item, card, found.set_code, language)
+        return self._corrected(item, self._in_code(found, code), image_id, language or kept)
 
     def _corrected(self, item: ScanItem, found: Printing, image_id: Optional[int], language: Optional[str]) -> Dict[str, Any]:
         spoken: Dict[str, Any] = {}
