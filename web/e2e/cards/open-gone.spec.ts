@@ -1,7 +1,7 @@
 import { type Browser, expect, type Page } from "@playwright/test";
 
 import { alone, CHOICE, test, WAITS } from "../lock";
-import { change, makeCollection, openSignedIn, ownCollection, signIn } from "../app/helpers";
+import { change, makeCollection, openSignedIn, ownCollection, signIn, silent } from "../app/helpers";
 import { copiesIn as saved, emptySession, scanned, test as withSession } from "../scan/session";
 import { noSealed, opened, openingsNow } from "../sealed/helpers";
 
@@ -93,12 +93,12 @@ test("a press on a page that does not know it yet changes no other collection", 
   const [before, gone] = [await makeCollection(page, "Before", [{ ...CARD, quantity: 5 }]), await makeCollection(page, "Gone", [{ ...CARD, quantity: 5 }])];
   await choose(page, before);
   await choose(page, gone);
+  // No news and no new list reach this device. The connection for news is cut before the page opens it.
+  await silent(page);
   await openSignedIn(page, "/cards/1024");
   const fewer = page.getByRole("button", { name: "One less" }).first();
   await expect(fewer).toBeVisible();
-  // No news and no new list reach this device.
   await page.route("**/api/v1/collections", (route) => route.abort());
-  await page.routeWebSocket("**/api/v1/live", () => undefined);
   await change(page, "DELETE", pathOf(gone), undefined);
   const answer = page.waitForResponse((response) => response.request().method() === "PATCH" && response.url().includes("/entries"));
   await fewer.click();

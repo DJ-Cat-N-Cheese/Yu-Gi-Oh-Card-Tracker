@@ -1,6 +1,7 @@
 """Money, sealed products and openings use the price that Home and the collection show. All cards and prices are invented."""
 
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pytest
 
@@ -98,6 +99,25 @@ def test_a_cheapest_offer_says_what_it_is(world, quotes):  # noqa: F811
     assert (found.amount, found.confidence, found.sources[0]["price_type"]) == (150, "low", "lowest offer") and "offer" in found.notes[0]
 
 
+def test_a_copy_saved_without_its_picture_number_has_the_price_of_its_printing(world, shown):  # noqa: F811
+    """Its id in the collection is another one than in the catalog, where Home looks."""
+    card = SimpleNamespace(card_sets=[
+        SimpleNamespace(set_code="OLD-EN007", set_rarity="Super Rare", image_id=70, variant_id="first"),
+        SimpleNamespace(set_code="OLD-EN007", set_rarity="Super Rare", image_id=71, variant_id="second"),
+        SimpleNamespace(set_code="OLD-EN007", set_rarity="Rare", image_id=70, variant_id="rare")])
+    for variant, price in (("first", 9.0), ("second", 4.0)):
+        world.history.add_points([{"subject": {"kind": "variant", "card_id": "7", "variant_id": variant}, "source": "cardmarket-priceguide",
+                                   "currency": "EUR", "price_type": "trend", "observed_at": BEFORE, "price": price}])
+    quotes = CollectedPrices(lambda: shown, {7: card}.get)
+
+    def amounts(code, rarity, picture, day=DAY):
+        return quotes.quote(item(CardRef(7, code, rarity, picture, "own-id")), day).amount
+
+    assert amounts("OLD-EN007", "Super Rare", None) == amounts("OLD-EN007", "Super Rare", None, BEFORE) == 900
+    assert amounts("OLD-DE007", "Super Rare", 71) == 400  # the same printing in German, the second artwork
+    assert amounts("OLD-EN007", "Rare", None) is None and amounts("OLD-EN007", "Super Rare", 99) is None
+
+
 def test_a_closed_product_has_the_collected_price_of_its_number(world, quotes, tmp_path):  # noqa: F811
     run(world)
     ledger = LedgerService(str(tmp_path / "ledger.jsonl"))
@@ -138,8 +158,10 @@ def test_a_price_entered_by_hand_counts_until_a_source_has_one(world, quotes, tm
     found = quotes.quote(tin.item(), DAY)
     assert (found.amount, found.price_date, found.confidence) == (3500, "2026-06-01", "low")
     assert quotes.quote(tin.item(), "2026-08-01").amount is None  # what a past day was worth does not change
+    add("manual", "2026-12-10", 20.0)
     add("cardmarket-priceguide", "2026-12-20", 60.0)
-    assert quotes.quote(tin.item(), DAY).amount == 6000
+    found = quotes.quote(tin.item(), DAY)
+    assert (found.amount, found.price_date) == (6000, "2026-12-20")  # not the lower one of the two
 
 
 def test_broken_prices_never_stop_recording(quotes, shown, monkeypatch):  # noqa: F811

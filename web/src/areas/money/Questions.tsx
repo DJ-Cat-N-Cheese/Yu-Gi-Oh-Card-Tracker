@@ -64,12 +64,17 @@ export function Remove({ open, entry, change, onClose: onClosed }: Asked & { cha
 }
 
 /**
- * What a question is about follows the entry until somebody enters something. From then on it stays as it was shown, and the
- * server refuses it if the entry was changed in between. After that refusal it starts from the present entry again.
+ * What a question is about follows the entry until somebody enters or saves something. From then on it stays as it was
+ * shown, and the server refuses it if the entry was changed in between. Each such refusal lets it start from the present
+ * entry once: the note of the refusal stays longer, and what is entered after it is held again.
  */
-function useSeen<Seen extends { revision: number | null }>(now: Seen, change: { problem?: { conflict?: boolean } | undefined }): [Seen, () => void] {
+function useSeen<Seen extends { revision: number | null }>(now: Seen, { problem }: { problem?: { conflict?: boolean } | undefined }): [Seen, () => void] {
   const [held, setHeld] = useState<Seen>();
-  if (held && change.problem?.conflict && held.revision !== now.revision) setHeld(undefined);
+  const [answered, setAnswered] = useState(problem); // one that was there before this window was opened is no matter of it
+  if (problem?.conflict && problem !== answered && held?.revision !== now.revision) {
+    setAnswered(problem);
+    setHeld(undefined);
+  }
   return [held ?? now, () => setHeld(held ?? now)];
 }
 
@@ -99,6 +104,7 @@ function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: 
   const day = useDay({ past: true, start: today(), check: (one) => (entry.date && one < entry.date ? "This is before the order" : undefined) });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    hold();
     setTried(true);
     if (waiting.some(wrong)) return;
     const lines = Object.fromEntries(waiting.map((line) => [line.id, Number(textFor(line))] as const).filter(([, count]) => count > 0));
@@ -151,6 +157,7 @@ function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: s
   const day = useDay({ past: true, start: today() });
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    hold();
     if (!fieldsReady(event.currentTarget, [...(isMoney ? [] : [count]), back, day]) || !line?.item) return;
     const quantity = isMoney ? 0 : Number(count.value);
     change.run({
