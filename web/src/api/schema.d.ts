@@ -11308,9 +11308,14 @@ export interface components {
             currency: string;
             /**
              * Fx Rate
-             * @description EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)
+             * @description EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays
              */
             fx_rate?: string | number | null;
+            /**
+             * Fx Source
+             * @description "typed": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there
+             */
+            fx_source?: "typed" | null;
             /**
              * Lines
              * @description At least one. Only an old order that never had items may stay without; it then stays a note that counts nowhere
@@ -12310,9 +12315,10 @@ export interface components {
              * @description Names of sources whose last update failed
              */
             failed_updates: string[] | null;
+            own_changes: components["schemas"]["OwnChangesOpen"] | null;
             money: components["schemas"]["HomeMoney"] | null;
             /** Failed */
-            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "money")[];
+            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "money")[];
         };
         /** ImageSyncCancelled */
         ImageSyncCancelled: {
@@ -14936,6 +14942,11 @@ export interface components {
              */
             fx_rate?: string | number | null;
             /**
+             * Fx Source
+             * @description "typed": a person entered fx_rate for this order. Without it, a rate that is only sent back as it was shown is not taken for a typed one
+             */
+            fx_source?: "typed" | null;
+            /**
              * Rates
              * @description The same for each currency among the prices, e.g. {"USD": "0.92"}; null: not known. Currencies left out stay as they are
              */
@@ -15050,6 +15061,22 @@ export interface components {
             sets: components["schemas"]["OwnSet"][];
             /** Total */
             total: number;
+        };
+        /**
+         * OwnChangesOpen
+         * @description Whether the file with the own card changes needs a decision; ``/api/v1/db/overlay/migration`` has the details.
+         */
+        OwnChangesOpen: {
+            /**
+             * Missing
+             * @description Own changes that the file lacks and its last good copy has
+             */
+            missing: number;
+            /**
+             * Damaged
+             * @description The file cannot be used at all
+             */
+            damaged: boolean;
         };
         /** OwnSet */
         OwnSet: {
@@ -16467,6 +16494,25 @@ export interface components {
             /** Now */
             now: string | null;
         };
+        /**
+         * RateUseOut
+         * @description Prices in another currency that are converted for the same reason.
+         */
+        RateUseOut: {
+            /** Currency */
+            currency: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "typed" | "day" | "today" | "market";
+            /** Prices */
+            prices: number;
+            /** Eur */
+            eur: string | null;
+            /** Day */
+            day: string | null;
+        };
         /** RatesOut */
         RatesOut: {
             /**
@@ -16597,9 +16643,14 @@ export interface components {
             currency: string;
             /**
              * Fx Rate
-             * @description EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)
+             * @description EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays
              */
             fx_rate?: string | number | null;
+            /**
+             * Fx Source
+             * @description "typed": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there
+             */
+            fx_source?: "typed" | null;
             /** Lines */
             lines: components["schemas"]["LineInput"][];
             /** Extras */
@@ -18138,6 +18189,8 @@ export interface components {
             currency: string;
             /** Market Currency */
             market_currency: string;
+            unit_rate: components["schemas"]["RowRateOut"] | null;
+            market_rate: components["schemas"]["RowRateOut"] | null;
             /** Priced Copies */
             priced_copies: number;
             /** Storage Position */
@@ -18154,6 +18207,18 @@ export interface components {
             after_quantity: number | null;
             /** Saved By */
             saved_by: string | null;
+        };
+        /** RowRateOut */
+        RowRateOut: {
+            /** Eur */
+            eur: string;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "typed" | "day" | "today" | "market";
+            /** Day */
+            day: string | null;
         };
         /** RowSeen */
         RowSeen: {
@@ -18348,6 +18413,11 @@ export interface components {
              * @default 0
              */
             kept_storages: number;
+            /**
+             * Rates
+             * @default []
+             */
+            rates: components["schemas"]["RateUseOut"][];
             /** Lost Prices */
             lost_prices: {
                 [key: string]: number;
@@ -20481,9 +20551,14 @@ export interface components {
             currency: string;
             /**
              * Fx Rate
-             * @description EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)
+             * @description EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays
              */
             fx_rate?: string | number | null;
+            /**
+             * Fx Source
+             * @description "typed": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there
+             */
+            fx_source?: "typed" | null;
             /** Lines */
             lines: components["schemas"]["LineInput"][];
             /** Extras */

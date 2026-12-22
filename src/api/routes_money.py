@@ -77,7 +77,7 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
                         key: Optional[str] = IdempotencyKey) -> EntryChange:
     """Replace an entry, as one operation with one undo. Send each kept line with its ``id``. An order that was only a note
     then counts. 409 if it was changed since ``revision``, if the order number is already recorded, or if copies would not add up."""
-    fields = {name: getattr(data, name) for name in TransactionInput.model_fields}
+    fields = {name: getattr(data, name) for name in TransactionInput.model_fields if name in data.model_fields_set}
     entry = TransactionInput(**fields) if data.lines else TransactionInput.model_construct(**fields)  # whether it may be empty, the order decides
     outcome = await call(_update, entry_id, entry, received_on=data.received_on and data.received_on.isoformat(),
                          stated_total=data.stated_total, keep_total="stated_total" not in data.model_fields_set, revision=revision,

@@ -111,6 +111,9 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
   /** What is known of it now, with the amount that is being typed: to show what the exchange rate makes of it. */
   const worth = stated.value ?? lines.reduce((sum, line) => sum + ((line.key === editing ? typing : line.cents) ?? 0), extra);
 
+  /** What it was in euro until now, if another rate changes that. */
+  const was = entry?.total_eur && rate.counts !== entry.fx_rate ? Math.abs(Number(entry.total_eur)) : undefined;
+
   const commit = (): FormLine[] | undefined => {
     if (editing === null) return lines;
     const line = editor.current?.line();
@@ -133,7 +136,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
     const kept = commit();
     if (!kept) return;
     const body: EntryInput = {
-      type, date: day.value!, currency, fx_rate: rate.value, platform: (place === OTHER ? other.value : place).trim(), counterparty: who.trim(), reference: reference.trim() || null, note: note.trim(),
+      type, date: day.value!, currency, ...rate.sent, platform: (place === OTHER ? other.value : place).trim(), counterparty: who.trim(), reference: reference.trim() || null, note: note.trim(),
       lines: kept.map((line) => inputOf(line, type, waits)), extras: type === "adjust" ? (entry?.extras ?? []) : extrasOf(costs, entry?.extras),
     };
     if (entry) {
@@ -159,7 +162,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
 
   const shown = all || lines.length <= FIRST + 1 ? lines : lines.filter((line, at) => at < FIRST || line.key === editing);
   const about = {
-    date: day.value, currency, fx_rate: rate.value ?? (day.value === entry?.date && currency === entry?.currency ? (entry?.fx_rate ?? null) : null), without: entry?.transaction_id ?? null,
+    date: day.value, currency, fx_rate: rate.counts, without: entry?.transaction_id ?? null,
     costs: lines.length === 1 ? textOf(costs.postage + costs.fees + costs.other + costs.discount - costs.received) : null,
   };
   const names: ReactNode = (
@@ -211,7 +214,7 @@ function Fields({ id, type, now, platforms, onBusy, onClose, onAgain }: { id: st
         <div className="money-form">
           <div className="money-pair">
             <CurrencySelect value={currency} onChange={setCurrency} />
-            {isForeign && <RateField currency={currency} amount={worth === 0 ? null : Math.abs(worth) / 100} {...rate.props} />}
+            {isForeign && <RateField currency={currency} amount={worth === 0 ? null : Math.abs(worth) / 100} was={was} {...rate.props} />}
             {type !== "adjust" && <TextField label="Order number" autoComplete="off" value={reference} onChange={({ target }) => setReference(target.value)} />}
             {isSale && <AmountField label="Postage the buyer paid" {...got.props} />}
             {type !== "adjust" && type !== "expense" && <AmountField label={isSale ? "Discount you gave" : "Discount"} {...discount.props} />}

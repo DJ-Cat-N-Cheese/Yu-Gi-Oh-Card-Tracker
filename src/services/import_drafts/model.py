@@ -111,17 +111,17 @@ class Order(_Stored):
     stated_articles: Optional[int] = None
     stated_total: Optional[int] = None
 
-    def listed(self, currency: str) -> Optional[Rate]:
-        """The rate of the order's day, or of today, if nobody entered one for this order."""
+    def listed(self, currency: str, day: Optional[str] = None) -> Optional[Rate]:
+        """The rate of ``day``, else of the order's day, else of today, if nobody entered one for this order."""
         typed = self.fx_rate if currency == self.currency else self.rates.get(currency)
-        return None if typed or currency == BASE_CURRENCY else exchange_rates.find(currency, self.date or date_type.today().isoformat())
+        return None if typed or currency == BASE_CURRENCY else exchange_rates.find(currency, day or self.date or date_type.today().isoformat())
 
-    def rate(self, currency: Optional[str]) -> Optional[str]:
+    def rate(self, currency: Optional[str], day: Optional[str] = None) -> Optional[str]:
         """EUR for one unit; ``None``: not known."""
         currency = currency or self.currency
         if currency == BASE_CURRENCY:
             return "1"
-        listed = self.listed(currency)
+        listed = self.listed(currency, day)
         return listed.eur if listed else self.fx_rate if currency == self.currency else self.rates.get(currency)
 
 

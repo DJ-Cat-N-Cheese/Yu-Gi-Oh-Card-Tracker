@@ -43440,7 +43440,20 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
+            "description": "EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays"
+          },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there"
           },
           "lines": {
             "items": {
@@ -45752,6 +45765,16 @@
             "title": "Failed Updates",
             "description": "Names of sources whose last update failed"
           },
+          "own_changes": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OwnChangesOpen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "money": {
             "anyOf": [
               {
@@ -45770,6 +45793,7 @@
                 "openings",
                 "imports",
                 "failed_updates",
+                "own_changes",
                 "money"
               ]
             },
@@ -45783,6 +45807,7 @@
           "openings",
           "imports",
           "failed_updates",
+          "own_changes",
           "money",
           "failed"
         ],
@@ -52763,6 +52788,19 @@
             "title": "Fx Rate",
             "description": "EUR for one unit of the currency. null: the rate of the order's day is used"
           },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this order. Without it, a rate that is only sent back as it was shown is not taken for a typed one"
+          },
           "rates": {
             "anyOf": [
               {
@@ -53169,6 +53207,27 @@
           "total"
         ],
         "title": "OwnChanges"
+      },
+      "OwnChangesOpen": {
+        "properties": {
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "description": "Own changes that the file lacks and its last good copy has"
+          },
+          "damaged": {
+            "type": "boolean",
+            "title": "Damaged",
+            "description": "The file cannot be used at all"
+          }
+        },
+        "type": "object",
+        "required": [
+          "missing",
+          "damaged"
+        ],
+        "title": "OwnChangesOpen",
+        "description": "Whether the file with the own card changes needs a decision; ``/api/v1/db/overlay/migration`` has the details."
       },
       "OwnSet": {
         "properties": {
@@ -57107,6 +57166,60 @@
         "title": "RateStep",
         "description": "What a change did, and what takes it back."
       },
+      "RateUseOut": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "typed",
+              "day",
+              "today",
+              "market"
+            ],
+            "title": "Basis"
+          },
+          "prices": {
+            "type": "integer",
+            "title": "Prices"
+          },
+          "eur": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eur"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "currency",
+          "basis",
+          "prices",
+          "eur",
+          "day"
+        ],
+        "title": "RateUseOut",
+        "description": "Prices in another currency that are converted for the same reason."
+      },
       "RatesOut": {
         "properties": {
           "today": {
@@ -57386,7 +57499,20 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
+            "description": "EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays"
+          },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there"
           },
           "lines": {
             "items": {
@@ -61830,6 +61956,26 @@
             "type": "string",
             "title": "Market Currency"
           },
+          "unit_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RowRateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "market_rate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RowRateOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "priced_copies": {
             "type": "integer",
             "title": "Priced Copies"
@@ -61947,6 +62093,8 @@
           "market_amount",
           "currency",
           "market_currency",
+          "unit_rate",
+          "market_rate",
           "priced_copies",
           "storage_position",
           "scanned_at",
@@ -61957,6 +62105,42 @@
           "saved_by"
         ],
         "title": "RowOut"
+      },
+      "RowRateOut": {
+        "properties": {
+          "eur": {
+            "type": "string",
+            "title": "Eur"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "typed",
+              "day",
+              "today",
+              "market"
+            ],
+            "title": "Basis"
+          },
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day"
+          }
+        },
+        "type": "object",
+        "required": [
+          "eur",
+          "basis",
+          "day"
+        ],
+        "title": "RowRateOut"
       },
       "RowSeen": {
         "properties": {
@@ -62488,6 +62672,14 @@
             "type": "integer",
             "title": "Kept Storages",
             "default": 0
+          },
+          "rates": {
+            "items": {
+              "$ref": "#/components/schemas/RateUseOut"
+            },
+            "type": "array",
+            "title": "Rates",
+            "default": []
           },
           "lost_prices": {
             "additionalProperties": {
@@ -68275,7 +68467,20 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
+            "description": "EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays"
+          },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there"
           },
           "lines": {
             "items": {

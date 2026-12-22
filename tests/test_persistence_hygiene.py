@@ -151,7 +151,8 @@ def test_a_file_with_half_an_emoji_can_still_be_changed_and_read(tmp_path, monke
     store.save_collection(collection, "main.json")
     assert slow.count(2) == 1
     again = PersistenceManager(data_dir=str(tmp_path), decks_dir=str(tmp_path / "decks")).load_collection("main.json")
-    assert again.storage_definitions[0].description == "Dragons \ud83d" and again.cards[0].name == "Smile \U0001f600 \ude00"
+    assert again.storage_definitions[0].description == "Dragons \ufffd" and again.cards[0].name == "Smile \U0001f600 \ufffd"
+    assert "Dragons" in again.model_dump_json()  # an answer can hold it
     again.storage_definitions[0].description, again.cards[0].name = "Dragons", "Smile \U0001f600"
     store.save_collection(again, "main.json")
     assert slow.count(2) == 1, "everything else is written the fast way"

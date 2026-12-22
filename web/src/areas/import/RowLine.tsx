@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
+import { rateText } from "../../data/currency";
 import type { CopyTraits, Library } from "../../data/library";
 import { rarityOf } from "../../data/scan";
 import { Button } from "../../ui/Button";
@@ -12,7 +13,7 @@ import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper } from "../../ui/Stepper";
 import { type Draft, type ImportRow, type RowChange, useDraftChange } from "./data";
-import { amount, askWords, checkWords, isLeftOut, isOpen, isOrder, rowWords } from "./words";
+import { amount, askWords, checkWords, isLeftOut, isOpen, isOrder, rowRate, rowWords } from "./words";
 
 const FEW = 4;
 
@@ -84,6 +85,7 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
             {plain && <span>{plain}</span>}
             {traits && row.target_storage && <StoragePlace traits={traits} />}
             {open ? <span className="import-asks" data-tip={row.reason}><Icon name="warning" />{askWords(row)}</span> : <span>{rowWords(row)}</span>}
+            {ready && !out && row.unit_rate && <span>{rowRate(row.unit_rate, row.currency, rateText(row.unit_rate.eur))}</span>}
             {!open && row.notes.length > 0 && <span className="import-asks" data-tip={row.notes.join("\n")}><Icon name="info" />{checkWords(row)}</span>}
           </span>
         )}

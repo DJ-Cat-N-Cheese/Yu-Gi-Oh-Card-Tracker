@@ -31,6 +31,7 @@ from src.core.constants import CARD_CONDITIONS
 from src.core.file_locks import lock_for
 from src.core.models import Collection
 from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
+from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import Draft, Kind, Mode, Options, Printing, Row, RowKind
@@ -70,6 +71,8 @@ class OrderInput(_Input):
     date: Optional[date_type] = None
     currency: Optional[str] = Field(None, pattern=r"^[A-Z]{3}$")
     fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. null: the rate of the order's day is used")
+    fx_source: Optional[Literal["typed"]] = Field(None, description="\"typed\": a person entered fx_rate for this order. Without it, a rate that is only sent back "
+                                                                  "as it was shown is not taken for a typed one")
     rates: Optional[Dict[str, Optional[Amount]]] = Field(None, max_length=20, description="The same for each currency among the prices, "
                                                          "e.g. {\"USD\": \"0.92\"}; null: not known. Currencies left out stay as they are")
     shipping: Optional[Amount] = None
@@ -380,7 +383,7 @@ class ImportDraftService:
             book = self.ledger.book()
             products = self.ledger.records("product", SealedProduct)
             key = (draft.revision, draft.updated_at, signature, self.ledger.path, len(self.ledger.journal.operations),
-                   self._duplicate(draft), len(draft.warnings), owned, unread)
+                   self._duplicate(draft), len(draft.warnings), owned, unread, exchange_rates.version(), date_type.today())
             known = self._plans.get(draft.id)
             if known is not None and known[0] == key:
                 return known[1]
@@ -545,6 +548,7 @@ class ImportDraftService:
     @staticmethod
     def _set_order(draft: Draft, data: OrderInput) -> None:
         order, given = draft.order, data.model_fields_set
+        shown, is_listed, currency_before = order.rate(order.currency), order.listed(order.currency) is not None, order.currency
         if data.currency is not None and data.currency != order.currency:
             _nothing_saved(draft)
             before = order.currency
@@ -563,7 +567,11 @@ class ImportDraftService:
         if "date" in given:
             order.date = data.date.isoformat() if data.date else None
         if "fx_rate" in given:
-            order.fx_rate = None if data.fx_rate is None else parse_rate(data.fx_rate)
+            rate = None if data.fx_rate is None else parse_rate(data.fx_rate)
+            # Sent back as it was shown: one from the list goes on following the day, and none goes to another currency.
+            repeated = rate and shown and data.fx_source != "typed" and currency_before != BASE_CURRENCY and is_close(rate, shown)
+            if not (repeated and (is_listed or order.currency != currency_before)):
+                order.fx_rate = rate
         for currency, rate in (data.rates or {}).items():
             known = None if rate is None else parse_rate(rate)
             if not re.fullmatch(r"[A-Z]{3}", currency):

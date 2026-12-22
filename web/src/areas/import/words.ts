@@ -1,5 +1,5 @@
 import type { components } from "../../api/schema";
-import { money } from "../../data/money";
+import { longDate, money } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
 import { plain } from "../../data/reading";
 
@@ -14,6 +14,21 @@ export const number = (value: number): string => value.toLocaleString("en-US");
 export const some = (count: number, one: string, many = `${one}s`): string => `${number(count)} ${count === 1 ? one : many}`;
 export const viewRows = (count: number): string => (count === 1 ? "View the row" : `View all ${number(count)} rows`);
 export const copies = (count: number): string => some(count, "copy", "copies");
+
+type RateUse = Draft["saves"]["rates"][number];
+/** What the exchange rate of these prices is, and why that one. `perEuro`: empty if they do not all have the same. */
+export function ratesUsed({ currency, basis, prices, day }: RateUse, perEuro: string): string {
+  const what = `${some(prices, basis === "market" ? "market price" : "price")} in ${currency}`;
+  const rate = perEuro ? `: 1 € = ${perEuro} ${currency}` : "";
+  if (basis === "typed") return `${what}, with the rate you entered${rate}`;
+  if (basis === "today") return `${what} without a date, so today's rate is used${rate}`;
+  if (basis === "market") return `${what}, with today's rate${rate}`;
+  return day ? `${what}, with the rate of ${longDate(day)}${rate}` : `${what}, each with the rate of its own day`;
+}
+
+/** The same for one row, short. */
+export const rowRate = ({ basis, day }: NonNullable<ImportRow["unit_rate"]>, currency: string, perEuro: string): string =>
+  `1 € = ${perEuro} ${currency}${basis === "typed" ? "" : basis === "today" ? " today, no date" : day ? ` on ${longDate(day)}` : ""}`;
 
 export const KINDS: Record<Kind, string> = {
   cardmarket_order: "Cardmarket order", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",

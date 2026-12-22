@@ -1,13 +1,13 @@
 import type { Rate, Rates } from "../../data/rates";
 
-const USUAL = ["USD", "GBP", "CHF", "JPY"];
-const MOST = 6;
+const FIRST = "USD";
+const USUAL = ["GBP", "CHF", "JPY"];
 
-/** The currencies somebody paid in come first, filled up with the usual ones; the others by their letters. */
+/** The dollar, the currencies somebody paid in, the usual ones, and `more`: by their letters, so that each keeps its place. */
 export function rateRows({ today, used }: Pick<Rates, "today" | "used">): { first: Rate[]; more: Rate[] } {
-  const names = [...new Set([...used.slice(0, MOST), ...USUAL])].slice(0, Math.max(MOST, USUAL.length));
+  const names = [...new Set([FIRST, ...used.toSorted(), ...USUAL])];
   const first = names.flatMap((name) => today.find(({ currency }) => currency === name) ?? []);
-  return { first, more: today.filter((rate) => !first.includes(rate)) };
+  return { first, more: today.filter((rate) => !first.includes(rate)).toSorted((a, b) => (a.currency < b.currency ? -1 : 1)) };
 }
 
 /** More than a fifth away from the known rate: perhaps the wrong way round. */

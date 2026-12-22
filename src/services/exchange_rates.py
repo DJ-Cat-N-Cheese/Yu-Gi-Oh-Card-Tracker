@@ -1,7 +1,7 @@
 """What one euro was worth in other currencies, by day. One place for everything that converts money.
 
 * ``rates.json``: every reference rate of the European Central Bank since 1999 (source: ECB), fetched by the job
-  ``exchange_rates``. Days are only added. It can be fetched again.
+  ``exchange_rates``. A value far from those before it is refused, and a later file corrects an earlier one.
 * ``rates-by-hand.json``: rates that somebody entered, also for currencies the ECB does not have. A rate by hand wins
   over that of the ECB, and no download touches it.
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import math
 import os
 import re
@@ -23,12 +24,15 @@ from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
+from statistics import median
 from typing import Any, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Tuple
 
 from src.core.audit import audit
 from src.core.file_locks import lock_for
 from src.services.ledger.money import BASE_CURRENCY
 from src.services.sources import Unreadable, iso, now, read_json, read_original, write_json
+
+logger = logging.getLogger(__name__)
 
 ECB_RATES = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist-90d.xml"
 ECB_ALL = "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-hist.zip"  # 0.6 MB, every day since 1999
@@ -37,6 +41,9 @@ WEEKEND = 7  # days; the longest break of the ECB has four
 STALE = 31  # days that the newest rate is used when no newer one could be fetched, or that one by hand counts
 MOST_CSV = 50 * 1024 * 1024
 RANGE = (1e-6, 1e8)
+# How many times the last rate a new one can be. The largest true step from one day to the next since 1999 was 1.7 (lira,
+# February 2001); after a pause of nine years it was 2.3 (krona, 2018).
+STEP, STEP_AFTER_A_YEAR = 2, 10
 _CURRENCY = re.compile(r"[A-Z]{3}")
 _TYPED = re.compile(r"[0-9]{1,8}(?:\.[0-9]{1,8})?")
 
@@ -114,12 +121,51 @@ def _looks_right(found: Published) -> bool:
     return bool(dollars) and all(0.2 < one < 5 for one in dollars)
 
 
+def _is_day(day: str) -> bool:
+    try:
+        return FIRST_DAY <= date.fromisoformat(day).isoformat() <= (now().date() + timedelta(days=1)).isoformat()
+    except ValueError:
+        return False
+
+
+def _believed(known: Mapping[str, float], found: Mapping[str, float]) -> Tuple[Dict[str, float], List[str]]:
+    """The rates of one currency after a new file, and the days on which that file was not believed.
+
+    From day to day each rate has to be near the one before. The new file counts before the stored rates, so that it
+    corrects a wrong one. Where nothing older can decide, and the two contradict each other on most days, the stored
+    ones stay if they have at least half of the days."""
+    first = min(found)
+    before = sorted(day for day in known if day < first)[-5:]
+    both = [day for day in found if day in known]
+    apart = sum(not _near(found[day], known[day], STEP) for day in both)
+    if not before and apart * 2 > len(both) and len(both) * 2 >= len(found):
+        return dict(known), sorted(found)
+    result, refused = dict(known), []
+    start = [known[day] for day in before] or [found[day] for day in sorted(found)[:9]]
+    last, last_day = median(start), before[-1] if before else first
+    for day in sorted({*found, *(day for day in known if day >= first)}):
+        most = STEP if (date.fromisoformat(day) - date.fromisoformat(last_day)).days <= 366 else STEP_AFTER_A_YEAR
+        value = next((rate for rate in (found.get(day), known.get(day)) if rate is not None and _near(rate, last, most)), None)
+        if day in found and value != found[day]:
+            refused.append(day)
+        if value is None:
+            result.pop(day, None)
+        else:
+            result[day], last, last_day = value, value, day
+    return result, refused
+
+
+def _near(one: float, other: float, most: float) -> bool:
+    return other / most <= one <= other * most
+
+
 def read_recent(body: bytes) -> Published:
     """The XML with the last 90 days. ValueError: it has another form."""
     found: Published = {}
     for day, block in re.findall(r"<Cube\s+time=['\"](\d{4}-\d{2}-\d{2})['\"]\s*>(.*?)</Cube>", body.decode("utf-8", "replace"), re.S):
         pairs = re.findall(r"currency=['\"]([A-Z]{3})['\"]\s+rate=['\"]([0-9.]+)['\"]", block)
-        found[day] = {currency: value for currency, text in pairs if (value := _number(text))}
+        if _is_day(day):
+            found[day] = {currency: value for currency, text in pairs if (value := _number(text))}
     if not _looks_right(found):
         raise ValueError("the rates have another format")
     return found
@@ -135,7 +181,7 @@ def read_all(body: bytes) -> Published:
             rows = csv.DictReader(io.StringIO(archive.read(info).decode("utf-8")))
             found = {row["Date"]: {name: value for name, text in row.items()
                                    if name and _CURRENCY.fullmatch(name) and (value := _number(text))}
-                     for row in rows if re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["Date"] or "")}
+                     for row in rows if _is_day(row["Date"] or "")}
     except (zipfile.BadZipFile, KeyError, IndexError, UnicodeDecodeError, csv.Error) as exc:
         raise ValueError("the rates have another format") from exc
     if not _looks_right(found):
@@ -255,6 +301,10 @@ class ExchangeRates:
 
     # reading -------------------------------------------------------------
 
+    def version(self) -> Tuple[Any, Any]:
+        """Another one after every change, also by another process: for what is kept in memory."""
+        return _version(self.path), _version(self.hand_path)
+
     def table(self) -> _Table:
         return _cached(self.path, _read_table)
 
@@ -313,19 +363,33 @@ class ExchangeRates:
     # the ECB -------------------------------------------------------------
 
     def keep(self, found: Published, complete: bool = False) -> int:
-        """Add the days that are not known yet, and currencies of known days. Returns how many days are new."""
+        """Add the days of a file and correct those that are known; what cannot be true is left out. ``complete``: it has
+        every day since 1999. Without that, a file that starts after the last known day leaves a gap, which is noted until
+        the complete one is stored. Returns how many days are new."""
         with lock_for(self.path):
             table = self.table()
-            days: Published = {day: {} for day in table.days}
-            for name in table.columns:
-                for day, value in table.of(name).items():
+            before: Published = {day: {} for day in table.days}
+            days: Published = {day: {} for day in sorted({*before, *found})}
+            for name in sorted({*table.columns, *(name for rates in found.values() for name in rates)}):
+                known, more = table.of(name), {day: rates[name] for day, rates in found.items() if name in rates}
+                for day, value in known.items():
+                    before[day][name] = value
+                values, refused = _believed(known, more) if more else (known, [])
+                if refused:
+                    logger.warning("Exchange rates of %s that cannot be true were not used: %s", name, ", ".join(refused[:5]) + (" ..." if len(refused) > 5 else ""))
+                for day, value in values.items():
                     days[day][name] = value
-            new = {day: rates for day, rates in found.items() if day not in days}
-            more = any(name not in days[day] for day, rates in found.items() if day in days for name in rates)
-            if new or more or complete > table.complete:
-                for day, rates in found.items():
-                    days[day] = {**rates, **days.get(day, {})}
-                _write_table(self.path, days, complete or table.complete)
+            days = {day: rates for day, rates in days.items() if rates or day in before}
+            new = {day: rates for day, rates in days.items() if day not in before}
+            corrected = {day: {name: value for name, value in rates.items() if before[day].get(name, value) != value} for day, rates in days.items() if day in before}
+            corrected = {day: rates for day, rates in corrected.items() if rates}
+            has_all = complete or (table.complete and not (table.days and table.days[-1] < min(found, default="")))
+            if days != before or has_all != table.complete:
+                _write_table(self.path, days, has_all)
+                if corrected:
+                    audit.record("price", "rates", "update", before={day: {name: before[day][name] for name in rates} for day, rates in list(corrected.items())[:5]},
+                                 after=dict(list(corrected.items())[:5]),
+                                 summary=f"Corrected the exchange rates of {len(corrected)} {'day' if len(corrected) == 1 else 'days'} (source: ECB)")
                 if new:
                     audit.record("price", "rates", "update" if table.days else "create", after=new if len(new) < 5 else {"days": len(new)},
                                  summary=f"Collected the exchange rates of {len(new)} {'day' if len(new) == 1 else 'days'} (source: ECB)")

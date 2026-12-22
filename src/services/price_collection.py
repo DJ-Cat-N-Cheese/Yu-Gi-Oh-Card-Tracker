@@ -441,10 +441,8 @@ class PriceCollection:
         1999, so that an old order gets the rate of its day."""
         store = self.archive.exchange
         found = await self._read_rates(exchange_rates.ECB_RATES, exchange_rates.read_recent)
-        known = (await io_bound(store.table)).days
-        gap = bool(known) and known[-1] < min(found)
         new = await io_bound(store.keep, found)
-        if gap or not (await io_bound(store.table)).complete:
+        if not (await io_bound(store.table)).complete:
             progress("Every day since 1999")
             try:
                 new += await io_bound(store.keep, await self._read_rates(exchange_rates.ECB_ALL, exchange_rates.read_all), True)

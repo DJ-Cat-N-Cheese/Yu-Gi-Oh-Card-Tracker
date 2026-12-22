@@ -8,6 +8,7 @@ import pytest
 
 from src.api import routes_home
 from src.core.changelog_manager import ChangelogManager
+from src.services.catalog_overlay import OverlayStore
 from src.services.sealed.openings import OpeningService
 from tests.ledger_helpers import world  # noqa: F401
 from tests.web_helpers import WEB, server  # noqa: F401
@@ -21,6 +22,7 @@ def home(server, tmp_path, monkeypatch):  # noqa: F811
     monkeypatch.setattr(routes_home, "drafts", Fake(import_draft_service=Fake(list=list)))
     monkeypatch.setattr(routes_home, "updates", Fake(update_scheduler=Fake(status=lambda: {"sources": []})))
     monkeypatch.setattr(routes_home, "purchases_service", Fake(spend_summary=lambda: {"orders": 0, "per_currency": {}, "per_month": {}}))
+    monkeypatch.setattr(routes_home, "ygo_service", Fake(overlay=OverlayStore(lambda: str(tmp_path / "overlay.json"))))
     client = server.browser()
 
     def ask():
@@ -32,7 +34,7 @@ def home(server, tmp_path, monkeypatch):  # noqa: F811
 
 
 def test_nothing_waits(home):
-    assert home.ask() == {"scans_to_check": 0, "openings": [], "imports": [], "failed_updates": [], "failed": [],
+    assert home.ask() == {"scans_to_check": 0, "openings": [], "imports": [], "failed_updates": [], "own_changes": {"missing": 0, "damaged": False}, "failed": [],
                           "money": {"orders": 0, "total": {}, "this_month": {}}}
 
 

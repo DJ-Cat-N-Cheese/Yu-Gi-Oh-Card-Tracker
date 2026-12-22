@@ -48,7 +48,7 @@ export function useRate({ currency, date, stored }: { currency: string; date: st
   const hint = isTyped ? known && `Listed: ${known.per_eur}, ${longDate(known.day)}`
     : from ? `${RATE_SOURCE[from.source]}, ${longDate(from.day)}`
       : date === null ? "Enter the day, and its rate is looked up"
-        : data === undefined && !error ? "Looking up the rate of that day"
+        : data === undefined ? error ? "The rate could not be looked up. If the server knows it, it counts" : "Looking up the rate of that day"
           : "No rate is known for that day. Without one this is not in Profit and loss";
   const put = (text: string, typed: boolean) => {
     setTyped(typed);
@@ -58,14 +58,15 @@ export function useRate({ currency, date, stored }: { currency: string; date: st
   return {
     problem: isForeign ? field.problem : undefined,
     show: field.show,
-    /** What somebody entered. `null`: the rate of the day counts, and the server finds it. */
+    /** For the server: what somebody entered, or `null`: then the rate of the day counts, and the server finds it. */
+    sent: typed === null ? { fx_rate: null } : { fx_rate: typed, fx_source: "typed" as const },
     typed,
     /** The same as people read it, for `useFormStart`; empty while the rate of the day counts. */
     entered: typed === null ? (isTyped ? field.value.trim() : "") : rateText(typed),
     /** What another device entered; empty: the rate of the day again. */
     enter: (text: string) => put(text, text !== ""),
-    /** The same for the ledger. There `null` means "as it was", so a new rate of the day is sent. */
-    value: isTyped || !isForeign || kept ? typed : (known?.eur ?? null),
+    /** What will count, EUR for one unit, as far as it is known here. */
+    counts: isTyped || !isForeign ? typed : kept ? before!.rate : (known?.eur ?? null),
     props: {
       ...field.props, hint, known,
       onChange: (event: Parameters<typeof field.props.onChange>[0]) => {

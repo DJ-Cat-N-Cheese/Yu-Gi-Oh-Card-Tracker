@@ -6,6 +6,7 @@
 .field small { font-weight: var(--w-text); }
 .field-line { font-size: var(--t-small); }
 .field-line:empty { margin-top: -6px; }
+.field-said { visibility: hidden; }
 .field-error { display: flex; gap: 6px; align-items: center; color: var(--bad); }
 .field-ask { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
 .field-ask .btn { min-height: var(--h); }
