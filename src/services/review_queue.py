@@ -781,7 +781,7 @@ class ReviewQueueService:
         default_first_ed: bool = False,
         thumbnail_bytes: Optional[bytes] = None,
     ) -> ReviewItem:
-        """Converts a ScannerManager ScanResult dict into a queued ReviewItem."""
+        """Queue one result of the scanner of earlier versions, whose questions are still taken over."""
         reason, reason_detail = classify_review_reason(scan_result)
         candidates = build_candidates_from_scan_result(
             scan_result,
