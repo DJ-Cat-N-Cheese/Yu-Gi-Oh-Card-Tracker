@@ -115,3 +115,15 @@ def test_an_order_on_its_way_can_be_changed_too(imports, draft, api):  # noqa: F
     amounts(api, draft, {"kind": "refund", "amount": "1"})
     entry = detail(api, commit(api, draft))
     assert entry["refunded"] == "1.00" and entry["on_the_way"] == 4 and KNIGHT not in stacks(imports)
+
+
+def test_another_currency_uses_the_rate_of_each_day(imports, draft, api):  # noqa: F811
+    ok(api("PATCH", f"/imports/{draft}", {"order": {"currency": "USD", "fx_rate": "0.5", "fx_source": "typed"}}))
+    row(api, draft, 1, sent="changed", language="DE")
+    amounts(api, draft, {"kind": "tip", "amount": "1"}, {"kind": "refund", "amount": "2", "date": DAY})
+    entry = detail(api, commit(api, draft))
+    assert (entry["original_total"], entry["known"], entry["refunded"], entry["total_eur"]) == ("9.75", "10.75", "2.00", "5.38")
+    preview, _ = change(api, {"do": "remove", "line": "TLK-EN004", "quantity": 1, "refund": "1"})
+    assert (preview["currency"], preview["total"], preview["refunded"]) == ("USD", "10.75", "3.00")
+    backs = [one["fx_rate"] for one in ok(api("GET", "/ledger/transactions", scope="read"))["transactions"] if one["type"] == "adjust"]
+    assert len(backs) == 2 and None not in backs
