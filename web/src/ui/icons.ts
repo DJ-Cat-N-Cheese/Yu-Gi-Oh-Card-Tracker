@@ -28,6 +28,15 @@ export const ICONS = {
   play: "M8 5l11 7-11 7z",
   tag: "M4 4h8l8 8-8 8-8-8zM8 8h.01",
   refresh: "M5 12a7 7 0 0112-5l2 2M19 12a7 7 0 01-12 5l-2-2M19 5v4h-4M5 19v-4h4",
+  storage: "M4 4h16v16H4zM4 12h16M10 8h4M10 16h4",
+  value: "M12 21a9 9 0 100-18 9 9 0 000 18zM15.5 8.8a4.4 4.4 0 100 6.4M7 11h5.5M7 13.4h5.5",
+  copies: "M8 8h11v12H8zM5 16V4h10",
+  printings: "M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4",
+  filter: "M4 6h16M7 12h10M10 18h4",
+  sort: "M7 5v14M3.5 15.5L7 19l3.5-3.5M13 7h7M13 12h5M13 17h3",
+  undo: "M8 5L4 9l4 4M4 9h10a5 5 0 010 10h-3",
+  tiles: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+  list: "M4 6h16M4 12h16M4 18h16",
   edit: "M4 20l1-5L16 4l4 4L9 19z",
 } as const;
 

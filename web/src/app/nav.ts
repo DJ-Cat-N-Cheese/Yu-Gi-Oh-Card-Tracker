@@ -20,7 +20,7 @@ export const AREAS: Area[] = [
     icon: "cards",
     pages: [
       { label: "Collection", to: "/cards", icon: "cards" },
-      { label: "Storage", to: "/storage", icon: "cards" },
+      { label: "Storage", to: "/storage", icon: "storage" },
       { label: "Sealed", to: "/sealed", icon: "sealed" },
       { label: "Sets", to: "/sets", icon: "sets" },
     ],

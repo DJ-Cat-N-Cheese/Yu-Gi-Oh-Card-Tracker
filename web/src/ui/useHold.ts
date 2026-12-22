@@ -16,6 +16,7 @@ export function useHold(onHold: ((element: HTMLElement) => void) | undefined) {
   useEffect(() => () => clearTimeout(timer.current), []);
   if (!onHold) return {};
   return {
+    "data-holds": "", // no bubble on hold: this has something better
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
       held.current = false;
       touched.current = event.pointerType !== "mouse";

@@ -3,9 +3,10 @@ import "./CardTile.css";
 import { type ReactNode, useState } from "react";
 import { Link } from "react-router";
 
-import type { CopyTraits, Rarity } from "../data/library";
+import type { CopySummary } from "../data/copies";
+import type { Rarity } from "../data/library";
 import type { PriceValue } from "../data/money";
-import { CopyMarks } from "./CopyMarks";
+import { LanguageFlags, SharedMarks } from "./CopyMarks";
 import { Tick } from "./Field";
 import { counted } from "./Figures";
 import { Price } from "./Price";
@@ -21,15 +22,15 @@ export interface CardTileProps {
   name: string;
   to: string;
   picture: string | undefined;
-  /** Copies owned. Undefined where that is no question, 0 shows the card in grey, from 2 on there is a badge. */
+  /** Number of copies. Undefined where that is no question, 0 shows the card in grey, from 2 on there is a badge. */
   count?: number | undefined;
   rarity?: Rarity | undefined;
   price?: PriceValue | undefined;
   showPrice?: boolean;
   /** Set code. */
   code?: string | undefined;
-  /** Of copies that are all alike; the tile says what is unusual about them. */
-  traits?: CopyTraits | undefined;
+  /** The copies behind the tile: their languages, and what is unusual about them. */
+  copies?: CopySummary | undefined;
   /** In select mode a press ticks the card instead of opening it. */
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   onHold?: ((element: HTMLElement) => void) | undefined;
@@ -38,14 +39,17 @@ export interface CardTileProps {
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, traits, select, onHold, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, select, onHold, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
+  // Everything in words, one line for each kind of copy.
+  const tip = [[code, rarity?.known && rarity.label].filter(Boolean).join(", "), ...(copies?.words ?? [])].filter(Boolean).join("\n");
   const inside = (
     <>
       <span className={shown ? "art" : "art art--none"}>
         {shown ? <img src={picture} alt="" loading={first ? "eager" : "lazy"} decoding="async" draggable={false} onError={() => setFailed(picture)} /> : <span aria-hidden="true">{name}</span>}
+        {copies && <SharedMarks marks={copies.marks} />}
       </span>
       {count !== undefined && count > 0 && (
         <span className={count > 1 ? "count" : "sr"}>{count > 1 && <span aria-hidden="true">{count}</span>}<span className="sr">{counted(count, "copy")}</span></span>
@@ -55,7 +59,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
   );
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} {...hold}>
+    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} data-tip={tip || undefined} {...hold}>
       {select ? (
         <label className="tile-open">
           <Tick name={name} {...select} bare />
@@ -69,8 +73,12 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
         {rarity && <RarityStamp rarity={rarity} />}
         {showPrice && <Price price={price} narrow />}
       </span>
-      {code && <span className="code">{code}</span>}
-      {traits && <span className="code"><CopyMarks traits={traits} unusualOnly /></span>}
+      {(code || (copies && copies.languages.length > 0)) && (
+        <span className="code">
+          {copies && copies.languages.length > 0 && <LanguageFlags languages={copies.languages} />}
+          {code && <span>{code}</span>}
+        </span>
+      )}
     </li>
   );
 }

@@ -1398,6 +1398,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prices/chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Price Chart
+         * @description The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.
+         *
+         *     The newest euro price is the one every list shows. A price that is only known for the card, not for this
+         *     printing, has low confidence.
+         */
+        get: operations["get_price_chart_api_v1_prices_chart_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/latest": {
         parameters: {
             query?: never;
@@ -2698,6 +2721,98 @@ export interface components {
              */
             languages: string[];
         };
+        /** ChartEvent */
+        ChartEvent: {
+            /** Date */
+            date: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "purchase" | "sale" | "opening";
+            /** Quantity */
+            quantity: number;
+            /**
+             * Amount
+             * @description For one piece
+             */
+            amount: number | null;
+            /** Currency */
+            currency: string;
+            /** Reference */
+            reference?: string | null;
+        };
+        /** ChartPoint */
+        ChartPoint: {
+            /**
+             * Date
+             * @description YYYY-MM-DD
+             */
+            date: string;
+            /**
+             * Value
+             * @description Price for one piece
+             */
+            value: number | null;
+            /**
+             * Low
+             * @description Between `low` and `high` where the value is uncertain
+             */
+            low: number | null;
+            /** High */
+            high?: number | null;
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low" | "none";
+            /**
+             * Raw
+             * @description What the source itself said, where `value` is a corrected one
+             */
+            raw?: number | null;
+            /**
+             * Rate
+             * @description Exchange rate of the day, for a converted price
+             */
+            rate?: number | null;
+            /**
+             * From Date
+             * @description First day an average covers; `date` is the last
+             */
+            from_date?: string | null;
+        };
+        /** ChartSeries */
+        ChartSeries: {
+            /** Id */
+            id: string;
+            /** Item Ref */
+            item_ref: string;
+            /** Source */
+            source: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "combined" | "trend" | "average" | "archived" | "converted";
+            /**
+             * Starts On
+             * @description First day with a price, also if it is before the asked time
+             */
+            starts_on: string | null;
+            /**
+             * Link Confirmed
+             * @description False: it is not sure which version the source means
+             */
+            link_confirmed: boolean;
+            /**
+             * Points
+             * @description Oldest first
+             */
+            points: components["schemas"]["ChartPoint"][];
+        };
         /** CollectedPrices */
         CollectedPrices: {
             /**
@@ -3624,6 +3739,28 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** LatestPrice */
+        LatestPrice: {
+            /** Key */
+            key: string;
+            subject: components["schemas"]["PriceSubjectOut"];
+            /** Source */
+            source: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Price Type
+             * @description low, trend, avg, market, sold, offer, purchase ...
+             */
+            price_type: string;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            point: components["schemas"]["PricePoint"];
+        };
         /** LiveEvent */
         LiveEvent: {
             /** Seq */
@@ -3769,12 +3906,52 @@ export interface components {
             /** Points */
             points: components["schemas"]["PricePointIn"][];
         };
+        /** PriceChart */
+        PriceChart: {
+            /** Series */
+            series: components["schemas"]["ChartSeries"][];
+            /** Events */
+            events: components["schemas"]["ChartEvent"][];
+            /** Revision */
+            revision: string;
+            /** Rule Version */
+            rule_version: string;
+        };
         /** PriceCollectionStatus */
         PriceCollectionStatus: {
             /** Collected */
             collected: components["schemas"]["CollectedPrices"][];
             /** @description Newest exchange rate */
             rate: components["schemas"]["ExchangeRate"] | null;
+        };
+        /** PricePoint */
+        PricePoint: {
+            /**
+             * T
+             * @description Day, or day and time, when the price was seen
+             */
+            t: string;
+            /**
+             * P
+             * @description Price for one piece
+             */
+            p: number;
+            /** Url */
+            url?: string | null;
+            /**
+             * X
+             * @description What the source adds, e.g. the seller of an offer
+             */
+            x?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Flag
+             * @description `outlier`: far from its neighbours
+             */
+            flag?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** PricePointIn */
         PricePointIn: {
@@ -3843,6 +4020,24 @@ export interface components {
              * Name
              * @description Sealed product name for product subjects
              */
+            name?: string | null;
+        };
+        /** PriceSubjectOut */
+        PriceSubjectOut: {
+            /**
+             * Kind
+             * @description variant, card, set or product
+             */
+            kind: string;
+            /** Card Id */
+            card_id?: string | null;
+            /** Variant Id */
+            variant_id?: string | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Product */
+            product?: string | null;
+            /** Name */
             name?: string | null;
         };
         /** PriceVersion */
@@ -4340,6 +4535,32 @@ export interface components {
              */
             card_count: number;
         };
+        /** StoredPriceSeries */
+        StoredPriceSeries: {
+            /** Key */
+            key: string;
+            subject: components["schemas"]["PriceSubjectOut"];
+            /** Source */
+            source: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Price Type
+             * @description low, trend, avg, market, sold, offer, purchase ...
+             */
+            price_type: string;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /**
+             * Points
+             * @description Oldest first
+             */
+            points: components["schemas"]["PricePoint"][];
+        };
         /** Term */
         Term: {
             /**
@@ -4607,6 +4828,11 @@ export interface components {
             attributes: components["schemas"]["Term"][];
             /** Spell Trap Types */
             spell_trap_types: components["schemas"]["Term"][];
+            /**
+             * Limited Editions
+             * @description Patterns of set codes that were only printed as Limited Edition, for the code in capital letters
+             */
+            limited_editions: string[];
             /**
              * Regions
              * @description Language per region letters in a set code: `LOB-DE001`, `LOB-G001`
@@ -8700,9 +8926,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["StoredPriceSeries"][];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_price_chart_api_v1_prices_chart_get: {
+        parameters: {
+            query: {
+                card_id: number;
+                set_code: string;
+                rarity: string;
+                /** @description Tells apart printings that differ only in the artwork */
+                image_id?: number | null;
+                from?: string | null;
+                to?: string | null;
+                max_points?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceChart"];
                 };
             };
             /** @description The request was refused */
@@ -8749,9 +9020,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["LatestPrice"][];
                 };
             };
             /** @description The request was refused */
