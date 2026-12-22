@@ -5,7 +5,7 @@ from typing import Annotated, Dict, List, Literal, Optional
 from pydantic import BaseModel, Field, StringConstraints, field_validator, model_validator
 
 from src.api.models import Condition, check_language
-from src.api.models_scan import MAX_IDS, ItemId, Place, QuestionField, ScanItemOut, ScanPrinting, Strict
+from src.api.models_scan import MAX_IDS, ItemSeen, Place, QuestionField, ScanItemOut, ScanPrinting, Strict
 
 ReviewStatus = Literal["pending", "skipped", "resolved", "discarded"]
 
@@ -73,7 +73,7 @@ class ReviewAnswer(Strict):
 
 
 class ResolveRequest(ReviewAnswer):
-    revision: Optional[int] = Field(None, description="The one you saw; refused with 409 item_changed if it is older")
+    revision: int = Field(..., description="The one you saw; `409 item_changed` if a further picture changed the card since")
     quantity: Optional[int] = Field(None, ge=1, le=100, description="More copies become cards of their own")
 
 
@@ -82,8 +82,8 @@ class ReviewAnswered(BaseModel):
     items: List[ScanItemOut]
 
 
-class RevisionRequest(Strict):
-    revision: Optional[int] = None
+class DiscardRequest(Strict):
+    revision: int = Field(..., description="The one you saw; `409 item_changed` if the card was changed since")
 
 
 class ReviewGroup(BaseModel):
@@ -95,7 +95,7 @@ class ReviewGroup(BaseModel):
     name: Optional[str]
     set_code: Optional[str]
     image_id: Optional[int]
-    item_ids: List[str]
+    items: List[ItemSeen] = Field(..., description="To be sent with the answer")
     quantity: int
     rarities: List[str] = Field(..., description="Possible for every card of the group")
 
@@ -106,7 +106,9 @@ class ReviewGroups(BaseModel):
 
 class ReviewBatch(Strict):
     action: Literal["resolve", "accept_confident", "discard"]
-    item_ids: Optional[List[ItemId]] = Field(None, min_length=1, max_length=MAX_IDS, description="Only for accept_confident may it be missing: all")
+    items: Optional[List[ItemSeen]] = Field(None, min_length=1, max_length=MAX_IDS,
+                                            description="The cards as you saw them; `409 item_changed` names those that changed since, and nothing "
+                                                        "is done. Only for accept_confident may it be missing: all")
     answer: Optional[ReviewAnswer] = Field(None, description="For resolve: the same answer for every card, for all or none")
     min_confidence: float = Field(0.9, ge=0, le=1, description="For accept_confident")
 
@@ -114,7 +116,7 @@ class ReviewBatch(Strict):
     def _complete(self) -> "ReviewBatch":
         if self.action == "resolve" and self.answer is None:
             raise ValueError("resolve needs an answer")
-        if self.action != "accept_confident" and not self.item_ids:
+        if self.action != "accept_confident" and not self.items:
             raise ValueError("say which cards")
         return self
 

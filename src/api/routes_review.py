@@ -93,7 +93,7 @@ async def resolve_review_item(request: m.ResolveRequest, item_id: str = ITEM_ID)
     await common.card_database()
 
     def work() -> m.ReviewAnswered:
-        items = scanning.review_desk.resolve([item_id], _answer(request, request.quantity), revision=request.revision)
+        items = scanning.review_desk.resolve([item_id], _answer(request, request.quantity), seen={item_id: request.revision})
         return m.ReviewAnswered(items=[item_out(item) for item in items])
 
     return await _io_bound(work)
@@ -108,10 +108,10 @@ async def skip_review_item(item_id: str = ITEM_ID) -> m.ReviewItem:
 
 @router.post("/review/items/{item_id}/discard", response_model=m.ReviewItem)
 @answers
-async def discard_review_item(item_id: str = ITEM_ID) -> m.ReviewItem:
+async def discard_review_item(request: m.DiscardRequest, item_id: str = ITEM_ID) -> m.ReviewItem:
     """No card, or the same one again. Can be opened again."""
     def work() -> m.ReviewItem:
-        scanning.review_desk.discard([item_id])
+        scanning.review_desk.discard([item_id], {item_id: request.revision})
         return m.ReviewItem(**_fields(scanning.review_desk.question(item_id)))
 
     return await _io_bound(work)
@@ -131,16 +131,17 @@ async def change_review_items(request: m.ReviewBatch) -> m.ReviewBatchDone:
     await common.card_database()
 
     def work() -> m.ReviewBatchDone:
-        desk = scanning.review_desk
+        desk, seen = scanning.review_desk, {item.id: item.revision for item in request.items or ()}
+        ids = list(seen)
         if request.action == "discard":
-            changed = desk.discard(request.item_ids or [])
-            return m.ReviewBatchDone(changed=changed, items=[], undo_id=desk.session.undo_id((request.item_ids or [""])[0]))
+            changed = desk.discard(ids, seen)
+            return m.ReviewBatchDone(changed=changed, items=[], undo_id=desk.session.undo_id(ids[0]))
         if request.action == "resolve":
             if request.answer is None:
                 raise SessionError("answer_needed", "There is no answer.", status=422, field="answer")
-            items = desk.resolve(request.item_ids or [], _answer(request.answer))
+            items = desk.resolve(ids, _answer(request.answer), seen=seen)
         else:
-            items = desk.accept_safe(request.item_ids, request.min_confidence)
+            items = desk.accept_safe(ids or None, request.min_confidence, seen or None)
         return m.ReviewBatchDone(changed=len(items), items=[item_out(item) for item in items],
                                  undo_id=desk.session.undo_id(items[0].id) if items else None)
 

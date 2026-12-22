@@ -33,6 +33,11 @@ def app(server, tmp_path, monkeypatch):  # noqa: F811
     return server
 
 
+def now(app, *item_ids):
+    """The cards as a page that is up to date has seen them."""
+    return [{"id": i, "revision": app.scanner.session.item(i).revision} for i in item_ids]
+
+
 def send(client, picture=None, name="p1", **meta):
     return client.post(f"{API}/scan/captures", files={"frame": ("f.jpg", picture or jpeg(), "image/jpeg")},
                        data={"meta": json.dumps({"capture_id": name, "device_id": "phone", **meta})})
@@ -52,7 +57,7 @@ def test_from_picture_to_collection(app):
 
     details = app.client.get(f"{API}/review/items/b").json()
     assert details["asks"]["field"] == "rarity" and "rarity" in details["open"]
-    refusal = app.client.post(f"{API}/review/items/b/resolve", json={})
+    refusal = app.client.post(f"{API}/review/items/b/resolve", json={"revision": details["revision"]})
     assert (refusal.status_code, refusal.json()["code"], refusal.json()["field"]) == (422, "rarity_needed", "rarity")
     choice = next(c["id"] for c in details["choices"] if c["rarity"] == "Common")
     answered = app.client.post(f"{API}/review/items/b/resolve", json={"choice_id": choice, "revision": details["revision"]}).json()
@@ -106,12 +111,14 @@ def test_correcting_and_removing(app):
     for name in "ab":
         app.scanner.scan(shows(seen(name)))
     printings = app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"]
-    changed = app.client.patch(f"{API}/scan/items/a", json={"printing_id": printings[0]["id"], "card_id": 2, "language": "de"}).json()
+    changed = app.client.patch(f"{API}/scan/items/a", json={"printing_id": printings[0]["id"], "card_id": 2, "language": "de", "revision": 1}).json()
     assert (changed["name"], changed["set_code"], changed["language"], changed["image_id"]) == ("Test Trap", "AAA-EN002", "DE", 2)
     stale = app.client.patch(f"{API}/scan/items/a", json={"revision": 1, "condition": "Good"})
     assert (stale.status_code, stale.json()["code"]) == (409, "item_changed")
     assert app.client.post(f"{API}/scan/items/b/copy").status_code == 201
-    removed = app.client.post(f"{API}/scan/items/batch", json={"action": "remove", "item_ids": ["a", "b"]}).json()
+    changed = app.client.post(f"{API}/scan/items/batch", json={"action": "change", "items": now(app, "a", "b"), "condition": "Good"}).json()
+    assert [item["condition"] for item in changed["items"]] == ["Good", "Good"]
+    removed = app.client.post(f"{API}/scan/items/batch", json={"action": "remove", "items": now(app, "a", "b")}).json()
     assert removed["changed"] == 2
     assert app.client.post(f"{API}/scan/session/undo", json={"id": removed["undo_id"]}).json()["item_ids"] == ["a", "b"]
     assert app.client.get(f"{API}/scan/session/export").json()["items"][0]["id"] == "a"
@@ -123,16 +130,37 @@ def test_review_steps(app):
         app.scanner.scan(shows(seen(name, reason="rarity", rarity=value(None))))
     review = f"{API}/review"
     assert app.client.post(f"{review}/items/a/skip").json()["status"] == "skipped"
-    assert app.client.post(f"{review}/items/b/discard").json()["status"] == "discarded"
+    assert app.client.post(f"{review}/items/b/discard", json={"revision": now(app, "b")[0]["revision"]}).json()["status"] == "discarded"
     assert app.client.post(f"{review}/items/b/reopen").json()["status"] == "pending"
     assert app.client.get(f"{review}/groups").json()["groups"][0]["quantity"] == 2
-    body = {"action": "resolve", "item_ids": ["b", "c"], "answer": {"rarity": "Common", "image_id": 1}}
+    body = {"action": "resolve", "items": now(app, "b", "c"), "answer": {"rarity": "Common", "image_id": 1}}
     assert app.client.post(f"{review}/batch", json=body).json()["changed"] == 2
     assert app.client.post(f"{review}/batch", json={"action": "accept_confident"}).json()["changed"] == 0
     assert app.client.post(f"{review}/undo", json={}).json()["scope"] == "review"
     assert app.client.get(f"{review}/items?state=all").json()["by_question"] == {"rarity": 3}
     assert app.client.delete(f"{review}/frames?completed=true").json() == {"deleted": 0}
     assert app.client.delete(f"{review}/frames").status_code == 422
+
+
+def test_an_answer_never_counts_for_a_card_that_was_not_seen(app):
+    """While the group stands on the page, a further picture shows that one of its cards is another card."""
+    unread = dict(reason="rarity", rarity=value(None))
+    for name in "ab":
+        app.scanner.scan(shows(seen(name, **unread)))
+    (group,) = app.client.get(f"{API}/review/groups").json()["groups"]
+    app.scanner.scan(shows(seen("b", **unread, card_id=2, name="Test Trap", set_code=value("AAA-EN002"), image_id=2)))
+    cards = app.scanner.items()
+    for body in ({"action": "resolve", "answer": {"rarity": "Common", "image_id": 1}}, {"action": "discard"}, {"action": "accept_confident"}):
+        answer = app.client.post(f"{API}/review/batch", json={**body, "items": group["items"]})
+        assert (answer.status_code, answer.json()["code"]) == (409, "item_changed")
+        assert [item["id"] for item in answer.json()["current"]["items"]] == ["b"]
+    for route, body in (("resolve", {"rarity": "Common"}), ("discard", {})):
+        url = f"{API}/review/items/b/{route}"
+        assert app.client.post(url, json=body).status_code == 422  # the revision is not optional
+        assert app.client.post(url, json={**body, "revision": 1}).status_code == 409
+    for body in ({"action": "remove"}, {"action": "change", "storage": "Box"}):
+        assert app.client.post(f"{API}/scan/items/batch", json={**body, "items": group["items"]}).status_code == 409
+    assert app.scanner.items() == cards
 
 
 def test_a_full_disk_says_so(app, monkeypatch):

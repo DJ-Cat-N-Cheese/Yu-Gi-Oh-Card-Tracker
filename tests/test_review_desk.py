@@ -147,7 +147,7 @@ def test_search_counts_and_groups(scanner):
     assert len(found) == 2 and counts["question"] == {"rarity": 2, "card": 1}
     assert not scanner.desk.list(q="trap")[0] and len(scanner.desk.list(q="dragon aaa")[0]) == 2
     first = scanner.desk.groups()[0]
-    assert (first["item_ids"], first["rarities"]) == (["a", "b"], ["Common", "Ultra Rare"])
+    assert ([item["id"] for item in first["items"]], first["rarities"]) == (["a", "b"], ["Common", "Ultra Rare"])
 
 
 def test_pictures_of_skipped_questions_stay(scanner):

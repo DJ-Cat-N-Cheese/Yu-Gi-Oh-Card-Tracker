@@ -31,7 +31,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Deque, Dict, Iterable, Iterator, List, Literal, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -935,14 +935,17 @@ class ScanSession:
         if busy and not busy.isdisjoint(ids):
             raise SessionError("being_saved", "These cards are being saved right now. Try again in a moment.")
 
-    def open_items(self, item_ids: Sequence[str], revision: Optional[int] = None) -> List[ScanItem]:
-        """Cards that can still be changed; all of them, or an error."""
+    def open_items(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
+        """Cards that can still be changed; all of them, or an error. ``seen``: the revision a person looked at, by card."""
         items = [self.item(item_id) for item_id in dict.fromkeys(item_ids)]
         if not items:
             raise SessionError("nothing_chosen", "No card was chosen.", status=422, field="item_ids")
+        changed = [item for item in items if seen is not None and seen.get(item.id) != item.revision]
+        if changed:
+            named = "This card was" if len(items) == 1 else f"{len(changed)} of these cards were" if len(changed) > 1 else f"{summary_name(changed[0])} was"
+            raise SessionError("item_changed", f"{named} changed meanwhile. Look again.",
+                               current={"items": [{"id": item.id, "revision": item.revision} for item in changed]})
         for item in items:
-            if revision is not None and item.revision != revision:
-                raise SessionError("item_changed", "This card was changed meanwhile.", current={"id": item.id, "revision": item.revision})
             if item.state in ("saved", "removed"):
                 raise SessionError(f"already_{item.state}", f"{summary_name(item)} is already {item.state}.", current={"id": item.id})
         return items
@@ -957,10 +960,10 @@ class ScanSession:
                 self._settle_in(draft, None)
             return draft.state.settings
 
-    def edit(self, item_ids: Sequence[str], changes: Dict[str, Any], *, revision: Optional[int] = None) -> List[ScanItem]:
+    def edit(self, item_ids: Sequence[str], changes: Dict[str, Any], *, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         """Change cards, all or none. What an unclear card is belongs to its question; only condition and place are free."""
         with self.lock:
-            items = self.open_items(item_ids, revision)
+            items = self.open_items(item_ids, seen)
             unclear = [item.id for item in items if item.state != "ready"]
             if unclear and changes.keys() - {"condition", "storage", "position"}:
                 raise SessionError("needs_review", f"{len(unclear)} of these cards still have an open question. Answer it first.",
@@ -972,9 +975,9 @@ class ScanSession:
             self.done_with(item.id for item in items if item.state == "ready")
             return [self.item(item.id) for item in items]
 
-    def remove(self, item_ids: Sequence[str], *, revision: Optional[int] = None, scope: Scope = "scan") -> int:
+    def remove(self, item_ids: Sequence[str], *, seen: Optional[Mapping[str, int]] = None, scope: Scope = "scan") -> int:
         with self.lock:
-            items = self.open_items(item_ids, revision)
+            items = self.open_items(item_ids, seen)
             with self.change(summary_of("Discarded" if scope == "review" else "Removed", items), undo=scope) as draft:
                 for item in items:
                     draft.change(item, state="removed", edited=True)

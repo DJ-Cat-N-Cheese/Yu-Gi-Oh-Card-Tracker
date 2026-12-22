@@ -248,10 +248,17 @@ class ScanItemList(BaseModel):
     items: List[ScanItemOut]
 
 
+class ItemSeen(Strict):
+    """A card as it was on the screen."""
+
+    id: ItemId
+    revision: int
+
+
 class ScanItemChange(Strict):
     """Only what is sent changes. A new printing is a whole one: card, set code, rarity and artwork."""
 
-    revision: Optional[int] = Field(None, description="The one you saw; refused with 409 item_changed if it is older")
+    revision: int = Field(..., description="The one you saw; `409 item_changed` if the card was changed since")
     condition: Optional[Condition] = None
     storage: Optional[Place] = None
     position: Optional[Place] = None
@@ -277,7 +284,7 @@ class ScanItemChange(Strict):
 
 class ScanItemsBatch(Strict):
     action: Literal["change", "remove"]
-    item_ids: List[ItemId] = Field(..., min_length=1, max_length=MAX_IDS)
+    items: List[ItemSeen] = Field(..., min_length=1, max_length=MAX_IDS, description="As you saw them; `409 item_changed` names those that changed since")
     condition: Optional[Condition] = None
     storage: Optional[Place] = None
     language: Optional[str] = None
@@ -286,7 +293,7 @@ class ScanItemsBatch(Strict):
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))
 
     def changes(self) -> Dict[str, object]:
-        sent = self.model_dump(exclude_unset=True, exclude={"action", "item_ids"})
+        sent = self.model_dump(exclude_unset=True, exclude={"action", "items"})
         return {name: value or None if name == "storage" else value for name, value in sent.items() if value is not None or name == "storage"}
 
     @model_validator(mode="after")

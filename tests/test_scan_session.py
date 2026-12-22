@@ -384,7 +384,7 @@ def test_a_change_for_several_is_all_or_none(scanner):
     scanner.scan(shows(seen("b", reason="rarity")))
     refused(lambda: scanner.session.edit(["a", "b"], {"language": "DE"}), "needs_review")
     assert scanner.session.item("a").language == "EN"
-    refused(lambda: scanner.session.edit(["a"], {"condition": "Good"}, revision=99), "item_changed")
+    refused(lambda: scanner.session.edit(["a"], {"condition": "Good"}, seen={"a": 99}), "item_changed")
 
 
 def test_one_more_copy_is_a_card_of_its_own(scanner):

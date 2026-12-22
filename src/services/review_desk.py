@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
@@ -159,16 +159,17 @@ class ReviewDesk:
         return item.state == "needs_review" and self.safe(self._old_entry(item))
 
     # ------------------------------------------------------------------ answering
-    def resolve(self, item_ids: Sequence[str], answer: Answer, *, revision: Optional[int] = None) -> List[ScanItem]:
-        """Answer one question, or several with the same answer: all or none."""
+    def resolve(self, item_ids: Sequence[str], answer: Answer, *, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
+        """Answer one question, or several with the same answer: all or none. ``seen``: the revision the person looked at, by
+        card; a card that is another one by now is not answered."""
         with self.session.lock:
-            items = self._pending(item_ids, revision)
+            items = self._pending(item_ids, seen)
             planned = [(item, self._complete(item, answer, several=len(items) > 1)) for item in items]
             return self._store(planned, answer.quantity)
 
-    def accept_safe(self, item_ids: Optional[Sequence[str]], min_confidence: float) -> List[ScanItem]:
+    def accept_safe(self, item_ids: Optional[Sequence[str]], min_confidence: float, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         with self.session.lock:
-            items = self._pending(item_ids) if item_ids else self.items("pending")
+            items = self._pending(item_ids, seen) if item_ids else self.items("pending")
             planned = []
             for item in items:
                 if self.can_accept(item) and (self.confidence(item) or 0.0) >= min_confidence:
@@ -180,13 +181,13 @@ class ReviewDesk:
                         language=top.language, first_edition=top.first_edition), several=False)))
             return self._store(planned, None) if planned else []
 
-    def _pending(self, item_ids: Sequence[str], revision: Optional[int] = None) -> List[ScanItem]:
+    def _pending(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         for item_id in item_ids:
             item = self.question(item_id)
             if item.state not in ("needs_review", "reading"):
                 raise SessionError("already_answered", "This question was already answered.",
                                    current={"id": item.id, "revision": item.revision, "state": item.state})
-        return self.session.open_items(item_ids, revision)
+        return self.session.open_items(item_ids, seen)
 
     def _store(self, planned: List[Tuple[ScanItem, Dict[str, Any]]], quantity: Optional[int]) -> List[ScanItem]:
         items = [item for item, _ in planned]
@@ -307,9 +308,9 @@ class ReviewDesk:
             with self.session.change(summary_of("Skipped", [item]), undo="review") as draft:
                 return draft.change(item, skipped=True)
 
-    def discard(self, item_ids: Sequence[str]) -> int:
+    def discard(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> int:
         with self.session.lock:
-            return self.session.remove([item.id for item in self._pending(item_ids)], scope="review")
+            return self.session.remove([item.id for item in self._pending(item_ids, seen)], scope="review")
 
     def reopen(self, item_id: str) -> ScanItem:
         """A skipped or discarded card is asked about again."""
@@ -330,6 +331,6 @@ class ReviewDesk:
             found = [{choice.rarity for choice in self.choices(item)[0]} for item in items]
             groups.append({
                 "id": min(item.id for item in items), "question": question or "card", "card_id": items[0].card_id, "name": items[0].name,
-                "set_code": code or None, "image_id": items[0].image_id, "item_ids": [item.id for item in items],
+                "set_code": code or None, "image_id": items[0].image_id, "items": [{"id": item.id, "revision": item.revision} for item in items],
                 "quantity": sum(item.quantity for item in items), "rarities": sorted(set.intersection(*found)) if found else []})
         return sorted(groups, key=lambda group: (-group["quantity"], group["name"] or "", group["id"]))
