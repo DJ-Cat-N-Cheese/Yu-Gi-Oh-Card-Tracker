@@ -1,8 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import { messageOf } from "../../api/errors";
 import { forgetUndo, setLastUndo } from "../../data/lastUndo";
 import { refresh } from "../../data/refresh";
+import { failedText } from "../../data/tries";
 import { ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { say } from "../../ui/say";
@@ -29,7 +29,7 @@ export function sayDecided(client: QueryClient, text: string, bringBack: () => P
     bringBack()
       .then(
         () => say("Undone", { brief: true }),
-        (error: unknown) => say(`Not undone. ${messageOf(error)}`, { bad: true, action: { label: "Try again", run: undo } }),
+        (error: unknown) => say(failedText(error, "Not undone"), { bad: true, action: { label: "Try again", run: undo } }),
       )
       .finally(() => void refresh(client, ["decks"]));
   };

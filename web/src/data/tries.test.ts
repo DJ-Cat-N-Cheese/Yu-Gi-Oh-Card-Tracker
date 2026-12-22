@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 
 import { ApiError, ConnectionError } from "../api/errors";
-import { contentOf, hasFile, newKey, Tries } from "./tries";
+import { contentOf, failedText, hasFile, newKey, Tries } from "./tries";
 
 const RESULT = new Headers({ "Idempotency-Replayed": "false" });
 const taken = new ApiError(409, { detail: "The name is taken.", code: "conflict" }, RESULT);
@@ -129,4 +129,9 @@ test("a stack that changed elsewhere is said with its copies of now", () => {
   expect(textWhenStackIs({ quantity: 1 })).toBe("This changed on another device. Now 1 copy.");
   expect(textWhenStackIs(null)).toBe("This changed on another device. It is gone.");
   expect(textWhenStackIs({ quantity: 3 }, "operations.4")).toBe("Not saved. Changed"); // one of many: the server names the card
+});
+
+test("in a message too, a lost answer is not called a refusal", () => {
+  expect(failedText(new ConnectionError(), "Not deleted")).toBe("The connection broke off before the answer came. Trying again is safe: nothing is done twice.");
+  expect(failedText(taken, "Not deleted")).toBe("Not deleted. The name is taken.");
 });

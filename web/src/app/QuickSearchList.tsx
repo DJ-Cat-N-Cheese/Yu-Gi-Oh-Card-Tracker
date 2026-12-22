@@ -8,10 +8,9 @@ import { quickResults } from "../data/query/quick";
 import { forgetRecent, recent, rememberSearch } from "../data/recent";
 import { cardAddress, cardPicture, setAddress } from "../data/addresses";
 import { SearchList, type SearchGroup } from "../ui/SearchList";
-import { AREAS, PLACES_UNDER_MORE } from "./nav";
+import { findPlaces } from "./findPlaces";
 
 const CLEAR = "clear";
-const PLACES = [...new Map([...AREAS.flatMap((area) => [...(area.pages.length > 0 ? area.pages : [area])]), ...PLACES_UNDER_MORE].map((place) => [place.to, place])).values()];
 
 /** The results of the quick search. Loaded ahead when the browser is idle, together with the menus. */
 export function QuickSearchList({ label, text, onText, onDone }: { label: string; text: string; onText: (text: string) => void; onDone: () => void }) {
@@ -20,8 +19,7 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
   const serverHits = useServerHits(text);
   const [last, setLast] = useState(recent);
   const found = useMemo((): SearchGroup[] => {
-    const wanted = text.trim().toLowerCase();
-    const pages = wanted ? PLACES.filter((place) => place.label.toLowerCase().includes(wanted)).slice(0, 4) : [];
+    const pages = findPlaces(text).slice(0, 4);
     const { cards, sets } = library ? quickResults(library, text, serverHits) : { cards: [], sets: [] };
     return [
       { label: "Cards", items: cards.map(({ card, copies }) => ({

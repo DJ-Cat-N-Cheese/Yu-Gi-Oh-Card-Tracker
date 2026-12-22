@@ -6,6 +6,7 @@ import { ApiError, ConnectionError, messageOf } from "../../api/errors";
 import { cardsOf, DEVICE, type Item, itemsQuery, sessionQuery, useScanNews } from "../../data/scan";
 import { newKey } from "../../data/tries";
 import { type Recording, useRecording } from "../../data/useRecording";
+import { type Sharing, useSharing } from "../../data/useSharing";
 import { closeMessage, isOpen, say } from "../../ui/say";
 import { Capturer, type CaptureMeta, type CaptureState, type Heard, NOTHING_YET } from "./capture";
 import { placeOfNewCard, useLeaving, useSettings } from "./data";
@@ -17,7 +18,6 @@ import { signals } from "../../ui/signals";
 import { type Camera, useCamera } from "../../ui/useCamera";
 
 const EVERY_MS = 66;
-const SHOWN_MS = 2500;
 
 const ask = (id: string): Promise<Heard> => take(api.GET("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } } }));
 const PAGE = `${newKey().slice(0, 8)}.`;
@@ -51,6 +51,7 @@ export interface Scanner {
   act: (doing: Doing) => void;
   pause: (paused: boolean) => void;
   recording: Recording;
+  sharing: Sharing;
 }
 
 /** Camera, pictures, server and signals together. */
@@ -62,6 +63,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const change = useSettings();
   const [capture, setCapture] = useState<CaptureState>(NOTHING_YET);
   const recording = useRecording(video, session?.settings.rotation ?? 0);
+  const sharing = useSharing(video, session?.settings.rotation ?? 0);
   const { mark } = recording;
   const [capturer] = useState(() => new Capturer({
     mark,
@@ -130,12 +132,13 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   // A card is news for a moment; one that is still being read, until it is read.
   const latest = items?.find(({ id }) => id === latestId);
+  const shownMs = settings?.result_ms ?? 2500;
   const settled = latest && latest.state !== "reading" && !isSameAgain(latest);
   useEffect(() => {
     if (!settled) return;
-    const timer = setTimeout(() => setLatestId((id) => (id === latestId ? undefined : id)), SHOWN_MS);
+    const timer = setTimeout(() => setLatestId((id) => (id === latestId ? undefined : id)), shownMs);
     return () => clearTimeout(timer);
-  }, [latestId, settled]);
+  }, [latestId, settled, shownMs]);
 
   useEffect(() => {
     if (!settings) return;
@@ -231,7 +234,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
 
   const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
   return {
-    recording, camera, line, latest, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
+    recording, sharing, camera, line, latest, unknown: unknown && looking, flash, plane, start, pause, sendFiles, sendingFiles,
     takePicture: () => capturer.press(),
     onOutline: useCallback((listener) => {
       outlines.current.add(listener);
@@ -241,6 +244,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
       if (doing === "retry") void start();
       if (doing === "takeOver") void holdCamera(true);
       if (doing === "resume") pause(false);
+      if (doing === "read") change({ reading_paused: false });
       if (doing === "oneMore" && latest) onOneMore(latest);
     },
   };

@@ -203,8 +203,9 @@ only). Open the camera there; browsers allow it only with https or on the comput
 * **Stop recording** sends what still waits, and then says **Saved**. Leaving the page does the same; closing the tab,
   a full disk or a minute without connection leave an incomplete recording with `camera.partial`.
 
-The scan page itself is not recorded: a recording has the pictures taken in the lab, not those the hands-free
-scanner took or turned down.
+**Record** and **Share picture** are also on the scan page, in the scan settings under **Diagnostics**. Such a recording
+has every picture the hands-free scanner took or that was sent by hand, and what became of it: the card, or the reason why
+it was turned down.
 
 One recording runs at a time for up to 30 minutes. Budget 4 Mbit/s for the video
 plus transfer overhead and scan JPEGs. Recording can end sooner at 2 GiB per run,
@@ -213,6 +214,9 @@ instead of delaying the scanner. Runs stay in
 `~/.openyugi-field-preview/recordings/<session>/` until manually removed. Files
 are private to the Mac user. Removing the preview or stopping preview sharing
 does not delete recordings.
+
+The lab also shows the last 50 decisions about camera pictures and the last 50 lines of the scanner's log. Both are only
+in memory.
 
 ### Inspect and replay a run
 
@@ -225,8 +229,8 @@ share one video blob timestamp. Use `browser_ms` minus the start value to align
 captures, `previous_ms` for the preceding JPEG, and `epoch_ms` for the client wall
 clock. Server timestamps and gate times are Unix seconds.
 
-An `attempt` is a picture the scanner was asked about. Recordings of the old scan page also have the pictures that
-were turned down, with the reason, and the frame before.
+An `attempt` is a picture the scanner was asked about. One that was turned down has the
+reason; recordings of the old scan page also have the frame before.
 Join to `result` by `attempt_id` and `request_id`. Results can arrive after the
 video ends. These are recognition outputs, not the final collection edits.
 The optional `finish` object records visual signals, suggestions and the reason

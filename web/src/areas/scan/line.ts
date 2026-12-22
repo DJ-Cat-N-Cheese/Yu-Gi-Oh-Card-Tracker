@@ -2,7 +2,7 @@ import type { Item, ScanSession } from "../../data/scan";
 import type { CaptureState } from "./capture";
 import type { CameraStatus } from "../../ui/useCamera";
 
-export type Doing = "retry" | "takeOver" | "oneMore" | "resume";
+export type Doing = "retry" | "takeOver" | "oneMore" | "resume" | "read";
 
 /** The one line on the picture. It says what to do, or what the app is doing. */
 export interface Line {
@@ -47,6 +47,9 @@ export function cameraLine({ camera, capture, session, problem, latest }: Situat
   if (capture.stuck === "refused") return { tone: "bad", text: "The pictures are refused. Load this page again." };
   if (session.settings.paused) return { tone: "warn", text: `Paused${late}`, action: { label: "Go on", does: "resume" } };
   const waiting = session.counts.waiting_pictures;
+  if (session.settings.reading_paused) {
+    return { tone: "warn", text: `Reading is paused${waiting > 0 ? `, ${waiting} ${waiting === 1 ? "picture waits" : "pictures wait"}` : ""}`, action: { label: "Read them", does: "read" } };
+  }
   if (session.engine.status === "unavailable" || capture.stuck === "scanner_unavailable") {
     return { tone: "bad", text: session.engine.message ?? "The scanner does not work right now. Pictures wait." };
   }

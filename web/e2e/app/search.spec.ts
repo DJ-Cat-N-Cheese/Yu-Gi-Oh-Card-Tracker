@@ -36,6 +36,15 @@ test("finds a card, a set and a page, and opens them", async ({ page }) => {
   await expect(page).toHaveURL(/\/money\/purchases$/);
 });
 
+test("finds a page by what it is for and by its older name", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const field = await openSearch(page);
+  for (const [text, name] of [["csv", "Import"], ["audit", "History"], ["Bulk Add", "Add by hand"]] as const) {
+    await field.fill(text);
+    await expect(page.getByRole("option", { name, exact: true })).toBeVisible();
+  }
+});
+
 test("finds a card in spite of a typing error, and says if there is nothing", async ({ page }) => {
   await openSignedIn(page, "/");
   const field = await openSearch(page);

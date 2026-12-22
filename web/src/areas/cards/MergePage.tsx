@@ -12,7 +12,7 @@ import { type Once, useChange } from "../../data/change";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { fold } from "../../data/text";
 import { refresh } from "../../data/refresh";
-import { newKey } from "../../data/tries";
+import { failedText, newKey } from "../../data/tries";
 import { sayIfSlow, sayWithUndo } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Select, TextField } from "../../ui/Field";
@@ -55,7 +55,7 @@ function deleteOld(client: QueryClient, id: string, names: string): void {
       sayWithUndo(client, `Deleted ${names}`, AFTER, (once) => take(api.POST("/api/v1/collections/merges/{merge_id}/restore-sources", { params, headers: once })));
     } catch (error) {
       const refused = error instanceof ApiError && error.code === "conflict";
-      say(`Not deleted. ${messageOf(error)}`, { bad: true, ...(!refused && { action: { label: "Try again", run: () => void run() } }) });
+      say(failedText(error, "Not deleted"), { bad: true, ...(!refused && { action: { label: "Try again", run: () => void run() } }) });
     } finally {
       stopSaying();
       void refresh(client, AFTER);

@@ -15,6 +15,7 @@ const FOUND = {
   text: { set_code: "DS18-EN200", name: null, passcode: null, raw: "a very long text without any space ".repeat(8) },
   readings: [{ kind: "set_code", read: "DS1B-EN200", status: "corrected", value: "DS18-EN200", options: ["DS18-EN200"] }],
   methods: [{ method: "Artwork", top: [HIT], confident: true, ms: 40.2, detail: null }, { method: "Name", top: [], confident: false, ms: 3, detail: "no text" }],
+  readers: [{ reader: "accurate", ms: 120, error: null, lines: [{ text: "ASHEN GUARDIAN", confidence: 0.934 }] }, { reader: "doctr", ms: null, error: "It did not answer.", lines: [] }],
 };
 const RESULT = { frames: 3, rotation: 0, first: 2 / 3, first_five: 1, confident: 2, confident_right: 1, median_ms: 700, file: "lab-failures.json",
   failures: [{ file: "1200.jpg", expected: HIT, found: [{ card_id: 1201, name: "Another" }], reason: "ambiguous" }] };
@@ -43,6 +44,8 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
   await page.getByRole("radio", { name: "90°" }).first().click({ force: true });
   await expect.poll(() => asked).toEqual(["?rotation=0", "?rotation=0", "?rotation=90"]);
   await expect(page.getByText("DS1B-EN200 is DS18-EN200, corrected")).toBeVisible();
+  await expect(page.getByRole("list", { name: "Accurate" }).getByRole("listitem")).toHaveText(/ASHEN GUARDIAN.*93%/);
+  await expect(page.getByText("It did not answer.")).toBeVisible();
   await page.getByText("Wrong or not sure (1)").click();
   await expect(page.getByText("found Another")).toBeVisible();
   await expect(page.getByText("67%")).toBeVisible();
@@ -73,6 +76,7 @@ test("the last decisions of the camera, its limits, and cards without a picture"
       { at: "2026-01-02T10:00:01+00:00", used: false, reason: "no_card", card: null, measured: { sharpness: 12.5 } },
       { at: "2026-01-02T10:00:00+00:00", used: true, reason: null, card: "Ashen Guardian 200", measured: {} },
     ],
+    log: [{ at: "2026-01-02T10:00:00+00:00", text: "Picture abc123: reading, 210 kB", bad: false }, { at: "2026-01-02T10:00:01+00:00", text: "The disk is slow", bad: true }],
     limits: [{ ...limit, value }],
   } });
   let value = 2;
@@ -84,6 +88,8 @@ test("the last decisions of the camera, its limits, and cards without a picture"
   await openLab(page, { cards: 14_000, cards_without_picture: 1_200 });
   await expect(page.getByText("1,200 of 14,000 cards have no picture here")).toBeVisible();
   await expect(page.getByText(/no card, sharpness 12.5/)).toBeVisible();
+  await page.getByText("Log", { exact: true }).click();
+  await expect(page.getByRole("list", { name: "Log" }).getByRole("listitem")).toHaveText([/reading, 210 kB/, /The disk is slow/]);
   const field = page.getByRole("spinbutton", { name: "Seconds between pictures" });
   const set = page.getByRole("button", { name: "Set", exact: true });
   await field.fill("11");

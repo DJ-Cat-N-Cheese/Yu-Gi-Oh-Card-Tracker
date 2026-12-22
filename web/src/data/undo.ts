@@ -10,7 +10,7 @@ import { addUndo, forgetUndo } from "./lastUndo";
 import { collectionName, collectionsQuery, openFile } from "./openCollection";
 import { preferencesQuery } from "./preferences";
 import { refresh } from "./refresh";
-import { newKey, Tries } from "./tries";
+import { failedText, newKey, Tries } from "./tries";
 
 /** For changes that often come one after the other. While the message of the last one is open, they share it and its Undo. */
 export interface SameKind {
@@ -106,7 +106,7 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
         () => sayUndone(text),
         (error: unknown) => {
           const refused = error instanceof ApiError && error.code === "conflict";
-          say(refused ? `Cannot be undone: ${messageOf(error)}` : `Not undone. ${messageOf(error)}`, { bad: true, ...(!refused && { action: { label: "Try again", run: undo } }) });
+          say(refused ? `Cannot be undone: ${messageOf(error)}` : failedText(error, "Not undone"), { bad: true, ...(!refused && { action: { label: "Try again", run: undo } }) });
         },
       )
       .finally(() => {

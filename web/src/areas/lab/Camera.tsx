@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
-import { type RecordingState, recordingType, sharePicture, takePicture } from "../../data/recorder";
+import { type RecordingState, recordingType, takePicture } from "../../data/recorder";
 import { recordingWords, useRecording } from "../../data/useRecording";
+import { useSharing } from "../../data/useSharing";
 import { Button } from "../../ui/Button";
 import { Select } from "../../ui/Field";
 import { Note } from "../../ui/Note";
@@ -25,26 +26,13 @@ interface CameraProps {
 /** The camera of this device: one picture for the scanner, a recording, and its present picture for programs on the computer. */
 export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
   const video = useRef<HTMLVideoElement>(null);
-  const turned = useRef(rotation);
-  useEffect(() => {
-    turned.current = rotation;
-  }, [rotation]);
   const camera = useCamera(video);
   const isOn = camera.status === "on";
   const recorder = useRecording(video, rotation);
   const recording = recorder.state;
   const [isStarting, setStarting] = useState(false);
-  const stopSharing = useRef<() => void>(undefined);
-  const [isSharing, setSharing] = useState(false);
+  const sharing = useSharing(video, rotation);
   const [problem, setProblem] = useState<string>();
-  const isHere = useRef(true);
-  useEffect(() => {
-    isHere.current = true;
-    return () => {
-      isHere.current = false;
-      stopSharing.current?.();
-    };
-  }, []);
 
   const run = async (begin: (element: HTMLVideoElement) => Promise<void>) => {
     setStarting(true);
@@ -56,16 +44,6 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
     }
     setStarting(false);
   };
-  const share = () =>
-    run(async (element) => {
-      const stop = await sharePicture(element, () => turned.current, () => {
-        stopSharing.current = undefined;
-        setSharing(false);
-      });
-      stopSharing.current = stop;
-      setSharing(true);
-      if (!isHere.current) stop();
-    });
   const picture = () =>
     run(async (element) => {
       const taken = recorder.mark();
@@ -73,10 +51,11 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
     });
   const close = () => {
     recorder.stop();
-    stopSharing.current?.();
+    sharing.stop();
     camera.stop();
   };
 
+  const trouble = problem ?? recorder.problem ?? sharing.problem;
   if (!cameraPossible()) return <p className="small">The camera needs an address with https.</p>;
   return (
     <div className="lab-camera">
@@ -94,16 +73,16 @@ export function Camera({ canKeep, rotation, onPicture }: CameraProps) {
             {canKeep && recordingType() && (recording
               ? <Button busy={recording.isEnding} onClick={recorder.stop}>Stop recording</Button>
               : <Button busy={isStarting || recorder.isStarting} onClick={() => void recorder.start()}>Record</Button>)}
-            {canKeep && (isSharing
-              ? <Button onClick={() => stopSharing.current?.()}>Stop sharing</Button>
-              : <Button busy={isStarting} onClick={() => void share()}>Share picture</Button>)}
+            {canKeep && (sharing.isOn
+              ? <Button onClick={sharing.stop}>Stop sharing</Button>
+              : <Button busy={sharing.isStarting} onClick={() => void sharing.start()}>Share picture</Button>)}
             <Button look="quiet" onClick={close}>Close camera</Button>
           </>
         ) : <Button busy={camera.status === "starting"} onClick={() => void camera.start()}>Open camera</Button>}
       </div>
       {recording && <Progress recording={recording} />}
-      {isSharing && <p className="small">The present picture is kept in {FOLDER}/latest.json</p>}
-      {(problem ?? recorder.problem) && <Note kind="bad">{problem ?? recorder.problem}</Note>}
+      {sharing.isOn && <p className="small">The present picture is kept in {FOLDER}/latest.json</p>}
+      {trouble && <Note kind="bad">{trouble}</Note>}
       {isOn && !canKeep && <p className="small">To record, make the private folder {FOLDER} on the computer with the scanner, with the rights 700.</p>}
     </div>
   );

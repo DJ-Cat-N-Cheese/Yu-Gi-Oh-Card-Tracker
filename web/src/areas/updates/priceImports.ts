@@ -1,9 +1,8 @@
 import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
-import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
-import { newKey } from "../../data/tries";
+import { failedText, newKey } from "../../data/tries";
 import type { QueryArea } from "../../data/keys";
 import { setLastUndo } from "../../data/lastUndo";
 import { refresh } from "../../data/refresh";
@@ -62,7 +61,7 @@ export function undoLater(client: QueryClient, id: string): () => void {
   const undo = (): void => {
     undoImport(id, { "Idempotency-Key": key }).then(
       ({ kept }) => say(undoneWords(kept)),
-      (error: unknown) => say(`Not undone. ${messageOf(error)}`, { bad: true, action: { label: "Try again", run: undo } }),
+      (error: unknown) => say(failedText(error, "Not undone"), { bad: true, action: { label: "Try again", run: undo } }),
     ).finally(() => void refresh(client, PRICES_IN));
   };
   setLastUndo(undo);

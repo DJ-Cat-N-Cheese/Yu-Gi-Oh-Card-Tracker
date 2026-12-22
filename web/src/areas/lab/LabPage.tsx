@@ -126,7 +126,27 @@ function Analysis({ found }: { found: Schemas["LabAnalysis"] }) {
           </Fold>
         ))}
       </section>
+      {found.readers.length > 0 && <Readers readers={found.readers} />}
     </>
+  );
+}
+
+const READERS: Record<string, string> = { accurate: "Accurate", fast: "Fast", doctr: "docTR" };
+/** Everything each text reader saw, in the order in which it stands on the card. */
+function Readers({ readers }: { readers: readonly Schemas["LabReader"][] }) {
+  return (
+    <section aria-labelledby="lab-readers">
+      <h2 id="lab-readers">Text readers</h2>
+      {readers.map(({ reader, ms, error, lines }) => (
+        <Fold key={reader} open title={[READERS[reader] ?? reader, milliseconds(ms)].filter(Boolean).join(", ")}>
+          {error ? <p className="small">{error}</p> : lines.length === 0 ? <p className="small">Nothing</p> : (
+            <List label={READERS[reader] ?? reader}>
+              {lines.map(({ text, confidence }, index) => <Row key={`${index} ${text}`} title={text} figure={typeof confidence === "number" ? share(confidence) : undefined} />)}
+            </List>
+          )}
+        </Fold>
+      ))}
+    </section>
   );
 }
 
@@ -236,6 +256,13 @@ function LiveScanner() {
           </List>
         )}
       </section>
+      <Fold title="Log">
+        {data.log.length === 0 ? <p className="small">Nothing since the app started</p> : (
+          <ol className="lab-log" aria-label="Log">
+            {data.log.map(({ at, text, bad }, index) => <li key={`${at} ${index}`} className={bad ? "lab-log-bad" : undefined}><time>{new Date(at).toLocaleTimeString("en-US")}</time> {text}</li>)}
+          </ol>
+        )}
+      </Fold>
       {data.limits.length > 0 && (
         <section aria-labelledby="lab-limits">
           <h2 id="lab-limits">Limits</h2>
