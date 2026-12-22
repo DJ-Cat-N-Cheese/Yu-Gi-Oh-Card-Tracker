@@ -396,15 +396,16 @@ test("a day that can be read in two ways is entered; the same file again is told
 test("the focus goes to the heading too when the saved import is shown before the answer arrives", async ({ page }) => {
   const id = await makeImport(page, await ownFile(page, "Late answer"), `Name;Set code;Rarity;Quantity;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;${reference()}\n`);
   await page.goto(`/import/${id}`);
-  const held = Promise.withResolvers<void>();
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => (answer = resolve));
   await page.route(`**/api/v1/imports/${id}/commit`, async (route) => {
     const response = await route.fetch();
-    await held.promise;
+    await held;
     await route.fulfill({ response });
   });
   await saveButton(page, "Import 1 copy").click();
   await expect(saveButton(page, "Import 1 copy")).toBeHidden(); // told by the live updates
-  held.resolve();
+  answer();
   await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 });
 
