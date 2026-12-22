@@ -44,14 +44,6 @@ export function newAddress(address: string): string | undefined {
     if (folder) query.set("in", folder);
     return at("/decks");
   }
-  if (path === "/playtest" && query.has("p1")) {
-    const [deck, folder] = [take("p1")?.replace(/(\.ydk)?$/i, ".ydk"), take("p1_group")];
-    // The other side is chosen on the page, which suggests the last one.
-    query.delete("p2");
-    query.delete("p2_group");
-    if (deck) query.set("deck", folder && folder !== "main" ? `${folder}/${deck}` : deck);
-    return at("/playtest");
-  }
   if (path === "/purchases") {
     return at("/money/purchases", part(take("order") ?? ""));
   }

@@ -22,9 +22,6 @@ describe("newAddress", () => {
     ["/decks?deck=..", "/decks"],
     ["/decks?deck=Dragons&folder=../Old/./x", "/decks/Old/x/Dragons"],
     ["/purchases?order=..", "/money/purchases"],
-    ["/playtest?p1=Dragons.ydk&p2=B.ydk", "/playtest?deck=Dragons.ydk"],
-    ["/playtest?p1=Dragons.ydk&p1_group=Locals/A", "/playtest?deck=Locals%2FA%2FDragons.ydk"],
-    ["/playtest?p1=Dragons&p1_group=main", "/playtest?deck=Dragons.ydk"],
     ["//", "/"],
     ["//evil.example/cards", "/"],
     ["/purchases", "/money/purchases"],
@@ -38,7 +35,7 @@ describe("newAddress", () => {
     expect(before).toMatch(PERHAPS_OLD); // otherwise nobody asks
   });
 
-  test.each(["/", "/cards", "/storage", "/storage/Blue", "/decks", "/sets", "/playtest?deck=A", "/history?actor=x", "/scan", "/import", "/settings"])(
+  test.each(["/", "/cards", "/storage", "/storage/Blue", "/decks", "/sets", "/playtest?deck=A", "/playtest?p1=A&p2=B" /* read by the page itself */, "/history?actor=x", "/scan", "/import", "/settings"])(
     "%s stays",
     (address) => {
       expect(newAddress(address)).toBeUndefined();

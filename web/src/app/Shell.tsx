@@ -10,6 +10,7 @@ import { growFrom } from "../ui/grow";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { loadLater } from "../ui/loadLater";
+import { pressEarly } from "../ui/guest/early";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { usePageTitle } from "../ui/pageTitle";
@@ -41,7 +42,7 @@ export function Shell() {
       <a className="skip btn btn--main" href="#content">
         Skip to content
       </a>
-      <SideMenu here={here} />
+      <SideMenu here={here} path={pathname} />
       <div className="main">
         <TopBar here={here} path={pathname} />
         <SubTabs here={here} path={pathname} />
@@ -136,11 +137,11 @@ function useLoadAhead(): void {
   );
 }
 
-function SideMenu({ here }: { here: Here }) {
+function SideMenu({ here, path }: { here: Here; path: string }) {
   const signOut = useSignOut();
   return (
     <nav className="side" aria-label="Main">
-      <Link to="/" className="brand" aria-label="OpenYuGi, home">
+      <Link to="/" className="brand" aria-label="OpenYuGi, home" onClick={path === "/" ? pressEarly : undefined}>
         <Logo kind="name" alt="" />
         <Logo kind="animal" alt="" className="brand-mark" />
       </Link>
@@ -191,7 +192,7 @@ function TopBar({ here, path }: { here: Here; path: string }) {
   return (
     <header className={isDeep(here, path) ? "top top--deep" : "top"}>
       {isDeep(here, path) && <span className="top-back"><IconButton icon="back" label="Back" onClick={() => void back()} /></span>}
-      <span className="top-title" aria-hidden="true">{path === "/" ? <Logo kind="name" alt="" className="top-logo" /> : title}</span>
+      <span className="top-title" aria-hidden="true">{path === "/" ? <Logo kind="name" alt="" className="top-logo" onClick={pressEarly} /> : title}</span>
       <QuickSearch look="field" />
       <CollectionChooser path={path} />
       <QuickSearch look="icon" />

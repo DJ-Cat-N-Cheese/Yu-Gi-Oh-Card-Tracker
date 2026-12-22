@@ -5,6 +5,7 @@ import { today } from "../../data/money";
 import { usePreferences } from "../../data/preferences";
 import { isSomethingOpen } from "../back";
 import { called, decide, keepDiary, readDiary, shortKey } from "./calendar";
+import { earlyPress, WAIT_MS } from "./early";
 
 /* The Cardmadillo of the logo comes by now and then. It says nothing and nothing depends on it: hidden from screen
    readers, out of the tab order, never over text. `guest: false` in the preferences keeps it away. */
@@ -37,14 +38,15 @@ export function useGuestAtLogo(): void {
   const { pathname } = useLocation();
   const wanted = usePreferences()?.guest !== false;
   useEffect(() => {
+    const early = earlyPress(); // also forgotten when Home was left meanwhile
     if (!wanted || isBusyPage(pathname)) return;
     let ended = false;
     let running: { stop: () => void } | false = false;
     const leave: (() => void)[] = [];
     const guest = load();
     const logos = document.querySelectorAll<HTMLElement>(".brand, .top-logo");
-    const call = () => void guest.then(({ run }) => {
-      if (ended) return;
+    const call = (pressed = performance.now()) => void guest.then(({ run }) => {
+      if (ended || performance.now() - pressed > WAIT_MS) return;
       const now = run(way()); // false while one is running
       if (!now) return;
       running = now;
@@ -61,9 +63,10 @@ export function useGuestAtLogo(): void {
         logo.addEventListener("click", press);
         leave.push(() => logo.removeEventListener("click", press));
       }
+      call(early);
     } else {
       void guest.then(({ hide }) => {
-        if (!ended) for (const logo of logos) leave.push(hide(logo, call));
+        if (!ended) for (const logo of logos) leave.push(hide(logo, () => call()));
       }, () => undefined);
     }
     return () => {
