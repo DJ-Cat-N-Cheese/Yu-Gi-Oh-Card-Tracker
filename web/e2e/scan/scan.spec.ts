@@ -198,7 +198,8 @@ test("what is said about all new cards stands on the page and can be taken back"
   await dialog.getByRole("button", { name: "Done" }).click();
   await expect(page.locator("#content").getByText("Staples Box")).toBeVisible();
   await scanned(page, { number: 34, shows: "editionUnclear" });
-  expect(await items(page)).toMatchObject([{ state: "ready", first_edition: true, storage: "Staples Box" }]);
+  // The page does not wait for the settings. A card that was faster than the edition gets it as soon as that is saved.
+  await expect.poll(async () => (await items(page))[0]).toMatchObject({ state: "ready", first_edition: true, storage: "Staples Box" });
   await page.goto("/scan");
   await expect(page.getByText("Mostly 1st Edition")).toBeVisible();
   await page.getByRole("button", { name: "Clear edition" }).click();
