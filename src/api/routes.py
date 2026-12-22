@@ -21,6 +21,7 @@ from src.api import (
     routes_home,
     routes_images,
     routes_imports,
+    routes_live,
     routes_playtest,
     routes_prices,
     routes_purchases,
@@ -29,6 +30,7 @@ from src.api import (
     routes_sets,
     routes_settings,
     routes_storage,
+    routes_undo,
     routes_updates,
 )
 from src.api.common import ADMIN, _io_bound  # noqa: F401  (re-exported for older imports)
@@ -44,6 +46,8 @@ AREA_ROUTERS = [
     routes_home.router,
     routes_images.router,
     routes_imports.router,
+    routes_live.router,
+    routes_live.socket_router,
     routes_playtest.router,
     routes_prices.router,
     routes_purchases.router,
@@ -52,6 +56,7 @@ AREA_ROUTERS = [
     routes_sets.router,
     routes_settings.router,
     routes_storage.router,
+    routes_undo.router,
     routes_updates.router,
 ]
 

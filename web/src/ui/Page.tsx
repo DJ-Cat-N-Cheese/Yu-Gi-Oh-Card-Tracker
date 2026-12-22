@@ -10,25 +10,41 @@ export function focusNextPage(): void {
   focusWanted = true;
 }
 
+interface PageProps {
+  title: string;
+  intro?: ReactNode;
+  actions?: ReactNode;
+  /** A column of its own on the left, e.g. the picture of a card. On a phone it comes first. */
+  beside?: ReactNode;
+  children?: ReactNode;
+}
+
 /** The frame of every page: its title in the browser tab, its heading, its main actions. */
-export function Page({ title, intro, actions, children }: { title: string; intro?: ReactNode; actions?: ReactNode; children?: ReactNode }) {
+export function Page({ title, intro, actions, beside, children }: PageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!focusWanted) return;
     focusWanted = false;
     heading.current?.focus({ preventScroll: true });
   }, []);
-  return (
-    <div className="page">
+  const main = (
+    <>
       <title>{`${title} - OpenYuGi`}</title>
       <div className="page-head">
         <div>
           <h1 ref={heading} tabIndex={-1}>{title}</h1>
-          {intro && <p className="small">{intro}</p>}
+          {intro && <div className="small">{intro}</div>}
         </div>
         {actions}
       </div>
       {children}
+    </>
+  );
+  if (!beside) return <div className="page">{main}</div>;
+  return (
+    <div className="page page--beside">
+      <div className="page-beside">{beside}</div>
+      <div className="page-main">{main}</div>
     </div>
   );
 }

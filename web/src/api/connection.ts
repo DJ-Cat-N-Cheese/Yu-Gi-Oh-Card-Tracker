@@ -30,6 +30,8 @@ export async function checkConnection(): Promise<void> {
   if (!lost && !(await serverAnswers())) reportConnectionLost();
 }
 
+export const isConnectionLost = (): boolean => lost;
+
 export function reportConnectionLost(): void {
   if (lost) return;
   setLost(true);

@@ -2,7 +2,7 @@ import { expect, type Page, test } from "@playwright/test";
 
 import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "./helpers";
 
-const copies = async (page: Page) => Number((await page.getByRole("list", { name: "Figures" }).textContent())!.match(/([\d,]+) cop/)![1]!.replace(",", ""));
+const copies = async (page: Page) => Number((await page.getByRole("list", { name: "Figures" }).getByRole("listitem").filter({ hasText: /cop(y|ies)/ }).textContent())!.match(/([\d,]+) cop/)![1]!.replace(",", ""));
 
 test("a changed collection is shown without a reload", async ({ page }) => {
   await openSignedIn(page, "/dev/components?part=library");
@@ -21,7 +21,10 @@ test("the same list as cards, printings and stacks", async ({ page }) => {
   await openSignedIn(page, "/dev/components?part=library");
   await expect(page.locator(".virtual .tile").first()).toBeVisible();
   await page.getByRole("radio", { name: "Equal copies" }).click({ force: true });
-  await expect(page.locator(".virtual .row", { hasText: "English" }).first()).toContainText("NM");
+  const row = page.locator(".virtual .row", { hasText: "English" }).first();
+  await expect(row).toHaveAttribute("data-tip", /^English, Near Mint/); // in words, but no mark for what is usual
+  await expect(row.locator(".flag")).toBeVisible();
+  await expect(row.locator(".mark")).toHaveCount(0);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await page.getByRole("radio", { name: "A printing" }).click({ force: true });

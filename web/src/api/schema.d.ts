@@ -1440,6 +1440,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/live/poll": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Poll Live
+         * @description The same events as the WebSocket. Answers as soon as there is one, or empty after 25 seconds.
+         */
+        get: operations["poll_live_api_v1_live_poll_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/points": {
         parameters: {
             query?: never;
@@ -1492,6 +1512,29 @@ export interface paths {
          * @description Price series matching the filters, each with its points (oldest first).
          */
         get: operations["price_history_api_v1_prices_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prices/chart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Price Chart
+         * @description The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.
+         *
+         *     The newest euro price is the one every list shows. A price that is only known for the card, not for this
+         *     printing, has low confidence.
+         */
+        get: operations["get_price_chart_api_v1_prices_chart_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1788,6 +1831,26 @@ export interface paths {
          *     name is never used as a path); the image it replaces is deleted.
          */
         post: operations["upload_storage_image_api_v1_collections__filename__storage__name__image_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo
+         * @description Take back one change completely, also if others came after it, or nothing (409 with the reason).
+         */
+        post: operations["undo_api_v1_undo_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2867,6 +2930,98 @@ export interface components {
              */
             languages: string[];
         };
+        /** ChartEvent */
+        ChartEvent: {
+            /** Date */
+            date: string;
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "purchase" | "sale" | "opening";
+            /** Quantity */
+            quantity: number;
+            /**
+             * Amount
+             * @description For one piece
+             */
+            amount: number | null;
+            /** Currency */
+            currency: string;
+            /** Reference */
+            reference?: string | null;
+        };
+        /** ChartPoint */
+        ChartPoint: {
+            /**
+             * Date
+             * @description YYYY-MM-DD
+             */
+            date: string;
+            /**
+             * Value
+             * @description Price for one piece
+             */
+            value: number | null;
+            /**
+             * Low
+             * @description Between `low` and `high` where the value is uncertain
+             */
+            low: number | null;
+            /** High */
+            high: number | null;
+            /**
+             * Confidence
+             * @enum {string}
+             */
+            confidence: "high" | "medium" | "low" | "none";
+            /**
+             * Raw
+             * @description What the source itself said, where `value` is a corrected one
+             */
+            raw?: number | null;
+            /**
+             * Rate
+             * @description Exchange rate of the day, for a converted price
+             */
+            rate?: number | null;
+            /**
+             * From Date
+             * @description First day an average covers; `date` is the last
+             */
+            from_date?: string | null;
+        };
+        /** ChartSeries */
+        ChartSeries: {
+            /** Id */
+            id: string;
+            /** Item Ref */
+            item_ref: string;
+            /** Source */
+            source: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "combined" | "trend" | "average" | "archived" | "converted";
+            /**
+             * Starts On
+             * @description First day with a price, also if it is before the asked time
+             */
+            starts_on: string | null;
+            /**
+             * Link Confirmed
+             * @description False: it is not sure which version the source means
+             */
+            link_confirmed: boolean;
+            /**
+             * Points
+             * @description Oldest first
+             */
+            points: components["schemas"]["ChartPoint"][];
+        };
         /** CollectedPrices */
         CollectedPrices: {
             /**
@@ -2961,6 +3116,11 @@ export interface components {
              * @description Finds the change in the history
              */
             correlation_id?: string | null;
+            /**
+             * Undo Id
+             * @description `operation_id` for `POST /undo`, in the answer to the change
+             */
+            undo_id?: string | null;
         };
         /** CollectionCreateRequest */
         CollectionCreateRequest: {
@@ -4261,6 +4421,75 @@ export interface components {
              */
             image_id: number;
         };
+        /** LatestPrice */
+        LatestPrice: {
+            /** Key */
+            key: string;
+            subject: components["schemas"]["PriceSubjectOut"];
+            /** Source */
+            source: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Price Type
+             * @description low, trend, avg, market, sold, offer, purchase ...
+             */
+            price_type: string;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            point: components["schemas"]["PricePoint"];
+        };
+        /** LiveEvent */
+        LiveEvent: {
+            /** Seq */
+            seq: number;
+            /**
+             * Topic
+             * @description `collection:<file>`, `changes`, `jobs`, `scan` or `openings`
+             */
+            topic: string;
+            /** Type */
+            type: string;
+            /**
+             * Data
+             * @description Depends on the topic; see docs/API.md
+             */
+            data: unknown;
+        };
+        /** LiveNews */
+        LiveNews: {
+            /**
+             * Server Id
+             * @description New with every start of the server; then the numbers begin again
+             */
+            server_id: string;
+            /** Seq */
+            seq: number;
+            /**
+             * Resync
+             * @description True: events are missing. Load again what you show, then go on from `seq`
+             */
+            resync: boolean;
+            /** Events */
+            events: components["schemas"]["LiveEvent"][];
+        };
+        /**
+         * LivePosition
+         * @description Where the live channel stands. Whoever loads data after this and reads on from here misses nothing.
+         */
+        LivePosition: {
+            /**
+             * Server Id
+             * @description New with every start of the server; then the numbers begin again
+             */
+            server_id: string;
+            /** Seq */
+            seq: number;
+        };
         /** Manifest */
         Manifest: {
             /**
@@ -4396,12 +4625,52 @@ export interface components {
             /** Points */
             points: components["schemas"]["PricePointIn"][];
         };
+        /** PriceChart */
+        PriceChart: {
+            /** Series */
+            series: components["schemas"]["ChartSeries"][];
+            /** Events */
+            events: components["schemas"]["ChartEvent"][];
+            /** Revision */
+            revision: string;
+            /** Rule Version */
+            rule_version: string;
+        };
         /** PriceCollectionStatus */
         PriceCollectionStatus: {
             /** Collected */
             collected: components["schemas"]["CollectedPrices"][];
             /** @description Newest exchange rate */
             rate: components["schemas"]["ExchangeRate"] | null;
+        };
+        /** PricePoint */
+        PricePoint: {
+            /**
+             * T
+             * @description Day, or day and time, when the price was seen
+             */
+            t: string;
+            /**
+             * P
+             * @description Price for one piece
+             */
+            p: number;
+            /** Url */
+            url?: string | null;
+            /**
+             * X
+             * @description What the source adds, e.g. the seller of an offer
+             */
+            x?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Flag
+             * @description `outlier`: far from its neighbours
+             */
+            flag?: string | null;
+        } & {
+            [key: string]: unknown;
         };
         /** PricePointIn */
         PricePointIn: {
@@ -4470,6 +4739,24 @@ export interface components {
              * Name
              * @description Sealed product name for product subjects
              */
+            name?: string | null;
+        };
+        /** PriceSubjectOut */
+        PriceSubjectOut: {
+            /**
+             * Kind
+             * @description variant, card, set or product
+             */
+            kind: string;
+            /** Card Id */
+            card_id?: string | null;
+            /** Variant Id */
+            variant_id?: string | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Product */
+            product?: string | null;
+            /** Name */
             name?: string | null;
         };
         /** PriceVersion */
@@ -4840,6 +5127,8 @@ export interface components {
              * @default false
              */
             default_password: boolean;
+            /** @description Where to read on in the live channel */
+            live?: components["schemas"]["LivePosition"] | null;
         };
         /** SessionsEnded */
         SessionsEnded: {
@@ -5029,6 +5318,32 @@ export interface components {
              */
             card_count: number;
         };
+        /** StoredPriceSeries */
+        StoredPriceSeries: {
+            /** Key */
+            key: string;
+            subject: components["schemas"]["PriceSubjectOut"];
+            /** Source */
+            source: string;
+            /** Currency */
+            currency: string;
+            /**
+             * Price Type
+             * @description low, trend, avg, market, sold, offer, purchase ...
+             */
+            price_type: string;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /**
+             * Points
+             * @description Oldest first
+             */
+            points: components["schemas"]["PricePoint"][];
+        };
         /** Term */
         Term: {
             /**
@@ -5041,6 +5356,23 @@ export interface components {
              * @description The name to show
              */
             label: string;
+        };
+        /** UndoDone */
+        UndoDone: {
+            /** Undone Operation Id */
+            undone_operation_id: string;
+            /** Operation Id */
+            operation_id: string | null;
+            /** Summary */
+            summary: string;
+        };
+        /** UndoRequest */
+        UndoRequest: {
+            /**
+             * Operation Id
+             * @description `undo_id` from the answer to the change
+             */
+            operation_id: string;
         };
         /** UpdateApplyRequest */
         UpdateApplyRequest: {
@@ -5296,6 +5628,11 @@ export interface components {
             attributes: components["schemas"]["Term"][];
             /** Spell Trap Types */
             spell_trap_types: components["schemas"]["Term"][];
+            /**
+             * Limited Editions
+             * @description Patterns of set codes that were only printed as Limited Edition, for the code in capital letters
+             */
+            limited_editions: string[];
             /**
              * Regions
              * @description Language per region letters in a set code: `LOB-DE001`, `LOB-G001`
@@ -9512,6 +9849,49 @@ export interface operations {
             };
         };
     };
+    poll_live_api_v1_live_poll_get: {
+        parameters: {
+            query: {
+                /** @description The `seq` of the last answer, or of `GET /session` */
+                after: number;
+                server_id: string;
+                topics: string[];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveNews"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     add_price_point_api_v1_prices_points_post: {
         parameters: {
             query?: never;
@@ -9623,9 +10003,54 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["StoredPriceSeries"][];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_price_chart_api_v1_prices_chart_get: {
+        parameters: {
+            query: {
+                card_id: number;
+                set_code: string;
+                rarity: string;
+                /** @description Tells apart printings that differ only in the artwork */
+                image_id?: number | null;
+                from?: string | null;
+                to?: string | null;
+                max_points?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceChart"];
                 };
             };
             /** @description The request was refused */
@@ -9672,9 +10097,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    }[];
+                    "application/json": components["schemas"]["LatestPrice"][];
                 };
             };
             /** @description The request was refused */
@@ -10584,6 +11007,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StorageWithCount"] | components["schemas"]["CollectionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_api_v1_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UndoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UndoDone"];
                 };
             };
             /** @description The request was refused */

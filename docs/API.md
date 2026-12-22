@@ -130,7 +130,7 @@ the deck as it is now in `current`.
 
 **What you saw (`expected_quantity`).** Changing one stack does not need the revision of the whole collection. Give the
 stack's `expected_quantity`; if it has another number of copies now, nothing is changed and the answer is 409 with
-`code: stack_changed` and the stack in `current` (missing: it is gone). Leave it out when you add copies.
+`code: stack_changed` and the stack in `current` (missing: it is gone). In a batch it means the state before the batch. Leave it out when you add copies.
 
 **Short answers (`?response=summary`).** Changes to a collection answer with the whole collection. With this parameter
 they answer only with the change: `{file, previous_revision, revision, complete, changed, removed, name, storages,
@@ -140,7 +140,7 @@ correlation_id}`. `complete: false` means that too much changed to list it; load
 every change). If the connection breaks before the answer, send the same request with the same key: it is made once, and
 you get the first answer with the header `Idempotency-Replayed: true`. Keys count per user or API key, for 24 hours, also
 after a restart. Every answer with this header, `true` or `false`, is the result for the key; one without it (401, 413,
-429 ...) was refused before and says nothing about an earlier try, so keep the key. A refused change (4xx) frees its
+429 ...) was refused before and says nothing about an earlier try, so keep the key. `If-Match` may be a newer one. A refused change (4xx, 502, 503) frees its
 key. The whole body counts, whatever its size, but not the boundary of a form. Special answers:
 
 | Status, `code` | Meaning |
@@ -181,6 +181,31 @@ the JSON export is unchanged.
 
 A deck's `PUT` replaces its cards as sent; a page that has the same collection or deck open
 merges that change into its next save (see `docs/History.md`, "Concurrent edits").
+
+## Live channel
+
+`/api/v1/live` tells what has just been saved, by anyone. It is a WebSocket: a signed-in page of this server or a key with
+`read` may open it. Send what you want to hear about, within 10 seconds; send it again at any time to change it:
+
+```json
+{"subscribe": ["collection:main.json", "changes"], "resume": {"server_id": "...", "seq": 41}}
+```
+
+Every message is `{seq, topic, type, data}`. The first is `ready`, or `resync` if events are missing since `resume` (the
+server was restarted, or you were away for more than 500 events): then load again what you show. `resume` is optional.
+`GET /session` gives `live: {server_id, seq}` to a signed-in page: ask for it before loading data, and nothing is missed.
+
+| Topic | `type` and `data` |
+| --- | --- |
+| `collection:<file>` (`collection` for all) | `changed` with the short answer described above (`previous_revision`, `revision`, `changed`, `removed` ...), `removed`, `renamed` with the new `file` |
+| `changes` | `changed` with `areas`: which parts of the app have new data. Many changes at once are one event |
+| `live` | `ready`, `resync`, `beat` (every 20 seconds while nothing happens); not to be subscribed |
+
+The channel closes with 1008 when the session ends or the key is revoked, 1003 for a message it does not understand,
+1012 when the server stops, 1013 when 200 channels are open.
+
+Without WebSockets, `GET /live/poll?after=<seq>&server_id=<id>&topics=<topic>` (repeat `topics`) waits up to 25 seconds
+and answers `{server_id, seq, resync, events}`.
 
 ## Photo scan
 

@@ -1,4 +1,5 @@
 import type { components } from "../api/schema";
+import type { PrintingName } from "./addresses";
 import { NO_PRICE, type PriceValue } from "./money";
 import { type Regions, withoutRegion } from "./setCodes";
 import { fold } from "./text";
@@ -87,6 +88,8 @@ export interface Library {
     /** As stored; the printing may be listed under another region. */
     code: string[];
   };
+  /** What the stacks were read from; a stack is a row of it. Undefined without a collection. */
+  collection: Schemas["CompactCollection"] | undefined;
   /** loading and failed: `printings` has no prices, which says nothing about them. */
   prices: "loading" | "there" | "failed";
   printingsOfCard: Groups;
@@ -344,6 +347,7 @@ export function buildLibrary(sources: Sources): Library {
       added: entries?.added ?? [],
       code: entries?.set_code ?? [],
     },
+    collection,
     prices: prices ? "there" : sources.prices === "failed" ? "failed" : "loading",
     printingsOfCard: groupBy(cardColumn, cards.id.length + extraCards.length),
     stacksOfPrinting: groupBy(stackPrinting, printings.card.length + extraPrintings),
@@ -382,6 +386,11 @@ export function copiesOf(library: Library, printing: number): number {
   return copies;
 }
 
+/** How the address of a card's page names a printing. */
+export function printingName({ printings, rarities }: Library, printing: number): PrintingName {
+  return { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]!.label, image: printings.image[printing] ?? null };
+}
+
 /** The price of a printing as every part of the app shows it; undefined while prices are loading. -1: no printing. */
 export function printingPrice({ prices, printings }: Library, printing: number): PriceValue | undefined {
   if (prices === "loading") return undefined;
@@ -395,9 +404,36 @@ export interface CopyTraits {
   language: { id: string; label: string };
   condition: { id: string; label: string; short: string };
   firstEdition: boolean;
+  /** The set code says that it was only printed as Limited Edition. */
+  limited?: boolean;
   /** Undefined where it was not asked for, null for a copy in no storage. */
   storage?: string | null;
   position?: string | null;
+}
+
+const limitedRules = new WeakMap<Vocabulary, RegExp[]>();
+
+/** Whether cards with this set code were only printed as Limited Edition. False where the code does not say it. */
+export function isLimited(vocabulary: Vocabulary, code: string): boolean {
+  let rules = limitedRules.get(vocabulary);
+  if (!rules) limitedRules.set(vocabulary, (rules = vocabulary.limited_editions.map((rule) => new RegExp(rule))));
+  return rules.some((rule) => rule.test(code.toUpperCase()));
+}
+
+/** Names a stack to the server, exactly as it is stored, and says how many copies the page shows. */
+export function entryOf({ collection, stacks }: Library, stack: number): Schemas["EntryRefModel"] {
+  const { entries, conditions, languages, storages } = collection!;
+  const storage = entries.storage[stack] ?? null;
+  return {
+    card_id: entries.card_id[stack]!,
+    variant_id: entries.variant_id[stack]!,
+    condition: conditions[entries.condition[stack]!] as Schemas["EntryRefModel"]["condition"],
+    language: languages[entries.language[stack]!]!,
+    first_edition: entries.first_edition[stack]!,
+    storage_location: storage === null ? null : storages[storage]!.name,
+    storage_position: entries.position[stack] ?? null,
+    expected_quantity: stacks.quantity[stack]!,
+  };
 }
 
 export function traitsOf({ stacks, vocabulary, languages, conditions, storages }: Library, stack: number): CopyTraits {
@@ -407,6 +443,7 @@ export function traitsOf({ stacks, vocabulary, languages, conditions, storages }
     language: vocabulary.languages.find(({ id }) => id === language) ?? { id: language, label: language },
     condition: vocabulary.conditions.find(({ id }) => id === condition) ?? { id: condition, label: condition, short: condition },
     firstEdition: stacks.firstEdition[stack]!,
+    limited: isLimited(vocabulary, stacks.code[stack]!),
     storage: storages[stacks.storage[stack]!]?.name ?? null,
     position: stacks.position[stack]!,
   };

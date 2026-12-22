@@ -9,8 +9,9 @@ for every change under ``/api/v1``, also after a restart of the server.
 * The same key with another request is refused (``idempotency_key_reused``).
   The whole body counts, however large; only the boundary of a form does not,
   because a browser makes a new one every time.
-* A refused change (4xx) changed nothing, so its key can be used again. If
-  something was saved before the refusal, the answer is ``outcome_unknown``.
+* A refused change (4xx, and 502 or 503 from a route) changed nothing, so its
+  key can be used again. If something was saved before the refusal, the answer
+  is ``outcome_unknown`` with the reason.
 * If the first try ended without a known result (the server stopped or failed
   in the middle), the second one is refused with ``outcome_unknown``.
 * An answer that is too large to keep is replaced by ``already_done``.
@@ -204,8 +205,9 @@ class IdempotencyMiddleware:
             return
 
         content_type = headers.get("content-type", "")
-        what = [scope["method"], path, scope["query_string"].decode("latin-1"), content_type.partition(";")[0],
-                headers.get("if-match", "")]
+        # Not ``If-Match``: it says when the change may be made, not what it is. After the first try was saved, the
+        # page knows a newer revision, and the same change must still get its first answer.
+        what = [scope["method"], path, scope["query_string"].decode("latin-1"), content_type.partition(";")[0]]
         request = hashlib.sha256("\n".join(what).encode()).hexdigest()
         owner = f"{principal.kind}:{principal.key_id or principal.name}"
         name = hashlib.sha256(f"{owner}\n{key}".encode()).hexdigest()
@@ -234,6 +236,19 @@ class IdempotencyMiddleware:
                 receive = change.hashing(receive, body_hash)
             with work_done.watch() as change.work:
                 await self.app(scope, receive, change.send)
+
+
+def _is_refusal(status: int) -> bool:
+    """A route answers 502 or 503 on purpose, for a source that is away. Any other 5xx may have come in the middle."""
+    return 400 <= status < 500 or status in (502, 503)
+
+
+def _reason(body: bytes) -> str:
+    try:
+        detail = json.loads(body)["detail"]
+    except (ValueError, KeyError, TypeError):
+        return ""
+    return f": {detail.rstrip('.')}" if isinstance(detail, str) else ""
 
 
 class _Change:
@@ -267,13 +282,15 @@ class _Change:
         if message["type"] == "http.response.start":
             self._start = message
             if self._partly_saved():
-                await self._send_unknown()
-                return
+                return  # answered once the reason has arrived
             MutableHeaders(scope=message)[REPLAYED_HEADER] = "false"
         elif message["type"] == "http.response.body":
-            if self._partly_saved():
-                return
             piece = message.get("body", b"")
+            if self._partly_saved():
+                self._body += piece
+                if not message.get("more_body", False):
+                    await self._send_unknown()
+                return
             self._too_large = self._too_large or len(self._body) + len(piece) > MAX_KEPT_ANSWER
             self._body = b"" if self._too_large else self._body + piece
             if not message.get("more_body", False):
@@ -281,12 +298,13 @@ class _Change:
         await self._send(message)
 
     def _partly_saved(self) -> bool:
-        return 400 <= self._start.get("status", 0) < 500 and self.work.saved
+        return _is_refusal(self._start.get("status", 0)) and self.work.saved
 
     async def _send_unknown(self) -> None:
         logger.warning("A change was refused after a part of it was saved")
         await self.begin()  # a large body may not have been read to its end
-        answer = _error(409, "outcome_unknown", "This was refused after a part of it was saved. Check what was changed")
+        answer = _error(409, "outcome_unknown",
+                        f"A part of this was saved, then it was refused{_reason(self._body)}. Check what was changed")
         answer.headers[REPLAYED_HEADER] = "false"
         await self._send({"type": "http.response.start", "status": answer.status_code, "headers": answer.raw_headers})
         await self._send({"type": "http.response.body", "body": answer.body})
@@ -294,7 +312,7 @@ class _Change:
     async def _finish(self) -> None:
         status, headers = self._start["status"], MutableHeaders(raw=list(self._start.get("headers", [])))
         try:
-            if 400 <= status < 500:
+            if _is_refusal(status):
                 await io_bound(idempotency_store.forget, self._name)
             elif status < 400:
                 kept = {key: headers[key] for key in KEPT_HEADERS if key in headers}

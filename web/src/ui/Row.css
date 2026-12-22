@@ -23,8 +23,10 @@
 @keyframes row-in { from { opacity: 0; transform: translateY(-10px); background: var(--tint); } }
 
 /* Long lists: only what is in view is in the page */
+.wall-place { width: 100%; }
 .wall--measure { height: 0; overflow: hidden; }
 .virtual { position: relative; }
 .virtual > ul { position: absolute; top: 0; left: 0; right: 0; }
 .virtual > .wall { padding: 8px 0 18px; }
+.virtual:has(> .wall) { margin-top: -8px; }
 .virtual > .list .row { border-top-color: var(--line); }

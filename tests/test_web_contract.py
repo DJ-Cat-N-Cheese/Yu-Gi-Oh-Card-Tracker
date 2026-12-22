@@ -28,7 +28,7 @@ UNTYPED = {
     "GET /api/v1/purchases", "POST /api/v1/purchases", "GET /api/v1/purchases/summary",
     "GET /api/v1/purchases/cards/{card_id}", "GET /api/v1/purchases/{order_id}",
     "PUT /api/v1/purchases/{order_id}", "DELETE /api/v1/purchases/{order_id}",
-    "GET /api/v1/prices/history", "GET /api/v1/prices/latest", "GET /api/v1/db/sets",
+    "GET /api/v1/db/sets",
     "GET /api/v1/collections/{filename}/changelog",
     "GET /api/v1/scan/status", "POST /api/v1/scan", "POST /api/v1/backup/restore",
 }
@@ -40,6 +40,9 @@ FILES = {"GET /api/v1/decks/{filename}/export", "GET /api/v1/images/{filename}"}
 OPEN_PARTS = {
     "GET /api/v1/db/sets/{set_code}": {".cards[]", ".set"},
     "GET /api/v1/history/status": {".storage"},
+    "GET /api/v1/live/poll": {".events[].data"},  # a part of it per topic: web/src/data/live.ts
+    "GET /api/v1/prices/history": {"[].points[].x"},
+    "GET /api/v1/prices/latest": {"[].point.x"},
     "GET /api/v1/updates": {".jobs[].result"},
     "PATCH /api/v1/updates": {".jobs[].result"},
     "POST /api/v1/prices/points": {".rejected[]"},

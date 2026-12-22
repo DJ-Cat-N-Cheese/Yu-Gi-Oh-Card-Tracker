@@ -1,21 +1,21 @@
 import { expect, test } from "vitest";
 
 import { ApiError, ConnectionError } from "../api/errors";
-import { contentOf, newKey, Tries } from "./tries";
+import { contentOf, hasFile, newKey, Tries } from "./tries";
 
 const RESULT = new Headers({ "Idempotency-Replayed": "false" });
 const taken = new ApiError(409, { detail: "The name is taken.", code: "conflict" }, RESULT);
 
 function failOnce(error: unknown, input: unknown = "A") {
   const tries = new Tries<unknown>();
-  const key = tries.keyFor(input);
-  return { tries, key, problem: tries.failed(input, key, error) };
+  const attempt = tries.attempt(input, undefined);
+  return { tries, attempt, key: attempt.key, problem: tries.failed(attempt, error) };
 }
 
 test("a refused change was not saved, and the reason is named", () => {
   const { tries, key, problem } = failOnce(taken);
   expect(problem).toMatchObject({ saved: "no", text: "Not saved. The name is taken." });
-  expect(tries.keyFor("A")).not.toBe(key);
+  expect(tries.attempt("A", undefined).key).not.toBe(key);
   expect(failOnce(new ApiError(401, undefined)).problem).toMatchObject({ saved: "no", text: "Not saved, because your session had ended." });
 });
 
@@ -23,28 +23,28 @@ test("a lost answer and a failing server leave it open", () => {
   for (const error of [new ConnectionError(), new ApiError(500, undefined), new Error("x")]) {
     const { tries, key, problem } = failOnce(error);
     expect(problem).toMatchObject({ saved: "unknown", look: false, text: expect.stringContaining("nothing is done twice") });
-    expect(tries.keyFor("A")).toBe(key);
+    expect(tries.attempt("A", undefined).key).toBe(key);
   }
 });
 
 test("a refusal on the way says nothing about the earlier try", () => {
   const { tries, key } = failOnce(new ConnectionError());
   for (const status of [401, 403, 408, 413, 429]) {
-    expect(tries.failed("A", tries.keyFor("A"), new ApiError(status, undefined))).toMatchObject({ saved: "unknown", text: expect.stringContaining("not known yet") });
-    expect(tries.keyFor("A")).toBe(key);
+    expect(tries.failed(tries.attempt("A", undefined), new ApiError(status, undefined))).toMatchObject({ saved: "unknown", text: expect.stringContaining("not known yet") });
+    expect(tries.attempt("A", undefined).key).toBe(key);
   }
-  expect(tries.failed("A", key, taken).saved).toBe("no"); // now it is the server's result for this key
+  expect(tries.failed(tries.attempt("A", undefined), taken).saved).toBe("no"); // now it is the server's result for this key
   expect(tries.unknown()).toBeUndefined();
 });
 
 test("a key belongs to one content, and another change does not take the note away", () => {
   const { tries, key } = failOnce(new ConnectionError());
-  const other = tries.keyFor("B");
+  const other = tries.attempt("B", undefined).key;
   expect(other).not.toBe(key);
   tries.settle("B");
-  tries.failed("C", tries.keyFor("C"), taken);
+  tries.failed(tries.attempt("C", undefined), taken);
   expect(tries.unknown()).toMatchObject({ input: "A" });
-  expect(tries.keyFor("A")).toBe(key);
+  expect(tries.attempt("A", undefined).key).toBe(key);
   tries.settle("A");
   expect(tries.unknown()).toBeUndefined();
 });
@@ -52,6 +52,27 @@ test("a key belongs to one content, and another change does not take the note aw
 test("when the server cannot say, somebody has to look", () => {
   const { problem } = failOnce(new ApiError(409, { code: "outcome_unknown" }, RESULT));
   expect(problem).toMatchObject({ saved: "unknown", look: true, text: expect.stringContaining("Look before") });
+});
+
+test("the same change is repeated as it was, with what the page showed then", () => {
+  const tries = new Tries<{ add: number; expected_quantity: number }, string>();
+  const first = tries.attempt({ add: 1, expected_quantity: 300 }, "with revision 1");
+  tries.failed(first, new ConnectionError());
+  // It was saved; the page has loaded it by now.
+  expect(tries.attempt({ add: 1, expected_quantity: 301 }, "with revision 2")).toBe(first);
+  expect(tries.attempt({ add: 2, expected_quantity: 301 }, "with revision 2").key).not.toBe(first.key);
+});
+
+test("a key that was used for another request is no reason to send it again", () => {
+  const { problem } = failOnce(new ApiError(422, { code: "idempotency_key_reused" }));
+  expect(problem).toMatchObject({ saved: "unknown", look: true });
+});
+
+test("a source that is away has saved nothing, a proxy cannot know that", () => {
+  const away = { detail: "The source does not answer.", code: "http_503" };
+  expect(failOnce(new ApiError(503, away, RESULT)).problem).toMatchObject({ saved: "no", text: "Not saved. The source does not answer." });
+  expect(failOnce(new ApiError(503, away)).problem.saved).toBe("unknown");
+  expect(failOnce(new ApiError(500, away, RESULT)).problem.saved).toBe("unknown");
 });
 
 const file = (name: string, text = "abc", lastModified = 1) => new File([text], name, { lastModified });
@@ -69,6 +90,8 @@ test("files are part of the content", () => {
 
   expect(contentOf(form(file("a.pdf")))).not.toBe(contentOf(form(file("b.pdf"))));
   const photo = new Blob(["abc"]);
+  expect([photo, { a: [photo] }, form(file("a"))].every(hasFile)).toBe(true);
+  expect([null, "a", { a: [1, null] }, new FormData()].some(hasFile)).toBe(false);
   expect(contentOf(photo)).toBe(contentOf(photo));
   expect(contentOf(photo)).not.toBe(contentOf(new Blob(["abd"])));
 });

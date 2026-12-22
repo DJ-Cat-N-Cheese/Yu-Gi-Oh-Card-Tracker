@@ -1,6 +1,19 @@
 /** Addresses of pages and pictures, in one place. */
 
-export const cardAddress = (id: number): string => `/cards/${id}`;
+/** What tells the printings of a card apart. */
+export interface PrintingName {
+  code: string;
+  rarity: string;
+  /** Only where the artwork makes the difference. */
+  image?: number | null;
+}
+/** A card's page, opened at one of its printings. */
+export function cardAddress(id: number, printing?: PrintingName): string {
+  return printing ? `/cards/${id}?${printingParams(printing)}` : `/cards/${id}`;
+}
+export function printingParams({ code, rarity, image }: PrintingName): URLSearchParams {
+  return new URLSearchParams({ code, rarity, ...(typeof image === "number" && { image: `${image}` }) });
+}
 export const setAddress = (id: string): string => `/sets/${encodeURIComponent(id)}`;
 
 /** A card's picture; `large` is for one card on a page, not for lists. */

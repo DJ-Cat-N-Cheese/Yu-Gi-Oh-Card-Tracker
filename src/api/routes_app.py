@@ -25,6 +25,7 @@ from src.core.persistence import revision_of
 from src.core.utils import REGION_TO_LANGUAGE_MAP
 from src.services import app_data, preferences, scanner
 from src.services.pricing_service import pricing_service
+from src.services.scanner.catalog_print import LIMITED_EDITION_CODES
 from src.services.search_service import search_service
 from src.services.ygo_api import ygo_service
 
@@ -55,7 +56,7 @@ def _vocabulary() -> Vocabulary:
         "rarities": vocabulary.rarities(), "conditions": vocabulary.conditions(), "languages": vocabulary.LANGUAGES,
         "card_kinds": vocabulary.CARD_KINDS, "monster_categories": vocabulary.MONSTER_CATEGORIES,
         "attributes": vocabulary.ATTRIBUTES, "spell_trap_types": vocabulary.SPELL_TRAP_TYPES,
-        "regions": REGION_TO_LANGUAGE_MAP,
+        "limited_editions": LIMITED_EDITION_CODES, "regions": REGION_TO_LANGUAGE_MAP,
     }
     return Vocabulary(version=hashlib.sha256(app_data.to_json(content)).hexdigest()[:16], **content)
 

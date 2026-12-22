@@ -33,6 +33,42 @@ test("a long price has room in a tile at every width (N-06), and only the mark i
   await expect(page.locator(".wall").first()).not.toContainText("source lists");
 });
 
+test("a card with several prices says that this is the lowest", async ({ page }) => {
+  await open(page, "cards");
+  await expect(page.locator(".tile", { hasText: "Azure Dragon" }).locator(".price")).toContainText("from");
+  await expect(page.locator(".tile", { hasText: "Magicians' Souls" }).locator(".price")).not.toContainText("from");
+});
+
+test("marks say what is unusual, and in words on keyboard focus and while a finger is held", async ({ page, browserName }, { project }) => {
+  await open(page, "cards");
+  const tile = page.locator(".tile", { hasText: "Magicians' Souls" }).first();
+  await expect(tile.locator(".art .mark")).toHaveText(["GD1", "1st"]); // one of them is Good, all are 1st edition
+  await expect(tile.locator(".flag")).toHaveCount(2);
+  await expect(tile).toContainText("English, German, Japanese");
+  const words = page.locator(".tip");
+  await tile.getByRole("link").focus();
+  await expect(async () => {
+    // The part with the bubbles comes a moment after the page.
+    // Safari goes to links with Alt+Tab.
+    const tab = browserName === "webkit" ? "Alt+Tab" : "Tab";
+    await page.keyboard.press(`Shift+${tab}`);
+    await page.keyboard.press(tab);
+    await expect(words).toContainText("German, Near Mint, 1st edition", { timeout: 500 });
+  }).toPass();
+  await page.keyboard.press("Escape");
+  await expect(words).toHaveCount(0);
+  if (browserName !== "chromium" || !project.use.hasTouch) return;
+  const box = (await tile.boundingBox())!;
+  const point = { x: box.x + 30, y: box.y + 40 };
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  await expect(words).toContainText("German, Near Mint, 1st edition");
+  await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await page.waitForTimeout(300);
+  await expect(words).toBeVisible();
+  await expect(page).toHaveURL(/components/); // the held link was not opened
+});
+
 test("a tile shows its number from two copies on, and says one", async ({ page }) => {
   await open(page, "cards");
   await expect(page.locator(".tile", { hasText: "Azure Dragon" }).locator(".count")).toHaveText("33 copies");
@@ -275,12 +311,12 @@ test.describe("price history", () => {
   test("another time, another currency, and the table", async ({ page }) => {
     await open(page, "charts");
     const chart = page.locator(".dev-section").first();
-    await chart.getByRole("radio", { name: "Compare" }).click({ force: true });
+    await chart.locator("label", { hasText: "Compare" }).click();
     await expect(chart.getByRole("heading", { name: "Change in percent" })).toBeVisible();
-    await chart.getByRole("radio", { name: "US dollar" }).click({ force: true });
+    await chart.locator("label", { hasText: "US dollar" }).click();
     await expect(chart.locator(".chart-now b")).toContainText("$");
-    await chart.getByRole("radio", { name: "Euro" }).click({ force: true });
-    await chart.getByRole("radio", { name: "All" }).click({ force: true });
+    await chart.locator("label", { hasText: "Euro" }).click();
+    await chart.locator("label", { hasText: "All" }).click();
     await chart.getByText("As a table").click();
     await expect(chart.getByRole("row").filter({ hasText: "Sold 1 for €17.00" })).toContainText("23 October 2026");
     await expectAccessible(page);
