@@ -38,6 +38,8 @@ export interface CardTileProps {
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   /** A press does this instead of opening the card, which a button on the picture does then. `label` says what: "Add ...". */
   press?: { label: string; run: () => void } | undefined;
+  /** A minus beside the number of copies takes one of them out. `label` says what: "Remove one ...". */
+  take?: { label: string; run: () => void } | undefined;
   /** A plus on the picture that leads to adding this one. `label` says what: "Add ...". */
   add?: { label: string; to: string } | undefined;
   /** Type, race and level, if that was chosen. */
@@ -52,10 +54,11 @@ export interface CardTileProps {
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, add, facts, place, onHold, drag, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, take, add, facts, place, onHold, drag, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
+  const takes = take !== undefined && !select && count !== undefined && count > 0;
   // Everything in words, one line for each kind of copy.
   const tip = [[code, rarity?.known && rarity.label].filter(Boolean).join(", "), ...(copies?.words ?? [])].filter(Boolean).join("\n");
   const inside = (
@@ -65,14 +68,14 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
         {copies && <SharedMarks marks={copies.marks} />}
       </span>
       {count !== undefined && count > 0 && (
-        <span className={count > 1 ? "count" : "sr"}>{count > 1 && <span aria-hidden="true">{count}</span>}<span className="sr">{counted(count, "copy")}</span></span>
+        <span className={count > 1 || takes ? "count" : "sr"}>{(count > 1 || takes) && <span aria-hidden="true">{count}</span>}<span className="sr">{counted(count, "copy")}</span></span>
       )}
       <span className="name">{name}</span>
     </>
   );
   return (
     // oxlint-disable-next-line jsx-a11y/no-redundant-roles -- in a long list the row stands in a part without a role
-    <li role="listitem" className={count === 0 ? "tile tile--missing" : "tile"} data-tip={tip || undefined} {...hold} {...drag}>
+    <li role="listitem" className={count === 0 ? "tile tile--missing" : takes ? "tile tile--takes" : "tile"} data-tip={tip || undefined} {...hold} {...drag}>
       {select ? (
         <label className="tile-open">
           <Tick name={name} {...select} bare />
@@ -86,6 +89,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
       ) : (
         <Link className="tile-open" to={to} grows draggable={false}>{inside}</Link>
       )}
+      {takes && <button type="button" className="tile-take" aria-label={take.label} data-tip="Take one out" onClick={take.run}><Icon name="minus" /></button>}
       {add && !select && <Link className="tile-add" to={add.to} aria-label={add.label} data-tip="Add a copy"><Icon name="plus" /></Link>}
       {place && !select && <span className="tile-corner tile-corner--place">{place}</span>}
       {facts && <span className="tile-facts">{facts}</span>}

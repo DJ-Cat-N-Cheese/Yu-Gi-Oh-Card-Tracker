@@ -29,7 +29,6 @@ export function useAddressFilter(fixed: Partial<Filter>) {
   const setFilter = (next: Filter) =>
     setParams((before) => {
       const address = filterToParams(next, before);
-      address.delete("owned");
       for (const key of Object.keys(fixed)) address.delete(key);
       return address;
     }, { replace: true, preventScrollReset: true });

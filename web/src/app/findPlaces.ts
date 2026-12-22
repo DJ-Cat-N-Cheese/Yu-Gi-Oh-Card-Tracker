@@ -10,7 +10,7 @@ export const ALSO: Record<string, string> = {
   "/scan": "scan cards camera recognition photo phone",
   "/scan/lab": "scanner debug lab benchmark recording log developer",
   "/review": "questions unclear unknown scans pending",
-  "/add": "bulk add bulk_add quick add rapidly cards by hand",
+  "/add": "add by hand remove take out delete cards bulk add bulk_add quick add rapidly",
   "/import": "import tools csv ydk xlsx excel json backup cardmarket restore file",
   "/collections/merge": "combine join collections",
   "/decks": "deck builder pull list pull-lists test hand ydk ban list banlist archetype",
