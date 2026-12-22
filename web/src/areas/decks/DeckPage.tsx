@@ -1,7 +1,7 @@
 import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
@@ -27,7 +27,7 @@ import { AddCards, useAddSearch } from "./AddCards";
 import { CardWindow, type OpenCard } from "./CardWindow";
 import { CardHint } from "./CardHint";
 import { useDeckChoices, useOpenedDeck } from "./choices";
-import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, oneOf, otherPlaces, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
+import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, type Listed, NO_STORAGE, noteLists, oneOf, otherPlaces, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
 import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks, stepWords } from "./deck";
 import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
 import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
@@ -180,13 +180,17 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
       void go(deckAddress(made));
     },
   });
+  const lists = useRef<Listed>(new Map());
   const remove = useChange({
-    send: (_: Place, once) => take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: [place] }, headers: once })),
+    send: (_: Place, once) => {
+      noteLists(client, lists.current);
+      return take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: [place] }, headers: once }));
+    },
     refreshes: ["decks"],
     onSaved: (result) => {
       if (result && result.errors.length > 0) return void say(`${deckName(place.filename)} not deleted. ${result.errors[0]!.error}`, { bad: true });
       void go("/decks");
-      sayDeleted(client, `${deckName(place.filename)} deleted`, oneOf([place]), result?.undo_id);
+      sayDeleted(client, `${deckName(place.filename)} deleted`, oneOf([place]), result?.undo_id, lists.current);
     },
   });
 
@@ -252,7 +256,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         <NotSavedNote change={remove} />
         {state.conflict && (
           <Note kind="warn" action={<><Button small onClick={session.takeTheirs}>Take theirs</Button><Button small onClick={session.keepMine}>Keep mine</Button></>}>
-            This deck was changed on another device, and your last change does not fit any more. Nothing was saved over it.
+            This deck was changed elsewhere, and your last change does not fit any more. Nothing was saved over it.
           </Note>
         )}
         {notCounted && !summary && <Note kind="warn">The deck could not be counted. {messageOf(notCounted)}</Note>}
@@ -363,7 +367,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
 /** The outline of "undo", the other way round. */
 const REDO = "M16 5l4 4-4 4M20 9H10a5 5 0 000 10h3";
 const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
-const originOf = ({ by, by_key: isKey, source }: LastChange): string => (isKey ? `by ${by}${source === "mcp" ? ", an assistant" : ", an API key"}` : by ? "on another device" : "It is not known where.");
+const originOf = ({ by, by_key: isKey, source }: LastChange): string => (isKey ? `by ${by}${source === "mcp" ? ", an assistant" : ", an API key"}` : by ? "in another window or on another device" : "It is not known where.");
 
 /** The last change is not from this browser: Undo first says what it would take back. */
 function TakeBack({ asking, onLeave, onTake }: { asking: { change: LastChange; text: string } | undefined; onLeave: () => void; onTake: () => void }) {

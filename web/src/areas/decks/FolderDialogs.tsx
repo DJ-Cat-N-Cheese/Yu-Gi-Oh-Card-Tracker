@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
@@ -7,7 +7,7 @@ import { RadioList, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
-import { deckName, decksCounted, folderName, otherFolders, type Place, sayDeleted } from "./data";
+import { deckName, decksCounted, folderName, type Listed, noteLists, otherFolders, type Place, sayDeleted } from "./data";
 import { FolderSelect, FormDialog } from "./DeckDialogs";
 import { folderColor, type FolderNode, folderPath, isInside, NO_FOLDER } from "./deckList";
 
@@ -81,8 +81,12 @@ type Mode = "move_to_main" | "delete_contents";
 /** Deletes a folder. */
 export function useDeleteFolder(onDeleted: () => void) {
   const client = useQueryClient();
+  const listed = useRef<Listed>(new Map());
   const remove = useChange({
-    send: ({ folder, mode }: { folder: FolderNode; mode: Mode }, once) => take(api.DELETE("/api/v1/deck-folders", { params: { query: { path: folder.path, mode } }, headers: once })),
+    send: ({ folder, mode }: { folder: FolderNode; mode: Mode }, once) => {
+      noteLists(client, listed.current);
+      return take(api.DELETE("/api/v1/deck-folders", { params: { query: { path: folder.path, mode } }, headers: once }));
+    },
     refreshes: ["decks"],
     onSaved: (result, { folder }) => {
       const stays = result?.folder_stays;
@@ -94,7 +98,7 @@ export function useDeleteFolder(onDeleted: () => void) {
       } else onDeleted();
       const deleted = result?.undo.length ?? 0;
       const isGone = (deck: Place) => `${deck.folder}/`.startsWith(`${folder.path}/`) && !result!.errors.some((left) => left["folder"] === deck.folder && left["filename"] === deck.filename);
-      if (deleted > 0) sayDeleted(client, stays ? `${decksCounted(deleted)} deleted` : `${folder.name} and ${decksCounted(deleted)} deleted`, isGone, result!.undo_id);
+      if (deleted > 0) sayDeleted(client, stays ? `${decksCounted(deleted)} deleted` : `${folder.name} and ${decksCounted(deleted)} deleted`, isGone, result!.undo_id, listed.current);
       else if (!stays && count > 0) sayDone(client, `${folder.name} deleted. ${decksCounted(count)} moved to ${folderName(NO_FOLDER)}`, result);
       else if (!stays) sayDone(client, `${folder.name} deleted`, result);
     },

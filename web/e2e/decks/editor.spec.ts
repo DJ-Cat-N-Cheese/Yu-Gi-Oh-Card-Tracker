@@ -279,6 +279,13 @@ test("the mouse resting on a card, or the keyboard, shows its text, the copies a
   await page.getByRole("list", { name: "Cards found" }).getByRole("link").first().hover();
   await expect(hint).toContainText("Silent Dragon 2");
   await shot(page, "hint-found");
+  // Without room for it on either side: the name.
+  await page.mouse.move(2, 2);
+  await page.setViewportSize({ width: 390, height: 900 });
+  await card(page, 2).hover();
+  await expect(hint).toHaveText("Silent Dragon 2");
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await shot(page, "hint-name");
 });
 
 test("the order and Owned of the card search hold for the next deck, and the list names the last one", async ({ page }) => {

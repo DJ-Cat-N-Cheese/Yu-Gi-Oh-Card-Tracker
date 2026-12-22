@@ -14,6 +14,8 @@ const COPIES = 5;
 interface Shown {
   passcode: number;
   place: CSSProperties;
+  /** There is no room for more than the name. */
+  onlyName: boolean;
 }
 
 /**
@@ -25,8 +27,10 @@ export function CardHint({ library, counting, children }: { library: Library; co
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const byKey = useRef(false);
   const lastKey = useRef("");
+  const resting = useRef<EventTarget>(undefined); // what the mouse is on
   const hide = () => {
     clearTimeout(timer.current);
+    resting.current = undefined;
     setShown(undefined);
   };
   const wait = (target: EventTarget, key: boolean) => {
@@ -35,10 +39,13 @@ export function CardHint({ library, counting, children }: { library: Library; co
     const passcode = Number(element?.dataset.card);
     if (!element || !passcode) return;
     byKey.current = key;
+    resting.current = key ? undefined : target;
     timer.current = setTimeout(() => {
       // Beside the whole line of a card that was found, so that its buttons stay free.
-      const place = element.isConnected ? placeBeside((element.closest(".decks-found > li") ?? element).getBoundingClientRect()) : undefined;
-      if (place) setShown({ passcode, place });
+      if (!element.isConnected || (!key && !element.matches(":hover"))) return;
+      const card = (element.closest(".decks-found > li") ?? element).getBoundingClientRect();
+      const place = placeBeside(card);
+      setShown({ passcode, place: place ?? placeOver(card), onlyName: !place });
     }, WAIT_MS);
   };
   const over = ({ pointerType, buttons, target }: PointerEvent) => {
@@ -54,7 +61,10 @@ export function CardHint({ library, counting, children }: { library: Library; co
   };
   const scrolled = useEffectEvent(() => {
     // The keyboard scrolls to where it goes, which comes before the hint.
-    if (shown || !byKey.current) hide();
+    if (!shown && byKey.current) return;
+    const target = resting.current;
+    hide();
+    if (target) wait(target, false); // the mouse may still be on the same card, and then nothing else says so
   });
   const pressed = useEffectEvent((key: string) => {
     lastKey.current = key;
@@ -90,9 +100,17 @@ function placeBeside({ left, right, top, bottom }: DOMRect): CSSProperties | und
   return { width, maxHeight: clientHeight - start - GAP, ...(after ? { left: right + GAP } : { left: left - GAP - width }), ...(down ? { top: start } : { bottom: start }) };
 }
 
-function Hint({ passcode, place, library, counting }: Shown & { library: Library; counting: boolean }) {
+/** Over the card, or under it at the top of the window. */
+function placeOver({ left, right, top, bottom }: DOMRect): CSSProperties {
+  const { clientWidth, clientHeight } = document.documentElement;
+  const upright = top < 60 ? { top: bottom + GAP } : { bottom: clientHeight - top + GAP };
+  return { ...upright, ...(left + right < clientWidth ? { left: Math.max(GAP, left) } : { right: Math.max(GAP, clientWidth - right) }) };
+}
+
+function Hint({ passcode, place, onlyName, library, counting }: Shown & { library: Library; counting: boolean }) {
   const { card, line, text } = useCardFacts(library, passcode);
   const name = (card === undefined ? undefined : library.cards.name[card]) ?? `Card ${passcode}`;
+  if (onlyName) return <div className="decks-hint decks-hint--name" aria-hidden="true" style={place}>{name}</div>;
   return (
     <div className="decks-hint" aria-hidden="true" style={place}>
       <CardPicture passcode={passcode} name={name} />

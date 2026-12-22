@@ -91,6 +91,22 @@ test("deleting and Undo show at once, also when the list is slow and things keep
   }
 });
 
+test("Undo shows a deleted deck at once, also when the list was loaded again before the answer came", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await open(page, folder);
+  await expect(row(page, "Lantern")).toHaveCount(1);
+  await page.route("**/api/v1/decks/bulk-delete", async (route) => {
+    const response = await route.fetch();
+    await expect(row(page, "Lantern")).toHaveCount(0); // the live news were faster than the answer
+    await route.fulfill({ response });
+    await page.route("**/api/v1/decks?**", () => undefined); // from now on the list never comes
+  });
+  await page.getByRole("button", { name: "More for Lantern" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row(page, "Lantern")).toHaveCount(1, { timeout: 2000 });
+});
+
 test("several decks are moved and deleted together", async ({ page }) => {
   const folder = await ownDecks(page, ["Lantern", "Harbour", "Quarry"]);
   await open(page, folder);

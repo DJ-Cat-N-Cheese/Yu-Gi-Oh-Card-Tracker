@@ -18,7 +18,7 @@ import type { Setup } from "./duel";
 import { SetupDialog } from "./SetupDialog";
 import { Table } from "./Table";
 
-/** `?duel=`: a running game. `?deck=&against=`: starts one with these decks. None: the last one goes on. */
+/** `?duel=`: a running game. `?deck=&against=`: starts one with these decks, or asks if none of them is there. None: the last one goes on. */
 export function Component() {
   const client = useQueryClient();
   const go = useNavigate();
@@ -31,7 +31,7 @@ export function Component() {
   const decks = useQuery(deckNamesQuery);
   const running = useQuery(duelsQuery);
   const duel = useQuery({ ...duelQuery(id ?? ""), enabled: id !== null });
-  const [setup, setSetup] = useState(false);
+  const [setup, setSetup] = useState<boolean>(); // undefined: nobody opened or closed it
 
   const start = useChange({
     send: (body: Setup, once) => take(api.POST("/api/v1/playtest/duels", { body, headers: once })),
@@ -46,14 +46,18 @@ export function Component() {
   });
   const suggested = decks.data && running.data && setupFor(deck, decks.data, duel.data?.setup ?? running.data[0]?.setup, against);
   const ready = suggested !== undefined;
+  const isThere = (deckId: string | undefined) => decks.data?.some((one) => one.id === deckId) ?? false;
+  const nobody = asks && ready && !isThere(deck) && !isThere(against);
 
   const asked = useRef<string>(undefined);
   const begin = useEffectEvent((decksWanted: string) => {
     if (asked.current === decksWanted) return;
     asked.current = decksWanted;
-    const gone = [deck, against].filter((one) => one !== undefined && !decks.data!.some(({ id: there }) => there === one));
-    if (gone.length > 0) say(`Not found: ${gone.map((one) => deckTitle(deckRef(one!))).join(", ")}. The game started without it.`, { bad: true });
-    start.run(suggested!);
+    const gone = [deck, against].filter((one) => one !== undefined && !isThere(one));
+    const { you, other } = suggested!;
+    const instead = nobody ? "" : isThere(deck) ? (other ? ` The game is against ${deckTitle(other)}.` : " The game is without an opponent.") : ` The game is with ${deckTitle(you)}.`;
+    if (gone.length > 0) say(`Not found: ${gone.map((one) => deckTitle(deckRef(one!))).join(", ")}.${instead}`, { bad: true });
+    if (!nobody) start.run(suggested!);
   });
   useEffect(() => {
     if (id === null && asks && ready) begin(wanted);
@@ -65,7 +69,8 @@ export function Component() {
 
   const failed = duel.error ?? (id === null ? (decks.error ?? running.error) : null);
   const ended = failed instanceof ApiError && failed.status === 404;
-  const dialog = setup && suggested && decks.data && <SetupDialog decks={decks.data} first={suggested} start={start} onClose={() => setSetup(false)} />;
+  const isOpen = setup ?? (nobody && id === null);
+  const dialog = isOpen && suggested && decks.data && <SetupDialog decks={decks.data} first={suggested} start={start} onClose={() => setSetup(false)} />;
   if (id !== null && duel.data && !ended) return <><Table key={id} duel={duel.data} library={library} onSetup={() => setSetup(true)} />{dialog}</>;
 
   const newGame = <Button look="main" disabled={!ready} onClick={() => setSetup(true)}>New game</Button>;
@@ -75,7 +80,8 @@ export function Component() {
       const again = () => void Promise.all([decks.refetch(), running.refetch(), id !== null && duel.refetch()]);
       return <Empty icon="warning" title="The game could not be loaded" action={<Button onClick={again}>Try again</Button>}>{messageOf(failed)}</Empty>;
     }
-    if (start.problem && !setup) return <NotSavedNote change={start} />;
+    if (start.problem && !isOpen) return <NotSavedNote change={start} />;
+    if (nobody && id === null) return <Empty icon="play" title="Choose the decks" action={newGame} />;
     if (id !== null || !decks.data || !running.data || running.data.length > 0 || (asks && ready)) return <Loading label="Loading the game" lines={6} />;
     if (!ready) return <Empty icon="decks" title="There is no deck yet" action={<ButtonLink look="main" to="/decks">Go to the decks</ButtonLink>}>Make or import a deck to try it here.</Empty>;
     return <Empty icon="play" title="Try a deck" action={newGame}>Alone, or against another of your decks. The decks themselves are never changed.</Empty>;

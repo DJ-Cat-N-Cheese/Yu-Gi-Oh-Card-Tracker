@@ -166,16 +166,27 @@ async function changeLists(client: QueryClient, change: (decks: DeckItem[], key:
   await refresh(client, ["decks"]);
 }
 
+/** The decks as they were in each loaded list. */
+export type Listed = Map<string, Map<string, DeckItem>>;
+/**
+ * Notes the loaded lists, for `sayDeleted`. Before the deletion is sent: a list that is loaded before its answer comes
+ * lacks the decks already.
+ */
+export function noteLists(client: QueryClient, listed: Listed): void {
+  for (const [key, decks] of client.getQueriesData<DeckItem[]>({ queryKey: ["decks", "list"] })) {
+    const name = JSON.stringify(key);
+    const known = listed.get(name) ?? new Map<string, DeckItem>();
+    for (const deck of decks ?? []) known.set(`${deck.folder}/${deck.filename}`, deck);
+    listed.set(name, known);
+  }
+}
+
 /**
  * Says that decks were deleted, takes them out of the lists and offers to bring them back, also after the page was left.
- * `isGone` names them.
+ * `isGone` names them, `listed` is what Undo shows at once.
  */
-export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Place) => boolean, undoId: string | null | undefined): void {
-  const gone = new Map<string, DeckItem[]>();
-  void changeLists(client, (decks, key) => {
-    gone.set(key, decks.filter((deck) => isGone(deck)));
-    return decks.filter((deck) => !isGone(deck));
-  });
+export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Place) => boolean, undoId: string | null | undefined, listed: Listed): void {
+  void changeLists(client, (decks) => decks.filter((deck) => !isGone(deck)));
   if (!undoId) {
     say(text);
     return;
@@ -183,10 +194,10 @@ export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Pla
   const tries = new Tries<string>();
   let running = false;
   const isUndone = (back?: string) => {
-    sayTakenBack(client, text, back, () => sayDeleted(client, text, isGone, undoId));
+    sayTakenBack(client, text, back, () => sayDeleted(client, text, isGone, undoId, listed));
     void changeLists(client, (decks, key) => {
       const there = new Set(decks.map((deck) => `${deck.folder}/${deck.filename}`));
-      return [...decks, ...(gone.get(key) ?? []).filter((deck) => !there.has(`${deck.folder}/${deck.filename}`))];
+      return [...decks, ...[...(listed.get(key)?.values() ?? [])].filter((deck) => isGone(deck) && !there.has(`${deck.folder}/${deck.filename}`))];
     });
   };
   const undo = async () => {

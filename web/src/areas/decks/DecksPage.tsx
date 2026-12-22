@@ -1,7 +1,7 @@
 import "./decks.css";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useEffectEvent, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
@@ -25,7 +25,7 @@ import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useAddressText } from "../../ui/useAddressText";
 import { useDeckChoices, useLastDeck } from "./choices";
-import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, oneOf, otherFolders, type Place, sayDeleted } from "./data";
+import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, type Listed, noteLists, oneOf, otherFolders, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
 import { allTags, type DeckFilter, type DeckItem, flatFolders, folderColor, type FolderNode, NO_FOLDER, selectDecks, type Sort, SORTS } from "./deckList";
@@ -113,14 +113,18 @@ export function Component() {
     refreshes: ["decks"],
     onSaved: (made) => sayDone(client, made ? `${deckName(made.filename)} created` : "Duplicated", made),
   });
+  const listed = useRef<Listed>(new Map());
   const remove = useChange({
-    send: (places: readonly Place[], once) => take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: places.map(({ folder, filename }) => ({ folder, filename })) }, headers: once })),
+    send: (places: readonly Place[], once) => {
+      noteLists(client, listed.current);
+      return take(api.POST("/api/v1/decks/bulk-delete", { body: { decks: places.map(({ folder, filename }) => ({ folder, filename })) }, headers: once }));
+    },
     refreshes: ["decks"],
     onSaved: (result, places) => {
       setChosen(undefined);
       const done = result?.done ?? places;
       if (result && result.errors.length > 0) say(failedText(result.errors, "deleted"), { bad: true });
-      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, oneOf(done), result?.undo_id);
+      if (done.length > 0) sayDeleted(client, `${done.length === 1 ? deckName(done[0]!.filename) : decksCounted(done.length)} deleted`, oneOf(done), result?.undo_id, listed.current);
     },
   });
 

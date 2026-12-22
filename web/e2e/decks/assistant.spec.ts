@@ -25,7 +25,7 @@ test("a suggestion is applied with one step, undone, dismissed and brought back"
   await page.locator(".page-head").getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual(MAIN);
-  await expect(page.getByText("on another device")).toHaveCount(0);
+  await expect(page.getByText(/elsewhere|on another device/)).toHaveCount(0);
 
   await expect(page.getByText(/^Taken back: /).last()).toBeVisible();
   await page.locator(".page-head").getByRole("button", { name: "Redo", exact: true }).click();

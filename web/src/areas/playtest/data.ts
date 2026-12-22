@@ -44,11 +44,15 @@ export const duelAddress = (id: string): string => `/playtest?duel=${encodeURICo
 
 /** The two decks an address names, `?deck=&against=`. Links from before the web app say `?p1=&p1_group=&p2=&p2_group=`. */
 export function decksAsked(params: URLSearchParams): { deck: string | undefined; against: string | undefined } {
-  const old = (side: "p1" | "p2") => {
-    const name = params.get(side)?.trim();
-    return name ? deckId({ folder: params.get(`${side}_group`) || NO_FOLDER, filename: /\.ydk$/i.test(name) ? name : `${name}.ydk` }) : undefined;
+  const named = (what: string) => {
+    const name = params.get(what)?.trim();
+    return name && (/\.ydk$/i.test(name) ? name : `${name}.ydk`);
   };
-  return { deck: params.get("deck") || old("p1"), against: params.get("against") || old("p2") };
+  const old = (side: "p1" | "p2") => {
+    const filename = named(side);
+    return filename ? deckId({ folder: params.get(`${side}_group`) || NO_FOLDER, filename }) : undefined;
+  };
+  return { deck: named("deck") || old("p1"), against: named("against") || old("p2") };
 }
 
 /** The last setup with this deck, or a sensible first one. What is gone by now is left out. `against`: the deck of the other side. */
