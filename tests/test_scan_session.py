@@ -2,6 +2,7 @@
 
 import json
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -9,10 +10,11 @@ from src.core import live
 from src.core.persistence import persistence
 from src.services import scan_session as module
 from src.services.review_queue import ReviewQueueService
-from src.services.scan_core import Known
+from src.services import scan_core
+from src.services.scan_core import Known, ScanCore
 from src.services.review_desk import Answer, ReviewDesk
 from src.services.scan_session import PictureKept, SessionError
-from tests.scan_helpers import EngineError, ReaderUnavailable, Scanner, frame, in_threads, jpeg, seen, shows, value
+from tests.scan_helpers import EngineError, ReaderUnavailable, Scanner, catalog, frame, in_threads, jpeg, seen, shows, value
 
 
 @pytest.fixture
@@ -203,6 +205,21 @@ def test_what_looks_like_a_first_edition_is_not_chosen_but_fits_the_answer(scann
     assert (one(scanner).first_edition, one(scanner).looks_first) == (None, True)
     scanner.session.update_settings(FIRST)
     assert (one(scanner).state, one(scanner).first_edition) == ("ready", True)
+
+
+def test_the_catalog_is_known_right_after_a_start_and_while_it_is_updated(monkeypatch):
+    """Without it a code and a language that exclude each other would pass."""
+    monkeypatch.setattr(scan_core, "_all_cards", lambda _service: catalog())
+    service = SimpleNamespace(_cards_cache={})  # nobody has opened the catalog yet
+    core = ScanCore(service)
+    assert core.one_artwork(2) and core.contradiction(2, "AAA-DE002", "EN")
+    service._cards_cache["en"] = [card for card in catalog()["en"] if card.id != 2]
+    assert not core.one_artwork(2)
+    service._cards_cache["en"].append(next(card for card in catalog()["en"] if card.id == 2))
+    service._cards_cache["en"] = list(service._cards_cache["en"])
+    assert core.one_artwork(2)
+    service._cards_cache.clear()
+    assert core.one_artwork(2)
 
 
 def test_a_skipped_card_is_not_answered_with_the_others(scanner):

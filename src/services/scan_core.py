@@ -167,6 +167,7 @@ class ScanCore:
         self.known: Callable[[], List[Known]] = list  # the last cards, oldest first; one of them may still lie there
         self._engine: Any = None
         self._cards: Any = None  # the catalog the engine knows
+        self._read: Any = None  # the English catalog as the engine got it
         self._counted: Any = None  # the catalog ``_known`` was made from
         self._known: Dict[int, Any] = {}
 
@@ -191,10 +192,22 @@ class ScanCore:
         """Why a card with this set code cannot be in this language, in a sentence, or ``None``. The rule is the one of the kept scans."""
         return contradiction(self._card(card_id), {"set_code": set_code, "language": language}) if set_code and language else None
 
+    def _catalog(self) -> Dict[str, Any]:
+        cards = _all_cards(self._service)
+        self._read = cards.get("en")
+        return cards
+
     def _card(self, card_id: Optional[int]) -> Any:
-        cards = getattr(self._service, "_cards_cache", {}).get("en")
-        if cards is not self._counted:
-            self._known = {card.id: card for card in cards or ()}
+        """From the catalog of the app. After a start nobody may have opened it yet, and while it is updated it is not there:
+        then the one the engine has, or the last one. Without a card the checks above would let everything pass."""
+        cards = getattr(self._service, "_cards_cache", {}).get("en") or self._counted or self._read
+        if cards is None:
+            try:
+                cards = self._catalog().get("en")
+            except (CoreUnavailable, AttributeError):  # no catalog on this computer
+                cards = None
+        if cards is not None and cards is not self._counted:
+            self._known = {card.id: card for card in cards}
             self._counted = cards
         return self._known.get(card_id)
 
@@ -205,7 +218,7 @@ class ScanCore:
                 if not installed():
                     raise CoreUnavailable("not_installed", "The scanner is not part of this installation.")
                 make = importlib.import_module(f"{PACKAGE}.engine").ScanEngine
-            self._engine = make(lambda: _all_cards(self._service), IMAGES_DIR, NETWORK_DIR,
+            self._engine = make(self._catalog, IMAGES_DIR, NETWORK_DIR,
                                 on_status=lambda _status, _message: self.on_status())
             self._tell("remember", self.known())
         return self._engine
