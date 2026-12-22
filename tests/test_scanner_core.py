@@ -740,7 +740,8 @@ def test_a_card_that_is_ready_stays_as_it_is(helped):
     session.add_frame(photo(cards[10000001]), FrameMeta("a"))
     while not session._second._read:
         time.sleep(.002)
-    ready, session._table.done = session._table.shown, True         # settled by the first reader meanwhile
+    ready = session._table.shown = replace(session._table.shown, state="ready", reason=None)         # by the first reader meanwhile
+    assert session._table.done
     session._touched.clear()
     assert session.second_opinions() == [] and session._table.shown is ready and not session._touched
 
