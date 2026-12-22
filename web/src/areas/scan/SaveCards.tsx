@@ -36,7 +36,7 @@ export function SaveCards({ save, session, ready, target }: { save: ReturnType<t
           {cardsOf(other.length)} {other.length === 1 ? "stays" : "stay"} {first ? "Unlimited" : "1st Edition"}
         </Note>
       )}
-      {ready.length > 0 && file === null && <Note action={<ButtonLink small to="/">Home</ButtonLink>}>There is no collection yet. Create one to save these cards.</Note>}
+      {ready.length > 0 && target.files?.length === 0 && <Note action={<ButtonLink small to="/">Home</ButtonLink>}>There is no collection yet. Create one to save these cards.</Note>}
       {ready.length > 0 && asks && (
         <Select label={gone ? `'${collectionName(gone)}' was deleted. Save these cards to` : "Save these cards to"} value="" onChange={({ target: { value } }) => changeSettings({ collection: value, defaults: { storage: null } })}>
           <option value="" disabled>Choose</option>
