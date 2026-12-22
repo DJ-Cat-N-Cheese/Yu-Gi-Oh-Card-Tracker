@@ -203,6 +203,41 @@ class ScanSession:
         placed = next((p for p in [self._placed, *self._earlier.values()] if p and p.id == item_id), None)
         return placed.picture if placed else None
 
+    def match_crop(self, crop: np.ndarray, card_id: int) -> Tuple[Item, Optional[str]]:
+        """One finished picture of a single card, said to be ``card_id``. Same rules as a live picture.
+
+        Returns the item and, when the picture clearly shows another card, that card's name. It neither
+        uses nor changes the card on the table. See ``crop.py`` for the function to call.
+        """
+        said = self.catalog.by_id.get(card_id)
+        if said is None:
+            raise KeyError(card_id)
+        crop = self._upright(crop, 0)
+        gray = crop if crop.ndim == 2 else cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY)
+        placed = _Placed("crop", None, pictures=1)
+        picture, lines = Picture(gray), self.reader.read(gray)
+        matches = self._identify(lines)
+        where = picture.locate(said.images[:8], self.images_dir)
+        about = next((m for m in matches if m.card is said), None)
+        if about is None or not about.named:
+            other = self._other_card(picture, matches, said, located=where is not None)
+            if other is not None:
+                return self._item(placed), other
+        if where is not None or about is not None and about.named:
+            match = about or NameMatch(said, 0., 0., False, "EN")
+            placed.lines.append(lines)
+            self._add_evidence(placed, match, where, lines, gray)
+        return self._item(placed), None
+
+    def _other_card(self, picture, matches, said, located) -> Optional[str]:
+        """Another card, by its artwork or by a complete name. A located artwork of ``said`` needs both."""
+        for match in matches[:2]:
+            if match.card is said or not match.named:
+                continue
+            if picture.locate(match.card.images[:8], self.images_dir) is not None or not located:
+                return match.card.name
+        return None
+
     def _photograph(self, placed, where, image, gray, meta) -> None:
         if where is not None and not placed.picture_final:
             placed.picture = portrait.take(image, where.matrix, where.image_id, meta.capture_id, placed.picture,

@@ -16,6 +16,7 @@ from typing import Any, Callable, Dict, Iterable, List, Optional
 
 import numpy as np
 
+from .crop import CropMatch, match_crop
 from .network import NetworkSetup
 from .portrait import CardPicture
 from .readers import ReaderUnavailable
@@ -78,9 +79,10 @@ def _serve(pipe, make_session, cards, images_dir, network_dir, state) -> None:
                 pipe.send(("state", session.state()))
                 return
             try:
-                answer = getattr(session, command)(*values)
+                answer = (match_crop(session, *values) if command == "match_crop"
+                          else getattr(session, command)(*values))
                 pipe.send(("ok", answer))
-            except ValueError as error:
+            except (ValueError, KeyError) as error:
                 pipe.send(("invalid", str(error)))
             except Exception as error:                      # one bad picture must not end the session
                 logger.warning("Recognition failed (%s)", type(error).__name__, exc_info=True)
@@ -129,6 +131,10 @@ class ScanEngine:
     def picture(self, item_id: str) -> Optional[CardPicture]:
         """The straightened colour picture of the item, for the server to keep. ``None`` if the card was not located."""
         return self._tell("picture", item_id)
+
+    def match_crop(self, crop: np.ndarray, card_id: int, owned=()) -> CropMatch:
+        """The exact printing of a saved scan, by the same rules as a live one. The card on the table is not touched."""
+        return self._ask("match_crop", crop, card_id, tuple(owned))
 
     def forget(self, item_id: str) -> None:
         self._tell("forget", item_id)
