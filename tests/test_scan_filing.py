@@ -304,13 +304,15 @@ def test_after_a_crash_in_the_middle_each_card_is_there_once(box):
     assert copies(box) == 1 and packs(box, opening) == {"a": 1} and states(box) == {"a": ("saved", None)}
 
 
-def test_a_saved_german_card_stays_german_when_only_its_printing_is_corrected(box, answers):
+@pytest.mark.parametrize("typed", [False, True])
+def test_a_saved_german_card_stays_german_when_only_its_printing_is_corrected(box, answers, typed):
     opening = box.running_box(language="DE")
     box.desk.scan(tde("a", 1, set_code=value("TDE-DE001"), language=value("DE"), variant_id=None))
     assert packs(box, opening) == {"a": 1}
     (listed,) = box.desk.desk.printings.of(1002)
-    item, _ = box.filer.correct("a", box.session.item("a").revision, box.desk.desk.corrected("a", listed.id, 1002))
-    assert (item.set_code, item.language) == ("TDE-DE002", "DE") and packs(box, opening) == {"a": 1}
+    fields = box.desk.desk.corrected_by_code("a", "TDE-002", listed.rarity, 1002) if typed else box.desk.desk.corrected("a", listed.id, 1002)
+    item, _ = box.filer.correct("a", box.session.item("a").revision, fields)
+    assert (item.set_code, item.language, item.new_printing) == ("TDE-DE002", "DE", False) and packs(box, opening) == {"a": 1}
     assert [(v.set_code, e.language, e.quantity) for c in box.store.load_collection("main.json").cards for v in c.variants for e in v.entries] == [("TDE-DE002", "DE", 1)]
 
 
