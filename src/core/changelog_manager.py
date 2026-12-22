@@ -69,6 +69,9 @@ class ChangelogManager:
         timestamp_ns = time.time_ns()
         entry_data['id'] = next(self._entry_ids)
         entry_data['timestamp'] = timestamp_ns / 1_000_000_000
+        correlation_id = audit.current_correlation_id()
+        if correlation_id and entry_data.get('type') != 'undo':
+            entry_data['correlation_id'] = correlation_id  # the same change in the history
 
         try:
             os.makedirs(self.data_dir, exist_ok=True)

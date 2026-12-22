@@ -1,17 +1,24 @@
 """Audit history routes (``/api/v1/history``); see docs/History.md."""
 
-from typing import Any, Dict, Optional
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Query, status
 
 from src.api.common import _io_bound, make_router
-from src.api.models_history import HistoryStatus
+from src.api.models_history import (
+    EventCard, EventDeal, EventFilter, EventUndo, HistoryEntry, HistoryEvent, HistoryEventDetail, HistoryEvents,
+    HistoryFull, HistoryPage, HistoryStatus, HistoryTotal,
+)
+from src.api.routes_undo import _of_collection, _of_ledger, guarded
 from src.core.audit import audit
+from src.services import operations as combined
+from src.services.history_events import CARDS_KEPT, PICTURES, Event, history_events
 
 router = make_router("history")
 
 
-@router.get("/history", response_model=Dict[str, Any])
+@router.get("/history", response_model=HistoryPage, response_model_exclude_unset=True)
 async def list_history(
     entity_type: Optional[str] = None,
     entity_id: Optional[str] = None,
@@ -53,13 +60,94 @@ async def list_history(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid filter: {exc}") from exc
 
 
+def _event(event: Event, cards: int = PICTURES) -> Dict[str, Any]:
+    deal = event.deals[0] if len(event.deals) == 1 else None
+    return {
+        "id": event.id, "at": event.at, "until": event.until, "kind": event.kind, "source": event.source, "via": event.via,
+        "actor": event.actor, "by_key": event.key, "collections": sorted(event.collections), "storages": event.storages,
+        "decks": event.decks, "product": event.product,
+        "deal": EventDeal(partner=deal["with"], copies=deal["copies"], total=deal["total"], currency=deal["currency"]) if deal else None,
+        "added": event.added, "removed": event.removed, "moved": event.moved,
+        "cards": [EventCard(card_id=card, image_id=image, name=name, change=change, copies=copies)
+                  for (card, image), (name, change, copies) in list(event.cards.items())[:cards]],
+        "card_count": len(event.cards) + event.more_cards, "summary": "; ".join(event.summaries), "operation": event.operation,
+        "entries": event.entries, "undone": event.undone,
+    }
+
+
+def _undo_of(event: Event) -> EventUndo:
+    """What takes the event back completely, if anything does."""
+    if event.undone:
+        return EventUndo(possible=False, reason="It was undone already.")
+    if "undo" in event.kinds:
+        return EventUndo(possible=False, reason="This was an undo. Make the change again if you want it back.")
+    for file in sorted(event.collections):
+        known = next((entry for entry in combined.operations.changelog.load_history(file)
+                      if event.id in (entry.get("correlation_id"), entry.get("operation_id"))), None)
+        if known:
+            name = known.get("operation_id") or f"{file}#{known['id']}"
+            row = next((row for row in _of_collection(file, 100_000) if row.id == name), None)
+            if row:
+                return EventUndo(possible=row.possible, reason=row.reason and f"{row.reason[0].upper()}{row.reason[1:]}.", operation_id=name)
+    if event.ledger_ids:
+        of_ledger = {row.id: row for row in _of_ledger(100_000)}
+        for one in reversed(event.ledger_ids):
+            name = combined.operations.ledger.combined_id(one) or one
+            if name in of_ledger:
+                row = of_ledger[name]
+                return EventUndo(possible=row.possible, reason=row.reason and f"{row.reason[0].upper()}{row.reason[1:]}.", operation_id=name)
+        return EventUndo(possible=False, reason="It was undone already.")
+    if event.restore_ids:
+        return EventUndo(possible=True, decks=event.restore_ids)
+    if event.added or event.removed or event.moved:
+        return EventUndo(possible=False, reason="This change is too old, or it was made in a way that cannot be undone from here.")
+    return EventUndo(possible=False)
+
+
+@router.get("/history/events", response_model=HistoryEvents)
+async def list_events(
+    kind: Optional[EventFilter] = None,
+    collection: Optional[str] = Query(None, description="Leaves out what only concerns other collections"),
+    before: Optional[str] = Query(None, description="``next`` of the page before"),
+    limit: int = Query(40, ge=1, le=200),
+) -> HistoryEvents:
+    """What happened, newest first: one event for everything that was done together."""
+    try:
+        events, more = await _io_bound(history_events.page, kind=kind, collection=collection, before=before, limit=limit)
+    except KeyError:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This part of the history is not there any more") from None
+    return HistoryEvents(events=[HistoryEvent(**_event(event)) for event in events], next=events[-1].id if more else None)
+
+
+@router.get("/history/events/{event_id}", response_model=HistoryEventDetail)
+async def get_event(event_id: str) -> HistoryEventDetail:
+    """One event with up to 500 of its cards, and whether it can be undone."""
+    event = await _io_bound(history_events.get, event_id)
+    if event is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This event is not in the history")
+    return HistoryEventDetail(**_event(event, CARDS_KEPT), undo=await guarded(_undo_of, event))
+
+
+@router.get("/history/totals", response_model=List[HistoryTotal])
+async def list_totals(
+    start: List[datetime] = Query(description="Beginning of each period, ascending, with offset; the last one ends now", max_length=100),
+    collection: Optional[str] = None,
+) -> List[HistoryTotal]:
+    """Copies added and removed per period."""
+    if any(one.tzinfo is None for one in start) or sorted(start) != start:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="start needs times with an offset, the earliest first")
+    starts = [one.astimezone(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z") for one in start]
+    totals = await _io_bound(history_events.totals, starts, collection)
+    return [HistoryTotal(start=at, added=added, removed=removed) for at, (added, removed) in zip(starts, totals)]
+
+
 @router.get("/history/status", response_model=HistoryStatus)
 async def history_status() -> Any:
     """Health of the audit log: entries waiting to be written and recent failures."""
     return await _io_bound(audit.status)
 
 
-@router.get("/history/{entry_id}/full", response_model=Dict[str, Any])
+@router.get("/history/{entry_id}/full", response_model=HistoryFull, response_model_exclude_unset=True)
 async def get_history_entry_full(entry_id: str) -> Dict[str, Any]:
     """The complete before/after of a bulk or delete entry (stored compressed)."""
     entry = await _io_bound(audit.get, entry_id)
@@ -75,7 +163,7 @@ async def get_history_entry_full(entry_id: str) -> Dict[str, Any]:
     return full
 
 
-@router.get("/history/{entry_id}", response_model=Dict[str, Any])
+@router.get("/history/{entry_id}", response_model=HistoryEntry, response_model_exclude_unset=True)
 async def get_history_entry(entry_id: str) -> Dict[str, Any]:
     entry = await _io_bound(audit.get, entry_id)
     if entry is None:

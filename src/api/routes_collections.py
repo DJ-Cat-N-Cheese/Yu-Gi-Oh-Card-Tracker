@@ -41,6 +41,7 @@ from src.api.models import (
     MessageResponse,
     MutationResponse,
 )
+from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import RevisionError
@@ -260,8 +261,9 @@ def _locked_apply(
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
         if not result.changed:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection was not changed")
-        common.note_saved(safe_name, pm.save_collection(collection, safe_name))
-        common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change"))
+        with audit.batch():  # the history finds the entry to undo by their common id
+            common.note_saved(safe_name, pm.save_collection(collection, safe_name))
+            common.note_undo(safe_name, log_records(changelog_manager, safe_name, result.records, description or "API change"))
         return collection
 
 

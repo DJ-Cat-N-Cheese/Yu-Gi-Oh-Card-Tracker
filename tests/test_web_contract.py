@@ -22,7 +22,6 @@ UNTYPED = {
     "GET /api/v1/db/update", "GET /api/v1/db/update/items", "POST /api/v1/db/update/check",
     "POST /api/v1/db/update/apply", "POST /api/v1/db/update/undo",
     "GET /api/v1/db/duplicates", "POST /api/v1/db/duplicates/merge", "POST /api/v1/db/duplicates/undo",
-    "GET /api/v1/history", "GET /api/v1/history/{entry_id}", "GET /api/v1/history/{entry_id}/full",
     "POST /api/v1/history/legacy-import",
     "GET /api/v1/images/sync", "POST /api/v1/images/sync", "POST /api/v1/images/sync/cancel",
     "GET /api/v1/purchases", "POST /api/v1/purchases", "GET /api/v1/purchases/summary",
@@ -38,6 +37,10 @@ FILES = {"GET /api/v1/decks/{filename}/export", "GET /api/v1/images/{filename}",
 
 # Parts of typed answers that the schema leaves open. A page must not build on them; describe them first.
 OPEN_PARTS = {
+    # Before and after are what the changed record looks like; every kind of record has its own.
+    "GET /api/v1/history": {".items[].before", ".items[].after", ".items[].metadata"},
+    "GET /api/v1/history/{entry_id}": {".before", ".after", ".metadata"},
+    "GET /api/v1/history/{entry_id}/full": {".before", ".after"},
     "GET /api/v1/db/sets/{set_code}": {".cards[]", ".set"},
     "GET /api/v1/history/status": {".storage"},
     "GET /api/v1/live/poll": {".events[].data"},  # a part of it per topic: web/src/data/live.ts

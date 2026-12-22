@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
+from src.core.audit import audit
 from src.core.audit_snapshots import entry_rows, row_cost
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.stack_cost import Cost, entry_cost, set_cost
@@ -131,7 +132,7 @@ def save_and_log(persistence: Any, manager: Any, collection: Collection, filenam
     to ``save_collection``. Returns the ids of the entries written: none if the
     save changed no card.
     """
-    with persistence.collection_lock(filename):
+    with persistence.collection_lock(filename), audit.batch():  # the history finds the entry to undo by their common id
         saved = persistence.save_collection(collection, filename, **options)
         records = change_records((saved.before or {}).get("entries", {}), saved.after["entries"])
         own = [record for _target, method, args in entries or ()
@@ -258,11 +259,12 @@ class UndoService:
         collection = persistence.load_collection(filename)
         original = collection.working_copy()
         UndoService.apply_inverse(collection, change)
-        persistence.save_collection(collection, filename)
-        if manager.undo_change(filename, change.get('id')) is None:
-            original.adopt_base(collection)
-            persistence.save_collection(original, filename)
-            raise UndoError("The undo could not be recorded, so it was not applied.")
+        with audit.batch("Undo last change"):
+            persistence.save_collection(collection, filename)
+            if manager.undo_change(filename, change.get('id')) is None:
+                original.adopt_base(collection)
+                persistence.save_collection(original, filename)
+                raise UndoError("The undo could not be recorded, so it was not applied.")
         return change, collection
 
 

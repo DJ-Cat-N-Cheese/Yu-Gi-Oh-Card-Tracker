@@ -220,6 +220,21 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
 }
 
 ROUTES = [  # (method, path, minimum scope)
+    ("GET", "/api/v1/history/events", "read"),
+    ("GET", "/api/v1/history/events/E", "read"),
+    ("GET", "/api/v1/history/totals", "read"),
+    ("GET", "/api/v1/playtest/duels", "read"),
+    ("POST", "/api/v1/playtest/duels", "write"),
+    ("GET", "/api/v1/playtest/duels/D", "read"),
+    ("DELETE", "/api/v1/playtest/duels/D", "write"),
+    ("POST", "/api/v1/playtest/duels/D/actions", "write"),
+    ("GET", "/api/v1/jobs", "read"),
+    ("GET", "/api/v1/jobs/J", "read"),
+    ("POST", "/api/v1/jobs/J/cancel", "write"),
+    ("GET", "/api/v1/recovery", "read"),
+    ("GET", "/api/v1/recovery/R/file", "read"),
+    ("POST", "/api/v1/recovery/R/restore", "write"),
+    ("DELETE", "/api/v1/recovery/R", "write"),
     ("GET", "/api/v1/collections/main.json/export", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
     ("POST", "/api/v1/collections/main.json/rename", "write"),
@@ -324,6 +339,8 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
+        path = path.replace("/events/E", "/events/{event_id}").replace("/duels/D", "/duels/{duel_id}")
+        path = path.replace("/jobs/J", "/jobs/{job_id}").replace("/recovery/R", "/recovery/{name}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}

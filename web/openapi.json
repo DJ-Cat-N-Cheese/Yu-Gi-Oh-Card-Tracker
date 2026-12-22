@@ -6919,9 +6919,273 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response List History Api V1 History Get"
+                  "$ref": "#/components/schemas/HistoryPage"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history/events": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "List Events",
+        "description": "What happened, newest first: one event for everything that was done together.",
+        "operationId": "list_events_api_v1_history_events_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "kind",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "added",
+                    "removed",
+                    "moved",
+                    "bought",
+                    "sold",
+                    "opened",
+                    "decks",
+                    "updates"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Kind"
+            }
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Leaves out what only concerns other collections",
+              "title": "Collection"
+            },
+            "description": "Leaves out what only concerns other collections"
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "``next`` of the page before",
+              "title": "Before"
+            },
+            "description": "``next`` of the page before"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 200,
+              "minimum": 1,
+              "default": 40,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryEvents"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history/events/{event_id}": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "Get Event",
+        "description": "One event with up to 500 of its cards, and whether it can be undone.",
+        "operationId": "get_event_api_v1_history_events__event_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "event_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Event Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HistoryEventDetail"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/history/totals": {
+      "get": {
+        "tags": [
+          "history"
+        ],
+        "summary": "List Totals",
+        "description": "Copies added and removed per period.",
+        "operationId": "list_totals_api_v1_history_totals_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "start",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "maxItems": 100,
+              "description": "Beginning of each period, ascending, with offset; the last one ends now",
+              "title": "Start"
+            },
+            "description": "Beginning of each period, ascending, with offset; the last one ends now"
+          },
+          {
+            "name": "collection",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Collection"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/HistoryTotal"
+                  },
+                  "title": "Response List Totals Api V1 History Totals Get"
                 }
               }
             }
@@ -7026,9 +7290,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get History Entry Full Api V1 History  Entry Id  Full Get"
+                  "$ref": "#/components/schemas/HistoryFull"
                 }
               }
             }
@@ -7085,9 +7347,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get History Entry Api V1 History  Entry Id  Get"
+                  "$ref": "#/components/schemas/HistoryEntry"
                 }
               }
             }
@@ -24710,6 +24970,84 @@
         ],
         "title": "ErrorResponse"
       },
+      "EventCard": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "change": {
+            "type": "integer",
+            "title": "Change",
+            "description": "Copies more or less; 0: moved or edited"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies",
+            "description": "Copies that were touched"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "change",
+          "copies"
+        ],
+        "title": "EventCard"
+      },
+      "EventDeal": {
+        "properties": {
+          "partner": {
+            "type": "string",
+            "title": "Partner"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "Cents with shipping and fees; null: a price is not known"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "partner",
+          "copies",
+          "total",
+          "currency"
+        ],
+        "title": "EventDeal",
+        "description": "The purchase or sale of the event."
+      },
       "EventOperation": {
         "properties": {
           "id": {
@@ -24754,6 +25092,46 @@
           "at"
         ],
         "title": "EventOperation"
+      },
+      "EventUndo": {
+        "properties": {
+          "possible": {
+            "type": "boolean",
+            "title": "Possible",
+            "description": "Whether it can be tried"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "description": "Why not",
+            "default": ""
+          },
+          "operation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation Id",
+            "description": "For POST /undo"
+          },
+          "decks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decks",
+            "description": "For POST /decks/restore"
+          }
+        },
+        "type": "object",
+        "required": [
+          "possible"
+        ],
+        "title": "EventUndo"
       },
       "ExchangeRate": {
         "properties": {
@@ -25219,6 +25597,611 @@
         ],
         "title": "HandTraps"
       },
+      "HistoryActor": {
+        "properties": {
+          "kind": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kind",
+            "description": "user, api_key or system"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "key_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key Id"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HistoryActor"
+      },
+      "HistoryEntry": {
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "title": "Schema Version",
+            "default": 1
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "timestamp": {
+            "type": "string",
+            "title": "Timestamp",
+            "description": "UTC"
+          },
+          "actor": {
+            "$ref": "#/components/schemas/HistoryActor"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "via": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Via"
+          },
+          "entity_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Type"
+          },
+          "entity_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Id"
+          },
+          "action": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Action"
+          },
+          "summary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Summary"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "correlation_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correlation Id"
+          },
+          "before": {
+            "title": "Before"
+          },
+          "after": {
+            "title": "After"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "timestamp"
+        ],
+        "title": "HistoryEntry",
+        "description": "One line of the log, as it was written (docs/History.md)."
+      },
+      "HistoryEvent": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "until": {
+            "type": "string",
+            "title": "Until",
+            "description": "When its last entry was written"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "opened",
+              "bought",
+              "sold",
+              "collection",
+              "added",
+              "removed",
+              "moved",
+              "edited",
+              "storage",
+              "deck",
+              "money",
+              "update",
+              "settings",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "via": {
+            "type": "string",
+            "title": "Via"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key",
+            "description": "Done with an API key; actor is its name"
+          },
+          "collections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Collections"
+          },
+          "storages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Storages",
+            "description": "Where copies went"
+          },
+          "decks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decks"
+          },
+          "product": {
+            "type": "string",
+            "title": "Product",
+            "description": "The sealed product that was opened"
+          },
+          "deal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventDeal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "moved": {
+            "type": "integer",
+            "title": "Moved"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/EventCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "description": "The first ones; all in GET /history/events/{id}"
+          },
+          "card_count": {
+            "type": "integer",
+            "title": "Card Count",
+            "description": "Different cards"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "entries": {
+            "type": "integer",
+            "title": "Entries",
+            "description": "Entries in the log"
+          },
+          "undone": {
+            "type": "boolean",
+            "title": "Undone"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "until",
+          "kind",
+          "source",
+          "via",
+          "actor",
+          "by_key",
+          "collections",
+          "storages",
+          "decks",
+          "product",
+          "deal",
+          "added",
+          "removed",
+          "moved",
+          "cards",
+          "card_count",
+          "summary",
+          "operation",
+          "entries",
+          "undone"
+        ],
+        "title": "HistoryEvent",
+        "description": "Everything that was written under one correlation id."
+      },
+      "HistoryEventDetail": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "until": {
+            "type": "string",
+            "title": "Until",
+            "description": "When its last entry was written"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "opened",
+              "bought",
+              "sold",
+              "collection",
+              "added",
+              "removed",
+              "moved",
+              "edited",
+              "storage",
+              "deck",
+              "money",
+              "update",
+              "settings",
+              "other"
+            ],
+            "title": "Kind"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "via": {
+            "type": "string",
+            "title": "Via"
+          },
+          "actor": {
+            "type": "string",
+            "title": "Actor"
+          },
+          "by_key": {
+            "type": "boolean",
+            "title": "By Key",
+            "description": "Done with an API key; actor is its name"
+          },
+          "collections": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Collections"
+          },
+          "storages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Storages",
+            "description": "Where copies went"
+          },
+          "decks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Decks"
+          },
+          "product": {
+            "type": "string",
+            "title": "Product",
+            "description": "The sealed product that was opened"
+          },
+          "deal": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/EventDeal"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "moved": {
+            "type": "integer",
+            "title": "Moved"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/EventCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "description": "The first ones; all in GET /history/events/{id}"
+          },
+          "card_count": {
+            "type": "integer",
+            "title": "Card Count",
+            "description": "Different cards"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "operation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Operation"
+          },
+          "entries": {
+            "type": "integer",
+            "title": "Entries",
+            "description": "Entries in the log"
+          },
+          "undone": {
+            "type": "boolean",
+            "title": "Undone"
+          },
+          "undo": {
+            "$ref": "#/components/schemas/EventUndo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "at",
+          "until",
+          "kind",
+          "source",
+          "via",
+          "actor",
+          "by_key",
+          "collections",
+          "storages",
+          "decks",
+          "product",
+          "deal",
+          "added",
+          "removed",
+          "moved",
+          "cards",
+          "card_count",
+          "summary",
+          "operation",
+          "entries",
+          "undone",
+          "undo"
+        ],
+        "title": "HistoryEventDetail"
+      },
+      "HistoryEvents": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next",
+            "description": "``before`` for the next page; null: that was all"
+          }
+        },
+        "type": "object",
+        "required": [
+          "events",
+          "next"
+        ],
+        "title": "HistoryEvents"
+      },
+      "HistoryFull": {
+        "properties": {
+          "before": {
+            "title": "Before"
+          },
+          "after": {
+            "title": "After"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "HistoryFull"
+      },
+      "HistoryPage": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/HistoryEntry"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total",
+            "description": "null: the search stopped after this page, see has_more"
+          },
+          "limit": {
+            "type": "integer",
+            "title": "Limit"
+          },
+          "offset": {
+            "type": "integer",
+            "title": "Offset"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "limit",
+          "offset",
+          "has_more"
+        ],
+        "title": "HistoryPage"
+      },
       "HistoryStatus": {
         "properties": {
           "healthy": {
@@ -25282,6 +26265,29 @@
           "storage"
         ],
         "title": "HistoryStatus"
+      },
+      "HistoryTotal": {
+        "properties": {
+          "start": {
+            "type": "string",
+            "title": "Start"
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start",
+          "added",
+          "removed"
+        ],
+        "title": "HistoryTotal"
       },
       "ImageSyncRequest": {
         "properties": {

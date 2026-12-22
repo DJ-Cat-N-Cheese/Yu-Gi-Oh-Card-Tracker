@@ -1331,6 +1331,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/history/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Events
+         * @description What happened, newest first: one event for everything that was done together.
+         */
+        get: operations["list_events_api_v1_history_events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/events/{event_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Event
+         * @description One event with up to 500 of its cards, and whether it can be undone.
+         */
+        get: operations["get_event_api_v1_history_events__event_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/history/totals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Totals
+         * @description Copies added and removed per period.
+         */
+        get: operations["list_totals_api_v1_history_totals_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/history/status": {
         parameters: {
             query?: never;
@@ -6065,6 +6125,42 @@ export interface components {
              */
             current?: unknown | null;
         };
+        /** EventCard */
+        EventCard: {
+            /** Card Id */
+            card_id: number;
+            /** Image Id */
+            image_id?: number | null;
+            /** Name */
+            name: string;
+            /**
+             * Change
+             * @description Copies more or less; 0: moved or edited
+             */
+            change: number;
+            /**
+             * Copies
+             * @description Copies that were touched
+             */
+            copies: number;
+        };
+        /**
+         * EventDeal
+         * @description The purchase or sale of the event.
+         */
+        EventDeal: {
+            /** Partner */
+            partner: string;
+            /** Copies */
+            copies: number;
+            /**
+             * Total
+             * @description Cents with shipping and fees; null: a price is not known
+             */
+            total: number | null;
+            /** Currency */
+            currency: string;
+        };
         /** EventOperation */
         EventOperation: {
             /** Id */
@@ -6079,6 +6175,30 @@ export interface components {
             actor: string;
             /** At */
             at: string;
+        };
+        /** EventUndo */
+        EventUndo: {
+            /**
+             * Possible
+             * @description Whether it can be tried
+             */
+            possible: boolean;
+            /**
+             * Reason
+             * @description Why not
+             * @default
+             */
+            reason: string;
+            /**
+             * Operation Id
+             * @description For POST /undo
+             */
+            operation_id?: string | null;
+            /**
+             * Decks
+             * @description For POST /decks/restore
+             */
+            decks?: string[];
         };
         /** ExchangeRate */
         ExchangeRate: {
@@ -6280,6 +6400,246 @@ export interface components {
             /** Cards */
             cards: components["schemas"]["NamedCopies"][];
         };
+        /** HistoryActor */
+        HistoryActor: {
+            /**
+             * Kind
+             * @description user, api_key or system
+             */
+            kind?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Key Id */
+            key_id?: string | null;
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * HistoryEntry
+         * @description One line of the log, as it was written (docs/History.md).
+         */
+        HistoryEntry: {
+            /**
+             * Schema Version
+             * @default 1
+             */
+            schema_version: number;
+            /** Id */
+            id: string;
+            /**
+             * Timestamp
+             * @description UTC
+             */
+            timestamp: string;
+            actor?: components["schemas"]["HistoryActor"];
+            /** Source */
+            source?: string | null;
+            /** Via */
+            via?: string | null;
+            /** Entity Type */
+            entity_type?: string | null;
+            /** Entity Id */
+            entity_id?: string | null;
+            /** Action */
+            action?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Reason */
+            reason?: string | null;
+            /** Operation */
+            operation?: string | null;
+            /** Correlation Id */
+            correlation_id?: string | null;
+            /** Before */
+            before?: unknown;
+            /** After */
+            after?: unknown;
+            /** Metadata */
+            metadata?: {
+                [key: string]: unknown;
+            };
+        } & {
+            [key: string]: unknown;
+        };
+        /**
+         * HistoryEvent
+         * @description Everything that was written under one correlation id.
+         */
+        HistoryEvent: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /**
+             * Until
+             * @description When its last entry was written
+             */
+            until: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            /** Source */
+            source: string;
+            /** Via */
+            via: string;
+            /** Actor */
+            actor: string;
+            /**
+             * By Key
+             * @description Done with an API key; actor is its name
+             */
+            by_key: boolean;
+            /** Collections */
+            collections: string[];
+            /**
+             * Storages
+             * @description Where copies went
+             */
+            storages: string[];
+            /** Decks */
+            decks: string[];
+            /**
+             * Product
+             * @description The sealed product that was opened
+             */
+            product: string;
+            deal: components["schemas"]["EventDeal"] | null;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Moved */
+            moved: number;
+            /**
+             * Cards
+             * @description The first ones; all in GET /history/events/{id}
+             */
+            cards: components["schemas"]["EventCard"][];
+            /**
+             * Card Count
+             * @description Different cards
+             */
+            card_count: number;
+            /** Summary */
+            summary: string;
+            /** Operation */
+            operation: string | null;
+            /**
+             * Entries
+             * @description Entries in the log
+             */
+            entries: number;
+            /** Undone */
+            undone: boolean;
+        };
+        /** HistoryEventDetail */
+        HistoryEventDetail: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /**
+             * Until
+             * @description When its last entry was written
+             */
+            until: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            /** Source */
+            source: string;
+            /** Via */
+            via: string;
+            /** Actor */
+            actor: string;
+            /**
+             * By Key
+             * @description Done with an API key; actor is its name
+             */
+            by_key: boolean;
+            /** Collections */
+            collections: string[];
+            /**
+             * Storages
+             * @description Where copies went
+             */
+            storages: string[];
+            /** Decks */
+            decks: string[];
+            /**
+             * Product
+             * @description The sealed product that was opened
+             */
+            product: string;
+            deal: components["schemas"]["EventDeal"] | null;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Moved */
+            moved: number;
+            /**
+             * Cards
+             * @description The first ones; all in GET /history/events/{id}
+             */
+            cards: components["schemas"]["EventCard"][];
+            /**
+             * Card Count
+             * @description Different cards
+             */
+            card_count: number;
+            /** Summary */
+            summary: string;
+            /** Operation */
+            operation: string | null;
+            /**
+             * Entries
+             * @description Entries in the log
+             */
+            entries: number;
+            /** Undone */
+            undone: boolean;
+            undo: components["schemas"]["EventUndo"];
+        };
+        /** HistoryEvents */
+        HistoryEvents: {
+            /** Events */
+            events: components["schemas"]["HistoryEvent"][];
+            /**
+             * Next
+             * @description ``before`` for the next page; null: that was all
+             */
+            next: string | null;
+        };
+        /** HistoryFull */
+        HistoryFull: {
+            /** Before */
+            before?: unknown;
+            /** After */
+            after?: unknown;
+        } & {
+            [key: string]: unknown;
+        };
+        /** HistoryPage */
+        HistoryPage: {
+            /** Items */
+            items: components["schemas"]["HistoryEntry"][];
+            /**
+             * Total
+             * @description null: the search stopped after this page, see has_more
+             */
+            total: number | null;
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Has More */
+            has_more: boolean;
+        };
         /** HistoryStatus */
         HistoryStatus: {
             /** Healthy */
@@ -6304,6 +6664,15 @@ export interface components {
             storage: {
                 [key: string]: unknown;
             };
+        };
+        /** HistoryTotal */
+        HistoryTotal: {
+            /** Start */
+            start: string;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
         };
         /** ImageSyncRequest */
         ImageSyncRequest: {
@@ -13749,9 +14118,134 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HistoryPage"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_events_api_v1_history_events_get: {
+        parameters: {
+            query?: {
+                kind?: ("added" | "removed" | "moved" | "bought" | "sold" | "opened" | "decks" | "updates") | null;
+                /** @description Leaves out what only concerns other collections */
+                collection?: string | null;
+                /** @description ``next`` of the page before */
+                before?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryEvents"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_event_api_v1_history_events__event_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                event_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryEventDetail"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_totals_api_v1_history_totals_get: {
+        parameters: {
+            query: {
+                /** @description Beginning of each period, ascending, with offset; the last one ends now */
+                start: string[];
+                collection?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryTotal"][];
                 };
             };
             /** @description The request was refused */
@@ -13829,9 +14323,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HistoryFull"];
                 };
             };
             /** @description The request was refused */
@@ -13871,9 +14363,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["HistoryEntry"];
                 };
             };
             /** @description The request was refused */

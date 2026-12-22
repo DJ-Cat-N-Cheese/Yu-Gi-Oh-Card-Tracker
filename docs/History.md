@@ -149,6 +149,9 @@ can only check that copies it takes out are there. Undo
 works on the current file under its lock (`UndoService.undo_last`), so two pages cannot undo the
 same change twice.
 
+A changelog entry and the history of the same save share one `correlation_id`, so an event of the history
+finds the change to undo. Entries written before that have none; they are undone from "Undo last" only.
+
 ## Legacy changelogs
 
 Changes made before the audit log exist only in `data/changelogs/*.log` and
@@ -187,6 +190,21 @@ superseded, blank, unreadable with reason). The original files stay.
   `GET /api/v1/history/{id}` returns one entry, `GET /api/v1/history/{id}/full` its full
   before/after, and `GET /api/v1/history/status` the spool state and the disk space used
   (`storage`: log and blob files and bytes, also shown on the History page).
+
+### Events
+
+`GET /history/events` tells the same log as a person would: everything written under one correlation id is one
+event ("3 cards added", "Bought from a shop"), newest first, with its kind, copies added, removed and moved, the
+first pictures, purchase or sale, and whether it was undone. Filters: `kind` (`added`, `removed`, `moved`, `bought`,
+`sold`, `opened`, `decks`, `updates`) and `collection`, which leaves out what only concerns other collections.
+Pages go on with `before=<next>`, so new events do not shift them. `GET /history/events/{id}` adds up to 500 cards and
+`undo`: an `operation_id` for `POST /undo`, `decks` for `POST /decks/restore`, or the reason why not.
+`GET /history/totals?start=...&start=...` counts the copies added and removed in each period.
+
+`src/services/history_events.py` keeps the events in memory and reads only what was appended to the log since. The
+first reading takes about 1.4 seconds for 100,000 entries (110 MB) and is done in the background when the app starts;
+after that a page takes a few milliseconds. The kind of an event comes from entity type, action and the ledger's
+operation, so a new entity type needs a line there, else it is shown as "other".
 
 ## For developers: recording changes
 
