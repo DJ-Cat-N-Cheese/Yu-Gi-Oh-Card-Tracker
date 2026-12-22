@@ -2828,7 +2828,7 @@ export interface paths {
         put?: never;
         /**
          * Entry Arrived
-         * @description Ordered copies arrived on this day. 409 if the entry was changed since ``revision``.
+         * @description Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``.
          */
         post: operations["entry_arrived_api_v1_money_entries__entry_id__arrived_post"];
         delete?: never;
@@ -6859,6 +6859,11 @@ export interface components {
             lines?: {
                 [key: string]: number;
             } | null;
+            /**
+             * Collection
+             * @description The cards that arrived go there too, as one operation with one undo; `goes_into` of the entry says where the import meant them to. Without it they only count as received
+             */
+            collection?: string | null;
         };
         /** ArtworkAdded */
         ArtworkAdded: {
@@ -11438,6 +11443,11 @@ export interface components {
             received_on: string | null;
             /** @description Purchases only */
             moments: components["schemas"]["MomentsOut"] | null;
+            /**
+             * Goes Into
+             * @description Purchases with cards on their way: the collection that the import chose, if it still exists
+             */
+            goes_into: string | null;
             /**
              * Seller Id
              * @description Purchases with a seller: for `GET /money/sellers/{id}`

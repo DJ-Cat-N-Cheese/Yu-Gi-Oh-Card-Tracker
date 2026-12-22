@@ -14,10 +14,12 @@ import re
 import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from typing import Any, Container, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
-from src.core.models import Collection
+from src.core.models import Collection, StorageDefinition
 from src.services import operations
+from src.services.collection_editor import CollectionEditor
 from src.services.ledger.book import Book, Lot, Movement
 from src.services.ledger.model import NEVER_ARRIVED, ItemRef, Line, Transaction
 from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, parse_rate, portion
@@ -164,6 +166,13 @@ class Entry:
     @property
     def received_on(self) -> Optional[str]:
         return self.moments.arrived and self.moments.arrived[:10]
+
+    @property
+    def goes_into(self) -> Optional[str]:
+        """The collection an import chose for the cards that are still on their way."""
+        name = next((line.link["into"] for line in self.lines if line.expected and line.link.get("into")), None)
+        store = operations.operations.store
+        return name if name and os.path.exists(os.path.join(store.data_dir, name)) else None
 
     @property
     def documents(self) -> List[str]:
@@ -445,8 +454,9 @@ class MoneyEntries:
         return next((i for i in orders.shown if (tx := orders.parts(i)[1]) is not None and tx.id == entry_id), None)
 
     def receive(self, entry_id: str, lines: Optional[Dict[str, int]], received_on: str, *, revision: Optional[int] = None,
-                request_id: Optional[str] = None) -> Outcome:
-        """Ordered copies arrived. The day is kept with the order as soon as nothing of it is on its way."""
+                request_id: Optional[str] = None, collection: Optional[str] = None) -> Outcome:
+        """Ordered copies arrived. The day is kept with the order as soon as nothing of it is on its way.
+        ``collection``: their cards go there, in the same operation; without it only the ledger knows them."""
         def change(draft: Draft) -> Dict[str, Any]:
             orders = self.purchases._all(draft, to_look=True)
             order_id = self._order_id(orders, entry_id)
@@ -468,8 +478,22 @@ class MoneyEntries:
                 draft.put(KIND, record.id, record)
             return {**done, "id": order_id}
 
-        return self.ledger.run("receive", change, summary=lambda r: f"{r['copies']} ordered copies arrived", request_id=request_id,
-                               payload=[entry_id, lines, received_on, *with_revision(revision)], entity="purchase")
+        payload = [entry_id, lines, received_on, *with_revision(revision)]
+
+        def book(key: Optional[str]) -> Outcome:
+            return self.ledger.run("receive", change, summary=lambda r: f"{r['copies']} ordered copies arrived", request_id=key,
+                                   payload=payload, entity="purchase")
+
+        if collection is None:
+            return book(request_id)
+
+        def prepare(owned: Collection) -> operations.Parts:
+            added = _put_into(owned, self.get(entry_id), lines)
+            # ``copies`` names the scans of an operation there; this one has none.
+            return operations.Parts({"added": added, "copies": []}, f"{added} ordered cards arrived", book, history=("purchase", "update"))
+
+        done = operations.operations.run("receive into collection", prepare, collection=collection, request_id=request_id, payload=[*payload, collection])
+        return Outcome(done.result, done.operation_id, done.replayed)
 
     # ------------------------------------------------------------------ before a sale
     def sale_options(self, item: ItemRef, *, quantity: int, amount: Optional[Amount], costs: Optional[Amount], currency: str,
@@ -545,6 +569,32 @@ def _extras(entry: Entry, tx: Transaction) -> None:
             entry.fees += extra.amount
         else:
             entry.other += extra.amount
+
+
+def _put_into(collection: Collection, entry: Entry, lines: Optional[Mapping[str, int]]) -> int:
+    """The cards that arrived, with what was paid for them and the storage that the import chose."""
+    added = 0
+    for line in entry.lines:
+        count = line.expected if lines is None else lines.get(line.id, 0)
+        if count < 1 or line.item is None or line.item.kind != "card":
+            continue
+        item, tx = line.item, entry.transaction
+        card_id, variant_id = item.key.split("/", 1)
+        code = item.info.get("set_code") or ""
+        name = (item.label or line.label).removesuffix(f" {code}")
+        storage = line.link.get("storage")
+        if storage and all(one.name != storage for one in collection.storage_definitions):
+            collection.storage_definitions.append(StorageDefinition(name=storage))
+        price = None if line.amount is None or tx is None else convert(line.amount * 100, entry.currency, tx.fx_rate)
+        CollectionEditor.apply_change(
+            collection, SimpleNamespace(id=int(card_id), name=name), code,  # type: ignore[arg-type]
+            item.info.get("rarity") or "", item.facets.get("language") or "EN", count, item.facets.get("condition") or "Near Mint",
+            item.facets.get("edition") == "1st", image_id=item.info.get("image_id"), variant_id=variant_id, mode="ADD", storage_location=storage,
+            purchase_price=None if price is None else price / 10_000 / line.quantity, purchase_date=entry.date)
+        added += count
+    if not added:
+        raise ValueError("no card of these goes into a collection; send it without one")
+    return added
 
 
 def _line(line: Line) -> EntryLine:

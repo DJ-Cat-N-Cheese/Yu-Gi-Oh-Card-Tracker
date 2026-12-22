@@ -17,6 +17,7 @@ from src.api.ledger_common import NAMES, IdempotencyKey, _error, call, change_fi
 from src.api.models_money import (
     ArrivedInput, EntriesOut, EntryChange, EntryDetail, EntryInput, SaleOptionsOut, SellerChange, SellerGroup, SellerJoin, SellerOut, SellersOut,
 )
+from src.api.routes_undo import guarded
 from src.core.persistence import CollectionFile
 from src.services import purchases_service as purchases
 from src.services import sales
@@ -94,8 +95,9 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
 
 @router.post("/money/entries/{entry_id}/arrived", response_model=EntryChange)
 async def entry_arrived(entry_id: str, data: ArrivedInput, revision: Optional[int] = None, key: Optional[str] = IdempotencyKey) -> EntryChange:
-    """Ordered copies arrived on this day. 409 if the entry was changed since ``revision``."""
-    return await _changed(await call(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key))
+    """Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``."""
+    return await _changed(await guarded(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key,
+                                          collection=data.collection))
 
 
 @router.get("/money/entries/{entry_id}/documents/{number}", response_class=Response,

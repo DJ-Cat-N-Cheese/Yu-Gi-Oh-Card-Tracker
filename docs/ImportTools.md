@@ -52,7 +52,7 @@ Limits: 20 MB per file and 50,000 rows. A PDF is read in a process of its own wi
 A Cardmarket order (the PDF of a purchase, or its text) is read by **fixed rules only**: the code in `src/services/cardmarket_parser.py`. No AI, no text recognition and no internet connection is involved, so the same document always gives the same lines. `tests/test_shop_orders.py` holds this. A line the rules do not know is shown as `unread`; it is never guessed.
 
 - **Dates:** `order.moments` has when it was `ordered` ("Unpaid" on the document), `paid`, `sent` and `arrived`, with the time as printed, and the `tracking` code. "Not yet" and what is missing are `null`. The purchase itself is dated by the day of the payment.
-- **On its way:** if the document says "Not yet arrived", `options.arrived` starts as `false`: the cards wait until the parcel is marked as arrived. You can switch it before saving.
+- **On its way:** if the document says "Not yet arrived", `options.arrived` starts as `false`: the cards wait until the parcel is marked as arrived (**Arrived** at the order, or `POST /money/entries/{id}/arrived` with `collection`), and then go where the import was to put them. You can switch it before saving.
 - **The same order again:** upload the document again after it was sent or arrived. The draft names the order that is there (`order.duplicate_of`) and what the document newly knows (`order.new_dates`). `POST /imports/{id}/dates` with the `revision` and `base` you looked at adds exactly that; cards and costs never come twice. One undo takes the dates away again. An order that was saved without its number is recognized by its day, seller, copies and prices.
 
 ### Orders from other sites

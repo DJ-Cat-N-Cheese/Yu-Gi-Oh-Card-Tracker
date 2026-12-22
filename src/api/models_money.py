@@ -11,6 +11,7 @@ from typing import Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api.ledger_views import ChangeOut, eur
+from src.core.persistence import CollectionFile
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import convert, format_amount
 from src.services.ledger.service import Amount, LineInput, TransactionInput
@@ -216,6 +217,7 @@ class EntryDetail(EntryRow):
     note: str
     received_on: Optional[str]
     moments: Optional[MomentsOut] = Field(description="Purchases only")
+    goes_into: Optional[str] = Field(description="Purchases with cards on their way: the collection that the import chose, if it still exists")
     seller_id: Optional[str] = Field(description="Purchases with a seller: for `GET /money/sellers/{id}`")
     fx_rate: Optional[str]
     fx_source: Optional[Literal["ecb", "hand", "typed"]] = Field(description="Of the exchange rate: the list (ECB, or entered there by hand), or typed "
@@ -246,6 +248,7 @@ class EntryDetail(EntryRow):
         rate = tx.fx_rate if tx else None
         return cls(
             **EntryRow.fields(entry), revision=tx.revision if tx else mark_of(entry.order) if entry.order else None, reference=entry.reference, note=entry.note, received_on=entry.received_on,
+            goes_into=entry.goes_into,
             seller_id=seller_id(entry.platform, entry.counterparty) if entry.type == "buy" and entry.counterparty.strip() else None,
             moments=MomentsOut.of(entry.moments) if entry.type == "buy" else None,
             fx_rate=rate, fx_source=tx.fx_source if tx else None, fx_day=tx.fx_day if tx else None, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
@@ -279,6 +282,9 @@ class ArrivedInput(BaseModel):
 
     received_on: date_type
     lines: Optional[Dict[str, int]] = Field(None, description="Line id -> copies that arrived; default: everything")
+    collection: Optional[CollectionFile] = Field(None, max_length=200, description=(
+        "The cards that arrived go there too, as one operation with one undo; `goes_into` of the entry says where the import meant them to. "
+        "Without it they only count as received"))
 
 
 class SaleChoiceOut(BaseModel):

@@ -136,3 +136,35 @@ def test_whether_the_parcel_has_arrived_is_preselected(imports):  # noqa: F811
     assert read(imports, SENT, arrived=True).draft.options.arrived  # said by a person
     entry = save(imports, read(imports, SENT)).result["transaction_id"]
     assert sum(line.expected for line in imports._entries().get(entry).lines) == 6
+
+
+def copies_in(imports):  # noqa: F811
+    return {(card.card_id, entry.storage_location, entry.quantity, round(entry.purchase_price or 0, 4), entry.purchase_date)
+            for card in imports.store.load_collection("main.json").cards for variant in card.variants for entry in variant.entries}
+
+
+def test_the_cards_of_a_parcel_wait_and_go_where_the_import_said(imports, service, api):  # noqa: F811
+    def count():
+        return sum(quantity for _, _, quantity, *_ in copies_in(imports))
+
+    before, there = copies_in(imports), count()
+    view = read(imports, SENT, collection="main.json", default_storage="Box")
+    entry = save(imports, view).result["transaction_id"]
+    assert copies_in(imports) == before  # they are on their way
+    shown = api("GET", f"/money/entries/{entry}", scope="read").json()
+    assert shown["goes_into"] == "main.json" and shown["on_the_way"] == 6 and shown["received_on"] is None
+    dragon, knight = shown["line_list"]
+    body = {"received_on": "2026-11-09", "lines": {knight["id"]: 3}, "collection": "main.json"}
+    part = api("POST", f"/money/entries/{entry}/arrived", body, key="a-1", revision=shown["revision"])
+    assert part.status_code == 200, part.text
+    assert api("POST", f"/money/entries/{entry}/arrived", body, key="a-1", revision=shown["revision"]).json()["replayed"]
+    assert copies_in(imports) - before == {(1004, "Box", 3, 1.05, "2026-11-04")}
+    now = part.json()["entry"]
+    assert now["on_the_way"] == 3 and now["goes_into"] == "main.json" and now["received_on"] is None
+    last = api("POST", f"/money/entries/{entry}/arrived", {**body, "lines": None}, revision=now["revision"]).json()
+    assert last["entry"]["on_the_way"] == 0 and last["entry"]["goes_into"] is None and last["entry"]["moments"]["arrived"] == "2026-11-09"
+    assert (1004, "Box", 4, 1.05, "2026-11-04") in copies_in(imports) and count() == there + 6
+    undone = api("POST", "/undo", {"operation_id": last["operation_id"]})
+    assert undone.status_code == 200, undone.text
+    back = api("GET", f"/money/entries/{entry}", scope="read").json()
+    assert back["on_the_way"] == 3 and back["received_on"] is None and count() == there + 3

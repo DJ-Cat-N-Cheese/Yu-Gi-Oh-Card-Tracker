@@ -196,13 +196,19 @@ def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService, products: Pro
                 for day, rows_of_day in sorted(days.items())]
             return {"transaction_id": made[0].id, "products": [p.id for p in created.values()]}
 
-        rows = included(plan)
+        rows, collection = included(plan), options.collection
+
+        def link(p: RowPlan) -> Dict[str, str]:
+            """Where the row is, and for cards on their way where they go once they arrive."""
+            waits = not options.arrived and p.row.kind == "card" and collection
+            return {"import": draft.id, "row": str(p.row.id), **({"into": collection, **({"storage": p.storage} if p.storage else {})} if waits else {})}
+
         head = dict(date=order.date, currency=order.currency, **typed(order.date), platform=order.platform,
                     counterparty=order.seller)
         buy = ledger.prepare(book, TransactionInput(type="buy", reference=order.reference, extras=_extras(draft, plan, amount), lines=[
             LineInput(item=item(p), quantity=p.row.quantity, amount=amount(p.row.line_amount),
                       expected=0 if options.arrived or p.row.kind == "accessory" else p.row.quantity,
-                      link={"import": draft.id, "row": str(p.row.id)}) for p in rows], **head)).model_copy(update={"id": purchase_id})
+                      link=link(p)) for p in rows], **head)).model_copy(update={"id": purchase_id})
         book.put_transaction(buy)
         if order.moments.said():
             book.put(ORDER_TIMES, purchase_id, OrderTimes.at(order.moments, buy.date, None))
