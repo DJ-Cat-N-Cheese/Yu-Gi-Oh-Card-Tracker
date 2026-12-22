@@ -39,6 +39,7 @@ class RowPlan:
     product: Optional[SealedProduct] = None
     products: List[SealedProduct] = field(default_factory=list)  # alternatives
     extras: Optional[int] = None  # this row's share of shipping and fees
+    sets: Tuple[str, ...] = ()  # prices_only: "price", "market", "date"
     refund_share: Optional[int] = None  # what the copies that never arrived cost, as a suggestion
 
     @property
@@ -69,7 +70,7 @@ class Saves:
     removed: int = 0  # cards taken out (replace, subtract)
     removed_stacks: int = 0  # from how many stacks; ``Plan.removals`` names them
     expected: int = 0  # ordered copies recorded as still on their way
-    prices: int = 0  # card entries whose price is set
+    prices: int = 0  # card entries whose price or date is set
     accessories: int = 0  # recorded with the purchase only
     new_products: int = 0
     new_storages: int = 0
@@ -176,7 +177,7 @@ class _Planner:
                         key = (card.card_id, variant.variant_id, entry.condition, entry.language, entry.first_edition,
                                entry.storage_location or None)
                         self.stacks[key] += entry.quantity
-                        self.prices[key].append([entry.purchase_price, entry.market_value, entry.quantity])
+                        self.prices[key].append([entry.purchase_price, entry.market_value, entry.quantity, entry.purchase_date])
         self.before = dict(self.stacks)
         self.sealed = dict(state.sealed_stock)
         self.replaced: Dict[StackKey, int] = Counter()
@@ -215,6 +216,10 @@ class _Planner:
         return sorted((Removal(key[0], key[1], *self.names[key[:2]], *key[2:], count, after.get(key, 0))
                        for key, count in self.before.items() if after.get(key, 0) < count),
                       key=lambda r: (r.name.lower(), r.set_code, r.rarity, r.storage or "", r.condition, r.language, r.first_edition))
+
+    def date(self, row: Row) -> Optional[str]:
+        """The day the copies were bought, if the file says it."""
+        return row.purchase_date or self.draft.order.date
 
     def left(self, row: Row) -> Optional[str]:
         """What happened to copies that never arrived, in words."""
@@ -255,11 +260,11 @@ class _Planner:
         """Rows about the same stack get one common result, once all of them are known."""
         if self.options.mode == "prices_only":
             for rows in self.stack_rows.values():
-                for name in ("unit_amount", "market_amount"):
-                    if len({getattr(p.row, name) for p in rows} - {None}) > 1:
+                for said in ({p.row.unit_amount for p in rows}, {p.row.market_amount for p in rows}, {self.date(p.row) for p in rows}):
+                    if len(said - {None}) > 1:
                         for plan in rows:
                             plan.status = "needs_decision"
-                            plan.reason = f"{len(rows)} rows give different prices for the same copies; leave out all but one."
+                            plan.reason = f"{len(rows)} rows give different prices or dates for the same copies; leave out all but one."
         elif self.options.mode == "replace":
             for key, rows in self.stack_rows.items():
                 before, after = self.before.get(key, 0), self.replaced.get(key, 0)
@@ -340,13 +345,24 @@ class _Planner:
         if mode == "prices_only":
             if not self.before.get(key):
                 out.status, out.reason = "skipped", f"You have no such copy{where}, so there is nothing to price."
-            elif row.unit_amount is None and row.market_amount is None:
+                return out
+            date = self.date(row)
+            if row.unit_amount is None and row.market_amount is None and date is None:
                 out.status, out.reason = "skipped", "The file gives no price."
-            elif row.unit_amount is not None and any(old[0] for old in self.prices.get(key, ())) and not self.options.overwrite_prices:
-                out.status, out.reason = "skipped", "A price is recorded already and is kept."
-            else:
-                out.status, out.reason = "changes", f"Sets the price of {_count(before)}{where}."
-                self.stack_rows[key].append(out)
+                return out
+            held, replace = self.prices.get(key, ()), self.options.overwrite_prices
+            keeps_price = row.unit_amount is not None and not replace and any(old[0] for old in held)
+            out.sets = tuple(name for name, there in (
+                ("price", row.unit_amount is not None and not keeps_price),
+                ("market", row.market_amount is not None and not keeps_price),
+                ("date", date is not None and any(old[3] != date if replace else not old[3] for old in held))) if there)
+            if not out.sets:
+                out.status, out.reason = "skipped", ("A price is recorded already and is kept." if keeps_price
+                                                     else "A date is recorded already and is kept.")
+                return out
+            what = " and ".join(["price"] * bool({"price", "market"} & set(out.sets)) + ["date"] * ("date" in out.sets))
+            out.status, out.reason = "changes", f"Sets the {what} of {_count(before)}{where}."
+            self.stack_rows[key].append(out)
             return out
         if mode == "subtract":
             if before < row.arrived:

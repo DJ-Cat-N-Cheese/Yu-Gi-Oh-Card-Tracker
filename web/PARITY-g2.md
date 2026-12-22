@@ -38,7 +38,8 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 | `get_visible_items`, filters, search | `GET /review/items` | page | R search, Er skipped |
 | `accept_candidate`, `apply_manual_override`, `_accept_scan_choice` | `POST /review/items/{id}/resolve` | page: This one, keys 1 to 9, Search by hand | R, Er an answer, by hand |
 | `_choose_artwork`: choose one | `image_id` in the answer | page: asked after the printing | R artwork, not tested in the browser |
-| `_choose_artwork`: own reference picture, new artwork for a printing | artwork route of the card page (G1) | open: needs G1 | |
+| `_choose_artwork`, `review_artwork.py`: own reference picture | `POST /db/cards/{id}/artworks` (file or link, JPEG, PNG, WebP, GIF, 15 MB): a printing of its own, the other artwork stays | route; the button belongs to the card page (G1) | `test_pictures_api.py` |
+| the same with an artwork the card has already | `POST /db/cards/{id}/variants` with `image_id` | route; card page (G1) | |
 | `skip_focused`, `discard_focused`, `undo_last` | `skip`, `discard`, `POST /review/undo`; new: `reopen` | page: Skip S, Discard, Undo Z | R, A, Er skipped, several |
 | `batch_accept_high_confidence`, `batch_discard_selected`, `_on_batch_resolve_selected_click` | `POST /review/batch` | page: Accept, Select several | R, Er equal cards; Accept only R |
 | `_render_groups_view`, `_discard_group` | `GET /review/groups`, batch | page: The same answer for all N of this card | R, Er equal cards |
@@ -49,21 +50,23 @@ Status "page": built and tested in the browser (Es = `web/e2e/scan/scan.spec.ts`
 New: the edition is asked once per session (`counts.asks_edition`, `same_for_all.first_edition`), on the scan page and in Review. It completes a card only if its picture supports it; otherwise it is the first answer, and one press confirms the whole card. S what is said for all, Es the edition is asked once, Er asked once, one press, a mixed pile.
 
 ## Import (`src/ui/import_tools.py`)
-Ei = `web/e2e/import/import.spec.ts`, D = `tests/test_import_drafts.py`, O = `tests/test_operations.py`, W = `web/src/areas/import/words.test.ts`.
+Asked for by the inventory for the switch (L4), all five there: own column choice with presets; target of orders; filling in empty purchase fields; report of lines that were not understood; undo of an import.
+
+Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the cases of `tests/test_purchase_import_e2e.py` against `POST /imports`), D = `tests/test_import_drafts.py`, O = `tests/test_operations.py`, W = `web/src/areas/import/words.test.ts`.
 
 | Older function | New | Status | Test |
 |---|---|---|---|
 | `handle_upload`, `handle_paste_parse`, `process_json`, `stage_bytes` | `POST /imports`: a stored draft, also after a restart | page: Import, drop a file or paste text | D, Ei a file, text |
 | `reparse_csv`, column mapper, presets | `csv` in `PATCH /imports/{id}` | page: Columns, the first rows show what a choice means | D, Ei columns |
 | `refresh_dry_run`, step 2 summary | `preview`, `saves`, `GET /imports/{id}/rows` | page: Before you save; every row with search, filters, sort | D, Ei rows |
-| target collection, new collection, default storage, storage policy and remap | `options` | page: Save to, More options | D, Ei a file; new collection and remap not tested in the browser |
+| target collection (also of an order), new collection, default storage, storage policy and remap | `options` | page: Save to, More options | D, Ei a file; new collection: Ei; remap not tested in the browser |
 | modes add, replace, subtract; warning | `options.mode`, `GET /imports/{id}/removals` | page: What to do; "View what goes" names every stack | D, Ei replacing |
-| `set_backfill_overwrite`, `commit_backfill` (prices only) | mode `prices_only`, `overwrite_prices` | page: Only add prices | D, W; not tested in the browser |
+| `set_backfill_overwrite`, `commit_backfill`: empty purchase prices and dates | mode `prices_only`, `overwrite_prices` | page: Only prices and dates; the switch also replaces what is there. Not taken over: recording the order as a purchase at the same time, because the ledger would count the copies twice | P, Ei an order for cards that are there |
 | `is_purchase_import`, `records_order`, `set_order_field`, purchase panel | `order`, `record_purchase`, `arrived` | page: the order with its sums, details, postage and fees | D, Ei an order |
 | `handle_review_resolved`, `handle_review_undone` | `PATCH /imports/{id}/rows/{row}` | page: printings as buttons, Find the card, New product, Leave out | D, Ei rows, an order |
-| `commit_import` | `POST /imports/{id}/commit`: one operation or nothing | page: the button says how many copies | O, Ei lost answer, changed meanwhile |
-| `undo_last_import` | `POST /undo` | page: Undo in the message, on the import and in the list | O, Ei undo, two devices |
-| `download_unparsed_report` | rows of the statuses `unread`, `needs_decision` | page: Open rows as a file | not tested in the browser |
+| `commit_import` | `POST /imports/{id}/commit`: one operation or nothing | page: the button says how many copies | O, P, Ei lost answer, changed meanwhile |
+| `undo_last_import` | `POST /undo` | page: Undo in the message, on the import and in the list | O, P, Ei undo, two devices |
+| `download_unparsed_report` | rows of the statuses `unread`, `needs_decision`; `ignored_lines` | page: Open rows as a file, Lines without an article | D, Ei open rows |
 | `handle_merge` (two collections into a third) | with the collections, see `PARITY-g1.md` | not part of the import page | |
 
 New: a price that can be read in two ways is left open and asked, in the file and in the field; several rows are changed together; copies that never came; damaged imports can be thrown away.

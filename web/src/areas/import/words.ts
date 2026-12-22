@@ -25,7 +25,7 @@ export const amount = (price: string, currency: string): string => money(Number(
 export function saveLabel({ options: { mode }, saves, preview }: Pick<Draft, "options" | "saves" | "preview">): string {
   if (mode === "replace") return preview.before === 0 ? `Import ${copies(preview.after)}` : `Replace ${copies(preview.before)}`;
   if (mode === "subtract") return `Take away ${copies(saves.removed)}`;
-  if (mode === "prices_only") return `Add ${some(saves.prices, "price")}`;
+  if (mode === "prices_only") return `Fill in ${some(saves.prices, "stack")}`;
   if (saves.copies > 0) return `Import ${copies(saves.copies)}`;
   return saves.purchase ? "Save the order" : saves.new_storages > 0 ? `Create ${some(saves.new_storages, "storage")}` : "Import";
 }
@@ -34,7 +34,7 @@ export function savedWords(saves: Saves): string {
   const parts = [
     saves.copies > 0 && `${copies(saves.copies)} added`,
     saves.removed > 0 && `${copies(saves.removed)} taken away`,
-    saves.prices > 0 && `${some(saves.prices, "price")} added`,
+    saves.prices > 0 && `${some(saves.prices, "stack")} filled in`,
     saves.expected > 0 && `${copies(saves.expected)} on the way`,
   ].filter(Boolean);
   const text = parts.length > 0 ? parts.join(", ") : saves.purchase ? "Order saved" : "Import saved";

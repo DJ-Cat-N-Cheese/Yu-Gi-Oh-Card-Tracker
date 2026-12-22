@@ -46,7 +46,7 @@ export function Target({ draft }: Props) {
             <option value="add">Add to it</option>
             <option value="replace">Replace everything</option>
             <option value="subtract">Take away</option>
-            <option value="prices_only">Only add prices</option>
+            <option value="prices_only">Only prices and dates</option>
           </Select>
         )}
       </div>
@@ -101,7 +101,7 @@ export function SaveTo({ draft, library }: Props) {
       {adds && named.length > 0 && (
         <div className="import-line"><span>{some(named.length, "storage")} from the file<small>{created.length > 0 ? `${some(created.length, "storage")} will be created` : "All have a place"}</small></span><Button small onClick={() => setMapping(true)}>Change</Button></div>
       )}
-      {options.mode === "prices_only" && <Switch label="Also replace prices that are there already" checked={options.overwrite_prices} onChange={({ target }) => change.run({ draft: { options: { overwrite_prices: target.checked } } })} />}
+      {options.mode === "prices_only" && <Switch label="Also replace prices and dates that are there" checked={options.overwrite_prices} onChange={({ target }) => change.run({ draft: { options: { overwrite_prices: target.checked } } })} />}
       {options.mode === "add" && <Switch label="Record as a purchase" checked={options.record_purchase} onChange={({ target }) => change.run({ draft: { options: { record_purchase: target.checked, ...(!target.checked && { arrived: true }) } } })} />}
       {options.record_purchase && <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => change.run({ draft: { options: { arrived: target.checked } } })} />}
       <NotSavedNote change={change} />
@@ -110,7 +110,7 @@ export function SaveTo({ draft, library }: Props) {
     </div>
   );
   if (isOrder(draft)) return content;
-  return <Fold title={<>More options<small>{adds ? "Storage, purchase" : options.mode === "prices_only" ? "Prices" : "None for this"}</small></>} open={options.record_purchase || created.length > 0}>{content}</Fold>;
+  return <Fold title={<>More options<small>{adds ? "Storage, purchase" : options.mode === "prices_only" ? "Prices and dates" : "None for this"}</small></>} open={options.record_purchase || created.length > 0}>{content}</Fold>;
 }
 
 /** For each storage the file names and the collection lacks: create it, use another one, or none. */

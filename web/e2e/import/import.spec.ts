@@ -301,3 +301,36 @@ test("a damaged import can be thrown away", async ({ page }) => {
   await damaged.getByRole("button", { name: "Discard" }).click();
   await expect(damaged).toBeHidden();
 });
+
+test("an order for cards that are there: only empty prices and dates are filled in", async ({ page }) => {
+  const file = await ownFile(page, "Prices");
+  const there = await makeImport(page, file, "Name;Set code;Rarity;Quantity;Language;Condition;Edition\nCrimson Dragon 3;DS13-EN003;Ultra Rare;2;English;Near Mint;1st Edition\n", {}, "cards.csv");
+  const { revision, base } = (await (await page.request.get(`/api/v1/imports/${there}`)).json()) as { revision: number; base: string };
+  await change(page, "POST", `/imports/${there}/commit`, { revision, base });
+  const id = await makeImport(page, file, order(reference()));
+  await change(page, "PATCH", `/imports/${id}`, { options: { mode: "prices_only", record_purchase: false } });
+  for (const row of [2, 3, 4, 5]) await change(page, "PATCH", `/imports/${id}/rows/${row}`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await expect(rows(page).first()).toContainText("Crimson Dragon 3");
+  await saveButton(page, "Fill in 1 stack").click();
+  await expect(message(page).getByText("1 stack filled in")).toBeVisible();
+  const { cards } = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}`)).json()) as { cards: { variants: { entries: object[] }[] }[] };
+  expect(cards[0]!.variants[0]!.entries).toMatchObject([{ quantity: 2, purchase_price: 3, purchase_date: "2026-11-03" }]);
+});
+
+test("open rows are saved as a file, and a new collection is made for an import", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Open rows"), TABLE);
+  await page.goto(`/import/${id}`);
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Open rows as a file" }).click();
+  expect((await waiting).suggestedFilename()).toBe("open-lines.txt");
+  await page.getByLabel("Save to").selectOption({ label: "New collection" });
+  const dialog = page.getByRole("dialog");
+  const name = `Made here ${test.info().project.name} ${Date.now()}`;
+  await dialog.getByRole("textbox").fill(name);
+  await dialog.getByRole("button", { name: /^Create/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => page.getByLabel("Save to").inputValue()).toContain(name);
+  await saveButton(page, "Import 4 copies").click();
+  await expect.poll(() => copiesIn(page, `${name}.json`)).toBe(4);
+});

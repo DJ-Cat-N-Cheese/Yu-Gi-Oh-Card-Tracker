@@ -73,7 +73,7 @@ function FilePage({ draft, library }: Props) {
             storages.length > 0 && [storages.length === 1 ? "New storage" : "New storages", storages.length > 3 ? number(storages.length) : storages.join(", ")],
             saves.sealed > 0 && ["Sealed products", number(saves.sealed)],
             saves.expected > 0 && ["On the way", number(saves.expected)],
-            saves.prices > 0 && ["Prices", number(saves.prices)],
+            saves.prices > 0 && ["Stacks filled in", number(saves.prices)],
             saves.open_rows > 0 && !draft.block_reason && ["Stay here, undecided", some(saves.open_rows, "row")],
             saves.left_out > 0 && ["Left out", <ButtonLink key="left" look="quiet" small to={`/import/${draft.id}/rows?part=left`}>{some(saves.left_out, "row")}</ButtonLink>],
           ]} />

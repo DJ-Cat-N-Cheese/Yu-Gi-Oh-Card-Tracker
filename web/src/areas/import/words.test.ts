@@ -12,7 +12,7 @@ test("the button says what it does", () => {
   expect(label("replace")).toBe("Replace 5 copies");
   expect(label("replace", {}, 0)).toBe("Import 7 copies"); // there is nothing to replace
   expect(label("subtract", { removed: 2 })).toBe("Take away 2 copies");
-  expect(label("prices_only", { prices: 1 })).toBe("Add 1 price");
+  expect(label("prices_only", { prices: 1 })).toBe("Fill in 1 stack");
 });
 
 test("what was saved, and what is still open", () => {
