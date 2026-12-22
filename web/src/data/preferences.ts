@@ -19,8 +19,13 @@ const merged = (old: Preferences, changes: Preferences): Preferences => ({
   ...old,
   ...changes,
   cards: { ...old.cards, ...changes.cards },
+  decks: { ...old.decks, ...changes.decks },
   new_copies: { ...old.new_copies, ...changes.new_copies },
 });
+
+/** The storages used last, with this one in front; for `remember({ recent_storages: ... })`. */
+export const withStorage = (before: Preferences | undefined, storage: string): string[] =>
+  [storage, ...(before?.recent_storages ?? []).filter((one) => one !== storage)].slice(0, 3);
 
 /**
  * Remembers a choice: `remember({ cards: { owned: true } })`. Shown at once. If the server refuses, the choice

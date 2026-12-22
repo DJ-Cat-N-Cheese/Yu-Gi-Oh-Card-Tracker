@@ -4,12 +4,16 @@ export interface Message {
   text: string;
   /** A failure is read out at once and stays until it is closed. */
   bad: boolean;
+  /** Closes sooner than usual, because nobody has to do anything about it. */
+  brief: boolean;
+  undo: boolean;
   action: { label: string; run: () => void } | undefined;
 }
 
 interface Options {
   bad?: boolean;
-  undo?: () => void;
+  brief?: boolean;
+  undo?: (() => void) | undefined;
   action?: Message["action"];
 }
 
@@ -22,14 +26,22 @@ function set(next: readonly Message[]): void {
   listeners.forEach((listener) => listener());
 }
 
-export function say(text: string, { bad = false, undo, action = undo && { label: "Undo", run: undo } }: Options = {}): number {
+export function say(text: string, { bad = false, brief = false, undo, action = undo && { label: "Undo", run: undo } }: Options = {}): number {
   const id = nextId++;
-  set([...messages, { id, text, bad, action }]);
+  set([...messages, { id, text, bad, brief, undo: undo !== undefined, action }]);
   return id;
 }
 
+export const isOpen = (id: number): boolean => messages.some((message) => message.id === id);
+
+/** An open message that now stands for one more change. Its time starts again, and it is read out as the newest. */
+export function sayInstead(id: number, text: string, undo: () => void): void {
+  const old = messages.find((message) => message.id === id);
+  if (old) set([...messages.filter((message) => message !== old), { ...old, text, undo: true, action: { label: "Undo", run: undo } }]);
+}
+
 export function closeMessage(id: number): void {
-  if (messages.some((message) => message.id === id)) set(messages.filter((message) => message.id !== id));
+  if (isOpen(id)) set(messages.filter((message) => message.id !== id));
 }
 
 export const messageStore = {

@@ -1,9 +1,17 @@
 """Start OpenYuGi: ``python main.py [--host H] [--port P] [--no-browser]``."""
 
+import sys
+
+if __name__ == "__main__" and sys.argv[1:2] == ["--read-pdf"]:
+    # The packaged app starts itself to read a PDF (src/services/import_drafts/pdf.py). Before every other import.
+    from src.services.import_drafts import pdf_child
+
+    pdf_child.run(sys.argv[2:])
+    sys.exit()
+
 import argparse
 import multiprocessing
 import os
-import sys
 import threading
 import webbrowser
 

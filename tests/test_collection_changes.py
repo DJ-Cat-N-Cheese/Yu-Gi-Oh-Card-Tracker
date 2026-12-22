@@ -11,6 +11,7 @@ from src.core.models import (ApiCard, Collection, CollectionCard, CollectionEntr
                              StorageDefinition)
 from src.core.persistence import PersistenceManager
 from src.core.utils import generate_variant_id
+from src.services.operations import operations
 from tests.web_helpers import server  # noqa: F401
 
 CARDS = {1: "Test Dragon", 2: "Test Trap"}
@@ -211,6 +212,7 @@ def test_agents_may_replace_a_deck_without_a_revision(app):
 @pytest.fixture
 def log(app, tmp_path, monkeypatch):
     monkeypatch.setattr(changelog_manager, "data_dir", str(tmp_path / "changelogs"))
+    monkeypatch.setattr(operations, "store", app.pm)
 
 
 def _undo(app, change, status=200):
@@ -233,7 +235,7 @@ def test_a_removed_stack_comes_back_with_everything_it_had(app, log):
     assert _stacks(app) == {}
     assert _undo(app, removed)["undone_operation_id"] == removed["undo_id"]
     assert _stacks(app)[(1, None)].model_dump() == before
-    assert _undo(app, removed, 404)["code"] == "not_found"  # once is enough
+    assert _undo(app, removed, 409)["code"] == "already_undone"  # once is enough
     assert _stacks(app)[(1, None)].quantity == 2
 
 
@@ -248,11 +250,11 @@ def test_an_earlier_change_can_be_undone_and_later_ones_stay(app, log):
 def test_an_undo_that_would_lose_cards_is_refused(app, log):
     added = _change(app, "POST", "/cards", {**ENTRY, "quantity": 3})
     _change(app, "PATCH", "/entries", {"entry": ENTRY, "changes": {"quantity": 1}})
-    assert _undo(app, added, 409)["code"] == "undo_refused"
+    assert _undo(app, added, 409)["code"] == "conflict"
     assert _stacks(app)[(1, None)].quantity == 1
 
 
 def test_undo_takes_only_ids_that_it_gave(app, log):
     for wrong in ("Main.json", "Main.json#x", "../Main.json#1", "None.json#1", "Main.json#12345"):
         answer = app.client.post("/api/v1/undo", json={"operation_id": wrong})
-        assert answer.status_code in (400, 404), wrong
+        assert answer.status_code in (400, 404, 409, 422), wrong

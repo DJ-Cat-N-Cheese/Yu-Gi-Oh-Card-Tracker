@@ -339,6 +339,8 @@ def test_all_new_routes_are_listed_in_the_scope_table():
     assert present, "no area routes found"
     # The catalog area (#591) keeps its own scope table, tested in tests/test_catalog_overlay.py.
     from tests.test_catalog_overlay import CATALOG_SCOPE_TABLE
+    # Ledger, sealed products and openings: tests/test_ledger_api.py.
+    from tests.test_ledger_api import LEDGER_SCOPE_TABLE
 
-    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) == set()
+    assert present - PRE_571_ROUTES - listed - set(CATALOG_SCOPE_TABLE) - set(LEDGER_SCOPE_TABLE) == set()
     assert listed - present == set(), "ROUTES names a route that does not exist"

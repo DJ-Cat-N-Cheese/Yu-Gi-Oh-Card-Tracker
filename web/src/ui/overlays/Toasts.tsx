@@ -1,10 +1,11 @@
 import { Toast } from "@base-ui/react/toast";
-import { useEffect, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
 
 import { Icon } from "../Icon";
 import { closeMessage, type Message } from "../say";
 
 const SHOWN_MS = 5000;
+const BRIEF_MS = 3000;
 const WITH_UNDO_MS = 8000; // time to read, decide and get there. The library waits while the pointer or the focus is on a message
 
 export function Toasts({ messages }: { messages: readonly Message[] }) {
@@ -15,30 +16,39 @@ export function Toasts({ messages }: { messages: readonly Message[] }) {
   );
 }
 
+const timeOf = ({ bad, brief, action }: Message): number => (bad ? 0 : action ? WITH_UNDO_MS : brief ? BRIEF_MS : SHOWN_MS);
+
 function List({ messages }: { messages: readonly Message[] }) {
-  const { toasts, add, close } = Toast.useToastManager<Message>();
-  const shown = useRef(new Set<number>());
+  const { toasts, add, update, close } = Toast.useToastManager<Message>();
+  const viewport = useRef<HTMLDivElement>(null);
+  const shown = useRef(new Map<number, Message>());
+  useFocusByKey(viewport);
   useEffect(() => {
-    const now = new Set(messages.map((message) => message.id));
-    for (const id of shown.current) if (!now.has(id)) close(String(id));
+    const now = new Map(messages.map((message) => [message.id, message]));
+    for (const id of shown.current.keys()) if (!now.has(id)) close(String(id));
     for (const message of messages) {
-      if (shown.current.has(message.id)) continue;
+      const before = shown.current.get(message.id);
+      if (before === message) continue;
+      if (before) {
+        update(String(message.id), { title: message.text, data: message, timeout: timeOf(message) });
+        continue;
+      }
       add({
         id: String(message.id),
         title: message.text,
         data: message,
-        timeout: message.bad ? 0 : message.action ? WITH_UNDO_MS : SHOWN_MS,
+        timeout: timeOf(message),
         onClose: () => closeMessage(message.id),
       });
     }
     shown.current = now;
-  }, [messages, add, close]);
+  }, [messages, add, update, close]);
 
   return (
     <Toast.Portal>
       {/* Read out by the areas in Messages.tsx, so not a second time here. The library hides the close button of a
           stack until it is opened; here all messages are always open. */}
-      <Toast.Viewport className="msgs" aria-live="off" aria-label="Messages">
+      <Toast.Viewport ref={viewport} className="msgs" aria-live="off" aria-label="Messages">
         {toasts.map((toast) => (
           <Toast.Root key={toast.id} toast={toast} className={toast.data?.bad ? "toast toast--bad" : "toast"} swipeDirection={["down", "right"]}>
             {toast.data?.bad && <Icon name="warning" />}
@@ -62,4 +72,26 @@ function List({ messages }: { messages: readonly Message[] }) {
       </Toast.Viewport>
     </Toast.Portal>
   );
+}
+
+/** F6 goes to the button of the newest message, and back to where the focus was. The library only knows the way there. */
+function useFocusByKey(viewport: RefObject<HTMLDivElement | null>): void {
+  useEffect(() => {
+    let before: Element | null = null;
+    const onKey = (event: KeyboardEvent) => {
+      const list = viewport.current;
+      const newest = list?.querySelector<HTMLElement>(".toast:not([data-ending-style]) .toast-action");
+      if (event.key !== "F6" || !list || !newest) return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (list.contains(document.activeElement)) {
+        if (before instanceof HTMLElement) before.focus({ preventScroll: true });
+      } else {
+        before = document.activeElement;
+        newest.focus({ preventScroll: true });
+      }
+    };
+    window.addEventListener("keydown", onKey, { capture: true });
+    return () => window.removeEventListener("keydown", onKey, { capture: true });
+  }, [viewport]);
 }

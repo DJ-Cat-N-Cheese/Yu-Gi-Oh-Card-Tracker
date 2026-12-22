@@ -57,7 +57,7 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
     send: (body, once) =>
       takeChange(take(api.PATCH("/api/v1/collections/{filename}/entries", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once }))),
     onSaved: (saved, { changes }) => {
-      if (changes.quantity === 0) sayDone(client, `${name} removed`, saved);
+      if (changes.quantity === 0) sayDone(client, `${name} removed`, saved, { kind: "removed", count: 1, all: (count) => `${count} removed` });
       else rememberDone(client, saved);
       savedStep.current = latestStep.current && { ...latestStep.current, now: changes.quantity! };
       const now = latest.current;

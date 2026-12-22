@@ -1,14 +1,12 @@
 import { useEffect, useState } from "react";
 
 import { IconButton } from "../ui/Button";
-import { Dialog } from "../ui/Dialog";
-import { SearchInput } from "../ui/Field";
+import { Dialog, Waiting } from "../ui/Dialog";
 import { Icon } from "../ui/Icon";
 import { loadLater } from "../ui/loadLater";
-import { Note } from "../ui/Note";
 
 /** Fetched when somebody reaches for the search; a finger or the mouse is there a moment before the click. */
-const { start: loadQuickSearch, useLater: useQuickSearch } = loadLater(() => import("./QuickSearchList"));
+export const { start: loadQuickSearch, useLater: useQuickSearch } = loadLater(() => import("./QuickSearchList"));
 
 const PLACEHOLDER = "Find a card, set or page";
 const ahead = () => void loadQuickSearch();
@@ -48,11 +46,13 @@ export function QuickSearch({ look }: { look: "field" | "icon" }) {
       ) : (
         <IconButton icon="search" label="Search" aria-haspopup="dialog" onClick={show} onPointerEnter={ahead} onFocus={ahead} />
       )}
-      <Dialog open={open} onClose={() => setOpen(false)} title="Search" bare>
-        {module ? <module.QuickSearchList label={PLACEHOLDER} text={text} onText={setText} onDone={() => setOpen(false)} />
-          : failed ? <Note kind="bad">The search could not be loaded. Reload the page.</Note>
-            : <SearchInput label={PLACEHOLDER} value={text} onChange={setText} />}
-      </Dialog>
+      {module ? (
+        <Dialog open={open} onClose={() => setOpen(false)} title="Search" bare>
+          <module.QuickSearchList label={PLACEHOLDER} text={text} onText={setText} onDone={() => setOpen(false)} />
+        </Dialog>
+      ) : (
+        open && <Waiting title="Search" failed={failed} onClose={() => setOpen(false)} />
+      )}
     </>
   );
 }

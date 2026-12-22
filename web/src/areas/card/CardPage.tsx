@@ -9,12 +9,14 @@ import { cardPicture, printingParams } from "../../data/addresses";
 import { manifestQuery, textsQuery } from "../../data/catalog";
 import { openPrinting, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { copiesOf, entryOf, groupOf, type Library, printingName, printingPrice } from "../../data/library";
+import { useUndoEntry } from "../../data/lastUndo";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Bone, Loading } from "../../ui/Loading";
 import { loadLater } from "../../ui/loadLater";
+import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
@@ -71,9 +73,11 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const { cards, printings, rarities } = library;
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
+  const undo = useUndoEntry();
   const code = params.get("code");
   const image = params.get("image");
   const printing = openPrinting(library, card, code ? { code, rarity: params.get("rarity") ?? "", image: image ? Number(image) : null } : undefined);
+  const isChosen = printing >= 0 && params.get("by") !== "card" && `${printingParams(printingName(library, printing))}` === `${params}`;
   const show = (next: number) => setParams(printingParams(printingName(library, next)), { replace: true, preventScrollReset: true });
 
   const name = cards.name[card]!;
@@ -98,6 +102,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
       {file && printing >= 0 && (
         <div className="card-actions">
           <Button look="main" onClick={() => setAdding(true)}><Icon name="plus" />Add copy</Button>
+          <MenuButton label="More" entries={[undo]} />
         </div>
       )}
       <Tabs
@@ -122,7 +127,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
         ]}
       />
       {printing >= 0 && <Prices key={printing} library={library} card={card} printing={printing} />}
-      {file && printing >= 0 && <AddCopyDialog open={adding} onClose={() => setAdding(false)} library={library} file={file} card={card} printing={printing} />}
+      {file && printing >= 0 && <AddCopyDialog open={adding} onClose={() => setAdding(false)} library={library} file={file} card={card} printing={isChosen ? printing : undefined} />}
     </Page>
   );
 }

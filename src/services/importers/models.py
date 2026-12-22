@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from enum import Enum
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 from pydantic import BaseModel, Field
 
 from src.core.constants import CARD_CONDITIONS, RARITY_ABBREVIATIONS
@@ -130,7 +130,7 @@ _RARITY_ALIAS_MAP.update({
     "pgr": "Premium Gold Rare",
     "gscr": "Gold Secret Rare",
     "gur": "Gold Rare",
-    "spr": "Short Print",
+    "spr": "Super Parallel Rare",  # as in the card catalog; a Short Print is SP
     "sp": "Short Print",
 })
 
@@ -177,6 +177,28 @@ def normalize_rarity(raw: Optional[str]) -> str:
     if mapped:
         return mapped
     return unwrapped
+
+
+def matching_rarities(said: str, known: Iterable[str]) -> List[str]:
+    """Which of the ``known`` rarities a file means by ``said``; empty: ask.
+
+    Whole names after known abbreviations, never parts of them: "Rare" is part of "Ultra Rare", and
+    "Ultra" of "Ultra Parallel Rare", but they are other cards. Two spellings are allowed on top: a
+    name without its final "Rare" ("Ultra"), and "Common / Short Print", which is the Common, or the
+    Short Print if no Common is known. If both are known, the file does not say which one it is.
+    """
+    def plain(rarity: str) -> str:
+        return " ".join(normalize_rarity(rarity).lower().replace("\u2019", "'").split())
+
+    names: Dict[str, List[str]] = {}
+    for rarity in known:
+        names.setdefault(plain(rarity), []).append(rarity)
+    wanted = plain(said)
+    if wanted in names:
+        return names[wanted]
+    if sorted(part.strip() for part in wanted.split("/")) == ["common", "short print"]:
+        return [] if "common" in names and "short print" in names else names.get("common") or names.get("short print") or []
+    return names.get(f"{wanted} rare", []) if wanted else []
 
 
 def parse_price(raw: Any) -> Optional[float]:

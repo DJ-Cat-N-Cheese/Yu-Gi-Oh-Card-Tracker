@@ -13,6 +13,7 @@ import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, Select } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
+import { fieldsReady, useField } from "../../ui/useField";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
 
@@ -20,8 +21,8 @@ interface AddCopyProps {
   library: Library;
   file: string;
   card: number;
-  /** The one the page shows. */
-  printing: number;
+  /** Only if somebody opened the page from exactly this printing or chose it there; otherwise the choice is open. */
+  printing: number | undefined;
 }
 
 /** Adds copies of a card. The window stays open until they are saved. */
@@ -50,7 +51,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const client = useQueryClient();
   const last = usePreferences()?.new_copies;
   const remember = useRememberChoice();
-  const [chosen, setChosen] = useState(printing);
+  const chosen = useField(printing === undefined ? "" : `${printing}`, (value) => (value ? undefined : "Choose the printing you have"));
   const [language, setLanguage] = useState(last?.language ?? "EN");
   const [condition, setCondition] = useState(last?.condition ?? BEST_KNOWN);
   const [first, setFirst] = useState(false); // never preselected: it is worth money and easily overlooked
@@ -61,14 +62,15 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
       takeChange(take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename: file }, query: { response: "summary" } }, body, headers: once }))),
     onSaved: (saved, { quantity: added, storage_location: place }) => {
       onBusy(false);
-      sayDone(client, `${counted(added, "copy")} added${place ? ` to ${place}` : ""}`, saved);
+      sayDone(client, `${counted(added, "copy")} added${place ? ` to ${place}` : ""}`, saved, { kind: "added", count: added, all: (count) => `${counted(count, "copy")} added` });
       onDone();
     },
     onNotSaved: () => onBusy(false),
   });
-  const submit = (event: FormEvent) => {
+  const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const { code, rarity, image } = printingName(library, chosen);
+    if (!fieldsReady(event.currentTarget, [chosen])) return;
+    const { code, rarity, image } = printingName(library, Number(chosen.value));
     onBusy(true);
     remember({ new_copies: { language, condition, storage: storage || null } });
     add.run({
@@ -78,7 +80,8 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   };
   return (
     <form id={id} className="card-add" onSubmit={submit}>
-      <Select label="Printing" value={chosen} onChange={(event) => setChosen(Number(event.target.value))}>
+      <Select label="Printing" value={chosen.value} error={chosen.props.error} onChange={(event) => chosen.set(event.target.value)}>
+        {printing === undefined && <option value="" disabled>Choose a printing</option>}
         {[...groupOf(library.printingsOfCard, card)].map((one) => {
           const { code, rarity, image } = printingName(library, one);
           const art = cards.images[card]!.indexOf(image ?? -1);

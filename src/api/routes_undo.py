@@ -1,51 +1,195 @@
-"""Taking back one change: ``POST /api/v1/undo``.
-
-For now only changes of a collection. The operations service adds the ledger and imports with the same request
-and answer; its route then replaces this one.
+"""Undo API: ``/api/v1/undo``. One undo per action, whatever stores it changed. And operations that a
+crash or another program left for the owner to decide: ``/api/v1/operations``.
 """
 
 from __future__ import annotations
 
-from typing import Optional
+from datetime import datetime, timezone
+from typing import Any, Callable, Dict, List, Literal, Optional, TypeVar
 
+from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api import common
-from src.api.common import make_router
-from src.api.errors import ApiError
-from src.core.changelog_manager import changelog_manager
-from src.core.persistence import SaveConflictError
-from src.services.async_utils import io_bound
+from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router
+from src.core.persistence import SaveConflictError, sanitize_collection_filename
+from src.services import operations as combined
+from src.services.ledger.process_lock import LockTimeout
+from src.services.ledger.service import CombinedOperation, ConflictError, NotFoundError
 from src.services.undo_service import UndoError, UndoService
 
-router = make_router("undo")
+T = TypeVar("T")
+router = ledger_router("undo")
+
+
+class UndoEntry(BaseModel):
+    id: str = Field(description="For ``operation_id``")
+    at: str
+    summary: str
+    affects: List[Literal["collection", "ledger", "import"]]
+    possible: bool = Field(description="Whether it can be tried. Later changes that build on it can still refuse it")
+    reason: str = Field("", description="Why not")
+
+
+class UndoList(BaseModel):
+    operations: List[UndoEntry]
 
 
 class UndoRequest(BaseModel):
+    """One of the two: a certain action, or the latest one of a scope."""
+
     model_config = ConfigDict(extra="forbid")
 
-    operation_id: str = Field(..., max_length=300, description="`undo_id` from the answer to the change")
+    operation_id: Optional[str] = Field(None, max_length=300)
+    scope: Optional[str] = Field(None, max_length=300, description="collection:<file> or ledger")
 
 
 class UndoDone(BaseModel):
     undone_operation_id: str
     operation_id: Optional[str]
     summary: str
+    replayed: bool = False
+    warnings: List[str] = Field(default_factory=list)
+
+
+class PendingOperation(BaseModel):
+    id: str
+    at: str
+    summary: str
+    collection: Optional[str]
+    problem: Optional[str] = Field(description="Why it waits for you; null: it is finished as soon as possible")
+
+
+class PendingList(BaseModel):
+    operations: List[PendingOperation]
+
+
+class Decision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    choice: Literal["keep", "take_back"] = Field(
+        description="keep: the collection stays as it is now, the ledger entry too. take_back: the ledger entry is undone, and "
+                    "every stack that still is as the operation left it goes back")
+
+
+async def guarded(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+    """``call`` plus the errors of combined operations."""
+    def work() -> T:
+        try:
+            return func(*args, **kwargs)
+        except (UndoError, SaveConflictError) as exc:
+            raise ConflictError(str(exc)) from None
+        except combined.OperationPending as exc:
+            raise _error(503, "operation_pending", str(exc)) from None
+        except LockTimeout as exc:
+            raise _error(503, "busy", str(exc)) from None
+        except OSError as exc:
+            raise _error(507, "not_saved", f"nothing was saved: {exc.strerror or exc}") from None
+
+    return await call(work)
+
+
+def _time(seconds: float) -> str:
+    return datetime.fromtimestamp(seconds, timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def _affects(record: Dict[str, Any]) -> List[str]:
+    return [name for name, there in (("collection", record["collection"]), ("ledger", record["ledger"]),
+                                     ("import", record["subject"].startswith("import:"))) if there]
+
+
+def _of_collection(filename: str, limit: int) -> List[UndoEntry]:
+    known = {r["id"]: r for r in combined.operations.list(limit=1_000_000)}
+    out = []
+    for entry in reversed(combined.operations.changelog.load_history(filename)[-limit:]):
+        operation = known.get(entry.get("operation_id") or "")
+        card = entry.get("card_data") or {}
+        text = entry.get("description") or f"{entry.get('action', '').capitalize()} {entry.get('quantity')} {card.get('name') or ''}".strip()
+        out.append(UndoEntry(id=operation["id"] if operation else f"{filename}#{entry.get('id')}", at=_time(entry.get("timestamp") or 0),
+                             summary=text, affects=_affects(operation) if operation else ["collection"], possible=True))
+    return out
+
+
+def _of_ledger(limit: int) -> List[UndoEntry]:
+    known = {r["id"]: r for r in combined.operations.list(limit=1_000_000)}
+    out = []
+    for row in combined.operations.ledger.operations(limit):
+        if row["undone"] or row["undoes"]:
+            continue
+        operation = known.get(combined.operations.ledger.combined_id(row["id"]) or "")
+        out.append(UndoEntry(id=operation["id"] if operation else row["id"], at=row["at"], summary=row["summary"] or row["name"],
+                             affects=_affects(operation) if operation else ["ledger"], possible=True))
+    return out
+
+
+@router.get("/undo", response_model=UndoList)
+async def list_undo(scope: str = Query(description="collection:<file> or ledger"), limit: int = Query(20, ge=1, le=200)) -> UndoList:
+    """What can be undone, newest first."""
+    kind, _, name = scope.partition(":")
+    if kind == "collection" and name:
+        return UndoList(operations=await guarded(lambda: _of_collection(sanitize_collection_filename(name), limit)))
+    if scope == "ledger":
+        return UndoList(operations=await guarded(_of_ledger, limit))
+    raise _error(422, "invalid", "scope must be collection:<file> or ledger")
+
+
+def _undo(data: UndoRequest, key: Optional[str]) -> UndoDone:
+    if (data.operation_id is None) == (data.scope is None):
+        raise ValueError("send either operation_id or scope")
+    service, target = combined.operations, data.operation_id
+    if data.scope is not None:
+        kind, _, name = data.scope.partition(":")
+        if kind == "collection" and name:
+            name = sanitize_collection_filename(name)
+            last = service.changelog.get_last_change(name)
+            if last is None:
+                raise NotFoundError("there is nothing to undo")
+            target = last.get("operation_id") or f"{name}#{last['id']}"
+        elif data.scope != "ledger":
+            raise ValueError("scope must be collection:<file> or ledger")
+    if target and "#" in target:
+        name, _, change = target.rpartition("#")
+        if not change.isdigit():
+            raise NotFoundError(f"operation {target} not found")
+        done = UndoService.undo_change(service.store, service.changelog, sanitize_collection_filename(name), int(change))
+        if done is None:
+            name = sanitize_collection_filename(name)
+            if any(entry.get("undoes") == int(change) for entry in service.changelog.load_raw_history(name)):
+                raise _error(409, "already_undone", "this change is undone already")
+            raise NotFoundError("this change is not known here")
+        return UndoDone(undone_operation_id=target, operation_id=None, summary=done[0].get("description") or "Last change")
+    return undo_entry(target, key)
+
+
+def undo_entry(target: Optional[str], key: Optional[str]) -> UndoDone:
+    """Undo a ledger entry, or the whole operation it is a part of. ``None``: the latest of the ledger."""
+    service = combined.operations
+    if target is None or not target.startswith("co-"):
+        try:
+            done = service.ledger.undo(target, request_id=key)
+            return UndoDone(undone_operation_id=done.result["id"], operation_id=done.operation_id, summary=done.result["undone"],
+                            replayed=done.replayed, warnings=done.warnings)
+        except CombinedOperation as exc:
+            target = exc.combined_id
+    whole = service.undo(target, request_id=key)
+    return UndoDone(undone_operation_id=whole.result["id"], operation_id=whole.operation_id, summary=whole.result["undone"],
+                    replayed=whole.replayed, warnings=whole.warnings)
 
 
 @router.post("/undo", response_model=UndoDone)
-async def undo(request: UndoRequest) -> UndoDone:
-    """Take back one change completely, also if others came after it, or nothing (409 with the reason)."""
-    name, _, change = request.operation_id.rpartition("#")
-    if not change.isdigit():
-        raise ApiError(404, "This change is not known here.", "not_found", field="operation_id")
-    filename = common.safe_collection_filename(name)
-    try:
-        done = await io_bound(UndoService.undo_change, common.persistence_manager(), changelog_manager, filename, int(change))
-    except (UndoError, SaveConflictError) as exc:
-        raise ApiError(409, str(exc), "undo_refused") from exc
-    except FileNotFoundError:
-        raise ApiError(404, "The collection of this change is gone.", "not_found") from None
-    if done is None:
-        raise ApiError(404, "This change was undone before, or it is not known here.", "not_found")
-    return UndoDone(undone_operation_id=request.operation_id, operation_id=None, summary=done[0].get("description") or "Change undone")
+async def undo(data: UndoRequest, key: Optional[str] = IdempotencyKey) -> UndoDone:
+    """Take back one action completely: collection, ledger and import together, or nothing (409 with the reason)."""
+    return await guarded(_undo, data, key)
+
+
+@router.get("/operations/pending", response_model=PendingList)
+async def pending_operations() -> PendingList:
+    """Actions that were interrupted and are not finished. Normally there are none."""
+    rows = await guarded(combined.operations.pending)
+    return PendingList(operations=[PendingOperation(problem=r.get("problem"), **{k: r[k] for k in ("id", "at", "summary", "collection")})
+                                   for r in rows])
+
+
+@router.post("/operations/{operation_id}/resolve", status_code=204)
+async def resolve_operation(operation_id: str, data: Decision) -> None:
+    """Decide about an interrupted action whose cards were changed by something else in the meantime."""
+    await guarded(combined.operations.resolve, operation_id, data.choice)

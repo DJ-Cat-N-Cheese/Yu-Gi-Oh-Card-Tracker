@@ -12,7 +12,7 @@ test("two pages and an agent change the same collection, and everybody sees ever
   const file = await ownCollection(page, "Shared", [COPY]);
   await openSignedIn(page, "/dev/components?part=library");
   const other = await context.newPage();
-  await openSignedIn(other, "/dev/components?part=library");
+  await other.goto("/dev/components?part=library"); // the same browser, so it is signed in; signing in again would end the session of the first page
   for (const each of [page, other]) await expect(figures(each)).toContainText("1 copy");
   let loaded = 0;
   for (const each of [page, other]) each.on("request", (request) => void (loaded += request.url().endsWith("/compact") ? 1 : 0));
