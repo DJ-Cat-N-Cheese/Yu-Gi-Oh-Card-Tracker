@@ -1321,6 +1321,110 @@
         }
       }
     },
+    "/api/v1/db/overlay/last-good": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Use Last Good Copy",
+        "description": "Uses the last good copy of the own changes instead of a damaged ``overlay.json``. The damaged file stays beside\nit. Cards are updated again then.",
+        "operationId": "use_last_good_copy_api_v1_db_overlay_last_good_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoodCopyUsed"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/db/overlay/last-good/undo": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Undo Last Good Copy",
+        "description": "Puts the damaged file back. 409 if own changes were made since.",
+        "operationId": "undo_last_good_copy_api_v1_db_overlay_last_good_undo_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoodCopyUsed"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoodCopyUsed"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/db/update": {
       "get": {
         "tags": [
@@ -32835,6 +32939,61 @@
         ],
         "title": "GoBack"
       },
+      "GoodCopy": {
+        "properties": {
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At",
+            "description": "Of the last change in it"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing",
+            "description": "Changes in the history that are not in it, at most 200"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards",
+            "description": "Cards with own changes"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "at",
+          "missing",
+          "cards"
+        ],
+        "title": "GoodCopy",
+        "description": "The last good copy of the own changes, for a damaged ``overlay.json``."
+      },
+      "GoodCopyUsed": {
+        "properties": {
+          "kept": {
+            "type": "string",
+            "title": "Kept",
+            "description": "The damaged file, in data/db/"
+          },
+          "used_at": {
+            "type": "string",
+            "title": "Used At"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "kept",
+          "used_at"
+        ],
+        "title": "GoodCopyUsed"
+      },
       "HandTraps": {
         "properties": {
           "copies": {
@@ -35757,6 +35916,17 @@
               }
             ],
             "title": "Overlay Error"
+          },
+          "good_copy": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/GoodCopy"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with a damaged file. Null: there is none"
           },
           "report_available": {
             "type": "boolean",

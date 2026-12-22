@@ -336,7 +336,8 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | --- | --- |
 | `GET /api/v1/db/overlay`, `GET /api/v1/db/overlay/summary` | The overlay document (for export/backups) and counts of local edits |
 | `PUT /api/v1/db/overlay` | Validate, replace and apply the overlay (e.g. from a backup) |
-| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`, `failed`) |
+| `POST /api/v1/db/overlay/last-good` (admin) | Use the last good copy instead of a damaged `overlay.json`; `/undo` with the answer as the body puts it back |
+| `GET /api/v1/db/overlay/migration` | One-time migration status (`pending`, `deferred`, `done`, `failed`); `good_copy` if `overlay.json` is damaged |
 | `GET /api/v1/db/overlay/migration/report` (admin) | What the migration kept, with items to review |
 | `GET /api/v1/db/overlay/migration/kept` (admin) | The same by kind, for people: own values beside those of the source, and whether they are still in use |
 | `POST /api/v1/db/overlay/migration` | Run the migration now (`503` while upstream is unreachable) |

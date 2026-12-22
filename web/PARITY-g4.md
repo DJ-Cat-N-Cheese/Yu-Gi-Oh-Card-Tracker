@@ -49,7 +49,7 @@ J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation
 | Change name, text, type, values; add, change, delete a printing; picture of a printing; Cardmarket address | Card catalog, the chosen card or printing | done, C |
 | Order and tiles or list are remembered (C-26, C-27) | Card catalog, for each list; `useChoice` | done, C |
 | Add artwork from a file, a link or the clipboard, with another file for the large view (C-28, C-29) | Card catalog, Add artwork; as on the card page | done, C, `tests/test_catalog_edits.py` |
-| The file with the own changes is damaged, refreshing waits (C-25) | Note on Card catalog and Updates | done, U |
+| The file with the own changes is damaged, refreshing waits (C-25) | Note on Card catalog and Updates, "Use the last good copy" with Undo | done, U |
 | One picture for several printings, new printings with another picture | Card catalog, the chosen card or printing | done, C |
 | Rename the start of a set code, add a rarity to a whole set, delete a set | Card catalog, Sets | done, C |
 | Import prices: YGOPRODeck, Cardmarket price file and product list, local files, address of a product | Updates, Do it by hand; Cardmarket and YGOPRODeck prices also come by themselves | open: foundation |

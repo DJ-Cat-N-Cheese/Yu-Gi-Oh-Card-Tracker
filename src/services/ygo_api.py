@@ -1,4 +1,5 @@
 import requests  # noqa: F401  (tests patch requests.get here; requests go through sources.fetch)
+from datetime import datetime, timedelta
 import json
 try:
     import orjson
@@ -237,11 +238,44 @@ class YugiohService:
         """The whole overlay document (all languages), e.g. for backups."""
         return self.overlay.load()
 
-    async def import_overlay(self, doc: Dict[str, Any]) -> Dict[str, Any]:
+    def _good_copy(self) -> Optional[Dict[str, Any]]:
+        """For the message about a damaged file: from when the last good copy is, and what is missing in it."""
+        doc = self.overlay.good_copy()
+        if doc is None:
+            return None
+        at = doc["updated_at"]
+        try:  # the copy is written with every change, so usually there is none
+            written = datetime.fromisoformat(at.replace("Z", "+00:00")) + timedelta(seconds=2) if at else None  # and its entry
+            missing = {entry["timestamp"] for entry in audit.query(entity_type="catalog_overlay", since=at, limit=200)["items"]
+                       if datetime.fromisoformat(entry["timestamp"].replace("Z", "+00:00")) > written} if written else set()
+        except (OSError, ValueError):
+            missing = set()
+        return {"at": at, "missing": len(missing), "cards": sum(len(one["cards"]) for one in doc["languages"].values())}
+
+    async def use_good_overlay(self) -> Dict[str, str]:
+        """The last good copy takes the place of a damaged ``overlay.json``. ``LookupError``: it is not damaged, or there
+        is no copy. The answer is for :meth:`undo_good_overlay`."""
+        doc = await self._run_off_loop(self.overlay.good_copy)
+        if doc is None:
+            raise LookupError("There is no good copy")
+        done: Dict[str, str] = {}
+        await self.import_overlay(doc, lambda: done.update(self.overlay.put_good_back()))
+        return done
+
+    async def undo_good_overlay(self, kept: str, used_at: str) -> None:
+        """The damaged file again. What is shown stays the same: it comes from the same copy."""
+        async with contextlib.AsyncExitStack() as stack:
+            for lang in sorted(self._cards_cache):
+                await stack.enter_async_context(self._catalog_write(lang))
+            await self._run_off_loop(self.overlay.put_damaged_back, kept, used_at)
+            self.overlay_error = await self._run_off_loop(self.overlay.damage)
+            await self._run_off_loop(lambda: audit.record("catalog", "overlay", "undo", summary="Undo: last good copy of the own card changes used"))
+
+    async def import_overlay(self, doc: Dict[str, Any], write: Optional[Callable[[], None]] = None) -> Dict[str, Any]:
         """Replace the overlay (e.g. from a backup) and apply it to every loaded language.
 
         The document is validated and applied to copies of the loaded databases
-        first; ``overlay.json`` is replaced only if that succeeds.
+        first; ``overlay.json`` is replaced only if that succeeds. ``write`` replaces it instead.
         """
         normalized = catalog_overlay.validate_overlay(doc)
         languages = set(normalized["languages"]) | set(self._cards_cache)
@@ -266,7 +300,7 @@ class YugiohService:
                 with self.overlay.lock():
                     self.overlay.save(copy.deepcopy(normalized), summary="Catalog overlay imported", action="import")
 
-            await self._run_off_loop(_replace)
+            await self._run_off_loop(write or _replace)
             self.overlay_error = None
             for lang in sorted(languages):
                 if lang in self._cards_cache and os.path.exists(self._get_db_file(lang)):
@@ -668,7 +702,7 @@ class YugiohService:
             except (OSError, ValueError) as exc:
                 logger.warning(f"Migration report unreadable: {exc}")
         return {"language": language, "status": status, "migrated_at": lang_doc.get("migrated_at"),
-                "has_database": has_db, "overlay_error": error or self.overlay_error,
+                **({"good_copy": self._good_copy()} if error else {}), "has_database": has_db, "overlay_error": error or self.overlay_error,
                 "report_available": available, **migration}
 
     def migration_report(self, language: str = "en") -> Optional[Dict[str, Any]]:

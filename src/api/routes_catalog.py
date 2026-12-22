@@ -9,6 +9,7 @@ scope; reads need ``read``. See docs/Catalog.md.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from collections import Counter
 from typing import Any, Dict, List, Literal, Optional, Union
@@ -23,7 +24,7 @@ from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import NOTHING_SAVED, ApiError
 from src.api.models_decks import BanListContent, BanListInfo
 from src.api.routes_pictures import _TOO_LARGE as TOO_LARGE, _picture_from as picture_from
-from src.api.models_catalog import (DeletionsChanged, DoubledCards, OldEdits, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
+from src.api.models_catalog import (DeletionsChanged, DoubledCards, GoodCopyUsed, OldEdits, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
 from src.core import ydk
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
@@ -35,6 +36,7 @@ from src.services.sources import Unreadable, reason
 from src.services import card_pictures, catalog_migration, updates
 from src.services.image_sync import MAX_IMAGE_BYTES
 from src.services.remote_picture import TIMEOUT_SECONDS
+from src.services.update_scheduler import UpdatesOff
 from src.services.ygo_api import CatalogMigrationDeferred, VariantConflict, ygo_service
 
 router = make_router("catalog")
@@ -340,6 +342,29 @@ async def run_migration(language: str = Depends(_language)) -> Dict[str, Any]:
     except Exception as exc:  # recorded as status "failed" with the error
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                             detail=f"Overlay migration failed: {exc}") from exc
+
+
+@router.post("/db/overlay/last-good", response_model=GoodCopyUsed, dependencies=ADMIN)
+async def use_last_good_copy() -> Any:
+    """Uses the last good copy of the own changes instead of a damaged ``overlay.json``. The damaged file stays beside
+    it. Cards are updated again then."""
+    try:
+        used = await ygo_service.use_good_overlay()
+    except (LookupError, catalog_overlay.OverlayError, OSError) as exc:
+        raise ApiError(409, str(exc.args[0] if exc.args else exc), "conflict") from exc
+    with contextlib.suppress(LookupError, ValueError, UpdatesOff):  # else the next daily run does it
+        updates.update_scheduler.run_now(["catalog"], again=True)
+    return used
+
+
+@router.post("/db/overlay/last-good/undo", response_model=GoodCopyUsed, dependencies=ADMIN)
+async def undo_last_good_copy(body: GoodCopyUsed) -> Any:
+    """Puts the damaged file back. 409 if own changes were made since."""
+    try:
+        await ygo_service.undo_good_overlay(body.kept, body.used_at)
+    except (LookupError, ValueError) as exc:
+        raise ApiError(409, str(exc.args[0]), "conflict") from exc
+    return body
 
 
 @router.put("/db/overlay", response_model=Dict[str, Any], dependencies=ADMIN)

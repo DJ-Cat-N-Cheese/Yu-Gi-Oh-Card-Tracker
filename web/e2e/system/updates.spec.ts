@@ -204,3 +204,31 @@ test("a damaged file with the own changes is named, here and in the card catalog
   await page.getByRole("link", { name: "Backups" }).click();
   await expect(page).toHaveURL(/settings\?tab=backup/);
 });
+
+test("the last good copy takes the place of a damaged file, with Undo", async ({ page }) => {
+  await withUpdates(page);
+  let damaged = true;
+  await page.route("**/api/v1/db/overlay/migration", (route) => route.fulfill({ json: { language: "en", status: "done", migrated_at: null, has_database: true, report_available: false, overlay_error: damaged ? "Expecting value: line 1 column 1 (char 0)" : null, ...(damaged && { good_copy: { at: "2026-12-20T10:00:00.000Z", missing: 2, cards: 14 } }) } }));
+  const used = { kept: "overlay.damaged-20261222-100000-000000.json", used_at: "2026-12-22T10:00:00.000Z" };
+  await page.route("**/api/v1/db/overlay/last-good", (route) => {
+    damaged = false;
+    return route.fulfill({ json: used });
+  });
+  let undone: unknown;
+  await page.route("**/api/v1/db/overlay/last-good/undo", (route) => {
+    undone = route.request().postDataJSON();
+    damaged = true;
+    return route.fulfill({ json: used });
+  });
+  await openSignedIn(page, "/updates");
+  await expect(page.getByText(/The last good copy was made on .*2 later changes are not in it\./)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "good-copy");
+  await page.getByRole("button", { name: "Use the last good copy" }).click();
+  await expect(page.locator(".toast-text").first()).toHaveText("Last good copy used. Cards are updated again");
+  await expect(page.getByText("Cards are not updated until it is repaired.")).toBeHidden();
+  await page.getByRole("button", { name: "Undo", exact: true }).first().click();
+  await expect(page.getByText("Cards are not updated until it is repaired.")).toBeVisible();
+  expect(undone).toEqual(used);
+});

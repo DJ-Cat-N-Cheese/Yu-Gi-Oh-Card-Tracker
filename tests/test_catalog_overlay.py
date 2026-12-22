@@ -333,6 +333,8 @@ ADMIN_CALLS = [
     ("GET", "/api/v1/db/overlay/migration/report", None),
     ("GET", "/api/v1/db/overlay/migration/possible-deletions", None),
     ("GET", "/api/v1/db/overlay/migration/kept", None),
+    ("POST", "/api/v1/db/overlay/last-good", None),
+    ("POST", "/api/v1/db/overlay/last-good/undo", {"kept": "overlay.damaged-20261222-100000-000000.json", "used_at": "x"}),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
     ("POST", "/api/v1/db/edits/ce-0/undo", None),
     ("POST", "/api/v1/db/cards/1/pictures", None),
@@ -506,6 +508,55 @@ def test_refresh_with_a_damaged_overlay_stops_and_changes_nothing(svc, tmp_path)
     assert db.read_bytes() == before
     failed = audit.query(entity_type="catalog", action="refresh_failed")["items"]
     assert failed and "cannot be read" in failed[0]["summary"]
+
+
+def test_the_last_good_copy_takes_the_place_of_a_damaged_file_and_back(api, tmp_path, monkeypatch):
+    checked = []
+    monkeypatch.setattr("src.services.updates.update_scheduler.run_now", lambda jobs, again: checked.append(jobs))
+    h, path = _h(api.keys["admin"]), tmp_path / "db" / "overlay.json"
+    post = lambda url, body=None: api.client.post(f"/api/v1/db/overlay/last-good{url}", headers=h, json=body)  # noqa: E731
+    status = lambda: api.client.get("/api/v1/db/overlay/migration", headers=h).json()  # noqa: E731
+    asyncio.run(api.svc.update_card_fields(1, {"desc": "Kept."}))
+    assert "good_copy" not in status() and post("").status_code == 409  # it can be read
+    good = json.loads(path.read_text())
+    path.write_text('{"schema_version": 1, "languages": {"en"')
+    copy = status()["good_copy"]
+    assert copy == {"at": good["updated_at"], "missing": 0, "cards": 1}
+    used = post("")
+    assert used.status_code == 200, used.text
+    assert (tmp_path / "db" / used.json()["kept"]).read_text() == '{"schema_version": 1, "languages": {"en"'
+    assert json.loads(path.read_text())["languages"] == good["languages"] and not status()["overlay_error"]
+    assert checked == [["catalog"]] and _cards(api.svc)[1].desc == "Kept."
+    with patch.object(ygo_api.requests, "get", return_value=_Response(API_V1)):
+        assert api.client.post("/api/v1/db/refresh", headers=h, json={}).status_code == 200
+    assert _cards(api.svc)[1].desc == "Kept."
+
+    assert post("/undo", used.json()).status_code == 200
+    assert path.read_text() == '{"schema_version": 1, "languages": {"en"' and status()["overlay_error"]
+    assert post("/undo", used.json()).status_code == 409  # not twice
+    again = post("").json()
+    asyncio.run(api.svc.update_card_fields(1, {"desc": "Later."}))
+    refused = post("/undo", again)
+    assert refused.status_code == 409 and "since" in refused.json()["detail"]
+    assert _cards(api.svc)[1].desc == "Later."
+    for name in ("../overlay.json", "card_db.json"):
+        assert post("/undo", {"kept": name, "used_at": again["used_at"]}).status_code == 409
+
+
+def test_a_file_that_came_with_a_backup_has_a_good_copy_as_soon_as_it_is_read(svc, tmp_path):
+    asyncio.run(svc.update_card_fields(1, {"desc": "Kept."}))
+    good, path = tmp_path / "db" / "overlay.last-good.json", tmp_path / "db" / "overlay.json"
+    good.unlink()
+    svc.overlay._kept = None  # as after a restart
+    svc.overlay.load()
+    assert json.loads(good.read_text())["languages"] == json.loads(path.read_text())["languages"]
+    changed = path.read_text().replace("Kept.", "By hand.")
+    path.write_text(changed)
+    svc.overlay.load()
+    path.write_text("damaged")
+    assert svc.overlay.load_with_fallback()[0]["languages"]["en"]["cards"]["1"]["fields"]["desc"] == "By hand."
+    svc.overlay.damage()
+    assert "By hand." in good.read_text()  # a damaged file is never copied
 
 
 def test_refresh_api_reports_a_damaged_overlay(api, tmp_path):

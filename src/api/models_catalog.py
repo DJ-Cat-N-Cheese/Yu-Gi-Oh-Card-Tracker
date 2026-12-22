@@ -65,12 +65,26 @@ class ReviewCounts(_Answer):
     total: int
 
 
+class GoodCopy(_Answer):
+    """The last good copy of the own changes, for a damaged ``overlay.json``."""
+
+    at: Optional[str] = Field(description="Of the last change in it")
+    missing: int = Field(description="Changes in the history that are not in it, at most 200")
+    cards: int = Field(description="Cards with own changes")
+
+
+class GoodCopyUsed(_Answer):
+    kept: str = Field(description="The damaged file, in data/db/")
+    used_at: str
+
+
 class MigrationStatus(_Answer):
     language: str
     status: str = Field(description="pending, deferred, failed or done")
     migrated_at: Optional[str]
     has_database: bool
     overlay_error: Optional[str]
+    good_copy: Optional[GoodCopy] = Field(None, description="Only with a damaged file. Null: there is none")
     report_available: bool
     review: Optional[ReviewCounts] = None
     last_error: Optional[str] = None

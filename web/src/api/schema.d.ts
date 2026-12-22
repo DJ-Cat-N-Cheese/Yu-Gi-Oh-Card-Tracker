@@ -367,6 +367,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/overlay/last-good": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Use Last Good Copy
+         * @description Uses the last good copy of the own changes instead of a damaged ``overlay.json``. The damaged file stays beside
+         *     it. Cards are updated again then.
+         */
+        post: operations["use_last_good_copy_api_v1_db_overlay_last_good_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/overlay/last-good/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Last Good Copy
+         * @description Puts the damaged file back. 409 if own changes were made since.
+         */
+        post: operations["undo_last_good_copy_api_v1_db_overlay_last_good_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/update": {
         parameters: {
             query?: never;
@@ -8513,6 +8554,41 @@ export interface components {
              */
             id: string;
         };
+        /**
+         * GoodCopy
+         * @description The last good copy of the own changes, for a damaged ``overlay.json``.
+         */
+        GoodCopy: {
+            /**
+             * At
+             * @description Of the last change in it
+             */
+            at: string | null;
+            /**
+             * Missing
+             * @description Changes in the history that are not in it, at most 200
+             */
+            missing: number;
+            /**
+             * Cards
+             * @description Cards with own changes
+             */
+            cards: number;
+        } & {
+            [key: string]: unknown;
+        };
+        /** GoodCopyUsed */
+        GoodCopyUsed: {
+            /**
+             * Kept
+             * @description The damaged file, in data/db/
+             */
+            kept: string;
+            /** Used At */
+            used_at: string;
+        } & {
+            [key: string]: unknown;
+        };
         /** HandTraps */
         HandTraps: {
             /** Copies */
@@ -9630,6 +9706,8 @@ export interface components {
             has_database: boolean;
             /** Overlay Error */
             overlay_error: string | null;
+            /** @description Only with a damaged file. Null: there is none */
+            good_copy?: components["schemas"]["GoodCopy"] | null;
             /** Report Available */
             report_available: boolean;
             review?: components["schemas"]["ReviewCounts"] | null;
@@ -15630,6 +15708,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeletionsChanged"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    use_last_good_copy_api_v1_db_overlay_last_good_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodCopyUsed"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_last_good_copy_api_v1_db_overlay_last_good_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoodCopyUsed"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoodCopyUsed"];
                 };
             };
             /** @description The request was refused */

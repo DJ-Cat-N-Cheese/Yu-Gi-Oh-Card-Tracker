@@ -14,6 +14,9 @@ web_app = Path('src/web/dist')
 if not (web_app / 'index.html').is_file():
     sys.exit('The web app is not built. Run "npm ci --ignore-scripts" and "npm run build" in web/ first.')
 
+# Under the LGPL, which wants its text beside them; see THIRD-PARTY.txt.
+licenses = [f'--copy-metadata={name}' for name in ('py7zr', 'pyppmd', 'pybcj', 'inflate64', 'multivolumefile')]
+
 native = []
 if sys.platform == "darwin":
     helper = Path("build/vision_reader")
@@ -30,6 +33,9 @@ PyInstaller.__main__.run([
     # Do not use windowed mode: the console shows the address and the log, and closing it stops the server
     '--console',
     f'--add-data={web_app}{os.pathsep}{web_app.as_posix()}',
+    f'--add-data=THIRD-PARTY.txt{os.pathsep}.',
+    f'--add-data=LICENSE{os.pathsep}.',
+    *licenses,
     *native,
     '--clean',
     '--noconfirm',

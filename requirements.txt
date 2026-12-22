@@ -21,5 +21,5 @@ numpy<2
 orjson
 beautifulsoup4
 werkzeug>=3.1,<4
-# LGPL-2.1-or-later. Only for the older US prices; without it that import does not run and everything else does.
+# LGPL-2.1-or-later, as some packages that it brings along (THIRD-PARTY.txt). Only for the older US prices; without it that import does not run and everything else does.
 py7zr==1.1.4

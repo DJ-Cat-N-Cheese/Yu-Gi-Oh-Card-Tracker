@@ -7,7 +7,7 @@ hand. Old data stays in use whenever a download fails.
 | --- | --- | --- | --- |
 | Cardmarket prices (EUR) | Cardmarket's public price guide and product files | Once a night: between 04:00 and 04:45 German time (each installation has its own minute), then hourly until the new file is there. The two product lists only together with a new price file | `data/prices/raw/cardmarket/<date>.json.gz` |
 | Exchange rates | European Central Bank, last 90 days | Daily | `data/prices/rates.json` |
-| Older US prices | TCGCSV's archive, one day per week since February 2024 (about 150 files, 500 MB in all), and the exchange rates of that time | Once, after the first own day; never a file twice; not with less than 2 GB free | like the TCGplayer prices, about 40 MB; `data/prices/archive.json` lists the fetched days |
+| Older US prices (needs py7zr from `requirements.txt`; the ready-made builds have it, see `THIRD-PARTY.txt`) | TCGCSV's archive, one day per week since February 2024 (about 150 files, 500 MB in all), and the exchange rates of that time | Once, after the first own day; never a file twice; not with less than 2 GB free | like the TCGplayer prices, about 40 MB; `data/prices/archive.json` lists the fetched days |
 | TCGplayer prices (USD) | TCGCSV, one small file per set | Checked every 6 hours, fetched once a day | `data/prices/raw/tcgplayer/<date>.json.gz` |
 | TCGplayer product list | TCGCSV, one small file per set | Weekly | `data/sources/tcgplayer_products.json.gz` |
 | Set lists, regional codes, release dates | Yugipedia, one listing (about 18 requests) and the pages that changed | Daily; the first time some minutes, about 100 requests | `data/sources/yugipedia_sets.json.gz` |
