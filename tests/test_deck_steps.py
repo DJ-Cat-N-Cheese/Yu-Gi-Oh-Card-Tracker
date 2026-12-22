@@ -18,7 +18,7 @@ def test_nothing_is_left_half_done(tmp_path):
     assert done.returncode == 0 and "no complaints" in done.stdout, done.stdout[-3000:] + done.stderr[-3000:]
     done = subprocess.run([sys.executable, "-c", (
         "import sys; from tests.deck_steps import main; sys.exit(main(sys.argv[1], ['full', 'once'], 5))"), str(tmp_path / "disk")],
-        capture_output=True, text=True, timeout=600, cwd=deck_steps.ROOT)
+        capture_output=True, text=True, timeout=600, cwd=tmp_path, env={**os.environ, "PYTHONPATH": deck_steps.ROOT})
     assert done.returncode == 0, done.stdout[-3000:] + done.stderr[-3000:]
 
 
