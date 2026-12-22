@@ -19,6 +19,7 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-gallery-strip > * { position: relative; flex: none; display: grid; gap: 4px; align-content: start; width: 66px; padding: 0; border: 0; background: none; color: var(--mute); text-decoration: none; text-align: left; cursor: pointer; }
 .card-gallery-strip--named { gap: 14px; }
 .card-gallery-strip--named > * { width: 80px; }
+.card-gallery-strip--room > :first-child { min-height: calc(80px * 86 / 59 + 3 * (4px + 20px)); }
 .card-gallery-strip small { display: flex; align-items: center; gap: 4px; color: inherit; font-size: var(--t-micro); white-space: nowrap; }
 .card-gallery-strip [aria-pressed="true"] { color: var(--ink); }
 .card-gallery-small { position: relative; display: grid; place-items: center; aspect-ratio: 59/86; border-radius: 5px; background: var(--up2); }

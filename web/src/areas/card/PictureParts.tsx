@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
+import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
 import type { CardScan, ExactPrinting, Picture } from "../../data/query/pictures";
 import { Flag } from "../../ui/Flag";
@@ -56,8 +57,10 @@ interface StripProps {
 /** The small pictures, more than fit slide sideways. The last place leads to the scanner. */
 export function Strip({ library, card, pictures, scans, active, named, onPick }: StripProps) {
   const name = library.cards.name[card]!;
+  // Room for the scans of an owned card before they are known: otherwise the buttons below move while somebody presses.
+  const isOwned = stacksOfCard(library, card).length > 0;
   return (
-    <div className={named ? "card-gallery-strip card-gallery-strip--named" : "card-gallery-strip"} role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
+    <div className={named ? `card-gallery-strip card-gallery-strip--named${isOwned ? " card-gallery-strip--room" : ""}` : "card-gallery-strip"} role="group" aria-label={named ? "Pictures of this card" : "Pictures of this printing"}>
       {pictures.map((picture) => {
         const id = pictureId(picture);
         const scan = picture.kind === "scan" ? scans.find(({ scan_id: one }) => one === picture.scan) : undefined;

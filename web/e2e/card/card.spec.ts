@@ -169,6 +169,22 @@ test("a copy that becomes equal to another one is counted together only if that 
   await expect(rows).toHaveCount(2);
 });
 
+test("the buttons stay where they are when the scans arrive", async ({ page }) => {
+  const { first } = await start(page);
+  await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  await page.route("**/api/v1/card-pictures/**", async (route) => {
+    await new Promise((next) => setTimeout(next, 2000));
+    await route.continue();
+  });
+  await page.goto(`/cards/${CARD}`);
+  const button = page.getByRole("button", { name: "Add to deck" });
+  await expect(button).toBeVisible();
+  const before = (await button.boundingBox())!.y;
+  await expect(strip(page, "card").nth(1)).toHaveCount(0); // measured before they were there
+  await expect(strip(page, "card").nth(1)).toBeVisible();
+  expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
+});
+
 test("copies go into the chosen part of a deck, three at most", async ({ page }) => {
   await start(page);
   const name = `Deck ${test.info().project.name} ${Date.now()}`;
