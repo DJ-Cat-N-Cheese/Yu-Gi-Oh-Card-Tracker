@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
@@ -137,7 +137,17 @@ test("a new picture goes to several printings at once", async ({ page }) => {
   await editor(page).getByText("One artwork for many printings").click();
   await editor(page).getByRole("button", { name: "Add artwork" }).click();
   const picture = await page.request.get("/media/cards/1001");
-  await page.locator(".dialog input[type=file]").setInputFiles({ name: "new.jpg", mimeType: "image/jpeg", buffer: await picture.body() });
+  const window = page.locator(".dialog");
+  await window.getByRole("button", { name: "Add artwork" }).click();
+  await expect(window.getByText("Choose a picture first.")).toBeVisible();
+  await window.getByText("Another file for the large view").click();
+  await window.locator("input[type=file]").first().setInputFiles({ name: "new.jpg", mimeType: "image/jpeg", buffer: await picture.body() });
+  await window.locator("input[type=file]").last().setInputFiles({ name: "large.jpg", mimeType: "image/jpeg", buffer: await picture.body() });
+  await expect(window.getByText("large.jpg")).toBeVisible();
+  await expect(window.getByText(/^\d+ × \d+ pixels$/)).toBeVisible();
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "add-artwork");
+  await window.getByRole("button", { name: "Add artwork" }).click();
   await expect(page.locator(".dialog")).toBeHidden();
   await expect(editor(page).getByRole("button", { name: /^Artwork / })).toHaveCount(2);
   await editor(page).getByRole("button", { name: "Select all 3" }).click();
@@ -228,4 +238,76 @@ test("a card comes by link, with only the chosen printings", async ({ page }) =>
   await window.getByRole("button", { name: "Add card with 1 printing" }).click();
   await done(page, "Harbor Owl added");
   expect(asked).toEqual({ url: "https://yugipedia.com/wiki/Harbor_Owl", language: "en", printings: [{ set_code: "HRB-EN001", set_rarity: "Common" }] });
+});
+
+test("a picture is pasted, and text on the clipboard is no picture", async ({ page }) => {
+  const { id } = await ownCard(page);
+  await open(page, { view: "cards", card: `${id}` });
+  await editor(page).getByText("One artwork for many printings").click();
+  await editor(page).getByRole("button", { name: "Add artwork" }).click();
+  const window = page.locator(".dialog");
+  await window.getByRole("radio", { name: "Paste" }).check();
+  const paste = (address?: string) => window.getByLabel("Copy a picture, then paste it here").evaluate(async (field, from) => {
+    const clipboardData = new DataTransfer();
+    if (from) clipboardData.items.add(new File([await (await fetch(from)).blob()], "image.jpg", { type: "image/jpeg" }));
+    else clipboardData.setData("text/plain", "no picture");
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: clipboardData }); // WebKit leaves out what the constructor gets
+    field.dispatchEvent(event);
+  }, address);
+  await paste();
+  await expect(window.getByText("There is no picture in what was pasted.", { exact: false })).toBeVisible();
+  await paste("/media/cards/1001");
+  await expect(window.getByText(/^\d+ × \d+ pixels$/)).toBeVisible();
+  await window.getByRole("button", { name: "Add artwork" }).click();
+  await expect(window).toBeHidden();
+  await expect(editor(page).getByRole("button", { name: /^Artwork / })).toHaveCount(2);
+});
+
+test("order and look are remembered, and the address comes first", async ({ page }) => {
+  await ownPreferences(page, { choices: {} });
+  await open(page, { view: "cards" });
+  const saved = (what: string) => page.waitForResponse((answer) => answer.request().method() === "PATCH" && (answer.request().postData() ?? "").includes(what));
+  const looks = saved("catalog.look");
+  await page.getByRole("radio", { name: "Pictures" }).click();
+  await looks;
+  await page.getByRole("button", { name: "Sort: Name" }).click();
+  const orders = saved("catalog.order_cards");
+  await page.getByRole("menuitemradio", { name: "ATK" }).or(page.getByRole("menuitemcheckbox", { name: "ATK" })).click();
+  await orders;
+  await open(page, { view: "cards" });
+  await expect(page.getByRole("button", { name: "Sort: Attack (ATK)" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "Pictures" })).toBeChecked();
+  await open(page, { view: "cards", sort: "name", as: "list" });
+  await expect(page.getByRole("button", { name: "Sort: Name" })).toBeVisible();
+  await expect(page.getByRole("radio", { name: "List" })).toBeChecked();
+  await open(page, {}); // printings have an order of their own
+  await expect(page.getByRole("button", { name: "Sort: Name" })).toBeVisible();
+});
+
+test("a value taken over from the old version is given up for that of the source, and Undo brings it back", async ({ page }) => {
+  await signIn(page);
+  const id = LISTED[test.info().project.name]! + 20;
+  const { name, desc } = await stored(page, id);
+  await change(page, "PATCH", `/db/cards/${id}`, { desc: "An old text." });
+  await page.route("**/api/v1/db/overlay/migration", (route) => route.fulfill({ json: { language: "en", status: "done", migrated_at: null, has_database: true, overlay_error: null, report_available: true, review: { field_edits: 1, possible_deletions: 0, total: 1 } } }));
+  await page.route("**/api/v1/db/overlay/migration/kept", (route) => route.fulfill({ json: { language: "en", items: [
+    { kind: "field_edits", card_id: id, name, fields: [{ field: "atk", mine: 1200, source: 1300 }], is_kept: true },
+    { kind: "variant_adds", card_id: id, name, set_code: "DS10-EN777", set_rarity: "Rare", fields: [], is_kept: true }] } }));
+  await open(page, { view: "changed" });
+  await page.getByRole("button", { name: "Show", exact: true }).click();
+  const window = page.locator(".dialog");
+  await window.getByText("Added printings (1)").click();
+  await expect(window).toContainText("DS10-EN777, Rare");
+  await window.getByText("Your texts and values (1)").click();
+  await expect(window).toContainText("ATK 1200, the source has 1300");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "taken-over");
+  await window.getByRole("button", { name: new RegExp(`^Use the source ?, ${name}$`) }).click();
+  await done(page, `${name} is as in the source`);
+  expect((await stored(page, id)).desc).toBe(desc);
+  await undo(page).click();
+  await expect.poll(async () => (await stored(page, id)).desc).toBe("An old text.");
+  await change(page, "DELETE", `/db/cards/${id}/edits?part=fields`, undefined);
 });

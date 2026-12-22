@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { type Card, changesOf, findPrinting, imagesOf, nameOf, type OwnCard, ownWords, readValue, valueText, wrongField } from "./data";
+import { type Card, changesOf, findPrinting, imagesOf, keptWords, nameOf, type OwnCard, ownWords, readValue, valueText, wrongField } from "./data";
 
 const printing = (variant_id: string, set_code: string, set_rarity: string, card_image_id?: number) => ({ variant_id, set_code, set_rarity, set_name: "Alpha", card_image_id });
 const card = (sets: object[] = []) => ({ id: 7, name: "Oracle", type: "Effect Monster", frameType: "effect", desc: "Text", atk: -1, def: null, typeline: ["Dragon", "Effect"], card_images: [{ id: 7 }, { id: 8 }], card_sets: sets }) as unknown as Card;
@@ -31,4 +31,11 @@ test("what was changed by hand, in words", () => {
   expect(own({ fields: ["desc", "atk"], added: 2, removed: 1 })).toBe("Text, ATK, 2 printings added, 1 printing deleted");
   expect(own({ is_own: true, added: 1 })).toBe("Own card, 1 printing added");
   expect(own({ deleted: true, removed: 3 })).toBe("Deleted");
+});
+
+const kept = (kind: "field_edits" | "missing_locally" | "variant_adds", more = {}) => keptWords({ kind, card_id: 1, name: "Oracle", is_kept: true, fields: [], ...more });
+test("what was taken over from the old version stands beside the source", () => {
+  expect(kept("variant_adds", { set_code: "A-EN1", set_rarity: "Rare" })).toBe("A-EN1, Rare");
+  expect(kept("field_edits", { fields: [{ field: "atk", mine: 1200, source: 1300 }, { field: "desc", mine: "a".repeat(50), source: "b" }] })).toBe("ATK 1200, the source has 1300 · Text");
+  expect(kept("missing_locally", { fields: [{ field: "archetype", mine: "", source: "Owl" }] })).toBe("Archetype");
 });

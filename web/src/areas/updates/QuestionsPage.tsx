@@ -19,7 +19,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { List, Row, Thumb } from "../../ui/Row";
 import { questionsQuery, repairQuery } from "./data";
-import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, withImages } from "./questions";
+import { type Answers, type Choice, type Group, groupQuestions, type Question, scanOf, someText, withImages } from "./questions";
 import { useAnswers } from "./useAnswers";
 
 const FIRST = 8;
@@ -54,7 +54,11 @@ export function Component() {
 
 function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
   const [count, setCount] = useState(FIRST);
-  const { id, title, reason, questions, all, none } = group;
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const { id, title, reason, questions } = group;
+  const picked = new Set(questions.map((question) => question.id).filter((one) => ticked.has(one))); // answered ones are gone
+  const { all, none } = picked.size > 0 ? group.some(picked) : group;
+  const words = (label: string) => (picked.size > 0 ? someText(label, picked.size) : label);
   const heading = `questions-${id}`;
   const press = ({ label, send }: Choice) => {
     onAnswer(send, label);
@@ -69,13 +73,20 @@ function GroupOf({ group, onAnswer }: { group: Group; onAnswer: OnAnswer }) {
         </div>
         {questions.length > 1 && (
           <div className="updates-questions-all">
-            {all && <Button small onClick={() => press(all)}>{all.label}</Button>}
-            <Button small look="quiet" onClick={() => press(none)}>{none.label}</Button>
+            {all && <Button small onClick={() => press(all)}>{words(all.label)}</Button>}
+            <Button small look="quiet" onClick={() => press(none)}>{words(none.label)}</Button>
           </div>
         )}
       </div>
       <List label={title}>
-        {questions.slice(0, count).map((question) => <QuestionRow key={question.id} question={question} onAnswer={onAnswer} />)}
+        {questions.slice(0, count).map((question) => (
+          <QuestionRow
+            key={question.id}
+            question={question}
+            onAnswer={onAnswer}
+            tick={questions.length > 1 ? { checked: picked.has(question.id), onChange: (isOn) => setTicked(new Set(isOn ? [...picked, question.id] : [...picked].filter((one) => one !== question.id))) } : undefined}
+          />
+        ))}
       </List>
       {questions.length > count && <Button small wide look="quiet" onClick={() => setCount(count + MORE)}>Show {Math.min(MORE, questions.length - count)} more</Button>}
     </section>
@@ -89,7 +100,14 @@ function nextFocus(button: HTMLElement): void {
   setTimeout(() => (next?.isConnected ? next.querySelector<HTMLElement>(".updates-question-do button") : document.querySelector<HTMLElement>("h1"))?.focus({ preventScroll: true }));
 }
 
-function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnAnswer }) {
+interface QuestionRowProps {
+  question: Question;
+  onAnswer: OnAnswer;
+  /** To answer several of a group together. */
+  tick: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
+}
+
+function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
   const { card, name, detail, texts, copies, reason, images, yes, no } = question;
   const [chosen, setChosen] = useState<readonly number[]>(images.length === 1 ? images : []);
   const [comparing, setComparing] = useState(false);
@@ -107,6 +125,7 @@ function QuestionRow({ question, onAnswer }: { question: Question; onAnswer: OnA
   );
   return (
     <Row
+      select={tick && { name: `Select ${name}${detail ? `, ${detail}` : ""}`, ...tick }}
       before={<Thumb picture={card === undefined ? undefined : cardPicture(card)} />}
       title={name}
       {...(card !== undefined && { to: cardAddress(card) })}

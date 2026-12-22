@@ -143,7 +143,8 @@ def test_doubtful_printings_are_listed_or_announced_but_not_added(env):
     assert not {c for i in (1, 2, 3) for c, _ in _codes(env.service, i)} & {"FUT-EN001", "UND-EN001", "EPS-EN003"}
     assert [(a["set_code"], a["reason"]) for a in env.store.announced()] == [("FUT-EN001", "released 2027-02-01")]
     assert _reasons(env.store) == {(2, "printing"): "release date unknown"}
-    assert [(one["card_id"], one["set_code"], one["rarity"]) for one in env.store.left_out()] == [(3, "EPS-EN003", "New")]
+    assert {(one["why"], one["card_id"], one["set_code"], one["rarity"]) for one in env.store.left_out()} == {
+        ("no_rarity", 3, "EPS-EN003", "New"), ("announced", 1, "FUT-EN001", "Common")}
 
 
 def test_an_announced_printing_joins_on_its_release_day(env):
@@ -800,6 +801,20 @@ def test_letters_that_are_no_region_are_on_the_english_lists(env):
         "EN", "EN", "EN", "DE", "IT", "DE", "EN"]
     env.go(_changed(c1=lambda c: (_add("Gamma", "GAM-SE1", "Ultra Rare")(c), _add("Gamma", "GAM-IN051", "Ultra Rare")(c))))
     assert {("GAM-SE1", "Ultra Rare"), ("GAM-IN051", "Ultra Rare")} <= _codes(env.service, 1)
+
+
+def test_what_was_not_proposed_is_listed_with_its_reason(env):
+    run(env.service.update_card_fields(1, {"desc": "Mine"}))
+    env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Undated", "UND-EN009", "Common")])])
+    assert 9 not in {c["id"] for c in _base(env.service)} and _reasons(env.store) == {}
+    found = {one["why"]: one for one in env.store.left_out()}
+    assert (found["own_change"]["field"], found["own_change"]["current"], found["own_change"]["proposed"]) == ("desc", "Mine", "From the source")
+    assert (found["not_confirmed"]["card_id"], found["not_confirmed"]["reason"]) == (9, "release date unknown") and len(found) == 2
+    run(env.service.forget_card_edits(1))
+    env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Epsilon", "EPS-EN009", "Common"), ("Undated", "UND-EN009", "Common")])])
+    assert 9 in {c["id"] for c in _base(env.service)} and [one["why"] for one in env.store.left_out()] == ["not_confirmed"]
+    env.go(_changed(c1=lambda c: c.update(desc="From the source")) + [_card(9, "Ninth Knight", [("Epsilon", "EPS-EN009", "Common"), ("Undated", "UND-EN009", "Common")])])
+    assert env.store.left_out() == [] and _reasons(env.store) == {(9, "printing"): "release date unknown"}  # now a question
 
 
 def test_what_is_left_out_has_its_english_name_if_there_is_one(env):

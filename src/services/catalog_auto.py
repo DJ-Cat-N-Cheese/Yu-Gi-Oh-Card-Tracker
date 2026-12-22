@@ -63,7 +63,7 @@ class Plan:
     changes: List[Dict[str, Any]] = field(default_factory=list)
     review: List[Dict[str, Any]] = field(default_factory=list)
     announced: List[Dict[str, Any]] = field(default_factory=list)
-    left_out: List[Dict[str, Any]] = field(default_factory=list)  # their rarity is no rarity; nobody can decide that
+    left_out: List[Dict[str, Any]] = field(default_factory=list)  # not taken over and not asked about, each with its reason
     doubts: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # codes whose rarities are not all known
     prices: int = 0
 
@@ -241,7 +241,9 @@ class _Planner:
             if verdict == "add" and variant_id in taken:
                 verdict, reason = "review", "its id is taken by another printing"
             if verdict == "review":
-                if not new_card:
+                if new_card:  # once the card is there, the next run asks about them
+                    self.result.left_out.append({"why": "not_confirmed", "card_id": card_id, "name": card["name"], "reason": reason, **facts})
+                else:
                     self.review("printing", card_id, card["name"], reason, image_id=image, **facts)
                 continue
             taken.add(variant_id)
@@ -315,7 +317,11 @@ class _Planner:
         card_id, language = card["id"], self.i.language
         old = self.i.previous.get(self.same.get(card_id, card_id))
         yp = self.i.yugipedia_cards.get(card_id)
-        local = set(((self.overlay_cards.get(str(card_id)) or {}).get("fields") or {}))
+        local = (self.overlay_cards.get(str(card_id)) or {}).get("fields") or {}
+        for key in CARD_FIELDS:
+            if key in local and new.get(key) not in (None, "", []) and not _eq(key, local[key], new[key]):
+                self.result.left_out.append({"why": "own_change", "card_id": card_id, "name": card["name"], "language": language,
+                                             "field": key, "current": local[key], "proposed": new[key]})
         changed = {}
         for key in CARD_FIELDS:
             current, proposed = card.get(key), new.get(key)
@@ -377,7 +383,7 @@ class _Planner:
             # "2" or "New artwork" next to a real rarity of the same code is a slip of the source, nothing to ask about.
             named = (self.i.codes.get((s.get("set_code") or "").strip().upper()) or {}).get("rarities")
             if card["id"] in self.view and s.get("set_code") not in codes and not named:
-                result.left_out.append({"card_id": card["id"], "name": card["name"], "set_code": s.get("set_code"),
+                result.left_out.append({"why": "no_rarity", "card_id": card["id"], "name": card["name"], "set_code": s.get("set_code"),
                                         "set_name": s.get("set_name"), "rarity": s.get("set_rarity")})
         return result
 

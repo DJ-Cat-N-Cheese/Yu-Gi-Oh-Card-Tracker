@@ -332,6 +332,7 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/overlay/migration/possible-deletions", {"action": "apply"}),
     ("GET", "/api/v1/db/overlay/migration/report", None),
     ("GET", "/api/v1/db/overlay/migration/possible-deletions", None),
+    ("GET", "/api/v1/db/overlay/migration/kept", None),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
     ("POST", "/api/v1/db/edits/ce-0/undo", None),
     ("POST", "/api/v1/db/cards/1/pictures", None),

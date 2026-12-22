@@ -309,6 +309,13 @@ def test_migration_api_status_and_report_scopes(setup, tmp_path, monkeypatch):
             assert client.post("/api/v1/db/overlay/migration", headers=admin).json()["status"] == "done"
         assert client.get("/api/v1/db/overlay/migration/report", headers=read).status_code == 403
         assert client.get("/api/v1/db/overlay/migration/report", headers=admin).json()["counts"]["custom_cards"] == 1
+        assert client.get("/api/v1/db/overlay/migration/kept", headers=read).status_code == 403
+        kept = client.get("/api/v1/db/overlay/migration/kept", headers=admin).json()["items"]
+        mine = next(one for one in kept if one["kind"] == "field_edits")
+        assert {one["kind"] for one in kept} >= {"field_edits", "custom_cards"} and mine["is_kept"] and mine["fields"][0]["mine"] != mine["fields"][0]["source"]
+        assert client.delete(f"/api/v1/db/cards/{mine['card_id']}/edits", headers=admin).status_code == 200
+        kept = client.get("/api/v1/db/overlay/migration/kept", headers=admin).json()["items"]
+        assert not next(one for one in kept if (one["kind"], one["card_id"]) == ("field_edits", mine["card_id"]))["is_kept"]
         path = "/api/v1/db/overlay/migration/possible-deletions"
         assert client.post(path, headers=read, json={"action": "apply"}).status_code == 403
         assert client.post(path, headers=admin, json={"action": "apply", "ids": ["x"]}).status_code == 404

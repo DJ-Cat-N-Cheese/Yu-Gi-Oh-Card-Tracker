@@ -321,6 +321,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/db/overlay/migration/kept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Kept Edits
+         * @description What the migration took over from the old card database as own changes, by kind, and what it did not keep.
+         */
+        get: operations["list_kept_edits_api_v1_db_overlay_migration_kept_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/db/overlay/migration/possible-deletions": {
         parameters: {
             query?: never;
@@ -3669,6 +3689,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/updates/catalog/left-out": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Catalog Left Out
+         * @description What the sources have and the catalog did not take over, with the reason.
+         */
+        get: operations["catalog_left_out_api_v1_updates_catalog_left_out_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/updates/catalog/questions": {
         parameters: {
             query?: never;
@@ -6222,9 +6262,9 @@ export interface components {
             announced: number;
             /**
              * Left Out
-             * @description Not taken over by themselves, and no questions: nobody can decide them
+             * @description Not taken over and not asked about, see `GET /updates/catalog/left-out`
              */
-            left_out: components["schemas"]["LeftOut"][];
+            left_out: number;
             /** @description Last one that changed cards */
             last_update: components["schemas"]["CatalogUpdate"] | null;
             /** Languages */
@@ -9125,22 +9165,55 @@ export interface components {
         };
         /**
          * LeftOut
-         * @description A printing of a source that has something else where the rarity belongs, such as a number.
+         * @description Something the sources have and the catalog did not take over.
          */
         LeftOut: {
+            /**
+             * Why
+             * @description announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number
+             * @enum {string}
+             */
+            why: "announced" | "not_confirmed" | "own_change" | "no_rarity";
             /** Card Id */
-            card_id: number;
+            card_id: number | null;
             /** Name */
             name: string;
             /** Set Code */
-            set_code: string | null;
+            set_code?: string | null;
             /** Set Name */
-            set_name: string | null;
+            set_name?: string | null;
+            /** Rarity */
+            rarity?: string | null;
             /**
-             * Rarity
-             * @description What stands there
+             * Released
+             * @description Of an announced printing
              */
-            rarity: string | null;
+            released?: string | null;
+            /**
+             * Reason
+             * @description Text for people
+             */
+            reason?: string | null;
+            /**
+             * Language
+             * @description Of an own change
+             */
+            language?: string | null;
+            /**
+             * Field
+             * @description Of an own change
+             */
+            field?: string | null;
+            /**
+             * Current
+             * @description The own value
+             */
+            current?: string | number | boolean | (string | number | null)[] | null;
+            /**
+             * Proposed
+             * @description The value of the source
+             */
+            proposed?: string | number | boolean | (string | number | null)[] | null;
         };
         /** LeftOutFile */
         LeftOutFile: {
@@ -9148,6 +9221,20 @@ export interface components {
             path: string;
             /** Reason */
             reason: string;
+        };
+        /** LeftOutList */
+        LeftOutList: {
+            /** Items */
+            items: components["schemas"]["LeftOut"][];
+            /**
+             * Total
+             * @description With this `why`
+             */
+            total: number;
+            /** Counts */
+            counts: {
+                [key: string]: number;
+            };
         };
         /** LeftOutOut */
         LeftOutOut: {
@@ -9615,6 +9702,56 @@ export interface components {
             suggested_refund: string | null;
             /** Refunded */
             refunded: string | null;
+        };
+        /**
+         * OldEdit
+         * @description One card or printing of the old card database that was not as in the sources.
+         */
+        OldEdit: {
+            /**
+             * Kind
+             * @description missing_locally: fields that were empty and follow the source again. The last two only in reports of early versions
+             * @enum {string}
+             */
+            kind: "field_edits" | "custom_cards" | "variant_adds" | "variant_edits" | "missing_locally" | "variant_deletes" | "card_deletes";
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Set Rarity */
+            set_rarity?: string | null;
+            /**
+             * Fields
+             * @description Of field_edits and missing_locally
+             * @default []
+             */
+            fields: components["schemas"]["OldEditField"][];
+            /**
+             * Is Kept
+             * @description field_edits: these own values are still in use
+             */
+            is_kept: boolean;
+        };
+        /** OldEditField */
+        OldEditField: {
+            /** Field */
+            field: string;
+            /** Mine */
+            mine: string | number | boolean | (string | number | null)[] | null;
+            /**
+             * Source
+             * @description Value of the source at that time
+             */
+            source: string | number | boolean | (string | number | null)[] | null;
+        };
+        /** OldEdits */
+        OldEdits: {
+            /** Language */
+            language: string;
+            /** Items */
+            items: components["schemas"]["OldEdit"][];
         };
         /** OldOrderOut */
         OldOrderOut: {
@@ -15317,6 +15454,47 @@ export interface operations {
             };
         };
     };
+    list_kept_edits_api_v1_db_overlay_migration_kept_get: {
+        parameters: {
+            query?: {
+                /** @description Card database language */
+                language?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OldEdits"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_possible_deletions_api_v1_db_overlay_migration_possible_deletions_get: {
         parameters: {
             query?: {
@@ -16357,6 +16535,12 @@ export interface operations {
                     file?: string;
                     /** @description Address of the picture on the internet */
                     link?: string;
+                    /**
+                     * Format: binary
+                     * @description Another file for the large view; or `large_link`
+                     */
+                    large_file?: string;
+                    large_link?: string;
                 };
             };
         };
@@ -24723,6 +24907,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CatalogStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    catalog_left_out_api_v1_updates_catalog_left_out_get: {
+        parameters: {
+            query?: {
+                why?: ("announced" | "not_confirmed" | "own_change" | "no_rarity") | null;
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LeftOutList"];
                 };
             };
             /** @description The request was refused */

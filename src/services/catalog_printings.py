@@ -262,13 +262,18 @@ class PrintingStore:
             write_json(self.path("doubts"), {"schema_version": SCHEMA_VERSION, "languages": {**known, language: doubts}})
 
     def left_out(self) -> List[Dict[str, Any]]:
-        """Printings of a source without a real rarity, once for all languages. They are no questions: nobody can decide them."""
+        """What the sources have and the catalog did not take over, with the reason (``why``), once for all languages. They
+        are no questions: they come by themselves, or the owner has decided already."""
         found: Dict[Any, Dict[str, Any]] = {}
         languages = (read_json(self.path("left_out")) or {}).get("languages") or {}
         for language in sorted(languages, key=lambda one: (one != "en", one)):  # the English name, if there is one
             for item in languages[language]:
-                found.setdefault((item["card_id"], item["set_code"], item["rarity"]), item)
-        return sorted(found.values(), key=lambda item: (item["name"], item["set_code"] or "", item["rarity"] or ""))
+                why = item.get("why", "no_rarity")  # a file from before there were other reasons
+                which = (language, item["field"]) if why == "own_change" else (item["set_code"], item["rarity"])
+                found.setdefault((why, item["card_id"], *which), {**item, "why": why})
+        for item in self.announced():
+            found.setdefault(("announced", item["card_id"], item["set_code"], item["rarity"]), {**item, "why": "announced"})
+        return sorted(found.values(), key=lambda item: (item["name"], item.get("set_code") or "", item.get("rarity") or item.get("field") or ""))
 
     def save_left_out(self, language: str, items: Sequence[Mapping[str, Any]]) -> None:
         with lock_for(self.path("left_out")):

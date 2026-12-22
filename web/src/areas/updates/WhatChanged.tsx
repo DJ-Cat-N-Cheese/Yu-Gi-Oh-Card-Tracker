@@ -7,6 +7,7 @@ import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { Select } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
 import { Fold } from "../../ui/Fold";
 import { Icon } from "../../ui/Icon";
@@ -16,7 +17,8 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { allChanges, type Change, linesOfBans, linesOfRepair, linesOfUpdate } from "./changes";
-import { banListsQuery, catalogQuery, repairsQuery, runsQuery } from "./data";
+import { leftOutWhat, leftOutWhy } from "./leftOut";
+import { banListsQuery, catalogQuery, leftOutQuery, repairsQuery, runsQuery } from "./data";
 import { whenShort } from "./words";
 
 const FIRST = 10;
@@ -60,24 +62,48 @@ export function WhatChanged() {
   );
 }
 
-/** Printings without a real rarity: nobody can decide them, so they are no questions. */
+/** What the sources have and the catalog did not take over. Nothing to decide, so these are no questions. */
 function LeftOut() {
   const [open, setOpen] = useState(false);
-  const [all, setAll] = useState(false);
-  const found = useQuery(catalogQuery).data?.left_out ?? [];
-  if (found.length === 0) return null;
+  const count = useQuery(catalogQuery).data?.left_out ?? 0;
+  if (count === 0) return null;
   return (
     <>
-      <Button small wide look="quiet" onClick={() => setOpen(true)}>{counted(found.length, "printing")} left out, without a rarity</Button>
-      <Dialog open={open} onClose={() => setOpen(false)} title="Left out">
-        <p className="small">YGOPRODeck has only a number or another text as the rarity. They come by themselves once it is known.</p>
-        <List label="Left out">
-          {found.slice(0, all ? undefined : PART).map(({ card_id: card, name, set_code, rarity }) => (
-            <Row key={`${card}-${set_code}-${rarity}`} before={<Thumb picture={cardPicture(card)} />} title={name} detail={[set_code, rarity && `“${rarity}”`].filter(Boolean).join(" · ")} />
-          ))}
-        </List>
-        {!all && found.length > PART && <Button small wide look="quiet" onClick={() => setAll(true)}>Show all {found.length}</Button>}
-      </Dialog>
+      <Button small wide look="quiet" onClick={() => setOpen(true)}>{count.toLocaleString("en-US")} not taken over</Button>
+      <Dialog open={open} onClose={() => setOpen(false)} title="Not taken over"><LeftOutList /></Dialog>
+    </>
+  );
+}
+
+const WHY = { announced: "Not released yet", not_confirmed: "Not confirmed", own_change: "Your change stays", no_rarity: "No rarity" } as const;
+
+function LeftOutList() {
+  const { data, error, refetch } = useQuery(leftOutQuery);
+  const [why, setWhy] = useState<keyof typeof WHY | "">("");
+  const [count, setCount] = useState(PART);
+  if (error && !data) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
+  if (!data) return <LoadingRows count={3} />;
+  const kinds = (Object.keys(WHY) as (keyof typeof WHY)[]).filter((one) => data.counts[one]);
+  const shown = data.items.filter((one) => why === "" || one.why === why);
+  return (
+    <>
+      {kinds.length > 1 && (
+        <Select label="Why" value={why} onChange={({ target }) => { setWhy(target.value as typeof why); setCount(PART); }}>
+          <option value="">All ({data.items.length.toLocaleString("en-US")})</option>
+          {kinds.map((one) => <option key={one} value={one}>{WHY[one]} ({data.counts[one]!.toLocaleString("en-US")})</option>)}
+        </Select>
+      )}
+      <List label="Not taken over">
+        {shown.slice(0, count).map((one, at) => (
+          <Row
+            key={`${one.why}-${one.card_id}-${one.set_code}-${one.rarity}-${one.field}-${at}`}
+            before={<Thumb picture={one.card_id ? cardPicture(one.card_id) : undefined} />}
+            title={one.name}
+            detail={<><span className="updates-change-line">{leftOutWhat(one)}</span><span className="updates-change-line">{leftOutWhy(one)}</span></>}
+          />
+        ))}
+      </List>
+      {shown.length > count && <Button small wide look="quiet" onClick={() => setCount(count + PART)}>Show {Math.min(PART, shown.length - count)} more</Button>}
     </>
   );
 }

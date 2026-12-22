@@ -171,3 +171,21 @@ test("a question about an owned printing shows the own photo beside the catalog 
   await expectAccessible(page, "[role=dialog]");
   await shot(page, "questions-scan");
 });
+
+test("ticked questions are answered together, and one Undo asks them again", async ({ page }) => {
+  const name = await ask(page, "printing,printing,printing");
+  await open(page);
+  for (const at of [1, 3]) await row(page, `${name} ${at}`).getByRole("checkbox").check();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions-ticked");
+  await expect(page.getByRole("button", { name: "Add 2", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Leave out 2", exact: true }).click();
+  await expect(row(page, `${name} 1`)).toHaveCount(0);
+  await expect(row(page, `${name} 3`)).toHaveCount(0);
+  await expect(row(page, `${name} 2`)).toBeVisible();
+  await expect(page.getByText("Left out 2", { exact: true })).toBeVisible();
+  await undo(page).first().click();
+  await expect(row(page, `${name} 1`)).toBeVisible();
+  await expect(row(page, `${name} 3`)).toBeVisible();
+});

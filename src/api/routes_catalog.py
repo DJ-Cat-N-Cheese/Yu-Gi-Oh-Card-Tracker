@@ -23,7 +23,7 @@ from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import NOTHING_SAVED, ApiError
 from src.api.models_decks import BanListContent, BanListInfo
 from src.api.routes_pictures import _TOO_LARGE as TOO_LARGE, _picture_from as picture_from
-from src.api.models_catalog import (DeletionsChanged, DoubledCards, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
+from src.api.models_catalog import (DeletionsChanged, DoubledCards, OldEdits, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
 from src.core import ydk
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
@@ -274,6 +274,15 @@ async def get_migration_report(language: str = Depends(_language)) -> Dict[str, 
     if report is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No migration report")
     return report
+
+
+@router.get("/db/overlay/migration/kept", response_model=OldEdits, dependencies=ADMIN)
+async def list_kept_edits(language: str = Depends(_language)) -> Any:
+    """What the migration took over from the old card database as own changes, by kind, and what it did not keep."""
+    def read() -> Dict[str, Any]:
+        return {"language": language, "items": catalog_migration.kept_edits(
+            ygo_service.migration_report(language), ygo_service.overlay.load_with_fallback()[0]["languages"].get(language))}
+    return await _io(read)
 
 
 @router.get("/db/overlay/migration/possible-deletions", response_model=MigrationReview, dependencies=ADMIN)
@@ -774,7 +783,9 @@ async def get_card_entry(card_id: int, language: str = Depends(_language)) -> An
 
 PICTURE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "properties": {
     "file": {"type": "string", "format": "binary", "description": "The picture; or `link`"},
-    "link": {"type": "string", "description": "Address of the picture on the internet"}}}}}}}
+    "link": {"type": "string", "description": "Address of the picture on the internet"},
+    "large_file": {"type": "string", "format": "binary", "description": "Another file for the large view; or `large_link`"},
+    "large_link": {"type": "string"}}}}}}}
 
 
 class PictureStored(BaseModel):
@@ -786,16 +797,17 @@ class PictureStored(BaseModel):
 async def store_picture(card_id: int, request: Request, language: str = Depends(_language)) -> Any:
     """Keep a new artwork of a card from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB)."""
     await _card(card_id, language)
-    form = await uploads.read_form(request, MAX_IMAGE_BYTES, TOO_LARGE)
+    form = await uploads.read_form(request, 2 * MAX_IMAGE_BYTES, TOO_LARGE)
     try:
         async with asyncio.timeout(TIMEOUT_SECONDS):
             picture = await picture_from(form, "")
+            large = await picture_from(form, "large_") if picture is not None else None
     except TimeoutError as exc:
         raise ApiError(422, "The website took too long to answer.", "picture_not_loaded", field="link") from exc
     if picture is None:
         raise ApiError(422, "Choose a picture or enter a link.", "picture_missing", field="file")
     try:
-        files = await _io(card_pictures.prepare_artwork, picture, None)
+        files = await _io(card_pictures.prepare_artwork, picture, large)
     except card_pictures.UnusablePicture as exc:
         raise ApiError(422, str(exc), "picture_unusable", field="file") from exc
     return {"image_id": await _io(card_pictures.store_artwork, await ygo_service.load_card_database(language), *files)}

@@ -5,9 +5,11 @@ import { api, take } from "../../api/client";
 import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import type { Library } from "../../data/library";
-import { sayWithUndo } from "../../data/undo";
+import { migrationQuery } from "../../data/ownChanges";
+import { sayDone, sayWithUndo } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
+import { Fold } from "../../ui/Fold";
 import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
@@ -16,7 +18,7 @@ import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { VirtualList } from "../../ui/Virtual";
-import { deletionsQuery, migrationQuery, ownQuery, ownWords } from "./data";
+import { deletionsQuery, keptQuery, keptWords, ownQuery, ownWords } from "./data";
 
 const LANGUAGE = "en";
 
@@ -90,7 +92,7 @@ function OldVersion() {
       <Note action={<Button small onClick={() => setOpen(true)}>{waiting > 0 ? "Look" : "Show"}</Button>}>
         {waiting > 0 ? `From the old version: ${waiting.toLocaleString("en-US")} may have been deleted on purpose` : "Taken over from the old version"}
       </Note>
-      <Dialog open={open} onClose={() => setOpen(false)} title="From the old version" wide><Deletions client={client} /></Dialog>
+      <Dialog open={open} onClose={() => setOpen(false)} title="From the old version" wide><Deletions client={client} /><KeptEdits client={client} /></Dialog>
     </>
   );
 }
@@ -115,6 +117,7 @@ function Deletions({ client }: { client: ReturnType<typeof useQueryClient> }) {
     },
   });
   if (!data) return <LoadingRows label="Loading" />;
+  if (data.items.length === 0) return null;
   const rows = data.items.filter((one) => one.state === state);
   const ids = rows.map(({ id }) => id).filter((id) => picked.has(id));
   const isAll = ids.length === rows.length;
@@ -130,7 +133,7 @@ function Deletions({ client }: { client: ReturnType<typeof useQueryClient> }) {
             <Button small look="quiet" onClick={() => setPicked(new Set(isAll ? [] : rows.map(({ id }) => id)))}>{isAll ? "Select none" : `Select all ${rows.length.toLocaleString("en-US")}`}</Button>
             {state === "pending" && <Button small busy={act.busy} disabled={ids.length === 0} onClick={() => run("apply")}>Hide</Button>}
             {state === "pending" && <Button small disabled={ids.length === 0 || act.busy} onClick={() => run("dismiss")}>Keep</Button>}
-            {state !== "pending" && <Button small busy={act.busy} disabled={ids.length === 0} onClick={() => run("undo")}>Open again</Button>}
+            {state !== "pending" && <Button small busy={act.busy} onClick={() => act.run({ action: "undo", ids: ids.length > 0 ? ids : rows.map(({ id }) => id) })}>{ids.length > 0 ? `Open ${ids.length.toLocaleString("en-US")} again` : "Open all again"}</Button>}
           </div>
           <div className="catalog-deletions">
             <List label={STATES[state]}>
@@ -150,5 +153,53 @@ function Deletions({ client }: { client: ReturnType<typeof useQueryClient> }) {
     </div>
   );
 }
+
+const KEPT = {
+  field_edits: "Your texts and values", custom_cards: "Your own cards", variant_adds: "Added printings", variant_edits: "Changed printings",
+  missing_locally: "Was empty, now from the source", variant_deletes: "Deleted printings", card_deletes: "Deleted cards",
+} as const;
+
+/** What was taken over by itself, by kind. A value that is only an old one of the source can be given up here. */
+function KeptEdits({ client }: { client: ReturnType<typeof useQueryClient> }) {
+  const { data } = useQuery(keptQuery);
+  const giveUp = useChange({
+    send: ({ card_id }: { card_id: number; name: string }, once) => take(api.DELETE("/api/v1/db/cards/{card_id}/edits", { params: { path: { card_id }, query: { language: LANGUAGE, part: "fields" } }, headers: once })),
+    refreshes: ["app"],
+    onSaved: (saved, { name }) => sayDone(client, `${name} is as in the source`, { undo_id: saved?.undo_id ?? null }),
+  });
+  if (!data || data.length === 0) return null;
+  return (
+    <section className="catalog-kept" aria-label="Taken over">
+      <h3>Taken over</h3>
+      <NotSavedNote change={giveUp} />
+      {(Object.keys(KEPT) as (keyof typeof KEPT)[]).map((kind) => {
+        const rows = data.filter((one) => one.kind === kind);
+        if (rows.length === 0) return null;
+        return (
+          <Fold key={kind} title={`${KEPT[kind]} (${rows.length.toLocaleString("en-US")})`}>
+            <List label={KEPT[kind]}>
+              {rows.slice(0, SHOWN).map((one, at) => {
+                const name = one.name ?? `Card ${one.card_id}`;
+                return (
+                  <Row
+                    key={`${one.card_id}-${at}`}
+                    title={name}
+                    detail={keptWords(one)}
+                    figure={one.is_kept ? undefined : <small>as in the source</small>}
+                    actions={kind === "field_edits" && one.is_kept && (
+                      <Button small look="quiet" disabled={giveUp.busy} onClick={() => giveUp.run({ card_id: one.card_id, name })}>Use the source<span className="sr">, {name}</span></Button>
+                    )}
+                  />
+                );
+              })}
+            </List>
+            {rows.length > SHOWN && <p className="small">The first {SHOWN} are shown.</p>}
+          </Fold>
+        );
+      })}
+    </section>
+  );
+}
+
 /** The window scrolls by itself, so the list cannot leave out what is not in view. */
 const SHOWN = 300;

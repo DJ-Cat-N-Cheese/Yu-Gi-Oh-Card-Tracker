@@ -31,11 +31,16 @@ const BANS = {
 };
 const REPAIR = { id: "p1", at: at(50), corrected: 312, copies: 40, kinds: { owned: 312 }, undone: false, kept: 0 };
 
+const LEFT = { total: 2, counts: { no_rarity: 1, own_change: 1 }, items: [
+  { why: "no_rarity", card_id: 1005, name: "Harbor Owl", set_code: "DS15-EN005", set_name: "Demo", rarity: "2" },
+  { why: "own_change", card_id: 1003, name: "Iron Golem", language: "en", field: "atk", current: 1200, proposed: 1300 }] };
+
 /** The updates of the test server are off, so what they did is made up; the routes themselves are tested in Python. */
 async function withUpdates(page: Page, status: object = STATUS): Promise<void> {
   await page.route("**/api/v1/updates", (route) => (route.request().method() === "GET" ? route.fulfill({ json: status }) : route.fallback()));
   await page.route("**/api/v1/updates/catalog/runs", (route) => route.fulfill({ json: [{ ...RUN, id: "u2", language: "de", counts: { ...COUNTS, printings: 1609 } }, RUN] }));
-  await page.route("**/api/v1/updates/catalog", (route) => route.fulfill({ json: { on: true, questions: 0, announced: 0, last_update: RUN, languages: ["en", "de"], left_out: [{ card_id: 1005, name: "Harbor Owl", set_code: "DS15-EN005", set_name: "Demo", rarity: "2" }] } }));
+  await page.route("**/api/v1/updates/catalog", (route) => route.fulfill({ json: { on: true, questions: 0, announced: 0, last_update: RUN, languages: ["en", "de"], left_out: 2 } }));
+  await page.route("**/api/v1/updates/catalog/left-out?*", (route) => route.fulfill({ json: LEFT }));
   await page.route("**/api/v1/updates/catalog/runs/u2?*", (route) => route.fulfill({ json: { ...RUN, id: "u2", language: "de", total: 1, changes: [{ kind: "printing", card_id: 1004, name: "Eisengolem", set_code: "DS12-DE004", rarity: "Rare" }] } }));
   await page.route("**/api/v1/updates/ban-lists", (route) => route.fulfill({ json: { changes: [], waiting: [] } }));
   await page.route("**/api/v1/updates/catalog/repairs", (route) => route.fulfill({ json: [REPAIR] }));
@@ -58,8 +63,14 @@ test("says what runs, what failed and what changed, and passes the checks", asyn
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "updates");
-  await page.getByRole("button", { name: "1 printing left out, without a rarity" }).click();
-  await expect(page.locator(".dialog")).toContainText("DS15-EN005 · “2”");
+  await page.getByRole("button", { name: "2 not taken over" }).click();
+  const left = page.getByRole("list", { name: "Not taken over" });
+  await expect(left).toContainText("DS15-EN005 · “2”YGOPRODeck has no real rarity yet");
+  await shot(page, "updates-left-out");
+  await page.getByLabel("Why").selectOption({ label: "Your change stays (1)" });
+  await expect(left.getByRole("listitem")).toHaveCount(1);
+  await expect(left).toContainText("ATK: 1200, the source has 1300");
+  await expectAccessible(page, "[role=dialog]");
   await page.keyboard.press("Escape");
   for (const fold of ["Do it by hand", "Switches", "Price history"]) await page.getByText(fold, { exact: true }).click();
   await expect(page.getByRole("switch", { name: "Yugipedia" })).toBeChecked();
@@ -168,4 +179,18 @@ test("with updates switched off it says so, and Check now gives the reason", asy
   await expect(page.getByText("Automatic updates are off.")).toBeVisible();
   await page.getByRole("button", { name: "Check now" }).first().click();
   await expect(page.getByRole("alert").getByText(/switched off/)).toBeVisible();
+});
+
+test("a damaged file with the own changes is named, here and in the card catalog", async ({ page }) => {
+  await withUpdates(page);
+  await page.route("**/api/v1/db/overlay/migration", (route) => route.fulfill({ json: { language: "en", status: "done", migrated_at: null, has_database: true, report_available: false, overlay_error: "Expecting value: line 1 column 1 (char 0)" } }));
+  for (const address of ["/updates", "/catalog"]) {
+    await openSignedIn(page, address);
+    await expect(page.getByText("Cards are not updated until it is repaired.")).toBeVisible();
+    await expectNoSidewaysScroll(page);
+    await expectAccessible(page);
+    await shot(page, `damaged${address.replace("/", "-")}`);
+  }
+  await page.getByRole("link", { name: "Backups" }).click();
+  await expect(page).toHaveURL(/settings\?tab=backup/);
 });

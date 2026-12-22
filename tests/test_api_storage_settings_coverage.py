@@ -323,6 +323,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/updates/prices", "read"),
     ("GET", "/api/v1/updates/catalog", "read"),
     ("GET", "/api/v1/updates/catalog/questions", "read"),
+    ("GET", "/api/v1/updates/catalog/left-out", "read"),
     ("POST", "/api/v1/updates/catalog/questions", "admin"),
     ("GET", "/api/v1/updates/catalog/announced", "read"),
     ("GET", "/api/v1/updates/catalog/doubts", "read"),

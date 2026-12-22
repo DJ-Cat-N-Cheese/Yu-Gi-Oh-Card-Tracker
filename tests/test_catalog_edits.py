@@ -279,6 +279,11 @@ def test_a_new_picture_is_kept_and_then_given_to_a_printing(api, hand, tmp_path,
     view = _view(hand.service)
     image_id = _ok(api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", data.getvalue(), "image/png")}))["image_id"]
     assert len(list((tmp_path / "pictures").iterdir())) == 2 and _view(hand.service) == view
+    large = io.BytesIO()
+    Image.new("RGB", (900, 1300), "blue").save(large, "PNG")
+    both = _ok(api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", data.getvalue(), "image/png"), "large_file": ("b.png", large.getvalue(), "image/png")}))
+    colours = {name: Image.open(tmp_path / "pictures" / name).convert("RGB").getpixel((5, 5)) for name in (f"{both['image_id']}.jpg", f"{both['image_id']}_high.jpg")}
+    assert [max("rgb", key=lambda c, value=value: value["rgb".index(c)]) for value in colours.values()] == ["r", "b"]
     _ok(api.patch(f"/api/v1/db/cards/1/variants/{hand.printing(1, 'BET-001')}", json={"image_id": image_id}))
     assert image_id in {s.get("card_image_id") for s in _view(hand.service)[1]["card_sets"]}
     assert api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", b"no picture", "image/png")}).status_code == 422

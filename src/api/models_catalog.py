@@ -3,7 +3,7 @@
 Further keys pass through (``extra="allow"``): scripts that read more than the web app keep what they had.
 """
 
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -90,6 +90,30 @@ class PossibleDeletion(ReportPrinting):
     name: Optional[str]
     state: Literal["pending", "applied", "dismissed"] = "pending"
     printings: Optional[List[ReportPrinting]] = Field(None, description="Of a whole card")
+
+
+class OldEditField(BaseModel):
+    field: str
+    mine: Union[str, int, float, bool, List[Union[str, int, None]], None]
+    source: Union[str, int, float, bool, List[Union[str, int, None]], None] = Field(description="Value of the source at that time")
+
+
+class OldEdit(BaseModel):
+    """One card or printing of the old card database that was not as in the sources."""
+
+    kind: Literal["field_edits", "custom_cards", "variant_adds", "variant_edits", "missing_locally", "variant_deletes", "card_deletes"] = Field(
+        description="missing_locally: fields that were empty and follow the source again. The last two only in reports of early versions")
+    card_id: int
+    name: Optional[str]
+    set_code: Optional[str] = None
+    set_rarity: Optional[str] = None
+    fields: List[OldEditField] = Field([], description="Of field_edits and missing_locally")
+    is_kept: bool = Field(description="field_edits: these own values are still in use")
+
+
+class OldEdits(BaseModel):
+    language: str
+    items: List[OldEdit]
 
 
 class MigrationReview(BaseModel):

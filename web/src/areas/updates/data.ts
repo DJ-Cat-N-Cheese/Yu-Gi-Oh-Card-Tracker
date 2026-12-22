@@ -14,6 +14,12 @@ const ALL_QUESTIONS = 5000;
 
 export const statusQuery = queryOptions({ queryKey: ["updates", "status"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates", { signal })) });
 export const catalogQuery = queryOptions({ queryKey: ["updates", "catalog"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog", { signal })) });
+/** What was not taken over and not asked about, for whoever wants to know. */
+export const leftOutQuery = queryOptions({
+  queryKey: ["updates", "left-out"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/left-out", { params: { query: { limit: 5000 } }, signal })),
+});
+export type LeftOut = components["schemas"]["LeftOut"];
 /** All of them: an answer for a whole group names every question it is about. */
 export const questionsQuery = queryOptions({
   queryKey: ["updates", "questions"],

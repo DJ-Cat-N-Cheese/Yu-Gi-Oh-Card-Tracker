@@ -1104,6 +1104,68 @@
         }
       }
     },
+    "/api/v1/db/overlay/migration/kept": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Kept Edits",
+        "description": "What the migration took over from the old card database as own changes, by kind, and what it did not keep.",
+        "operationId": "list_kept_edits_api_v1_db_overlay_migration_kept_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OldEdits"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/db/overlay/migration/possible-deletions": {
       "get": {
         "tags": [
@@ -2987,6 +3049,14 @@
                   "link": {
                     "type": "string",
                     "description": "Address of the picture on the internet"
+                  },
+                  "large_file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Another file for the large view; or `large_link`"
+                  },
+                  "large_link": {
+                    "type": "string"
                   }
                 }
               }
@@ -18937,6 +19007,100 @@
         ]
       }
     },
+    "/api/v1/updates/catalog/left-out": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Catalog Left Out",
+        "description": "What the sources have and the catalog did not take over, with the reason.",
+        "operationId": "catalog_left_out_api_v1_updates_catalog_left_out_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "why",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "announced",
+                    "not_confirmed",
+                    "own_change",
+                    "no_rarity"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Why"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeftOutList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/updates/catalog/questions": {
       "get": {
         "tags": [
@@ -26859,12 +27023,9 @@
             "title": "Announced"
           },
           "left_out": {
-            "items": {
-              "$ref": "#/components/schemas/LeftOut"
-            },
-            "type": "array",
+            "type": "integer",
             "title": "Left Out",
-            "description": "Not taken over by themselves, and no questions: nobody can decide them"
+            "description": "Not taken over and not asked about, see `GET /updates/catalog/left-out`"
           },
           "last_update": {
             "anyOf": [
@@ -34407,8 +34568,26 @@
       },
       "LeftOut": {
         "properties": {
+          "why": {
+            "type": "string",
+            "enum": [
+              "announced",
+              "not_confirmed",
+              "own_change",
+              "no_rarity"
+            ],
+            "title": "Why",
+            "description": "announced: not released yet. not_confirmed: a printing of a new card that the sources do not agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: the source has something else where the rarity belongs, such as a number"
+          },
           "card_id": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Card Id"
           },
           "name": {
@@ -34446,20 +34625,139 @@
                 "type": "null"
               }
             ],
-            "title": "Rarity",
-            "description": "What stands there"
+            "title": "Rarity"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released",
+            "description": "Of an announced printing"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Text for people"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "Of an own change"
+          },
+          "field": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Field",
+            "description": "Of an own change"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current",
+            "description": "The own value"
+          },
+          "proposed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Proposed",
+            "description": "The value of the source"
           }
         },
         "type": "object",
         "required": [
+          "why",
           "card_id",
-          "name",
-          "set_code",
-          "set_name",
-          "rarity"
+          "name"
         ],
         "title": "LeftOut",
-        "description": "A printing of a source that has something else where the rarity belongs, such as a number."
+        "description": "Something the sources have and the catalog did not take over."
       },
       "LeftOutFile": {
         "properties": {
@@ -34478,6 +34776,44 @@
           "reason"
         ],
         "title": "LeftOutFile"
+      },
+      "LeftOutList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total",
+            "description": "With this `why`"
+          },
+          "counts": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "propertyNames": {
+              "enum": [
+                "announced",
+                "not_confirmed",
+                "own_change",
+                "no_rarity"
+              ]
+            },
+            "type": "object",
+            "title": "Counts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "counts"
+        ],
+        "title": "LeftOutList"
       },
       "LeftOutOut": {
         "properties": {
@@ -35696,6 +36032,193 @@
           "refunded"
         ],
         "title": "NotReceivedOut"
+      },
+      "OldEdit": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "field_edits",
+              "custom_cards",
+              "variant_adds",
+              "variant_edits",
+              "missing_locally",
+              "variant_deletes",
+              "card_deletes"
+            ],
+            "title": "Kind",
+            "description": "missing_locally: fields that were empty and follow the source again. The last two only in reports of early versions"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "set_rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Rarity"
+          },
+          "fields": {
+            "items": {
+              "$ref": "#/components/schemas/OldEditField"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "Of field_edits and missing_locally",
+            "default": []
+          },
+          "is_kept": {
+            "type": "boolean",
+            "title": "Is Kept",
+            "description": "field_edits: these own values are still in use"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "card_id",
+          "name",
+          "is_kept"
+        ],
+        "title": "OldEdit",
+        "description": "One card or printing of the old card database that was not as in the sources."
+      },
+      "OldEditField": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "title": "Field"
+          },
+          "mine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mine"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "integer"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source",
+            "description": "Value of the source at that time"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field",
+          "mine",
+          "source"
+        ],
+        "title": "OldEditField"
+      },
+      "OldEdits": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OldEdit"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "language",
+          "items"
+        ],
+        "title": "OldEdits"
       },
       "OldOrderOut": {
         "properties": {

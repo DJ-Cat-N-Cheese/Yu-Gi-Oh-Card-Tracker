@@ -272,6 +272,24 @@ def possible_deletions(report: Optional[Mapping[str, Any]]) -> List[Dict[str, An
     return list(((report or {}).get("items") or {}).get("possible_deletions") or [])
 
 
+KEPT_KINDS = ("field_edits", "custom_cards", "variant_adds", "variant_edits", "missing_locally", "variant_deletes", "card_deletes")
+
+
+def kept_edits(report: Optional[Mapping[str, Any]], lang_doc: Optional[Mapping[str, Any]]) -> List[Dict[str, Any]]:
+    """The rows of the report for people, without the possible deletions. ``is_kept``: the own values still hold."""
+    cards = (lang_doc or {}).get("cards") or {}
+    rows = []
+    for kind in KEPT_KINDS:
+        for row in ((report or {}).get("items") or {}).get(kind) or []:
+            now = (cards.get(str(row["card_id"])) or {}).get("fields") or {}
+            fields = [{"field": key, "mine": value.get("local"), "source": value.get("upstream")}
+                      for key, value in (row.get("fields") or {}).items()]
+            rows.append({"kind": kind, "card_id": row["card_id"], "name": row.get("name"), "set_code": row.get("set_code"),
+                         "set_rarity": row.get("set_rarity"), "fields": fields,
+                         "is_kept": kind != "field_edits" or any(one["field"] in now for one in fields)})
+    return rows
+
+
 def pending_review(report: Optional[Mapping[str, Any]], lang_doc: Mapping[str, Any]) -> Dict[str, int]:
     """Items still to review: kept text edits that are still in the overlay, and possible
     deletions neither applied nor dismissed."""

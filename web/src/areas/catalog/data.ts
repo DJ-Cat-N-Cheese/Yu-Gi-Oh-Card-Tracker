@@ -25,9 +25,10 @@ export const ownQuery = queryOptions({
   queryFn: ({ signal }) => take(api.GET("/api/v1/db/edits", { params: { query: { limit: ALL } }, signal })),
 });
 
-export const migrationQuery = queryOptions({
-  queryKey: ["app", "migration"],
-  queryFn: ({ signal }) => take(api.GET("/api/v1/db/overlay/migration", { signal })),
+/** What was taken over from the old card database. */
+export const keptQuery = queryOptions({
+  queryKey: ["app", "kept-edits"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/db/overlay/migration/kept", { signal }))).items,
 });
 
 export const deletionsQuery = queryOptions({
@@ -115,6 +116,18 @@ export function ownWords(own: OwnCard): string {
       .filter(([, count]) => count > 0)
       .map(([what, count]) => `${count} ${count === 1 ? "printing" : "printings"} ${what}`),
   ];
-  const text = parts.join(", ");
-  return text.charAt(0).toUpperCase() + text.slice(1);
+  return capital(parts.join(", "));
+}
+const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
+const LONG = 40;
+type Kept = Schemas["OldEdit"];
+/** `ATK 1200, the source has 1300 · Text` */
+export function keptWords({ kind, set_code, set_rarity, fields }: Kept): string {
+  if (set_code) return [set_code, set_rarity].filter(Boolean).join(", ");
+  const show = (value: Kept["fields"][number]["mine"]) => (Array.isArray(value) ? value.join(" / ") : value === null || value === "" ? "nothing" : String(value));
+  return fields.map(({ field, mine, source }) => {
+    const [name, here, there] = [capital(WORDS[field] ?? field), show(mine), show(source)];
+    return kind === "missing_locally" || here.length + there.length > LONG ? name : `${name} ${here}, the source has ${there}`;
+  }).join(" · ");
 }

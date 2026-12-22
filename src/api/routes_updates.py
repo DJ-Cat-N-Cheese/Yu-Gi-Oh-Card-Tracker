@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from collections import Counter
 from typing import Any, Dict, List, Literal, Optional, Union
 
 from fastapi import HTTPException, Query, status
@@ -275,21 +276,39 @@ class Announced(BaseModel):
     released: Optional[str] = Field(description="null: date unknown")
 
 
-class LeftOut(BaseModel):
-    """A printing of a source that has something else where the rarity belongs, such as a number."""
+LeftOutWhy = Literal["announced", "not_confirmed", "own_change", "no_rarity"]
 
-    card_id: int
+
+class LeftOut(BaseModel):
+    """Something the sources have and the catalog did not take over."""
+
+    why: LeftOutWhy = Field(description="announced: not released yet. not_confirmed: a printing of a new card that the sources do not "
+                                        "agree on, see `reason`. own_change: a value that was changed by hand and stays. no_rarity: "
+                                        "the source has something else where the rarity belongs, such as a number")
+    card_id: Optional[int]
     name: str
-    set_code: Optional[str]
-    set_name: Optional[str]
-    rarity: Optional[str] = Field(description="What stands there")
+    set_code: Optional[str] = None
+    set_name: Optional[str] = None
+    rarity: Optional[str] = None
+    released: Optional[str] = Field(None, description="Of an announced printing")
+    reason: Optional[str] = Field(None, description="Text for people")
+    language: Optional[str] = Field(None, description="Of an own change")
+    field: Optional[str] = Field(None, description="Of an own change")
+    current: FieldValue = Field(None, description="The own value")
+    proposed: FieldValue = Field(None, description="The value of the source")
+
+
+class LeftOutList(BaseModel):
+    items: List[LeftOut]
+    total: int = Field(description="With this `why`")
+    counts: Dict[LeftOutWhy, int]
 
 
 class CatalogStatus(BaseModel):
     on: bool
     questions: int
     announced: int
-    left_out: List[LeftOut] = Field(description="Not taken over by themselves, and no questions: nobody can decide them")
+    left_out: int = Field(description="Not taken over and not asked about, see `GET /updates/catalog/left-out`")
     last_update: Optional[CatalogUpdate] = Field(description="Last one that changed cards")
     languages: List[str]
 
@@ -523,10 +542,19 @@ async def catalog_update_status() -> Any:
 
     def read() -> Dict[str, Any]:
         return {"on": updates.update_scheduler.settings.get()["catalog"], "questions": len(catalog.questions()),
-                "announced": len(catalog.store.announced()), "left_out": catalog.store.left_out(), "last_update": next(reversed(catalog.updates()), None),
+                "announced": len(catalog.store.announced()), "left_out": len(catalog.store.left_out()),
+                "last_update": next(reversed(catalog.updates()), None),
                 "languages": catalog.service.database_languages()}
 
     return await _catalog(read)
+
+
+@router.get("/updates/catalog/left-out", response_model=LeftOutList, response_model_exclude_unset=True)
+async def catalog_left_out(why: Optional[LeftOutWhy] = None, offset: int = Query(0, ge=0), limit: int = Query(100, ge=1, le=5000)) -> Any:
+    """What the sources have and the catalog did not take over, with the reason."""
+    found = await _catalog(updates.catalog_updates.store.left_out)
+    chosen = [item for item in found if why in (None, item["why"])]
+    return {"items": chosen[offset:offset + limit], "total": len(chosen), "counts": Counter(item["why"] for item in found)}
 
 
 @router.get("/updates/catalog/questions", response_model=CatalogQuestions)

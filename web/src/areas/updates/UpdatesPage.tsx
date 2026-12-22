@@ -18,6 +18,7 @@ import { LoadingRows } from "../../ui/Loading";
 import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { OwnChangesNote } from "../../ui/OwnChangesNote";
 import { Page } from "../../ui/Page";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
@@ -65,6 +66,7 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
   return (
     <>
       <Summary status={status} />
+      <OwnChangesNote />
       <Questions />
       <RefusedBanLists />
       <div className="updates">

@@ -40,6 +40,8 @@ export interface Group {
   questions: Question[];
   all?: Choice;
   none: Choice;
+  /** The same two for the ticked ones. */
+  some: (ids: ReadonlySet<string>) => { all?: Choice; none: Choice };
 }
 
 type PrintingNow = RepairQuestion["entries"][number]["options"][number];
@@ -127,14 +129,18 @@ function together(answers: readonly Answers[]): Answers {
 function group(id: string, title: string, questions: Question[], all: string | undefined, none: string): Group {
   const reason = questions[0]!.reason;
   const isShared = questions.length > 1 && questions.every((question) => question.reason === reason);
+  const choices = (about: readonly Question[]) => ({
+    // Only where nothing has to be chosen for any of them.
+    ...(all && about.every(({ yes }) => yes.length === 1) && { all: { label: all, send: together(about.map(({ yes }) => yes[0]!.send)) } }),
+    none: { label: none, send: together(about.map(({ no }) => no.send)) },
+  });
   return {
     id,
     title,
     ...(isShared && { reason }),
     questions: isShared ? questions.map((question) => ({ ...question, reason: "" })) : questions,
-    // Only where nothing has to be chosen for any of them.
-    ...(all && questions.every(({ yes }) => yes.length === 1) && { all: { label: all, send: together(questions.map(({ yes }) => yes[0]!.send)) } }),
-    none: { label: none, send: together(questions.map(({ no }) => no.send)) },
+    ...choices(questions),
+    some: (ids) => choices(questions.filter((question) => ids.has(question.id))),
   };
 }
 
@@ -162,6 +168,9 @@ export const doneText = (label: string, count: number, name?: string): string =>
   const done = DONE[label] ?? "Corrected";
   return name ? `${done}: ${name}` : `${done} ${count.toLocaleString("en-US")}`;
 };
+
+/** `Add all` for the three that are ticked: `Add 3`. */
+export const someText = (label: string, count: number): string => label.replace(/\ball\b( mine)?/i, count.toLocaleString("en-US"));
 
 /** Whose questions these answers are about. */
 export const idsOf = (sent: Answers): string[] => (sent.about === "updates" ? sent.answers.map(({ id }) => id) : sent.answers.flatMap(({ ids }) => ids ?? []));

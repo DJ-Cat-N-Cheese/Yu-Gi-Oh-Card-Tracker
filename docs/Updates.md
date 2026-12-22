@@ -78,7 +78,8 @@ point: no file is half written, and the job starts again after the next start.
 `GET /api/v1/updates/prices` (collected days, gaps, space used, newest rate).
 
 The card database: `GET /api/v1/updates/catalog` (summary), `GET` and `POST /updates/catalog/questions` (open questions and
-their answers), `GET /updates/catalog/announced`, `GET /updates/catalog/doubts` (codes whose rarities may be
+their answers), `GET /updates/catalog/left-out` (what was neither taken over nor asked about, with the reason: not
+released yet, not confirmed, an own change that stays, no real rarity), `GET /updates/catalog/announced`, `GET /updates/catalog/doubts` (codes whose rarities may be
 incomplete), `GET /updates/catalog/runs`, `GET /updates/catalog/runs/{id}` (what
 changed) and `POST /updates/catalog/runs/{id}/undo`. Corrections of existing entries: `GET /updates/catalog/repair`
 (last result and grouped questions), `POST /updates/catalog/repair/answers`, `GET /updates/catalog/repairs[/{id}]` and

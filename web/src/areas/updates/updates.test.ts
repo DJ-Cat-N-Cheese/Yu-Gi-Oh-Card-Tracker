@@ -1,8 +1,9 @@
 import { expect, test } from "vitest";
 
 import { allChanges, linesOfRepair } from "./changes";
-import type { CatalogQuestion, RepairQuestion } from "./data";
-import { doneText, groupQuestions, idsOf, scanOf, withImages } from "./questions";
+import type { CatalogQuestion, LeftOut, RepairQuestion } from "./data";
+import { leftOutWhat, leftOutWhy } from "./leftOut";
+import { doneText, groupQuestions, idsOf, scanOf, someText, withImages } from "./questions";
 
 const ask = (id: string, more: Partial<CatalogQuestion>): CatalogQuestion => ({ id, kind: "printing", card_id: 1, name: "Oracle", languages: ["en"], reason: "one source", seen: "2026-12-22", ...more }) as CatalogQuestion;
 const entry = (id: string, more: object) => ({ id, card_id: 2, name: "Golem", copies: 3, reason: "other rarity", language: null, field: null, current: { set_code: "A-E1", rarity: "New" }, proposed: null, options: [], ...more });
@@ -22,6 +23,23 @@ test("where something has to be chosen there is no answer that changes the whole
   expect(group!.questions.map(({ yes }) => yes.map(({ label }) => label))).toEqual([["A-EN1"], ["Rare", "A-EN1 Super Rare"]]);
   expect(group!.questions[1]!.yes[1]!.send).toEqual({ about: "repair", answers: [{ topic: "stock", decision: "fix", ids: ["y"], choice: 1 }] });
   expect(group!.none.send.answers).toHaveLength(2);
+  // The ticked one needs no choice.
+  expect(group!.some(new Set(["x"])).all).toEqual({ label: "Correct all", send: { about: "repair", answers: [{ topic: "stock", decision: "fix", ids: ["x"], choice: 0 }] } });
+  expect(idsOf(group!.some(new Set(["y"])).none.send)).toEqual(["y"]);
+  expect(["Add all", "Keep all mine", "Use all new", "All are other cards"].map((label) => someText(label, 3))).toEqual(["Add 3", "Keep 3", "Use 3 new", "3 are other cards"]);
+});
+
+test("what was not taken over stands there with its reason", () => {
+  const lines = ([
+    { why: "announced", name: "A", card_id: 1, set_code: "A-EN1", rarity: "Rare", released: "2027-02-01", reason: "released 2027-02-01" },
+    { why: "not_confirmed", name: "B", card_id: 2, set_code: "B-EN1", rarity: "Rare", reason: "release date unknown" },
+    { why: "own_change", name: "C", card_id: 3, field: "atk", current: 1200, proposed: 1300 },
+    { why: "no_rarity", name: "D", card_id: 4, set_code: "D-EN1", rarity: "2" },
+  ] as LeftOut[]).map((one) => `${leftOutWhat(one)} | ${leftOutWhy(one)}`);
+  expect(lines).toEqual([
+    "A-EN1 · Rare | Comes out on 1 February 2027", "B-EN1 · Rare | New card, not confirmed: release date unknown",
+    "ATK: 1200, the source has 1300 | Your change stays", "D-EN1 · “2” | YGOPRODeck has no real rarity yet",
+  ]);
 });
 
 test("chosen artworks go with the answer, long texts are for reading side by side", () => {
