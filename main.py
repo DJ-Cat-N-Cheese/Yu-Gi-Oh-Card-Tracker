@@ -53,8 +53,8 @@ class Server(GracefulServer):
 
 
 def on_a_desktop() -> bool:
-    """Whether there is a screen to open a browser on (not over SSH, not on a headless server)."""
-    if os.environ.get("SSH_CONNECTION") or os.environ.get("CI"):
+    """Whether a person at a screen started this (not over SSH, not on a headless server, not launchd or systemd)."""
+    if os.environ.get("SSH_CONNECTION") or os.environ.get("CI") or os.getppid() == 1:
         return False
     if sys.platform.startswith("linux"):
         return bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))

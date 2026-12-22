@@ -123,7 +123,10 @@ def test_no_browser_window_without_a_screen(monkeypatch):
     monkeypatch.delenv("WAYLAND_DISPLAY", raising=False)
     assert main.on_a_desktop() is False
     monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setattr(main.os, "getppid", lambda: 500)
     assert main.on_a_desktop() is True
+    monkeypatch.setattr(main.os, "getppid", lambda: 1)  # a login service, which also starts it again after a crash
+    assert main.on_a_desktop() is False
 
 
 # --------------------------------------------------------------------------- pages
