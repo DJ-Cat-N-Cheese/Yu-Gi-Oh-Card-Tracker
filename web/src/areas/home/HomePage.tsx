@@ -23,7 +23,7 @@ import { Link } from "../../ui/Link";
 import { Bone, Loading, LoadingWall } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
-import { addedHere, addedQuery, percent, type Status } from "./data";
+import { addedHere, addedQuery, percent, type Status, sumsOf } from "./data";
 import { Waiting } from "./Waiting";
 import { WhatYouOwn } from "./WhatYouOwn";
 
@@ -191,7 +191,6 @@ function Collection({ library, totals }: { library: Library; totals: Totals }) {
   );
 }
 
-const sumsOf = (sums: Record<string, number>): string => Object.entries(sums).map(([currency, amount]) => money(amount, currency)).join(" + ") || money(0);
 
 function Money({ status: { data, error } }: { status: UseQueryResult<Status> }) {
   if (error && !data) return null; // "Waiting for you" says so, and asks again for both

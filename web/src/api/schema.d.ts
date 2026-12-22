@@ -12374,9 +12374,17 @@ export interface components {
              */
             failed_updates: string[] | null;
             own_changes: components["schemas"]["OwnChangesOpen"] | null;
+            /**
+             * Card Questions
+             * @description Open questions about the card database, by the kind of an update or the topic of a correction
+             */
+            card_questions: {
+                [key: string]: number;
+            } | null;
+            to_claim: components["schemas"]["ToClaim"] | null;
             money: components["schemas"]["HomeMoney"] | null;
             /** Failed */
-            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "money")[];
+            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "own_changes" | "card_questions" | "to_claim" | "money")[];
         };
         /** ImageSyncCancelled */
         ImageSyncCancelled: {
@@ -20653,6 +20661,31 @@ export interface components {
              * @description Text for people, to show next to the setting
              */
             lost_for_good: string;
+        };
+        /**
+         * ToClaim
+         * @description Copies that never came and for which nobody recorded money back. Those still on their way do not count.
+         */
+        ToClaim: {
+            /** Copies */
+            copies: number;
+            /**
+             * Shops
+             * @description Each once, the newest purchase first
+             */
+            shops: string[];
+            /**
+             * Amounts
+             * @description What these copies cost, by currency, without postage
+             */
+            amounts: {
+                [key: string]: number;
+            };
+            /**
+             * Without Price
+             * @description Copies whose price is not known, so they are in no amount
+             */
+            without_price: number;
         };
         /** TotalsOut */
         TotalsOut: {

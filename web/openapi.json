@@ -46100,6 +46100,31 @@
               }
             ]
           },
+          "card_questions": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Questions",
+            "description": "Open questions about the card database, by the kind of an update or the topic of a correction"
+          },
+          "to_claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ToClaim"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "money": {
             "anyOf": [
               {
@@ -46119,6 +46144,8 @@
                 "imports",
                 "failed_updates",
                 "own_changes",
+                "card_questions",
+                "to_claim",
                 "money"
               ]
             },
@@ -46133,6 +46160,8 @@
           "imports",
           "failed_updates",
           "own_changes",
+          "card_questions",
+          "to_claim",
           "money",
           "failed"
         ],
@@ -68888,6 +68917,44 @@
           "lost_for_good"
         ],
         "title": "ThinningPreview"
+      },
+      "ToClaim": {
+        "properties": {
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "shops": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Shops",
+            "description": "Each once, the newest purchase first"
+          },
+          "amounts": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Amounts",
+            "description": "What these copies cost, by currency, without postage"
+          },
+          "without_price": {
+            "type": "integer",
+            "title": "Without Price",
+            "description": "Copies whose price is not known, so they are in no amount"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copies",
+          "shops",
+          "amounts",
+          "without_price"
+        ],
+        "title": "ToClaim",
+        "description": "Copies that never came and for which nobody recorded money back. Those still on their way do not count."
       },
       "TotalsOut": {
         "properties": {

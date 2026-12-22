@@ -3,6 +3,7 @@ import { queryOptions } from "@tanstack/react-query";
 import { api, take } from "../../api/client";
 import type { components } from "../../api/schema";
 import type { Library } from "../../data/library";
+import { money } from "../../data/money";
 
 export type Status = components["schemas"]["HomeStatus"];
 type Added = components["schemas"]["AddedCopies"];
@@ -62,3 +63,6 @@ export function percent(part: number, whole: number): string {
   const share = (part / whole) * 100;
   return share > 0 && share < 0.1 ? "under 0.1 %" : `${share.toLocaleString("en-US", { maximumFractionDigits: 1 })} %`;
 }
+
+/** By currency: `€811.80 + $4.00`. */
+export const sumsOf = (sums: Record<string, number>): string => Object.entries(sums).map(([currency, amount]) => money(amount, currency)).join(" + ") || money(0);

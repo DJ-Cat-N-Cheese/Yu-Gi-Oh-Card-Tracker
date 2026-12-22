@@ -9,6 +9,7 @@ const KNIGHT = { card_id: 1012, set_code: "DS22-DE012", rarity: "Common", langua
 const part = (page: Page, name: string) => page.locator("main").getByRole("region", { name, exact: true });
 const WAITING = {
   scans_to_check: 7, openings: [{ id: "a", name: "Glorious Victors", pack: 10, packs_closed: 14 }], imports: [], failed_updates: ["Prices"], own_changes: { missing: 0, damaged: false }, failed: [],
+  card_questions: { rarity: 1, artwork: 1 }, to_claim: { copies: 1, shops: ["Example Card Shop"], amounts: { EUR: 2.7 }, without_price: 0 },
   money: { orders: 3, total: { EUR: 811.8, USD: 4 }, this_month: { EUR: 189.47 } },
 };
 
@@ -16,7 +17,7 @@ const WAITING = {
 const nothingWaits = (page: Page) => page.route("**/api/v1/home", async (route) => {
   const answer = await route.fetch();
   const real = (await answer.json()) as typeof WAITING;
-  await route.fulfill({ response: answer, json: { ...real, scans_to_check: 0, openings: [], imports: [], failed_updates: [], money: { orders: 0, total: {}, this_month: {} } } });
+  await route.fulfill({ response: answer, json: { ...real, scans_to_check: 0, openings: [], imports: [], failed_updates: [], card_questions: {}, to_claim: null, money: { orders: 0, total: {}, this_month: {} } } });
 });
 
 test("value, what came in, what there is; the lines lead to their cards", async ({ page }) => {
@@ -48,7 +49,8 @@ test("what waits and what was spent, with a way to each", async ({ page }) => {
   await page.route("**/api/v1/home", (route) => route.fulfill({ json: WAITING }));
   await openSignedIn(page, "/?scan=closed");
   const waiting = part(page, "Waiting for you");
-  await expect(waiting.getByRole("listitem")).toHaveCount(3);
+  await expect(waiting.getByRole("listitem")).toHaveCount(5);
+  await expect(waiting).toContainText("Example Card Shop, €2.70 to claim back");
   await expect(waiting).toContainText("Glorious Victors, 14 packs still closed");
   await expect(part(page, "Money")).toContainText("€811.80 + $4.00");
   await expect(page.locator(".home-facts")).toContainText("€189.47 bought this month");
@@ -59,6 +61,11 @@ test("what waits and what was spent, with a way to each", async ({ page }) => {
   await expect(page.getByText("The scan page was closed.")).toHaveCount(0);
   await waiting.getByRole("link", { name: "7 scans to check" }).click();
   await expect(page).toHaveURL(/\/review$/);
+  for (const [name, address] of [["1 card not received", /\/money\/purchases\?show=not_received$/], ["2 questions about card data", /\/updates\/questions$/]] as const) {
+    await page.goto("/");
+    await waiting.getByRole("link", { name }).click();
+    await expect(page).toHaveURL(address);
+  }
 });
 
 test("own changes that are missing are named until somebody decides, also on another device", async ({ page }) => {
@@ -77,7 +84,7 @@ test("own changes that are missing are named until somebody decides, also on ano
   missing = 0; // decided elsewhere; every change of anything is told to this page
   await change(page, "POST", "/collections", { name: `Told ${Date.now()}` });
   await expect(line).toHaveCount(0);
-  await expect(part(page, "Waiting for you").getByRole("listitem")).toHaveCount(3);
+  await expect(part(page, "Waiting for you").getByRole("listitem")).toHaveCount(5);
 });
 
 test("on a slow line the page can be used at once, and a part that fails does not hide the rest", async ({ page }) => {
