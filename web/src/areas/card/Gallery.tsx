@@ -22,6 +22,8 @@ export interface GalleryProps {
   printing?: number | undefined;
   /** The stack that was chosen in "My copies". Otherwise the first one of the printing. */
   stack?: number | undefined;
+  /** Of the page, because its buttons stand below: another printing makes the gallery anew, but nothing waits a second time. */
+  answer: ReturnType<typeof useCardPictures>;
   /** Another artwork was chosen that has a printing. */
   onPrinting: (printing: number) => void;
   /** Stands beside the picture on a phone only. */
@@ -52,10 +54,10 @@ function fromCatalog(library: Library, card: number): CardPictures {
   return { card_id: id[card]!, catalog: images[card]!.map((picture_id) => ({ picture_id, photo: false })), real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [] };
 }
 
-function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryProps & { chosen: ExactPrinting | undefined }) {
+function Pictures({ library, card, file, chosen, onPrinting, beside, answer }: GalleryProps & { chosen: ExactPrinting | undefined }) {
   const { cards } = library;
   const name = cards.name[card]!;
-  const { data, isError, refetch, arrived, isLate } = useCardPictures(cards.id[card]!);
+  const { data, isError, refetch, arrived, isLate } = answer;
   const pictures = data ?? fromCatalog(library, card);
   const shown = gallery(pictures, chosen);
   const [picked, setPicked] = useState<string>();
@@ -90,10 +92,10 @@ function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryPr
         <Strip library={library} pictures={strip} scans={pictures.scans} active={artwork === undefined ? pictureId(active) : undefined} named={!chosen} onPick={pick} />
         {isLate && !data && !isError && <p className="small">Your scans are still loading.</p>}
         {isError && !data && <p className="small card-gallery-failed">Your scans could not be loaded. <Button small onClick={() => void refetch()}>Try again</Button></p>}
+        {pictures.open_scans > 0 && (
+          <p className="small"><Link to="/review">{pictures.open_scans === 1 ? "1 scan waits" : `${pictures.open_scans} scans wait`} in Review</Link> for its printing.</p>
+        )}
       </div>
-      {pictures.open_scans > 0 && (
-        <p className="small"><Link to="/review">{pictures.open_scans === 1 ? "1 scan waits" : `${pictures.open_scans} scans wait`} in Review</Link> for its printing.</p>
-      )}
 
       <Artworks
         library={library}

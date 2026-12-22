@@ -19,7 +19,7 @@ button.card-gallery-big { cursor: zoom-in; }
 .card-gallery-strip > * { position: relative; flex: none; display: grid; gap: 4px; align-content: start; width: 66px; padding: 0; border: 0; background: none; color: var(--mute); text-decoration: none; text-align: left; cursor: pointer; }
 .card-gallery-strip--named { gap: 14px; }
 /* The place of the small pictures: they came later than the buttons below, and must not push them away. */
-.card-gallery-late { display: grid; align-content: start; gap: var(--s4); min-height: 196px; }
+.card-gallery-late { display: grid; align-content: start; gap: var(--s4); min-height: 222px; }
 .card-gallery-more { display: contents; }
 .card-gallery-strip--named > * { width: 80px; }
 .card-gallery-strip small { display: flex; align-items: center; gap: 4px; color: inherit; font-size: var(--t-micro); white-space: nowrap; }
