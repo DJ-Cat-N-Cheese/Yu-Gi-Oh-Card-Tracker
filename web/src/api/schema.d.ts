@@ -2824,7 +2824,11 @@ export interface paths {
         delete: operations["delete_product_api_v1_sealed_products__product_id__delete"];
         options?: never;
         head?: never;
-        patch?: never;
+        /**
+         * Change Product
+         * @description Change only the given fields; null empties one. Openings keep the contents they were started with.
+         */
+        patch: operations["change_product_api_v1_sealed_products__product_id__patch"];
         trace?: never;
     };
     "/api/v1/sealed/old-storages": {
@@ -3012,7 +3016,8 @@ export interface paths {
         post?: never;
         /**
          * Delete Storage
-         * @description Remove a storage definition; its cards become unassigned (or move to ``remap_to``).
+         * @description Remove a storage definition; its cards become unassigned (or move to ``remap_to``). ``POST /undo`` with the id in
+         *     the header ``X-OpenYuGi-Undo-Id`` brings all of it back: the storage with its details, and its cards at their positions.
          */
         delete: operations["delete_storage_api_v1_collections__filename__storage__name__delete"];
         options?: never;
@@ -9211,6 +9216,45 @@ export interface components {
             missing: string[];
             stock: components["schemas"]["StockOut"];
             price: components["schemas"]["PriceOut"] | null;
+        };
+        /** ProductPatch */
+        ProductPatch: {
+            /** Name */
+            name?: string | null;
+            /** Type */
+            type?: ("booster_box" | "booster_pack" | "case" | "structure_deck" | "starter_deck" | "tin" | "special_edition" | "bundle" | "other") | null;
+            /**
+             * Set Codes
+             * @description Prefixes such as AMDE
+             */
+            set_codes?: string[] | null;
+            /**
+             * Packs Per Box
+             * @description Packs in one product
+             */
+            packs_per_box?: number | null;
+            /** Cards Per Pack */
+            cards_per_pack?: number | null;
+            /** Boxes Per Case */
+            boxes_per_case?: number | null;
+            /**
+             * Contains Product Id
+             * @description For a case: the product inside
+             */
+            contains_product_id?: string | null;
+            /**
+             * Fixed Count
+             * @description Cards every copy contains besides packs
+             */
+            fixed_count?: number | null;
+            /** Fixed Cards */
+            fixed_cards?: components["schemas"]["FixedCard"][] | null;
+            /** External Ids */
+            external_ids?: {
+                [key: string]: string;
+            } | null;
+            /** Note */
+            note?: string | null;
         };
         /** PullEntry */
         PullEntry: {
@@ -19860,6 +19904,56 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RemovedOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_product_api_v1_sealed_products__product_id__patch: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                product_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProductPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductChange"];
                 };
             };
             /** @description The request was refused */

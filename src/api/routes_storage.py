@@ -21,12 +21,17 @@ from src.api import common
 from src.api.common import _io_bound, bad_request, make_router, not_found
 from src.api.models import StorageCreateRequest, StorageUpdateRequest, StorageWithCount
 from src.api.routes_collections import _locked_apply
+from src.api.routes_undo import guarded
 from src.core.audit import audit
+from src.core.audit_snapshots import collection_snapshot
+from src.core.collection_change import SavedChange
 from src.core.file_locks import lock_for
 from src.core.models import Collection, StorageDefinition
+from src.core.persistence import RevisionError
 from src.services import collection_operations as ops
 from src.services import storage as storage_module
 from src.services.collection_editor import CollectionEditor
+from src.services.operations import Parts
 
 router = make_router("storage", common.revision_guard)
 
@@ -169,18 +174,37 @@ async def delete_storage(
     name: str,
     remap_to: Optional[str] = Query(None, description="Move its cards to this storage instead of unassigning them"),
 ) -> Any:
-    """Remove a storage definition; its cards become unassigned (or move to ``remap_to``)."""
-
-    def mutate(collection: Collection) -> ops.OperationResult:
-        _find(collection, name)
-        try:
-            deleted = storage_module.storage_service.delete_storage(collection, name, remap_to=remap_to)
-        except ValueError as exc:
-            raise ops.OperationError(str(exc)) from exc
-        return ops.OperationResult(changed=deleted)
-
-    await _io_bound(_locked_apply, filename, mutate)
+    """Remove a storage definition; its cards become unassigned (or move to ``remap_to``). ``POST /undo`` with the id in
+    the header ``X-OpenYuGi-Undo-Id`` brings all of it back: the storage with its details, and its cards at their positions."""
+    await common.load_collection(filename)  # a missing or unreadable file answers as everywhere
+    await guarded(_delete_storage, common.safe_collection_filename(filename), name, remap_to)
     return common.saved_summary() or await list_storage(filename)
+
+
+def _delete_storage(filename: str, name: str, remap_to: Optional[str]) -> None:
+    pm = common.persistence_manager()
+    was: List[Any] = []
+
+    def prepare(collection: Collection) -> Parts:
+        try:
+            pm.check_revision(filename, common.expected_revision())
+            _find(collection, name)
+            was[:] = [collection_snapshot(collection), pm.collection_revision(filename)]
+            storage_module.storage_service.delete_storage(collection, name, remap_to=remap_to)
+        except RevisionError as exc:
+            raise common.revision_changed(exc) from exc
+        except ops.OperationError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise bad_request(str(exc)) from exc
+        was.append(collection_snapshot(collection))
+        return Parts({"storage": name}, f"Deleted storage {name}")
+
+    with audit.batch("delete storage") as correlation:
+        done = common.operations_service().run("delete storage", prepare, collection=filename, uses_ledger=False)
+    before, revision, after = was
+    common.note_saved(filename, SavedChange(before, after, revision, pm.collection_revision(filename), correlation))
+    common.note_undo(filename, done.operation_id)
 
 
 def _sniff(data: bytes) -> Optional[str]:

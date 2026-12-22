@@ -191,6 +191,11 @@ def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monke
 
     # Catalog administration (#591) is merged: edits go to this test's overlay, not data/db.
     monkeypatch.setattr(ygo_api, "DB_DIR", str(app_env.tmp / "db"))
+
+    async def no_internet(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(ygo_api.ygo_service, "fetch_all_sets", no_internet)
     api = app_env.api("admin")
     found, card, sets, whoami, edit = run(_calls(
         api,
@@ -390,7 +395,7 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
         ("prices_record", {"points": [point, point]}),
         ("prices_query", {"card_id": "1"}),
         ("prices_query", {"card_id": "1", "latest": False, "since": "2026-01-01"}),
-        ("purchases_record", {"order": {"seller": "S", "items": []}, "request_id": "p1"}),
+        ("purchases_record", {"order": {"seller": "S", "items": []}}),  # request_id can be left out, as always
         ("purchases_list", {"params": {"seller": "S"}}),
         ("scan_photo", {"image_base64": photo}),
         ("scan_commit", {"scan_id": "s1", "choice": {"rank": 0, "collection": "main.json"}}),

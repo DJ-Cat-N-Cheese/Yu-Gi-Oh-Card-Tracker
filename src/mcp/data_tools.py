@@ -6,13 +6,14 @@ One tool stands for a group of related routes where the ``action`` is all that d
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Optional
 
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
 from src.mcp.client import OpenYuGiApi, Result, seg
-from src.mcp.common import COLLECTION, FOLDER, LANGUAGE, NEW_ID, REQUEST_ID, changed, given, page
+from src.mcp.common import COLLECTION, FOLDER, LANGUAGE, NEW_ID, REQUEST_ID, changed, given, named, page
 
 LIMIT = Annotated[int, Field(ge=1, le=200)]
 OFFSET = Annotated[int, Field(ge=0)]
@@ -20,6 +21,7 @@ DAY = Annotated[Optional[str], Field(description="YYYY-MM-DD")]
 PRODUCT = Annotated[str, Field(description="Product id, see sealed_list")]
 IMPORT_ID = Annotated[str, Field(description="From import_start or import_get")]
 REVISION = Annotated[int, Field(ge=1, description="`revision` of the draft you looked at; refused if it changed since")]
+NO_DECK = "deck_delete, with an admin key"
 Call = Callable[..., Awaitable[Result]]
 
 
@@ -49,6 +51,16 @@ def _row(row: Dict[str, Any]) -> Dict[str, Any]:
         out["proposed_product"] = row.get("proposed_product")
     missing = _filled(row.get("not_received") or {})
     return _filled({**out, "not_received": missing}, "unit_amount")
+
+
+def _find_folder(nodes: Any, path: Any) -> Optional[Dict[str, Any]]:
+    todo = list(nodes) if isinstance(nodes, list) else [nodes]
+    while todo:
+        node = todo.pop()
+        if node.get("path") == path:
+            return node
+        todo.extend(node.get("children") or ())
+    return None
 
 
 def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
@@ -89,21 +101,19 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
     @tool(read_only=True, needs=("GET", "/imports/{import_id}/rows", IMPORTS))
     async def import_rows(
         import_id: IMPORT_ID,
-        query: Annotated[Optional[str], Field(description="Words that must all occur, also in the original text")] = None,
-        status: Annotated[Optional[List[str]], Field(description="As in `counts` of the draft; needs_decision and unread wait for the user")] = None,
+        printings_of: Annotated[Optional[int], Field(description="Instead: every printing of the card in this line, to choose from")] = None,
+        query: Annotated[Optional[str], Field(description="Words that must all occur")] = None,
+        status: Annotated[Optional[List[str]], Field(description="As in `counts`; needs_decision and unread wait for the user")] = None,
         only: Annotated[Optional[Literal["noted", "edited", "left_out"]], Field(description=(
-            "noted: something was assumed while reading; edited: corrected; left_out: will not be saved"))] = None,
+            "noted: something was assumed; left_out: will not be saved"))] = None,
         limit: LIMIT = 30, offset: OFFSET = 0,
     ) -> Dict[str, Any]:
         """The lines of a draft, each with its original text, match, price and what is unclear. Tell the user about `notes`."""
+        if printings_of is not None:
+            return (await call("GET", f"/imports/{seg(import_id)}/rows/{seg(printings_of)}/printings")).data
         params = {"q": query, "status": status, "limit": limit, "offset": offset, **({only: True} if only else {})}
         data = (await call("GET", f"/imports/{seg(import_id)}/rows", params=params)).data
         return {"revision": data["revision"], "base": data["base"], "total": data["total"], "offset": offset, "rows": [_row(r) for r in data["rows"]]}
-
-    @tool(read_only=True, needs=("GET", "/imports/{import_id}/rows/{row_id}/printings", IMPORTS))
-    async def import_printings(import_id: IMPORT_ID, row_id: int) -> Dict[str, Any]:
-        """Every printing of the card one line is about, to choose from. A line also takes any other printing of the catalog."""
-        return (await call("GET", f"/imports/{seg(import_id)}/rows/{seg(row_id)}/printings")).data
 
     @tool(foreign=True, needs=("PATCH", "/imports/{import_id}", IMPORTS))
     async def import_change(
@@ -154,7 +164,7 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
 
     @tool(destructive=True, needs=("DELETE", "/imports/{import_id}", IMPORTS))
     async def import_discard(import_id: IMPORT_ID) -> Dict[str, Any]:
-        """DESTRUCTIVE: throw a draft and its corrections away. What was saved from it stays."""
+        """DESTRUCTIVE, no way back: throw a draft and its corrections away. What was saved from it stays."""
         r = await call("DELETE", f"/imports/{seg(import_id)}")
         return changed(r, f"Threw away draft {import_id}", undo="none; read the file again with import_start")
 
@@ -209,12 +219,21 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
             return {name: page(v, name, 30, 0) if isinstance(v, list) and len(v) > 30 else v for name, v in r.data.items()}
         return changed(r, "Shared the amount", copies=r.data["copies"], copies_left_out=r.data["copies_left_out"])
 
-    @tool(needs=("POST", "/ledger/old-orders/move", LEDGER), foreign=True)
-    async def ledger_old_orders(
-        token: Annotated[Optional[str], Field(description="Of the preview the user agreed to. Without it nothing changes")] = None,
+    @tool(foreign=True, needs=("POST", "/ledger/old-orders/move", LEDGER))
+    async def ledger_old_data(
+        what: Literal["orders", "storages"],
+        token: Annotated[Optional[str], Field(description="orders: move them, with the `token` of the list the user agreed to")] = None,
+        convert: Annotated[Optional[Dict[str, Any]], Field(description=(
+            "storages: one to turn into sealed stock, see info_describe_route('POST', '/sealed/old-storages/convert')"))] = None,
         limit: LIMIT = 30, offset: OFFSET = 0, request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Orders of an older OpenYuGi that are not among the purchases yet. First call: a preview with a `token`."""
+        """What an older OpenYuGi kept elsewhere: orders that are not among the purchases yet, and sealed products kept as
+        storages. Lists them; with token or convert it takes them over."""
+        if what == "storages":
+            if convert is None:
+                return (await call("GET", "/sealed/old-storages")).data
+            r = await call("POST", "/sealed/old-storages/convert", json=convert, request_id=request_id)
+            return changed(r, "Turned the storage into sealed stock", product=r.data["product"]["product"], transaction_id=r.data["transaction_id"])
         if token is None:
             data = (await call("GET", "/ledger/old-orders")).data
             return {**{k: v for k, v in data.items() if k != "unclear"}, **page(data["orders"], "orders", limit, offset)}
@@ -224,7 +243,7 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
     @tool(read_only=True, needs=("GET", "/sealed/products/{product_id}", SEALED))
     async def sealed_get(
         product_id: PRODUCT,
-        contents_proposal: Annotated[bool, Field(description="Also the cards the catalog knows for its sets, to check and save as fixed_cards")] = False,
+        contents_proposal: Annotated[bool, Field(description="Also the cards the catalog knows for its sets, for fixed_cards")] = False,
         limit: LIMIT = 60, offset: OFFSET = 0,
     ) -> Dict[str, Any]:
         """One sealed product with all details, copies, cost and price."""
@@ -234,20 +253,14 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
             out = {**out, "proposal": {"note": found["note"], **page(found["cards"], "cards", limit, offset)}}
         return out
 
-    @tool(destructive=True, needs=("PUT", "/sealed/products/{product_id}", SEALED))
+    @tool(destructive=True, needs=("PATCH", "/sealed/products/{product_id}", SEALED))
     async def sealed_change(
         product_id: PRODUCT,
         changes: Annotated[Dict[str, Any], Field(description="Fields of the product to change, as for sealed_create; null empties one")],
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE (overwrites these details): correct a sealed product. Openings keep the contents they started with."""
-        now = (await call("GET", f"/sealed/products/{seg(product_id)}")).data["product"]
-        accepted = (await api.describe("PUT", "/sealed/products/{product_id}"))["schemas"]["ProductInput"]["properties"]
-        unknown = sorted(set(changes) - set(accepted))
-        if unknown:
-            raise ToolError(f"A product has no {', '.join(unknown)}. It has: {', '.join(accepted)}")
-        body = {**{k: v for k, v in now.items() if k in accepted}, **changes}
-        r = await call("PUT", f"/sealed/products/{seg(product_id)}", json=body, request_id=request_id)
+        r = await call("PATCH", f"/sealed/products/{seg(product_id)}", json=changes, request_id=request_id)
         return changed(r, f"Changed product {product_id}: {', '.join(sorted(changes))}", product=r.data["product"]["product"], missing=r.data["product"]["missing"])
 
     @tool(destructive=True, needs=("DELETE", "/sealed/products/{product_id}", SEALED))
@@ -263,38 +276,31 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
         r = await call("POST", f"/sealed/products/{seg(product_id)}/unpack", json=given(date=date, language=language, lot_id=lot_id), request_id=request_id)
         return changed(r, "Unpacked the case", opening=_opening(r.data["opening"]))
 
-    @tool(foreign=True, needs=("POST", "/sealed/old-storages/convert", SEALED))
-    async def sealed_old_storages(
-        convert: Annotated[Optional[Dict[str, Any]], Field(description=(
-            "Without it: the list. One storage to turn into stock; see info_describe_route('POST', '/sealed/old-storages/convert')"))] = None,
-        request_id: REQUEST_ID = None,
-    ) -> Dict[str, Any]:
-        """Sealed products that an older OpenYuGi kept as storages: list them, or turn one into a real product with copies."""
-        if convert is None:
-            return (await call("GET", "/sealed/old-storages")).data
-        r = await call("POST", "/sealed/old-storages/convert", json=convert, request_id=request_id)
-        return changed(r, "Turned the storage into sealed stock", product=r.data["product"]["product"], transaction_id=r.data["transaction_id"])
-
     def _opening(data: Dict[str, Any]) -> Dict[str, Any]:
         """Without its cards, which opening_get shows in pages."""
         return {k: v for k, v in data.items() if k not in ("pulls", "contents", "taken_packs")}
 
     @tool(needs=("PATCH", "/openings/{opening_id}", OPENINGS))
     async def opening_change(
-        opening_id: str,
         action: Annotated[Literal["edit", "set_pack", "take_packs_out", "put_packs_back", "update_prices", "tick_contents", "reopen", "scan_into"], Field(description=(
-            "edit: name, packs, cards_per_pack, language, date, method (value|equal), unrecorded_cards, unrecorded_value, pack_value, contents_from_product. "
-            "set_pack: pack (0: fixed contents), closed, actual_cards. take_packs_out and put_packs_back: packs (unopened ones, kept sealed). "
-            "update_prices: resettle (needed once finished). tick_contents: slots {slot: copies}, default all. "
-            "reopen: a finished one, to correct it. scan_into: the next scans go here, on every device"))],
-        values: Annotated[Optional[Dict[str, Any]], Field(description="The fields named at the action")] = None,
+            "values of edit: name, packs, cards_per_pack, language, date, method (value|equal), unrecorded_cards, unrecorded_value, pack_value, contents_from_product; "
+            "set_pack: pack (0: fixed contents), closed, actual_cards; take_packs_out, put_packs_back: packs (unopened, kept sealed); "
+            "update_prices: resettle (needed once finished); tick_contents: slots {slot: copies}, default all. "
+            "scan_into: the next scans go here; without opening_id nowhere"))],
+        opening_id: Optional[str] = None,
+        values: Optional[Dict[str, Any]] = None,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Correct an opened product, its packs, prices or fixed contents, or open a finished one again."""
-        body, path = dict(values or {}), f"/openings/{seg(opening_id)}"
         if action == "scan_into":
+            before = (await call("GET", "/openings/scan-target")).data["opening_id"]
             r = await call("PUT", "/openings/scan-target", json={"opening_id": opening_id})
-            return changed(r, f"Scans go into {opening_id}", undo="opening_change(action='scan_into') for another product")
+            # Not data, only where the next scan goes; so the history has no entry for it.
+            return changed(replace(r, correlation_id=None), f"Scans go into {opening_id}" if opening_id else "Scans go into no opened product",
+                           previous=before, undo="opening_change(action='scan_into') with the previous one, or without opening_id")
+        if opening_id is None:
+            raise ToolError(f"{action} needs opening_id")
+        body, path = dict(values or {}), f"/openings/{seg(opening_id)}"
         if action == "set_pack":
             if "pack" not in body:
                 raise ToolError("set_pack needs values.pack")
@@ -303,26 +309,23 @@ def add_ledger_tools(tool: Callable[..., Any], call: Call, api: OpenYuGiApi) -> 
             method, tail = {"edit": ("PATCH", ""), "take_packs_out": ("POST", "/packs/take-out"), "put_packs_back": ("POST", "/packs/put-back"),
                             "update_prices": ("POST", "/prices"), "tick_contents": ("POST", "/contents"), "reopen": ("POST", "/reopen")}[action]
             r = await call(method, path + tail, json=None if action == "reopen" else body, request_id=request_id)
-        return changed(r, f"{action}: {r.data['opening']['name']}", opening=_opening(r.data["opening"]))
+        return changed(r, f"{action}: {opening_id}", opening=_opening(r.data["opening"]))
 
-    @tool(read_only=True, needs=("POST", "/openings/suggest", OPENINGS))
-    async def opening_suggest(
-        cards: Annotated[List[Dict[str, Any]], Field(max_length=200, description="[{card: {card_id, variant_id, name, set_code, rarity, language, ...}, source_ref}]")],
-        opening_id: Annotated[Optional[str], Field(description="Prefer this product")] = None,
-    ) -> Dict[str, Any]:
-        """Which opened product and pack cards probably came from, and why. Records nothing."""
-        return (await call("POST", "/openings/suggest", json={"cards": cards, "preferred_opening_id": opening_id})).data
-
-    @tool(needs=("POST", "/openings/assign", OPENINGS))
+    @tool(foreign=True, needs=("POST", "/openings/assign", OPENINGS))
     async def opening_assign_cards(
-        action: Annotated[Literal["assign", "hold", "drop", "release"], Field(description=(
-            "assign: cards that are in a collection already came out of a product: cards [{card, source_ref, opening_id, pack, value}], or order_lot_id for "
-            "an ordered copy. hold: source_ref, opening_id, reason: a card nobody recognised keeps its place in the pack. drop: source_refs: free such "
-            "places. release: cards [pull id or source_ref]: they came out of no product; the collection keeps them"))],
-        values: Annotated[Dict[str, Any], Field(description="The fields named at the action")],
-        request_id: NEW_ID,
+        action: Annotated[Literal["suggest", "assign", "hold", "drop", "release"], Field(description=(
+            "values of suggest (records nothing: which product and pack cards probably came from, and why): cards [{card, source_ref}], preferred_opening_id; "
+            "assign (cards that are in a collection already): cards [{card, source_ref, opening_id, pack, value}], or order_lot_id for "
+            "an ordered copy; hold (a card nobody recognised keeps its place in the pack): source_ref, opening_id, reason; drop (free such "
+            "places): source_refs; release (they came out of no product): cards [pull id or source_ref]"))],
+        values: Dict[str, Any],
+        request_id: Annotated[Optional[str], Field(description="Needed but for suggest")] = None,
     ) -> Dict[str, Any]:
         """Say where cards came from, without touching the collection. For a new card use opening_add_card."""
+        if action == "suggest":
+            return (await call("POST", "/openings/suggest", json=values)).data
+        if not request_id:
+            raise ToolError(f"{action} needs request_id")
         path = "/openings/assign" if action == "assign" else f"/openings/cards/{action}"
         r = await call("POST", path, json=values, request_id=request_id)
         rows = r.data.get("results") or ([r.data["result"]] if r.data.get("result") else None)
@@ -337,30 +340,22 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
     @tool(destructive=True, needs=("POST", "/collections/{filename}/rename", "collection details"))
     async def collection_change(
         collection: COLLECTION,
-        name: Annotated[Optional[str], Field(description="Shown name; the file keeps its name")] = None,
+        name: Annotated[Optional[str], Field(description="Shown name")] = None,
         description: Optional[str] = None,
-        new_file: Annotated[Optional[str], Field(description="Rename the file itself, without ending")] = None,
+        new_file: Annotated[Optional[str], Field(description="New file name, without ending. Not together with description")] = None,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE (overwrites name or description): rename or describe a collection. Its cards stay."""
+        if name is None and description is None and new_file is None:
+            raise ToolError("Give name, description or new_file")
+        if description is not None and new_file is not None:  # two changes; one of them could fail
+            raise ToolError("Nothing was changed. Rename the file first, then change the description of the new file in a second call")
         before = (await call("GET", f"/collections/{seg(collection)}")).data
         before = {"name": before.get("name"), "description": before.get("description"), "file": collection}
-        r = None
-        if name is not None or description is not None:
-            r = await call("PATCH", f"/collections/{seg(collection)}", json=given(name=name, description=description), params={"response": "summary"})
         if new_file is not None:
-            r = await call("POST", f"/collections/{seg(collection)}/rename",
-                           json=given(new_name=new_file, display_name=name or before["name"]))
-        if r is None:
-            raise ToolError("Give name, description or new_file")
+            r = await call("POST", f"/collections/{seg(collection)}/rename", json=given(new_name=new_file, display_name=name or before["name"]))
+        else:
+            r = await call("PATCH", f"/collections/{seg(collection)}", json=given(name=name, description=description), params={"response": "summary"})
         return changed(r, f"Changed {collection}", previous=before, undo="collection_change with the previous values")
-
-    @tool(read_only=True, needs=("GET", "/collections/{filename}/value-history", "values per day"))
-    async def collection_values(
-        collection: COLLECTION, days: Annotated[int, Field(ge=1, le=400, description="Newest days")] = 30,
-    ) -> Dict[str, Any]:
-        """The estimated value of a collection per day, with what is uncertain or has no price."""
-        data = (await call("GET", f"/collections/{seg(collection)}/value-history")).data
-        return {**data, "total": len(data["points"]), "points": data["points"][-days:]}
 
     @tool(foreign=True, needs=("POST", "/recovery/{name}/restore", "edits that were not saved"))
     async def collection_kept_edits(
@@ -371,7 +366,7 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
         if restore is None:
             return (await call("GET", "/recovery")).data
         r = await call("POST", f"/recovery/{seg(restore)}/restore", json=answers or {})
-        return changed(r, f"Saved the kept edits into {r.data['collection']}", left_over=r.data["left_over"] or None)
+        return changed(r, f"Saved the kept edits into {named(r.data['collection'])}", left_over=r.data["left_over"] or None)
 
     @tool(destructive=True, needs=("PATCH", "/collections/{filename}/storage/{name}", "storages"))
     async def storage_change(
@@ -382,22 +377,20 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
         path = f"/collections/{seg(collection)}/storage/{seg(name)}"
         before = (await call("GET", path)).data
         r = await call("PATCH", path, json=changes)
-        return changed(r, f"Changed storage {name}", previous={k: before.get(k) for k in changes}, storage=r.data,
+        return changed(r, f"Changed storage {named(name)}", previous={k: before.get(k) for k in changes}, storage=r.data,
                        undo="storage_change with the previous values")
 
     @tool(destructive=True, needs=("DELETE", "/collections/{filename}/storage/{name}", "storages"))
     async def storage_delete(
         collection: COLLECTION, name: str,
-        move_cards_to: Annotated[Optional[str], Field(description="Storage for its cards; default: no storage")] = None,
+        move_cards_to: Annotated[Optional[str], Field(description="Storage for its cards; default: none")] = None,
+        request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE: remove a box or binder. Its cards stay in the collection. Ask the user first."""
         path = f"/collections/{seg(collection)}/storage/{seg(name)}"
         before = (await call("GET", path)).data
-        r = await call("DELETE", path, params={"remap_to": move_cards_to, "response": "summary"})
-        rows = [_filled({k: s.get(k) for k in ("name", "card_id", "set_code", "rarity", "condition", "language", "first_edition", "quantity")})
-                for s in (r.data.get("changed") or [])]
-        return changed(r, f"Removed storage {name}", previous=before, moved_stacks=page(rows, "stacks", 50, 0),
-                       undo="storage_create with the previous details, then collection_batch to move these stacks back")
+        r = await call("DELETE", path, params={"remap_to": move_cards_to, "response": "summary"}, request_id=request_id)
+        return changed(r, f"Removed storage {named(name)}", copies_moved=before["card_count"], to=move_cards_to or "no storage")
 
     # ------------------------------------------------------------------ decks
 
@@ -407,21 +400,22 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
         action: Annotated[Literal["rename", "move", "duplicate", "details"], Field(description=(
             "rename: new_name. move: destination_folder. duplicate: new_name, target_folder. "
             "details: favorite, tags, notes, format_label, cover_card_id, banlist"))],
-        values: Annotated[Dict[str, Any], Field(description="The fields named at the action")],
+        values: Dict[str, Any],
         folder: FOLDER = "main",
+        request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE for details (overwrites them): rename, move, copy or describe a deck. For its cards use deck_save."""
         path = f"/decks/{seg(name)}"
         if action == "details":
             before = (await call("GET", path, params={"folder": folder})).data.get("metadata") or {}
-            r = await call("PATCH", f"{path}/metadata", json=values, params={"folder": folder})
+            r = await call("PATCH", f"{path}/metadata", json=values, params={"folder": folder}, request_id=request_id)
             # the cover shown may only be a default, which must not become a choice
             old = {k: before.get("chosen_cover_id" if k == "cover_card_id" else k) for k in values}
-            return changed(r, f"Changed details of {name}", previous=old, undo="deck_change(action='details') with the previous values")
-        r = await call("POST", f"{path}/{action}", json=values, params={"folder": folder})
+            return changed(r, f"Changed details of {named(name)}", previous=old, undo="deck_change(action='details') with the previous values")
+        r = await call("POST", f"{path}/{action}", json=values, params={"folder": folder}, request_id=request_id)
         now = {"name": r.data.get("name"), "folder": r.data.get("folder")}
-        back = {"rename": "rename it back", "move": f"move it back to {folder}", "duplicate": "deck_delete the copy"}[action]
-        return changed(r, f"{action} {name}", deck=now, undo=back)
+        back = {"rename": "rename it back", "move": f"move it back to {folder}", "duplicate": f"{NO_DECK} (the copy)"}[action]
+        return changed(r, f"{action} {named(name)}", deck=now, undo=back)
 
     @tool(destructive=True, needs=("POST", "/decks/bulk-delete", "deck library"))
     async def deck_delete(
@@ -435,14 +429,14 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
     async def deck_restore(undo: Annotated[List[str], Field(description="From the answer of deck_delete or deck_folders", min_length=1)]) -> Dict[str, Any]:
         """Bring deleted decks back as they were, with folder, tags and notes."""
         r = await call("POST", "/decks/restore", json={"undo": undo})
-        return changed(r, f"Brought back {len(r.data['done'])} decks", decks=r.data["done"], errors=r.data["errors"] or None, undo="deck_delete")
+        return changed(r, f"Brought back {len(r.data['done'])} decks", decks=r.data["done"], errors=r.data["errors"] or None, undo=NO_DECK)
 
     @tool(destructive=True, needs=("POST", "/deck-folders", "deck library"))
     async def deck_folders(
         action: Annotated[Literal["list", "create", "style", "rename", "delete"], Field(description=(
             "create and style: path, color, icon, description. rename: path, new_path (another parent moves it). "
             "delete (admin key): path, mode move_to_main (decks stay) or delete_contents"))] = "list",
-        values: Annotated[Optional[Dict[str, Any]], Field(description="The fields named at the action")] = None,
+        values: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE for delete: list deck folders with their number of decks, or change them."""
         if action == "list":
@@ -452,12 +446,16 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
             r = await call("DELETE", "/deck-folders", params=body)
             back = [f"deck_restore(undo={r.data['undo']})"] if r.data["undo"] else []
             back += ["deck_change(action='move') for each of `moved`"] if r.data["moved"] else []
-            return changed(r, f"Deleted folder {body.get('path')}", moved=r.data["moved"] or None, left=r.data["left"] or None,
+            return changed(r, f"Deleted folder {named(body.get('path'))}", moved=r.data["moved"] or None, left=r.data["left"] or None,
                            errors=r.data["errors"] or None, undo=" and ".join(back) or "deck_folders(action='create')")
+        old = None
+        if action == "style":
+            now = _find_folder((await call("GET", "/decks/tree")).data, body.get("path"))
+            old = {k: now.get(k) or "" for k in body if k != "path"} if now else None
         method, tail = {"create": ("POST", ""), "style": ("PATCH", ""), "rename": ("POST", "/rename")}[action]
         r = await call(method, f"/deck-folders{tail}", json=body)
-        return changed(r, f"{action} folder {body.get('path')}", folder=_filled({k: v for k, v in r.data.items() if k != "children"}),
-                       undo={"create": "deck_folders(action='delete')", "style": "deck_folders(action='style') with the earlier values",
+        return changed(r, f"{action} folder {named(body.get('path'))}", folder=_filled({k: v for k, v in r.data.items() if k != "children"}), previous=old,
+                       undo={"create": "deck_folders(action='delete'), with an admin key", "style": "deck_folders(action='style') with the previous values",
                              "rename": f"deck_folders(action='rename', values={{'path': {body.get('new_path')!r}, 'new_path': {body.get('path')!r}}})"}[action])
 
     @tool(read_only=True, needs=("GET", "/decks/{filename}/summary", "deck library"))
@@ -476,16 +474,6 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
         if pull_list:
             out["pull_list"] = (await call("GET", f"/decks/{seg(name)}/pull-list", params={"folder": folder, "collection": collection})).data
         return out
-
-    @tool(read_only=True, needs=("GET", "/decks/{filename}/export", "deck library"))
-    async def deck_export(
-        name: str, folder: FOLDER = "main", format: Literal["ydk", "csv", "json", "cardmarket"] = "ydk",
-        missing_from: Annotated[Optional[str], Field(description="Collection file: only the copies it does not have")] = None,
-    ) -> Dict[str, Any]:
-        """A deck as text: YDK, CSV, JSON or a wants list for Cardmarket."""
-        params = {"folder": folder, "format": format, "scope": "missing" if missing_from else "full", "collection": missing_from}
-        return {"format": format, "text": (await call("GET", f"/decks/{seg(name)}/export", params=params, raw=True)).data.decode("utf-8")}
-
 
 def add_catalog_tools(tool: Callable[..., Any], call: Call) -> None:
     """Questions of the card database, its automatic updates and repairs, prices."""
@@ -520,10 +508,10 @@ def add_catalog_tools(tool: Callable[..., Any], call: Call) -> None:
             "choice (number of the option)}]"))],
     ) -> Dict[str, Any]:
         """DESTRUCTIVE (changes the card database; a repair also corrects owned cards and their purchases): the user's answers
-        (admin key). Never answer for the user."""
+        (admin key). A dismissed question does not come back. Never answer for the user."""
         r = await call("POST", "/updates/catalog/questions" if what == "questions" else "/updates/catalog/repair/answers", json={"answers": answers})
         undo = "catalog_runs(what='repairs'), then catalog_undo(what='repair')" if what == "repair" else \
-            "catalog_undo(what='edits') for each card; a dismissed question does not come back"
+            "catalog_undo(what='edits') for each card; none for a dismissed question"
         return changed(r, f"Answered {len(answers)}", result=r.data, undo=undo)
 
     @tool(read_only=True, needs=("GET", "/updates/catalog/runs", UPDATES))

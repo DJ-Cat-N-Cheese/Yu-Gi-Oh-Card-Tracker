@@ -61,7 +61,7 @@ KEEP_SECONDS = 24 * 3600
 CLEAN_EVERY_SECONDS = 3600
 MAX_READ_AHEAD = 1024 * 1024  # larger bodies are hashed while they pass through
 MAX_KEPT_ANSWER = 256 * 1024
-KEPT_HEADERS = ("content-type", "etag", "location", "x-openyugi-correlation-id")
+KEPT_HEADERS = ("content-type", "etag", "location", "x-openyugi-correlation-id", "x-openyugi-undo-id")
 # Their answers contain a secret that must not be kept, or belong to the browser's session.
 SKIPPED = ("/api/v1/keys", "/api/v1/session")
 OWN_RECORD = re.compile(r"/api/v1/(ledger|sealed|openings|imports|purchases|undo)(/|$)")

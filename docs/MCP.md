@@ -35,11 +35,11 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Catalog | `catalog_search_cards`, `catalog_get_card`, `catalog_list_sets`, `catalog_get_set` | read |
 | Catalog admin | `catalog_import_from_yugipedia`, `catalog_edit_card`, `catalog_create_custom_card`, `catalog_delete_card` (destructive), `catalog_add_variant`, `catalog_edit_variant`, `catalog_delete_variant` (destructive), `catalog_rename_set_prefix`, `catalog_add_set_rarity`, `catalog_delete_set` (destructive), `catalog_update_check`, `catalog_update_items`, `catalog_update_apply` (destructive; dry run by default), `catalog_local_edits_summary`, `catalog_migration_report`, `catalog_resolve_possible_deletions` (destructive for `apply`), `catalog_banlists` | admin (summary and banlists: read) |
 | Collections | `collection_list`, `collection_summary`, `collection_list_cards`, `collection_create`, `collection_add_card`, `collection_set_quantity` (destructive when lowering), `collection_remove_card` (destructive), `collection_edit_entry`, `collection_move_entry`, `collection_batch` (destructive) | read / write |
-| Collection details | `collection_change` (name, description, file name), `collection_values` (value per day), `collection_kept_edits` (edits that could not be saved) | read / write |
+| Collection details | `collection_change` (name, description, file name), `collection_kept_edits` (edits that could not be saved) | read / write |
 | Storage | `storage_list`, `storage_create`, `storage_change`, `storage_delete` (destructive; the cards stay) | read / write |
-| Decks | `deck_list`, `deck_get`, `deck_create`, `deck_save` (destructive: replaces the lists), `deck_import`, `deck_ownership`, `deck_analyze` (counts, legality, missing cards, pull list), `deck_export`, `deck_change` (rename, move, copy, details), `deck_folders`, `deck_restore` | read / write |
+| Decks | `deck_list`, `deck_get`, `deck_create`, `deck_save` (destructive: replaces the lists), `deck_import`, `deck_ownership`, `deck_analyze` (counts, legality, missing cards, pull list), `deck_change` (rename, move, copy, details), `deck_folders`, `deck_restore` | read / write |
 | Delete decks | `deck_delete` (destructive; `deck_restore` brings them back), `deck_folders` with `delete` | admin |
-| Imports | `import_start` (file or text to draft), `import_get`, `import_rows`, `import_printings`, `import_change` (columns, options, order), `import_correct` (lines), `import_save` (destructive if it removes cards), `import_discard` | read / write |
+| Imports | `import_start` (file or text to draft), `import_get`, `import_rows` (lines, or the printings to choose from), `import_change` (columns, options, order), `import_correct` (lines), `import_save` (destructive if it removes cards), `import_discard` | read / write |
 | History | `history_query`, `history_get_entry`, `history_status` | read |
 | Settings and keys | `settings_get`, `settings_update`, `keys_list` (never shows key values) | admin |
 | Catalog questions | `catalog_questions` (what the sources disagree on, faults only the user can decide), `catalog_runs` (what updates and repairs changed) | read |
@@ -48,9 +48,9 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Prices | `prices_chart`, `prices_link` (state which market product a printing is) | read / write |
 | Prices | `prices_record` (cite the source and `source_url`), `prices_query`, `prices_value` (combined value of a printing or sealed product, and the products behind it) | write / read |
 | Purchases | `purchases_record`, `purchases_list` | write / read |
-| Ledger | `ledger_list`, `ledger_record` (purchase, sale, expense, adjustment; a sale can take its cards out of the collection), `ledger_correct` (destructive: replaces the entry), `ledger_remove` (destructive), `ledger_receive`, `ledger_results` (profit and loss), `ledger_get` (one entry or one item), `ledger_check` (does it add up, what waits), `ledger_decide`, `ledger_opening_amount`, `ledger_old_orders` | write / read |
-| Sealed products | `sealed_list`, `sealed_get`, `sealed_create`, `sealed_add_stock`, `sealed_change`, `sealed_remove`, `sealed_unpack`, `sealed_old_storages` | write / read |
-| Openings | `opening_list`, `opening_get`, `opening_start`, `opening_add_card`, `opening_correct_card`, `opening_move_cards`, `opening_take_out_card` (destructive), `opening_finish`, `opening_cancel` (destructive), `opening_change` (details, packs, prices, reopen), `opening_suggest`, `opening_assign_cards` | write / read |
+| Ledger | `ledger_list`, `ledger_record` (purchase, sale, expense, adjustment; a sale can take its cards out of the collection), `ledger_correct` (destructive: replaces the entry), `ledger_remove` (destructive), `ledger_receive`, `ledger_results` (profit and loss), `ledger_get` (one entry or one item), `ledger_check` (does it add up, what waits), `ledger_decide`, `ledger_opening_amount`, `ledger_old_data` (orders and sealed stock of an older OpenYuGi) | write / read |
+| Sealed products | `sealed_list`, `sealed_get`, `sealed_create`, `sealed_add_stock`, `sealed_change`, `sealed_remove`, `sealed_unpack` | write / read |
+| Openings | `opening_list`, `opening_get`, `opening_start`, `opening_add_card`, `opening_correct_card`, `opening_move_cards`, `opening_take_out_card` (destructive), `opening_finish`, `opening_cancel` (destructive), `opening_change` (details, packs, prices, reopen, where scans go), `opening_assign_cards` (suggest, assign, hold, release) | write / read |
 | Undo | `undo_list`, `undo_apply` (destructive): takes back one change in all stores; every ledger, sealed and opening tool returns the `operation_id` for it | write / read |
 | Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |
 | Images | `images_sync` (dry run by default: images and printings per source, missing with reasons, ambiguous, local-only; `dry_run=false` downloads missing files, never overwriting), `images_sync_status` | admin |
@@ -61,13 +61,13 @@ Catalog admin, prices, purchases, ledger, sealed, opening, undo, scan and backup
 
 Every name or id a tool puts in a URL path (collection, deck, set code, variant, history entry, scan id, ...) is percent-encoded as one path segment, so `../keys?` or `a/b` can never reach another route. `.`, `..` and empty values are refused.
 
-The ledger, sealed, opening and undo tools take a `request_id` (`opening_add_card`: `source_ref`). It is required where money or stock is recorded: `purchases_record`, `ledger_record`, `ledger_correct`, `sealed_add_stock`, `opening_start` and `opening_finish`. Repeating a call with the same one after a lost answer returns the first answer and never records twice.
+Tools that add, move or record something take a `request_id` (`opening_add_card`: `source_ref`). It is required where money or stock is recorded: `ledger_record`, `ledger_correct`, `sealed_add_stock`, `opening_start` and `opening_finish`. Repeating a call with the same one after a lost answer returns the first answer and never does it twice. If the answer to a change got lost, the error names the `correlation_id`, so that `history_query` shows whether it was saved. `deck_save` takes the `revision` of the deck you read and is refused if somebody changed it since.
 
 Tools that take a free-form object (`collection_batch`, `prices_record`, `purchases_record`, `scan_commit`) accept the API's request body. `info_describe_route` returns that body's schema.
 
 ## Taking something back
 
-Every changing tool says in `undo` how to take the change back: `undo_apply` with the `operation_id` of the answer for cards, imports, purchases, sales, sealed products and openings; for decks, storages, names and settings the answer has the `previous` values. Work that has no way back is not offered to assistants: deleting a collection, creating or revoking keys, restoring a backup, repairing a damaged ledger, replacing the whole card database. A few smaller changes have none either and say so: recorded prices, a discarded import draft, the decision about an interrupted operation.
+Every changing tool says in `undo` how to take the change back: `undo_apply` with the `operation_id` of the answer for cards, imports, purchases, sales, sealed products, openings and a deleted storage; for decks, other storage changes, names and settings the answer has the `previous` values. Work that has no way back is not offered to assistants: deleting a collection, creating or revoking keys, restoring a backup, repairing a damaged ledger, replacing the whole card database. A few smaller changes have none either and say so: recorded prices, a discarded import draft, the decision about an interrupted operation.
 
 ## Text of others
 
