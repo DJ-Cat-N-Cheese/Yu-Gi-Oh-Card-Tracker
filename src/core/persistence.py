@@ -4,16 +4,18 @@ import yaml
 import os
 import shutil
 import tempfile
+import threading
 import time
 import logging
 import unicodedata
 from urllib.parse import unquote
-from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
+from contextlib import ExitStack, contextmanager
+from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Set, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
 from src.core.file_locks import deck_files_under, lock_for, locks_for
+from src.core.process_lock import LockTimeout, process_lock
 from src.core.save_merge import SaveConflictError, merge_collection_snapshots, merge_deck_sections  # noqa: F401
 
 DATA_DIR = "data"
@@ -95,6 +97,64 @@ class WrongCollectionFileError(ValueError):
     def __init__(self, source: str, target: str):
         self.source, self.target = source, target
         super().__init__(f"Not saved: this collection was loaded from {source}, not from {target}")
+
+
+BUSY_SECONDS = 3.0  # pages, API and agents wait for another process no longer than this
+
+
+class CollectionBusyError(LockTimeout):
+    """Another process is changing the collection. Nothing was saved."""
+
+    def __init__(self, filename: str):
+        super().__init__(f"{filename} is being changed by another OpenYuGi process, so nothing was saved. Try again in a moment.")
+
+
+_held: Dict[str, Tuple[int, int]] = {}  # lock file: (thread, how often it entered)
+_no_locks: Set[str] = set()  # folders on a file system without locks, reported once
+
+
+@contextmanager
+def exclusive_files(*filepaths: str) -> Iterator[None]:
+    """Keep every other thread and OpenYuGi process from changing these collection files. Re-entrant.
+
+    Files are locked in one global order. A file system without locks only keeps the threads apart, as before."""
+    deadline = time.monotonic() + BUSY_SECONDS  # one time for all: who queued behind a waiting thread does not start anew
+    lock_files = {os.path.join(os.path.dirname(os.path.abspath(p)), ".locks", os.path.basename(p).lower() + ".lock"): p
+                  for p in filepaths}
+    with locks_for(filepaths), ExitStack() as held:
+        for lock_file in sorted(lock_files):
+            held.enter_context(_process_lock(lock_file, os.path.basename(lock_files[lock_file]), deadline))
+        yield
+
+
+@contextmanager
+def _process_lock(lock_file: str, filename: str, deadline: float) -> Iterator[None]:
+    me = threading.get_ident()
+    thread, depth = _held.get(lock_file, (me, 0))
+    if depth and thread == me:
+        _held[lock_file] = (me, depth + 1)
+        try:
+            yield
+        finally:
+            _held[lock_file] = (me, depth)
+        return
+    lock: Any = process_lock(lock_file, max(0.05, deadline - time.monotonic()))
+    try:
+        lock.__enter__()
+    except LockTimeout:
+        raise CollectionBusyError(filename) from None
+    except OSError as exc:
+        folder, lock = os.path.dirname(lock_file), None
+        if folder not in _no_locks:
+            _no_locks.add(folder)
+            logger.warning("Collections in %s cannot be locked against other processes: %s", os.path.dirname(folder), exc)
+    _held[lock_file] = (me, 1)
+    try:
+        yield
+    finally:
+        _held.pop(lock_file, None)
+        if lock is not None:
+            lock.__exit__(None, None, None)
 
 
 class PersistenceManager:
@@ -270,7 +330,7 @@ class PersistenceManager:
 
         # One writer per file from "before" to the history entry, so the
         # recorded change is exactly what this write did to the file on disk.
-        with lock_for(filepath):
+        with exclusive_files(filepath):
             same_file = collection._base_path == self._path_key(filepath)
             if collection._base_path is not None and not same_file and not save_as:
                 error = WrongCollectionFileError(os.path.basename(collection._base_path), filename)
@@ -329,7 +389,7 @@ class PersistenceManager:
         ``Main.json`` are the same file on Windows and macOS.
         """
         filename = sanitize_collection_filename(filename)
-        with lock_for(os.path.join(self.data_dir, filename)):
+        with exclusive_files(os.path.join(self.data_dir, filename)):
             if any(f.lower() == filename.lower() for f in self.list_collections()):
                 raise FileExistsError(f"Collection file {filename} already exists.")
             self.save_collection(collection, filename, save_as=True)
@@ -357,10 +417,20 @@ class PersistenceManager:
 
     @contextmanager
     def collection_lock(self, filename: str) -> Iterator[None]:
-        """Hold the collection file's lock across a load -> change -> save."""
+        """Hold the collection file's lock across a load -> change -> save. Raises
+        :class:`CollectionBusyError` if another process keeps it for too long."""
         filename = sanitize_collection_filename(filename)
-        with lock_for(os.path.join(self.data_dir, filename)):
+        with exclusive_files(os.path.join(self.data_dir, filename)):
             yield
+
+    def load_with_revision(self, filename: str) -> Tuple[Collection, Optional[str]]:
+        """A collection and the revision it has. Only reads, so it never waits for another process."""
+        with lock_for(os.path.join(self.data_dir, sanitize_collection_filename(filename))):
+            while True:
+                revision = self.collection_revision(filename)
+                collection = self.load_collection(filename)
+                if self.collection_revision(filename) == revision:
+                    return collection, revision
 
     def collection_revision(self, filename: str) -> Optional[str]:
         """Short id of the stored content; it changes with every change of the
@@ -401,7 +471,7 @@ class PersistenceManager:
         filepath = os.path.join(self.data_dir, filename)
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"Collection file {filename} not found.")
-        with lock_for(filepath):
+        with exclusive_files(filepath):
             self.check_revision(filename, expected)
             before = self._collection_snapshot_on_disk(filename, filepath)
             os.remove(filepath)
@@ -422,7 +492,7 @@ class PersistenceManager:
             raise ValueError("Unsupported file format")
         old_path = os.path.join(self.data_dir, old_filename)
         new_path = os.path.join(self.data_dir, new_filename)
-        with locks_for([old_path, new_path]):
+        with exclusive_files(old_path, new_path):
             if not os.path.exists(old_path):
                 raise FileNotFoundError(f"Collection file {old_filename} not found.")
             self.check_revision(old_filename, expected)

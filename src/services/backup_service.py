@@ -24,8 +24,14 @@ import re
 import tempfile
 import unicodedata
 import zipfile
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+from itertools import chain
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+
+from src.core.file_locks import lock_for
+from src.core.persistence import exclusive_files
+from src.core.process_lock import LockTimeout, process_lock
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +139,7 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
             path = os.path.join(root, name)
             rel = rel_root + name
             if (os.path.islink(path) or not os.path.isfile(path) or is_excluded(rel, include_images)
-                    or name.endswith(".part") or path_key(rel) == UNFINISHED_PRICES):
+                    or name.endswith((".part", ".lock")) or path_key(rel) == UNFINISHED_PRICES):
                 continue
             yield rel, path
 
@@ -236,6 +242,48 @@ def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
 
 # --------------------------------------------------------------------------- export
 
+# One change can touch several of these, so a backup takes them all at one moment.
+TOGETHER = ("collections", "changelogs", "ledger", "imports", "operations", "review_queue.json")
+
+
+def _belongs_together(rel: str) -> bool:
+    return rel.split("/", 1)[0] in TOGETHER and not rel.startswith("collections/storage/")  # pictures of storages
+
+
+@contextmanager
+def _nothing_saves(data_dir: str) -> Iterator[None]:
+    """Hold back every change of collections and purchases, also by other processes."""
+    def at(*parts: str) -> str:
+        return os.path.join(data_dir, *parts)
+
+    collections = at("collections")
+    names = os.listdir(collections) if os.path.isdir(collections) else []
+    with ExitStack() as held:  # in the order of ``services/operations.py``
+        for folder, path in (("operations", at("operations", ".lock")), ("imports", at("imports", ".lock"))):
+            if folder == "operations" or os.path.isdir(at(folder)):
+                held.enter_context(lock_for(path))
+                held.enter_context(process_lock(path))
+        held.enter_context(exclusive_files(*(os.path.join(collections, n) for n in names if n.endswith((".json", ".yaml", ".yml")))))
+        if os.path.isdir(at("ledger")):
+            held.enter_context(lock_for(at("ledger", "journal.jsonl")))
+            held.enter_context(process_lock(at("ledger", "journal.jsonl.lock")))
+        yield
+
+
+def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
+    copied = []
+    try:
+        with _nothing_saves(data_dir):  # only as long as copying takes; packing comes later
+            for rel, path in iter_data_files(data_dir, include_images=False):
+                if _belongs_together(rel):
+                    copy = os.path.join(folder, *rel.split("/"))
+                    os.makedirs(os.path.dirname(copy), exist_ok=True)
+                    shutil.copy2(path, copy)
+                    copied.append((rel, copy))
+    except LockTimeout as exc:
+        raise BackupError(f"OpenYuGi is saving something right now, so no backup was made; try again in a moment ({exc})") from None
+    return copied
+
 
 def export_bundle(output_path: str, data_dir: str = "data", include_images: bool = True,
                   check_overlay: bool = True, overlay_service: Any = None,
@@ -258,11 +306,14 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
     tmp = output_path + ".tmp"
     entries: List[Dict[str, Any]] = []
     files: Dict[str, str] = {}
+    staging = tempfile.mkdtemp(prefix=".openyugi-backup-", dir=os.path.dirname(os.path.abspath(output_path)))
+    ours = (os.path.abspath(output_path), os.path.abspath(tmp))
     try:
+        together = _copy_together(data_dir, staging)
+        rest = ((rel, path) for rel, path in iter_data_files(data_dir, include_images) if not _belongs_together(rel)
+                and os.path.abspath(path) not in ours and not os.path.abspath(path).startswith(staging + os.sep))
         with zipfile.ZipFile(tmp, "w", allowZip64=True) as bundle:
-            for rel, path in iter_data_files(data_dir, include_images):
-                if os.path.abspath(path) in (os.path.abspath(output_path), os.path.abspath(tmp)):
-                    continue
+            for rel, path in chain(together, rest):
                 compress = zipfile.ZIP_STORED if rel.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gz", ".zip", ".pt", ".onnx")) \
                     else zipfile.ZIP_DEFLATED
                 info = zipfile.ZipInfo.from_file(path, DATA_PREFIX + rel)
@@ -297,6 +348,8 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
         if os.path.exists(tmp):
             os.remove(tmp)
         raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
     return manifest
 
 

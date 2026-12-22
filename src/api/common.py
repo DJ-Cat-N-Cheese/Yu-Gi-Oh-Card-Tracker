@@ -70,9 +70,9 @@ def expected_revision() -> Optional[List[str]]:
     return revision.expected if revision else None
 
 
-def send_revision(filename: str) -> None:
-    """Add the collection's ``ETag`` to the response. Call it under the file's lock."""
-    revision, current = _revision.get(), persistence_manager().collection_revision(filename)
+def send_revision(filename: str, current: Optional[str] = None) -> None:
+    """Add the collection's ``ETag`` to the response. Without ``current``, call it under the file's lock."""
+    revision, current = _revision.get(), current or persistence_manager().collection_revision(filename)
     if revision and current:
         revision.response.headers["ETag"] = f'"{current}"'
 
@@ -126,11 +126,9 @@ async def load_collection(filename: str) -> Collection:
     safe_name = safe_collection_filename(filename)
 
     def load() -> Collection:
-        pm = persistence_manager()
-        with pm.collection_lock(safe_name):
-            collection = pm.load_collection(safe_name)
-            send_revision(safe_name)
-            return collection
+        collection, revision = persistence_manager().load_with_revision(safe_name)
+        send_revision(safe_name, revision)
+        return collection
 
     try:
         return await _io_bound(load)

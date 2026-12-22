@@ -41,7 +41,8 @@ from src.core.changelog_manager import ChangelogManager, changelog_manager
 from src.core.file_locks import lock_for
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager, persistence
-from src.services.ledger.process_lock import process_lock
+from src.core.process_lock import LockTimeout, process_lock
+from src.services.ledger.journal import JournalFault
 from src.services.ledger.service import COMBINED, ConflictError, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service
 from src.services.undo_service import (
     UndoError, UndoService, _stack_key, _values, change_records, stack_rows, touched_stacks,
@@ -53,6 +54,14 @@ OPERATIONS_DIR = os.path.join("data", "operations")
 RETRY_SECONDS = 5.0
 ORPHAN_SECONDS = 3600.0
 _ID = re.compile(r"^co-[0-9a-f]{12}$")
+# What a note must hold to be understood.
+_NOTE = {"id": str, "at": str, "name": str, "summary": str, "state": str, "subject": str, "stacks": list, "new_storages": list,
+         "gone_storages": list, "result": dict, "follow": list, "undo_follow": list, "group": str, "ledger": bool,
+         "collection": (str, type(None)), "undoes": (str, type(None)), "request_id": (str, type(None))}
+DAMAGED = ("OpenYuGi's own note about it is damaged, so it cannot be finished. Compare the collection and the purchases: "
+           "keep both as they are, or take the purchase back")
+SKIPPED = {"import_draft": "The import itself could not be marked, because its file is damaged; everything else is done. "
+                           "Throw it away in the list of imports."}
 Record = Dict[str, Any]
 
 
@@ -197,18 +206,33 @@ class Operations:
 
     def pending(self) -> List[Record]:
         """Operations that are not finished; those with a ``problem`` wait for the owner."""
-        out = []
+        out: List[Record] = []
         for name in sorted(os.listdir(self.directory)) if os.path.isdir(self.directory) else ():
-            if name.endswith(".json") and _ID.match(name[:-5]):
-                try:
-                    with open(os.path.join(self.directory, name), encoding="utf-8") as handle:
-                        out.append(json.load(handle))
-                except FileNotFoundError:
-                    continue
-                except ValueError:
-                    # Notes are put in place complete, so this is damage from outside. Kept, never guessed.
-                    logger.error("Operations: the note %s cannot be read", name)
+            operation_id = name[:-5]
+            if not name.endswith(".json") or not _ID.match(operation_id):
+                continue
+            try:
+                with open(os.path.join(self.directory, name), encoding="utf-8") as handle:
+                    record = json.load(handle)
+                if not isinstance(record, dict) or record.get("id") != operation_id \
+                        or not all(key in record and isinstance(record[key], kind) for key, kind in _NOTE.items()):
+                    raise ValueError("not a complete note")
+            except FileNotFoundError:
+                continue
+            except ValueError as exc:
+                # Notes are put in place complete, so this is damage from outside. Never guessed: the owner decides.
+                logger.error("Operations: the note %s cannot be read: %s", name, exc)
+                record = self._damaged(operation_id)
+            out.append(record)
         return sorted(out, key=lambda r: (r["at"], r["id"]))
+
+    def _damaged(self, operation_id: str) -> Record:
+        try:
+            at = datetime.fromtimestamp(os.path.getmtime(self._note(operation_id)), timezone.utc)
+        except OSError:
+            at = datetime.now(timezone.utc)
+        return {"id": operation_id, "at": at.isoformat(timespec="milliseconds").replace("+00:00", "Z"), "collection": None,
+                "subject": "", "summary": "An interrupted action", "problem": DAMAGED, "damaged": True}
 
     # ------------------------------------------------------------------ doing
     def run(self, name: str, prepare: Callable[[Optional[Collection]], Parts], *, collection: Optional[str] = None,
@@ -231,7 +255,7 @@ class Operations:
                     return Done(dict(earlier["result"]), earlier["id"], replayed=True)
             for other in waiting:
                 if (subject and other["subject"].partition("#")[0] == subject.partition("#")[0]) or ("problem" not in other and other["collection"] == collection):
-                    raise OperationPending(f"\"{other['summary']}\" is not finished yet; {other.get('problem') or 'try again in a moment'}")
+                    raise OperationPending(f"\"{other['summary']}\" is not finished yet; {other.get('problem') or other.get('hint') or 'try again in a moment'}")
             if subject:
                 done = next((r["id"] for r in self._index.values() if r["subject"] == subject and r["state"] == "done"
                              and r["id"] not in self._undone), None)
@@ -407,7 +431,14 @@ class Operations:
         if record["stacks"]:
             self._to_changelog(record, recovering)
         for step in record["follow"]:
-            self._stores[step["store"]]({**step["data"], "operation_id": record["id"], "undoes": record["undoes"]})
+            try:
+                self._stores[step["store"]]({**step["data"], "operation_id": record["id"], "undoes": record["undoes"]})
+            except (OSError, LockTimeout):
+                raise  # may work later
+            except Exception:  # never will: what is saved must not wait for it
+                logger.exception("Operation %s: %s could not follow and was left out", record["id"], step["store"])
+                text = SKIPPED.get(step["store"], f"\"{step['store']}\" could not be brought up to date; everything else is done.")
+                record["result"]["warnings"] = [w for w in record["result"].get("warnings") or [] if w != text] + [text]
         self._refresh_log()
         if record["id"] not in self._index:
             self._log({k: v for k, v in record.items() if k not in ("applied", "problem")})
@@ -440,8 +471,12 @@ class Operations:
         self._remove_orphans()
         if not os.path.isdir(self.directory):
             return 0
-        with self._exclusive():
-            return len(self._recover())
+        try:
+            with self._exclusive():
+                return len(self._recover())
+        except LockTimeout:  # another process is busy, perhaps with the same
+            self._retry_later()
+            return len(self.pending())
 
     def _remove_orphans(self) -> None:
         """Collection files that a crash left half written. Not young ones: another process may be writing them."""
@@ -461,6 +496,9 @@ class Operations:
         if waiting:
             audit.recover()  # entries that wait for the disk count as written below
         for record in waiting:
+            if record.get("damaged"):
+                open_ones.append(record)
+                continue
             try:
                 if not self._decided(record):
                     if record.get("taking_back"):
@@ -484,6 +522,11 @@ class Operations:
                     except OSError:
                         logger.exception("Operation %s: its note could not be updated", record["id"])
                 open_ones.append(record)
+            except JournalFault as exc:
+                open_ones.append({**record, "hint": str(exc)})
+            except (KeyError, TypeError, AttributeError):  # valid JSON, but not what this app writes
+                logger.exception("Operation %s: its note is damaged", record["id"])
+                open_ones.append(self._damaged(record["id"]))
             except Exception:
                 logger.exception("Operation %s could not be finished", record["id"])
                 open_ones.append(record)
@@ -523,6 +566,12 @@ class Operations:
             record = next((r for r in self._recover() if r["id"] == operation_id), None)
             if record is None or "problem" not in record:
                 raise NotFoundError(f"operation {operation_id} does not wait for a decision")
+            if record.get("damaged"):
+                entry = self._entry(record) if choice == "take_back" else None
+                if entry is not None:
+                    self.ledger.undo(entry.id, request_id=f"{COMBINED}{record['id']}:back")
+                os.replace(self._note(record["id"]), self._note(record["id"]) + ".damaged")  # kept, but out of the way
+                return
             if choice == "take_back":
                 if record["ledger"]:
                     self._write_note({**record, "taking_back": True})  # if the app stops after the next line
@@ -557,10 +606,13 @@ class Operations:
             if old["undoes"] or old["state"] != "done":
                 raise ConflictError("this cannot be undone; repeat the change instead", operation_id)
             if collection is not None:
+                first = self.blockers(target).get(operation_id)
+                if first is not None:
+                    raise ConflictError(f"later changes touched the same cards; undo \"{first[1]}\" first{_purchase_alone(old)}", first[0])
                 try:
                     _change(collection, _inverse(old))
                 except UndoError as exc:
-                    raise ConflictError(str(exc), operation_id) from None
+                    raise ConflictError(f"{exc}{_purchase_alone(old)}", operation_id) from None
             entry = self._entry(old) if old["ledger"] else None
             if old["ledger"] and entry is None:
                 raise ConflictError("its ledger entry was taken back already", operation_id)
@@ -580,7 +632,33 @@ class Operations:
         for name in files:
             if self._logged(name, record["id"]) is not None:
                 return name
-        raise ConflictError(f"the collection {record['collection']} does not exist any more", record["id"])
+        raise ConflictError(f"the collection {record['collection']} does not exist any more{_purchase_alone(record)}", record["id"])
+
+    def blockers(self, filename: str) -> Dict[str, Tuple[str, str]]:
+        """``{operation id: (id, text) of the latest change that has to be undone first}``. Taking back an older
+        change of a stack before a later one would leave the later one impossible to undo."""
+        out: Dict[str, Tuple[str, str]] = {}
+        latest: Dict[Any, Tuple[int, str, str]] = {}  # stack: its last change
+        for age, entry in enumerate(reversed(self.changelog.load_history(filename))):
+            changes = entry.get("changes") or [] if entry.get("type") == "batch" else [entry]
+            stacks = {_stack_key(stack["card_data"]) for change in changes for stack in change.get("stacks") or ()}
+            later = [latest[key] for key in stacks if key in latest]
+            name = entry.get("operation_id") or f"{filename}#{entry.get('id')}"
+            if later:
+                out[name] = min(later)[1:]
+            for key in stacks:
+                latest.setdefault(key, (age, name, describe(entry)))
+        return out
+
+
+def describe(entry: Record) -> str:
+    """A changelog entry in words."""
+    card = entry.get("card_data") or {}
+    return entry.get("description") or f"{(entry.get('action') or '').capitalize()} {entry.get('quantity')} {card.get('name') or ''}".strip()
+
+
+def _purchase_alone(record: Record) -> str:
+    return ". The purchase alone can still be deleted, its corrections first" if record["result"].get("transaction_id") else ""
 
 
 def _inverse(record: Record) -> Record:

@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import zipfile
+from pathlib import Path
 
 import pytest
 
@@ -488,3 +489,44 @@ def test_files_that_exist_for_a_moment_stay_out_of_bundles(instance, tmp_path):
     _write(str(instance / "prices" / "raw" / "cardmarket" / "2026-12-20.json.gz"), "x")
     names = [rel for rel, _ in bs.iter_data_files(str(instance)) if rel.startswith("prices/raw/")]
     assert names == ["prices/raw/cardmarket/2026-12-20.json.gz"]
+
+
+def test_what_one_change_touches_is_copied_at_one_moment(instance, tmp_path, monkeypatch):
+    """Pictures take long; a change saved meanwhile is in the bundle completely or not at all."""
+    import threading
+
+    from src.core.file_locks import lock_for
+    from src.core.persistence import exclusive_files
+
+    data = Path(instance)
+    for name in ("ledger/journal.jsonl", "imports/imp-1/draft.json", "operations/log.jsonl", "collections/x.json", "changelogs/x.json.log"):
+        (data / name).parent.mkdir(parents=True, exist_ok=True)
+        (data / name).write_text("old")
+    names = [n for n in ("ledger/journal.jsonl", "imports/imp-1/draft.json", "operations/log.jsonl", "collections/x.json", "changelogs/x.json.log")]
+    locked, real_copy, real_open = [], bs.shutil.copy2, zipfile.ZipFile.open
+
+    def copy(source, target):
+        def try_all():
+            free = lock_for(str(data / "operations" / ".lock")).acquire(blocking=False)
+            locked.append(not free)
+        thread = threading.Thread(target=try_all)
+        thread.start()
+        thread.join()
+        return real_copy(source, target)
+
+    def change_meanwhile(self, *args, **kwargs):
+        with exclusive_files(str(data / "collections" / "x.json")):
+            for name in names:
+                (data / name).write_text("new")
+        return real_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(bs.shutil, "copy2", copy)
+    monkeypatch.setattr(zipfile.ZipFile, "open", change_meanwhile)
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(data), check_overlay=False)
+    monkeypatch.undo()
+    assert locked and all(locked)
+    with zipfile.ZipFile(bundle) as packed:
+        assert {packed.read("data/" + name) for name in names} == {b"old"}
+        assert not [n for n in packed.namelist() if n.endswith(".lock")]
+    assert bs.verify_bundle(str(bundle)) and not [n for n in os.listdir(tmp_path) if n.startswith(".openyugi")]

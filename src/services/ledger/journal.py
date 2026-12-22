@@ -31,7 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
 
 from src.core.file_locks import lock_for
-from src.services.ledger.process_lock import LockTimeout, process_lock
+from src.core.process_lock import LockTimeout, process_lock
 
 logger = logging.getLogger(__name__)
 

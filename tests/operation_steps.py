@@ -90,7 +90,7 @@ class App:
         }
 
     def leftovers(self):
-        found = [name for name in os.listdir(os.path.join(self.data, "collections")) if name != "main.json"]
+        found = [name for name in os.listdir(os.path.join(self.data, "collections")) if name not in ("main.json", ".locks")]
         folder = os.path.join(self.data, "operations")
         return found + [name for name in os.listdir(folder) if name not in ("log.jsonl", ".lock")] if os.path.isdir(folder) else found
 
