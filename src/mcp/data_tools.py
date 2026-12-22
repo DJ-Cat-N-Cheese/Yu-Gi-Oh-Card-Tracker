@@ -12,7 +12,7 @@ from typing import Annotated, Any, Awaitable, Callable, Dict, List, Literal, Opt
 from mcp.server.mcpserver.exceptions import ToolError
 from pydantic import Field
 
-from src.mcp.client import OpenYuGiApi, Result, seg
+from src.mcp.client import ApiError, OpenYuGiApi, Result, seg
 from src.mcp.common import COLLECTION, FOLDER, LANGUAGE, NEW_ID, REQUEST_ID, changed, given, named, page
 
 LIMIT = Annotated[int, Field(ge=1, le=200)]
@@ -388,9 +388,14 @@ def add_keeping_tools(tool: Callable[..., Any], call: Call) -> None:
     ) -> Dict[str, Any]:
         """DESTRUCTIVE: remove a box or binder. Its cards stay in the collection. Ask the user first."""
         path = f"/collections/{seg(collection)}/storage/{seg(name)}"
-        before = (await call("GET", path)).data
+        try:
+            before = (await call("GET", path)).data
+        except ApiError as exc:
+            if exc.status != 404 or not request_id:
+                raise
+            before = {}  # perhaps deleted by the first call with this id, whose answer got lost: then the server gives it again
         r = await call("DELETE", path, params={"remap_to": move_cards_to, "response": "summary"}, request_id=request_id)
-        return changed(r, f"Removed storage {named(name)}", copies_moved=before["card_count"], to=move_cards_to or "no storage")
+        return changed(r, f"Removed storage {named(name)}", copies_moved=before.get("card_count"), to=move_cards_to or "no storage")
 
     # ------------------------------------------------------------------ decks
 

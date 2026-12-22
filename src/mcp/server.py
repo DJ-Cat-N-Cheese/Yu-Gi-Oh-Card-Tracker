@@ -465,7 +465,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         storage_location: Optional[str] = None,
         variant_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry."""
+        """DESTRUCTIVE when lowering (removes copies; ask the user first): set the quantity of one entry. An entry is
+        printing + condition + language + edition + storage; what you leave out means Near Mint, EN, not first edition, no storage."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
                 "storage_location": storage_location, "variant_id": variant_id}

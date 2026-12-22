@@ -464,6 +464,43 @@ def test_after_a_lost_answer_the_same_call_does_not_do_it_twice(app_env, tool, a
         assert sum(v.total_quantity for c in app_env.pm.load_collection("main.json").cards for v in c.variants) == 2
 
 
+def test_a_lost_answer_of_a_deleted_box_and_of_new_deck_details(app_env, monkeypatch, tmp_path):  # noqa: F811
+    from src.web import idempotency
+
+    monkeypatch.setattr(idempotency, "idempotency_store", idempotency.IdempotencyStore(tmp_path / "keys"))
+    api = app_env.api("write")  # noqa: F811
+    monkeypatch.setattr(operations, "operations", operations.Operations(
+        str(tmp_path / "operations"), ledger=LedgerService(str(tmp_path / "ledger" / "journal.jsonl")), store=app_env.pm, changelog=common.changelog_manager))
+    run(_call(api, "deck_create", {"name": "D", "main": [1]}))
+    run(_call(api, "storage_create", {"collection": "main.json", "name": "Box"}))
+    inner = api.transport
+    gone = {"collection": "main.json", "name": "Box", "request_id": "box-gone-1"}
+    api.transport = _LosesAnswers(inner)
+    assert "may have been saved" in _error(run(_call(api, "storage_delete", gone)))
+    again = _data(run(_call(api, "storage_delete", gone)))
+    assert again["replayed"] and _data(run(_call(api, "undo_apply", {"operation_id": again["operation_id"]})))["ok"]
+    assert "404" in _error(run(_call(api, "storage_delete", {**gone, "name": "None", "request_id": "box-gone-2"})))
+    details = {"name": "D", "action": "details", "values": {"notes": "NEW"}, "request_id": "notes-new-1"}
+    api.transport = _LosesAnswers(inner)
+    assert "may have been saved" in _error(run(_call(api, "deck_change", details)))
+    again = _data(run(_call(api, "deck_change", details)))
+    assert again["replayed"] and "previous" not in again and "history entry" in again["undo"]
+    assert _data(run(_call(api, "deck_change", {**details, "values": {"notes": "x"}, "request_id": None})))["previous"] == {"notes": "NEW"}
+
+
+def test_an_equal_purchase_shortly_after_is_kept_and_named(evening):
+    async def story(use, refused):
+        order = {"seller": "Shop", "order_date": "2026-12-01", "items": [{"kind": "sealed", "product_name": "Tin", "quantity": 1, "unit_price": 5}]}
+        first = await use("purchases_record", order=order)
+        assert "warnings" not in first
+        second = await use("purchases_record", order=order)
+        assert first["purchase"]["id"] in second["warnings"][0] and second["purchase"]["id"] != first["purchase"]["id"]
+        assert "warnings" not in await use("purchases_record", order={**order, "seller": "Other"})
+        assert "warnings" not in await use("purchases_record", order={**order, "items": [{**order["items"][0], "unit_price": 6}]})
+
+    evening.play(story)
+
+
 def test_an_app_that_is_not_there_has_saved_nothing():
     def refuse(request):
         raise httpx.ConnectError("refused", request=request)

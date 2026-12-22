@@ -62,6 +62,9 @@ def changed(result: Result, what: str, /, **details: Any) -> Dict[str, Any]:
     for name in ("warnings", "replayed"):
         details.setdefault(name, data.get(name) or (name == "replayed" and result.replayed) or None)
     explicit = "undo" in details  # then what the answer names belongs to something else, such as an earlier save of the same import
+    if result.replayed and "previous" in details:  # read just now, so after the change: not what was there before it
+        del details["previous"]
+        details["undo"] = "the history entry of the first call shows what was there before"
     operation = result.undo_id or (None if explicit else data.get("operation_id") or data.get("undo_id"))
     if operation:
         out["operation_id"] = operation

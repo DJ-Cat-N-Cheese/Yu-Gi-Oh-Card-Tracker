@@ -15,6 +15,7 @@ import os
 import re
 import shutil
 import uuid
+from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 from src.core.file_locks import lock_for
@@ -28,6 +29,7 @@ from src.services.sealed.products import ProductService, product_service
 
 PURCHASES_DIR = os.path.join("data", "purchases")
 RECORD = "record order"
+EQUAL_WITHIN = timedelta(minutes=10)
 
 
 def _content_mark(raw: Dict[str, Any]) -> str:
@@ -44,6 +46,14 @@ def renew_fingerprints(doc: Dict[str, Any], order_ids: Iterable[str]) -> None:
     """After the printings in them got other names: the same order is still recognised when it is imported again."""
     for oid in order_ids:
         doc["orders"][oid]["import_fingerprint"] = _content_mark(doc["orders"][oid])
+
+
+def _moment(text: str) -> datetime:
+    try:
+        at = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:  # an old order
+        return datetime.min.replace(tzinfo=timezone.utc)
+    return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
 
 
 class PurchasesService:
@@ -152,6 +162,18 @@ class PurchasesService:
                 return order
         return None
 
+    @staticmethod
+    def _equal_just_now(orders: Iterable[PurchaseOrder], new: PurchaseOrder) -> Optional[PurchaseOrder]:
+        """The same purchase recorded within the last minutes: perhaps sent again because the answer got lost. Two really equal
+        ones are possible, so it is only named."""
+        def content(order: PurchaseOrder) -> Any:
+            return order_fingerprint(order.platform, order.seller, order.order_date, order.items), order.public()["total"]
+
+        if new.external_order_id:  # that tells them apart
+            return None
+        since = _moment(new.created_at) - EQUAL_WITHIN
+        return next((o for o in orders if o.status != "undone" and _moment(o.created_at) >= since and content(o) == content(new)), None)
+
     def purchases_for_variant(self, card_id: int, variant_id: Optional[str] = None) -> List[Dict[str, Any]]:
         """Every purchase of a card (or one printing), newest first, with its order context."""
         rows = []
@@ -226,8 +248,11 @@ class PurchasesService:
             if duplicate is not None:
                 raise DuplicateOrderError(duplicate.id)
             order = new(uuid.uuid4().hex[:12], draft.now)
+            equal = None if allow_duplicate else self._equal_just_now(self._all(draft).shown.values(), order)
             write(draft, self.products, order, None, None)
-            return {"id": order.id, "at": draft.now}
+            return {"id": order.id, "at": draft.now, **({"warnings": [
+                f"An equal purchase was recorded shortly before ({equal.id}, {equal.created_at}). Both are kept. If it is the same one, "
+                "undo or delete one of them."]} if equal else {})}
 
         done = self.ledger.run(RECORD, change, summary=f"Recorded {data.platform} order {data.external_order_id or ''}".strip(),
                                request_id=request_id, payload=payload or [data, allow_duplicate], entity="purchase", action="create")
