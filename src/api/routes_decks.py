@@ -425,12 +425,13 @@ async def delete_deck_folder(
     """Delete a folder (admin). The history keeps every deleted deck. Other files stay, with their folder."""
     clean = _folder(path)
     library = common.deck_library()
-    moved = await _call(library.delete_folder, clean, mode)
+    errors: List[Dict[str, str]] = []
+    moved = await _call(library.delete_folder, clean, mode, errors)
     left = await _call(library.files_left, clean)
     return FolderDeleteResponse(
         deleted=clean, mode=mode,
         moved=[{"from": f"{old_folder}/{old_name}", "to": f"main/{new_name}"} for old_folder, old_name, new_name in moved],
-        left=left or [],
+        left=left or [], errors=errors,
     )
 
 

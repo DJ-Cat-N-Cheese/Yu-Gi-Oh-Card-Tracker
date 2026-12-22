@@ -1,6 +1,7 @@
 """Ways to lose a deck, its notes or other files, and what keeps them."""
 
 import json
+import os
 import threading
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
@@ -49,6 +50,41 @@ def test_deleting_a_folder_touches_only_decks(client, env, mode):  # noqa: F811
     assert DeckLibraryService(env.pm).files_left("Casual") == ["rules.txt", "scans/photo.jpg"]
     if mode == "move_to_main":
         assert notes_after_restart(env)["main/Magic.ydk"] == "mine"
+
+
+@pytest.mark.parametrize("mode", ["move_to_main", "delete_contents"])
+def test_a_deck_that_stays_in_a_deleted_folder_is_named_with_its_reason(client, env, monkeypatch, mode):  # noqa: F811
+    from src.core import persistence
+
+    for name in "AB":
+        make(client, name, "Tour")
+
+    class Locked:
+        def __getattr__(self, name):
+            return getattr(os, name)
+
+        def remove(self, path):
+            return self.refuse(os.remove, path)
+
+        def replace(self, path, target):
+            return self.refuse(os.replace, path, target)
+
+        def refuse(self, change, path, *rest):
+            if str(path).endswith("B.ydk"):
+                raise PermissionError(13, "Permission denied")
+            return change(path, *rest)
+
+    monkeypatch.setattr(persistence, "os", Locked())
+    answer = client.request("DELETE", f"{API}/deck-folders", params={"path": "Tour", "mode": mode}).json()
+    assert answer["errors"] == [{"folder": "Tour", "filename": "B.ydk", "error": "Permission denied"}]
+    assert "Tour/B.ydk could not be" in history("deck_folder")[0]["summary"]
+    assert "Tour/B.ydk" in decks_on_disk(env)
+
+
+def test_a_comment_never_becomes_a_card(client, env):  # noqa: F811
+    text = "#Deck\u0085 2024\n#main\r\n1\r2\n# a\u20285\n!side\n3"
+    deck = client.post(f"{API}/decks/import", json={"name": "A", "ydk": text}).json()
+    assert (deck["main"], deck["side"]) == ([1, 2], [3])
 
 
 @pytest.mark.parametrize("mode", ["move_to_main", "delete_contents"])

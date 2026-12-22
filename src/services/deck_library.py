@@ -807,7 +807,9 @@ class DeckLibraryService:
         self,
         path: str,
         mode: str = "move_to_main",
+        errors: Optional[List[Dict[str, str]]] = None,
     ) -> List[Tuple[str, str, str]]:
+        """Delete a folder. ``errors`` receives the decks that stayed, each with its reason."""
         with self._names_locked():
             clean_path = self.persistence.normalize_deck_group(path)
             to_main = {}
@@ -816,7 +818,7 @@ class DeckLibraryService:
                 to_main = {_deck_key(folder, name): _deck_key("main", new_name)
                            for folder, name, new_name in self.persistence.names_in_main(group_dir)}
             with self._details_follow(to_main):
-                moved = self.persistence.delete_deck_group(clean_path, mode=mode)
+                moved = self.persistence.delete_deck_group(clean_path, mode=mode, errors=errors)
 
             meta = self._load_metadata()
             prefix = clean_path + "/"

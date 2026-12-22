@@ -832,7 +832,8 @@ class PersistenceManager:
             os.rename(old_dir, new_dir)
 
     @_deck_names_locked
-    def delete_deck_group(self, group: str, mode: str = "move_to_main") -> List[Tuple[str, str, str]]:
+    def delete_deck_group(self, group: str, mode: str = "move_to_main",
+                          errors: Optional[List[Dict[str, str]]] = None) -> List[Tuple[str, str, str]]:
         """Delete a deck group folder.
 
         Modes:
@@ -841,6 +842,7 @@ class PersistenceManager:
           - ``delete_contents``: deletes the decks and the folders.
 
         Other files are never moved or deleted: their folder stays, see :meth:`files_in_deck_group`.
+        ``errors`` receives ``folder``, ``filename`` and ``error`` of every deck that could not be moved or deleted.
         """
         clean_group = self.normalize_deck_group(group)
         if clean_group == 'main':
@@ -866,9 +868,10 @@ class PersistenceManager:
             affected += [os.path.join(self.decks_dir, f) for f in os.listdir(self.decks_dir)
                          if f.lower().endswith('.ydk')]
         with locks_for(affected):
-            return self._delete_deck_group_locked(clean_group, mode, group_dir)
+            return self._delete_deck_group_locked(clean_group, mode, group_dir, [] if errors is None else errors)
 
-    def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str) -> List[Tuple[str, str, str]]:
+    def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str,
+                                  errors: List[Dict[str, str]]) -> List[Tuple[str, str, str]]:
         """Move or delete the decks one by one, then remove the folders that are empty.
 
         Only decks the app lists are touched. A folder with anything else in it stays.
@@ -891,6 +894,7 @@ class PersistenceManager:
                     os.replace(path, self._resolve_safe_deck_path(new_name))
                 except OSError as exc:
                     logger.error(f"Deck {deck_id} stays in its folder: {exc}")
+                    errors.append({"folder": old_dir, "filename": name, "error": exc.strerror or type(exc).__name__})
                     continue
                 moved.append((old_dir, name, new_name))
                 audit.record("deck", deck_id, "move", before={"deck": deck_id}, after={"deck": f"main/{new_name}"},
@@ -899,12 +903,14 @@ class PersistenceManager:
             self._remove_empty_folders(group_dir)
             left = self.files_in_deck_group(clean_group)
             stays = left is not None
+            reason = "; ".join(f"{e['folder']}/{e['filename']} could not be taken out ({e['error']})"
+                               for e in errors) or "it has other files"
             audit.record("deck_folder", clean_group, "update" if stays else "delete",
                          before={"folder": clean_group, "mode": mode},
-                         after={"folder": clean_group, "other_files": len(left)} if left is not None else None,
-                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays, it has other files"
+                         after={"folder": clean_group, "other_files": len(left) - len(errors)} if left is not None else None,
+                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays: {reason}"
                                   if stays else f"Deleted deck folder {clean_group} ({mode})"),
-                         metadata={"moved": len(moved), "deleted_decks": deleted})
+                         metadata={"moved": len(moved), "deleted_decks": deleted, **({"errors": errors} if errors else {})})
         return moved
 
     def names_in_main(self, group_dir: str) -> List[Tuple[str, str, str]]:
