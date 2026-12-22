@@ -10,6 +10,8 @@ export interface CaptureMeta {
   trigger: "auto" | "button" | "file";
   placement?: string;
   covered?: number;
+  /** Where the page says new cards go. */
+  place?: { condition: Schemas["ScanDefaults"]["condition"]; storage: string | null };
   at?: number;
   rotation: Rotation;
 }
@@ -41,6 +43,8 @@ interface Tools {
   ask: (captureId: string) => Promise<Heard>;
   /** An error that may pass: the same picture is sent again. */
   mayPass: (error: unknown) => boolean;
+  /** Where new cards go at this moment. Known for sure when the settings of the page are saved; the picture waits for it. */
+  place: () => Promise<CaptureMeta["place"]>;
   newId: () => string;
   device: string;
   onChange: (state: CaptureState) => void;
@@ -76,7 +80,7 @@ export class Capturer {
   private pressed = false;
   private asked: { id: string; at: number } | undefined;
   private notBefore = 0;
-  private outbox: { picture: Promise<Blob>; meta: CaptureMeta; pause: number }[] = [];
+  private outbox: { picture: Promise<Blob>; place: Promise<CaptureMeta["place"]>; meta: CaptureMeta; pause: number }[] = [];
   private sending = false;
   private retryAt = 0;
   private refused = false;
@@ -182,7 +186,7 @@ export class Capturer {
       ...(this.covered !== undefined && { covered: Math.min(1, this.covered) }),
     };
     this.asked = { id: meta.capture_id, at: now };
-    this.outbox.push({ picture: shot.jpeg().finally(shot.free), meta, pause: 1 });
+    this.outbox.push({ picture: shot.jpeg().finally(shot.free), place: this.tools.place(), meta, pause: 1 });
     this.change({ reading: true });
     void this.sendNext(now);
   }
@@ -206,7 +210,8 @@ export class Capturer {
     if (!first || this.sending) return;
     this.sending = true;
     try {
-      const { accepted, reason } = await this.tools.send(await first.picture, first.meta);
+      const place = await first.place;
+      const { accepted, reason } = await this.tools.send(await first.picture, { ...first.meta, ...(place && { place }) });
       if (!accepted && REPEATED.includes(reason)) return this.later(first, now, reason!);
       this.sent(first.meta.capture_id, accepted ? undefined : (reason ?? undefined));
       if (!accepted) this.refuse();

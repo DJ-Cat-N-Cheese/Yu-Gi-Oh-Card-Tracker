@@ -3,8 +3,10 @@ import { editionOf } from "../../data/copies";
 import { isLimited, type Library } from "../../data/library";
 import { type Item, rarityOf } from "../../data/scan";
 import { CopyMarks, StoragePlace } from "../../ui/CopyMarks";
+import { Icon } from "../../ui/Icon";
 import { RarityStamp } from "../../ui/Rarity";
 import { Thumb } from "../../ui/Row";
+import { doubtOf } from "./list";
 
 /** Set code and rarity: the full name where there is room, its stamp on a phone. */
 export function ItemPrinting({ item, library }: { item: Item; library: Library | undefined }) {
@@ -34,6 +36,18 @@ export function ItemMarks({ item, library, place = false }: { item: Item; librar
 }
 
 export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={item.image_id === null ? undefined : cardPicture(item.image_id)} />;
+
+/** What is unsure about a card, instead of its price. On a phone one word below the sign, so that the row keeps its two lines. */
+export function ItemDoubt({ item }: { item: Item }) {
+  const doubt = doubtOf(item);
+  if (!doubt) return null;
+  return (
+    <span className="scan-doubt">
+      {item.state === "reading" ? <span className="spin" aria-hidden="true" /> : <Icon name="warning" />}
+      <small className="scan-doubt-long">{doubt[0]}</small><small className="scan-doubt-word" aria-hidden="true">{doubt[1]}</small>
+    </span>
+  );
+}
 
 /** Everything about a card in words, for its bubble. */
 export function itemWords(item: Item): string {

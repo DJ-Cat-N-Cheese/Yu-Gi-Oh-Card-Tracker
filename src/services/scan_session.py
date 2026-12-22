@@ -332,10 +332,13 @@ def _never(*_values: Any) -> Optional[str]:
 
 
 def edition_fits(read: Optional[bool], looks_first: bool, wanted: bool) -> Optional[bool]:
-    """Whether the picture supports the edition that was said for all cards. ``None``: it shows nothing about it. Then the
-    choice is only the first answer in the question: a pile may be mixed, and nobody would notice the wrong one."""
+    """Whether the edition that was said for all cards settles this one. "Unlimited" does, if nothing on the picture says
+    otherwise: the scanner never says it by itself. "1st Edition" needs a sign of it; without one (``None``) it is only the
+    first answer in the question, because a pile may be mixed and nobody would notice the wrong one."""
     shown = True if read is None and looks_first else read
-    return None if shown is None else shown == wanted
+    if shown is None:
+        return None if wanted else True
+    return shown == wanted
 
 
 def _next_question(certain: Iterable[str]) -> Optional[str]:
@@ -512,10 +515,17 @@ class _Draft:
         self.set_settings(self.state.settings.model_copy(update={"auto_slot": following}))
         return f"P{slot.page}-S{slot.slot}"
 
-    def place(self) -> Dict[str, Any]:
-        """Condition and place of a new card."""
-        defaults = self.state.settings.defaults
-        return {"condition": defaults.condition, "storage": defaults.storage, "position": self.next_position()}
+    def place(self, capture: Capture) -> Dict[str, Any]:
+        """Condition and place of a new card: what stood on the page when its picture was taken. It may be read much later,
+        when the next cards already go somewhere else; then it gets no slot of theirs."""
+        now = _place_now(self.state.settings)
+        place = {**now, **capture.meta.get("place", {})}
+        slot = place["slot"] and place["storage"] == now["storage"]
+        return {"condition": place["condition"], "storage": place["storage"], "position": self.next_position() if slot else None}
+
+
+def _place_now(settings: SessionSettings) -> Dict[str, Any]:
+    return {"condition": settings.defaults.condition, "storage": settings.defaults.storage, "slot": settings.auto_slot.enabled}
 
 
 def summary_name(item: ScanItem) -> str:
@@ -862,7 +872,8 @@ class ScanSession:
             if self.counts()["waiting_pictures"] >= MAX_WAITING:
                 return self._answer(False, "queue_full")
             capture = Capture(id=capture_id, order=state.order + 1, digest=digest, received_at=_iso(),
-                              meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id})
+                              meta={"rotation": state.settings.rotation, **meta, "capture_id": capture_id, "device": device_id,
+                                    "place": {**_place_now(state.settings), **(meta.get("place") or {})}})
             path = self._capture_path(capture)
             write_private(path, picture)
             try:
@@ -902,7 +913,7 @@ class ScanSession:
                     write_private(self.picture_path(item_id), _small(file.read()))
             except (OSError, ValueError) as error:  # the card counts more than its picture
                 logger.warning("The picture %s cannot be shown (%s)", os.path.basename(path), type(error).__name__)
-            draft.add(item_id, state="needs_review", question="card", asked=True, edited=True, **draft.place())
+            draft.add(item_id, state="needs_review", question="card", asked=True, edited=True, **draft.place(capture))
             draft.set_aside(capture, Reading(reason="unread", item_id=item_id))
         return item_id
 
@@ -1027,7 +1038,7 @@ class ScanSession:
         with self.lock:
             busy = set(self.being_saved())
             with self.change(by_person=False) as draft:
-                shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy)]
+                shown = [card.id for card in reading.cards if self._put_card(draft, card, reading.more, busy, capture)]
                 # Not read, but the scanner knows which card it was: that card asks for itself, the picture need not.
                 tries = capture.tries + 1
                 again = reading.unread and tries < MAX_TRIES
@@ -1096,7 +1107,7 @@ class ScanSession:
                 except OSError as error:
                     logger.warning("A picture of a scanned card could not be kept (%s)", type(error).__name__)
 
-    def _put_card(self, draft: _Draft, card: CardSeen, more: bool, busy: Iterable[str]) -> bool:
+    def _put_card(self, draft: _Draft, card: CardSeen, more: bool, busy: Iterable[str], capture: Capture) -> bool:
         """What the scanner says now about one card. A person's decision and a saved card stay as they are."""
         old = draft.state.items.get(card.id)
         if card.id in busy or (old is None and card.id in draft.state.gone) or (old and (old.edited or old.state in ("saved", "removed"))):
@@ -1105,7 +1116,7 @@ class ScanSession:
         if (fields["state"] == "needs_review" or not card.ready) and more and not (old and old.asked):
             fields["state"] = "reading"
         if old is None:
-            draft.add(card.id, **fields, **draft.place())
+            draft.add(card.id, **fields, **draft.place(capture))
         elif any(getattr(old, name) != value for name, value in fields.items()):
             draft.follow_scanner(old, **fields)
         return True

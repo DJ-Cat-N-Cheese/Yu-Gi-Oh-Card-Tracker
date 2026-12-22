@@ -24,7 +24,7 @@ import { VirtualList } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore } from "./data";
 import { exportSession } from "./export";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
 import { doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, ORDERS, optionsOf, valueOf } from "./list";
 import { SaveCards } from "./SaveCards";
 import { type Target, useTarget } from "./useTarget";
@@ -179,7 +179,6 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
               const item = group.items[0]!;
               const name = item.name ?? "Not recognized";
               const count = group.items.length;
-              const doubt = doubtOf(item);
               return (
                 <Row
                   key={group.key} before={<ItemThumb item={item} />} tip={itemWords(item)}
@@ -187,7 +186,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
                   onOpen={() => setChanging([item])}
                   detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place /></>}
                   select={{ name, checked: group.items.every(({ id }) => ticked.has(id)), onChange: (on) => tick(group, on) }}
-                  figure={doubt ? <span className="scan-doubt"><Icon name="warning" /><small>{doubt}</small></span> : <Price price={priceOf(library, item)} narrow />}
+                  figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Price price={priceOf(library, item)} narrow />}
                   actions={<MenuButton label={`More for ${name}`} entries={entriesOf(group)} />}
                 />
               );

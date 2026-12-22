@@ -241,7 +241,7 @@ function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const details = useQuery(detailsQuery(id));
   const place = useRef<HTMLElement>(null);
   return (
-    <section ref={place} className="review-one" aria-label={question.asks.text}>
+    <section ref={place} className="review-one" data-decision aria-label={question.asks.text}>
       {/* Once more when the choices are there: the page grows then. */}
       <ComeIntoView key={String(details.data !== undefined)} place={place} />
       {details.data ? <OneQuestion details={details.data} {...rest} /> : (

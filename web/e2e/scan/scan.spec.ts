@@ -286,3 +286,42 @@ test("a card is told even if the list was faster than the news of it", async ({ 
   await startScanning(page);
   await Promise.all([lay(page, 12), expect(line(page)).toContainText("Got it")]);
 });
+
+test("a card laid down right after Done goes to the new storage, or to the old one if that was refused", async ({ page }) => {
+  await emptySession(page, "Right after", ["Old Box", "New Box"]);
+  await startScanning(page);
+  const choose = async (storage: string) => {
+    await page.getByRole("button", { name: "Change" }).first().click();
+    const dialog = page.getByRole("dialog", { name: "New cards" });
+    await dialog.getByLabel("Storage").selectOption(storage);
+    await dialog.getByRole("button", { name: "Done" }).click();
+  };
+  await choose("Old Box");
+  let refuse = false;
+  await page.route("**/api/v1/scan/session?*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.fallback();
+    await new Promise((resolve) => setTimeout(resolve, 3000)); // a busy server
+    return refuse ? route.fulfill({ status: 422, json: { detail: "Refused by the test", code: "x" } }) : route.fallback();
+  });
+  await choose("New Box");
+  await lay(page, 12);
+  await expect(recent(page)).toHaveCount(1);
+  expect(await items(page)).toMatchObject([{ storage: "New Box" }]);
+  refuse = true;
+  await choose("Old Box");
+  await lay(page, 13);
+  await expect(recent(page)).toHaveCount(2);
+  expect(await items(page)).toMatchObject([{ storage: "New Box" }, { storage: "New Box" }]);
+  await expect(page.locator("#content").getByText("New Box").first()).toBeVisible(); // and the page says so
+});
+
+test("on a phone the question on the edition stands right under the picture", async ({ page }) => {
+  await emptySession(page, "In view");
+  await scanned(page, { number: 8, shows: "editionUnclear" });
+  await page.goto("/scan");
+  const question = page.getByText("Which edition are these cards?");
+  await expect(question).toBeVisible();
+  const buttons = await page.locator(".scan-buttons").boundingBox();
+  expect((await question.boundingBox())!.y).toBeLessThan(buttons!.y);
+  await expect(page.getByRole("button", { name: "Unlimited", exact: true })).toBeInViewport({ ratio: 1 });
+});

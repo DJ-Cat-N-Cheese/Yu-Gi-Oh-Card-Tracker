@@ -176,6 +176,11 @@ class CameraRequest(Strict):
     take_over: bool = Field(False, description="Also if another device is scanning")
 
 
+class CapturePlace(Strict):
+    condition: Condition
+    storage: Optional[Place]
+
+
 class CaptureMeta(Strict):
     """What the browser knows about a picture. Unknown = left out, never 0."""
 
@@ -188,6 +193,8 @@ class CaptureMeta(Strict):
     covered: Optional[float] = Field(None, ge=0, le=1, description="Largest share of the card area hidden since the last placement")
     at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
     rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
+    place: Optional[CapturePlace] = Field(None, description="What the page showed for new cards when the picture was taken. The card gets "
+                                                            "this, also if it is read after a change. Default: the settings when it arrives")
 
 
 class CaptureAnswer(BaseModel):

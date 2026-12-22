@@ -7,7 +7,7 @@ import { cardsOf, DEVICE, type Item, itemsQuery, sessionQuery, useScanNews } fro
 import { newKey } from "../../data/tries";
 import { say } from "../../ui/say";
 import { Capturer, type CaptureMeta, type CaptureState, type Heard } from "./capture";
-import { useLeaving, useSettings } from "./data";
+import { placeOfNewCard, useLeaving, useSettings } from "./data";
 import type { Outline } from "./follow";
 import { Frames, pictureOf, type Plane, planeOf } from "./frames";
 import { cameraLine, type Doing, isSameAgain, type Line } from "./line";
@@ -56,7 +56,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const change = useSettings();
   const [signals] = useState(() => new Signals());
   const [capture, setCapture] = useState<CaptureState>({ reading: false, stuck: undefined, placement: 0 });
-  const [capturer] = useState(() => new Capturer({ send, ask, mayPass, newId: newKey, device: DEVICE, onChange: setCapture }));
+  const [capturer] = useState(() => new Capturer({ send, ask, mayPass, place: () => placeOfNewCard(client), newId: newKey, device: DEVICE, onChange: setCapture }));
   const [problem, setProblem] = useState<{ reason: string; placement: number }>();
   const [latestId, setLatestId] = useState<string>();
   const [flash, setFlash] = useState<Scanner["flash"]>();
@@ -164,6 +164,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
   const sendFiles = async (files: readonly File[]) => {
     signals.start();
     setSendingFiles(true);
+    const place = await placeOfNewCard(client);
     let sent = 0;
     let trouble: string | undefined;
     const refused: File[] = [];
@@ -172,7 +173,7 @@ export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore:
       try {
         const picture = await pictureOf(file);
         const capture_id = newKey();
-        const meta: CaptureMeta = { capture_id, device_id: DEVICE, sequence: number, trigger: "file", placement: `file.${capture_id}`, rotation: 0 };
+        const meta: CaptureMeta = { capture_id, device_id: DEVICE, sequence: number, trigger: "file", placement: `file.${capture_id}`, rotation: 0, ...(place && { place }) };
         const reason = await sendUntilTaken(picture, meta);
         if (!reason) sent++;
         else {

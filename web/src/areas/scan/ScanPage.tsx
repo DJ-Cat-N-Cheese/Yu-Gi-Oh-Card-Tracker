@@ -23,7 +23,7 @@ import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useSameAg
 import { exportSession } from "./export";
 import { PAUSE } from "./icons";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
+import { ItemDoubt, ItemMarks, ItemPrinting, ItemThumb, itemWords } from "./ItemRow";
 import { isSameAgain } from "./line";
 import { ago, doubtOf, valueOf } from "./list";
 import { NewCards } from "./NewCards";
@@ -93,6 +93,15 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
             scanner={scanner} video={video} library={target.library} rotation={settings.rotation} sound={settings.sound}
             onSound={(sound) => changeSettings({ sound })} onSettings={() => setSettingsOpen(true)}
           />
+          {/* Next to the picture until it is answered: it is about every card that follows. */}
+          <div className="scan-edition">
+            <NotSavedNote change={edition} />
+            {counts.asks_edition > 0 && (
+              <Note kind="warn" action={<span className="scan-choice"><Button small busy={edition.busy} onClick={() => edition.run(true)}>1st Edition</Button><Button small busy={edition.busy} onClick={() => edition.run(false)}>Unlimited</Button></span>}>
+                <b>Which edition are these cards?</b> Asked once for this session.
+              </Note>
+            )}
+          </div>
           <div className="scan-buttons">
             <Button disabled={!pause} onClick={pause}><Icon name={settings.paused ? "play" : PAUSE} />{settings.paused ? "Go on" : "Pause"} <kbd>Space</kbd></Button>
             <Button disabled={!more} busy={copy.busy || again.busy} onClick={more} data-tip={latest?.name ?? undefined}><Icon name="copies" /><span>One more<span className="scan-wide"> copy</span></span> <kbd>F</kbd></Button>
@@ -102,12 +111,6 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
           <div className="scan-notes">
             <NotSavedNote change={copy} />
             <NotSavedNote change={again} />
-            <NotSavedNote change={edition} />
-            {counts.asks_edition > 0 && (
-              <Note kind="warn" action={<span className="scan-choice"><Button small busy={edition.busy} onClick={() => edition.run(true)}>1st Edition</Button><Button small busy={edition.busy} onClick={() => edition.run(false)}>Unlimited</Button></span>}>
-                <b>Which edition are these cards?</b> Asked once. The answer comes first in Review.
-              </Note>
-            )}
             {counts.needs_review > 0 && (
               <Note kind="warn" action={<ButtonLink look="quiet" small to="/review">Review</ButtonLink>}>
                 <b>{cardsOf(counts.needs_review)} {counts.needs_review === 1 ? "needs" : "need"} a second look.</b> Keep scanning, {counts.needs_review === 1 ? "it waits" : "they wait"} in Review.
@@ -201,6 +204,5 @@ function Recent({ items, library, onChange, onRemove }: { items: Item[]; library
 }
 
 function ItemState({ item, now }: { item: Item; now: number }) {
-  const doubt = doubtOf(item);
-  return doubt ? <span className="scan-doubt">{item.state === "reading" ? <span className="spin" aria-hidden="true" /> : <Icon name="warning" />}<small>{doubt}</small></span> : <small>{ago(item.created_at, now)}</small>;
+  return doubtOf(item) ? <ItemDoubt item={item} /> : <small>{ago(item.created_at, now)}</small>;
 }

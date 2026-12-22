@@ -40,12 +40,12 @@ test("edition: asked once, then it is the first answer and one press confirms a 
   await emptySession(page, "Edition");
   await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 31, shows: "editionUnclear" }, { number: 32, shows: "editionUnclear" }, { number: 9, shows: "editionUnclear" });
   await page.goto("/review");
-  await expect(page.getByText("The other cards here start with this answer.")).toBeVisible();
+  await expect(page.getByText("For the other cards here too, unless they look different.")).toBeVisible();
   await press(page, "1st Edition", "1");
   // On two the word was seen, so they are done. On the other one nothing was seen: a pile may be mixed.
   await expect(page.getByText("1st Edition for 2 cards", { exact: true })).toBeVisible();
   await expect(waiting(page)).toHaveCount(1);
-  await expect(page.getByText("The other cards here start with this answer.")).toHaveCount(0);
+  await expect(page.getByText("For the other cards here too, unless they look different.")).toHaveCount(0);
   await expect(page.locator(".review-words .btn--main")).toHaveText(/^1st Edition/);
   await press(page, "1st Edition", "1");
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
@@ -61,15 +61,29 @@ test("one press confirms rarity and edition together, and says so", async ({ pag
   await emptySession(page, "One press");
   await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 7 }, { number: 7, shows: "sameCardEditionUnclear" });
   await page.goto("/review");
-  await press(page, "Unlimited", "2");
-  await expect(page.getByText("Unlimited, please check")).toBeVisible();
+  await press(page, "1st Edition", "1");
+  await expect(page.getByText("1st Edition, please check")).toBeVisible();
   await expect(page.getByRole("heading", { name: "Is this one more copy" })).toBeInViewport();
-  await expect(page.getByText("Unlimited, please check")).toBeInViewport();
+  await expect(page.getByText("1st Edition, please check")).toBeInViewport();
   await expect(page.getByRole("button", { name: "Yes, one more copy" })).toBeInViewport();
+  if (isPhone(page)) {
+    const message = await page.getByRole("dialog").filter({ hasText: "Undo" }).first().boundingBox();
+    const yes = await page.getByRole("button", { name: "Yes, one more copy" }).boundingBox();
+    expect(message!.y + message!.height).toBeLessThanOrEqual(yes!.y); // a message never covers a decision
+  }
   await expectAccessible(page);
   await page.getByRole("button", { name: "Yes, one more copy" }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
-  expect(await items(page)).toMatchObject([{ first_edition: false }, { state: "ready" }, { state: "ready", first_edition: false }]);
+  expect(await items(page)).toMatchObject([{ first_edition: true }, { state: "ready" }, { state: "ready", first_edition: true }]);
+});
+
+test("Unlimited for all settles every card on which nothing says 1st Edition", async ({ page }) => {
+  await emptySession(page, "Unlimited");
+  await scanned(page, { number: 8, shows: "editionUnclear" }, { number: 9, shows: "editionUnclear" }, { number: 31, shows: "editionUnclear" });
+  await page.goto("/review");
+  await press(page, "Unlimited", "2");
+  await expect(waiting(page)).toHaveCount(1); // on this one the word was seen
+  expect((await items(page)).map(({ state, first_edition: first }) => [state, first])).toEqual([["ready", false], ["ready", false], ["needs_review", null]]);
 });
 
 test("a mixed pile: the edition is asked for each card", async ({ page }) => {

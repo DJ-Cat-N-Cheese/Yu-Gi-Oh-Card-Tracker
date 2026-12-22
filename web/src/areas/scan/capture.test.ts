@@ -15,10 +15,12 @@ let states: CaptureState[];
 let freed: number;
 let now: number;
 let capturer: Capturer;
+let place: () => Promise<CaptureMeta["place"]>;
 
 beforeEach(() => {
   [sent, answers, states, freed, now] = [[], [], [], 0, 0];
   let id = 0;
+  place = () => Promise.resolve({ condition: "Near Mint", storage: "Box" });
   capturer = new Capturer({
     send: (_, meta) => {
       sent.push(meta);
@@ -27,6 +29,7 @@ beforeEach(() => {
     },
     ask: vi.fn((capture_id: string) => Promise.resolve({ capture_id, state: "done" as const })),
     mayPass: (error) => (error as Error).message === "lost",
+    place: () => place(),
     newId: () => `c${++id}`,
     device: "d",
     onChange: (state) => states.push(state),
@@ -143,4 +146,17 @@ test("a picture that is refused for good is said, until one is taken", async () 
   await show(0);
   expect(sent.length).toBeGreaterThan(1);
   expect(states.at(-1)?.stuck).toBeUndefined();
+});
+
+test("a picture is taken at once, but sent only when it is known where its card goes", async () => {
+  const saved: { tell?: (place: CaptureMeta["place"]) => void } = {};
+  const promise = new Promise<CaptureMeta["place"]>((resolve) => (saved.tell = resolve));
+  place = () => promise;
+  await show(0, 30);
+  expect(sent).toHaveLength(0);
+  await show(1, 3); // the next card lies there already, and the first one is not lost
+  saved.tell!({ condition: "Good", storage: "New Box" });
+  place = () => Promise.resolve({ condition: "Mint", storage: null });
+  await show(1);
+  expect(sent.map(({ place: at }) => at)).toEqual([{ condition: "Good", storage: "New Box" }, { condition: "Mint", storage: null }]);
 });

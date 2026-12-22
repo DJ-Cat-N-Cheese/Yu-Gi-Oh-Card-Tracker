@@ -152,8 +152,8 @@ def waiting(scanner):
 
 @pytest.mark.parametrize("before", [True, False])
 @pytest.mark.parametrize("read, first, state", [
-    (value(None), True, "needs_review"), (value(None), False, "needs_review"),  # a mixed pile: nothing speaks for this card
-    (value(None, options=(False,)), True, "needs_review"), (value(None, options=(False,)), False, "needs_review"),
+    (value(None), True, "needs_review"), (value(None), False, "ready"),  # a mixed pile: nothing speaks for a 1st Edition
+    (value(None, options=(False,)), True, "needs_review"), (value(None, options=(False,)), False, "ready"),
     (value(None, options=(True,)), True, "ready"), (value(None, options=(True,)), False, "needs_review"),
     (value(False, "suggested"), False, "ready"), (value(True, "suggested"), True, "ready"),
 ])
@@ -239,6 +239,29 @@ def test_the_catalog_is_known_right_after_a_start_and_while_it_is_updated(monkey
     assert core.one_artwork(2)
     service._cards_cache.clear()
     assert core.one_artwork(2)
+
+
+def test_a_card_goes_where_the_page_said_when_its_picture_was_taken(scanner):
+    """Also if it is read, or arrives, after the next place was chosen (G2-S-01)."""
+    scanner.session.update_settings({"defaults": {"storage": "Old", "condition": "Good"}, "auto_slot": {"enabled": True}})
+    scanner.engine.answers += [shows(seen("a")), shows(seen("b")), shows(seen("c")), shows(seen("d"))]
+    scanner.send(placement="1")
+    scanner.session.update_settings({"defaults": {"storage": "New", "condition": "Mint"}})
+    scanner.send(placement="2", place={"condition": "Good", "storage": "Old"})  # sent late
+    scanner.send(placement="3", place={"condition": "Mint", "storage": None})
+    scanner.send(placement="4")
+    scanner.work()
+    assert [(item.storage, item.condition, item.position) for item in scanner.items()] == [
+        ("Old", "Good", None), ("Old", "Good", None), (None, "Mint", None), ("New", "Mint", "P1-S1")]
+
+
+def test_an_unread_picture_that_becomes_a_question_keeps_its_place(scanner):
+    scanner.session.update_settings({"defaults": {"storage": "Old"}})
+    scanner.engine.answers += [EngineError("x")] * 9
+    scanner.send(capture_id="u")
+    scanner.session.update_settings({"defaults": {"storage": "New"}})
+    scanner.work()
+    assert scanner.session.item(scanner.session.ask_about("u")).storage == "Old"
 
 
 def test_a_skipped_card_is_not_answered_with_the_others(scanner):

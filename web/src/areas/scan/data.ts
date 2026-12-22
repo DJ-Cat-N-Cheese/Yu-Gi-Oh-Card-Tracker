@@ -1,5 +1,5 @@
-import { queryOptions, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useEffectEvent, useRef } from "react";
+import { type QueryClient, queryOptions, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useEffectEvent } from "react";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -22,23 +22,49 @@ export const printingsQuery = (card: number) => queryOptions({
   queryFn: async ({ signal }) => (await take(api.GET("/api/v1/scan/printings", { params: { query: { card_id: card } }, signal }))).printings,
 });
 
+/** Settings on their way to the server, from everywhere on the page. One after the other, so that the last choice wins. */
+let saving: Promise<unknown> = Promise.resolve();
+let refused = 0;
+let lastSave: object | undefined;
+/** What the server had last, for when it refuses a change and cannot be asked. */
+let confirmed: Settings | undefined;
+export type NewPlace = Pick<Settings["defaults"], "condition" | "storage">;
+/**
+ * Where a card goes that is scanned at this moment: what the page shows. A picture waits for this before it is sent, so
+ * that no card goes to the old place while the new one is being saved, or to one that the server refuses.
+ */
+export async function placeOfNewCard(client: QueryClient): Promise<NewPlace | undefined> {
+  const shown = () => client.getQueryData(sessionQuery.queryKey)?.settings.defaults;
+  const [wanted, before] = [shown(), refused];
+  await saving;
+  const defaults = refused === before ? wanted : shown();
+  return defaults && { condition: defaults.condition, storage: defaults.storage };
+}
+
 /** Saves settings at once and shows them before the answer. If the server refuses, the page shows the true ones again. */
 export function useSettings(): (change: SettingsChange) => void {
   const client = useQueryClient();
-  const waiting = useRef<Promise<unknown>>(Promise.resolve());
   return (change) => {
     const key = sessionQuery.queryKey;
     void client.cancelQueries({ queryKey: key });
+    const save = {};
+    if (!lastSave) confirmed = client.getQueryData(key)?.settings;
+    lastSave = save;
     client.setQueryData(key, (old) => old && { ...old, settings: changed(old.settings, change) });
-    // One after the other, so that the last choice wins.
-    waiting.current = waiting.current.then(async () => {
+    saving = saving.then(async () => {
       try {
         const session = await take(api.PATCH("/api/v1/scan/session", { params: { query: { device_id: DEVICE } }, body: change }));
         client.setQueryData(key, session);
+        confirmed = session.settings;
         sayAnswered(client, session);
       } catch (error) {
         say(`Not saved. ${messageOf(error)}`, { bad: true });
-        await client.invalidateQueries({ queryKey: key });
+        const settings = confirmed;
+        if (settings) client.setQueryData(key, (old) => old && { ...old, settings });
+        refused++;
+        void client.invalidateQueries({ queryKey: key });
+      } finally {
+        if (lastSave === save) lastSave = undefined;
       }
     });
   };

@@ -132,9 +132,10 @@ export function ago(at: string, now: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
-const DOUBTS: Record<NonNullable<Item["question"]>, string> = {
-  card: "Card unsure", printing: "Printing unsure", rarity: "Rarity unsure", artwork: "Artwork unsure", language: "Language unsure",
-  edition: "Edition unsure", possible_copy: "Same card again?",
+/** What is unsure, and in one word for a phone. */
+const DOUBTS: Record<NonNullable<Item["question"]>, readonly [string, string]> = {
+  card: ["Card unsure", "Card?"], printing: ["Printing unsure", "Printing?"], rarity: ["Rarity unsure", "Rarity?"], artwork: ["Artwork unsure", "Artwork?"],
+  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again?", "Again?"],
 };
-export const doubtOf = ({ state, question }: Item): string | undefined =>
-  state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? "Reading" : undefined;
+export const doubtOf = ({ state, question }: Pick<Item, "state" | "question">): readonly [string, string] | undefined =>
+  state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? ["Reading", "Reading"] : undefined;

@@ -56,6 +56,9 @@
 .scan-stamp { display: none; }
 .scan-doubt { display: inline-flex; align-items: center; gap: 6px; white-space: normal; text-align: right; }
 .scan-doubt .icon { width: 16px; height: 16px; }
+.scan-doubt-word { display: none; }
+.scan-edition { display: grid; gap: 10px; }
+.scan-edition:not(:has(.note)) { display: none; }
 .scan-times { color: var(--act); }
 .scan-folds { margin-top: 4px; border-bottom: 1px solid var(--line); }
 .scan-folds summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-text); }
@@ -88,7 +91,9 @@
   .scan-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scan-buttons > .btn, .scan-buttons > :last-child { margin: 0; background: var(--up2); color: var(--ink); }
   .scan-buttons > .btn:disabled { background: var(--up); color: var(--mute); }
-  .scan-doubt { max-width: 98px; }
+  .scan-doubt { flex-direction: column; gap: 1px; text-align: center; }
+  .scan-doubt-long { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .scan-doubt-word { display: block; }
   .scan-stamp { display: inline; }
   .scan-rarity { display: none; }
 }
@@ -96,6 +101,7 @@
   /* The parts of the page in one column, so that the camera can stand before "New in". */
   .scan-page, .scan-left { display: contents; }
   .scan-view { order: 1; width: auto; min-height: 0; max-height: 62dvh; aspect-ratio: 390/437; margin: 0 calc(-1 * var(--page-x)); border-radius: 0; }
+  .scan-edition { order: 1; }
   .scan-new { order: 2; justify-content: flex-start; }
   .scan-buttons { order: 3; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
   .scan-buttons > .btn { flex-direction: column; gap: 5px; min-height: 56px; padding: 6px 2px; border-radius: 14px; font-size: var(--t-tiny); }

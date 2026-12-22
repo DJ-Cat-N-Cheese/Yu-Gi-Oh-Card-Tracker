@@ -165,7 +165,7 @@ export function OneQuestion({ details, edition, after, onDone, onDiscard, discar
             {words.map(({ label, best, run }, index) => <Button key={label} {...(best && { look: "main" as const })} busy={answer.busy} onClick={run}>{label} {index < 9 && <kbd>{index + 1}</kbd>}</Button>)}
             {part === "edition" && forAll && (
               <p className="small">
-                The other cards here start with this answer. <Button look="quiet" small onClick={() => edition.setMixed(true)}>Only this card</Button>
+                For the other cards here too, unless they look different. <Button look="quiet" small onClick={() => edition.setMixed(true)}>Only this card</Button>
               </p>
             )}
             {part === "edition" && edition.open && edition.mixed && <p className="small"><Button look="quiet" small onClick={() => edition.setMixed(false)}>Start the other cards with this answer</Button></p>}

@@ -263,7 +263,9 @@ async def send_capture(request: Request) -> m.CaptureAnswer:
         raise ApiError(413, str(error), "too_large", field="frame") from None
     except scan_api.InvalidImage as error:
         raise ApiError(422, str(error), "invalid_picture", field="frame") from None
-    fields = about.model_dump(exclude={"capture_id", "device_id", "trigger"}, exclude_none=True)
+    fields = about.model_dump(exclude={"capture_id", "device_id", "trigger", "place"}, exclude_none=True)
+    if about.place:
+        fields["place"] = about.place.model_dump()  # its null is an answer: no storage
     return m.CaptureAnswer(**await _io_bound(scanning.scan_session.submit, about.capture_id, data, fields, about.device_id))
 
 
