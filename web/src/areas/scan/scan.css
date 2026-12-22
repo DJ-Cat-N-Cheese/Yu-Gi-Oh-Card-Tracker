@@ -88,7 +88,7 @@
   .scan-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .scan-buttons > .btn, .scan-buttons > :last-child { margin: 0; background: var(--up2); color: var(--ink); }
   .scan-buttons > .btn:disabled { background: var(--up); color: var(--mute); }
-  .scan-doubt { max-width: 88px; }
+  .scan-doubt { max-width: 98px; }
   .scan-stamp { display: inline; }
   .scan-rarity { display: none; }
 }

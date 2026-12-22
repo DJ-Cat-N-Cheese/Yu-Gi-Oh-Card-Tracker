@@ -57,6 +57,7 @@
 @media (max-width: 1099px) {
   .review { grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: 24px; }
   .review-own { width: 220px; }
+  .review-choices { flex-basis: 180px; }
 }
 @media (max-width: 699px) {
   .review-top kbd, .review-one kbd { display: none; }

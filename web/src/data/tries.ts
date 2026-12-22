@@ -96,7 +96,8 @@ export class Tries<Input, Send = undefined> {
     if (error.code === "outcome_unknown" || error.code === "operation_pending") return { saved: "unknown", look: true, text: error.reason ? `${LOOK} ${error.message}` : LOOK, error };
     // The key was used, but not for this: the first one may have been saved.
     if (error.code === "idempotency_key_reused") return { saved: "unknown", look: true, text: LOOK, error };
-    const refused = error.answersKey && [502, 503].includes(error.status); // on purpose: a source is away
+    // On purpose: a source is away, or the disk is full.
+    const refused = (error.answersKey && [502, 503, 507].includes(error.status)) || error.nothingSaved;
     if (error.status >= 500 && !refused) return { saved: "unknown", look: false, text: OPEN, error };
     // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
     if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };

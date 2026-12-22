@@ -54,7 +54,7 @@
   height: var(--header); padding: 0 max(var(--page-x), env(safe-area-inset-right)) 0 var(--page-x);
   background: var(--bg); border-bottom: 1px solid var(--line);
 }
-.top-title { display: none; }
+.top-title, .top-back { display: none; }
 .top .quick { flex: 0 1 460px; min-height: var(--h); color: var(--mute); font-size: var(--t-ui); text-align: left; cursor: pointer; }
 .top .quick span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .top .btn--icon { display: none; }
@@ -99,6 +99,11 @@
   .top-title { display: block; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-bar); font-weight: 700; color: var(--ink); }
   .page { padding-top: 10px; gap: 20px; }
   .subtabs { margin-top: 0; }
+  .subtabs--deep, .top--deep .chooser { display: none; }
+  .top-back { display: block; margin-left: -12px; }
+  /* The bar has the title. The heading stays for screen readers and takes no room. */
+  .page:not(.page--beside) h1 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .page:not(.page--beside) .page-title, .page:not(.page--beside) .page-head--bare { position: absolute; }
   .tabbar {
     position: fixed; inset: auto 0 0; z-index: var(--z-bar); display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
     height: calc(var(--tabbar) + env(safe-area-inset-bottom)); padding: 8px 6px calc(18px + env(safe-area-inset-bottom));

@@ -8,6 +8,7 @@ from typing import Any, Callable, TypeVar
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
 from src.api.common import make_router
+from src.api.errors import NOTHING_SAVED
 from src.services.ledger import service as ledger
 from src.services.ledger.book import LedgerError
 from src.services.ledger.journal import JournalError, JournalFault
@@ -25,6 +26,11 @@ def _error(status: int, code: str, message: str, **more: Any) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message, **more})
 
 
+def nothing_saved(status: int, code: str, message: str, **more: Any) -> HTTPException:
+    """An error of the server before anything was changed. A page then says "not saved" instead of "not known yet"."""
+    return HTTPException(status_code=status, detail={"code": code, "message": message, **more}, headers=NOTHING_SAVED)
+
+
 async def call(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """Run a blocking service call in a thread (keeps the request's actor) and map its errors."""
     try:
@@ -40,7 +46,7 @@ async def call(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     except MissingValues as exc:
         raise _error(422, "missing_values", str(exc), fields=exc.fields) from None
     except JournalFault as exc:
-        raise _error(503, f"ledger_{exc.fault.kind}", str(exc), line=exc.fault.line) from None
+        raise nothing_saved(503, f"ledger_{exc.fault.kind}", str(exc), line=exc.fault.line) from None
     except JournalError as exc:
         raise _error(503, "ledger_unavailable", str(exc)) from None
     except RepairRefused as exc:

@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef } from "react";
 
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
+import { useTellTitle } from "./pageTitle";
 
 let focusWanted = false;
 
@@ -16,14 +17,18 @@ interface PageProps {
   actions?: ReactNode;
   /** A column of its own on the left, e.g. the picture of a card. On a phone it comes first. */
   beside?: ReactNode;
-  /** On a phone the content starts at the top: the title is only read out, and the actions take part in its order. */
+  /** On a phone the actions take part in the order of the content. */
   bare?: boolean;
   children?: ReactNode;
 }
 
-/** The frame of every page: its title in the browser tab, its heading, its main actions. */
+/**
+ * The frame of every page: its title in the browser tab, its heading, its main actions. On a phone the title stands in
+ * the bar at the top, and the heading is only there for screen readers and the focus; with `beside` it is also shown.
+ */
 export function Page({ title, intro, actions, beside, bare = false, children }: PageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
+  useTellTitle(title);
   useEffect(() => {
     if (!focusWanted) return;
     focusWanted = false;
@@ -32,8 +37,8 @@ export function Page({ title, intro, actions, beside, bare = false, children }: 
   const main = (
     <>
       <title>{`${title} - OpenYuGi`}</title>
-      <div className="page-head">
-        <div>
+      <div className={intro || actions ? "page-head" : "page-head page-head--bare"}>
+        <div className={intro ? undefined : "page-title"}>
           <h1 ref={heading} tabIndex={-1}>{title}</h1>
           {intro && <div className="small">{intro}</div>}
         </div>

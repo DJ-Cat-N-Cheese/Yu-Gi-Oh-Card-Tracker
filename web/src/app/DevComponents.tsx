@@ -9,7 +9,7 @@ import { messageOf } from "../api/errors";
 import type { Job } from "../data/jobs";
 import { cardAddress, cardPicture } from "../data/addresses";
 import { type CopySummary, copyWords, stacksOfCard, stacksOfPrinting, summarise } from "../data/copies";
-import { type CopyTraits, groupOf, traitsOf } from "../data/library";
+import { type CopyTraits, entryOf, groupOf, idOfPrinting, type Library, traitsOf } from "../data/library";
 import { useChange } from "../data/change";
 import { takeChange, useCollectionChange } from "../data/collectionChange";
 import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
@@ -399,7 +399,7 @@ function LibraryWall() {
             count={totals.rows}
             render={(row) => (
               <Row
-                key={`${stack[row]}-${printing[row]}`}
+                key={rowName(library, card[row]!, printing[row]!, stack[row]!)}
                 title={cards.name[card[row]!]!}
                 detail={<>{printings.code[printing[row]!]} {stack[row]! >= 0 && <><CopyMarks traits={traitsOf(library, stack[row]!)} /> <StoragePlace traits={traitsOf(library, stack[row]!)} /></>}</>}
                 tip={stack[row]! >= 0 ? copyWords(traitsOf(library, stack[row]!)) : undefined}
@@ -416,7 +416,7 @@ function LibraryWall() {
             count={totals.rows}
             render={(row) => (
               <CardTile
-                key={view === "cards" ? card[row] : printing[row]}
+                key={view === "cards" ? cards.id[card[row]!] : rowName(library, card[row]!, printing[row]!)}
                 name={cards.name[card[row]!]!}
                 to={cardAddress(cards.id[card[row]!]!)}
                 picture={cardPicture(cards.images[card[row]!]![0]!)}
@@ -431,6 +431,12 @@ function LibraryWall() {
         )}
     </Section>
   );
+}
+
+/** Keys are names: after a change the same position can be another row. */
+function rowName(library: Library, card: number, printing: number, stack = -1): string {
+  const copies = stack < 0 ? "" : JSON.stringify({ ...entryOf(library, stack), expected_quantity: undefined });
+  return `${library.cards.id[card]} ${printing < 0 ? "" : idOfPrinting(library, printing)} ${copies}`;
 }
 
 function Charts() {

@@ -18,6 +18,8 @@ export class ApiError extends Error {
   readonly retryAfter: number | undefined;
   /** This is the result of the change with the `Idempotency-Key` that was sent, also of an earlier try. */
   readonly answersKey: boolean;
+  /** The server failed before it changed anything. That says nothing about an earlier try. */
+  readonly nothingSaved: boolean;
 
   constructor(status: number, body: Partial<ErrorBody> | undefined, headers = new Headers()) {
     super(sentence(body?.detail) ?? `The server answered with error ${status}.`);
@@ -31,6 +33,7 @@ export class ApiError extends Error {
     this.retryAfter = wait > 0 ? wait : undefined;
     this.reason = sentence(body?.detail);
     this.answersKey = headers.has("Idempotency-Replayed");
+    this.nothingSaved = headers.has("X-OpenYuGi-Nothing-Saved");
   }
 }
 

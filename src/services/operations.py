@@ -58,7 +58,12 @@ Record = Dict[str, Any]
 
 
 class OperationPending(RuntimeError):
-    """An operation is decided but could not be finished yet; it is finished as soon as possible."""
+    """An operation is decided but could not be finished yet; it is finished as soon as possible.
+    ``of_another``: the one that was asked for has not begun, because it has to wait for that."""
+
+    def __init__(self, message: str, *, of_another: bool = False) -> None:
+        super().__init__(message)
+        self.of_another = of_another
 
 
 class NeedsOwner(RuntimeError):
@@ -96,6 +101,7 @@ class Operations:
         self._stores: Dict[str, Callable[[Any], None]] = {}
         self._applied: set = set()  # their collection is saved; a later step failed in this process
         self._retry: Optional[threading.Timer] = None
+        self._stopped = False
         self._reset_log()
 
     def add_store(self, name: str, apply: Callable[[Any], None]) -> None:
@@ -217,7 +223,7 @@ class Operations:
             locks: Sequence[Callable[[], ContextManager[Any]]] = ()) -> Done:
         """Do one operation. ``prepare(collection)`` runs under every lock, checks everything, changes the
         loaded collection in memory and returns the :class:`Parts`; if it raises, nothing happens.
-        The same ``request_id`` returns the first answer again. ``subject`` can be done once until undone;
+        The same ``request_id`` of the same sender returns the first answer again. ``subject`` can be done once until undone;
         what comes before a ``#`` in it waits while another of its operations is not finished."""
         mark = fingerprint([name, payload])
         with self._exclusive():
@@ -225,14 +231,17 @@ class Operations:
             self._refresh_log()
             if request_id:
                 earlier = next((r for r in reversed(list(self._index.values())) if r["request_id"] == request_id
-                                and r["state"] == "done" and r["id"] not in self._undone), None)
+                                and r["state"] == "done" and r.get("sender") in (None, get_current_actor().sender)), None)
                 if earlier is not None:
                     if earlier["fingerprint"] != mark:
                         raise ConflictError(f"request id {request_id!r} was already used for something else", earlier["id"])
+                    if earlier["id"] in self._undone:  # a repeat must not bring back what somebody took back
+                        raise ConflictError("this was saved, and undone since then; do it anew if you want it again", earlier["id"])
                     return Done(dict(earlier["result"]), earlier["id"], replayed=True)
             for other in waiting:
                 if (subject and other["subject"].partition("#")[0] == subject.partition("#")[0]) or ("problem" not in other and other["collection"] == collection):
-                    raise OperationPending(f"\"{other['summary']}\" is not finished yet; {other.get('problem') or 'try again in a moment'}")
+                    raise OperationPending(f"\"{other['summary']}\" is not finished yet; {other.get('problem') or 'try again in a moment'}",
+                                           of_another=True)
             if subject:
                 done = next((r["id"] for r in self._index.values() if r["subject"] == subject and r["state"] == "done"
                              and r["id"] not in self._undone), None)
@@ -263,7 +272,7 @@ class Operations:
         gone_storages = sorted(storages - {s.name for s in loaded.storage_definitions}) if loaded else []
         record: Record = {
             "id": f"co-{uuid.uuid4().hex[:12]}", "at": _now(), "name": name, "summary": parts.summary or name, "state": "done",
-            "actor": get_current_actor().name, "request_id": request_id, "fingerprint": mark, "subject": subject,
+            "actor": get_current_actor().name, "sender": get_current_actor().sender, "request_id": request_id, "fingerprint": mark, "subject": subject,
             "collection": filename, "stacks": stacks, "new_storages": new_storages, "gone_storages": gone_storages,
             "ledger": parts.ledger is not None, "undoes": parts.undoes, "result": parts.result, "follow": parts.follow,
             "undo_follow": parts.undo_follow, "staged": None}
@@ -506,11 +515,13 @@ class Operations:
                 self.ledger._audit(entry, "ledger", "create")
 
     def _retry_later(self) -> None:
-        if self._retry is not None and self._retry.is_alive():
+        if self._stopped or (self._retry is not None and self._retry.is_alive()):
             return
 
         def again() -> None:
             self._retry = None
+            if self._stopped:
+                return
             try:
                 self.recover()
             except Exception:
@@ -520,6 +531,20 @@ class Operations:
         self._retry = threading.Timer(RETRY_SECONDS, again)
         self._retry.daemon = True
         self._retry.start()
+
+    def start(self) -> int:
+        """At the start of the app: ``recover``, and again later as long as something is open."""
+        self._stopped = False
+        return self.recover()
+
+    def stop(self) -> None:
+        """No further tries; one that is running ends first. What is open is finished at the next start."""
+        self._stopped = True
+        retry = self._retry
+        if retry is not None:
+            retry.cancel()
+        with lock_for(os.path.join(self.directory, ".lock")):
+            pass
 
     def resolve(self, operation_id: str, choice: str) -> None:
         """The owner decides about an operation with a ``problem``: ``keep`` the collection as it is now, or

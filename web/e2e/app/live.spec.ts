@@ -12,6 +12,12 @@ test("two pages and an agent change the same collection, and everybody sees ever
   const file = await ownCollection(page, "Shared", [COPY]);
   const other = await context.newPage();
   // Before its channel is open, a page rightly loads again what it may have missed.
+  const news: string[] = []; // for the report, if it fails
+  for (const [name, each] of Object.entries({ page, other })) {
+    each.on("websocket", (socket) => socket.on("framereceived", ({ payload }) => void news.push(`${Date.now()} ${name} hears ${payload}`)));
+    each.on("request", (request) => void (request.url().includes("/collections/") && news.push(`${Date.now()} ${name} ${request.method()} ${request.url()}`)));
+    each.on("response", (answer) => void (answer.url().includes("/collections/") && news.push(`${Date.now()} ${name} gets ${answer.status()} ${answer.url()}`)));
+  }
   const hears = [page, other].map(async (each) => (await each.waitForEvent("websocket")).waitForEvent("framereceived"));
   await openSignedIn(page, "/dev/components?part=library");
   await other.goto("/dev/components?part=library");
@@ -25,7 +31,7 @@ test("two pages and an agent change the same collection, and everybody sees ever
   await other.getByRole("button", { name: "Add a copy of the first card" }).click();
   await add(page, file, ANOTHER);
   for (const each of [page, other]) await expect(figures(each)).toContainText("4 copies");
-  expect(loaded).toBe(0); // only the changes were sent
+  expect(loaded, news.join("\n")).toBe(0); // only the changes were sent
 });
 
 test("what changed while the connection was away is there afterwards", async ({ page, context }) => {

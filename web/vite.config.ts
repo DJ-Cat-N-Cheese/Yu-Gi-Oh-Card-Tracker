@@ -11,15 +11,20 @@ const SERVER = `http://127.0.0.1:${process.env.WEB_TEST_PORT ?? "8110"}`;
  * The router names its components for the developer tools (`Form.displayName = ...`), and that alone keeps every
  * unused one in the first load. Without the names, only what the app uses is packed.
  */
+let changed = 0;
 const unusedRouterParts: Plugin = {
   name: "unused-router-parts",
   apply: "build",
   transform: {
     filter: { id: /\/react-router\/dist\// },
-    handler: (code) => ({
-      code: code.replace(/^\w+\.displayName = "\w+";$/gm, "").replace(/= (React(?:\$\d)?\.(?:forwardRef|createContext|memo)\()/g, "= /* @__PURE__ */ $1"),
-      map: null,
-    }),
+    handler(code) {
+      const names = /^\w+\.displayName = "\w+";$/gm;
+      changed += code.match(names)?.length ?? 0;
+      return { code: code.replace(names, "").replace(/= (React(?:\$\d)?\.(?:forwardRef|createContext|memo)\()/g, "= /* @__PURE__ */ $1"), map: null };
+    },
+  },
+  buildEnd(error) {
+    if (!error && changed === 0) this.error("unused-router-parts no longer finds the names in react-router. Adapt it, or everything unused is loaded first.");
   },
 };
 
