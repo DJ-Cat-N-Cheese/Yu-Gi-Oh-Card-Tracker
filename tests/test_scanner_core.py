@@ -1184,6 +1184,15 @@ def test_the_neighbour_in_a_series_is_not_as_good_as_its_artwork():
     assert sure.confirmed and not replace(sure, title=.96).confirmed
 
 
+def test_the_passcode_beside_the_title_is_as_good_as_the_artwork():
+    """A spell has no type, ATK or DEF to agree with, and a reflection or a thumb can hide its artwork."""
+    from src.services.scanner.core.catalog import NameMatch
+    seen = NameMatch(None, .85, 0., True, "EN")
+    assert seen.confirmed
+    assert not replace(seen, title=.7).confirmed            # it may stand on a card below this one
+    assert not replace(seen, passcode=False).confirmed
+
+
 def test_the_only_rarity_of_a_likely_code_is_shown_but_not_certain(tmp_path):
     item = suggested(tmp_path, "TSTA-EN001", pictures="a", sets=("TSTA-EN001", "TSTA-EN007"))
     assert (item.set_code.state, item.rarity.value, item.rarity.state, item.state) == ("suggested", "Common", "suggested", "needs_review")
