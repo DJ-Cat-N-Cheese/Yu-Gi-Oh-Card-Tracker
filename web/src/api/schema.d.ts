@@ -4,6 +4,172 @@
  */
 
 export interface paths {
+    "/api/v1/app/manifest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Manifest */
+        get: operations["get_manifest_api_v1_app_manifest_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/catalog/{version}/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Catalog Cards */
+        get: operations["get_catalog_cards_api_v1_app_catalog__version__cards_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/catalog/{version}/printings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Catalog Printings */
+        get: operations["get_catalog_printings_api_v1_app_catalog__version__printings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/catalog/{version}/texts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Catalog Texts
+         * @description Card texts of a language that is on this server (``languages`` in the manifest); nothing is downloaded.
+         */
+        get: operations["get_catalog_texts_api_v1_app_catalog__version__texts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Cards
+         * @description What the browser cannot find by itself: names with typing errors or in another language, and card texts.
+         */
+        get: operations["search_cards_api_v1_app_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/prices/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Catalog Prices */
+        get: operations["get_catalog_prices_api_v1_app_prices__version__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/app/vocabulary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Vocabulary
+         * @description The words of all filters, with names that need no prior knowledge.
+         */
+        get: operations["get_vocabulary_api_v1_app_vocabulary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/{filename}/compact": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Compact Collection */
+        get: operations["get_compact_collection_api_v1_collections__filename__compact_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Preferences */
+        get: operations["get_preferences_api_v1_preferences_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Preferences
+         * @description Change the named choices and keep the others. ``null`` forgets one.
+         */
+        patch: operations["change_preferences_api_v1_preferences_patch"];
+        trace?: never;
+    };
     "/api/v1/db/overlay": {
         parameters: {
             query?: never;
@@ -2199,6 +2365,43 @@ export interface components {
             /** Archetype */
             archetype?: string | null;
         };
+        /** CardListChoices */
+        CardListChoices: {
+            /**
+             * Owned
+             * @description Only cards in the collection
+             */
+            owned?: boolean | null;
+            /** View */
+            view?: ("cards" | "printings") | null;
+            /**
+             * Sort
+             * @description Name of the order, with a minus for descending
+             */
+            sort?: string | null;
+        };
+        /** CardSearchHit */
+        CardSearchHit: {
+            /** Card Id */
+            card_id: number;
+            /** Score */
+            score: number;
+            /**
+             * Field
+             * @description Where it was found: name, passcode, archetype, type or description
+             */
+            field: string;
+            /** Text */
+            text: string;
+        };
+        /** CardSearchResult */
+        CardSearchResult: {
+            /**
+             * Hits
+             * @description The best first
+             */
+            hits: components["schemas"]["CardSearchHit"][];
+        };
         /** CardSetQuantityRequest */
         CardSetQuantityRequest: {
             /** Card Id */
@@ -2235,6 +2438,173 @@ export interface components {
         CardsListResponse: {
             /** Cards */
             cards: components["schemas"]["CollectionCard"][];
+        };
+        /** CatalogCards */
+        CatalogCards: {
+            /** Version */
+            version: string;
+            /** Types */
+            types: string[];
+            /**
+             * Kinds
+             * @description Per type: monster, spell, trap, skill or token
+             */
+            kinds: string[];
+            /**
+             * Category Sets
+             * @description Each combination of monster categories that occurs
+             */
+            category_sets: string[][];
+            /**
+             * Races
+             * @description Monster types (Dragon) and spell and trap types (Quick-Play)
+             */
+            races: string[];
+            /** Attributes */
+            attributes: string[];
+            /** Archetypes */
+            archetypes: string[];
+            /** Id */
+            id: number[];
+            /** Name */
+            name: string[];
+            /** Type */
+            type: number[];
+            /** Categories */
+            categories: number[];
+            /** Race */
+            race: (number | null)[];
+            /** Attribute */
+            attribute: (number | null)[];
+            /** Archetype */
+            archetype: (number | null)[];
+            /**
+             * Level
+             * @description Level or rank
+             */
+            level: (number | null)[];
+            /** Link */
+            link: (number | null)[];
+            /** Scale */
+            scale: (number | null)[];
+            /**
+             * Attack
+             * @description -1 stands for a question mark on the card
+             */
+            attack: (number | null)[];
+            /** Defense */
+            defense: (number | null)[];
+            /**
+             * Images
+             * @description Every artwork, the main one first
+             */
+            images: number[][];
+        };
+        /** CatalogPrices */
+        CatalogPrices: {
+            /** Version */
+            version: string;
+            /**
+             * Catalog
+             * @description Version of the catalog whose printings are meant
+             */
+            catalog: string;
+            /**
+             * Currency
+             * @default EUR
+             * @constant
+             */
+            currency: "EUR";
+            /** States */
+            states: ("normal" | "medium" | "low" | "none" | "offer_only" | "converted")[];
+            /** Dates */
+            dates: string[];
+            /**
+             * Cents
+             * @description In the order of the printings; null without a price, never 0
+             */
+            cents: (number | null)[];
+            /** State */
+            state: number[];
+            /** Low */
+            low: (number | null)[];
+            /** High */
+            high: (number | null)[];
+            /** Date */
+            date: (number | null)[];
+        };
+        /** CatalogPrintings */
+        CatalogPrintings: {
+            /** Version */
+            version: string;
+            /** Sets */
+            sets: components["schemas"]["CatalogSet"][];
+            /** Rarities */
+            rarities: string[];
+            /**
+             * Card
+             * @description Position of the card in the list of cards
+             */
+            card: number[];
+            /** Set */
+            set: number[];
+            /** Code */
+            code: string[];
+            /** Rarity */
+            rarity: number[];
+            /**
+             * Image
+             * @description The artwork, if the printing names one
+             */
+            image: (number | null)[];
+        };
+        /** CatalogSet */
+        CatalogSet: {
+            /**
+             * Code
+             * @description The part of the set codes before the dash. Several sets can share one
+             */
+            code: string;
+            /** Name */
+            name: string;
+            /**
+             * Released
+             * @description Day of release, if known for exactly this set
+             */
+            released?: string | null;
+            /**
+             * Code Released
+             * @description Day of release of the main set with this code; for sorting
+             */
+            code_released?: string | null;
+        };
+        /** CatalogTexts */
+        CatalogTexts: {
+            /** Version */
+            version: string;
+            /** Language */
+            language: string;
+            /**
+             * Name
+             * @description In the order of the cards; null if not translated
+             */
+            name: (string | null)[];
+            /** Text */
+            text: (string | null)[];
+        };
+        /** CatalogVersion */
+        CatalogVersion: {
+            /** Version */
+            version: string;
+            /** Cards */
+            cards: number;
+            /** Printings */
+            printings: number;
+            /**
+             * Languages
+             * @description Languages whose card texts are on this server
+             */
+            languages: string[];
         };
         /** Collection */
         Collection: {
@@ -2380,6 +2750,92 @@ export interface components {
              * @default []
              */
             entries: components["schemas"]["CollectionEntry"][];
+        };
+        /**
+         * CompactCollection
+         * @description Every stack of equal copies of a collection.
+         */
+        CompactCollection: {
+            /** File */
+            file: string;
+            /** Name */
+            name: string;
+            /** Revision */
+            revision: string;
+            /** Rarities */
+            rarities: string[];
+            /** Conditions */
+            conditions: string[];
+            /** Languages */
+            languages: string[];
+            /**
+             * Storages
+             * @description Defined ones first, then names only found on copies
+             */
+            storages: components["schemas"]["CompactStorage"][];
+            /**
+             * Names
+             * @description Name per card id as saved in the collection
+             */
+            names: {
+                [key: string]: string;
+            };
+            entries: components["schemas"]["CompactEntries"];
+        };
+        /** CompactEntries */
+        CompactEntries: {
+            /** Card Id */
+            card_id: number[];
+            /** Set Code */
+            set_code: string[];
+            /** Rarity */
+            rarity: number[];
+            /** Image Id */
+            image_id: (number | null)[];
+            /** Quantity */
+            quantity: number[];
+            /** Condition */
+            condition: number[];
+            /** Language */
+            language: number[];
+            /** First Edition */
+            first_edition: boolean[];
+            /** Storage */
+            storage: (number | null)[];
+            /** Position */
+            position: (string | null)[];
+            /**
+             * Paid Cents
+             * @description Per copy; null if not recorded, never 0
+             */
+            paid_cents: (number | null)[];
+            /** Bought */
+            bought: (string | null)[];
+            /**
+             * Added
+             * @description When the scanner last added to this copy
+             */
+            added: (string | null)[];
+        };
+        /** CompactStorage */
+        CompactStorage: {
+            /** Name */
+            name: string;
+            /** Type */
+            type: string;
+            /** Set Code */
+            set_code?: string | null;
+        };
+        /** CopyChoices */
+        CopyChoices: {
+            /** Language */
+            language?: string | null;
+            /** Condition */
+            condition?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
         };
         /** CountResponse */
         CountResponse: {
@@ -2763,6 +3219,14 @@ export interface components {
              */
             current?: unknown | null;
         };
+        /** Features */
+        Features: {
+            /**
+             * Scanner
+             * @description Whether the parts the scanner needs are installed
+             */
+            scanner: boolean;
+        };
         /** FolderCreateRequest */
         FolderCreateRequest: {
             /** Path */
@@ -2922,6 +3386,22 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** Manifest */
+        Manifest: {
+            /**
+             * Server Id
+             * @description New with every start of the server
+             */
+            server_id: string;
+            catalog: components["schemas"]["CatalogVersion"];
+            prices: components["schemas"]["PriceVersion"];
+            /**
+             * Vocabulary
+             * @description Version of the vocabulary
+             */
+            vocabulary: string;
+            features: components["schemas"]["Features"];
+        };
         /** MessageResponse */
         MessageResponse: {
             /** Message */
@@ -2979,6 +3459,20 @@ export interface components {
              * @description Report row ids (`v:<card>:<variant>` or `c:<card>`); omit for every eligible row
              */
             ids?: string[] | null;
+        };
+        /**
+         * Preferences
+         * @description The last choices, the same on every device. Unknown or never chosen: null.
+         */
+        Preferences: {
+            /**
+             * Collection
+             * @description File name of the collection last opened
+             */
+            collection?: string | null;
+            cards?: components["schemas"]["CardListChoices"];
+            /** @description What new copies start with */
+            new_copies?: components["schemas"]["CopyChoices"];
         };
         /** PrefixRename */
         PrefixRename: {
@@ -3058,6 +3552,20 @@ export interface components {
              * @description Sealed product name for product subjects
              */
             name?: string | null;
+        };
+        /** PriceVersion */
+        PriceVersion: {
+            /**
+             * Version
+             * @description Changes with the prices and with the catalog
+             */
+            version: string;
+            /**
+             * Currency
+             * @default EUR
+             * @constant
+             */
+            currency: "EUR";
         };
         /** PriceWriteResult */
         PriceWriteResult: {
@@ -3176,6 +3684,29 @@ export interface components {
         RarityAdd: {
             /** Rarity */
             rarity: string;
+        };
+        /** RarityTerm */
+        RarityTerm: {
+            /**
+             * Id
+             * @description The value in the catalog or in the collection
+             */
+            id: string;
+            /**
+             * Label
+             * @description The name to show
+             */
+            label: string;
+            /**
+             * Short
+             * @description The usual short form, for narrow places
+             */
+            short: string;
+            /**
+             * Aliases
+             * @description Other spellings of the same rarity; case never matters
+             */
+            aliases: string[];
         };
         /** RefreshRequest */
         RefreshRequest: {
@@ -3327,6 +3858,24 @@ export interface components {
             app: components["schemas"]["AppSettings"];
             scanner: components["schemas"]["ScannerSettings"];
         };
+        /** ShortTerm */
+        ShortTerm: {
+            /**
+             * Id
+             * @description The value in the catalog or in the collection
+             */
+            id: string;
+            /**
+             * Label
+             * @description The name to show
+             */
+            label: string;
+            /**
+             * Short
+             * @description The usual short form, for narrow places
+             */
+            short: string;
+        };
         /** SignInRequest */
         SignInRequest: {
             /** Username */
@@ -3464,6 +4013,19 @@ export interface components {
              */
             card_count: number;
         };
+        /** Term */
+        Term: {
+            /**
+             * Id
+             * @description The value in the catalog or in the collection
+             */
+            id: string;
+            /**
+             * Label
+             * @description The name to show
+             */
+            label: string;
+        };
         /** UpdateApplyRequest */
         UpdateApplyRequest: {
             /**
@@ -3575,6 +4137,38 @@ export interface components {
             /** Cardmarket Url */
             cardmarket_url?: string | null;
         };
+        /** Vocabulary */
+        Vocabulary: {
+            /** Version */
+            version: string;
+            /**
+             * Rarities
+             * @description The most special first
+             */
+            rarities: components["schemas"]["RarityTerm"][];
+            /**
+             * Conditions
+             * @description The best first
+             */
+            conditions: components["schemas"]["ShortTerm"][];
+            /** Languages */
+            languages: components["schemas"]["Term"][];
+            /** Card Kinds */
+            card_kinds: components["schemas"]["Term"][];
+            /** Monster Categories */
+            monster_categories: components["schemas"]["Term"][];
+            /** Attributes */
+            attributes: components["schemas"]["Term"][];
+            /** Spell Trap Types */
+            spell_trap_types: components["schemas"]["Term"][];
+            /**
+             * Regions
+             * @description Language per region letters in a set code: `LOB-DE001`, `LOB-G001`
+             */
+            regions: {
+                [key: string]: string;
+            };
+        };
         /** WhoAmIResponse */
         WhoAmIResponse: {
             /** Kind */
@@ -3597,6 +4191,418 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_manifest_api_v1_app_manifest_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Manifest"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_catalog_cards_api_v1_app_catalog__version__cards_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description From `/app/manifest` */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogCards"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_catalog_printings_api_v1_app_catalog__version__printings_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description From `/app/manifest` */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPrintings"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_catalog_texts_api_v1_app_catalog__version__texts_get: {
+        parameters: {
+            query?: {
+                language?: string;
+            };
+            header?: never;
+            path: {
+                /** @description From `/app/manifest` */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogTexts"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    search_cards_api_v1_app_search_get: {
+        parameters: {
+            query: {
+                q: string;
+                language?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardSearchResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_catalog_prices_api_v1_app_prices__version__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description From `/app/manifest` */
+                version: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogPrices"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_vocabulary_api_v1_app_vocabulary_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Vocabulary"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_compact_collection_api_v1_collections__filename__compact_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                "if-none-match"?: string;
+            };
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CompactCollection"];
+                };
+            };
+            /** @description Unchanged since the revision in `If-None-Match` */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_preferences_api_v1_preferences_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_preferences_api_v1_preferences_patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Preferences"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preferences"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_overlay_api_v1_db_overlay_get: {
         parameters: {
             query?: never;

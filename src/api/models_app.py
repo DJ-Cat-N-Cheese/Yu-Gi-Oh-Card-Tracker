@@ -1,0 +1,196 @@
+"""What the web app loads once and keeps (``/app/...``) and the owner's last choices.
+
+Lists that belong together are columns: position ``i`` in each of them is the same card, printing or copy. That is
+a third of the size of one object per row. A number that names a word is its position in the list of words.
+"""
+
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+PriceState = Literal["normal", "medium", "low", "none", "offer_only", "converted"]
+
+
+class CatalogVersion(BaseModel):
+    version: str
+    cards: int
+    printings: int
+    languages: List[str] = Field(..., description="Languages whose card texts are on this server")
+
+
+class PriceVersion(BaseModel):
+    version: str = Field(..., description="Changes with the prices and with the catalog")
+    currency: Literal["EUR"] = "EUR"
+
+
+class Features(BaseModel):
+    scanner: bool = Field(..., description="Whether the parts the scanner needs are installed")
+
+
+class Manifest(BaseModel):
+    server_id: str = Field(..., description="New with every start of the server")
+    catalog: CatalogVersion
+    prices: PriceVersion
+    vocabulary: str = Field(..., description="Version of the vocabulary")
+    features: Features
+
+
+class CatalogCards(BaseModel):
+    version: str
+    types: List[str]
+    kinds: List[str] = Field(..., description="Per type: monster, spell, trap, skill or token")
+    category_sets: List[List[str]] = Field(..., description="Each combination of monster categories that occurs")
+    races: List[str] = Field(..., description="Monster types (Dragon) and spell and trap types (Quick-Play)")
+    attributes: List[str]
+    archetypes: List[str]
+    id: List[int]
+    name: List[str]
+    type: List[int]
+    categories: List[int]
+    race: List[Optional[int]]
+    attribute: List[Optional[int]]
+    archetype: List[Optional[int]]
+    level: List[Optional[int]] = Field(..., description="Level or rank")
+    link: List[Optional[int]]
+    scale: List[Optional[int]]
+    attack: List[Optional[int]] = Field(..., description="-1 stands for a question mark on the card")
+    defense: List[Optional[int]]
+    images: List[List[int]] = Field(..., description="Every artwork, the main one first")
+
+
+class CatalogSet(BaseModel):
+    code: str = Field(..., description="The part of the set codes before the dash. Several sets can share one")
+    name: str
+    released: Optional[str] = Field(None, description="Day of release, if known for exactly this set")
+    code_released: Optional[str] = Field(None, description="Day of release of the main set with this code; for sorting")
+
+
+class CatalogPrintings(BaseModel):
+    version: str
+    sets: List[CatalogSet]
+    rarities: List[str]
+    card: List[int] = Field(..., description="Position of the card in the list of cards")
+    set: List[int]
+    code: List[str]
+    rarity: List[int]
+    image: List[Optional[int]] = Field(..., description="The artwork, if the printing names one")
+
+
+class CatalogTexts(BaseModel):
+    version: str
+    language: str
+    name: List[Optional[str]] = Field(..., description="In the order of the cards; null if not translated")
+    text: List[Optional[str]]
+
+
+class CatalogPrices(BaseModel):
+    version: str
+    catalog: str = Field(..., description="Version of the catalog whose printings are meant")
+    currency: Literal["EUR"] = "EUR"
+    states: List[PriceState]
+    dates: List[str]
+    cents: List[Optional[int]] = Field(..., description="In the order of the printings; null without a price, never 0")
+    state: List[int]
+    low: List[Optional[int]]
+    high: List[Optional[int]]
+    date: List[Optional[int]]
+
+
+class Term(BaseModel):
+    id: str = Field(..., description="The value in the catalog or in the collection")
+    label: str = Field(..., description="The name to show")
+
+
+class ShortTerm(Term):
+    short: str = Field(..., description="The usual short form, for narrow places")
+
+
+class RarityTerm(ShortTerm):
+    aliases: List[str] = Field(..., description="Other spellings of the same rarity; case never matters")
+
+
+class Vocabulary(BaseModel):
+    version: str
+    rarities: List[RarityTerm] = Field(..., description="The most special first")
+    conditions: List[ShortTerm] = Field(..., description="The best first")
+    languages: List[Term]
+    card_kinds: List[Term]
+    monster_categories: List[Term]
+    attributes: List[Term]
+    spell_trap_types: List[Term]
+    regions: Dict[str, str] = Field(..., description="Language per region letters in a set code: `LOB-DE001`, `LOB-G001`")
+
+
+class CardSearchHit(BaseModel):
+    card_id: int
+    score: float
+    field: str = Field(..., description="Where it was found: name, passcode, archetype, type or description")
+    text: str
+
+
+class CardSearchResult(BaseModel):
+    hits: List[CardSearchHit] = Field(..., description="The best first")
+
+
+class CompactStorage(BaseModel):
+    name: str
+    type: str
+    set_code: Optional[str] = None
+
+
+class CompactEntries(BaseModel):
+    card_id: List[int]
+    set_code: List[str]
+    rarity: List[int]
+    image_id: List[Optional[int]]
+    quantity: List[int]
+    condition: List[int]
+    language: List[int]
+    first_edition: List[bool]
+    storage: List[Optional[int]]
+    position: List[Optional[str]]
+    paid_cents: List[Optional[int]] = Field(..., description="Per copy; null if not recorded, never 0")
+    bought: List[Optional[str]]
+    added: List[Optional[str]] = Field(..., description="When the scanner last added to this copy")
+
+
+class CompactCollection(BaseModel):
+    """Every stack of equal copies of a collection."""
+
+    file: str
+    name: str
+    revision: str
+    rarities: List[str]
+    conditions: List[str]
+    languages: List[str]
+    storages: List[CompactStorage] = Field(..., description="Defined ones first, then names only found on copies")
+    names: Dict[int, str] = Field(..., description="Name per card id as saved in the collection")
+    entries: CompactEntries
+
+
+class CardListChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    owned: Optional[bool] = Field(None, description="Only cards in the collection")
+    view: Optional[Literal["cards", "printings"]] = None
+    sort: Optional[str] = Field(None, max_length=40, pattern=r"^-?[a-z_]+$",
+                                description="Name of the order, with a minus for descending")
+
+
+class CopyChoices(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    language: Optional[str] = Field(None, max_length=8)
+    condition: Optional[str] = Field(None, max_length=40)
+    first_edition: Optional[bool] = None
+    storage: Optional[str] = Field(None, max_length=200)
+
+
+class Preferences(BaseModel):
+    """The last choices, the same on every device. Unknown or never chosen: null."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    collection: Optional[str] = Field(None, max_length=255, description="File name of the collection last opened")
+    cards: CardListChoices = Field(default_factory=CardListChoices)
+    new_copies: CopyChoices = Field(default_factory=CopyChoices, description="What new copies start with")

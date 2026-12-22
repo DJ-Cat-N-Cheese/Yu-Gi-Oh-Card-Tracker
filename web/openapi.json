@@ -6,6 +6,592 @@
     "version": "1"
   },
   "paths": {
+    "/api/v1/app/manifest": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Manifest",
+        "operationId": "get_manifest_api_v1_app_manifest_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Manifest"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/app/catalog/{version}/cards": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Catalog Cards",
+        "operationId": "get_catalog_cards_api_v1_app_catalog__version__cards_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "From `/app/manifest`",
+              "title": "Version"
+            },
+            "description": "From `/app/manifest`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogCards"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/app/catalog/{version}/printings": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Catalog Printings",
+        "operationId": "get_catalog_printings_api_v1_app_catalog__version__printings_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "From `/app/manifest`",
+              "title": "Version"
+            },
+            "description": "From `/app/manifest`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPrintings"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/app/catalog/{version}/texts": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Catalog Texts",
+        "description": "Card texts of a language that is on this server (``languages`` in the manifest); nothing is downloaded.",
+        "operationId": "get_catalog_texts_api_v1_app_catalog__version__texts_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "From `/app/manifest`",
+              "title": "Version"
+            },
+            "description": "From `/app/manifest`"
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "default": "en",
+              "title": "Language"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogTexts"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/app/search": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Search Cards",
+        "description": "What the browser cannot find by itself: names with typing errors or in another language, and card texts.",
+        "operationId": "search_cards_api_v1_app_search_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "title": "Q"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "default": "en",
+              "title": "Language"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardSearchResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/app/prices/{version}": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Catalog Prices",
+        "operationId": "get_catalog_prices_api_v1_app_prices__version__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{16}$",
+              "description": "From `/app/manifest`",
+              "title": "Version"
+            },
+            "description": "From `/app/manifest`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogPrices"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/app/vocabulary": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Vocabulary",
+        "description": "The words of all filters, with names that need no prior knowledge.",
+        "operationId": "get_vocabulary_api_v1_app_vocabulary_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Vocabulary"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{filename}/compact": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Compact Collection",
+        "operationId": "get_compact_collection_api_v1_collections__filename__compact_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "if-none-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "If-None-Match"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompactCollection"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "Unchanged since the revision in `If-None-Match`"
+          }
+        }
+      }
+    },
+    "/api/v1/preferences": {
+      "get": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Get Preferences",
+        "operationId": "get_preferences_api_v1_preferences_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "patch": {
+        "tags": [
+          "app"
+        ],
+        "summary": "Change Preferences",
+        "description": "Change the named choices and keep the others. ``null`` forgets one.",
+        "operationId": "change_preferences_api_v1_preferences_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Preferences"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preferences"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/db/overlay": {
       "get": {
         "tags": [
@@ -10024,6 +10610,100 @@
         "title": "CardFieldsUpdate",
         "description": "Card fields to change; only the fields sent are changed."
       },
+      "CardListChoices": {
+        "properties": {
+          "owned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owned",
+            "description": "Only cards in the collection"
+          },
+          "view": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "cards",
+                  "printings"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "View"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "pattern": "^-?[a-z_]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort",
+            "description": "Name of the order, with a minus for descending"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CardListChoices"
+      },
+      "CardSearchHit": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "field": {
+            "type": "string",
+            "title": "Field",
+            "description": "Where it was found: name, passcode, archetype, type or description"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "score",
+          "field",
+          "text"
+        ],
+        "title": "CardSearchHit"
+      },
+      "CardSearchResult": {
+        "properties": {
+          "hits": {
+            "items": {
+              "$ref": "#/components/schemas/CardSearchHit"
+            },
+            "type": "array",
+            "title": "Hits",
+            "description": "The best first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hits"
+        ],
+        "title": "CardSearchResult"
+      },
       "CardSetQuantityRequest": {
         "properties": {
           "card_id": {
@@ -10118,6 +10798,559 @@
           "cards"
         ],
         "title": "CardsListResponse"
+      },
+      "CatalogCards": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "types": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Types"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Kinds",
+            "description": "Per type: monster, spell, trap, skill or token"
+          },
+          "category_sets": {
+            "items": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Category Sets",
+            "description": "Each combination of monster categories that occurs"
+          },
+          "races": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Races",
+            "description": "Monster types (Dragon) and spell and trap types (Quick-Play)"
+          },
+          "attributes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Attributes"
+          },
+          "archetypes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Archetypes"
+          },
+          "id": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Id"
+          },
+          "name": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Name"
+          },
+          "type": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Type"
+          },
+          "categories": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Categories"
+          },
+          "race": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Race"
+          },
+          "attribute": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Attribute"
+          },
+          "archetype": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Archetype"
+          },
+          "level": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Level",
+            "description": "Level or rank"
+          },
+          "link": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Link"
+          },
+          "scale": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Scale"
+          },
+          "attack": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Attack",
+            "description": "-1 stands for a question mark on the card"
+          },
+          "defense": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Defense"
+          },
+          "images": {
+            "items": {
+              "items": {
+                "type": "integer"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Images",
+            "description": "Every artwork, the main one first"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "types",
+          "kinds",
+          "category_sets",
+          "races",
+          "attributes",
+          "archetypes",
+          "id",
+          "name",
+          "type",
+          "categories",
+          "race",
+          "attribute",
+          "archetype",
+          "level",
+          "link",
+          "scale",
+          "attack",
+          "defense",
+          "images"
+        ],
+        "title": "CatalogCards"
+      },
+      "CatalogPrices": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "catalog": {
+            "type": "string",
+            "title": "Catalog",
+            "description": "Version of the catalog whose printings are meant"
+          },
+          "currency": {
+            "type": "string",
+            "const": "EUR",
+            "title": "Currency",
+            "default": "EUR"
+          },
+          "states": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "normal",
+                "medium",
+                "low",
+                "none",
+                "offer_only",
+                "converted"
+              ]
+            },
+            "type": "array",
+            "title": "States"
+          },
+          "dates": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Dates"
+          },
+          "cents": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Cents",
+            "description": "In the order of the printings; null without a price, never 0"
+          },
+          "state": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "State"
+          },
+          "low": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Low"
+          },
+          "high": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "High"
+          },
+          "date": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Date"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "catalog",
+          "states",
+          "dates",
+          "cents",
+          "state",
+          "low",
+          "high",
+          "date"
+        ],
+        "title": "CatalogPrices"
+      },
+      "CatalogPrintings": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/CatalogSet"
+            },
+            "type": "array",
+            "title": "Sets"
+          },
+          "rarities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rarities"
+          },
+          "card": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Card",
+            "description": "Position of the card in the list of cards"
+          },
+          "set": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Set"
+          },
+          "code": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Code"
+          },
+          "rarity": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Rarity"
+          },
+          "image": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Image",
+            "description": "The artwork, if the printing names one"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "sets",
+          "rarities",
+          "card",
+          "set",
+          "code",
+          "rarity",
+          "image"
+        ],
+        "title": "CatalogPrintings"
+      },
+      "CatalogSet": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "The part of the set codes before the dash. Several sets can share one"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Released",
+            "description": "Day of release, if known for exactly this set"
+          },
+          "code_released": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Released",
+            "description": "Day of release of the main set with this code; for sorting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "name"
+        ],
+        "title": "CatalogSet"
+      },
+      "CatalogTexts": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "name": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Name",
+            "description": "In the order of the cards; null if not translated"
+          },
+          "text": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "language",
+          "name",
+          "text"
+        ],
+        "title": "CatalogTexts"
+      },
+      "CatalogVersion": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "printings": {
+            "type": "integer",
+            "title": "Printings"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Languages",
+            "description": "Languages whose card texts are on this server"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "cards",
+          "printings",
+          "languages"
+        ],
+        "title": "CatalogVersion"
       },
       "Collection": {
         "properties": {
@@ -10448,6 +11681,315 @@
           "rarity"
         ],
         "title": "CollectionVariant"
+      },
+      "CompactCollection": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "rarities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Rarities"
+          },
+          "conditions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Conditions"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Languages"
+          },
+          "storages": {
+            "items": {
+              "$ref": "#/components/schemas/CompactStorage"
+            },
+            "type": "array",
+            "title": "Storages",
+            "description": "Defined ones first, then names only found on copies"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Names",
+            "description": "Name per card id as saved in the collection"
+          },
+          "entries": {
+            "$ref": "#/components/schemas/CompactEntries"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "name",
+          "revision",
+          "rarities",
+          "conditions",
+          "languages",
+          "storages",
+          "names",
+          "entries"
+        ],
+        "title": "CompactCollection",
+        "description": "Every stack of equal copies of a collection."
+      },
+      "CompactEntries": {
+        "properties": {
+          "card_id": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Card Id"
+          },
+          "set_code": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Image Id"
+          },
+          "quantity": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Quantity"
+          },
+          "condition": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Condition"
+          },
+          "language": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Language"
+          },
+          "first_edition": {
+            "items": {
+              "type": "boolean"
+            },
+            "type": "array",
+            "title": "First Edition"
+          },
+          "storage": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Storage"
+          },
+          "position": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Position"
+          },
+          "paid_cents": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Paid Cents",
+            "description": "Per copy; null if not recorded, never 0"
+          },
+          "bought": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Bought"
+          },
+          "added": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Added",
+            "description": "When the scanner last added to this copy"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "set_code",
+          "rarity",
+          "image_id",
+          "quantity",
+          "condition",
+          "language",
+          "first_edition",
+          "storage",
+          "position",
+          "paid_cents",
+          "bought",
+          "added"
+        ],
+        "title": "CompactEntries"
+      },
+      "CompactStorage": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type"
+        ],
+        "title": "CompactStorage"
+      },
+      "CopyChoices": {
+        "properties": {
+          "language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "storage": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "CopyChoices"
       },
       "CountResponse": {
         "properties": {
@@ -11536,6 +13078,20 @@
         ],
         "title": "ErrorResponse"
       },
+      "Features": {
+        "properties": {
+          "scanner": {
+            "type": "boolean",
+            "title": "Scanner",
+            "description": "Whether the parts the scanner needs are installed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scanner"
+        ],
+        "title": "Features"
+      },
       "FolderCreateRequest": {
         "properties": {
           "path": {
@@ -11877,6 +13433,38 @@
         ],
         "title": "ImportUrlRequest"
       },
+      "Manifest": {
+        "properties": {
+          "server_id": {
+            "type": "string",
+            "title": "Server Id",
+            "description": "New with every start of the server"
+          },
+          "catalog": {
+            "$ref": "#/components/schemas/CatalogVersion"
+          },
+          "prices": {
+            "$ref": "#/components/schemas/PriceVersion"
+          },
+          "vocabulary": {
+            "type": "string",
+            "title": "Vocabulary",
+            "description": "Version of the vocabulary"
+          },
+          "features": {
+            "$ref": "#/components/schemas/Features"
+          }
+        },
+        "type": "object",
+        "required": [
+          "server_id",
+          "catalog",
+          "prices",
+          "vocabulary",
+          "features"
+        ],
+        "title": "Manifest"
+      },
       "MessageResponse": {
         "properties": {
           "message": {
@@ -12041,6 +13629,34 @@
           "action"
         ],
         "title": "PossibleDeletionsAction"
+      },
+      "Preferences": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection",
+            "description": "File name of the collection last opened"
+          },
+          "cards": {
+            "$ref": "#/components/schemas/CardListChoices"
+          },
+          "new_copies": {
+            "$ref": "#/components/schemas/CopyChoices",
+            "description": "What new copies start with"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "Preferences",
+        "description": "The last choices, the same on every device. Unknown or never chosen: null."
       },
       "PrefixRename": {
         "properties": {
@@ -12249,6 +13865,26 @@
           "kind"
         ],
         "title": "PriceSubject"
+      },
+      "PriceVersion": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "description": "Changes with the prices and with the catalog"
+          },
+          "currency": {
+            "type": "string",
+            "const": "EUR",
+            "title": "Currency",
+            "default": "EUR"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version"
+        ],
+        "title": "PriceVersion"
       },
       "PriceWriteResult": {
         "properties": {
@@ -12581,6 +14217,41 @@
           "rarity"
         ],
         "title": "RarityAdd"
+      },
+      "RarityTerm": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The value in the catalog or in the collection"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "The name to show"
+          },
+          "short": {
+            "type": "string",
+            "title": "Short",
+            "description": "The usual short form, for narrow places"
+          },
+          "aliases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aliases",
+            "description": "Other spellings of the same rarity; case never matters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "short",
+          "aliases"
+        ],
+        "title": "RarityTerm"
       },
       "RefreshRequest": {
         "properties": {
@@ -13003,6 +14674,32 @@
           "scanner"
         ],
         "title": "SettingsResponse"
+      },
+      "ShortTerm": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The value in the catalog or in the collection"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "The name to show"
+          },
+          "short": {
+            "type": "string",
+            "title": "Short",
+            "description": "The usual short form, for narrow places"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "short"
+        ],
+        "title": "ShortTerm"
       },
       "SignInRequest": {
         "properties": {
@@ -13478,6 +15175,26 @@
         ],
         "title": "StorageWithCount"
       },
+      "Term": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "The value in the catalog or in the collection"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label",
+            "description": "The name to show"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "Term"
+      },
       "UpdateApplyRequest": {
         "properties": {
           "ids": {
@@ -13757,6 +15474,86 @@
         "additionalProperties": false,
         "type": "object",
         "title": "VariantUpdate"
+      },
+      "Vocabulary": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "rarities": {
+            "items": {
+              "$ref": "#/components/schemas/RarityTerm"
+            },
+            "type": "array",
+            "title": "Rarities",
+            "description": "The most special first"
+          },
+          "conditions": {
+            "items": {
+              "$ref": "#/components/schemas/ShortTerm"
+            },
+            "type": "array",
+            "title": "Conditions",
+            "description": "The best first"
+          },
+          "languages": {
+            "items": {
+              "$ref": "#/components/schemas/Term"
+            },
+            "type": "array",
+            "title": "Languages"
+          },
+          "card_kinds": {
+            "items": {
+              "$ref": "#/components/schemas/Term"
+            },
+            "type": "array",
+            "title": "Card Kinds"
+          },
+          "monster_categories": {
+            "items": {
+              "$ref": "#/components/schemas/Term"
+            },
+            "type": "array",
+            "title": "Monster Categories"
+          },
+          "attributes": {
+            "items": {
+              "$ref": "#/components/schemas/Term"
+            },
+            "type": "array",
+            "title": "Attributes"
+          },
+          "spell_trap_types": {
+            "items": {
+              "$ref": "#/components/schemas/Term"
+            },
+            "type": "array",
+            "title": "Spell Trap Types"
+          },
+          "regions": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Regions",
+            "description": "Language per region letters in a set code: `LOB-DE001`, `LOB-G001`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "rarities",
+          "conditions",
+          "languages",
+          "card_kinds",
+          "monster_categories",
+          "attributes",
+          "spell_trap_types",
+          "regions"
+        ],
+        "title": "Vocabulary"
       },
       "WhoAmIResponse": {
         "properties": {

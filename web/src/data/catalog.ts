@@ -1,0 +1,152 @@
+import { keepPreviousData, type QueryClient, queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useDeferredValue, useEffect, useMemo, useState } from "react";
+
+import { api, take } from "../api/client";
+import { ApiError } from "../api/errors";
+import { buildLibrary, type Library, type Sources } from "./library";
+import type { ServerHits } from "./query/search";
+
+const FOREVER = { staleTime: Infinity, gcTime: Infinity } as const;
+
+/** The versions of now. Everything below follows from it, so refreshing this one refreshes all. */
+export const manifestQuery = queryOptions({
+  queryKey: ["app", "manifest"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/app/manifest", { signal })),
+  staleTime: 60_000,
+  refetchInterval: 5 * 60_000,
+});
+
+const cardsQuery = (version: string) =>
+  queryOptions({
+    queryKey: ["app", "cards", version],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/app/catalog/{version}/cards", { params: { path: { version } }, signal })),
+    ...FOREVER,
+  });
+
+const printingsQuery = (version: string) =>
+  queryOptions({
+    queryKey: ["app", "printings", version],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/app/catalog/{version}/printings", { params: { path: { version } }, signal })),
+    ...FOREVER,
+  });
+
+const pricesQuery = (version: string) =>
+  queryOptions({
+    queryKey: ["app", "prices", version],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/app/prices/{version}", { params: { path: { version } }, signal })),
+    ...FOREVER,
+  });
+
+const vocabularyQuery = (version: string) =>
+  queryOptions({
+    queryKey: ["app", "vocabulary", version],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/app/vocabulary", { signal })),
+    ...FOREVER,
+  });
+
+/** Card texts of one language, in the order of the cards. Load it when the first text is shown, not before. */
+export const textsQuery = (version: string, language = "en") =>
+  queryOptions({
+    queryKey: ["app", "texts", version, language],
+    queryFn: ({ signal }) =>
+      take(api.GET("/api/v1/app/catalog/{version}/texts", { params: { path: { version }, query: { language } }, signal })),
+    ...FOREVER,
+  });
+
+export const collectionKey = (file: string) => ["collection", file, "compact"] as const;
+
+/** Every stack of a collection. The browser sends the revision it has, so an unchanged one costs no transfer. */
+export const collectionQuery = (file: string) =>
+  queryOptions({
+    queryKey: collectionKey(file),
+    queryFn: ({ signal }) => take(api.GET("/api/v1/collections/{filename}/compact", { params: { path: { filename: file } }, signal })),
+  });
+
+/** After a version ended on the server, the next answer has to come from a new manifest. */
+export function refreshAfterVersionChange(client: QueryClient, error: unknown): void {
+  if (error instanceof ApiError && error.code === "version_changed") void client.invalidateQueries({ queryKey: manifestQuery.queryKey });
+}
+
+export interface LibraryState {
+  /** Undefined until catalog and collection are there. While newer data loads, the last one stays. */
+  library: Library | undefined;
+  /** Why there is none. Failed prices are not a reason: then `pricesError` is set and cards show without prices. */
+  error: Error | null;
+  pricesError: Error | null;
+  retry: () => void;
+}
+
+/** The catalog joined with a collection; without a file, the catalog alone. */
+export function useLibrary(file?: string): LibraryState {
+  const client = useQueryClient();
+  const manifest = useQuery(manifestQuery);
+  const versions = manifest.data;
+  const enabled = versions !== undefined;
+  const catalog = versions?.catalog.version ?? "";
+  const cards = useQuery({ ...cardsQuery(catalog), enabled, placeholderData: keepPreviousData });
+  const printings = useQuery({ ...printingsQuery(catalog), enabled, placeholderData: keepPreviousData });
+  const vocabulary = useQuery({ ...vocabularyQuery(versions?.vocabulary ?? ""), enabled, placeholderData: keepPreviousData });
+  const prices = useQuery({ ...pricesQuery(versions?.prices.version ?? ""), enabled, placeholderData: keepPreviousData });
+  const collection = useQuery({ ...collectionQuery(file ?? ""), enabled: file !== undefined });
+
+  const failed = [cards, printings, vocabulary, prices].find(({ error }) => error)?.error;
+  useEffect(() => refreshAfterVersionChange(client, failed), [client, failed]);
+
+  const library = useJoined({
+    cards: cards.data,
+    printings: printings.data,
+    vocabulary: vocabulary.data,
+    prices: prices.data,
+    collection: collection.data,
+    complete: file === undefined || collection.data !== undefined,
+  });
+  const needed = [manifest, cards, printings, vocabulary, collection];
+  const error = needed.find((query) => query.error && query.data === undefined)?.error ?? null;
+  return {
+    library,
+    error: library ? null : error,
+    pricesError: prices.data === undefined ? prices.error : null,
+    retry: () => [...needed, prices].filter((query) => query.isError).forEach((query) => void query.refetch()),
+  };
+}
+
+type Parts = Partial<Sources> & { complete: boolean };
+
+let last: { sources: Sources; library: Library } | undefined;
+
+/** Joining takes some milliseconds, so all parts of a page share the last result. */
+function join(sources: Sources): Library {
+  if (!last || (Object.keys(sources) as (keyof Sources)[]).some((key) => sources[key] !== last?.sources[key])) {
+    last = { sources, library: buildLibrary(sources) };
+  }
+  return last.library;
+}
+
+function useJoined({ cards, printings, vocabulary, prices, collection, complete }: Parts): Library | undefined {
+  return useMemo(() => {
+    if (!cards || !printings || !vocabulary || !complete || cards.version !== printings.version) return undefined;
+    return join({ cards, printings, vocabulary, prices, collection });
+  }, [cards, printings, vocabulary, prices, collection, complete]);
+}
+
+const SEARCH_WAIT_MS = 120;
+
+/**
+ * What only the server finds: typing errors, names in other languages, card texts. Own hits do not wait for it;
+ * pass the result to `evaluate` when it is there. The hits of the last text are never shown for the next one.
+ */
+export function useServerHits(text: string, language = "en"): ServerHits | undefined {
+  const wanted = useDeferredValue(text.trim());
+  const [query, setQuery] = useState(wanted);
+  useEffect(() => {
+    const timer = setTimeout(() => setQuery(wanted), SEARCH_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [wanted]);
+  const { data } = useQuery({
+    queryKey: ["app", "search", query, language],
+    queryFn: ({ signal }) => take(api.GET("/api/v1/app/search", { params: { query: { q: query.slice(0, 100), language } }, signal })),
+    enabled: query.length > 2,
+    staleTime: 60_000,
+  });
+  return useMemo(() => (data && query === text.trim() ? new Map(data.hits.map((hit) => [hit.card_id, hit.score])) : undefined), [data, query, text]);
+}

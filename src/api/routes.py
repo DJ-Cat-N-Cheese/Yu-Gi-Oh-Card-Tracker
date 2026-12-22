@@ -12,6 +12,7 @@ from fastapi import APIRouter
 
 from src.api import (
     routes_add,
+    routes_app,
     routes_catalog,
     routes_collections,
     routes_db,
@@ -34,6 +35,7 @@ from src.api.common import ADMIN, _io_bound  # noqa: F401  (re-exported for olde
 
 AREA_ROUTERS = [
     routes_add.router,
+    routes_app.router,
     routes_catalog.router,
     routes_collections.router,
     routes_db.router,

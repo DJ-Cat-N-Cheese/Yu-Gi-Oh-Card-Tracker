@@ -13,7 +13,7 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: mode === "e2e" ? ".e2e-dist" : "../src/web/dist",
     emptyOutDir: true,
-    target: ["chrome111", "firefox114", "safari16.4"],
+    target: ["chrome111", "firefox115", "safari16.4"],
     assetsInlineLimit: 0,
   },
   server: {
