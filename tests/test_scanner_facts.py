@@ -1,6 +1,8 @@
 """What a card says about itself besides title and text: kind, type line, ATK, DEF, Link Rating, pieces of its codes."""
 import pytest
 
+pytest.importorskip("cv2")
+
 from src.core.models import ApiCard
 from src.services.scanner.core import engine
 from src.services.scanner.core.catalog import CoreCatalog, NameMatch
