@@ -421,6 +421,32 @@ def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
     assert "saving" in refused(session.undo, "cannot_undo").args[0]
 
 
+def test_clearing_can_be_undone_however_many_cards_follow(scanner, monkeypatch):
+    monkeypatch.setattr(module, "KEPT_UNDO", 3)
+    session = scanner.session
+    scanner.scan(shows(seen("a")))
+    _, undo_id = session.clear()
+    for number in range(6):
+        scanner.scan(shows(seen(f"b{number}")))
+    assert [step["summary"].split()[0] for step in session.undo_list()] == ["Scanned"] * 3 + ["Cleared"]
+    session.undo(undo_id)
+    assert session.item("a").state == "ready"
+
+
+def test_a_forgotten_step_leaves_none_behind_that_can_never_be_undone(scanner, monkeypatch):
+    monkeypatch.setattr(module, "KEPT_UNDO", 3)
+    session = scanner.session
+    for name in "ab":
+        scanner.scan(shows(seen(name)))
+    for item, condition in (("a", "Good"), ("b", "Good"), ("b", "Poor"), ("b", "Played")):
+        session.edit([item], {"condition": condition})
+    # "Changed a" is forgotten; "Scanned a" could only be undone after it. The first change of b is still there.
+    assert [step["summary"].split()[0] for step in session.undo_list()] == ["Changed"] * 3 + ["Scanned"]
+    while session.undo_list():
+        session.undo()
+    assert [(i.id, i.condition) for i in scanner.items("ready")] == [("a", "Good")]
+
+
 def test_no_picture_stays_when_its_card_has_left(scanner, monkeypatch):
     """Without a restart: a server may run for months."""
     monkeypatch.setattr(module, "KEPT_FINISHED_CARDS", 3)

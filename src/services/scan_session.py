@@ -189,6 +189,7 @@ class UndoEntry(BaseModel):
     summary: str
     before: Dict[str, Optional[ScanItem]]
     after: Dict[str, Optional[int]]  # revision of each item afterwards; None: it was gone
+    by_scanner: bool = False  # a card that was scanned; everything else somebody did
     slot: Tuple[AutoSlot, AutoSlot]
     same: Optional[Tuple[SameForAll, SameForAll]] = None
 
@@ -629,7 +630,15 @@ class ScanSession:
 
     @staticmethod
     def _trim(state: SessionState) -> None:
-        state.undo = state.undo[-KEPT_UNDO:]
+        # Scanned cards are counted apart: many of them must not push out what a person did.
+        kept: List[UndoEntry] = []
+        forgotten: Set[str] = set()  # their cards; an earlier step for one of them could never be undone
+        for entry in reversed(state.undo):
+            if sum(other.by_scanner == entry.by_scanner for other in kept) < KEPT_UNDO and forgotten.isdisjoint(entry.after):
+                kept.append(entry)
+            else:
+                forgotten.update(entry.after)
+        state.undo = kept[::-1]
         needed = {i for entry in state.undo for i in entry.after}
         finished = [i.id for i in state.items.values() if i.state in ("saved", "removed") and i.id not in needed and not i.pictures_due]
         for item_id in finished[:-KEPT_FINISHED_CARDS]:
@@ -1015,7 +1024,7 @@ class ScanSession:
             old = self.state.items.get(item.id)
             if item is not old and item.source == "camera" and item.state in ("ready", "needs_review") and (old is None or old.state == "reading"):
                 entry = self._undo_entry("scan", f"Scanned {summary_name(item)}", [item.id], self.state, draft.state, draft.now)
-                draft.state.undo.append(entry.model_copy(update={"before": {item.id: None}}))
+                draft.state.undo.append(entry.model_copy(update={"before": {item.id: None}, "by_scanner": True}))
 
     # ------------------------------------------------------------------ what people do
     def item(self, item_id: str) -> ScanItem:
