@@ -44,6 +44,8 @@ interface Shown {
   asked: boolean;
   /** And answered here. */
   answered: boolean;
+  /** That answer was taken back here. The card can be clear all the same, from a later reading. */
+  undone?: boolean | undefined;
   /** For whom the answer counted, if not only for this card. */
   forWhom?: string | undefined;
   /** As it is on the screen. A later reading of the scanner does not change it under the hand. */
@@ -112,11 +114,11 @@ export function ChangeDialog({ items, library, onClose, onDone }: { items: reado
         <div className={now?.asked ? "scan-one scan-one--asked" : "scan-one"}>
           <FromTheTop key={`${now?.id} ${asks} ${now?.turn}`} />
           {!only ? <form id={form} onSubmit={(event) => { event.preventDefault(); done(); }}><p>This card is not in the list any more.</p></form> : !asks || questions.failed ? (
-            <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} />}</OneForm>
+            <OneForm key={`${only.id} ${now?.turn}`} {...props} item={only}>{now?.asked && !asks && !now.undone && <Answered id={`${form}-said`} item={only} here={now.answered} forWhom={now.forWhom} onUndone={() => setLast({ ...now, answered: false, undone: true })} />}</OneForm>
           ) : questions.module ? (
             <questions.module.QuestionInWindow
               key={`${only.id} ${now?.turn}`} item={only} library={library} isOpen={(id) => id === only.id || waiting.some((one) => one.id === id)}
-              onAnswered={(given) => setLast({ ...now!, answered: true, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onSkipped={goToNext}
+              onAnswered={(given) => setLast({ ...now!, answered: true, undone: false, forWhom: given?.forAll ? "for all cards of this session" : given && given.items.length > 1 ? `for ${cardsOf(given.items.length)}` : undefined })} onSkipped={goToNext}
               onDiscarded={(again) => {
                 if (!again) return goToNext();
                 close();
@@ -143,9 +145,9 @@ function FromTheTop() {
 }
 
 /** What the card is now that its question is answered, and the way back to the question. */
-function Answered({ id, item, here, forWhom }: { id: string; item: Item; here: boolean; forWhom: string | undefined }) {
+function Answered({ id, item, here, forWhom, onUndone }: { id: string; item: Item; here: boolean; forWhom: string | undefined; onUndone: () => void }) {
   const { data: session } = useQuery(sessionQuery);
-  const { undo, tip } = useUndoHere(session, "review");
+  const { undo, tip } = useUndoHere(session, "review", onUndone);
   useKeys({ z: here ? undo : undefined }, true);
   const what = [item.set_code, item.rarity, item.first_edition !== null && (item.first_edition ? "1st Edition" : "Unlimited"), item.product?.name].filter(Boolean).join(", ");
   return (

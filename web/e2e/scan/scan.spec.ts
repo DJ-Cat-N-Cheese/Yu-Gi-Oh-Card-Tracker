@@ -1070,7 +1070,8 @@ test("if the collection for the cards is deleted, the page asks and takes no oth
 
 test("a later picture of a card makes its line better where it stands, and the order stays that of laying down", async ({ page }) => {
   await emptySession(page, "Order");
-  await scanned(page, { number: 41, shows: "nothingClear", placement: "first" }, { number: 42 }, { number: 43 });
+  const placement = `first.${Date.now()}`; // the server still knows the placements of the tests before
+  await scanned(page, { number: 41, shows: "nothingClear", placement }, { number: 42 }, { number: 43 });
   await page.goto("/scan");
   const lines = page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem");
   await expect(lines).toHaveCount(3);
@@ -1078,7 +1079,7 @@ test("a later picture of a card makes its line better where it stands, and the o
   const others = await lines.filter({ hasNotText: "Not recognized" }).getByRole("button").first().textContent();
   const other = await page.context().newPage();
   await fakeCamera(other);
-  await scanned(other, { number: 41, placement: "first" });
+  await scanned(other, { number: 41, placement });
   await expect(lines.nth(2)).not.toContainText("Not recognized");
   await expect(lines).toHaveCount(3);
   await expect(lines.locator(".scan-number")).toHaveText(["3", "2", "1"]);

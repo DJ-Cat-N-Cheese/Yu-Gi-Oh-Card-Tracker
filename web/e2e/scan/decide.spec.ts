@@ -5,7 +5,7 @@ import { fakeCamera } from "./fakeCamera";
 import { emptySession, expect, items, scanned, test } from "./session";
 
 /** The questions of Review, answered in the window over the scanned cards. */
-const recent = (page: Page) => page.getByRole("list", { name: "Scanned last", includeHidden: true }).getByRole("listitem", { includeHidden: true }); // also behind the window
+const recent = (page: Page) => page.getByRole("list", { name: "Cards of this session", includeHidden: true }).getByRole("listitem", { includeHidden: true }); // also behind the window
 const dialog = (page: Page) => page.locator(".dialog");
 const choices = (page: Page) => dialog(page).getByRole("list", { name: "What it could be" }).getByRole("listitem");
 const asks = (page: Page, question: string) => dialog(page).getByRole("heading", { name: question });
@@ -208,31 +208,41 @@ test("the place in a binder has two named numbers, and nothing is asked without 
   expect(await items(page)).toMatchObject([{ storage: null, position: null }]);
 });
 
-test("a later reading of the scanner waits until it is asked for", async ({ page }) => {
-  await emptySession(page, "Decide later reading");
-  await scanned(page, { number: 4, shows: "rarityUnclear" });
-  let isLater = false;
-  const read = (one: Record<string, unknown>) => ({ ...one, person_revision: 0, ...(isLater && { revision: (one["revision"] as number) + 1, state: "ready", question: null, rarity: "Common" }) });
-  await page.route(/\/api\/v1\/scan\/items\?/, async (route) => {
-    const answer = await route.fetch();
-    const body = (await answer.json()) as { items: Record<string, unknown>[] };
-    await route.fulfill({ response: answer, json: { ...body, items: body.items.map(read) } });
-  });
+/** The window with a question, and then a second picture on which everything is clear. The window still shows the question. */
+async function readTwice(page: Page, name: string): Promise<void> {
+  await emptySession(page, name);
+  const placement = `later.${Date.now()}`;
+  await scanned(page, { number: 8, shows: "editionUnclear", placement });
   await page.goto("/scan");
   await look(page, 0);
-  await expect(asks(page, "Which rarity is it?")).toBeVisible();
+  await expect(asks(page, "Is it a 1st Edition?")).toBeVisible();
   await dialog(page).evaluate((window) => Promise.all(window.getAnimations().map(({ finished }) => finished))); // it has come to rest
-  const place = await choices(page).first().boundingBox();
-  isLater = true;
-  const other = await page.context().newPage();
+  const answer = dialog(page).locator(".review-words").getByRole("button", { name: /^Unlimited/ });
+  const place = await answer.boundingBox();
+  const other = await page.context().newPage(); // only draws and sends the picture
   await fakeCamera(other);
-  await scanned(other, { number: 61 });
+  await scanned(other, { number: 8, placement });
   await other.close();
+  await expect.poll(async () => (await items(page)).map(({ state }) => state)).toEqual(["ready"]);
   await expect(dialog(page).getByText("There is a better reading")).toBeVisible();
-  await expect(asks(page, "Which rarity is it?")).toBeVisible();
-  expect(await choices(page).first().boundingBox()).toEqual(place);
+  expect(await answer.boundingBox()).toEqual(place);
+}
+
+test("a later reading of the scanner waits until it is asked for", async ({ page }) => {
+  await readTwice(page, "Decide later reading");
   await expectAccessible(page, ".dialog");
   await dialog(page).getByRole("button", { name: "Show it" }).click();
   await expect(dialog(page).getByText(/^Read once more: /)).toBeVisible();
-  await expect(asks(page, "Which rarity is it?")).toHaveCount(0);
+  await expect(asks(page, "Is it a 1st Edition?")).toHaveCount(0);
+});
+
+test("an answer counts more than a reading that came meanwhile", async ({ page }) => {
+  await readTwice(page, "Decide against a reading");
+  await dialog(page).locator(".review-words").getByRole("button", { name: /^1st Edition/ }).click();
+  await expect(dialog(page).getByText(/^Answered.*1st Edition$/)).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready", first_edition: true }]);
+  await dialog(page).getByRole("button", { name: /^Undo/ }).click(); // a step of a person, so it is shown at once
+  await expect(dialog(page).getByText("There is a better reading")).toHaveCount(0);
+  await expect(dialog(page).getByText(/^Answered/)).toHaveCount(0);
+  await expect.poll(async () => (await items(page)).map(({ first_edition: first }) => first)).toEqual([false]); // as it was read last
 });
