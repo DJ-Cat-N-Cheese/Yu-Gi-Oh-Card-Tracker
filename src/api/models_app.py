@@ -4,9 +4,9 @@ Lists that belong together are columns: position ``i`` in each of them is the sa
 a third of the size of one object per row. A number that names a word is its position in the list of words.
 """
 
-from typing import Annotated, Dict, List, Literal, Optional
+from typing import Annotated, Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
 
 from src.core.models import StorageDefinition
 
@@ -243,6 +243,11 @@ class CopyChoices(BaseModel):
     storage: Optional[str] = Field(None, max_length=200)
 
 
+ChoiceName = Annotated[str, Field(max_length=60, pattern=r"^[a-z][a-z0-9_]*\.[a-z0-9_.]+$")]
+ShortText = Annotated[str, Field(max_length=200)]
+Choice = Union[StrictBool, StrictInt, ShortText, Annotated[List[ShortText], Field(max_length=50)]]
+
+
 class Preferences(BaseModel):
     """The last choices, the same on every device. Unknown or never chosen: null."""
 
@@ -257,3 +262,6 @@ class Preferences(BaseModel):
     recent_storages: Optional[List[Annotated[str, Field(max_length=200)]]] = Field(
         None, max_length=3, description="Where cards were moved last, the newest first")
     new_copies: CopyChoices = Field(default_factory=CopyChoices, description="What new copies start with")
+    choices: Dict[ChoiceName, Optional[Choice]] = Field(
+        default_factory=dict, max_length=200, description="What the pages remember besides, by page and choice, such as "
+                                                          "`storages.sort`. Only the page knows what a value means")

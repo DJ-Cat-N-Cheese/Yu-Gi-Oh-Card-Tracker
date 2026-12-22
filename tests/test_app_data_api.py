@@ -279,8 +279,21 @@ def test_last_choices_merge_and_can_be_forgotten(app):
         "collection": "Mine.json", "owned_from": "all", "cards": {"owned": True, "view": "printings", "sort": "-price", "look": "list",
                                               "near_mint": True, "scans": None, "prices": None},
         "decks": {"banlist": "TCG", "storage": "Box"}, "recent_storages": ["Box", "Binder"],
-        "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None}}
+        "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None},
+        "choices": {}}
     assert _patch(app, {"collection": None, "cards": {"owned": None}})["cards"]["owned"] is None
+
+
+def test_pages_remember_choices_of_their_own(app):
+    _patch(app, {"choices": {"storages.sort": "-name", "add.first_edition": True, "add.update": ["language", "storage"]}})
+    assert _patch(app, {"choices": {"storages.sort": "copies", "add.first_edition": None}})["choices"] == {
+        "storages.sort": "copies", "add.update": ["language", "storage"]}
+    for refused in ({"Storages": "x"}, {"a.b": {"c": 1}}, {"a.b": "x" * 201}, {"a.b": 1.5}, {f"a.{n}": n for n in range(201)}):
+        _patch(app, {"choices": refused}, 422)
+    for start in (0, 150):
+        _patch(app, {"choices": {f"many.n{n}": n for n in range(start, start + 150)}})
+    kept = _get(app, "/preferences").json()["choices"]
+    assert len(kept) == 200 and "many.n299" in kept and "storages.sort" not in kept  # the oldest are forgotten
 
 
 def test_last_choices_refuse_what_they_do_not_know(app):

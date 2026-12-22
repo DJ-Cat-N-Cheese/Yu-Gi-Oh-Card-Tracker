@@ -10286,6 +10286,13 @@ export interface components {
             recent_storages?: string[] | null;
             /** @description What new copies start with */
             new_copies?: components["schemas"]["CopyChoices"];
+            /**
+             * Choices
+             * @description What the pages remember besides, by page and choice, such as `storages.sort`. Only the page knows what a value means
+             */
+            choices?: {
+                [key: string]: boolean | number | string | string[] | null;
+            };
         };
         /** PrefixRename */
         PrefixRename: {
