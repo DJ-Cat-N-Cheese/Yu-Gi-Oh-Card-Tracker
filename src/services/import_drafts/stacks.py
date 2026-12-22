@@ -4,7 +4,8 @@ fills in what its copies cost. The preview and the save use the same result. Pur
 
 from __future__ import annotations
 
-from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Sequence, Tuple
+from dataclasses import dataclass
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Tuple
 
 from src.core.models import CollectionEntry
 from src.core.stack_cost import Cost, add_copies, cost_from, entry_cost, merge_stack, set_cost, set_price, take_copies
@@ -71,6 +72,18 @@ def differences(before: Sequence[CollectionEntry], after: Sequence[CollectionEnt
             if sorted([(n, v[name]) for n, v in old], key=repr) != sorted([(n, v[name]) for n, v in new], key=repr)]
 
 
+def other_values(before: Sequence[CollectionEntry], after: Sequence[CollectionEntry]) -> List[str]:
+    """The same where the number of copies changes too: a value that no copy had before, or that is gone from all of them."""
+    if sum(e.quantity for e in before) == sum(e.quantity for e in after):
+        return differences(before, after)
+
+    def values(side: Sequence[CollectionEntry], name: str) -> set:
+        return {v[1] if name == "price" else v for v in (_values(e)[name] for e in side)} - {None, 0.0}
+
+    sides = [(name, values(before, name), values(after, name)) for name in VALUES]
+    return [WORDS[name] for name, old, new in sides if new - old or old and not new]
+
+
 def entry_of(draft: Draft, row: Row, storage: Optional[str]) -> CollectionEntry:
     entry = CollectionEntry(
         condition=row.condition or "Near Mint", language=row.language or "EN", first_edition=row.first_edition, quantity=row.arrived,  # type: ignore[arg-type]
@@ -120,9 +133,8 @@ def _adjusted(draft: Draft, present: Sequence[CollectionEntry], rows: Sequence[R
     out = [entry for entry in out if entry.quantity > 0]
     if missing > 0:
         add_copies(out[-1], missing)
-    # A price that could not be read, or has no exchange rate, does not take away the one that is there.
-    unread = any(row.unit_amount is None and any(note.startswith("The price") for note in row.notes) for row in rows)
-    if "price" in said and not unread and not any(without_rate(draft, row, "unit") for row in rows):
+    said = said - set(kept_values(draft, present, rows, said))
+    if "price" in said:
         costs = [entry_cost(entry) for entry in wanted]
         new = Cost(sum(c.priced for c in costs), sum(c.total for c in costs))
         old = [entry_cost(entry) for entry in out]
@@ -132,7 +144,7 @@ def _adjusted(draft: Draft, present: Sequence[CollectionEntry], rows: Sequence[R
                 part = min(left, entry.quantity)
                 set_cost(entry, Cost(part, part * (new.unit or 0.0)))
                 left -= part
-    if "market" in said and not any(without_rate(draft, row, "market") for row in rows):
+    if "market" in said:
         value = next((e.market_value for e in reversed(wanted) if e.market_value), None)
         for entry in out:
             if (entry.market_value or None) != value:
@@ -144,35 +156,64 @@ def _adjusted(draft: Draft, present: Sequence[CollectionEntry], rows: Sequence[R
     return out
 
 
+def kept_values(draft: Draft, present: Sequence[CollectionEntry], rows: Sequence[Row], said: Optional[FrozenSet[str]] = None) -> List[str]:
+    """An empty field of a table means "not said", as does a price that cannot be read or has no exchange rate: what is there
+    stays. Only a backup of OpenYuGi itself says "none" with it."""
+    said = said_by(draft) if said is None else said
+    if draft.csv is None:
+        return []
+    there = {"price": any(entry_cost(e).priced for e in present), "market": any(e.market_value for e in present), "date": any(e.purchase_date for e in present)}
+    given = {"price": [euros(draft, row, "unit") for row in rows], "market": [euros(draft, row, "market") for row in rows], "date": [bought_on(draft, row) for row in rows]}
+    return [name for name in ("price", "market", "date") if name in said and there[name] and None in given[name]]
+
+
 # --------------------------------------------------------------------------- only prices and dates
 
 
-def fill_in(draft: Draft, row: Row, entries: Iterable[CollectionEntry], *, bought: bool) -> List[str]:
+@dataclass
+class Filled:
+    """What a row set, in copies."""
+
+    price: int = 0
+    date: int = 0
+    not_dated: bool = False  # it is not clear which copies were bought, so they get no day
+
+
+def fill_in(draft: Draft, row: Row, entries: Sequence[CollectionEntry], before: Sequence[CollectionEntry], *, bought: bool) -> Filled:
     """Change ``entries`` (copies of the real ones) and return what was set. Without ``overwrite_prices`` only what is empty.
+    ``before``: the same stacks without what other rows of this import did to them.
 
     ``bought``: the row is the purchase of these copies, so its price covers as many as were bought and no more. Otherwise
-    it says what each copy of the stack cost."""
+    it says what each copy of the stack cost. A stack has one day for all of its copies, so a purchase gives it only to
+    stacks that it paid for as a whole."""
     overwrite, day = draft.options.overwrite_prices, row.purchase_date or draft.order.date
     price, market = euros(draft, row, "unit"), euros(draft, row, "market")
-    entries, done, left, dated = list(entries), set(), row.arrived, []
-    for entry in entries:
+    out, left, dated = Filled(), row.arrived, []
+    everything = not bought or row.arrived >= sum(entry.quantity for entry in entries)
+    for entry, was in zip(entries, before):
+        copies, old = 0, entry_cost(entry)
         kept = price is not None and bool(entry.purchase_price) and not overwrite
         if price is not None and bought and not overwrite:
-            old = entry_cost(entry)
-            part = min(left, entry.quantity - old.priced)
-            kept, left = part < 1, left - part
-            if part:
-                set_cost(entry, Cost(old.priced + part, old.total + part * price))
-                done.add("price")
-                dated.append(entry)
+            copies = min(left, entry.quantity - old.priced)
+            kept, left = copies < 1, left - copies
+            if copies:
+                set_cost(entry, Cost(old.priced + copies, old.total + copies * price))
         elif price is not None and not kept:
+            if old != Cost(entry.quantity, entry.quantity * price):
+                copies = entry.quantity
             set_price(entry, price)
-            done.add("price")
         if market is not None and not kept:
+            if not copies and entry.market_value != market:
+                copies = entry.quantity
             entry.market_value = market
-            done.add("price")
-    for entry in dated or entries:  # a purchase of two copies says nothing about the day of the others
+        out.price += copies
+        whole = bool(copies) and not entry_cost(was).priced and entry_cost(entry).priced == entry.quantity
         if day and (entry.purchase_date != day if overwrite else not entry.purchase_date):
-            entry.purchase_date = day
-            done.add("date")
-    return [name for name in ("price", "date") if name in done]
+            if everything or (whole and not overwrite):
+                dated.append(entry)
+            else:
+                out.not_dated = True
+    for entry in dated:
+        entry.purchase_date = day
+        out.date += entry.quantity
+    return out

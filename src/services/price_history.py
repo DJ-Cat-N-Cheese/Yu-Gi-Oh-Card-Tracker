@@ -451,7 +451,7 @@ class PriceHistoryStore:
                 if reference and (point["p"] > reference * OUTLIER_FACTOR or point["p"] < reference / OUTLIER_FACTOR):
                     point["flag"] = "outlier"
                     outliers.append(index)
-                existing = next((i for i, p in enumerate(series["points"]) if p.get("t") == point["t"]), None)
+                existing = next((i for i, p in enumerate(series["points"]) if self._same_place(p, point, item["price_type"])), None)
                 change_key = f"{key}@{point['t']}"
                 if existing is not None:
                     if not replace_same_day or series["points"][existing] == point:
@@ -483,6 +483,15 @@ class PriceHistoryStore:
         if accepted:
             self._notify()
         return {"accepted": accepted, "unchanged": unchanged, "rejected": rejected, "outliers": outliers}
+
+    @staticmethod
+    def _same_place(one: Dict[str, Any], other: Dict[str, Any], price_type: str) -> bool:
+        """A series has one price per time. What was paid is no such price: every line of every purchase keeps its own."""
+        def place(point: Dict[str, Any]) -> Tuple[Any, ...]:
+            extra = point.get("x") or {}
+            return (point.get("t"), *((extra.get("order_id"), extra.get("line")) if price_type == "purchase" else ()))
+
+        return place(one) == place(other)
 
     @staticmethod
     def _neighbour_price(points: List[Dict[str, Any]], t: str) -> Optional[float]:
@@ -529,25 +538,9 @@ class PriceHistoryStore:
                     for series in self._load()["series"].values() if series["price_type"] == "purchase"
                     for point in series["points"] if (point.get("x") or {}).get("order_id") == order_id]
 
-    def points_replaced_by(self, raw_points: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """The points that :meth:`add_points` would overwrite with these, as :meth:`restore_points` takes them."""
-        found: Dict[Tuple[str, str], Dict[str, Any]] = {}
-        with self._lock:
-            series = self._load()["series"]
-            for raw in raw_points:
-                try:
-                    item = normalize_point(raw)
-                except PriceValidationError:
-                    continue
-                key = series_key(*(item[name] for name in ("subject", "source", "currency", "price_type", "condition", "language", "first_edition")))
-                for point in series.get(key, {}).get("points", ()):
-                    if point.get("t") == item["point"]["t"]:
-                        found[key, point["t"]] = {"series": {k: v for k, v in series[key].items() if k != "points"}, "point": dict(point)}
-        return list(found.values())
-
     def restore_points(self, saved: Iterable[Dict[str, Any]], *, summary: str) -> int:
-        """Put removed points back as they were; safe to repeat. A series holds one value per time: a point recorded
-        there since stays. Returns how many could not come back for that reason."""
+        """Put removed points back as they were; safe to repeat. Where a series holds one value per time, a point
+        recorded there since stays. Returns how many could not come back for that reason."""
         restored = taken = 0
         with self._lock, lock_for(self.path):
             doc = self._load()
@@ -556,7 +549,7 @@ class PriceHistoryStore:
                 names = ("subject", "source", "currency", "price_type", "condition", "language", "first_edition")
                 values = [about.get(name) for name in names]
                 series = self._ensure_series(doc, series_key(*values), *values)
-                now = next((p for p in series["points"] if p.get("t") == point["t"]), None)
+                now = next((p for p in series["points"] if self._same_place(p, point, series["price_type"])), None)
                 if now is None:
                     series["points"].append(point)
                     restored += 1
@@ -623,7 +616,7 @@ class PriceHistoryStore:
 
     @classmethod
     def _named_point(cls, point: Dict[str, Any]) -> Tuple[Any, ...]:
-        return (*cls._point_identity(point), (point.get("x") or {}).get("order_id"))
+        return (*cls._point_identity(point), (point.get("x") or {}).get("order_id"), (point.get("x") or {}).get("line"))
 
     def printings_back(self, kept: Dict[str, Any]) -> None:
         """Undo :meth:`follow_printings`. Prices recorded since stay where they are."""

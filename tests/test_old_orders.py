@@ -493,9 +493,9 @@ def test_what_was_recorded_since_stays_and_is_said(world, service, api, two_file
     fields["items"] = [{**item, "unit_price": 4.44} for item in fields["items"][:1]]
     twin = ok(api("POST", "/purchases", fields), 201)
     warnings = ok(undo(gone["operation_id"]))["warnings"]
-    assert "1 of its 2 purchase prices did not come back" in warnings[0] and "there twice now" in warnings[1]
+    assert len(warnings) == 1 and "there twice now" in warnings[0]
     points = [p for one in routes_purchases.pricing_service.history.series().values() for p in one["points"]]
-    assert sorted(p["x"]["order_id"] for p in points) == sorted([twin["id"], order_id])
+    assert sorted(p["x"]["order_id"] for p in points) == sorted([twin["id"], order_id, order_id])  # nobody's price is lost
 
 
 def test_the_same_key_deletes_once(world, service, api, two_files):  # noqa: F811

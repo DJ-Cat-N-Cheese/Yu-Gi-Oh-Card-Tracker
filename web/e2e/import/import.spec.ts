@@ -289,6 +289,25 @@ test("changes that follow each other fast all count, and the other device sees t
   await other.context().close();
 });
 
+test("choices made while the one before is on its way all count", async ({ page }) => {
+  const [first, second] = [await ownFile(page, "First"), await ownFile(page, "Second")];
+  const id = await makeImport(page, first, TABLE);
+  await page.route(`**/api/v1/imports/${id}?*`, async (route) => {
+    if (route.request().method() === "PATCH") await new Promise((done) => { setTimeout(done, 600); });
+    await route.fallback();
+  });
+  await page.goto(`/import/${id}`);
+  const [target, mode] = [page.getByLabel("Save to"), page.getByLabel("What to do")];
+  await target.selectOption(second);
+  await mode.selectOption("subtract");
+  await mode.selectOption("replace");
+  await expect(target).toHaveValue(second, { timeout: 300 });
+  await expect(mode).toHaveValue("replace", { timeout: 300 });
+  await expect.poll(async () => (await draftOf(page, id)).options).toMatchObject({ collection: second, mode: "replace" });
+  await expect(target).toHaveValue(second);
+  await expect(mode).toHaveValue("replace");
+});
+
 test("a damaged import can be thrown away", async ({ page }) => {
   await signIn(page);
   let there = ["imp-000000000000"];
@@ -337,13 +356,14 @@ test("prices in another currency are not lost without a word", async ({ page }) 
   await expect(page.getByRole("button", { name: /^Import \d/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Use this rate" }).click();
   await expect(page.getByText("Enter a rate, for example 0.92")).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Euro for 1 USD" })).toBeFocused();
   await expectNoSidewaysScroll(page);
   await page.getByRole("button", { name: "Leave empty" }).click();
   await expect(page.getByText("1 price in USD: will stay empty.")).toBeVisible();
   await expect(saveButton(page, "Import 2 copies")).toBeVisible();
-  await page.getByLabel("Euro for 1 USD").fill("0,9");
+  await page.getByRole("textbox", { name: "Euro for 1 USD" }).fill("0,9");
   await page.keyboard.press("Enter");
-  await expect(page.getByLabel("Euro for 1 USD")).toBeHidden();
+  await expect(page.getByRole("textbox", { name: "Euro for 1 USD" })).toBeHidden();
   await saveButton(page, "Import 2 copies").click();
   await expect(message(page).getByText(/2 copies added/)).toBeVisible();
   expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1.5, 2.7]);

@@ -17,7 +17,7 @@ from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.core.stack_cost import entry_cost
 from src.services.import_drafts.model import Draft, Row
 from src.services.import_drafts.reader import product_type
-from src.services.import_drafts.stacks import StackKey, differences, fill_in, replaced, without_rate
+from src.services.import_drafts.stacks import WORDS, StackKey, differences, fill_in, kept_values, other_values, replaced, without_rate
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import MoneyError, portion, split
 from src.services.sealed.products import ProductInput, SealedProduct
@@ -312,7 +312,8 @@ class _Planner:
                 before, after = self.before.get(key, 0), self.replaced.get(key, 0)
                 present = self.entries.get(key, [])
                 self.after[key] = replaced(self.draft, present, [p.row for p in rows], key[5])
-                values = differences(present, self.after[key]) if before == after and before else []
+                values = other_values(present, self.after[key]) if before and after else []
+                stays = kept_values(self.draft, present, [p.row for p in rows]) if before and after else []
                 if values:
                     self.revalued[key] = values
                 where = f" in {key[5]}" if key[5] else ""
@@ -320,8 +321,10 @@ class _Planner:
                 for plan in rows:
                     plan.before, plan.after = before, after
                     plan.status = "changes" if values else "skipped" if before == after else "changes" if before else "new"
-                    plan.reason = (f"{_list(values)} as in the file." if values else "Stays as it is." if before == after else f"{before} becomes {after}{where}." if before
-                                   else f"New{where}.") + together
+                    says = [f"{before} becomes {after}{where}." if before else f"New{where}."] if before != after else []
+                    says += [f"{_list(values)} as in the file."] if values else []
+                    says += [f"{_list([WORDS[name] for name in stays])} not said, so kept."] if stays else []
+                    plan.reason = (" ".join(says) or "Stays as it is.") + together
                     if before and not after:
                         plan.reason = f"{_count(before)}{where} will be removed."
                     plan.reason = " ".join(filter(None, [self.left(plan.row), plan.reason]))
@@ -369,23 +372,24 @@ class _Planner:
         """Say what a row sets, and keep it for saving."""
         row, keys, bought = plan.row, self.places[plan.row.id], self.options.record_purchase
         copies = {key: self.after.get(key) or [entry.model_copy() for entry in self.entries[key]] for key in keys}
-        flat = [entry for entries in copies.values() for entry in entries]
-        before = [entry.model_dump() for entry in flat]
-        sets = fill_in(self.draft, row, flat, bought=bought)
+        done = fill_in(self.draft, row, [entry for entries in copies.values() for entry in entries], [entry for key in keys for entry in self.entries[key]], bought=bought)
         found = f"{plan.before} of {_count(row.arrived)} found. " if bought and (plan.before or 0) < row.arrived else ""
-        if not sets:
+        no_day = f" {'The others get no date' if done.date else 'No date'}: a stack has one for all of its copies." if done.not_dated else ""
+        if not done.price and not done.date:
             plan.status = "skipped"
             plan.reason = found + ("The price stays empty without a rate." if without_rate(self.draft, row, "unit") else
-                                   "A price is recorded already and is kept." if row.unit_amount is not None else "A date is recorded already and is kept.")
+                                   "A price is recorded already and is kept." if row.unit_amount is not None else "" if no_day else
+                                   "A date is recorded already and is kept.") + no_day
+            plan.reason = plan.reason.strip()
             return
-        touched = sum(entry.quantity for entry, old in zip(flat, before) if entry.model_dump() != old)
-        if bought and not self.options.overwrite_prices:
-            touched = min(touched, row.arrived)
         where = f" in {keys[0][5]}" if len(keys) == 1 and keys[0][5] else ""
-        plan.reason = f"{found}Sets the {' and '.join(sets)} of {_count(touched)}{where}."
+        sets = f"price and date of {_count(done.price)}" if done.price == done.date else \
+            " and the ".join(f"{name} of {_count(count)}" for name, count in (("price", done.price), ("date", done.date)) if count)
+        plan.reason = f"{found}Sets the {sets}{where}.{no_day}"
         for key, entries in copies.items():
-            if differences(self.entries[key], entries):
-                self.after[key], self.revalued[key] = entries, sets
+            values = differences(self.entries[key], entries)
+            if values:
+                self.after[key], self.revalued[key] = entries, values
 
     def accessory(self, row: Row) -> RowPlan:
         item = ItemRef(kind="accessory", game=GAME, key=normal(row.name)[:200] or "accessory", label=row.name)

@@ -19,13 +19,14 @@ from src.core.stack_cost import take_copies
 from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.ledger.model import Hold, Pull
 from src.services.ledger.service import Amount, ConflictError, Draft, NotFoundError
-from src.services.operations import Operations, Parts, operations
+from src.services.operations import Done, Operations, Parts, operations
 from src.services.sealed.openings import AssignResult, Assignment, OpeningService, opening_service
 from src.services.sealed.yugioh import CardInput, code_language, same_language
 from src.services.stack_history import as_named_now, certain_copies, changes_since, moment_of, own_copies_only, printing_now, renames, without_undone
 
 NAMES = ("scan card", "correct scan")
 TAKEN_OUT = "take out scan"
+TRIES = 5
 Steps = List[Dict[str, Any]]
 
 
@@ -49,6 +50,10 @@ class Copy:
     first_edition: bool
     storage: Optional[str]
     position: Optional[str]
+
+
+class _Changed(Exception):
+    """The scan was saved, corrected or moved between looking for it and the locks."""
 
 
 class _NotSaved(Exception):
@@ -153,10 +158,31 @@ class OpeningScanner:
         again = self.operations.answered("correct scan", payload, request_id)
         if again is not None:
             return again.result, again.operation_id, True
-        pull, saved = self._find(name)
+        return self._with_found(name, lambda pull, saved: self._correct(name, pull, saved, card, value, market_value, payload, request_id, follow, undo_follow))
+
+    def _with_found(self, name: str, work: Callable[[Optional[Pull], Dict[str, Any]], Done]) -> Tuple[Dict[str, Any], str, bool]:
+        """Look for the scan and work with it. If it is another one under the locks, look again."""
+        for _ in range(TRIES):
+            try:
+                done = work(*self._find(name))
+                return done.result, done.operation_id, done.replayed
+            except _Changed:
+                continue
+        raise ConflictError("this card is being changed on another device; try again in a moment")
+
+    def _still(self, name: str, pull: Optional[Pull], saved: Dict[str, Any]) -> None:
+        """Under the locks: what is about to be changed is what was found."""
+        self.ledger.book()  # catches up with the file
+        now, last = self._find(name)
+        if last["id"] != saved["id"] or now != pull or self._file(last) != self._file(saved):
+            raise _Changed
+
+    def _correct(self, name: str, pull: Optional[Pull], saved: Dict[str, Any], card: CardInput, value: Optional[Amount], market_value: bool,
+                 payload: Any, request_id: Optional[str], follow: Steps, undo_follow: Steps) -> Done:
         change = self.openings.correcting(pull.id, card, value, market_value) if pull else None
 
         def prepare(collection: Collection) -> Parts:
+            self._still(name, pull, saved)
             taken, why = self._remove(collection, pull, saved)
             entry, scanned_at = taken or (saved["result"]["copy"], None)
             given = card.model_copy(update={"condition": card.condition or entry["condition"],
@@ -170,9 +196,8 @@ class OpeningScanner:
                          self._ledger("correct scan", change, card) if change else None, list(follow), list(undo_follow),
                          history=("opening", "create"))
 
-        done = self.operations.run("correct scan", prepare, collection=self._file(saved), request_id=request_id,
-                                   payload=payload, uses_ledger=bool(change))
-        return done.result, done.operation_id, done.replayed
+        return self.operations.run("correct scan", prepare, collection=self._file(saved), request_id=request_id,
+                                   payload=payload)
 
     def take_out(self, name: str, *, request_id: Optional[str] = None, follow: Steps = (), undo_follow: Steps = ()) -> Tuple[Dict[str, Any], str, bool]:
         """This card should not have been saved, for example because it was scanned twice: it leaves the collection
@@ -180,19 +205,20 @@ class OpeningScanner:
         again = self.operations.answered(TAKEN_OUT, name, request_id)
         if again is not None:
             return again.result, again.operation_id, True
-        pull, saved = self._find(name)
+        return self._with_found(name, lambda pull, saved: self._take_out(name, pull, saved, request_id, follow, undo_follow))
+
+    def _take_out(self, name: str, pull: Optional[Pull], saved: Dict[str, Any], request_id: Optional[str], follow: Steps, undo_follow: Steps) -> Done:
         change = self.openings.releasing([pull.id]) if pull else None
 
         def prepare(collection: Collection) -> Parts:
+            self._still(name, pull, saved)
             _, why = self._remove(collection, pull, saved)
             return Parts({"source_ref": saved["result"]["source_ref"], **why}, f"Took out: {saved['summary']}",
                          (lambda key: self.ledger.run(TAKEN_OUT, change, summary="Took a scanned card out", request_id=key,
                                                       entity="opening", action="delete")) if change else None,
                          list(follow), list(undo_follow), history=("opening", "delete"))
 
-        done = self.operations.run(TAKEN_OUT, prepare, collection=self._file(saved), request_id=request_id, payload=name,
-                                   uses_ledger=bool(change))
-        return done.result, done.operation_id, done.replayed
+        return self.operations.run(TAKEN_OUT, prepare, collection=self._file(saved), request_id=request_id, payload=name)
 
     def _remove(self, collection: Collection, pull: Optional[Pull],
                 saved: Dict[str, Any]) -> Tuple[Optional[Tuple[Dict[str, Any], Optional[str]]], Dict[str, List[str]]]:

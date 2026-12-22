@@ -38,7 +38,7 @@ from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan,
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
-from src.services.ledger.money import MoneyError, exponent, parse_amount, parse_rate
+from src.services.ledger.money import BASE_CURRENCY, MoneyError, exponent, parse_amount, parse_rate
 from src.core.process_lock import process_lock
 from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
@@ -188,7 +188,7 @@ class ImportDraftService:
         self.directory = directory
         self.ledger, self.store, self.products, self.operations = ledger, store, products, operations
         operations.add_store("import_draft", self._mark, self._writing)
-        operations.add_store(prices_paid.STORE, lambda data: prices_paid.follow(self._history(), self._still_bought, data))
+        operations.add_store(prices_paid.STORE, lambda data: prices_paid.follow(self._history(), data))
         self._given_history = history
         self.resolver = VariantResolver(catalog, doubts=doubts or _known_doubts)
         self._duplicate_order = duplicate_order or _older_order
@@ -544,8 +544,12 @@ class ImportDraftService:
         order, given = draft.order, data.model_fields_set
         if data.currency is not None and data.currency != order.currency:
             _nothing_saved(draft)
+            before = order.currency
             ImportDraftService._set_currency(draft, data.currency)
-            order.fx_rate = order.rates.pop(data.currency, None)  # it was the rate of the other currency
+            if order.fx_rate is not None and before != BASE_CURRENCY:
+                order.rates[before] = order.fx_rate  # prices with that sign still need it
+            order.fx_rate = order.rates.pop(data.currency, None)
+            draft.options.without_prices = False  # said about the prices that had no rate until now
         if data.currency is not None:  # said by a person, also if it is the assumed one
             order.unclear = [other for other in order.unclear if other != "currency"]
         for name in ("platform", "seller"):
@@ -718,14 +722,13 @@ class ImportDraftService:
             change_collection(collection, draft, plan)
             purchase_id = new_id("tx-")
             paid = prices_paid.points(draft, included(plan), purchase_id) if draft.options.record_purchase else []
-            replaced = self._history().points_replaced_by(paid) if paid else []
             return Parts({"import_id": draft.id, "saves": asdict(plan.saves)}, summary(draft, plan),
                          ledger_change(draft, plan, self.ledger, self.products, purchase_id),
                          follow=[{"store": "import_draft", "data": {
                              "id": draft.id, "rows": saved_rows(plan), "state": "ready" if plan.saves.open_rows else "committed"}},
                                  *([{"store": prices_paid.STORE, "data": {"add": paid}}] if paid else [])],
                          undo_follow=[{"store": "import_draft", "data": {"id": draft.id, "rows": [], "state": "ready"}},
-                                      *([{"store": prices_paid.STORE, "data": {"purchase_id": purchase_id, "replaced": replaced}}] if paid else [])])
+                                      *([{"store": prices_paid.STORE, "data": {"purchase_id": purchase_id}}] if paid else [])])
 
         done = self.operations.run("import", prepare, collection=seen.options.collection, subject=f"import:{draft_id}#{revision}",
                                    request_id=request_id, payload=[draft_id, revision, base, unresolved], locks=[self._writing])
@@ -737,15 +740,6 @@ class ImportDraftService:
         from src.services.pricing_service import pricing_service
 
         return pricing_service.history
-
-    def _still_bought(self, order_id: str) -> bool:
-        """Whether the purchase a price belongs to is there. Older orders have ids of their own and count as there."""
-        if order_id.startswith("tx-"):
-            try:
-                self.ledger.get(order_id)
-            except NotFoundError:
-                return False
-        return True
 
     def _mark(self, data: Dict[str, Any]) -> None:
         """The draft follows the operation that saved it, or its undo. Safe to repeat."""
