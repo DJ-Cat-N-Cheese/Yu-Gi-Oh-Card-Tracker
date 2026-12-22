@@ -8,7 +8,7 @@ import math
 import re
 from array import array
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import numpy as np
@@ -119,10 +119,16 @@ class NameMatch:
     passcode: bool
     language: str
     heading: bool = False     # the title was read where a title stands, above everything else
+    tied: bool = False        # another language, none of them English, fits just as well
 
     @property
     def score(self) -> float:
         return self.title + self.text + (1.0 if self.passcode else 0.0)
+
+    @property
+    def language_read(self) -> bool:
+        """Whether the effect text says which language it is."""
+        return self.text >= .3 and not self.tied
 
     @property
     def named(self) -> bool:
@@ -143,7 +149,7 @@ class CoreCatalog:
         self.by_name: Dict[str, Card] = {}
         self.by_id: Dict[int, Card] = {}
         self.codes: Dict[str, Card] = {}
-        languages = sorted(cards_by_language, key=lambda lang: lang.lower() != "en")
+        languages = sorted(cards_by_language, key=lambda lang: (lang.lower() != "en", lang))
         titles: Dict[str, List[Tuple[Card, str]]] = defaultdict(list)
         vocabulary: Dict[str, int] = {}
         pairs_word, pairs_doc = array("i"), array("i")
@@ -165,7 +171,7 @@ class CoreCatalog:
                     titles[title].append((card, language))
                 document = len(self._docs)
                 self._docs.append((card, language))
-                for word in set(words(record.desc)):
+                for word in dict.fromkeys(words(record.desc)):
                     pairs_word.append(vocabulary.setdefault(word, len(vocabulary)))
                     pairs_doc.append(document)
         self._titles = dict(titles)
@@ -207,7 +213,7 @@ class CoreCatalog:
         self._norms = np.sqrt(np.maximum(squares, 1e-9))
 
     def _text_scores(self, lines: Sequence[str]) -> Dict[int, float]:
-        known = {self._vocabulary[w] for w in words(" ".join(lines)) if w in self._vocabulary}
+        known = sorted({self._vocabulary[w] for w in words(" ".join(lines)) if w in self._vocabulary})
         if len(known) < 3:
             return {}
         scores = np.zeros(len(self._docs))
@@ -218,7 +224,7 @@ class CoreCatalog:
             scores[self._postings[self._starts[index]:self._starts[index + 1]]] += weight
         scores /= self._norms * math.sqrt(max(norm, 1e-9))
         best = np.argpartition(-scores, min(12, len(scores) - 1))[:12]
-        return {int(i): float(scores[i]) for i in best if scores[i] >= .15}
+        return {int(i): round(float(scores[i]), 6) for i in sorted(best) if scores[i] >= .15}
 
     def identify(self, lines: Sequence[str], limit: int = 5, headings: Sequence[str] = ()) -> List[NameMatch]:
         """Rank cards for the lines of one full read. Uses title, effect text and passcode.
@@ -238,8 +244,9 @@ class CoreCatalog:
                     title_scores[slot] = score, card, language
                     (in_place.add if read in top else in_place.discard)(slot)
 
-        keys = {k for k in (normalize_card_name(line) for line in lines if len(line) <= 70) if len(k) >= 5}
-        exact = keys & self._titles.keys()
+        # In the order of the lines, never in that of a set: the same picture must always give the same answer.
+        keys = [k for k in dict.fromkeys(normalize_card_name(line) for line in lines if len(line) <= 70) if len(k) >= 5]
+        exact = [key for key in keys if key in self._titles]
         for key in exact:
             add(key, 1., key)
         # Similar names are only worth a search when no line is a name as printed.
@@ -258,13 +265,16 @@ class CoreCatalog:
 
         best: Dict[int, NameMatch] = {}
         slots = set(title_scores) | set(text_scores) | {(key, "") for key in passcodes}
-        for slot in slots:
+        for slot in sorted(slots, key=lambda slot: (not slot[1], slot[1] != "EN", slot[1])):
             title, text = title_scores.get(slot), text_scores.get(slot)
             card = (title or text or (0, passcodes.get(slot[0])))[1]
             match = NameMatch(card, title[0] if title else 0., text[0] if text else 0.,
                               slot[0] in passcodes, slot[1] or "EN", slot in in_place)
-            if slot[0] not in best or match.score > best[slot[0]].score:
+            old = best.get(slot[0])
+            if old is None or match.score > old.score:
                 best[slot[0]] = match
+            elif match.score == old.score and slot[1] and old.language != "EN":
+                best[slot[0]] = replace(old, tied=True)     # English comes first: other records often have its text
         return sorted(best.values(), key=lambda m: (-m.score, m.card.name))[:limit]
 
     def by_title_fragment(self, lines: Sequence[str], limit: int = 4) -> List[Card]:

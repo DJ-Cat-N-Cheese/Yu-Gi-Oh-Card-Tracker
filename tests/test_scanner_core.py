@@ -1,5 +1,6 @@
 """Recognition core on invented cards and drawn pictures."""
 import json
+import os
 import threading
 import time
 from dataclasses import replace
@@ -627,7 +628,8 @@ def test_a_card_becomes_ready_when_the_better_reader_is_back(table):
     for name in "abc":
         session.add_frame(photo(cards[10000001]), FrameMeta(name))
     shown = session._table.shown
-    assert shown.state == "needs_review" and shown.proposal.set_code == "TSTA-EN001"
+    assert shown.state == "needs_review" and shown.set_code.value == shown.likely[0].set_code == "TSTA-EN001"
+    assert shown.proposal.set_code is None          # what it repeats may be the same misreading every time
     reader.whole, reader.lower = better
     for name in "de":
         session.add_frame(photo(cards[10000001]), FrameMeta(name))
@@ -1165,7 +1167,8 @@ def look(session, card, *names):
     return session._table.shown
 
 
-@pytest.mark.parametrize("states, hint", [(["word"] * 2, (True,)), (["word", "other"], (False,)), (None, ())])
+@pytest.mark.parametrize("states, hint", [(["word"] * 2, (True,)), (["other"] * 2, (False,)), (["word", "other"], (False,)),
+                                          (["first", "other"], (False,)), (None, ())])
 def test_the_edition_question_says_what_was_seen(table, states, hint):
     """Nothing seen is no contradiction, but no proof either: a choice for the whole session must not fill it."""
     session, reader, cards = table
@@ -1174,9 +1177,10 @@ def test_the_edition_question_says_what_was_seen(table, states, hint):
     item = look(session, cards[10000001], "a", "b")
     assert (item.state, item.open) == ("needs_review", ("edition",))
     assert (item.first_edition.value, item.first_edition.options) == (None, hint)
-    # The word alone is no "1st", so that is asked. Another line is an answer.
-    assert item.proposal.first_edition is (False if hint == (False,) else None)
-    assert item.proposal.exists and item.proposal.complete is (hint == (False,))
+    # The word alone is no "1st", so that is asked. Another line is an answer, unless a second line was read, too.
+    answered = states == ["other"] * 2
+    assert item.proposal.first_edition is (False if answered else None)
+    assert item.proposal.exists and item.proposal.complete is answered
 
 
 def test_what_is_only_assumed_is_open(tmp_path):
@@ -1208,8 +1212,8 @@ def test_the_whole_card_can_be_confirmed_at_once(tmp_path):
     assert item.rarity.options == ("Ultra Rare", "Starlight Rare")
 
 
-def suggested(tmp_path, code, scores=None, text=LANTERN, sets=("TSTA-EN001", "TSTB-EN044"), other=lambda text: -20.):
-    """A card seen once, with "Limited Edition" on it. What does its proposal say?"""
+def suggested(tmp_path, code, scores=None, text=LANTERN, sets=("TSTA-EN001", "TSTB-EN044"), pictures="ab"):
+    """A card, seen twice at first, with "Limited Edition" on it. What does its proposal say?"""
     card, reader = photo(picture_of(10000001, tmp_path)), ScriptedReader()
     net = edition_net(["other"] * 9)
     if scores:
@@ -1222,13 +1226,16 @@ def suggested(tmp_path, code, scores=None, text=LANTERN, sets=("TSTA-EN001", "TS
     session = ScanSession(CoreCatalog({"en": [
         record(10000001, A[0], LANTERN, [(one, "Common") for one in sets]), record(10000002, B[0], CLOCK, [("TSTA-EN002", "Common")])]}), reader, str(tmp_path), net)
     reader.show(A[0], text, code, edition=False)
-    session.add_frame(card, FrameMeta("a"))
+    for name in pictures:
+        session.add_frame(card, FrameMeta(name))
     return session._item(session._table)
 
 
 def test_a_code_is_proposed_as_complete_only_if_it_was_read(tmp_path):
     """The name alone says nothing about which printing it is, and a guess must not look like an answer."""
     assert suggested(tmp_path, "TSTA-EN001").proposal.complete
+    assert not suggested(tmp_path, "TSTA-EN001", pictures="a").proposal.complete        # one reading may be wrong
+    assert suggested(tmp_path, "TSTA-EN001", {"TSTA-EN001": -2.}, pictures="a").proposal.complete
     item = suggested(tmp_path, None)
     assert (item.proposal.set_code, item.proposal.rarity, item.proposal.language, item.proposal.complete) == (
         None, None, "EN", False)
@@ -1240,19 +1247,27 @@ def test_a_code_is_proposed_as_complete_only_if_it_was_read(tmp_path):
 
 def test_a_contradicted_code_is_no_proposal(tmp_path):
     """One tap must not save a guess."""
-    def of(codes, scores, *pictures, near=-20.):
+    def of(codes, scores, *pictures, near=-20., proof=True):
         evidence = PrintEvidence(dict.fromkeys(codes, ""), False, SeesText(scores, lambda text: near) if scores else None)
         card = photo(picture_of(1, tmp_path))
         where = Picture(card).locate([1], str(tmp_path))
         for code in pictures:
-            evidence.add(card, where.matrix, [], [line(code, 760, 40)] if code else [])
+            evidence.add(card, where.matrix, [], [replace(line(code, 760, 40), proof=proof)] if code else [])
         return evidence.may_propose(codes[0])
 
     one, both = ["TSTA-EN001"], ["TSTA-EN001", "TSTB-EN044"]
-    assert of(both, None, "TSTA-EN001")
-    assert not of(both, None, "TSTA-EN001", "TSTB-EN044")           # another listed code was read once
-    assert not of(one, None, "TSTA-EN001", "TSTA-EN033")            # or one the catalogue does not list
-    assert of(one, {"TSTA-EN001": -2.}, "TSTA-EN001") and of(one, {"TSTA-EN001": -2.}, "TSTA-EN001", near=-1.)
+    twice = ["TSTA-EN001"] * 2
+    assert of(both, None, *twice) and not of(both, None, "TSTA-EN001") and not of(both, None, *twice, proof=False)
+    assert not of(both, None, *twice, "TSTB-EN044")                 # another listed code was read once
+    assert not of(one, None, *twice, "TSTA-EN033")                  # or one the catalogue does not list
+    # Read once, the network must prefer it, clearly if only the weaker reader read it. Read twice, it may differ a bit.
+    for near, once, weaker, two in ((-5., True, True, True), (-3., True, False, True), (-1.5, False, False, True), (1., False, False, False)):
+        scores = {"TSTA-EN001": -2.}
+        assert of(one, scores, "TSTA-EN001", near=near) is once and of(one, scores, *twice, near=near) is two
+        assert of(one, scores, "TSTA-EN001", near=near, proof=False) is weaker
+        assert of(one, scores, *twice, near=near, proof=False) is weaker
+    # The other codes of the card count like the neighbours, however different they are.
+    assert not of(both, {"TSTA-EN001": -8., "TSTB-EN044": -.5}, "TSTA-EN001")
     assert not of(one, {"TSTA-EN001": -6., "TSTA-EN007": -1.}, "TSTA-EN001")            # the network sees another
     assert not of(one, {"TSTA-EN001": -6., "TSTA-EN007": -1.}, None)                    # nothing read at all
     assert of(one, {"TSTA-EN001": -2.}, None, near=-5.) and not of(one, {"TSTA-EN001": -2.}, None, near=-3.)
@@ -1265,7 +1280,7 @@ def test_without_a_complete_proposal_printings_are_offered_in_order(tmp_path):
         listed = record(10000001, A[0], LANTERN, sets, images=images)
         for printing, image in zip(listed.card_sets, images * len(sets)):
             printing.image_id = image
-        return ScanSession(CoreCatalog({"en": [listed]}), ScriptedReader(), str(tmp_path))
+        return ScanSession(CoreCatalog({"en": [listed, record(10000002, B[0], CLOCK, [])]}), ScriptedReader(), str(tmp_path))
 
     many = [(f"TSTB-EN0{n}", "Common") for n in range(10, 18)]
     session = session_of([*many, ("TSTA-EN001", "Starlight Rare"), ("TSTA-EN001", "Ultra Rare")])
@@ -1285,6 +1300,24 @@ def test_without_a_complete_proposal_printings_are_offered_in_order(tmp_path):
     session.reader.show(A[0], LANTERN)
     item = look(session, picture_of(10000009, tmp_path), "a")
     assert [one.image_id for one in item.likely] == [10000009, 10000001] and not any(one.read for one in item.likely)
+
+    # Without a code the printings in the language of the text come first. Set letters alone are no reading of a code.
+    unread = session_of([("TSTA-DE001", "Common"), ("TSTA-EN001", "Common")])
+    unread.reader.show(A[0], "smeared")
+    assert look(unread, picture_of(10000001, tmp_path), "a").likely[0].set_code == "TSTA-EN001"
+    session = session_of([("TSTA-DE001", "Common"), ("TSTA-FR001", "Common"), ("TSTB-EN044", "Common"), ("TSTB-EN045", "Common")])
+    session.reader.show(A[0], LANTERN)
+    assert [one.set_code for one in look(session, picture_of(10000001, tmp_path), "a").likely[:2]] == ["TSTB-EN044", "TSTB-EN045"]
+    german = CoreCatalog({"en": [], "de": [record(10000001, A[0], LANTERN, [
+        ("TSTA-EN001", "Common"), ("TSTB-EN044", "Common"), ("TSTB-DE044", "Common"), ("TSTC-FR001", "Common")]), record(10000002, B[0], CLOCK, [])]})
+    session, plain = ScanSession(german, session.reader, str(tmp_path)), session
+    assert [one.set_code for one in look(session, picture_of(10000001, tmp_path), "a").likely][-1] == "TSTC-FR001"
+    assert session._table.shown.likely[0].set_code == "TSTB-DE044"
+    session = plain
+    session.clear()
+    session.reader.show(A[0], LANTERN, "TSTB-EN0")
+    item = look(session, picture_of(10000001, tmp_path), "b")
+    assert item.likely[0].set_code == "TSTB-EN044" and not any(one.read for one in item.likely)
 
 
 def test_ready_complete_and_unlisted_cards_offer_nothing(table):
@@ -1561,6 +1594,66 @@ def test_an_item_that_cannot_be_named_after_a_restart_is_a_question_too(table, c
     session.clear()
     session.remember([Known("saved-2", "10000001")])
     assert items(lay(session, reader, cards, A, "8"))[-1].repeats == "saved-2"
+
+
+def test_a_card_can_never_be_answered_away(table):
+    """Whoever says "the same card again" to every question must keep one item, over any number of steps."""
+    session, reader, cards = table
+    def lay_one(placement, name, device="chain"):
+        return items(lay(session, reader, cards, A, placement, name, covered=.9, device=device))[-1]
+
+    def one_step(answer):
+        session.clear()
+        reader.show(*A)
+        page = answer.__name__
+        first, second = lay_one("1", "a", page), lay_one("2", "a", page)
+        assert second.repeats == first.id
+        answer(second.id)
+        assert lay_one("1", "b", page).repeats is None  # late pictures of the first must not ask about the second
+    one_step(session.forget)
+    one_step(session.confirm_copy)
+
+    session.clear()
+    first, second, third = (lay_one(n, "a") for n in "123")
+    session._known[third.id].repeats = second.id        # a chain, as after answers in another order
+    session.forget(third.id)
+    session.forget(second.id)
+    assert lay_one("1", "b").repeats is None
+
+
+@pytest.mark.parametrize("languages, language, read", [
+    (("de", "en", "fr"), "EN", True), (("en", "fr", "de"), "EN", True), (("fr", "de"), "DE", False), (("de", "fr"), "DE", False)])
+def test_languages_that_fit_equally_well_are_answered_the_same_way_every_time(languages, language, read):
+    """Records of other languages often have the English text. Between two others nothing decides: it is asked."""
+    same = [record(10000001, A[0], LANTERN, [("TSTA-EN001", "Common")]), record(10000002, B[0], CLOCK, [("TSTA-EN002", "Common")])]
+    match = CoreCatalog({name: same for name in languages}).identify([A[0], *LANTERN.split(". ")], headings=[A[0]])[0]
+    assert match.text >= .3 and (match.language, match.language_read) == (language, read)
+
+
+def test_the_same_picture_gives_the_same_answer_in_every_process(tmp_path):
+    """Sets of texts have another order in every process."""
+    import subprocess
+    import sys
+    here = os.path.dirname(os.path.abspath(__file__))
+    program = """if True:
+        import sys; sys.path[:0] = sys.argv[1:]
+        from test_scanner_core import CLOCK, LANTERN, CoreCatalog, record
+        words = (LANTERN + ' ' + CLOCK).split()
+        cards = {name: [record(10000001 + i, 'Card ' + words[i] + name * (i % 2), ' '.join(words[i:i + 9]), []) for i in range(12)]
+                 for name in ('de', 'fr', 'it')}
+        found = CoreCatalog(cards).identify([' '.join(words[3:14])], limit=9)
+        print([(one.card.name, one.score, one.language, one.tied) for one in found])"""
+    said = {subprocess.run([sys.executable, "-B", "-c", program, here, os.path.dirname(here)], env={**os.environ, "PYTHONHASHSEED": seed}, check=True,
+                           capture_output=True, text=True).stdout for seed in "1234"}
+    assert len(said) == 1 and "True" in said.pop()
+
+
+@pytest.mark.parametrize("other, accepted", [(-4.5, "TSTA-EN001"), (-.5, None)])
+def test_a_code_read_twice_is_a_question_when_the_network_sees_another_listed_one(tmp_path, other, accepted):
+    """Also if the two have nothing in common, not only one character away."""
+    net = SeesText({"TSTA-EN001": -5., "TSTB-EN044": other}, lambda text: -30.)
+    evidence = evidence_of(tmp_path, ["TSTA-EN001", "TSTB-EN044"], net, 2, lower=[line("TSTA-EN001", 760, 40)])
+    assert evidence.code() == accepted and evidence.may_propose("TSTA-EN001") is (accepted is not None)
 
 
 def test_a_twin_code_one_set_letter_away_needs_the_letters(tmp_path):

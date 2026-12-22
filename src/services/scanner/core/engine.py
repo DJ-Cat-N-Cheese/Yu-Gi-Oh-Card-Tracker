@@ -17,6 +17,7 @@ import sys
 import threading
 import time
 from collections import deque, namedtuple
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Union
 
@@ -194,17 +195,20 @@ class ScanEngine:
                  *, idle_seconds: float = 300., start_timeout: float = 240., timeout: float = PICTURE,
                  on_status: Callable[[str, Optional[str]], None] = lambda status, message: None,
                  make_session: Callable = _default_session,
-                 network: Optional[NetworkSetup] = None):
+                 network: Optional[NetworkSetup] = None,
+                 on_item: Optional[Callable[[Item], None]] = None):
         self._load_cards, self._images_dir, self._network_dir = load_cards, images_dir, network_dir
         self._idle, self._start_timeout, self._timeout = idle_seconds, start_timeout, timeout
-        self._on_status, self._make_session = on_status, make_session
+        self._on_status, self._make_session, self._on_item = on_status, make_session, on_item
         self._lock = threading.RLock()
         self._process = self._pipe = self._timer = None
         self._memory = _Memory()
         self._remembered: List[Known] = []
         self._forgotten: "deque[str]" = deque()     # waiting for a free moment of the process
         self._confirmed: "deque[str]" = deque()
-        self._ended = False                         # by ``stop``, while a picture was being read
+        self._late: List[Item] = []                 # answers for which no picture came, and no ``on_item``
+        self._ended = False                         # by ``stop``, perhaps while a command was running
+        self._depth = 0
         self._reader_state = "cold"
         self._new_catalog = False
         self._limits: Dict[str, float] = {}
@@ -233,8 +237,7 @@ class ScanEngine:
 
         Raises ``ValueError`` for an unusable picture, and ``EngineError`` only when recognition does not start again.
         """
-        with self._lock:
-            self._ended = False
+        with self._answering(), self._busy():
             try:
                 events = self._read("add_frame", image, meta)
             except EngineError as error:
@@ -242,11 +245,13 @@ class ScanEngine:
                     raise
                 logger.warning("Picture not read (%s)", error.code)
                 events = self._ask("unread", meta)
-            return [*events, *self._confirm_waiting(meta)]
+            items, self._late = [*self._late, *self._confirm_waiting()], []
+            return [*events, *(Event("item", meta.capture_id, item=item, item_id=item.id) for item in items)]
 
     def read_picture(self, image: np.ndarray) -> Item:
         """One finished picture of one card: named, ready or open. The card on the table is not touched."""
-        return self._read("read_picture", image)
+        with self._answering():
+            return self._read("read_picture", image)
 
     def prepare(self) -> None:
         """Get text recognition ready in the background. Call it when the app starts; it returns at once.
@@ -260,13 +265,16 @@ class ScanEngine:
     def _prepare(self) -> None:
         while True:
             try:
-                self._ask("prepare")
+                with self._answering():
+                    self._ask("prepare")
                 return
             except (EngineError, ReaderUnavailable) as error:
-                if self._reader_state != "preparing":
+                if self._ended or self._reader_state != "preparing":
                     logger.warning("Text recognition not prepared (%s)", error.code)
                     return
             time.sleep(self.PREPARE_AGAIN)          # pictures go first
+            if self._ended:
+                return
 
     def picture(self, item_id: str) -> Optional[CardPicture]:
         """The straightened colour picture of the item, for the server to keep. ``None`` if the card was not located.
@@ -284,10 +292,11 @@ class ScanEngine:
 
     def match_crop(self, crop: np.ndarray, card_id: int, owned=()) -> CropMatch:
         """The exact printing of a saved scan, by the same rules as a live one. The card on the table is not touched."""
-        found = self._read("match_crop", crop, card_id, tuple(owned))
-        if self._reader_state == "simple" and found.state != "certain":
-            raise EngineError("reader_simple", self.SIMPLER)        # open only for now: later again
-        return found
+        with self._answering():
+            found = self._read("match_crop", crop, card_id, tuple(owned))
+            if self._reader_state == "simple" and found.state != "certain":
+                raise EngineError("reader_simple", self.SIMPLER)        # open only for now: later again
+            return found
 
     def forget(self, item_id: str) -> None:
         """Never waits: while a picture is being read, it counts from the next one on."""
@@ -304,20 +313,24 @@ class ScanEngine:
     def confirm_copy(self, item_id: str) -> Union[Item, bool, None]:
         """The user says: the repeated card is one more copy. ``None`` if the item is unknown or already settled.
 
-        Waits a second at most. ``True``: accepted while a picture is being read; the item comes with its events.
+        Waits a second at most. ``True``: accepted while a picture is being read. The item comes with the events of
+        that picture. If it is none of the live ones, ``on_item`` gets it when it is done, or else the next live one
+        brings it.
         """
         if not self._lock.acquire(timeout=self.TAP):
             if item_id not in self._memory.items:
                 return None
-            self._confirmed.append(item_id)
+            if item_id not in self._confirmed:      # tapped twice
+                self._confirmed.append(item_id)
+            self._answer_waiting()                  # it may have ended just now
             return True
         try:
             return self._tell("confirm_copy", item_id)
         finally:
             self._lock.release()
 
-    def _confirm_waiting(self, meta: FrameMeta) -> List[Event]:
-        events = []
+    def _confirm_waiting(self) -> List[Item]:
+        items = []
         while self._confirmed:
             try:
                 item = self._ask("confirm_copy", self._confirmed[0])
@@ -326,8 +339,38 @@ class ScanEngine:
                 break
             self._confirmed.popleft()
             if item is not None:
-                events.append(Event("item", meta.capture_id, item=item, item_id=item.id))
-        return events
+                items.append(item)
+        return items
+
+    @contextmanager
+    def _answering(self):
+        """Around a command that may take long: answers that came meanwhile are dealt with when it is over."""
+        try:
+            yield
+        finally:
+            self._answer_waiting()
+
+    def _answer_waiting(self) -> None:
+        """Without waiting: whoever has the lock now does it when that command is over."""
+        items: List[Item] = []
+        while self._confirmed and not self._ended and self._lock.acquire(blocking=False):
+            try:
+                items += self._confirm_waiting()
+                if self._confirmed:
+                    break                               # not now: with the next command
+            except ReaderUnavailable as error:
+                logger.warning("Not confirmed (%s)", error.code)
+                break
+            finally:
+                self._lock.release()
+        if self._on_item is None:
+            self._late += items
+            return
+        for item in items:
+            try:
+                self._on_item(item)
+            except Exception:
+                logger.exception("Scanner item listener failed")
 
     def remember(self, items: Sequence[Known]) -> None:
         """Call once after a start of the server with the items of the open scan session, oldest first.
@@ -342,6 +385,7 @@ class ScanEngine:
             self._remembered = []
             self._forgotten.clear()
             self._confirmed.clear()
+            self._late = []
             self._tell("clear")
 
     def catalog_changed(self) -> None:
@@ -359,16 +403,32 @@ class ScanEngine:
 
     # -- process ----------------------------------------------------------
 
+    @contextmanager
+    def _busy(self):
+        """The lock for a command. A ``stop`` from now on ends the command, whatever it is doing."""
+        with self._lock:
+            if not self._depth:
+                self._ended = False
+            self._depth += 1
+            try:
+                yield
+            finally:
+                self._depth -= 1
+
+    def _check_ended(self) -> None:
+        if self._ended:
+            raise EngineError("engine_stopped", "Recognition was stopped.")
+
     def _tell(self, command, *values):
         """Commands about the memory of the session. A stopped one is started for it only if it has any."""
-        with self._lock:
+        with self._busy():
             if self._process is not None or self._memory:
                 return self._ask(command, *values)
             return None
 
     def _read(self, command, *values):
         """Commands that need the text reader. After several failures in a row it gets a rest."""
-        with self._lock:
+        with self._busy():
             if self._failures >= self.FAILURES and time.monotonic() < self._paused_until:
                 raise EngineError("reader_paused", self.message or "")
             try:
@@ -402,10 +462,10 @@ class ScanEngine:
             self._forgotten.popleft()
 
     def _ask(self, command, *values):
-        with self._lock:
+        with self._busy():
             if self._new_catalog:
                 self._new_catalog = False
-                self.stop()
+                self._stop()
             self._start()
             if self._new_network:
                 self._new_network = False
@@ -471,6 +531,7 @@ class ScanEngine:
         self._set_status("starting", message or self.GETTING_READY)
         try:
             cards = slim(self._load_cards())
+            self._check_ended()                     # loading takes seconds, and there was nothing to kill yet
             context = multiprocessing.get_context("spawn")
             self._pipe, child = context.Pipe()
             # Without a limit the matrix library takes every core for a job of a few milliseconds.
@@ -482,6 +543,7 @@ class ScanEngine:
                     target=_serve, name="scanner", daemon=True,
                     args=(child, self._make_session, cards, self._images_dir, self._network_dir, self._memory))
                 self._process.start()
+                self._check_ended()
             finally:
                 for name, value in before.items():
                     if value is None:
@@ -520,7 +582,7 @@ class ScanEngine:
             if self._process is None:
                 return
             if time.monotonic() - self._used >= (PREPARING if self._reader_state == "preparing" else self._idle):
-                self.stop()
+                self._stop()
             else:
                 self._watch()
 
@@ -528,24 +590,29 @@ class ScanEngine:
         """End the process and give its memory back. The next picture starts it again where it was.
 
         Never waits for a picture: one that is being read is given up, its ``add_frame`` raises ``engine_stopped``.
+        The same while recognition starts.
         """
+        self._ended = True                          # first, or a process that starts right now is overlooked
         if not self._lock.acquire(blocking=False):
-            process, self._ended = self._process, True
+            process = self._process
             if process and process.pid:
                 _end_group(process.pid)
                 process.kill()
             return
         try:
-            if self._process is None:
-                return
-            try:
-                self._pipe.send((0., "stop"))
-                self._process.join(5.)
-            except OSError:
-                pass
-            self._kill()
+            self._stop()
         finally:
             self._lock.release()
+
+    def _stop(self) -> None:
+        if self._process is None:
+            return
+        try:
+            self._pipe.send((0., "stop"))
+            self._process.join(5.)
+        except OSError:
+            pass
+        self._kill()
 
     def _kill(self) -> None:
         process, pipe, timer = self._process, self._pipe, self._timer

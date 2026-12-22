@@ -367,7 +367,7 @@ class PrintEvidence:
         self.pictures = 0
         self.language: Optional[str] = None     # of the effect text, if it was read
         self._views: List[List[View]] = []
-        self._leads: Dict[str, tuple] = {}
+        self._leads: Dict[tuple, float] = {}
         self._best_fit = -99.
         self._editions: List[PrintLook] = []
         self._edition_other = False
@@ -441,14 +441,14 @@ class PrintEvidence:
         self.count(self.look(*picture, **options))
 
     def count(self, look: PrintLook) -> None:
-        self.hints.update(look.hints)
+        self.hints.update(sorted(look.hints))       # sorted: of two seen equally often the first one counts
         if not look.placed:
             return
         self.pictures += 1
-        self.reads.update(look.found)
+        self.reads.update(sorted(look.found))
         if look.proof:
-            self._proofs.update(look.found)
-        self.free.update(look.free)
+            self._proofs.update(sorted(look.found))
+        self.free.update(sorted(look.free))
         self.letters.update(look.letters)
         if look.values is not None:
             for code, value in look.values.items():
@@ -463,7 +463,7 @@ class PrintEvidence:
 
     def doubt(self, codes: Iterable[str]) -> None:
         """Another code was read on this card once. It is a question from now on."""
-        self.free.update(codes)
+        self.free.update(sorted(codes))
 
     def ranking(self) -> List[tuple]:
         weight = min(1., self.MAX_WEIGHT / max(1, self.pictures))
@@ -493,13 +493,20 @@ class PrintEvidence:
         return bool(self._views and clear and ranking[0][0] == code and self._best_fit > self.CODE_FIT)
 
     def may_propose(self, code: str) -> bool:
-        """Whether one tap may confirm it: never contradicted, and either read, unless the network clearly sees a
-        neighbour, or not read, but the network clearly prefers it to every neighbour."""
+        """Whether one tap may confirm it: never contradicted, and either proven by two readings, unless the network
+        clearly sees another code, or the network prefers it to every other: a little to what was read once, clearly
+        to what only a weaker reader read, or nobody."""
         if not self.speaks_for(code) or any(fold(read) != fold(code) for read in (*self.free, *self.reads)):
             return False
+        proofs = self._proofs[code]
         if not self._views or self._net is None:
-            return True
-        return self._lead(code) > self.NEIGHBOUR_LEAD * (-1 if self.reads[code] or self.hints[code] else 1)
+            return proofs >= 2
+        return self._lead(code) > (-self.NEIGHBOUR_LEAD if proofs >= 2 else 0. if proofs else self.NEIGHBOUR_LEAD)
+
+    def codes_read(self) -> Set[str]:
+        """The codes of this card that were read themselves, not only their set letters or another number."""
+        code = self.code()
+        return {*self.reads, *self.hints, *([code] if code else [])}
 
     def readable(self) -> bool:
         """Whether anything of the code was read, so that the first suggestion is more than the first of a list."""
@@ -516,16 +523,21 @@ class PrintEvidence:
         return None
 
     def _lead(self, code: str) -> float:
-        """How much better the network finds this code than any code one digit away."""
-        if code not in self._leads:
+        """How much better the network finds this code than any code one character away and any other of the card.
+
+        Where the effect text was read, the codes of other languages are no rivals, as in ``code``."""
+        key = code, self.language
+        if key not in self._leads:
             total = Counter()
+            others = {one for one in self.spellings if fold(one) != fold(code) and self._in_language(one)}
+            texts = [code, *sorted(others.union(_neighbours(code)))]
             for views in self._views:
-                found = self._net.explain(views, [code, *_neighbours(code)])
+                found = self._net.explain(views, texts)
                 if max(found.values()) > self.CODE_FIT:     # too blurred for all of them: it says nothing about any
                     total.update(found)
             own = total.pop(code, 0.)
-            self._leads[code] = own - max(total.values(), default=own)
-        return self._leads[code]
+            self._leads[key] = own - max(total.values(), default=own)
+        return self._leads[key]
 
     def code(self) -> Optional[str]:
         """The one code the evidence supports, or None. Never the least bad of several."""
@@ -563,6 +575,10 @@ class PrintEvidence:
             return None
         by_network = any(look.edition_word for look in looks) and any(look.edition_first for look in looks)
         return True if by_network or any(look.edition_read and look.proof for look in looks) else None
+
+    def edition_seen(self) -> bool:
+        """Whether any picture shows the line of a first edition, or its word without a readable "1st"."""
+        return bool(self._editions)
 
     def edition_hint(self) -> Optional[bool]:
         """What was seen of the line, for a person to confirm. False only if another line was read, such as "Limited
