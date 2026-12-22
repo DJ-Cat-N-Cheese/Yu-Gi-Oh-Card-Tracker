@@ -155,13 +155,13 @@ def decode(content: bytes) -> str:
 
 
 def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict] = None,
-                preset: Optional[str] = None, separator: Optional[str] = None, kind: Optional[Kind] = None) -> None:
-    """Fill ``draft`` from its source. Called again when the owner maps the columns of a CSV file.
+                preset: Optional[str] = None, separator: Optional[str] = None, kind: Optional[Kind] = None) -> bytes:
+    """Fill ``draft`` from its source and return what of the source is kept: an order without the addresses in it. Called again when the owner maps the columns of a CSV file.
     ``kind``: said by a person; otherwise the file name and the content decide."""
     draft.rows, draft.ignored_lines, draft.warnings, draft.csv, draft.state = [], [], [], None, "ready"
     draft.order.unclear = []
     try:
-        _read(draft, content, resolver, column_map, preset, separator, kind)
+        kept = _read(draft, content, resolver, column_map, preset, separator, kind)
     except UnreadableSource:
         raise
     except UnreadablePdf as exc:
@@ -172,6 +172,7 @@ def read_source(draft: Draft, content: bytes, resolver: VariantResolver, column_
     _not_too_many(len(draft.rows))
     for row in draft.rows:
         _within_limits(row)
+    return content if kept is None else kept.encode("utf-8", "replace")
 
 
 def _not_too_many(rows: int) -> None:
@@ -181,7 +182,7 @@ def _not_too_many(rows: int) -> None:
 
 
 def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: Optional[dict], preset: Optional[str],
-          separator: Optional[str], kind: Optional[Kind]) -> None:
+          separator: Optional[str], kind: Optional[Kind]) -> Optional[str]:
     lower = draft.filename.lower()
     if lower.endswith((".xlsx", ".xls", ".ods", ".numbers")) or content[:4] in (b"PK\x03\x04", b"\xd0\xcf\x11\xe0"):
         raise UnreadableSource("this is a spreadsheet; save it as CSV there and choose that file")
@@ -193,8 +194,7 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
             raise UnreadableSource("this PDF contains no text (perhaps it is a scan)")
         if empty:
             draft.warnings.append(f"No text was found on page {', '.join(map(str, empty))}; check whether something is missing.")
-        _read_order(draft, text, resolver)
-        return
+        return _read_order(draft, text, resolver)
     text = decode(content).replace("\x00", "")
     if not text.strip():
         raise UnreadableSource("there is nothing to import")
@@ -204,13 +204,14 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
     elif kind == "csv":
         _read_csv(draft, text, resolver, column_map, preset, separator)
     elif kind == "cardmarket_order":
-        _read_order(draft, text, resolver)
+        return _read_order(draft, text, resolver)
     else:
         draft.kind = "card_list"
         lines = [line.strip() for line in text.splitlines() if line.strip()]
         draft.ignored_lines = [line for line in lines if line.startswith(("#", "//"))]
         _not_too_many(len(lines) - len(draft.ignored_lines))
         _add_records(draft, CardmarketAdapter()._parse_wants_list(text), resolver)
+    return None
 
 
 def _kind_of(lower: str, text: str) -> Kind:
@@ -246,7 +247,7 @@ def _looks_like_csv(text: str) -> bool:
 # --------------------------------------------------------------------------- order documents
 
 
-def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> None:
+def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> str:
     draft.kind = "cardmarket_order"
     text, had_addresses = CardmarketParser.without_addresses(text)
     if had_addresses:
@@ -275,6 +276,7 @@ def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> None:
     _line_prices(draft)
     if not draft.rows:
         draft.warnings.append("No articles were found in this document.")
+    return text
 
 
 def _warned(draft: Draft, what: str, answer: Tuple[Any, str]) -> Any:

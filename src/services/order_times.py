@@ -14,7 +14,6 @@ from typing import Dict, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-KIND = "order_times"
 STEPS = ("ordered", "paid", "sent", "arrived")
 _MOMENT = re.compile(r"\d{4}-\d\d-\d\d(T\d\d:\d\d)?")
 
@@ -69,18 +68,38 @@ class OrderTimes(Moments):
         """With what was corrected at the entry since."""
         values = self.model_dump(include=set(Moments.model_fields))
         if entry_date != self.entry_date:
-            values["ordered"] = _same_day(self.ordered, entry_date)
+            step = _step_of(self, self.entry_date)
+            values[step] = _same_day(values[step], entry_date)
         if received != self.entry_received:
             values["arrived"] = _same_day(self.arrived, received)
         return Moments(**values)
+
+
+    @classmethod
+    def at(cls, moments: Moments, entry_date: Optional[str], received: Optional[str]) -> "OrderTimes":
+        return cls(**moments.model_dump(), entry_date=entry_date, entry_received=received)
 
 
 def _same_day(moment: Optional[str], day: Optional[str]) -> Optional[str]:
     return moment if moment and day and moment[:10] == day else day
 
 
-def moments_of(times: Optional[OrderTimes], entry_date: Optional[str], received: Optional[str]) -> Moments:
-    return times.now(entry_date, received) if times else Moments(ordered=entry_date, arrived=received)
+def moments_of(times: Optional[OrderTimes], entry_date: Optional[str], received: Optional[str], *, imported: bool = False) -> Moments:
+    """``imported``: the day of such an entry can be the one of the payment, so nobody knows when it was ordered."""
+    return times.now(entry_date, received) if times else Moments(ordered=None if imported else entry_date, arrived=received)
+
+
+def corrected(before: Moments, day: Optional[str], new_day: Optional[str], received: Optional[str]) -> Moments:
+    """After somebody corrected the day of the entry or the day it arrived."""
+    step = _step_of(before, day)
+    return before.model_copy(update={"arrived": _same_day(before.arrived, received),
+                                     **({step: _same_day(getattr(before, step), new_day)} if day != new_day else {})})
+
+
+def _step_of(moments: Moments, day: Optional[str]) -> str:
+    """Which step the day of the entry stands for. An import takes the day of the payment, if the document names it."""
+    paid, ordered = (moments.paid or "")[:10], (moments.ordered or "")[:10]
+    return "paid" if day and paid == day != ordered else "ordered"
 
 
 def days_between(first: Optional[str], last: Optional[str]) -> Optional[int]:

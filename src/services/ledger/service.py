@@ -86,6 +86,7 @@ class CombinedOperation(ConflictError):
         self.combined_id = combined_id
 
 
+ORDER_TIMES = "order_times"  # ``src/services/order_times.py``
 COMBINED = "operation:"  # request ids of entries written as part of a combined operation
 
 
@@ -635,6 +636,7 @@ class LedgerService:
             if draft.get("tx", transaction_id, Transaction).type == "open":
                 raise ConflictError("cancel the opening instead, so that its cards are released")
             draft.remove("tx", transaction_id)
+            draft.remove(ORDER_TIMES, transaction_id)
             return {"id": transaction_id}
 
         return self.run("void", change, summary=f"Removed transaction {transaction_id}", request_id=request_id,

@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
 from src.core.file_locks import lock_for
 from src.services.ledger.model import ItemRef, Transaction
-from src.services.ledger.service import ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
+from src.services.ledger.service import ORDER_TIMES, ConflictError, Draft, LedgerService, Outcome, fingerprint, ledger_service
 from src.services.purchase_models import (  # noqa: F401 - names used by callers of this module
     CONDITIONS, PLATFORMS, DuplicateOrderError, PurchaseItem, PurchaseOrder, PurchaseOrderInput, order_fingerprint,
 )
@@ -308,6 +308,7 @@ class PurchasesService:
 
     def _delete(self, draft: Draft, orders: Orders, order: PurchaseOrder, release_sales: bool = False) -> Dict[str, Any]:
         record, tx = orders.parts(order.id)
+        draft.remove(ORDER_TIMES, order.id)
         if tx is not None:
             if release_sales:
                 release(draft, tx)

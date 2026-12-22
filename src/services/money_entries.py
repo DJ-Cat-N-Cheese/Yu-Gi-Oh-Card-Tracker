@@ -22,7 +22,8 @@ from src.services.ledger.book import Book, Lot, Movement
 from src.services.ledger.model import NEVER_ARRIVED, ItemRef, Line, Transaction
 from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, parse_rate, portion
 from src.services.ledger.results import extra_shares
-from src.services.ledger.service import Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
+from src.services.ledger.service import ORDER_TIMES, Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
+from src.services.order_times import Moments, OrderTimes, corrected, moments_of
 from src.services.purchase_models import PurchaseItem, PurchaseOrder
 from src.services.purchase_orders import KIND, PLATFORMS, OrderRecord, Orders, card_ref, stated, to_float, to_minor, tx_total, write
 from src.services.purchases_service import PurchasesService
@@ -97,6 +98,7 @@ class Entry:
     other: int = 0
     postage_received: int = 0  # paid by the buyer of a sale
     stated: Optional[int] = None  # the total somebody entered, if it is not the sum of the parts
+    moments: Moments = field(default_factory=Moments)  # purchases: ordered, paid, sent, arrived
     cost: Optional[int] = None  # sales and losses, base cents; None: not known for every copy
     result: Optional[int] = None
 
@@ -160,7 +162,7 @@ class Entry:
 
     @property
     def received_on(self) -> Optional[str]:
-        return self.order.received_date if self.order else None
+        return self.moments.arrived and self.moments.arrived[:10]
 
     @property
     def documents(self) -> List[str]:
@@ -220,6 +222,7 @@ class MoneyEntries:
     def _all(self) -> Tuple[List[Entry], Orders, Book]:
         with self.ledger.journal.lock:  # all from one moment
             book, orders = self.ledger.book(), self.purchases._all(to_look=True)
+            times = self.ledger.records(ORDER_TIMES, OrderTimes)
         moves: Dict[str, List[Movement]] = defaultdict(list)
         for move in book.movements:
             moves[move.transaction_id].append(move)
@@ -231,7 +234,7 @@ class MoneyEntries:
         for order in orders.shown.values():
             record, tx = orders.parts(order.id)
             seen.add(tx.id if tx else None)
-            entries.append(_purchase(order, record, tx, book, lost, gone))
+            entries.append(_purchase(order, record, tx, book, lost, gone, times.get(order.id)))
         entries += [_other(tx, book, moves[tx.id]) for tx in orders.transactions.values()
                     if tx.id not in seen and tx.type in ("sell", "expense", "adjust")]
         entries.sort(key=lambda e: (e.date or "", e.transaction.seq if e.transaction else 0, e.order.created_at if e.order else ""), reverse=True)
@@ -320,9 +323,10 @@ class MoneyEntries:
     # ------------------------------------------------------------------ changing
     def update(self, entry_id: str, data: TransactionInput, *, received_on: Optional[str], stated_total: Optional[Amount], keep_total: bool,
                revision: Optional[int], allow_duplicate: bool = False, request_id: Optional[str] = None,
-               complete: Optional[Complete] = None) -> Outcome:
+               complete: Optional[Complete] = None, moments: Optional[Moments] = None) -> Outcome:
         """Correct an entry with everything around it, as one operation. An order that was only a note, or that is still in
-        the old list, becomes a purchase of the ledger. ``keep_total``: nobody touched the total that was entered."""
+        the old list, becomes a purchase of the ledger. ``keep_total``: nobody touched the total that was entered. ``moments``: all of them,
+        as they are to be; without it only the days of the entry count."""
         entry = data
         if received_on and data.date and received_on < str(data.date):
             raise ValueError("it cannot have arrived before it was ordered")
@@ -346,6 +350,7 @@ class MoneyEntries:
             if order.status == "undone":
                 raise ConflictError("the import of this order was undone; import it again, or delete it")
             before = stated(record, tx) if tx else order.total
+            self._times(draft, order, tx, data.date, received_on, moments)
             if not data.lines:
                 self._note(draft, order, record, data, received_on, stated_total, keep_total, allow_duplicate, orders)
                 return {"id": order.id}
@@ -372,8 +377,22 @@ class MoneyEntries:
             return {"id": order.id}
 
         return self.ledger.run("correct entry", change, summary=lambda _: f"Corrected: {_describe(entry)}", request_id=request_id,
-                               payload=[entry_id, data, received_on, str(stated_total), keep_total, revision, allow_duplicate],
+                               payload=[entry_id, data, received_on, str(stated_total), keep_total, revision, allow_duplicate, *([moments] if moments else [])],
                                entity="purchase" if data.type == "buy" else "ledger")
+
+    @staticmethod
+    def _times(draft: Draft, order: PurchaseOrder, tx: Optional[Transaction], day: Optional[str], received: Optional[str],
+               moments: Optional[Moments] = None) -> None:
+        """Keep the moments in step with the two days of the entry, which its forms show."""
+        old_day = tx.date if tx else order.order_date
+        times = draft.all(ORDER_TIMES, OrderTimes).get(order.id)
+        if moments is None:
+            if times is None:
+                return
+            moments = corrected(times.now(old_day, order.received_date), old_day, day, received)
+        elif (moments.arrived or "")[:10] != (received or ""):
+            moments = moments.model_copy(update={"arrived": received})
+        draft.put(ORDER_TIMES, order.id, OrderTimes.at(moments, day, received))
 
     def _into_ledger(self, draft: Draft, order: PurchaseOrder, record: Optional[OrderRecord],
                      data: TransactionInput) -> Tuple[Optional[OrderRecord], Optional[Transaction], TransactionInput]:
@@ -440,6 +459,7 @@ class MoneyEntries:
                 if record.total_of is None:
                     record.total_of = tx_total(tx)
                 record.updated_at = draft.now
+                self._times(draft, orders.shown[order_id], tx, tx.date, received_on)
                 draft.put(KIND, record.id, record)
             return {**done, "id": order_id}
 
@@ -530,18 +550,23 @@ def _line(line: Line) -> EntryLine:
                      unknown_quantity=line.unknown_quantity)
 
 
+def _imported(tx: Optional[Transaction], record: Optional[OrderRecord]) -> bool:
+    return any("import" in line.link for line in tx.lines) if tx else bool(record and record.import_fingerprint)
+
+
 def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[Transaction], book: Book,
-              lost: Mapping[str, Sequence[Movement]], gone: Container[str] = ()) -> Entry:
+              lost: Mapping[str, Sequence[Movement]], gone: Container[str] = (), times: Optional[OrderTimes] = None) -> Entry:
+    moments = moments_of(times, tx.date if tx else order.order_date, order.received_date, imported=_imported(tx, record))
     if tx is None:
         waiting = record is None and order.status == "active" and bool(order.order_date and order.items)
         state: State = "undone" if order.status == "undone" else "not_moved" if waiting else "no_date"
         lines = [_note_line(place, item, order.currency) for place, item in enumerate(order.items)]
         entry = Entry(order.id, "buy", state, None, order, record, order.order_date, order.currency, lines,
-                      postage=to_minor(order.shipping, order.currency), fees=to_minor(order.fees, order.currency))
+                      postage=to_minor(order.shipping, order.currency), fees=to_minor(order.fees, order.currency), moments=moments)
         if order.total is not None and to_minor(order.total, order.currency) != entry.known:
             entry.stated = to_minor(order.total, order.currency)
         return entry
-    entry = Entry(order.id, "buy", "counted", tx, order, record, tx.date, tx.currency, [_line(line) for line in tx.lines])
+    entry = Entry(order.id, "buy", "counted", tx, order, record, tx.date, tx.currency, [_line(line) for line in tx.lines], moments=moments)
     _extras(entry, tx)
     shares = extra_shares(tx) if tx.extras else {}
     links: Dict[str, PurchaseItem] = {}

@@ -42,7 +42,9 @@ from src.services.ledger.model import Transaction
 from src.services.ledger.money import BASE_CURRENCY, MoneyError, exponent, parse_amount, parse_rate
 from src.core.process_lock import process_lock
 from src.core.work_done import note_replayed
-from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, RevisionChanged, fingerprint, ledger_service, new_id
+from src.services.order_times import Moments, OrderTimes, news
+from src.services.sellers import same_seller
+from src.services.ledger.service import ORDER_TIMES, Amount, ConflictError, LedgerService, NotFoundError, RevisionChanged, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
 from src.services.preferences import where_cards_go
@@ -56,6 +58,7 @@ logger = logging.getLogger(__name__)
 IMPORTS_DIR = os.path.join("data", "imports")
 MAX_BYTES = 20 * 1024 * 1024
 MAX_REQUESTS = 50
+ORDERS = ("cardmarket_order", "shop_order")
 _ID = re.compile(r"^imp-[0-9a-f]{12}$")
 
 
@@ -293,7 +296,7 @@ class ImportDraftService:
             return self._view(earlier), True
         draft = Draft(id=f"imp-{uuid.uuid4().hex[:12]}", kind="", filename=re.split(r"[/\\\\]", filename)[-1][:200],
                       size=len(content), sha256=digest, created_at=_now(), updated_at=_now(), request_id=request_id)
-        read_source(draft, content, self.resolver, kind=kind)  # may take a while: others are not kept waiting
+        kept = read_source(draft, content, self.resolver, kind=kind)  # may take a while: others are not kept waiting
         if options is not None:
             self._set_options(draft, options)
         if draft.options.collection is None and (options is None or "collection" not in options.model_fields_set):  # named as null: ask
@@ -306,7 +309,7 @@ class ImportDraftService:
             if earlier is not None:
                 return self._view(earlier), True
             try:
-                self._write(self._folder(draft.id), "source.bin", content)
+                self._write(self._folder(draft.id), "source.bin", kept)
                 self._save(draft)
             except BaseException:  # nothing of the document stays behind that nobody can see or delete
                 shutil.rmtree(self._folder(draft.id), ignore_errors=True)
@@ -398,7 +401,7 @@ class ImportDraftService:
             for lot in book.lots.values() if owned else ():
                 if lot.item.kind == "card" and lot.on_hand > 0:
                     bought[lot.item.key] = bought.get(lot.item.key, 0) + lot.on_hand
-        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], owned=dict(owned), bought=bought, collection_problem=unread)
+        state = State(products=products, sealed_stock=stock, duplicate_of=key[5], new_dates=self._new_dates(draft, key[5]), owned=dict(owned), bought=bought, collection_problem=unread)
         if name:
             try:
                 if self._collection is None or self._collection[0] != signature:
@@ -438,13 +441,43 @@ class ImportDraftService:
         return f"{name}-open.csv", out.getvalue()
 
     def _duplicate(self, draft: Draft) -> Optional[str]:
-        platform, reference = draft.order.platform.strip().lower(), draft.order.reference
-        if not reference or draft.state == "committed":
+        order = draft.order
+        platform, reference = order.platform.strip().lower(), order.reference
+        if draft.state == "committed" or not (reference or draft.kind in ORDERS):
             return None
-        for tx in self.ledger.records("tx", Transaction).values():
-            if tx.type == "buy" and (tx.platform.strip().lower(), tx.reference) == (platform, reference):
+        bought = [tx for tx in self.ledger.records("tx", Transaction).values()
+                  if tx.type == "buy" and tx.platform.strip().lower() == platform]
+        if reference:
+            found = next((tx.id for tx in bought if tx.reference == reference), None) or self._duplicate_order(platform, reference)
+            if found or draft.kind not in ORDERS:
+                return found
+        # Saved without its number, as the older reader did: the same day, seller, copies and prices.
+        days = {order.date, *(moment[:10] for moment in (order.moments.ordered, order.moments.paid) if moment)}
+        rows = [row for row in draft.rows if row.kind in ("card", "sealed", "accessory")]
+        copies, amount = sum(row.quantity for row in rows), sum(row.line_amount or 0 for row in rows)
+        for tx in bought:
+            if not (reference and tx.reference) and tx.date in days and (not tx.counterparty or not order.seller or same_seller(tx.counterparty, order.seller)) \
+                    and (sum(line.quantity for line in tx.lines), sum(line.amount or 0 for line in tx.lines)) == (copies, amount):
                 return tx.id
-        return self._duplicate_order(platform, reference)
+        return None
+
+    def _new_dates(self, draft: Draft, found: Optional[str]) -> Dict[str, str]:
+        """What this document says about the way of the order that is recorded already, and the order does not know."""
+        said = draft.order.moments
+        if found is None or not said.said():
+            return {}
+        try:
+            return news(self._entries().get(found).moments, said)
+        except NotFoundError:
+            return {}
+
+    def _entries(self) -> Any:
+        from src.services.money_entries import MoneyEntries
+        from src.services.purchases_service import PurchasesService, purchases_service
+
+        shared = purchases_service.ledger is self.ledger
+        return MoneyEntries(purchases_service if shared else PurchasesService(
+            os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(self.ledger.path))), "purchases"), self.ledger))
 
     def rows(self, draft_id: str, wanted: Optional[RowFilter] = None, *, sort: str = "position", descending: bool = False,
              limit: int = 100, offset: int = 0) -> RowPage:
@@ -756,6 +789,38 @@ class ImportDraftService:
                                    request_id=request_id, payload=[draft_id, revision, base, unresolved], locks=[self._writing])
         return self._view(self._load(draft_id)), done
 
+    def add_dates(self, draft_id: str, *, revision: int, base: str, request_id: Optional[str] = None) -> Tuple[DraftView, Done]:
+        """The order is recorded already, and this document knows more about its way: only that is added. No card and no
+        cost comes a second time. ``revision`` and ``base`` name what was shown; one undo takes the dates away again."""
+        def prepare(_collection: Optional[Collection]) -> Parts:
+            draft = self._load(draft_id)
+            if draft.state == "committed":
+                raise ConflictError("this import was already saved", draft.operation_id)
+            if draft.revision != revision:
+                raise RevisionChanged(f"changed meanwhile (now revision {draft.revision}); look at it again", draft.id)
+            plan = self._plan(draft)
+            if plan.base != base:
+                raise ConflictError("the order or something else changed meanwhile; look at it again", draft.id)
+            if not plan.new_dates:
+                raise ConflictError("this document says nothing new about an order that is recorded", draft.id)
+            entry = self._entries().get(plan.duplicate_of)
+
+            def change(book: Any) -> Dict[str, Any]:
+                moments = Moments(**{**entry.moments.model_dump(), **plan.new_dates})
+                book.put(ORDER_TIMES, entry.id, OrderTimes.at(moments, entry.date, entry.order.received_date))
+                return {"id": entry.id}
+
+            words = f"Added {', '.join(plan.new_dates)} to order {draft.order.reference or entry.id}"
+            mark = {"id": draft.id, "rows": []}
+            return Parts({"import_id": draft.id, "entry_id": entry.id, "dates": plan.new_dates}, words,
+                         lambda key: self.ledger.run("order dates", change, summary=words, request_id=key, entity="purchase"),
+                         follow=[{"store": "import_draft", "data": {**mark, "state": "committed", "dated": entry.id}}],
+                         undo_follow=[{"store": "import_draft", "data": {**mark, "state": "ready"}}], history=("purchase", "update"))
+
+        done = self.operations.run("import dates", prepare, collection=None, subject=f"import:{draft_id}#{revision}",
+                                   request_id=request_id, payload=[draft_id, revision, base], locks=[self._writing])
+        return self._view(self._load(draft_id)), done
+
     def _history(self) -> Any:
         if self._given_history is not None:
             return self._given_history
@@ -774,7 +839,7 @@ class ImportDraftService:
             rows = [row.model_copy(update={"saved": None if undone else done})
                     if (row.saved == undone if undone else row.id in chosen) else row for row in before.rows]
             last = next((row.saved for row in reversed(rows) if row.saved), None) if undone else done
-            after = before.model_copy(update={"state": data["state"], "operation_id": last, "rows": rows})
+            after = before.model_copy(update={"state": data["state"], "operation_id": last, "rows": rows, "dated": data.get("dated")})
             if after != before:
                 self._save(after.model_copy(update={"revision": before.revision + 1, "updated_at": _now()}))
                 live.publish("changes", "changed", {"areas": ["imports"]})  # no history entry of its own says it

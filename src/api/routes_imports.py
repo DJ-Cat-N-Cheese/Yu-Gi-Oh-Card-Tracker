@@ -22,6 +22,7 @@ from src.services.import_drafts.plan import RowPlan, Status, proposed_product
 from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
 from src.services.import_drafts.stacks import RateBasis
 from src.services.ledger.model import ItemRef
+from src.services.order_times import Moments
 from src.services.ledger.money import format_amount
 from src.core.process_lock import LockTimeout
 from src.services.sealed.products import ProductInput, SealedProduct
@@ -104,7 +105,9 @@ class OrderOut(BaseModel):
     adds_up: Optional[bool]  # null: the document states no totals
     difference: Optional[str]  # stated minus calculated
     unclear: List[str]  # shipping or fees that are printed but not readable for certain, or the currency of prices without a sign; enter them
-    duplicate_of: Optional[str]  # a purchase with this reference exists already
+    duplicate_of: Optional[str]  # this purchase is recorded already: the same number, or without one the same day, seller, copies and prices
+    moments: Moments  # when it was ordered, paid, sent and arrived, as the source says it
+    new_dates: Dict[str, str]  # of these, what the recorded order does not know yet: ``POST /imports/{id}/dates`` adds them
 
 
 class RateUseOut(BaseModel):
@@ -208,6 +211,7 @@ class ImportOut(ImportHead):
     earlier: Optional[EarlierOut]
     block_reason: Optional[str]  # why it cannot be saved yet
     operation_id: Optional[str]  # what saved it, or its latest part, for ``POST /undo``
+    dated: Optional[str]  # the recorded order that only got the dates of this document
     replayed: bool = False
 
     @classmethod
@@ -226,14 +230,14 @@ class ImportOut(ImportHead):
                 fx_rate=None if order.currency == "EUR" else order.rate(order.currency), fx_source=listed.source if listed else "typed" if order.typed(order.currency) else None,
                 fx_day=listed and listed.day, rates=order.rates, missing_rates=order.missing_rates, shipping=text(order.shipping), fees=text(order.fees),
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
-                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of),
+                difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, moments=order.moments, new_dates=plan.new_dates),
             saves=SavesOut.model_validate(plan.saves),
             money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), total=text(money.total),
                            left_out=text(money.left_out), not_received=text(money.not_received), refunded=text(money.refunded),
                            rows_without_price=money.unknown_price_rows, rows_in_other_currencies=money.other_currency_rows),
             earlier=EarlierOut(id=view.earlier.id, saved=view.earlier.operation_id is not None, at=view.earlier.updated_at) if view.earlier else None,
             preview=PreviewOut(before=plan.copies_before, after=plan.copies_after), new_storages=plan.new_storages,
-            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id,
+            warnings=plan.warnings, ignored_lines=draft.ignored_lines, block_reason=plan.block_reason, operation_id=draft.operation_id, dated=draft.dated,
             replayed=replayed)
 
 
@@ -497,6 +501,37 @@ async def commit_import(import_id: str, data: CommitInput, key: Optional[str] = 
                                                        unresolved=data.unresolved, request_id=key)
         return CommitOut(operation_id=done.operation_id, replayed=done.replayed, warnings=done.warnings, summary=SavesOut(**done.result["saves"]),
                          transaction_id=done.result.get("transaction_id"), draft=ImportOut.of(view))
+
+    return await guarded(work)
+
+
+class DatesInput(BaseModel):
+    """What you looked at. If anything of it changed since, nothing is saved (409)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=1)
+    base: str = Field(max_length=64)
+
+
+class DatesOut(BaseModel):
+    operation_id: str
+    replayed: bool
+    entry_id: str  # the order, for ``GET /money/entries/{id}``
+    dates: Dict[str, str]  # what was added
+    draft: ImportOut
+
+
+@router.post("/imports/{import_id}/dates", response_model=DatesOut)
+async def add_order_dates(import_id: str, data: DatesInput, key: Optional[str] = IdempotencyKey) -> DatesOut:
+    """The order is recorded already: add only what this document newly says about when it was paid, sent and arrived
+    (`order.new_dates`). Cards and costs stay as they are."""
+    await common.card_database()
+
+    def work() -> DatesOut:
+        view, done = drafts.import_draft_service.add_dates(import_id, revision=data.revision, base=data.base, request_id=key)
+        return DatesOut(operation_id=done.operation_id, replayed=done.replayed, entry_id=done.result["entry_id"], dates=done.result["dates"],
+                        draft=ImportOut.of(view))
 
     return await guarded(work)
 

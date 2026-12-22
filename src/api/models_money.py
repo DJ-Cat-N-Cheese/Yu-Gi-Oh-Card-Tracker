@@ -14,6 +14,7 @@ from src.api.ledger_views import ChangeOut, eur
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import convert, format_amount
 from src.services.ledger.service import Amount, LineInput, TransactionInput
+from src.services.order_times import Moments, days_in_transit, days_until_sent
 from src.services.money_entries import Entry, EntryLine, EntryList, EntryType, SaleOptions, State, Taken, Totals, Use, mark_of, shown_name
 
 DESCRIBE_STATE = ("`counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or "
@@ -192,11 +193,28 @@ class ExtraDetail(BaseModel):
     note: str
 
 
+class MomentsOut(BaseModel):
+    """When a purchase was ordered, paid, sent and arrived: a day, or a day with the time as the document prints it. null: not known."""
+
+    ordered: Optional[str]
+    paid: Optional[str]
+    sent: Optional[str]
+    arrived: Optional[str]
+    tracking: Optional[str]
+    days_until_sent: Optional[int] = Field(description="From the payment, or from the order if the payment is not known")
+    days_in_transit: Optional[int]
+
+    @classmethod
+    def of(cls, moments: Moments) -> "MomentsOut":
+        return cls(**moments.model_dump(), days_until_sent=days_until_sent(moments), days_in_transit=days_in_transit(moments))
+
+
 class EntryDetail(EntryRow):
     revision: Optional[int] = Field(description="Send it back with a change")
     reference: Optional[str]
     note: str
     received_on: Optional[str]
+    moments: Optional[MomentsOut] = Field(description="Purchases only")
     fx_rate: Optional[str]
     fx_source: Optional[Literal["ecb", "hand", "typed"]] = Field(description="Of the exchange rate: the list (ECB, or entered there by hand), or typed "
                                                                              "for this entry. null: not known")
@@ -226,6 +244,7 @@ class EntryDetail(EntryRow):
         rate = tx.fx_rate if tx else None
         return cls(
             **EntryRow.fields(entry), revision=tx.revision if tx else mark_of(entry.order) if entry.order else None, reference=entry.reference, note=entry.note, received_on=entry.received_on,
+            moments=MomentsOut.of(entry.moments) if entry.type == "buy" else None,
             fx_rate=rate, fx_source=tx.fx_source if tx else None, fx_day=tx.fx_day if tx else None, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
             items=money(sum(line.amount or 0 for line in entry.lines)), postage=money(entry.postage), fees=money(entry.fees), other_costs=money(entry.other),
             discounts=money(entry.discounts), postage_received=money(entry.postage_received),
@@ -246,6 +265,8 @@ class EntryInput(TransactionInput):
     lines: List[LineInput] = Field(max_length=5000, description="At least one. Only an old order that never had items may stay without; "
                                                                 "it then stays a note that counts nowhere")
     received_on: Optional[date_type] = Field(None, description="Purchases: when it arrived")
+    moments: Optional[Moments] = Field(None, description="Purchases: when it was ordered, paid, sent and arrived, and the tracking code, all as they are "
+                                                         "to be. Without it they stay; the day of the entry and `received_on` count either way")
     stated_total: Optional[Amount] = Field(None, description="Purchases: a total that is not the sum of the parts. Leave the field out if nobody "
                                                              "touched it; null takes it away")
 

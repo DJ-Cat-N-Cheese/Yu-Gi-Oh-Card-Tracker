@@ -129,6 +129,7 @@ class Plan:
     duplicate_of: Optional[str]
     base: str
     removals: List[Removal] = field(default_factory=list)
+    new_dates: Dict[str, str] = field(default_factory=dict)  # what the order that is there already does not know yet
     # replace and prices_only: what each stack holds afterwards. No entry: it is not touched, or with replace it goes.
     stacks: Dict[StackKey, List[CollectionEntry]] = field(default_factory=dict)
 
@@ -142,6 +143,7 @@ class State:
     products: Dict[str, SealedProduct] = field(default_factory=dict)
     sealed_stock: Dict[Tuple[str, Optional[str]], int] = field(default_factory=dict)  # without copies on their way
     duplicate_of: Optional[str] = None
+    new_dates: Dict[str, str] = field(default_factory=dict)
     # Per printing ("card/variant"), for an order whose cards are there already:
     owned: Dict[str, int] = field(default_factory=dict)  # copies in all collections
     bought: Dict[str, int] = field(default_factory=dict)  # those the ledger knows the origin of
@@ -576,9 +578,9 @@ def make_plan(draft: Draft, state: State) -> Plan:
     digest = "".join(hashlib.sha256(json.dumps(part).encode()).hexdigest()[:BASE_PART] for part in (
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
          for p in rows]
-        + [planner.touched(), total_before, after, block, state.duplicate_of, storages], [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]))
+        + [planner.touched(), total_before, after, block, state.duplicate_of, storages, state.new_dates], [[p.row.id, p.rates] for p in _priced(draft, rows) if p.rates]))
     return Plan(rows, counts, kinds, saves, money, total_before, after, storages, warnings, block, state.duplicate_of, digest, removals,
-                planner.after)
+                state.new_dates, planner.after)
 
 
 # --------------------------------------------------------------------------- what is saved
@@ -686,7 +688,7 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
         if options.mode == "prices_only" and not options.arrived:
             return "Only copies that have arrived can get their price."
         if state.duplicate_of:
-            return f"The order {order.reference} is already recorded."
+            return f"The order {order.reference} is already recorded." if order.reference else "This order is already recorded."
         if order.date is None:
             return "Enter the date of the purchase."
         if len(draft.rows) - saves.left_out > MAX_PURCHASE_ROWS:

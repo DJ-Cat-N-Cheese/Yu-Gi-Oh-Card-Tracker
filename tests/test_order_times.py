@@ -1,0 +1,129 @@
+"""When an order was placed, paid, sent and arrived: read once, added to by a later copy, never guessed. All data is invented."""
+
+import os
+
+import pytest
+
+from src.services import order_times
+from src.services.ledger.service import ConflictError
+from src.services.order_times import Moments, days_in_transit, days_until_sent, news
+from tests.ledger_helpers import world  # noqa: F401
+from tests.test_cardmarket_text import PURCHASE
+from tests.test_import_drafts import api, imports, make_pdf, read  # noqa: F401
+from tests.test_old_orders import service  # noqa: F401
+
+# With cards that the small catalog of these tests knows.
+ARRIVED = PURCHASE[:PURCHASE.index("2 Test Dragon")] + "2 Test Dragon 001 EN NM TDE UR First Edition - fast delivery 3,00 EUR\n" \
+    "4 Lonely Knight 004 EN EX TLK R 1,05 EUR\n"
+ARRIVED = ARRIVED.replace("12,15", "10,20").replace("13,80", "11,85")
+SENT = ARRIVED.replace("Arrived 09.11.2026 12:10", "Sent 06.11.2026 17:30").replace("Arrived: 09.11.2026 12:10", "Not yet arrived")
+PAID = SENT.replace("Sent 06.11.2026 17:30", "Paid 04.11.2026 09:15").replace("Sent: 06.11.2026 17:30", "Not yet sent").replace(
+    "Tracking Code LX000000000DE\n", "")
+ALL = {"ordered": "2026-11-03T14:02", "paid": "2026-11-04T09:15", "sent": "2026-11-06T17:30", "arrived": "2026-11-09T12:10",
+       "tracking": "LX000000000DE"}
+
+
+def save(service, view):
+    return service.commit(view.draft.id, revision=view.draft.revision, base=view.plan.base)[1]
+
+
+def moments(service, entry_id):
+    return service._entries().get(entry_id).moments
+
+
+def test_the_four_dates_of_a_pdf_are_kept_with_the_order(imports):  # noqa: F811
+    view = read(imports, make_pdf(ARRIVED.splitlines()), "order.pdf")
+    assert view.draft.order.moments.model_dump() == ALL and view.draft.order.date == "2026-11-04"
+    entry = imports._entries().get(save(imports, view).result["transaction_id"])
+    assert entry.moments.model_dump() == ALL and entry.received_on == "2026-11-09"
+    assert (days_until_sent(entry.moments), days_in_transit(entry.moments)) == (2, 3)
+
+
+def test_no_name_and_no_address_is_kept_anywhere(imports):  # noqa: F811
+    save(imports, read(imports, make_pdf(ARRIVED.splitlines()), "order.pdf"))
+    root = os.path.dirname(imports.directory)
+    everything = b"".join(open(os.path.join(folder, name), "rb").read() for folder, _, names in os.walk(root) for name in names)
+    assert b"Turmspringer-Karten" in everything
+    for private in (b"Erika", b"Musterweg", b"Mustermann", b"sammler00", b"%PDF"):
+        assert private not in everything
+
+
+def test_the_same_order_uploaded_again_only_adds_the_new_dates(imports):  # noqa: F811
+    main = os.path.join(imports.store.data_dir, "main.json")
+    first = save(imports, read(imports, make_pdf(PAID.splitlines()), "order.pdf")).result["transaction_id"]
+    before, cards = imports.ledger.get(first), open(main).read()
+    assert moments(imports, first).model_dump() == {**ALL, "sent": None, "arrived": None, "tracking": None}
+
+    view = read(imports, make_pdf(SENT.splitlines()), "order.pdf")
+    assert view.plan.duplicate_of == first and "already recorded" in view.plan.block_reason
+    assert view.plan.new_dates == {"sent": ALL["sent"], "tracking": ALL["tracking"]}
+    with pytest.raises(ConflictError):
+        save(imports, view)
+    view, done = imports.add_dates(view.draft.id, revision=view.draft.revision, base=view.plan.base, request_id="d-1")
+    assert (view.draft.state, view.draft.dated) == ("committed", first)
+
+    view = read(imports, ARRIVED)
+    assert view.plan.new_dates == {"arrived": ALL["arrived"]}
+    _, last = imports.add_dates(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+    assert moments(imports, first).model_dump() == ALL
+    assert imports.ledger.get(first) == before and open(main).read() == cards
+    assert len(imports.ledger.records("tx", type(before))) == 1
+
+    again = read(imports, ARRIVED + "\n")
+    assert again.plan.duplicate_of == first and again.plan.new_dates == {}
+    with pytest.raises(ConflictError, match="nothing new"):
+        imports.add_dates(again.draft.id, revision=again.draft.revision, base=again.plan.base)
+
+    imports.operations.undo(last.operation_id)
+    assert moments(imports, first).arrived is None and imports.get(view.draft.id).draft.state == "ready"
+    assert imports.get(view.draft.id).plan.new_dates == {"arrived": ALL["arrived"]}
+
+
+def test_what_was_shown_must_still_be_so(imports):  # noqa: F811
+    save(imports, read(imports, PAID))
+    view, other = read(imports, ARRIVED), read(imports, SENT)
+    imports.add_dates(other.draft.id, revision=other.draft.revision, base=other.plan.base)
+    with pytest.raises(ConflictError, match="changed meanwhile"):
+        imports.add_dates(view.draft.id, revision=view.draft.revision, base=view.plan.base)
+
+
+def test_an_order_saved_without_its_number_is_found_again(imports):  # noqa: F811
+    """The older reader knew neither "Purchase #" nor "Seller - Name", and took the day of the payment."""
+    view = read(imports, ARRIVED.replace("Purchase #1900000001\n", ""))
+    old = save(imports, view).result["transaction_id"]
+    imports.ledger.run("test", lambda draft: draft.remove("order_times", old) or {}, summary="")
+    assert moments(imports, old).model_dump() == dict.fromkeys(ALL)  # nobody knows which day that was
+    found = read(imports, ARRIVED).plan
+    assert found.duplicate_of == old and found.new_dates == ALL
+    for other in (ARRIVED.replace("2 Test Dragon", "1 Test Dragon"), ARRIVED.replace("Turmspringer-Karten", "Somebody Else"),
+                  ARRIVED.replace("03.11.2026 14:02", "01.11.2026 14:02").replace("04.11.2026 09:15", "05.11.2026 09:15")):
+        assert read(imports, other).plan.duplicate_of is None
+
+
+def test_a_day_corrected_at_the_order_counts_from_then_on(imports, service, api):  # noqa: F811
+    entry = save(imports, read(imports, ARRIVED)).result["transaction_id"]
+    shown = api("GET", f"/money/entries/{entry}", scope="read").json()
+    assert shown["moments"] == {**ALL, "days_until_sent": 2, "days_in_transit": 3} and shown["received_on"] == "2026-11-09"
+    book = imports.ledger.get(entry)
+    body = {"type": "buy", "date": "2026-11-04", "platform": book.platform, "reference": book.reference,
+            "lines": [{"id": line.id, "item": line.item.model_dump(), "quantity": line.quantity, "amount": None} for line in book.lines],
+            "received_on": "2026-11-10"}
+    done = api("PUT", f"/money/entries/{entry}", body, revision=shown["revision"])
+    assert done.status_code == 200, done.text
+    now = api("GET", f"/money/entries/{entry}", scope="read").json()
+    assert now["moments"] == {**ALL, "arrived": "2026-11-10", "days_until_sent": 2, "days_in_transit": 4}
+    del body["received_on"]
+    done = api("PUT", f"/money/entries/{entry}", {**body, "moments": {**ALL, "sent": None}}, revision=now["revision"])
+    assert done.status_code == 200, done.text
+    now = api("GET", f"/money/entries/{entry}", scope="read").json()["moments"]
+    assert now == {**ALL, "sent": None, "days_until_sent": None, "days_in_transit": None}
+
+
+def test_unknown_stays_unknown():
+    assert days_until_sent(Moments(sent="2026-11-06")) is None and days_in_transit(Moments(sent="2026-11-06")) is None
+    assert days_in_transit(Moments(sent="2026-11-06", arrived="2026-11-05")) is None  # the wrong way round
+    assert days_until_sent(Moments(ordered="2026-11-03T23:59", sent="2026-11-04T00:01")) == 1
+    assert news(Moments(paid="2026-11-04"), Moments(paid="2026-11-05", ordered="2026-11-04")) == {"ordered": "2026-11-04"}
+    assert news(Moments(paid="2026-11-04"), Moments(paid="2026-11-04T09:15")) == {"paid": "2026-11-04T09:15"}
+    with pytest.raises(ValueError):
+        order_times.check_moment("04.11.2026")

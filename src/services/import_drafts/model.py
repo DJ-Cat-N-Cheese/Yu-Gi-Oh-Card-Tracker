@@ -175,4 +175,5 @@ class Draft(_Stored):
     total_rows: int = 0
     requests: Dict[str, str] = Field(default_factory=dict)  # recent Idempotency-Keys -> fingerprint
     ignored_lines: List[str] = Field(default_factory=list)
+    dated: Optional[str] = None  # the order that was there already and got only the dates of this document
     warnings: List[str] = Field(default_factory=list)

@@ -18,8 +18,9 @@ from src.services.import_drafts.plan import SAVED, UNRESOLVED, Plan, RowPlan, de
 from src.services.import_drafts.stacks import StackKey, bought_on, entry_of, slot
 from src.services.ledger.model import Source
 from src.services.ledger.money import format_amount, split
-from src.services.ledger.service import ExtraInput, LedgerService, LineInput, Outcome, TransactionInput
+from src.services.ledger.service import ORDER_TIMES, ExtraInput, LedgerService, LineInput, Outcome, TransactionInput
 from src.services.ledger.service import Draft as LedgerDraft
+from src.services.order_times import OrderTimes
 from src.services.sealed.products import ProductService
 
 BOUGHT = ("card", "sealed", "accessory")
@@ -203,6 +204,8 @@ def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService, products: Pro
                       expected=0 if options.arrived or p.row.kind == "accessory" else p.row.quantity,
                       link={"import": draft.id, "row": str(p.row.id)}) for p in rows], **head)).model_copy(update={"id": purchase_id})
         book.put_transaction(buy)
+        if order.moments.said():
+            book.put(ORDER_TIMES, purchase_id, OrderTimes.at(order.moments, buy.date, None))
         lost = []
         for p, line in zip(rows, buy.lines):
             lot, row = f"{buy.id}:{line.id}", p.row
