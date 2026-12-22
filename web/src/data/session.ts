@@ -2,6 +2,7 @@ import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient }
 
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
+import { forgetRecent } from "./recent";
 import { refreshAll } from "./refresh";
 
 export type Session = components["schemas"]["SessionState"] & {
@@ -85,6 +86,7 @@ export function listenToOtherTabs(client: QueryClient): void {
 }
 
 function leave(client: QueryClient): void {
+  forgetRecent();
   const session = client.getQueryData<Session>(KEY);
   if (!session?.signed_in && !session?.expired) return; // the sign-in page is open already
   client.setQueryData<Session>(KEY, NOBODY);

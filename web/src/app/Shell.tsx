@@ -5,8 +5,10 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
 import { undoLast } from "../data/lastUndo";
+import { rememberCard } from "../data/recent";
 import { closeNewest, isSomethingOpen } from "../ui/back";
 import { IconButton } from "../ui/Button";
+import { growFrom } from "../ui/grow";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { Logo } from "../ui/Logo";
@@ -33,6 +35,10 @@ export function Shell() {
   useBackCloses();
   useLoadAhead();
   useUndoKey();
+  useEffect(() => {
+    const card = /^\/cards\/(\d+)$/.exec(pathname);
+    if (card) rememberCard(Number(card[1]));
+  }, [pathname]);
   useLiveChannel(useQueryClient());
   const { module: parts } = useOverlays(false);
   return (
@@ -111,7 +117,10 @@ function useFocusOnNewPage(): void {
     const look = () => {
       const link = wanted && [...document.querySelectorAll<HTMLElement>("#content a[href]")].find((one) => one.getAttribute("href") === wanted);
       if (!link && wanted && performance.now() < until) frame = requestAnimationFrame(look);
-      else (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
+      else {
+        if (link) growFrom(link);
+        (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
+      }
     };
     look();
     return () => cancelAnimationFrame(frame);
@@ -201,7 +210,7 @@ function TopBar({ here, path }: { here: Here; path: string }) {
       {isDeep(here, path) && <span className="top-back"><IconButton icon="back" label="Back" onClick={() => void back()} /></span>}
       <span className="top-title" aria-hidden="true">{title}</span>
       <QuickSearch look="field" />
-      <CollectionChooser />
+      <CollectionChooser path={path} />
       <QuickSearch look="icon" />
     </header>
   );

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { change, makeCollection, openSignedIn, ownCollection } from "./helpers";
+import { change, isPhone, makeCollection, openSignedIn, ownCollection } from "./helpers";
 
 const COPY = { card_id: 1001, set_code: "DS11-EN001", rarity: "Rare" };
 const ANOTHER = { card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare" };
@@ -64,6 +64,7 @@ test("without WebSockets the news still arrives", async ({ page }) => {
 });
 
 test("the collection is chosen at the top and stays chosen", async ({ page }) => {
+  test.skip(isPhone(page), "On a phone the choice is only on the pages of cards; see wishes.spec.ts");
   const first = await ownCollection(page, "First", [COPY]);
   const second = await makeCollection(page, "Second", [{ ...COPY, quantity: 3 }]);
   await openSignedIn(page, "/dev/components?part=library");

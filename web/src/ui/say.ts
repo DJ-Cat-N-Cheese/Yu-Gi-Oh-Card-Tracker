@@ -17,8 +17,21 @@ interface Options {
   action?: Message["action"];
 }
 
-let messages: readonly Message[] = [];
-let nextId = 1;
+const KEPT = "openyugi-messages";
+
+/** What `keepBad` left before the page was loaded anew. */
+function kept(): Message[] {
+  try {
+    const texts: unknown = JSON.parse(sessionStorage.getItem(KEPT) ?? "[]");
+    sessionStorage.removeItem(KEPT);
+    return Array.isArray(texts) ? texts.map((text, at) => ({ id: at + 1, text: String(text), bad: true, brief: false, undo: false, action: undefined })) : [];
+  } catch {
+    return [];
+  }
+}
+
+let messages: readonly Message[] = kept();
+let nextId = messages.length + 1;
 const listeners = new Set<() => void>();
 
 function set(next: readonly Message[]): void {
@@ -42,6 +55,13 @@ export function sayInstead(id: number, text: string, undo: () => void): void {
 
 export function closeMessage(id: number): void {
   if (isOpen(id)) set(messages.filter((message) => message.id !== id));
+}
+
+/** Before the page is loaded anew: what failed is still said afterwards. Its buttons are not, they belong to the page before. */
+export function keepBad(): void {
+  try {
+    sessionStorage.setItem(KEPT, JSON.stringify(messages.filter(({ bad }) => bad).map(({ text }) => text)));
+  } catch {} // the browser keeps nothing
 }
 
 export const messageStore = {

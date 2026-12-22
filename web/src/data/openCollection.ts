@@ -18,13 +18,19 @@ export function openFile(chosen: string | null | undefined, files: string[] | un
   return files[0] ?? null;
 }
 
+/** What counts as owned: the open collection, all of them together, or nothing. */
+export type OwnedFrom = "open" | "all" | "none";
+
 export interface OpenCollection {
   /** undefined: not known yet. null: there is no collection. */
   file: string | null | undefined;
   /** All of them; undefined until they are loaded. */
   files: string[] | undefined;
   error: Error | null;
+  /** For pages that count what is owned; the others work with `file`. */
+  from: OwnedFrom;
   choose: (file: string) => void;
+  countFrom: (from: OwnedFrom) => void;
 }
 
 /**
@@ -40,6 +46,8 @@ export function useOpenCollection(): OpenCollection {
     file: known ? openFile(preferences.data?.collection, list.data) : undefined,
     files: list.data,
     error: list.data ? null : list.error,
-    choose: (collection) => remember({ collection }),
+    from: preferences.data?.owned_from ?? "open",
+    choose: (collection) => remember({ collection, owned_from: "open" }),
+    countFrom: (from) => remember({ owned_from: from }),
   };
 }

@@ -22,7 +22,8 @@ export type Reading<Value> =
   | { is: "read"; value: Value; text: string; words: string };
 
 const euro = (cents: number, currency: string) => `${currency}${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2 })}`;
-const plain = (cents: number) => (cents / 100).toFixed(2);
+/** How an amount in cents stands in a field. */
+export const plain = (cents: number) => (cents / 100).toFixed(2);
 
 const NAMES: Record<string, string> = { "€": "EUR|EURO|EUROS", $: "USD", "£": "GBP" };
 const cents = (whole: string, decimals = "") => Number(whole.replaceAll(/\D/g, "")) * 100 + Number(decimals.padEnd(2, "0"));
@@ -35,9 +36,9 @@ const cents = (whole: string, decimals = "") => Number(whole.replaceAll(/\D/g, "
 export function amountIn(typed: string, currency = "€"): Reading<number> {
   const all = typed.trim().replaceAll(/[\s\u00a0\u202f]+/g, " ").replaceAll("’", "'");
   if (all === "") return { is: "empty" };
-  const sign = `(?:[${currency}]|${NAMES[currency] ?? currency})`;
+  const sign = `(?:${currency.replaceAll("$", "\\$$")}|${NAMES[currency] ?? currency})`;
   const read = (value: number): Reading<number> => ({ is: "read", value, text: plain(value), words: euro(value, currency) });
-  const ask = (...values: number[]): Reading<number> => ({ is: "ask", question: "Which amount?", choices: values.map((value) => ({ label: euro(value, currency), text: plain(value) })) });
+  const ask = (...values: number[]): Reading<number> => ({ is: "ask", question: values.length > 1 ? "Which amount?" : "Did you mean", choices: values.map((value) => ({ label: euro(value, currency), text: plain(value) })) });
 
   const between = all.match(new RegExp(`^(\\d{1,9}) ?${sign} ?(\\d{2})$`, "i"));
   if (between) return ask(cents(between[1]!, between[2]));

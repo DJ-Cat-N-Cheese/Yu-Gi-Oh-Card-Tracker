@@ -3,6 +3,7 @@ import { Link, type LinkProps } from "./Link";
 
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
+import { useLate } from "./useLate";
 
 interface Look {
   /** main: the one most likely action of a page. danger: leads to a loss. confirm: does it. */
@@ -19,8 +20,11 @@ function classes({ look, small, wide }: Look, icon = false): string {
 
 type ButtonProps = Look & Omit<ComponentProps<"button">, "className">;
 
-/** `busy` keeps the button's place and focus and ignores further clicks. */
+const SLOW_MS = 400;
+
+/** `busy` keeps the button's place, width and focus and ignores further clicks. If it lasts, something turns in the place of the icon. */
 export function Button({ look, small, wide, busy = false, onClick, children, type = "button", ...rest }: ButtonProps & { busy?: boolean }) {
+  const isSlow = useLate(busy, SLOW_MS);
   return (
     <button
       {...rest}
@@ -29,7 +33,7 @@ export function Button({ look, small, wide, busy = false, onClick, children, typ
       aria-busy={busy || undefined}
       onClick={(event) => (busy ? event.preventDefault() : onClick?.(event))}
     >
-      {busy && <span className="spin" aria-hidden="true" />}
+      {isSlow && <span className="spin" aria-hidden="true" />}
       {children}
     </button>
   );
