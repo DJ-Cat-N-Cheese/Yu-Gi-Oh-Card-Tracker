@@ -238,7 +238,12 @@ class ScanEngine:
         return self._read("read_picture", image)
 
     def prepare(self) -> None:
-        """Get text recognition ready in the background. Call it when the app starts; it returns at once."""
+        """Get text recognition ready in the background. Call it when the app starts; it returns at once.
+
+        Only on a Mac: elsewhere the reader takes 2 GB of memory and is loaded when scanning starts.
+        """
+        if sys.platform != "darwin":
+            return
         threading.Thread(target=self._prepare, name="scanner-prepare", daemon=True).start()
 
     def _prepare(self) -> None:

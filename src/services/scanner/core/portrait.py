@@ -13,8 +13,9 @@ QUALITY = 88
 _RATE_SCALE = 1.4
 
 
-# Where the edition line stands: x0, y0, x1, y1 as shares of the picture. To show it next to the question.
-EDITION_PLACE = (.17, .955, .37, .997)
+# Where the edition line stands: x0, y0, x1, y1 as shares of the picture. To show next to the question. At the bottom,
+# and on older cards under the picture.
+EDITION_PLACES = ((.17, .955, .37, .997), (.08, .708, .36, .758))
 
 
 @dataclass(frozen=True)

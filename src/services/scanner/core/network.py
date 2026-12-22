@@ -17,9 +17,12 @@ from typing import Callable, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-# crnn_vgg16_bn-0417f351.pt. docTR itself compares only the first eight digits and falls back to
-# an unencrypted download, so the whole checksum is compared before the file is opened.
-_WEIGHTS_SHA256 = "0417f3511f5c75369bdcbe06539853b9c2d170aa3baceb2acc454c775ddac087"
+# docTR itself compares only the first eight digits and falls back to an unencrypted download, so the whole checksum
+# is compared before a file is opened. 63 MB and 102 MB.
+_WEIGHTS = {
+    "crnn_vgg16_bn": "0417f3511f5c75369bdcbe06539853b9c2d170aa3baceb2acc454c775ddac087",
+    "db_resnet50": "79bd7d702506703b89cf11afa42d12aebf5cf25c3618e6ffd5f85772240ca483",
+}
 
 
 class NetworkUnavailable(RuntimeError):
@@ -36,6 +39,21 @@ def _checksum(path) -> str:
     return digest.hexdigest()
 
 
+def weights(name: str, url: str) -> str:
+    """The file with docTR's weights, downloaded once. Its checksum is right, or this raises ``NetworkUnavailable``."""
+    from doctr.utils.data import download_from_url
+
+    try:
+        path = str(download_from_url(url, cache_subdir="models"))
+    except ValueError:
+        raise NetworkUnavailable("checksum") from None
+    except OSError:
+        raise NetworkUnavailable("download_failed") from None
+    if _checksum(path) != _WEIGHTS[name]:
+        raise NetworkUnavailable("checksum")
+    return path
+
+
 def convert(folder: str) -> None:
     """Download docTR's weights if needed and convert them. Needs torch and about 700 MB of memory for a moment."""
     from .small_print import GlyphNet
@@ -44,20 +62,12 @@ def convert(folder: str) -> None:
         raise NetworkUnavailable("not_installed")
     import torch
     from doctr.models.recognition.crnn import pytorch as crnn
-    from doctr.utils.data import download_from_url
 
     settings = crnn.default_cfgs["crnn_vgg16_bn"]
-    try:
-        weights = download_from_url(settings["url"], cache_subdir="models")
-    except ValueError:
-        raise NetworkUnavailable("checksum") from None
-    except OSError:
-        raise NetworkUnavailable("download_failed") from None
-    if _checksum(weights) != _WEIGHTS_SHA256:
-        raise NetworkUnavailable("checksum")
+    path = weights("crnn_vgg16_bn", settings["url"])
 
     network = crnn.crnn_vgg16_bn(pretrained=False, pretrained_backbone=False)
-    network.load_state_dict(torch.load(weights, map_location="cpu", weights_only=True))
+    network.load_state_dict(torch.load(path, map_location="cpu", weights_only=True))
     network.eval()
 
     class Plain(torch.nn.Module):

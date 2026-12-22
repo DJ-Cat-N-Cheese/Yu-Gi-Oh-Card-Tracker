@@ -1,6 +1,7 @@
 """The recognition process: start, crash, idle stop, and what survives it. No models involved."""
 import multiprocessing
 import os
+import sys
 import threading
 import time
 
@@ -404,6 +405,7 @@ def test_a_helper_that_goes_on_refusing_is_an_outage(engine, tmp_path):
     wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("a")) and scanner.status == "paused")
 
 
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac prepares its reader early")
 def test_text_recognition_gets_ready_before_the_first_card(engine, tmp_path):
     scanner = engine(reading_soon, timeout=.5)
     scanner.PREPARE_AGAIN = .1
@@ -418,6 +420,15 @@ def test_text_recognition_gets_ready_before_the_first_card(engine, tmp_path):
     assert len(helpers(tmp_path)) == 1
 
 
+def test_elsewhere_nothing_is_loaded_before_scanning(engine, monkeypatch):
+    scanner = engine(reading)
+    monkeypatch.setattr(scanner, "_prepare", lambda: pytest.fail("loaded"))
+    monkeypatch.setattr(sys, "platform", "linux")
+    scanner.prepare()
+    assert scanner.status == "stopped" and not [t for t in threading.enumerate() if t.name == "scanner-prepare"]
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac prepares its reader early")
 def test_preparing_without_a_reader_says_so_and_does_no_harm(engine):
     scanner = engine(unavailable)
     scanner.prepare()
