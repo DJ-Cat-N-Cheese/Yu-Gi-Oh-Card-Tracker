@@ -194,6 +194,25 @@ def test_a_picture_that_always_fails_while_others_work_is_open(folder):
     assert store.states()["502.jpg"] == "open" and work.counts == {"certain": 4, "open": 1}
 
 
+def test_a_reader_that_comes_back_during_the_check_leaves_no_scan_open(folder):
+    """The second scan fails in both passes, the known one is then read, and so is the scan itself."""
+    store, work = Store(), job()
+    list(make_handler(str(folder), Outage({2, 6}), store)(work))
+    assert set(store.states().values()) == {"certain"} and work.counts == {"certain": 5}
+
+
+@pytest.mark.parametrize("code", ["reader_simple", "reader_preparing"])
+def test_a_reader_that_goes_away_after_the_check_is_no_proof_against_the_scan(folder, code):
+    class Going(Outage):
+        def match_crop(self, picture, card_id, owned):
+            self.code = code if len(self.asked) == 7 else "reader_failed"
+            return super().match_crop(picture, card_id, owned)
+    store, work = Store(), job()
+    with pytest.raises(EngineError):
+        list(make_handler(str(folder), Going({2, 6, 8}), store)(work))
+    assert "open" not in store.states().values() and len(store.saved) == 4
+
+
 def test_an_unknown_card_or_a_picture_the_program_stumbles_over_stays_open(folder):
     for error in (ValueError("unknown"), EngineError("recognition_failed", "failed")):
         store = Store()

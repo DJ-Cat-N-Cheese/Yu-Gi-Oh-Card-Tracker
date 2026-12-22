@@ -255,6 +255,7 @@ class ChoosingSession(MacSession):
         from src.services.scanner.core.session import ScanSession
         readers.AppleVisionReader.command = mac_helpers(folder)
         readers.DoctrReader.installed = staticmethod(lambda: False)
+        readers.ChosenReader.PAUSE = .5
         super().__init__(folder)
         self.reader, self._reader_folder, self._upright = readers.create_reader(), "", ScanSession._upright
         self._use, self._each = ScanSession.use_reader, ScanSession.read_with_each
