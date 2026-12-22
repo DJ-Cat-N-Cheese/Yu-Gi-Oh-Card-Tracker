@@ -1,9 +1,9 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { Drawer } from "@base-ui/react/drawer";
-import { type ReactNode, type RefObject, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useCallback, useRef, useState } from "react";
 
 import { Icon } from "../Icon";
-import { useKeepFocus } from "./keepFocus";
+import { useKeepFocus, yieldFocus } from "./keepFocus";
 import { focusAfter } from "./opener";
 
 export interface WindowProps {
@@ -29,6 +29,10 @@ export function Window(props: WindowProps) {
   const [sheet] = useState(() => window.matchMedia(PHONE).matches);
   const popup = useRef<HTMLDivElement>(null);
   useKeepFocus(popup);
+  const place = useCallback((element: HTMLDivElement | null) => {
+    popup.current = element;
+    if (element) yieldFocus(element);
+  }, []);
   const Parts = sheet ? Drawer : Dialog;
   const { open, onClose, onClosed, wide, opener } = props;
 
@@ -54,7 +58,7 @@ export function Window(props: WindowProps) {
         <Drawer.Portal>
           <Drawer.Backdrop className="backdrop" />
           <Drawer.Viewport className="sheet-place">
-            <Drawer.Popup ref={popup} className={`${className} sheet`} {...focus}>
+            <Drawer.Popup ref={place} className={`${className} sheet`} {...focus}>
               <span className="grip" aria-hidden="true" />
               <Drawer.Content className="sheet-content">
                 <Inside {...props} Parts={Parts} />
@@ -69,7 +73,7 @@ export function Window(props: WindowProps) {
     <Dialog.Root {...root}>
       <Dialog.Portal>
         <Dialog.Backdrop className="backdrop" />
-        <Dialog.Popup ref={popup} className={className} {...focus}>
+        <Dialog.Popup ref={place} className={className} {...focus}>
           <Inside {...props} Parts={Parts} />
         </Dialog.Popup>
       </Dialog.Portal>
