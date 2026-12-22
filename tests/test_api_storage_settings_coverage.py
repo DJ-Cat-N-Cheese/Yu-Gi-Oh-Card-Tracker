@@ -155,6 +155,19 @@ def test_a_damaged_picture_is_refused_and_every_whole_one_is_taken(client, env, 
         assert (images / answer.json()["image_path"]).read_bytes() == data
 
 
+def test_a_picture_that_would_fill_the_memory_is_refused_unpacked(client, env, images, monkeypatch):
+    from src.api import routes_storage
+
+    _seed(env)
+    monkeypatch.setattr(routes_storage, "MAX_PIXELS", 64 * 48 - 1)
+    send = lambda data: client.post("/api/v1/collections/main.json/storage/Binder A/image", content=data, headers={"Content-Type": "image/png"})  # noqa: E731
+    with monkeypatch.context() as patched:
+        patched.setattr("PIL.PngImagePlugin.PngImageFile.load", lambda self: pytest.fail("it was unpacked"))
+        answer = send(PNG)
+    assert answer.status_code == 400 and "too many pixels" in answer.json()["detail"]
+    assert send(picture("JPEG")).status_code == 200  # is read in an eighth of its size, so a large photo fits
+
+
 def test_image_still_used_by_another_storage_is_kept(client, env, images):
     env.pm.save_collection(Collection(name="Main", storage_definitions=[
         StorageDefinition(name="Binder A"), StorageDefinition(name="Binder B")]), "main.json")
