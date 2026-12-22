@@ -1,5 +1,6 @@
-import { expect, type Page, type Route, test } from "@playwright/test";
+import { expect, type Page, type Route } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, later, makeCollection, openSignedIn, ownCollection, type TestCopy } from "./helpers";
 
 // What somebody chose or typed stays and keeps its meaning, whatever arrives from elsewhere in the meantime.
