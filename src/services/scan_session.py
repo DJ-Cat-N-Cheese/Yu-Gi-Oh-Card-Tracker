@@ -829,21 +829,38 @@ class ScanSession:
         only the file has to change."""
         if self._state is None:
             return False
+        self._rename(edit, before_write, ("set_code", "rarity", "variant_id"))
+        return True
+
+    def rename_storages(self, file: str, renamed: Mapping[str, str], is_target: bool) -> None:
+        """Cards that lie in a storage of this collection, or are to go there, follow its new name; also what Undo brings
+        back. ``is_target``: the cards that wait go to this collection."""
+        def edit(document: Any) -> bool:
+            changed = False
+            for part in document if isinstance(document, list) else document.values() if isinstance(document, dict) else ():
+                changed |= edit(part)
+            if isinstance(document, dict) and document.get("storage") in renamed and (document.get("collection") == file if document.get("collection") else is_target):
+                document["storage"] = renamed[document["storage"]]
+                changed = True
+            return changed
+
+        self._rename(edit, lambda: None, ("storage",))
+
+    def _rename(self, edit: Callable[[Any], bool], before_write: Callable[[], None], fields: Sequence[str]) -> None:
         with self.change(by_person=False) as draft:
             document = draft.state.model_dump(mode="json")
             if not edit(document):
-                return True
+                return
             before_write()
             named = SessionState.model_validate(document)
             draft.touched = True
-            for name in ("undo", "captures", "results", "last_seen", "new_printings"):
+            for name in ("settings", "undo", "captures", "results", "last_seen", "new_printings"):
                 setattr(draft.state, name, getattr(named, name))
             for item in list(draft.state.items.values()):
                 now = named.items[item.id]
                 if now != item:
-                    changed = draft.change(item, set_code=now.set_code, rarity=now.rarity, variant_id=now.variant_id)
+                    changed = draft.change(item, **{name: getattr(now, name) for name in fields})
                     draft.state.undo = [_expects(entry, item.id, item.revision, changed.revision) for entry in draft.state.undo]
-        return True
 
     @staticmethod
     def _undo_entry(scope: Scope, summary: str, ids: Sequence[str], old: SessionState, new: SessionState, now: str) -> UndoEntry:

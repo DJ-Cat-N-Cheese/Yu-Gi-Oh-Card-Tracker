@@ -216,7 +216,7 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 ### Storage
 
 - `GET/POST /collections/{f}/storage`
-- `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`; `POST /undo` brings back storage and cards)
+- `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards, and the last choices and scanned cards that wait go along; delete unassigns them or `remap_to`; `POST /undo` brings back storage and cards)
 - `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted)
 
 ### Decks

@@ -197,6 +197,8 @@ def _delete_storage(filename: str, name: str, remap_to: Optional[str]) -> None:
     before, revision, after = was
     common.note_saved(filename, SavedChange(before, after, revision, pm.collection_revision(filename), correlation))
     common.note_undo(filename, done.operation_id)
+    if remap_to:
+        pm.tell_storages(filename, {name: remap_to})
 
 
 def _sniff(data: bytes) -> Optional[str]:

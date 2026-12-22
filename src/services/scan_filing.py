@@ -10,6 +10,7 @@ is how packs fill up.
 from __future__ import annotations
 
 import logging
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -20,6 +21,7 @@ from src.core.actor_context import Actor, acting_as
 from src.core.utils import generate_variant_id
 from src.services.ledger.model import Hold, Pull, Transaction
 from src.services.preferences import Target
+from src.services.scan_into_opening import StorageMissing
 from src.services.scan_saving import saving_error
 from src.services.scan_session import NO_PRODUCT, STORE, ScanItem, ScanSession, SessionError, summary_of
 from src.services.sealed.matching import TICKED, Suggestion
@@ -87,6 +89,7 @@ class OpeningFiler:
     def __init__(self, session: ScanSession, scanner: Any, where: Callable[[], Target]) -> None:
         self.session, self.scanner, self.where = session, scanner, where
         self._looked: Dict[str, Tuple[int, Any]] = {}  # card -> what was known when it fitted nowhere, or its place was kept
+        self._no_storage: Dict[str, Tuple[Any, ...]] = {}  # card -> what was known when its storage was not there; it waits for another one
         self._closed: Dict[str, List[Any]] = {}  # card -> products it could come from that are still marked as sealed
         self._ticked = (-1, 0)  # entries in the ledger, cards ticked off
         self._again_at = 0.0
@@ -131,10 +134,21 @@ class OpeningFiler:
         for item in sorted(self.session.state.items.values(), key=lambda item: item.order):
             if item.state == "reading":
                 break
-            if item.source in SCANNED and self._looked.get(item.id) != (item.revision, situation) and (
+            if item.source in SCANNED and self._looked.get(item.id) != (item.revision, situation) and not self._lacks_storage(item, situation) and (
                     item.state == "ready" or item.state == "needs_review" and item.question != "product" and not item.skipped):
                 out.append(item)
         return out
+
+    def _lacks_storage(self, item: ScanItem, situation: Any) -> bool:
+        """Its storage was deleted. The page asks for another one; Undo of the deletion changes the collection."""
+        return item.id in self._no_storage and self._no_storage[item.id] == self._storage_known(item, situation)
+
+    def _storage_known(self, item: ScanItem, situation: Any) -> Tuple[Any, ...]:
+        try:
+            file = os.stat(os.path.join(self.scanner.operations.store.data_dir, situation[-1]))
+        except OSError:
+            return item.revision, situation
+        return item.revision, situation, file.st_mtime_ns, file.st_size
 
     def waiting(self) -> Set[str]:
         """Ready cards whose product is not decided yet. They must not be saved as cards from nowhere. As long as it is
@@ -146,7 +160,8 @@ class OpeningFiler:
         if situation is None:
             return set()
         return {item.id for item in self.session.state.items.values()
-                if item.state == "ready" and item.source in SCANNED and self._looked.get(item.id) != (item.revision, situation)}
+                if item.state == "ready" and item.source in SCANNED and self._looked.get(item.id) != (item.revision, situation)
+                and not self._lacks_storage(item, situation)}
 
     def places(self) -> Dict[str, InProduct]:
         """Every scan that is recorded in a product, by its id."""
@@ -190,6 +205,7 @@ class OpeningFiler:
             for gone in self._looked.keys() - self.session.state.items.keys():
                 self._looked.pop(gone, None)
                 self._closed.pop(gone, None)
+                self._no_storage.pop(gone, None)
             with acting_as(Actor("system", "Scanner", source="scan")):
                 changed = self._look(items[0], situation)
             if len(items) == 1 or changed:
@@ -231,7 +247,10 @@ class OpeningFiler:
                 return True
         try:
             saved = self._save(item, situation[-1])
-        except ValueError as error:  # also a conflict: the storage is not there, or the pack is full
+        except StorageMissing:
+            self._no_storage[item.id] = self._storage_known(item, situation)
+            return False
+        except ValueError as error:  # also a conflict: the pack is full
             self.session.ask_product(item, str(error)[:1].upper() + str(error)[1:])
             return True
         if saved.operation_id is None:
