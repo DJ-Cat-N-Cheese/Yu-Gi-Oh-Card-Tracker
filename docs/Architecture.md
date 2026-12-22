@@ -66,7 +66,30 @@ web/e2e/    browser tests against the real server with fictional data
 - Requests go through `take(api.GET("/api/v1/..."))`. A failure is an `ApiError` with a stable `code`, or a `ConnectionError`; the frame shows lost connections, so pages do not.
 - The types come from the server: `web/openapi.json` and `schema.d.ts` are generated and committed. `tests/test_web_contract.py` fails if they are out of date, if a new route has no response model, or if the web app uses one without. Request and response models of an area live in `src/api/models_<area>.py`.
 - Everything in `ui` is shown on `/dev/components`, which exists in the development server and the browser tests but not in the release build.
+- Behaviour of menus, windows, sheets, messages, tabs, sliders and search lists comes from Base UI, which only files in `ui` import; moving rows comes from dnd-kit in `ui/dnd`. The look is only in the style sheets.
+- `ui/overlays` (menus, windows, messages, tooltips) and the quick search are fetched when the browser has nothing else to do (`app/idle.ts`). If one is needed earlier, it shows a reaction at once and opens when its file is there.
+- `npm run build` fails above three limits (gzip): 130 kB for the first load, 215 kB for the frame including the parts loaded ahead, 110 kB for all of Base UI. They are in `web/scripts/check-size.mjs`; raising one is a decision of its own. `web/scripts/measure-start.mjs` measures the start on a simulated phone.
+- Short messages: `say("3 cards moved", { undo })`. Failures (`{ bad: true }`) are read out at once and stay until closed.
 - The pages may load nothing from other sites and contain no inline scripts or styles; the `Content-Security-Policy` in `src/web/security.py` blocks both.
+
+### Data in the browser
+
+Lists, filters, search and totals are worked out in the browser, without a request for every change:
+
+1. `GET /app/manifest` names the current versions. Catalog, prices and vocabulary have their version in the address, so the browser keeps them until they change. `version_changed` means: ask for the manifest again.
+2. `data/library.ts` joins them with the collection (`GET /collections/{file}/compact`) into columns; a card, printing or stack is a position in them. Copies unknown to the catalog get rows of their own, so nothing owned is missing.
+3. `data/query/evaluate.ts` is the only place that filters, sorts and sums. One physical copy has to pass all copy filters by itself. Pages call `useLibrary(file)` and `evaluate(library, question)` and never filter on their own.
+
+Spelling mistakes, names in other languages and card texts are found by the server (`GET /app/search`); these hits come behind the browser's own.
+
+### Price history chart
+
+`ui/chart` draws one printing or product. `model.ts` decides what is shown, `geometry.ts` where, `PriceChart.tsx` draws it as SVG.
+
+- One panel has one currency. US prices show in a panel of their own while there are less than 30 days of European ones, or when chosen.
+- A line never bridges more than 14 days. A band means the sources differ; dots mean an uncertain price.
+- If it is not confirmed which version a source means, only the range is shown, and comparing is off.
+- Percentages start at the first day that has a price above 0 on both sides.
 
 ## Authenticated API
 
