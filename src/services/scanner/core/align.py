@@ -1,6 +1,7 @@
 """Find a known card in a picture by its artwork, and with it the place of every printed line."""
 import functools
 import os
+import re
 from dataclasses import dataclass, replace
 from typing import Iterable, Optional, Tuple
 
@@ -112,6 +113,61 @@ class Picture:
                 near = {i for i, inliers in fits.items() if best.inliers < 1.5 * inliers} | missing
                 return replace(best, others=tuple(sorted(near - {best.image_id})))
         return None
+
+
+# Printed lines that always stand at the same place (medians over 29 recorded cards), in card coordinates.
+_TYPE_LEFT, _VALUES_RIGHT = (19.1, 301.), (249.1, 364.3)
+_TITLE_LEFT, _TEXT_LEFT, _KIND_RIGHT = (18.2, 30.4), (19.3, 301.6), (243.3, 56.6)
+_TYPE_LINE = re.compile(r"\W?[A-ZÀ-Ü][A-ZÀ-Ü -]+\s?/.*[A-ZÀ-Ü]\s?\]?$")
+_VALUES_LINE = re.compile(r"ATK\s?/\s?[\d?]+.*(?:DEF|LINK)\W?\s?[\d?]+$")
+_KIND_LINE = re.compile(r"\W?(?:SPELL|TRAP) CARD\b|\W?(?:ZAUBER|FALLEN)KARTE\b")
+
+
+def _ends(line) -> Tuple[complex, complex]:
+    """Middle of the left and of the right end."""
+    corners = [complex(x, y) for x, y in zip(line.corners[::2], line.corners[1::2])]
+    return (corners[0] + corners[3]) / 2, (corners[1] + corners[2]) / 2
+
+
+def place_by_text(lines) -> Optional[np.ndarray]:
+    """Card -> picture from printed lines, for a card whose artwork is hidden by a reflection.
+
+    Good enough to find the small print of the lower card. It proves nothing about which card it is.
+    """
+    types = [line for line in lines if len(line.text) >= 8 and _TYPE_LINE.match(line.text) and "ATK" not in line.text]
+    values = [line for line in lines if _VALUES_LINE.search(line.text)]
+    kinds = [line for line in lines if _KIND_LINE.match(line.text)]
+    if len(types) == len(values) == 1 and not kinds:
+        used, points = [types[0], values[0]], [(_TYPE_LEFT, _ends(types[0])[0]), (_VALUES_RIGHT, _ends(values[0])[1])]
+        check = None
+    elif len(kinds) == 1 and not types and not values:
+        start, end = _ends(kinds[0])
+        if start == end:
+            return None
+        # Seen along the label, so that a turned card has an above and a below as well.
+        seen = [(line, (_ends(line)[0] - start) / (end - start)) for line in lines]
+        above = [(at.imag, i) for i, (_, at) in enumerate(seen) if at.imag < -.05 and at.real < 0]
+        below = [(at.imag, i) for i, (line, at) in enumerate(seen) if at.imag > .05 and len(line.text) > 25]
+        if not above or not below:
+            return None
+        used = [lines[min(above)[1]], lines[min(below)[1]]]
+        points = [(_TITLE_LEFT, _ends(used[0])[0]), (_TEXT_LEFT, _ends(used[1])[0])]
+        check = _KIND_RIGHT, _ends(kinds[0])[1]     # a line read only in part shows here
+    else:
+        return None
+    # A turn and a size, as one complex factor.
+    (card_a, seen_a), (card_b, seen_b) = points
+    factor = (seen_b - seen_a) / (complex(*card_b) - complex(*card_a))
+    if abs(factor) < .8:
+        return None
+    for line in used:
+        left, right = _ends(line)
+        if left == right or abs(np.angle((right - left) / factor)) > np.radians(4):
+            return None                             # these lines do not belong to one card seen from above
+    if check and abs((check[1] - seen_a) / factor - (complex(*check[0]) - complex(*card_a))) > 8:
+        return None
+    shift = seen_a - factor * complex(*card_a)
+    return np.array([[factor.real, -factor.imag, shift.real], [factor.imag, factor.real, shift.imag], [0., 0., 1.]])
 
 
 def rectify(gray, matrix, box, scale: float, border: int = cv2.BORDER_REPLICATE):

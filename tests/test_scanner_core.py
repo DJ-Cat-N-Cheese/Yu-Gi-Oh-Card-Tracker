@@ -8,13 +8,13 @@ cv2 = pytest.importorskip("cv2")
 
 from src.core.models import ApiCard
 from src.services.scanner.core import readers
-from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift
+from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift, place_by_text
 from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
 from src.services.scanner.core.light import measure
 from src.services.scanner.core.portrait import from_frame
 from src.services.scanner.core.rarity import by_likelihood
 from src.services.scanner.core.readers import Line, ReaderUnavailable
-from src.services.scanner.core.session import FrameMeta, ScanSession
+from src.services.scanner.core.session import FrameMeta, Known, ScanSession
 from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, ctc_score
 
 LANTERN = "Reveal one lantern from your hand; every harbour keeper gains brightness until the evening tide returns"
@@ -616,6 +616,23 @@ def test_every_saved_card_can_be_forgotten_in_any_order(table):
     assert session.confirm_copy(found[2]) is None
 
 
+@pytest.mark.parametrize("known", [
+    Known("saved-1", 10000001),                                     # only what the server keeps anyway
+    Known("saved-1", 10000001, device="p", placement="7"),          # the same page is still open
+])
+def test_after_a_restart_the_card_still_lying_there_is_not_ready_again(table, known):
+    session, reader, cards = table
+    session.remember([Known("saved-0", 10000002), Known("gone", 99999999), known])
+    shown = items(lay(session, reader, cards, A, "7", "abc", device="p"))
+    if known.placement:
+        assert not shown
+        assert items(lay(session, reader, cards, A, "8", device="p", covered=.9))[-1].repeats == "saved-1"
+    else:
+        assert (shown[-1].state, shown[-1].reason, shown[-1].repeats) == ("needs_review", "same_card", "saved-1")
+    assert items(lay(session, reader, cards, B, "9", device="p", covered=.9))[-1].repeats == "saved-0"
+    session.restore(session.state())
+
+
 def test_one_misread_picture_makes_no_entry_and_does_not_repeat_the_card(table):
     session, reader, cards = table
     first = ready(session, reader, cards)
@@ -863,7 +880,7 @@ def test_after_the_last_picture_more_of_the_same_add_nothing(table):
     assert session._table.evidence.pictures == ScanSession.MOST_PICTURES
 
 
-@pytest.mark.parametrize("answer", ["[[1]]", "{}", "[[\"T\", 1.0, [0, 0], []]]", "5", "[[\"T\", null, null, null]]"])
+@pytest.mark.parametrize("answer", ["null", "[[1]]", "{}", "[[\"T\", 1.0, [0, 0], []]]", "5", "[[\"T\", null, null, null]]"])
 def test_a_helper_answer_of_the_wrong_shape_restarts_it(tmp_path, monkeypatch, answer):
     import sys
     script = tmp_path / "helper.py"
@@ -892,3 +909,43 @@ def test_one_finished_picture_is_read_without_touching_the_table(table):
     assert (session.state()["table"], len(session._known), len(session._answered)) == before
     reader.show(None, None, edition=False)
     assert session.read_picture(np.full((1920, 1080), 90, np.uint8)).reason == "no_card" and first
+
+
+def printed(matrix, text, x0, x1, y, size=9.):
+    """A line of text where it stands on the card, seen through ``matrix``."""
+    box = np.float32([[[x0, y - size / 2], [x1, y - size / 2], [x1, y + size / 2], [x0, y + size / 2]]])
+    return Line(text, 1., tuple(map(float, cv2.perspectiveTransform(box, matrix)[0].ravel())))
+
+
+@pytest.mark.parametrize("angle", [0, 12, -20])
+def test_two_printed_lines_place_the_lower_card_when_the_artwork_is_hidden(tmp_path, angle):
+    matrix = np.vstack([cv2.getRotationMatrix2D((134, 195), angle, 2.6) + [[0, 0, 400], [0, 0, 600]], [0, 0, 1]])
+    kind = printed(matrix, "[MACHINE/SYNCHRO/EFFECT]", 19.1, 160, 301)
+    values = printed(matrix, "ATK/2800 DEF/1600", 142, 249.1, 364.3)
+    place = place_by_text([kind, values, printed(matrix, "Some effect text", 19, 240, 320)])
+    code = np.float32([[[190, 281], [240, 281], [50, 381]]])
+    assert np.abs(cv2.perspectiveTransform(code, place) - cv2.perspectiveTransform(code, matrix)).max() < 1
+    other = printed(np.diag([2.6, 2.6, 1.]), "ATK/2800 DEF/1600", 300, 407, 500)      # of a card lying differently
+    for lines in ([kind], [values], [kind, values, values], [kind, other] if angle else [kind]):
+        assert place_by_text(lines) is None
+
+    spell = [printed(matrix, "FROZEN SONAR", 18.2, 120, 30.4), printed(matrix, "[SPELL CARD]", 148, 243.3, 56.6),
+             printed(matrix, "Add one invented card from your deck to your hand", 19.3, 249, 301.6),
+             printed(matrix, "and then shuffle it, as every such text says", 19.3, 249, 312)]
+    place = place_by_text(spell)
+    assert np.abs(cv2.perspectiveTransform(code, place) - cv2.perspectiveTransform(code, matrix)).max() < 1
+    spell[0] = printed(matrix, "SONAR", 70, 120, 30.4)              # the title was read only in part
+    assert place_by_text(spell) is None
+
+    names = record(7, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Common")])
+    reader = ScriptedReader()
+    session = ScanSession(CoreCatalog({"en": [names]}), reader, str(tmp_path))
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    reader.whole += [kind, values]
+    blank = np.full((1920, 1080), 140, np.uint8)
+    shown = [items(session.add_frame(blank, FrameMeta(name)))[-1] for name in "ab"]
+    assert (shown[0].reason, shown[1].state, shown[1].image_id) == ("set_code", "ready", 7)
+    session.clear()
+    reader.show("Lantern Keeper Ondra", LANTERN)                    # placed, but nothing confirms the name
+    reader.whole += [kind, values]
+    assert [items(session.add_frame(blank, FrameMeta(name)))[-1].reason for name in "c"] == ["unconfirmed"]

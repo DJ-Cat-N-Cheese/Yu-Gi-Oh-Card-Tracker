@@ -21,7 +21,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from .align import Picture, Placement
+from .align import Picture, Placement, place_by_text
 from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language
 from .light import BLUR, Light, measure
 from . import portrait
@@ -43,6 +43,15 @@ class FrameMeta:
     covered: Optional[float] = None     # largest share of the card area hidden since the last placement
     force: bool = False                 # the user says: this is one more copy
     at: Optional[float] = None          # device clock in seconds; tells a card still arriving from the next one
+
+
+@dataclass(frozen=True)
+class Known:
+    """A card reported before a restart of the server. See ``ScanSession.remember``."""
+    item_id: str
+    card_id: int
+    device: Optional[str] = None
+    placement: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -123,6 +132,7 @@ class _Seen:
     lines: Sequence[Line]
     match: Optional[NameMatch]
     where: Optional[Placement]
+    place: Optional[np.ndarray]         # card -> picture, from the artwork or else from printed lines
     lower: Sequence[Line]
     light: Light
 
@@ -223,6 +233,20 @@ class ScanSession:
             if placed.evidence is not None:
                 placed.evidence.release()
 
+    def remember(self, items: Sequence[Known]) -> None:
+        """After a restart: the last items of this scan session, oldest first.
+
+        The card that still lies there then is a question, or nothing at all when the device and its placement
+        are given and unchanged. It never comes back as a second ready card.
+        """
+        for item in list(items)[-self.KEEP:]:
+            card = self.catalog.by_id.get(item.card_id)
+            if card is None or item.item_id in self._known:
+                continue
+            key = (item.device, item.placement) if item.placement is not None else None
+            placed = self._known[item.item_id] = _Placed(item.item_id, key, closed=True, card=card)
+            self._table = placed if key else None
+
     def confirm_copy(self, item_id: str) -> Optional[Item]:
         """The user says this repeated card is one more copy. What was read of it so far counts."""
         placed = self._known.get(item_id)
@@ -253,7 +277,8 @@ class ScanSession:
             if placed.card is None:
                 continue
             card = next((self.catalog.by_id[i] for i in placed.card.ids if i in self.catalog.by_id), None)
-            placed.evidence.connect(self.net, card.spellings() if card else {})
+            if placed.evidence is not None:
+                placed.evidence.connect(self.net, card.spellings() if card else {})
             placed.card = card or placed.card
 
     @staticmethod
@@ -301,7 +326,8 @@ class ScanSession:
         if where is not None or about is not None and about.named:
             match = about or NameMatch(said, 0., 0., False, "EN")
             lower = self.reader.read(lower_card(gray, where.matrix)) if where is not None else ()
-            self._add_evidence(placed, _Seen(gray, lines, match, where, lower, measure(gray)))
+            place = where.matrix if where is not None else None
+            self._add_evidence(placed, _Seen(gray, lines, match, where, place, lower, measure(gray)))
         return self._item(placed), None
 
     def _other_card(self, picture, matches, said, located) -> Optional[str]:
@@ -326,13 +352,15 @@ class ScanSession:
             if match is None:
                 match, where = self._by_fragment(picture, both, matches)
             lines = both
-        lower = ()
-        if where is not None:
+        lower, place = (), where.matrix if where is not None else None
+        if place is None and match is not None:
+            place = place_by_text(lines)
+        if place is not None:
             table = self._table
             known = (table is not None and table.done and not meta.force and match.card is table.card
                      and self._same_placement(table, meta))
-            lower = () if known else self._lines(lower_card(gray, where.matrix))
-        return _Seen(gray, lines, match, where, lower, measure(gray, where.matrix if where is not None else None))
+            lower = () if known else self._lines(lower_card(gray, place))
+        return _Seen(gray, lines, match, where, place, lower, measure(gray, where.matrix if where is not None else None))
 
     def _lines(self, gray) -> List[Line]:
         """A slow or broken reader starts again by itself; the picture gets a second try."""
@@ -546,10 +574,11 @@ class ScanSession:
             placed.repeats = self._earlier_copy(placed)
         if match.text >= .3 or not placed.language_read:
             placed.language, placed.language_read = match.language, match.text >= .3
-        placed.evidence.add(seen.gray, where.matrix if where is not None else None, seen.lines, seen.lower,
-                            match.card.ids)
+        placed.evidence.add(seen.gray, seen.place, seen.lines, seen.lower, match.card.ids)
         if where is not None:
             placed.where, placed.certain = where, True
+        elif placed.evidence.reads:
+            placed.certain = True               # name and printed code agree
         if placed.repeats and self._is_another(placed):
             placed.repeats = None
 

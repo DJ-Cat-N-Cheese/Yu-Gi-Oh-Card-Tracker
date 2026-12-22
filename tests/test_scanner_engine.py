@@ -134,6 +134,32 @@ def test_a_real_session_keeps_the_card_on_the_table_across_a_stop(engine, tmp_pa
     assert scanner.add_frame(card, FrameMeta("b", placement="1"))[-1].item == first      # still answered only once
 
 
+def test_after_a_restart_of_the_server_the_card_on_the_table_is_a_question(engine, tmp_path):
+    from src.services.scanner.core.session import Known
+    from test_scanner_core import LANTERN, photo, picture_of, record
+
+    card = photo(picture_of(10000001, tmp_path))
+    fresh = engine(real, cards=lambda: {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN,
+                                                       [("TSTA-EN001", "Super Rare")])]})
+    fresh.remember([Known("before-the-restart", 10000001)])
+    assert fresh.status == "stopped"
+    shown = [e.item for name in "abc" for e in fresh.add_frame(card, FrameMeta(name, placement="1")) if e.item]
+    assert shown and all(item.state != "ready" for item in shown)
+    assert shown[-1].repeats == "before-the-restart"
+
+
+def test_a_crash_while_a_card_lies_there_makes_no_second_card(engine, tmp_path):
+    from test_scanner_core import LANTERN, photo, picture_of, record
+
+    card = photo(picture_of(10000001, tmp_path))
+    scanner = engine(real, cards=lambda: {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN,
+                                                         [("TSTA-EN001", "Super Rare")])]})
+    first = [e.item for name in "ab" for e in scanner.add_frame(card, FrameMeta(name, placement="1")) if e.item][-1]
+    os.kill(scanner._process.pid, 9)
+    after = [e for name in "cd" for e in scanner.add_frame(card, FrameMeta(name, placement="1"))]
+    assert first.state == "ready" and {e.type for e in after} == {"frame"} and {e.item_id for e in after} == {first.id}
+
+
 def test_only_the_needed_catalogue_fields_are_sent():
     from test_scanner_core import record
 

@@ -70,7 +70,7 @@ Storing, showing and deleting it is the server's job.
 
 ## Own process
 
-`ScanEngine(load_cards, images_dir, network_dir, on_status=...)` runs a session in a child process: `add_frame`, `read_picture`, `match_crop`, `picture`, `confirm_copy`, `forget`, `clear`, `catalog_changed`, `stop`. It starts with the first picture and stops after five idle minutes. All cards seen survive a stop, a crash and a hang. The picture that caused it is answered with `not_read`; `EngineError` only comes when the process does not start again. Without a reader it raises `ReaderUnavailable`, and `status` is `unavailable` with a message for the user.
+`ScanEngine(load_cards, images_dir, network_dir, on_status=...)` runs a session in a child process: `add_frame`, `read_picture`, `match_crop`, `picture`, `confirm_copy`, `forget`, `clear`, `catalog_changed`, `stop`. It starts with the first picture and stops after five idle minutes. All cards seen survive a stop, a crash and a hang. The picture that caused it is answered with `not_read`; `EngineError` only comes when the process does not start again. After a restart of the server call `engine.remember([Known(item_id, card_id, device, placement), ...])` once with the last items of the open scan session: the card still on the table is then a question, or nothing when `device` and `placement` are unchanged, but never a second ready card. Without a reader it raises `ReaderUnavailable`, and `status` is `unavailable` with a message for the user.
 
 ## When to send a picture
 

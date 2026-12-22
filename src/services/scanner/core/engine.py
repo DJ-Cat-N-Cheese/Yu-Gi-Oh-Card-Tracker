@@ -15,7 +15,7 @@ import pickle
 import threading
 import time
 from collections import namedtuple
-from typing import Any, Callable, Dict, Iterable, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence
 
 import numpy as np
 
@@ -23,7 +23,7 @@ from .crop import CropMatch, match_crop
 from .network import NetworkSetup
 from .portrait import CardPicture
 from .readers import ReaderUnavailable
-from .session import Event, FrameMeta, Item
+from .session import Event, FrameMeta, Item, Known
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +64,7 @@ def _default_session(cards: Cards, images_dir: str, network_dir: str):
     return ScanSession(CoreCatalog(cards), reader, images_dir, GlyphNet.load(network_dir))
 
 
-_CHANGES = {"add_frame", "unread", "forget", "confirm_copy", "clear"}       # commands that change the memory
+_CHANGES = {"add_frame", "unread", "forget", "confirm_copy", "remember", "clear"}       # commands that change the memory
 
 
 def _serve(pipe, make_session, cards, images_dir, network_dir, state) -> None:
@@ -121,6 +121,7 @@ class ScanEngine:
         self._lock = threading.RLock()
         self._process = self._pipe = self._timer = None
         self._state: Optional[bytes] = None       # the memory of the session, opened only by the child process
+        self._remembered: List[Known] = []
         self._used = 0.
         self.status, self.message = "stopped", None
         self.reader: Optional[str] = None
@@ -169,7 +170,17 @@ class ScanEngine:
         """The user says: the repeated card is one more copy. ``None`` if the item is unknown or already settled."""
         return self._tell("confirm_copy", item_id)
 
+    def remember(self, items: Sequence[Known]) -> None:
+        """Call once after a start of the server with the last items of the open scan session, oldest first.
+
+        Nothing is started for it. Without it the card still on the table would come back as a new one.
+        """
+        with self._lock:
+            self._remembered = list(items)
+
     def clear(self) -> None:
+        with self._lock:
+            self._remembered = []
         self._tell("clear")
 
     def catalog_changed(self) -> None:
@@ -191,6 +202,9 @@ class ScanEngine:
             if self._new_network:
                 self._new_network = False
                 self.network.found(bool(self._exchange(("use_network", self._network_dir), self._timeout)[1]))
+            if self._remembered:
+                self._state = self._exchange(("remember", self._remembered), self._timeout)[2]
+                self._remembered = []
             answer = self._exchange((command, *values), self._timeout)
             self._used = time.monotonic()
             kind = answer[0]
