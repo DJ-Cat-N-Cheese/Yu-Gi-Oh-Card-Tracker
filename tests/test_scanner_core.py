@@ -1,0 +1,350 @@
+"""Recognition core on invented cards and drawn pictures."""
+import json
+
+import numpy as np
+import pytest
+
+cv2 = pytest.importorskip("cv2")
+
+from src.core.models import ApiCard
+from src.services.scanner.core import readers
+from src.services.scanner.core.align import CARD_H, CARD_W, Picture, outline_shift
+from src.services.scanner.core.catalog import CoreCatalog, code_language, fold
+from src.services.scanner.core.light import measure
+from src.services.scanner.core.readers import Line, ReaderUnavailable
+from src.services.scanner.core.session import FrameMeta, ScanSession
+from src.services.scanner.core.small_print import GlyphNet, PrintEvidence, ctc_score
+
+LANTERN = "Reveal one lantern from your hand; every harbour keeper gains brightness until the evening tide returns"
+CLOCK = "Wind this clockwork heron twice, then banish any rusted spring found beneath the northern observatory"
+
+
+def record(card_id, name, text, sets, language_type="Effect Monster", images=None):
+    return ApiCard(id=card_id, name=name, type=language_type, frameType="effect", desc=text,
+                   card_images=[dict(id=i, image_url="", image_url_small="") for i in images or [card_id]],
+                   card_sets=[dict(set_name="Invented", set_code=code, set_rarity=rarity,
+                                   set_rarity_code="", set_price="0", variant_id=f"{code}-{rarity}",
+                                   image_id=(images or [card_id])[0]) for code, rarity in sets])
+
+
+@pytest.fixture
+def catalog():
+    english = [
+        record(10000001, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Super Rare"), ("TSTB-EN044", "Common")]),
+        record(10000002, "Clockwork Heron", CLOCK, [("TSTA-EN002", "Ultra Rare"), ("TSTA-EN002", "Secret Rare")]),
+        # The same card twice, the printed code only on the second record.
+        record(10000003, "Mill of the Three Winds", "Turn the sails and draw", [("TSTC-EN003", "Common")]),
+        record(10000004, "Mill of the Three Winds", "Turn the sails and draw", [("TSTD-EN108", "Ultra Rare")]),
+    ]
+    german = [record(10000001, "Laternenhüterin Ondra",
+                     "Zeige eine Laterne aus deiner Hand; jede Hafenwache leuchtet heller bis zur abendlichen Flut", [])]
+    return CoreCatalog({"en": english, "de": german})
+
+
+def line(text, x=0., y=0., width=100., height=10.):
+    return Line(text, 1., (x, y, x + width, y, x + width, y + height, x, y + height))
+
+
+def picture_of(card_id, tmp_path):
+    """A drawn catalogue picture with plenty of detail, unique per card."""
+    rng = np.random.default_rng(card_id)
+    card = np.full((CARD_H, CARD_W), 190, np.uint8)
+    for _ in range(170):
+        x, y = rng.integers(34, 230), rng.integers(74, 272)
+        cv2.circle(card, (int(x), int(y)), int(rng.integers(2, 13)), int(rng.integers(0, 255)), -1)
+    cv2.rectangle(card, (32, 71), (237, 277), 40, 2)
+    cv2.imwrite(str(tmp_path / f"{card_id}.jpg"), card)
+    return card
+
+
+def photo(card, shift=(0, 0), angle=0., scale=2.6):
+    matrix = cv2.getRotationMatrix2D((CARD_W / 2, CARD_H / 2), angle, scale)
+    matrix[:, 2] += [540 - CARD_W / 2 + shift[0], 820 - CARD_H / 2 + shift[1]]
+    return cv2.warpAffine(card, matrix, (1080, 1920), borderValue=120)
+
+
+class ScriptedReader:
+    """Answers whole pictures and straightened lower cards with prepared lines."""
+    name = "scripted"
+
+    def __init__(self):
+        self.whole, self.lower, self.calls = [], [], 0
+
+    def read(self, gray):
+        self.calls += 1
+        return list(self.whole if gray.shape[0] > 1000 else self.lower)
+
+    def close(self):
+        pass
+
+    def show(self, name, text, code=None, edition=True, passcode=None):
+        self.whole = [line(name, 200, 100), line(text, 200, 1200)] if name else []
+        self.lower = [line(code, 760, 40)] if code else []
+        if edition:
+            self.lower.append(line("1st Edition", 200, 420))
+        if passcode:
+            self.lower.append(line(passcode, 40, 420))
+
+
+@pytest.fixture
+def table(catalog, tmp_path):
+    reader = ScriptedReader()
+    counter = iter(range(1, 99))
+    session = ScanSession(catalog, reader, str(tmp_path), new_id=lambda: f"item-{next(counter)}")
+    cards = {i: picture_of(i, tmp_path) for i in (10000001, 10000002, 10000004)}
+    return session, reader, cards
+
+
+def items(events):
+    return [e.item for e in events if e.type == "item"]
+
+
+def test_a_card_is_ready_only_after_two_agreeing_reads_of_the_code(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", placement="1")))[-1]
+    assert (first.state, first.reason, first.name) == ("needs_review", "set_code", "Lantern Keeper Ondra")
+    second = items(session.add_frame(photo(cards[10000001]), FrameMeta("b", placement="1")))[-1]
+    assert second.id == first.id and second.state == "ready"
+    assert (second.set_code.value, second.rarity.value, second.language.value, second.first_edition.value) == (
+        "TSTA-EN001", "Super Rare", "EN", True)
+    assert second.variant_id == "TSTA-EN001-Super Rare"
+
+
+def test_unclear_rarity_goes_to_review_with_everything_else_filled_in(table):
+    session, reader, cards = table
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    for name in "ab":
+        events = session.add_frame(photo(cards[10000002]), FrameMeta(name, placement="1"))
+    item = items(events)[-1]
+    assert (item.state, item.reason, item.rarity.value) == ("needs_review", "rarity", None)
+    assert item.rarity.options == ("Secret Rare", "Ultra Rare")
+    assert (item.set_code.state, item.language.state, item.first_edition.state) == ("certain",) * 3
+    assert item.variant_id is None and not events[0].more
+
+
+def test_a_card_listed_twice_finds_the_printing_of_the_other_record(table):
+    session, reader, cards = table
+    reader.show("Mill of the Three Winds", "Turn the sails and draw", "TSTD-EN108")
+    for name in "ab":
+        events = session.add_frame(photo(cards[10000004]), FrameMeta(name, placement="1"))
+    item = items(events)[-1]
+    assert (item.state, item.card_id, item.set_code.value) == ("ready", 10000004, "TSTD-EN108")
+
+
+def test_a_clear_code_missing_from_the_catalogue_is_reported_not_replaced(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTZ-EN255")
+    for name in "ab":
+        events = session.add_frame(photo(cards[10000001]), FrameMeta(name, placement="1"))
+    item = items(events)[-1]
+    assert (item.reason, item.read_code, item.set_code.value) == ("code_not_in_catalog", "TSTZ-EN255", None)
+
+
+def test_every_artwork_of_a_card_is_tried(catalog, tmp_path):
+    reader = ScriptedReader()
+    old, new = picture_of(501, tmp_path), picture_of(502, tmp_path)
+    cards = CoreCatalog({"en": [record(10000005, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Common")],
+                                       images=[501, 502])]})
+    session = ScanSession(cards, reader, str(tmp_path))
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    assert items(session.add_frame(photo(new), FrameMeta("a")))[-1].image_id == 502
+    assert Picture(photo(old)).locate([501, 502], str(tmp_path)).image_id == 501
+
+
+def test_a_clearly_read_name_is_reported_without_the_artwork_but_never_ready(table):
+    session, reader, _ = table
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    blank = np.full((1920, 1080), 140, np.uint8)
+    item = items(session.add_frame(blank, FrameMeta("a")))[-1]
+    assert (item.name, item.state, item.reason) == ("Lantern Keeper Ondra", "needs_review", "artwork")
+
+
+def test_a_name_alone_or_a_text_alone_is_not_enough(table):
+    session, reader, _ = table
+    blank = np.full((1920, 1080), 140, np.uint8)
+    for name, text in (("Lantern Keeper Ondr", "nothing known here"), ("Unknown Title Words", LANTERN)):
+        session.clear()
+        reader.show(name, text)
+        session.add_frame(blank, FrameMeta(name + "1"))
+        found = items(session.add_frame(blank, FrameMeta(name + "2")))
+        assert all(item.card_id is None and item.state == "needs_review" for item in found)
+
+
+def test_german_names_and_codes(table):
+    session, reader, cards = table
+    reader.show("LATERNENHUTERIN ONDRA", "Zeige eine Laterne aus deiner Hand; jede Hafenwache leuchtet heller",
+                "TSTA-DE001", edition=False)
+    reader.lower.append(line("1. Auflage", 200, 420))
+    for name in "ab":
+        events = session.add_frame(photo(cards[10000001]), FrameMeta(name))
+    item = items(events)[-1]
+    assert (item.state, item.set_code.value, item.language.value) == ("ready", "TSTA-DE001", "DE")
+    assert item.variant_id is None      # the catalogue has only the English printing
+
+
+def ready(session, reader, cards, placement="1"):
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    for name in "ab":
+        events = session.add_frame(photo(cards[10000001]), FrameMeta(f"{placement}{name}", placement=placement))
+    return items(events)[-1]
+
+
+def test_an_unmoved_card_is_not_announced_again(table):
+    session, reader, cards = table
+    ready(session, reader, cards)
+    events = session.add_frame(photo(cards[10000001], (4, 3)), FrameMeta("later", placement="2", covered=.9))
+    assert [e.type for e in events] == ["frame"]
+
+
+def test_a_moved_card_asks_once_and_adds_nothing(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    kinds = []
+    for number, shift in enumerate(((120, 80), (-90, 40)), 2):
+        events = session.add_frame(photo(cards[10000001], shift, 6), FrameMeta(f"n{number}", placement=str(number),
+                                                                                covered=.8))
+        kinds += [e.type for e in events]
+        assert all(e.item_id == first.id for e in events)
+    assert kinds == ["copy_question", "frame", "frame"]
+
+
+def test_a_nudge_without_a_hand_over_the_card_is_the_same_card(table):
+    session, reader, cards = table
+    ready(session, reader, cards)
+    events = session.add_frame(photo(cards[10000001], (60, 0)), FrameMeta("n", placement="2", covered=.1))
+    assert "copy_question" not in [e.type for e in events] and not items(events)
+
+
+def test_the_user_can_force_one_more_copy(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    more = items(session.add_frame(photo(cards[10000001]), FrameMeta("extra", placement="1", force=True)))
+    assert more and more[-1].id != first.id
+
+
+def test_two_different_cards_that_look_alike_from_afar_are_two_items(table):
+    session, reader, cards = table
+    first = ready(session, reader, cards)
+    reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
+    other = photo(cards[10000002])
+    other[300:800] = 255                                  # the same reflection over both artworks
+    second = items(session.add_frame(other, FrameMeta("x", placement="2", covered=.9)))[-1]
+    assert second.id != first.id and second.name == "Clockwork Heron"
+
+
+def test_a_repeated_capture_has_no_second_effect(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    once = session.add_frame(photo(cards[10000001]), FrameMeta("same"))
+    calls = reader.calls
+    assert session.add_frame(photo(cards[10000001]), FrameMeta("same")) is once and reader.calls == calls
+    assert items(once)[-1].state == "needs_review"        # one picture stays one vote
+    json.dumps(once[-1].to_dict())
+
+
+def test_an_empty_table_is_not_a_card(table):
+    session, reader, _ = table
+    reader.show(None, None, edition=False)
+    events = session.add_frame(np.full((1920, 1080), 90, np.uint8), FrameMeta("empty"))
+    assert [(e.type, e.accepted) for e in events] == [("frame", False)]
+
+
+def test_edition_unknown_until_seen_or_clearly_absent(catalog, tmp_path):
+    card = picture_of(10000001, tmp_path)
+    where = Picture(photo(card)).locate([10000001], str(tmp_path))
+    reader = ScriptedReader()
+    reader.show("x", "x", "TSTA-EN001", edition=False)
+
+    class Nothing:                                        # a network that sees no edition line
+        def advantage(self, crops, texts, **_):
+            return {t: 0. if t == "" else -9. for t in texts}
+
+    for passcode, expected in ((None, None), ("10000001", False), ("99999999", None)):
+        reader.show("x", "x", "TSTA-EN001", edition=False, passcode=passcode)
+        evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, Nothing())
+        for _ in range(2):
+            evidence.add(photo(card), where.matrix, reader, [10000001])
+        assert evidence.first_edition() is expected
+
+
+def test_conflicting_codes_are_a_question(catalog):
+    evidence = PrintEvidence({"TSTA-EN001": "", "TSTB-EN044": ""}, False, None)
+    evidence.reads.update({"TSTA-EN001": 2, "TSTB-EN044": 1})
+    assert evidence.code() is None
+
+
+def test_rotation_and_bad_pictures(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN)
+    sideways = cv2.rotate(photo(cards[10000001]), cv2.ROTATE_90_COUNTERCLOCKWISE)
+    assert items(session.add_frame(cv2.cvtColor(sideways, cv2.COLOR_GRAY2BGR), FrameMeta("r", rotation=90)))
+    for bad in (np.zeros((10, 10), np.uint8), None):
+        with pytest.raises(ValueError):
+            session.add_frame(bad, FrameMeta("bad"))
+    with pytest.raises(ValueError):
+        session.add_frame(sideways, FrameMeta("angle", rotation=45))
+
+
+def test_glare_darkness_and_blur_get_different_advice(tmp_path):
+    card = photo(picture_of(1, tmp_path))
+    assert measure(card).advice is None
+    glare = card.copy()
+    glare[400:900, 150:950] = 255
+    assert measure(glare).advice == "tilt_camera"
+    starved = (card * .25).astype(np.uint8)
+    starved[400:900, 150:950] = 255
+    assert measure(starved).advice == "move_lamp"
+    assert measure((card * .2).astype(np.uint8)).advice == "more_light"
+    assert measure(cv2.GaussianBlur(card, (0, 0), 12)).advice == "hold_still"
+    where = Picture(card).locate([1], str(tmp_path))
+    lit = card.copy()
+    x, y = where.outline[0]
+    cv2.rectangle(lit, (int(x), int(y)), (int(x) + 640, int(y) + 125), 255, -1)
+    assert "name" in measure(lit, where.matrix).hidden
+
+
+def test_codes_and_look_alike_glyphs():
+    assert fold("RAOS-ENO44") == fold("RA05-EN044")
+    assert [code_language(c) for c in ("TSTA-DE001", "TSTA-G001", "TSTA-001")] == ["DE", "DE", None]
+
+
+def test_ctc_prefers_the_spelled_text():
+    log = np.log(np.full((8, 4), .02))
+    for step, symbol in enumerate((3, 0, 3, 1, 1, 3, 2, 3)):
+        log[step, symbol] = np.log(.94)
+    assert ctc_score(log, [0, 1, 2], 3) > max(ctc_score(log, x, 3) for x in ([0, 2], [1, 0, 2], []))
+    assert ctc_score(log, [0] * 9, 3) == -99.
+
+
+def test_a_damaged_network_file_is_not_used(tmp_path):
+    (tmp_path / "glyphs.onnx").write_bytes(b"changed")
+    (tmp_path / "glyphs.json").write_text(json.dumps(dict(vocabulary="ab", mean=[0] * 3, std=[1] * 3, sha256="0" * 64)))
+    assert GlyphNet.load(str(tmp_path)) is None
+
+
+def test_a_missing_reader_is_a_clear_message(monkeypatch):
+    monkeypatch.setattr(readers.AppleVisionReader, "command", staticmethod(lambda: None))
+    monkeypatch.setattr(readers.DoctrReader, "installed", staticmethod(lambda: False))
+    with pytest.raises(ReaderUnavailable) as error:
+        readers.create_reader()
+    assert error.value.code == "reader_missing" and "install" in str(error.value)
+
+
+def test_reader_process_that_dies_is_restarted(tmp_path, monkeypatch):
+    script = tmp_path / "helper.py"
+    script.write_text("import sys\nsys.stdin.readline()\nprint('[[\"TITLE\", 1.0, [0,0,9,0,9,9,0,9], []]]', flush=True)\n")
+    import sys
+    monkeypatch.setattr(readers.AppleVisionReader, "command", staticmethod(lambda: [sys.executable, str(script)]))
+    reader = readers.AppleVisionReader(first_timeout=20, timeout=5)
+    picture = np.zeros((300, 300), np.uint8)
+    assert reader.read(picture)[0].text == "TITLE"
+    with pytest.raises((OSError, EOFError)):
+        reader.read(picture)                              # the helper ended after one answer
+    assert reader.read(picture)[0].text == "TITLE"
+    reader.close()
+
+
+def test_outline_shift_is_relative_to_the_card():
+    square = np.float32([[0, 0], [70, 0], [70, 100], [0, 100]])
+    assert outline_shift(square, square + [0, 10]) == pytest.approx(.1)

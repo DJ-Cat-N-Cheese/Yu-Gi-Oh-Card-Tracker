@@ -1,0 +1,173 @@
+"""Text readers. The core needs one that returns lines with their position; which one is a detail."""
+import base64
+import importlib.util
+import json
+import logging
+import os
+import selectors
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Optional, Protocol, Tuple
+
+import cv2
+import numpy as np
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class Line:
+    text: str
+    confidence: float
+    corners: Tuple[float, ...]          # x, y of top left, top right, bottom right, bottom left
+    others: Tuple[str, ...] = ()
+
+    @property
+    def readings(self) -> Tuple[str, ...]:
+        return (self.text, *self.others)
+
+    @property
+    def left(self) -> float:
+        return min(self.corners[::2])
+
+    @property
+    def top(self) -> float:
+        return min(self.corners[1::2])
+
+
+class TextReader(Protocol):
+    name: str
+
+    def read(self, gray: np.ndarray) -> List[Line]: ...
+    def close(self) -> None: ...
+
+
+class ReaderUnavailable(RuntimeError):
+    """No text reader can run here. ``code`` is stable; the text is for people."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
+class AppleVisionReader:
+    """A small helper process around macOS text recognition. It uses the Neural Engine."""
+    name = "apple_vision"
+
+    def __init__(self, first_timeout: float = 210., timeout: float = 4.):
+        self._timeouts = first_timeout, timeout
+        self._process: Optional[subprocess.Popen] = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def command() -> Optional[List[str]]:
+        if sys.platform != "darwin":
+            return None
+        source = Path(__file__).with_name("text_reader.swift")
+        binary = source.with_suffix("")
+        if binary.is_file():
+            return [str(binary)]
+        return ["/usr/bin/swift", str(source)] if os.path.exists("/usr/bin/swift") and source.is_file() else None
+
+    def close(self) -> None:
+        process, self._process = self._process, None
+        if process:
+            process.kill()
+            process.wait(timeout=2)
+            process.stdin.close()
+            process.stdout.close()
+
+    def _exchange(self, payload: bytes) -> list:
+        cold = self._process is None
+        if cold:
+            command = self.command()
+            if not command:
+                raise ReaderUnavailable("reader_missing", "Text recognition of macOS is not available.")
+            self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=subprocess.DEVNULL, bufsize=0)
+        process = self._process
+        end = time.monotonic() + self._timeouts[0 if cold else 1]
+        remaining, answer = memoryview(payload), bytearray()
+        with selectors.DefaultSelector() as selector:
+            for stream, event in ((process.stdin, selectors.EVENT_WRITE), (process.stdout, selectors.EVENT_READ)):
+                os.set_blocking(stream.fileno(), False)
+                selector.register(stream, event)
+                while True:
+                    if not selector.select(max(0., end - time.monotonic())):
+                        raise TimeoutError("text recognition did not answer")
+                    if event == selectors.EVENT_WRITE:
+                        remaining = remaining[os.write(stream.fileno(), remaining):]
+                        if not remaining:
+                            break
+                    else:
+                        chunk = os.read(stream.fileno(), 65536)
+                        if not chunk:
+                            raise EOFError("text recognition stopped")
+                        answer.extend(chunk)
+                        if answer.endswith(b"\n"):
+                            return json.loads(answer)
+                selector.unregister(stream)
+
+    def read(self, gray: np.ndarray) -> List[Line]:
+        ok, image = cv2.imencode(".jpg", gray, [cv2.IMWRITE_JPEG_QUALITY, 92])
+        if not ok:
+            raise ValueError("invalid picture")
+        with self._lock:
+            try:
+                rows = self._exchange(base64.b64encode(image) + b"\n")
+            except (OSError, EOFError, ValueError):       # TimeoutError is an OSError
+                self.close()
+                raise
+        return [Line(str(text), float(score), tuple(map(float, corners)), tuple(map(str, others)))
+                for text, score, corners, others in rows]
+
+
+class DoctrReader:
+    """The slower reader for Linux and Windows. Loads its models on the first picture."""
+    name = "doctr"
+
+    def __init__(self):
+        self._model = None
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def installed() -> bool:
+        return all(importlib.util.find_spec(name) is not None for name in ("doctr", "torch"))
+
+    def close(self) -> None:
+        self._model = None
+
+    def read(self, gray: np.ndarray) -> List[Line]:
+        with self._lock:
+            if self._model is None:
+                from doctr.models import ocr_predictor
+                self._model = ocr_predictor(det_arch="db_resnet50", reco_arch="crnn_vgg16_bn", pretrained=True,
+                                            assume_straight_pages=True)
+            page = self._model([cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)]).pages[0]
+        height, width = gray.shape[:2]
+        lines = []
+        for block in page.blocks:
+            for line in block.lines:
+                if not line.words:
+                    continue
+                points = np.array(line.geometry, float).reshape(-1, 2) * [width, height]
+                (x0, y0), (x1, y1) = points.min(0), points.max(0)
+                lines.append(Line(" ".join(word.value for word in line.words),
+                                  min(float(word.confidence) for word in line.words),
+                                  (x0, y0, x1, y0, x1, y1, x0, y1)))
+        return lines
+
+
+def create_reader(prefer: Optional[str] = None) -> TextReader:
+    """The best reader of this machine. Raises ReaderUnavailable with a message for the user."""
+    if prefer in (None, "apple_vision") and AppleVisionReader.command():
+        return AppleVisionReader()
+    if prefer in (None, "doctr") and DoctrReader.installed():
+        return DoctrReader()
+    raise ReaderUnavailable(
+        "reader_missing",
+        "No text reader is installed. On macOS it is built in; elsewhere install python-doctr to scan cards.")
