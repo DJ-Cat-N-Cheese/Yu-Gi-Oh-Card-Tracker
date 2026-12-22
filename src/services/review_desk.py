@@ -111,8 +111,8 @@ class ReviewDesk:
     def _text(item: ScanItem) -> str:
         return " ".join(filter(None, (item.name, item.set_code, item.read_code, item.question, item.note, *item.codes, *item.rarities))).casefold()
 
-    def question(self, item_id: str) -> ScanItem:
-        item = self.session.item(item_id)
+    def question(self, item_id: str, seen: Optional[int] = None) -> ScanItem:
+        item = self.session.as_seen(self.session.item(item_id), seen)
         if status_of(item) is None:
             raise SessionError("no_question", "There is no question about this card.", status=404)
         return item
@@ -257,7 +257,7 @@ class ReviewDesk:
     # ------------------------------------------------------------------ answering
     def resolve(self, item_ids: Sequence[str], answer: Answer, *, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         """Answer one question, or several with the same answer: all or none. ``seen``: the revision the person looked at, by
-        card; a card that is another one by now is not answered."""
+        card; a card that a person changed since is not answered. What was read since does not count against the answer."""
         with self.session.lock:
             items = self._pending(item_ids, seen, answering=True)
             planned = [(item, self._complete(item, answer, several=len(items) > 1)) for item in items]
@@ -265,7 +265,7 @@ class ReviewDesk:
 
     def accept_safe(self, item_ids: Optional[Sequence[str]], min_confidence: float, seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
         with self.session.lock:
-            items = self._pending(item_ids, seen) if item_ids else self.items("pending")
+            items = self.session.open_items([item.id for item in self._pending(item_ids)], seen) if item_ids else self.items("pending")
             planned = []
             for item in items:
                 if self.can_accept(item) and (self.confidence(item) or 0.0) >= min_confidence:
@@ -278,15 +278,18 @@ class ReviewDesk:
             return self._store(planned, None) if planned else []
 
     def _pending(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None, answering: bool = False) -> List[ScanItem]:
+        """One card is answered as the person saw it, whatever was read since. Of a group nobody looked at each card."""
+        late = len(item_ids) == 1
         for item_id in item_ids:
-            item = self.question(item_id)
+            item = self.question(item_id, (seen or {}).get(item_id) if late else None)
             if item.state not in ("needs_review", "reading"):
                 raise SessionError("already_answered", "This question was already answered.",
                                    current={"id": item.id, "revision": item.revision, "state": item.state})
             if item.question == "product" and answering:
                 raise SessionError("product_needed", "Say from which opened product this card is, or that it is from none.", status=422, field="opening_id",
                                    current={"item_id": item.id})
-        return self.session.open_items(item_ids, seen)
+        items = self.session.open_items(item_ids, seen, late=late)
+        return [self.session.as_seen(item, (seen or {}).get(item.id)) for item in items] if late else items
 
     def _store(self, planned: List[Tuple[ScanItem, Dict[str, Any]]], quantity: Optional[int], for_all: Optional[bool] = None) -> List[ScanItem]:
         """``for_all``: the edition that also counts for the other cards. One press is one step, so one undo takes back both."""

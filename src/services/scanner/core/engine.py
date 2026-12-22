@@ -220,6 +220,7 @@ class ScanEngine:
         self._memory = _Memory()
         self._remembered: List[Known] = []
         self._forgotten: "deque[str]" = deque()     # waiting for a free moment of the process
+        self._again: set = set()                    # those of them that are taken once more
         self._confirmed: "deque[str]" = deque()
         self._late: List[Item] = []                 # answers for which no picture came, and no ``on_item``
         self._waiting = False                       # the second reader works on something
@@ -366,8 +367,10 @@ class ScanEngine:
                                   "Old scans wait until the automatic text reader is chosen again.")    # later again
             return found
 
-    def forget(self, item_id: str) -> None:
+    def forget(self, item_id: str, again: bool = False) -> None:
         """Never waits: while a picture is being read, it counts from the next one on."""
+        if again:
+            self._again.add(item_id)
         self._forgotten.append(item_id)
         if self._lock.acquire(blocking=False):
             try:
@@ -482,6 +485,7 @@ class ScanEngine:
         with self._lock:
             self._remembered = []
             self._forgotten.clear()
+            self._again.clear()
             self._confirmed.clear()
             self._late = []
             self._tell("clear")
@@ -557,8 +561,10 @@ class ScanEngine:
 
     def _forget_waiting(self) -> None:
         while self._forgotten:
-            self._command("forget", self._forgotten[0])
+            item_id = self._forgotten[0]
+            self._command("forget", item_id, item_id in self._again)
             self._forgotten.popleft()
+            self._again.discard(item_id)
 
     def _ask(self, command, *values):
         with self._busy():

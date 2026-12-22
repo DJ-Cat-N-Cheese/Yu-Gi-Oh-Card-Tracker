@@ -22,6 +22,15 @@ export function planeOf(videoWidth: number, videoHeight: number, rotation: Rotat
 /** From the cells of `follow.ts` to the upright picture. */
 export const onPlane = ({ crop }: Plane, [x, y]: Point): Point => [crop.x + (x / WIDTH) * crop.width, crop.y + (y / HEIGHT) * crop.height];
 
+/** A place of the upright picture as the camera gives it, 0 to 1 across: before it is turned clockwise by `rotation`. */
+export function inCamera({ width, height }: Plane, rotation: Rotation, [x, y]: Point): Point {
+  const [across, down] = [x / width, y / height];
+  if (rotation === 90) return [down, 1 - across];
+  if (rotation === 180) return [1 - across, 1 - down];
+  if (rotation === 270) return [1 - down, across];
+  return [across, down];
+}
+
 /** Where the plane lies in a view: whole and as large as it fits, in the middle. */
 export function placeInView({ width, height }: Plane, viewWidth: number, viewHeight: number): { left: number; top: number; scale: number } {
   const scale = Math.min(viewWidth / width, viewHeight / height);

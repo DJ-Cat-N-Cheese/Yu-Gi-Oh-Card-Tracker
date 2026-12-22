@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { HEIGHT, PlacementFollower, sharpness, SharpestPicture, WIDTH } from "./follow";
+import { GUIDE, HEIGHT, type Outline, PlacementFollower, printed, sharpness, SharpestPicture, whiteShare, WIDTH } from "./follow";
 import cases from "./follow.cases.json"; // what follow.py of the scanner core says about the same pictures
 
 /** A striped card on a table, with a hand from below. */
@@ -32,6 +32,36 @@ test("sees the same as the reference of the scanner core", () => {
   });
 });
 
+/** The same with fine print, and maybe the same card once more over it, tilted: `x2`, `y2`, `squeeze`. */
+function laidOver([kind = 1, dx = 0, dy = 0, hand = 0, light = 0, x2, y2 = 0, squeeze = 1]: number[]): Float64Array {
+  return Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => {
+    const x = at % WIDTH;
+    const y = Math.floor(at / WIDTH);
+    const put = (below: number, left: number, top: number, wide: number) => {
+      const u = (x - 67.5 - left) / wide;
+      const v = y - 93 - top;
+      if (Math.abs(u) >= 51 || Math.abs(v) >= 75) return below;
+      return 120 + 45 * Math.sin(u * (0.11 + 0.05 * kind) + kind) * Math.cos(v * (0.07 + 0.03 * kind)) + 25 * Math.sin((u + v) / (4 + kind))
+        + 14 * ((Math.floor((u + 200) / 2) + Math.floor((v + 200) / 2)) % 2);
+    };
+    let value = put(90 + 8 * Math.sin(x / 9) + 6 * Math.cos(y / 7), dx, dy, 1);
+    if (x2 !== undefined) value = put(value, x2, y2, squeeze);
+    if (hand && y > 168 - hand) value = 200 + 3 * Math.sin(x / 5);
+    return Math.floor(value + light + 0.5);
+  });
+}
+
+test.each(Object.entries(cases.moves))("moved or one more laid on it, also if it is the same, as the reference says: %s", (_, { script, placements }) => {
+  const follower = new PlacementFollower();
+  const steps = script.map((drawn) => follower.add(laidOver(drawn)));
+  expect(steps.flatMap(({ isNew, began }, number) => (isNew ? [[number, began ?? null]] : []))).toEqual(placements);
+});
+
+test("a hand is smooth and a card is printed", () => {
+  expect(printed(laidOver([2]))).toBeGreaterThan(0.9);
+  expect(printed(laidOver([2, 0, 0, 168]))).toBeLessThan(0.05);
+});
+
 test("an empty table is no card", () => {
   const follower = new PlacementFollower();
   const table = new Float64Array(WIDTH * HEIGHT).fill(120);
@@ -59,4 +89,13 @@ test("the first picture goes out soon, the next when the camera has settled, alw
   expect(pictures.take(0.5)).toBe("b");
   pictures.clear();
   expect(dropped).toEqual(["a", "c", "d"]);
+});
+
+test("white is counted on the card, wherever it lies, and not on the table beside it", () => {
+  const bright = Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => (Math.floor(at / WIDTH) >= 78 && Math.floor(at / WIDTH) < 108 ? 255 : 90));
+  expect(whiteShare(bright, GUIDE)).toBeCloseTo(0.227, 1); // 30 of the 132 lines that count
+  const below: Outline = [[16, 112], [119, 112], [119, 238], [16, 238]];
+  expect(whiteShare(bright, below)).toBe(0);
+  const table = Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => (at % WIDTH < 18 || at % WIDTH > 117 ? 255 : 247));
+  expect(whiteShare(table, GUIDE)).toBe(0);
 });

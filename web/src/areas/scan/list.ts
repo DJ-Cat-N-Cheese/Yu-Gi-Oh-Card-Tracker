@@ -176,6 +176,53 @@ export function byPack(groups: readonly Group[]): Pack[] | undefined {
   if (![...packs.values()].some(({ name }) => name !== undefined)) return undefined;
   return [...packs.values()].toSorted((a, b) => Number(a.name === undefined) - Number(b.name === undefined));
 }
+/** One line of the session on the scan page. `number`: 1 is the first card that was laid down. */
+export type SessionLine<Waiting> = { number: number; item?: Item; waiting?: Waiting };
+/** Lines one after the other that are from the same pack. The list stays in the order of laying down, so a pack can come twice. */
+export interface Run<Waiting> extends Omit<Pack, "groups"> {
+  lines: SessionLine<Waiting>[];
+}
+
+/**
+ * The session as it was laid down, the last card first. `items`: in the order of the server. `waiting`: cards that the
+ * session does not have yet, in order; each stands below those that were laid after it, also if those were known sooner.
+ * `placeOf`: when this device laid a line down, if it did. Packs only divide the list, and nothing else has a say in it.
+ */
+export function sessionLines<Waiting extends { key: string }>(items: readonly Item[], waiting: readonly Waiting[], keyOf: (id: string) => string, placeOf: (key: string) => number | undefined): Run<Waiting>[] {
+  const lines: SessionLine<Waiting>[] = [];
+  let left = waiting;
+  const add = (line: Omit<SessionLine<Waiting>, "number">) => lines.push({ ...line, number: lines.length + 1 });
+  for (const item of items) {
+    const place = placeOf(keyOf(item.id));
+    if (place !== undefined && left.length > 0) {
+      const isLater = (one: Waiting) => (placeOf(one.key) ?? Infinity) > place;
+      left.filter((one) => !isLater(one)).forEach((one) => add({ waiting: one }));
+      left = left.filter(isLater);
+    }
+    add({ item });
+  }
+  left.forEach((one) => add({ waiting: one }));
+
+  const runs: Run<Waiting>[] = [];
+  let before: string | undefined;
+  for (const line of lines) {
+    const { item } = line;
+    const product = item?.product;
+    // Where a card is from is not known before it is read: until then it stands with the one below it, where most belong.
+    const isKnown = item !== undefined && (!!product || item.state === "ready" || item.state === "saved");
+    const key = isKnown ? (product ? `${product.opening_id} ${product.pack}` : "") : before;
+    const run = runs.at(-1);
+    if (run && (key === before || before === undefined)) {
+      run.lines.unshift(line);
+      if (before === undefined && isKnown) Object.assign(run, { name: product?.name, pack: product?.pack ?? 0 });
+    } else {
+      // Named after its first card: the next ones come in above it.
+      runs.push({ key: item ? keyOf(item.id) : line.waiting!.key, name: product?.name, pack: product?.pack ?? 0, lines: [line] });
+    }
+    before = key;
+  }
+  return runs.toReversed();
+}
 export const packName = ({ name, pack }: Pick<Pack, "name" | "pack">): string => (name === undefined ? "From no product" : pack === 0 ? "In every copy" : `Pack ${pack}`);
 
 /** The cards that will be saved and what they are worth. Undefined while prices load. */
@@ -201,10 +248,25 @@ export function ago(at: string, now: number): string {
   return days === 1 ? "1 day" : `${days} days`;
 }
 
+export const nameOrState = ({ name, state }: Pick<Item, "name" | "state">): string => name ?? (state === "reading" ? "Being read" : "Not recognized");
+/** Whether yes to the only fitting printing answers everything. */
+export const canAgree = ({ fits, state }: Pick<Item, "fits" | "state">): boolean => state === "needs_review" && !!fits && fits.language !== null && fits.first_edition !== null;
+
+export const editionWord = (first: boolean | null): string | null => (first === null ? null : first ? "1st Edition" : "Unlimited");
+/** Everything yes would settle that the line does not say as certain already, in words. */
+export function agreed({ fits, set_code, open, language, first_edition: first }: Pick<Item, "fits" | "set_code" | "open" | "language" | "first_edition">, languages: readonly { id: string; label: string }[] = []): string {
+  if (!fits) return "";
+  return [
+    set_code === null && fits.set_code, fits.rarity,
+    (open.includes("language") || language !== fits.language) && (languages.find(({ id }) => id === fits.language)?.label ?? fits.language),
+    (open.includes("edition") || first !== fits.first_edition) && editionWord(fits.first_edition),
+  ].filter(Boolean).join(", ");
+}
+
 /** What is unsure, and in one word for a phone. */
 const DOUBTS: Record<NonNullable<Item["question"]>, readonly [string, string]> = {
   card: ["Card unsure", "Card?"], printing: ["Printing unsure", "Printing?"], rarity: ["Rarity unsure", "Rarity?"], artwork: ["Artwork unsure", "Artwork?"],
-  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again?", "Again?"], product: ["Which product?", "Product?"],
+  language: ["Language unsure", "Language?"], edition: ["Edition unsure", "Edition?"], possible_copy: ["Same card again, or one more?", "Again?"], product: ["Which product?", "Product?"],
 };
 export const doubtOf = ({ state, question }: Pick<Item, "state" | "question">): readonly [string, string] | undefined =>
   state === "needs_review" ? DOUBTS[question ?? "card"] : state === "reading" ? ["Reading", "Reading"] : undefined;

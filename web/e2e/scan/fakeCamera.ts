@@ -9,6 +9,8 @@ type Shows = keyof typeof SHOWS;
 interface FakeCamera {
   /** Lays a card down; null takes it away. */
   lay: (number: number | null, kind?: number) => void;
+  /** A lamp mirrors on the card as a white bar. */
+  lamp: (on: boolean) => void;
   /** Pulls the plug. */
   unplug: () => void;
   picture: (number: number, kind: number) => string;
@@ -30,6 +32,7 @@ export async function fakeCamera(page: Page, { refuse, none = false, rotation = 
       const [width, height] = turned % 180 ? [rawHeight, rawWidth] : [rawWidth, rawHeight];
       const crop = Math.min(width, (height * 9) / 16);
       const place = { x: (width - crop) / 2 + (16 / 135) * crop, y: (height - (crop * 16) / 9) / 2 + (18 / 135) * crop, width: (103 / 135) * crop, height: (150 / 135) * crop };
+      let mirrors = false;
       const draw = (context: CanvasRenderingContext2D, number: number | null, kind: number) => {
         if (turned === 90) context.setTransform(0, -1, 1, 0, 0, width);
         if (turned === 180) context.setTransform(-1, 0, 0, -1, width, height);
@@ -56,6 +59,10 @@ export async function fakeCamera(page: Page, { refuse, none = false, rotation = 
             context.fillRect(x + w * (0.08 + (0.84 * column) / columns), y + h * (0.12 + (0.68 * row) / rows), (w * 0.84) / columns + 1, (h * 0.68) / rows + 1);
           }
         }
+        if (mirrors) {
+          context.fillStyle = "#fff";
+          context.fillRect(x, y + h * 0.4, w, h * 0.07);
+        }
         for (let block = 0; block < 12; block++) {
           context.fillStyle = ((number + kind * 512) >> block) & 1 ? "#fff" : "#000";
           context.fillRect(x + w * (0.05 + block * 0.075), y + h * 0.84, w * 0.075, h * 0.06);
@@ -71,6 +78,7 @@ export async function fakeCamera(page: Page, { refuse, none = false, rotation = 
       let stream: MediaStream | undefined;
       const camera: FakeCamera = {
         lay: (number, kind = 0) => (shown = [number, kind]),
+        lamp: (on) => (mirrors = on),
         unplug: () => stream?.getTracks().forEach((track) => track.dispatchEvent(new Event("ended"))),
         picture: (number, kind) => {
           const [canvas, context] = canvasOf();
@@ -121,3 +129,6 @@ export async function pictureFile(page: Page, number: number, shows: Shows = "ca
   const address = await page.evaluate(([card, kind]) => window.fakeCamera.picture(card!, kind!), [number, SHOWS[shows]]);
   return { name: `card-${number}.png`, mimeType: "image/png", buffer: Buffer.from(address.split(",")[1]!, "base64") };
 }
+
+/** The lamp mirrors on the card, or it was moved to the side. */
+export const lamp = (page: Page, on: boolean) => page.evaluate((mirrors) => window.fakeCamera.lamp(mirrors), on);

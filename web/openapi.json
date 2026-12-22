@@ -24367,7 +24367,7 @@
           "scan"
         ],
         "summary": "Get Item Frame",
-        "description": "The camera picture of a card, or the straightened card. Private: browsers must not store it.",
+        "description": "The camera picture of a card, the straightened card, or a small one of it for a row of a list. Private: browsers must not store it.",
         "operationId": "get_item_frame_api_v1_scan_items__item_id__frame_get",
         "security": [
           {
@@ -24392,7 +24392,8 @@
             "schema": {
               "enum": [
                 "camera",
-                "card"
+                "card",
+                "row"
               ],
               "type": "string",
               "default": "camera",
@@ -34749,6 +34750,18 @@
             "type": "integer",
             "title": "Queue",
             "description": "Pictures waiting to be read"
+          },
+          "item_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Id",
+            "description": "The entry of this card, if there is one already"
           }
         },
         "type": "object",
@@ -34819,6 +34832,12 @@
             "title": "After",
             "description": "Seconds to wait for it",
             "default": 0.0
+          },
+          "lamp": {
+            "type": "boolean",
+            "title": "Lamp",
+            "description": "A lamp mirrors on the card, so its edition cannot be read: the lamp should move to the side",
+            "default": false
           },
           "undo_id": {
             "anyOf": [
@@ -46913,6 +46932,75 @@
         ],
         "title": "FirstItem",
         "description": "What the row shows a picture and a name of."
+      },
+      "FittingPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language",
+            "description": "null: has to be said"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition",
+            "description": "null: has to be said"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity",
+          "image_id",
+          "variant_id",
+          "language",
+          "first_edition"
+        ],
+        "title": "FittingPrinting",
+        "description": "The one printing that goes with everything that was read. Not chosen: a person agrees by answering with it."
       },
       "FixedCard": {
         "properties": {
@@ -63809,10 +63897,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -64000,6 +64094,17 @@
             "type": "array",
             "title": "Open",
             "description": "Everything that is not certain"
+          },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
           },
           "for_all": {
             "items": {
@@ -64438,10 +64543,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -64629,6 +64740,17 @@
             "type": "array",
             "title": "Open",
             "description": "Everything that is not certain"
+          },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
           },
           "for_all": {
             "items": {
@@ -67665,10 +67787,16 @@
             "type": "integer",
             "title": "Revision"
           },
+          "person_revision": {
+            "type": "integer",
+            "title": "Person Revision",
+            "description": "The last revision that a person made. Above it, a reading came later: an answer about the card as it was before is still taken",
+            "default": 0
+          },
           "order": {
             "type": "integer",
             "title": "Order",
-            "description": "Scan order"
+            "description": "In the order the cards were put down"
           },
           "created_at": {
             "type": "string",
@@ -67856,6 +67984,17 @@
             "type": "array",
             "title": "Open",
             "description": "Everything that is not certain"
+          },
+          "fits": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FittingPrinting"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A proposal while something is open"
           },
           "for_all": {
             "items": {
@@ -68079,9 +68218,11 @@
             "type": "string",
             "enum": [
               "change",
-              "remove"
+              "remove",
+              "take_again"
             ],
-            "title": "Action"
+            "title": "Action",
+            "description": "take_again: removed, and the card may still lie there: the next picture of it is a new card"
           },
           "items": {
             "items": {
@@ -68712,7 +68853,9 @@
                 "type": "null"
               }
             ],
-            "title": "Stack Mode"
+            "title": "Stack Mode",
+            "description": "Does nothing any more: cards on a stack and cards laid down one by one are told apart by themselves",
+            "deprecated": true
           },
           "sound": {
             "anyOf": [
@@ -68993,10 +69136,6 @@
             "type": "boolean",
             "title": "Hands Free"
           },
-          "stack_mode": {
-            "type": "boolean",
-            "title": "Stack Mode"
-          },
           "sound": {
             "type": "boolean",
             "title": "Sound"
@@ -69063,7 +69202,6 @@
           "auto_slot",
           "paused",
           "hands_free",
-          "stack_mode",
           "sound",
           "vibration",
           "rotation",

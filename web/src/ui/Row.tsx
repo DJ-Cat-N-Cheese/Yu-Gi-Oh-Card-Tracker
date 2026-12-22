@@ -36,8 +36,8 @@ interface RowProps {
   select?: { name: string; checked: boolean; onChange: (checked: boolean) => void } | undefined;
   /** What else the mouse does on the whole row, e.g. a right click. Never the only way. */
   mouse?: Pick<HTMLAttributes<HTMLElement>, "onContextMenu" | "onPointerDownCapture">;
-  /** marked: will be removed. new: just came in; the word stays. here: a link led to this one. */
-  state?: "marked" | "new" | "here" | undefined;
+  /** marked: will be removed. new: just came in; the word stays. here: a link led to this one. joined: another line turned out to be this one; it lights up once. */
+  state?: "marked" | "new" | "here" | "joined" | undefined;
 }
 
 /** One line of a list. The link is the title, but the whole row can be pressed. */

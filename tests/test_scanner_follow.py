@@ -1,10 +1,13 @@
 """A new card is noticed although the camera moves. Drawn pictures, simulated tremor."""
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 
 cv2 = pytest.importorskip("cv2")
 
-from src.services.scanner.core.follow import GUIDE, Patch, PlacementFollower, SharpestPicture, sharpness
+from src.services.scanner.core.follow import GUIDE, Patch, PlacementFollower, SharpestPicture, printed, sharpness
 
 
 def drawn(seed):
@@ -151,3 +154,35 @@ def test_the_picture_sharpest_at_the_code_is_sent_first():
         chooser.add(picture, sharpness(picture), at * .1)
     chooser.measure_again(lambda picture: sharpness(picture, area))
     assert chooser.take(5.) is soft_rest and chooser.take(9.) is soft_code and chooser.take(20.) is None
+
+
+def laid_over(card, dx=0, dy=0, hand=0, light=0, x2=None, y2=0, squeeze=1.):
+    """The picture of ``follow.test.ts``: a striped card, a hand from below, and maybe the same card over it, tilted."""
+    y, x = np.mgrid[0:240, 0:135].astype(float)
+
+    def put(cells, left, top, wide):
+        u, v = (x - 67.5 - left) / wide, y - 93 - top
+        face = (120 + 45 * np.sin(u * (.11 + .05 * card) + card) * np.cos(v * (.07 + .03 * card))
+                + 25 * np.sin((u + v) / (4 + card)) + 14 * ((np.floor((u + 200) / 2) + np.floor((v + 200) / 2)) % 2))
+        return np.where((np.abs(u) < 51) & (np.abs(v) < 75), face, cells)
+    cells = put(90 + 8 * np.sin(x / 9) + 6 * np.cos(y / 7), dx, dy, 1.)
+    if x2 is not None:
+        cells = put(cells, x2, y2, squeeze)
+    if hand:
+        cells = np.where(y > 168 - hand, 200 + 3 * np.sin(x / 5), cells)
+    return np.floor(cells + light + .5)
+
+
+MOVES = json.loads((Path(__file__).parent.parent / "web/src/areas/scan/follow.cases.json").read_text())["moves"]
+
+
+@pytest.mark.parametrize("name", MOVES)
+def test_moved_or_one_more_laid_on_it_also_if_it_is_the_same(name):
+    """``follow.test.ts`` says the same about the same pictures."""
+    follower = PlacementFollower()
+    steps = [follower.add(laid_over(*drawn)) for drawn in MOVES[name]["script"]]
+    assert [[number, step.began] for number, step in enumerate(steps) if step.new] == MOVES[name]["placements"]
+
+
+def test_a_hand_is_smooth_and_a_card_is_printed():
+    assert printed(laid_over(2)) > .9 and printed(laid_over(2, hand=168)) < .05

@@ -22,7 +22,7 @@ The core, not the page, makes sure that no card is doubled or lost:
 * Evidence never moves from one card to the next. If the name or the printed code changes although the device noticed nothing, the first such picture only makes a question and the second starts an item of its own. The one before keeps what was read of it.
 * If something was put down but looks like the card before, only nudged, the frame event says `again`: the page then offers "one more copy" for a moment (`force`). So no copy disappears without a trace.
 * The page asks once per such item. Yes: `confirm_copy(item_id)`; nothing has to be read again. No: `forget(item_id)`. Whom an item asked about is remembered after the answer, and no item ever asks about one whose own questions lead back to it. So "the same card again" to every question always leaves one item.
-* Call `forget(item_id)` after a person saved, corrected or removed an item. The card may go on lying there; it is not reported again.
+* Call `forget(item_id)` after a person saved, corrected or removed an item. The card may go on lying there; it is not reported again. With `forget(item_id, again=True)` a person takes it once more: with the next placement it is a new card, also where it lies, and it is not asked about.
 * One picture with another name in the middle of a placement is `unsure`, not an entry. The next picture decides.
 * A picture the reader could not read is tried again. If that fails too, the card stays open with the reason `not_read`. Send the same capture again or take another; nothing is counted twice.
 
@@ -35,6 +35,9 @@ The core, not the page, makes sure that no card is doubled or lost:
 | `device` | Random name the page makes up each time it loads. Without it a counter that starts again cannot be told from a late picture, and late pictures become a question instead of improving their card |
 | `placement` | The device's counter. It changes when something covered the card and the picture became still again |
 | `covered` | Largest share of the card area hidden since the last placement, 0 to 1, if the device knows it. Unknown counts as covered |
+| `began` | What the movement before this placement was, only if the page is sure: `moved` (the same card, pushed or covered by a hand: never one more, never a question) or `laid` (one more card came, also if it looks the same) |
+| `watched` | The device looked at the card without a gap since it was put down and it did not change. Whatever is read on its pictures, it is one card; another name corrects the item |
+| `item` | The id the caller already gave to this card. The core uses it for the new item, if the picture starts one |
 | `at` | Device clock in seconds, if known. Less than a second after its first picture it is the same card, still arriving |
 | `force` | The user says: this is one more copy. Several pictures of one tap share the `capture_id` and differ in `sequence` |
 
@@ -91,6 +94,8 @@ Readable set letters only change the order. They would settle more codes, but a 
 ## When to send a picture
 
 `follow.py` is the reference for the page. On 135 x 240 gray cells, about 15 times a second, it finds the remembered content of the card area again after shift, turn and change of size. So a moving hand-held camera does not look like a new card. `Step.new` starts a `placement`; `Step.covered` is the value for `meta.covered`. After the first card the server's outline (`located`) replaces the guide frame. `SharpestPicture` chooses which picture to send: the first one soon, later ones once the focus has settled, always the sharpest not sent yet. Once an answer has a `code_area`, measure the sharpness there (`sharpness(gray, area)`, `measure_again`): the artwork can be sharp while the code is not. A hand resting still on the card also starts a placement; the server finds no new card there.
+
+**Moved, or one more laid on it?** `Step.began` says it with every new placement, if it is certain. The card before is followed forwards through the movement, and the card that lies there after it backwards. A hand that pushes or straightens a card leaves most of it in view, so one of the two is found in every picture: `moved`; the same if the card lies exactly where it lay. A card that is laid down hides the one below and is itself tilted and blurred on its way: for two pictures or more neither is found, but print can be seen that lies in no picture at rest (`foreign`): `laid`, also if it is the same card again. Whatever is not clearly one or the other, such as a hand that covered everything or a little strange print, is not named: the entry stays and the page asks, nothing is joined silently. The limits stand in `follow.py`; they were chosen on recordings of real scanning. `web/src/areas/scan/follow.cases.json` keeps the page and the reference the same.
 
 ## Accuracy
 

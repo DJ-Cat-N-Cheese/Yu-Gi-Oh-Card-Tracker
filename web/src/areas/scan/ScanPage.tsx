@@ -4,10 +4,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
-import type { Library } from "../../data/library";
 import { openingQuery, openingsQuery } from "../../data/openings";
-import { type Item, itemsQuery, type ScanSession, sessionQuery, useEditionForAll, useUndoHere } from "../../data/scan";
-import { Button, ButtonLink } from "../../ui/Button";
+import { cardsOf, type Item, itemsQuery, type ScanSession, sessionQuery, useEditionForAll, useUndoHere } from "../../data/scan";
+import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Figures } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
@@ -16,31 +15,28 @@ import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
-import { List, Row } from "../../ui/Row";
 import { useArrived } from "../../ui/useArrived";
 import { useKeys } from "../../ui/useKeys";
 import { CameraView } from "./CameraView";
-import { priceOf, seen, type SettingsChange, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings, useTakeOut } from "./data";
+import { priceOf, seen, useAgree, type SettingsChange, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings, useTakeAgain, useTakeOut } from "./data";
 import { exportSession } from "./export";
 import { PAUSE } from "./icons";
 import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
-import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
 import { isSameAgain } from "./line";
-import { ago, byPack, canSayFrom, doubtOf, packName, valueOf } from "./list";
+import { valueOf } from "./list";
 import { NewCards } from "./NewCards";
 import { Pictures } from "./Pictures";
 import { useIdleHome } from "./useIdleHome";
 import { ProductPanel } from "./ProductPanel";
 import { SaveCards } from "./SaveCards";
 import { ScanSettings } from "./ScanSettings";
-import { useNow } from "./useNow";
 import { usePauseKey } from "./usePauseKey";
-import { rightClick } from "./rightClick";
-import { useScanner } from "./useScanner";
+import { SessionList, useWaiting } from "./SessionList";
+import { type Scanner, useScanner } from "./useScanner";
 import { type Target, useTarget } from "./useTarget";
 
-const RECENT = 6;
+const BONES = 6;
 
 /** Camera, what it found, and saving it. Everything else is one step away. */
 export function Component() {
@@ -61,7 +57,7 @@ export function Component() {
       <Page title="Scan" bare>
         <div className="scan-page">
           <Bone className="scan-view scan-view--bone" />
-          <LoadingRows label="Loading the session" count={RECENT} />
+          <LoadingRows label="Loading the session" count={BONES} />
         </div>
       </Page>
     );
@@ -121,7 +117,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
             <Pictures session={session} />
           </div>
         </div>
-        <SessionPanel session={session} items={items} target={target} onSettings={changeSettings} />
+        <SessionPanel session={session} items={items} target={target} onSettings={changeSettings} joined={scanner.joined} onAgain={scanner.again} />
       </div>
       <Dialog open={settingsOpen} onClose={() => setSettingsOpen(false)} title="Scan settings" actions={<Button look="main" onClick={() => setSettingsOpen(false)}>Done</Button>}>
         <ScanSettings session={session} scanner={scanner} onChange={changeSettings} />
@@ -135,16 +131,21 @@ interface PanelProps {
   items: Item[];
   target: Target;
   onSettings: (change: SettingsChange) => void;
+  joined: Scanner["joined"];
+  /** The card is taken once more; its line is gone. */
+  onAgain: (item: Item) => void;
 }
 
-function SessionPanel({ session, items, target, onSettings }: PanelProps) {
+function SessionPanel({ session, items, target, onSettings, joined, onAgain }: PanelProps) {
   const [changing, setChanging] = useState<readonly Item[]>();
   const save = useSave();
   const clear = useClear();
   const [asking, setAsking] = useState<readonly Item[]>();
   const remove = useItemsChange();
   const takeOut = useTakeOut();
-  const newestFirst = useMemo(() => items.toReversed(), [items]);
+  const agree = useAgree();
+  const again = useTakeAgain(onAgain);
+  const removeOne = (item: Item) => (item.filed ? takeOut.run(item) : remove.run({ action: "remove", items: seen([item]) }));
   const ready = useMemo(() => items.filter(({ state }) => state === "ready"), [items]);
   const { library } = target;
   // Above the cards stands what they are scanned into.
@@ -153,14 +154,14 @@ function SessionPanel({ session, items, target, onSettings }: PanelProps) {
   const opening = useQuery({ ...openingQuery(into ?? ""), enabled: into !== null });
   const arrived = useArrived(!target.arrived, openings.isLoading, opening.isLoading);
   const value = useMemo(() => valueOf(ready, (item) => priceOf(library, item)), [ready, library]);
-  const more = items.length - RECENT;
+  const count = items.length + useWaiting(items).length;
   const cleared = items.filter(({ state }) => state === "ready" || state === "saved").length;
-  if (!arrived) return <LoadingRows label="Loading the session" count={RECENT} />;
+  if (!arrived) return <LoadingRows label="Loading the session" count={BONES} />;
   return (
     <section className="scan-session" aria-labelledby="scan-session">
       <ProductPanel session={session} items={items} onSettings={onSettings} />
       <div className="scan-session-head">
-        <h2 id="scan-session">This session</h2>
+        <h2 id="scan-session">This session {count > 0 && <small className="scan-count">{cardsOf(count)}</small>}</h2>
         {items.length > 0 && (
           <MenuButton
             label="Session" entries={[
@@ -175,55 +176,18 @@ function SessionPanel({ session, items, target, onSettings }: PanelProps) {
       <NotSavedNote change={clear} />
       <NotSavedNote change={remove} />
       <NotSavedNote change={takeOut} />
-      {items.length === 0 ? <p className="scan-none">Scanned cards wait here until you save them.</p> : (
-        <Recent items={newestFirst.slice(0, RECENT)} library={library} onChange={(item) => setChanging([item])} onRemove={(item) => (item.filed ? takeOut.run(item) : remove.run({ action: "remove", items: seen([item]) }))} onFrom={(item) => setAsking([item])} />
+      <NotSavedNote change={agree} />
+      <NotSavedNote change={again} />
+      {count === 0 ? <p className="scan-none">Scanned cards wait here until you save them.</p> : (
+        <SessionList
+          items={items} library={library} joined={joined} onChange={(item) => setChanging([item])} onRemove={removeOne}
+          onAgain={again.run}
+          onFrom={(item) => setAsking([item])} onAgree={agree.run}
+        />
       )}
-      {more > 0 && <ButtonLink look="quiet" small to="/scan/session">{more} more</ButtonLink>}
       <SaveCards save={save} session={session} ready={ready} target={target} />
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} />
       <FromDialog items={asking} onClose={() => setAsking(undefined)} />
     </section>
   );
-}
-
-function Recent({ items, library, onChange, onRemove, onFrom }: { items: Item[]; library: Library | undefined; onChange: (item: Item) => void; onRemove: (item: Item) => void; onFrom: (item: Item) => void }) {
-  const now = useNow(1000);
-  const packs = useMemo(() => byPack(items.map((item) => ({ key: item.id, items: [item] }))), [items]);
-  const list = (label: string, some: readonly Item[], inPack: boolean) => (
-      <List label={label}>
-        {some.map((item) => (
-          <Row
-            key={item.id} before={<ItemThumb item={item} />} title={item.name ?? "Not recognized"} tip={itemWords(item)} onOpen={() => onChange(item)} mouse={rightClick(() => onRemove(item))}
-            detail={<><ItemPrinting item={item} library={library} /> <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} inPack={inPack} onChange={() => onFrom(item)} /></>}
-            figure={<ItemState item={item} now={now} />}
-            actions={
-              <MenuButton
-                label={`More for ${item.name ?? "this card"}`} entries={[
-                  { label: "Look and change", icon: "edit", onSelect: () => onChange(item) },
-                  ...(item.state === "needs_review" ? [{ label: "Answer in Review", icon: "check" as const, to: `/review?card=${item.id}` }] : []),
-                  ...(canSayFrom(item) ? [{ label: "From which product", icon: "sealed" as const, onSelect: () => onFrom(item) }] : []),
-                  { label: "Remove", ...(item.filed && { hint: "From the collection too" }), icon: "trash", danger: true, onSelect: () => onRemove(item) },
-                ]}
-              />
-            }
-          />
-        ))}
-      </List>
-  );
-  return (
-    <div className="scan-recent">
-      {packs ? (
-        <div className="scan-packs">
-          {packs.map((pack) => {
-            const label = [packName(pack), pack.name].filter(Boolean).join(", ");
-            return <section key={pack.key} className="scan-pack" aria-label={label}><h3>{packName(pack)} <small>{pack.name}</small></h3>{list(label, pack.groups.flatMap((group) => group.items), true)}</section>;
-          })}
-        </div>
-      ) : list("Scanned last", items, false)}
-    </div>
-  );
-}
-
-function ItemState({ item, now }: { item: Item; now: number }) {
-  return doubtOf(item) ? <ItemDoubt item={item} /> : <small>{ago(item.created_at, now)}</small>;
 }

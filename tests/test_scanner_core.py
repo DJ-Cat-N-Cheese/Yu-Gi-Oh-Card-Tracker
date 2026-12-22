@@ -251,8 +251,8 @@ def test_late_pictures_improve_their_own_card_until_the_user_took_over(table):
     first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", placement="1", **page)))[-1]
     reader.show("Clockwork Heron", CLOCK, "TSTA-EN002")
     second = items(session.add_frame(photo(cards[10000002]), FrameMeta("b", placement="2", covered=.9, **page)))[-1]
-    wrong = session.add_frame(photo(cards[10000002]), FrameMeta("c", placement="1", **page))
-    assert [(e.accepted, e.reason, e.item_id) for e in wrong] == [(False, "late", second.id)]
+    taken = session.add_frame(photo(cards[10000002]), FrameMeta("c", placement="1", **page))
+    assert {(e.accepted, e.item_id) for e in taken} == {(True, second.id)}         # it shows the card that lies there: used for that
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
     late = items(session.add_frame(photo(cards[10000001]), FrameMeta("d", placement="1", **page)))[-1]
     assert (late.id, late.state) == (first.id, "ready")
@@ -374,6 +374,18 @@ def test_a_card_still_arriving_and_the_same_card_at_rest_are_one_item(table, pau
     reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
     second = session.add_frame(photo(cards[10000001]), FrameMeta("c", placement="2", at=10. + pause, covered=.9))
     assert len({item.id for item in items(first + second)}) == count
+
+
+def test_a_card_that_cannot_be_read_right_after_another_is_not_taken_for_that_one(table):
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    first = items(session.add_frame(photo(cards[10000001]), FrameMeta("a", device="p", placement="7", at=50.)))[-1]
+    reader.show("Illegible", "smeared")
+    blank = np.full((1920, 1080), 140, np.uint8)
+    frame = session.add_frame(blank, FrameMeta("u", device="p", placement="8", at=50.7, covered=1., item="laid-8"))[0]
+    assert frame.item_id == "laid-8" != first.id
+    pushed = session.add_frame(blank, FrameMeta("v", device="p", placement="9", at=51., covered=1., item="laid-9", began="moved"))[0]
+    assert pushed.item_id == "laid-8"
 
 
 def test_a_nudge_without_a_hand_over_the_card_is_the_same_card(table):
@@ -2077,3 +2089,126 @@ def test_the_installed_app_uses_the_helper_it_brings_along(tmp_path, monkeypatch
     assert readers.AppleVisionReader.command(str(tmp_path / "models")) is None
     (tmp_path / "text_reader").write_text("program")
     assert readers.AppleVisionReader.command(str(tmp_path / "models")) == [str(tmp_path / "text_reader")]
+
+
+def test_a_picture_under_an_old_name_completes_the_card_that_lies_there(table):
+    """The page may use a name twice. Six good pictures were once thrown away, and the card kept its question."""
+    session, reader, cards = table
+    phone = dict(device="phone")
+    lay(session, reader, cards, B, "1", covered=.9, **phone)
+    reader.show(A[0], A[1])                                                         # without a code
+    opened = items(session.add_frame(photo(cards[10000001]), FrameMeta("open", placement="2", covered=.9, **phone)))[-1]
+    assert opened.state == "needs_review"
+    reader.show(*A)
+    done = [event for name in "xy" for event in session.add_frame(photo(cards[10000001]), FrameMeta(name, placement="1", **phone))]
+    assert (items(done)[-1].id, items(done)[-1].set_code.value) == (opened.id, A[2]) and len(session._known) == 2
+
+
+def test_two_alike_in_a_row_keep_their_own_late_pictures(table):
+    session, reader, cards = table
+    first, second = (items(lay(session, reader, cards, A, n, covered=.9, device="p", began="laid"))[-1] for n in "12")
+    late = session.add_frame(photo(cards[10000001]), FrameMeta("late", placement="1", device="p"))
+    assert first.id != second.id and late[0].item_id == first.id
+
+
+def test_the_device_knows_that_the_card_was_only_moved_or_that_one_more_was_laid_on_it(table):
+    session, reader, cards = table
+    lay(session, reader, cards, B, "0", covered=.9, device="p")
+    first = items(lay(session, reader, cards, A, "1", covered=.9, device="p"))[-1]
+    moved = [e for n in "234" for e in lay(session, reader, cards, A, n, covered=1., device="p", began="moved")]
+    assert {event.item_id for event in moved} == {first.id} and not any(event.again for event in moved)
+    assert session.add_frame(photo(cards[10000001]), FrameMeta("late", placement="2", device="p"))[0].item_id == first.id
+    second = items(lay(session, reader, cards, A, "5", covered=.4, device="p", began="laid"))[-1]
+    assert second.id != first.id and (second.state, second.repeats) == ("ready", None)
+    asked = items(lay(session, reader, cards, A, "6", covered=.9, device="p"))[-1]
+    assert (asked.reason, asked.repeats) == ("same_card", second.id)
+
+
+def test_a_card_that_is_seen_clearly_is_never_taken_for_the_one_below_it(table):
+    session, reader, cards = table
+    first = items(lay(session, reader, cards, A, "1", covered=.9, device="p"))[-1]
+    wrong = items(lay(session, reader, cards, B, "2", covered=.9, device="p", began="moved"))[-1]
+    assert first.id != wrong.id and (first.name, wrong.name) == (A[0], B[0])
+
+
+def test_a_card_that_nobody_touched_is_never_two_whatever_is_read(table):
+    session, reader, cards = table
+    reader.show(*B)
+    blank = np.full((1920, 1080), 140, np.uint8)
+    wrong = items(session.add_frame(blank, FrameMeta("a", placement="1", watched=True)))[-1]
+    session._known[wrong.id].certain = False
+    reader.show(*A)
+    right = [e for name in "bcd" for e in session.add_frame(photo(cards[10000001]), FrameMeta(name, placement="1", watched=True))]
+    item = items(right)[-1]
+    assert (item.id, item.name, item.set_code.value) == (wrong.id, A[0], A[2]) and len(session._known) == 1
+    reader.show(*A2)                                                                 # and another code is a question, not a card
+    for name in "efg":
+        session.add_frame(photo(cards[10000001]), FrameMeta(name, placement="1", watched=True))
+    assert len(session._known) == 1
+
+
+def test_a_card_gets_the_id_the_app_gave_it_unless_that_is_taken(table):
+    session, reader, cards = table
+    first = items(lay(session, reader, cards, A, "1", covered=.9, item="mine"))[-1]
+    second = items(lay(session, reader, cards, B, "2", covered=.9, item="mine"))[-1]
+    assert first.id == "mine" != second.id
+
+
+# -- a card that a person takes once more -------------------------------
+
+@pytest.fixture
+def desk(catalog, tmp_path):
+    """The recognition and the scan session together; ``lay`` sends a picture as the page does."""
+    from src.services.scan_core import ScanCore
+    from src.services.scan_session import ScanSession as Session
+
+    reader = ScriptedReader()
+    core = ScanSession(catalog, reader, str(tmp_path), new_id=iter(f"item-{n}" for n in range(1, 99)).__next__)
+    engine = SimpleNamespace(status="ready", details=lambda: {"status": "ready", "message": None, "reader": "test"}, picture=lambda item_id: SimpleNamespace(jpeg=b""),
+                             stop=lambda: None, catalog_changed=lambda: None, **{name: getattr(core, name) for name in ("add_frame", "forget", "remember", "clear")})
+    english = [record(10000001, "Lantern Keeper Ondra", LANTERN, [("TSTA-EN001", "Super Rare"), ("TSTB-EN044", "Common")])]
+    session = Session(str(tmp_path / "session"), str(tmp_path / "frames"), start_worker=False,
+                      core=ScanCore(SimpleNamespace(_cards_cache={"en": english}), make_engine=lambda *a, **k: engine))
+    card, count = photo(picture_of(10000001, tmp_path)), iter(range(1, 99))
+
+    def lay(placement, *times, **meta):
+        for at in times:
+            number = next(count)
+            jpeg = cv2.imencode(".jpg", card)[1].tobytes()
+            assert session.submit(f"c{number}", jpeg, {"placement": placement, "card": True, "at": at, "watched": True, "sequence": number, **meta}, "phone")["accepted"]
+            while session.step():
+                pass
+        session.settle()
+        return [item for item in session.state.items.values() if item.state != "removed"]
+    return SimpleNamespace(session=session, reader=reader, lay=lay)
+
+
+@pytest.mark.parametrize("again", [{}, {"covered": 1.0, "began": "laid"}])
+@pytest.mark.parametrize("readable", [True, False])
+def test_an_unread_card_that_is_taken_again_has_a_line(desk, readable, again):
+    desk.reader.show("Smeared", "nothing that any card says")
+    desk.reader.whole *= 2
+    (unread,) = desk.lay("a.1", 10., 11.)
+    desk.session.remove([unread.id], again=True)
+    if readable:
+        desk.reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    (item,) = desk.lay("a.2", 20., 21., 22., **again)
+    assert item.id != unread.id and (item.name == "Lantern Keeper Ondra") == readable
+
+
+def test_a_known_card_that_is_taken_again_is_not_asked_about_its_removed_line(desk):
+    desk.reader.show("Lantern Keeper Ondra", LANTERN, edition=False)
+    (first,) = desk.lay("a.1", 10., 11., 12.)
+    desk.session.remove([first.id], again=True)
+    desk.reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    (item,) = desk.lay("a.2", 20., 21., 22.)
+    assert item.id != first.id and item.question != "possible_copy"
+    desk.lay("a.1", 12.5)                       # a late picture of before
+    assert len([one for one in desk.session.state.items.values() if one.state != "removed"]) == 1
+
+
+def test_a_card_that_is_only_removed_does_not_come_back(desk):
+    desk.reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-EN001")
+    (first,) = desk.lay("a.1", 10., 11.)
+    desk.session.remove([first.id])
+    assert desk.lay("a.1", 12., 13.) == []

@@ -51,9 +51,27 @@
 .scan-session-head > .figures, .scan-session-head > .bone { grid-column: 1 / -1; }
 .scan-figures-bone { width: 170px; height: 22px; }
 .scan-none { color: var(--mute); }
-.scan-session > .btn--quiet { justify-self: start; margin-left: -13px; color: var(--act); }
-.scan-recent .row small, .scan-all .row small { white-space: normal; }
-.scan-recent .row:first-child { animation: row-in var(--d-move) var(--e-out); }
+.scan-count { margin-left: 6px; color: var(--mute); font-size: var(--t-small); font-weight: var(--w-text); font-variant-numeric: tabular-nums; }
+.scan-list .row small, .scan-all .row small { white-space: normal; }
+/* Beside the camera the list scrolls, so that the picture stays in view; Save stays below it. */
+.scan-list { position: relative; overflow-anchor: none; } /* SessionList.tsx keeps the place, in Safari too */
+.scan-list-pack { padding: 14px 0 4px; }
+.scan-list-pack h3 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; font-size: var(--t-body); }
+.scan-list-pack small { color: var(--mute); font-weight: var(--w-text); overflow-wrap: anywhere; }
+.scan-list-end { height: 1px; }
+.scan-list .scan-number { flex: none; min-width: 2ch; margin-right: -5px; color: var(--mute); font-size: var(--t-tiny); font-variant-numeric: tabular-nums; text-align: right; }
+@media (min-width: 700px) {
+  .scan-session { display: flex; flex-direction: column; max-height: calc(100dvh - var(--scan-above, 150px)); }
+  .scan-session > * { flex: none; }
+  .scan-session > .scan-list { flex: 0 1 auto; min-height: min(340px, 50dvh); overflow-y: auto; overscroll-behavior: contain; margin: 0 -10px; padding: 0 10px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .scan-list--live > .row { transition: opacity var(--d-move) var(--e-out), translate var(--d-move) var(--e-out); }
+  @starting-style { .scan-list--live > .row { opacity: 0; translate: 0 -10px; } }
+}
+.scan-fits { color: var(--act); }
+.scan-list .num > .btn { position: relative; z-index: 1; } /* above the link of the row */
+.scan-no-menu { flex: none; width: 40px; }
 .scan-printing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; vertical-align: middle; }
 .scan-stamp { display: none; }
 .scan-doubt { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
@@ -130,6 +148,7 @@
   .scan-buttons kbd { display: none; }
   .scan-notes { order: 4; }
   .scan-session, .scan-page > .loading { order: 5; }
+  .scan-session > .scan-list { order: 1; } /* Save stands above it: the list can be long */
   .scan-wide { display: none; }
   .scan-all-top > .figures { flex: 1 1 100%; }
   .scan-bar > .input { flex: 1 1 0; }
