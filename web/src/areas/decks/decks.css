@@ -1,6 +1,7 @@
 /* The deck list */
 .decks-top { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .decks-top > .input { flex: 0 1 380px; }
+.decks-notes:not(:has(.note)) { position: absolute; }
 .decks-dot { display: inline-block; width: 10px; height: 10px; margin-right: 7px; border-radius: 3px; }
 .decks-folder { display: flex; align-items: center; gap: var(--s4); min-height: var(--h); }
 .decks-folder > p { margin: 0; color: var(--mute); }
@@ -16,6 +17,7 @@
 .deck-cover img { position: absolute; top: -28%; left: -14%; width: 128%; }
 .deck-what { min-width: 0; }
 .deck-name { display: flex; align-items: center; gap: 2px; }
+.deck--selecting .deck-name { gap: 9px; }
 .deck-link { overflow-wrap: anywhere; color: var(--ink); font-size: var(--t-head); font-weight: var(--w-strong); text-decoration: none; }
 .deck-star { position: relative; z-index: 1; display: grid; place-items: center; width: 30px; height: 30px; flex: none; padding: 0; border: 0; background: none; color: var(--mute); cursor: pointer; }
 .deck-star svg { width: 15px; }
@@ -62,11 +64,16 @@
 .deck--tile :is(.deck-rules, .deck-own) { grid-column: 2; }
 .deck--tile .deck-do { grid-area: 1 / 3; }
 .deck--tile .deck-do > :first-child { display: none; }
+.deck--selecting .check::after { content: ""; position: absolute; inset: 0; z-index: 2; cursor: pointer; }
 .deck--on { border-color: var(--act); background: var(--tint); }
 @media (max-width: 699px) {
   .decks-top > .input { flex: 1 1 100%; }
-  .decks-sort { overflow: hidden; max-width: 34vw; text-overflow: ellipsis; white-space: nowrap; }
-  .decks--tiles { grid-template-columns: minmax(0, 1fr); }
+  .decks-import { display: none; }
+  .decks-folders .chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
+  .decks-folders .chips > * { flex: none; }
+  .decks-sort { display: none; }
+  .decks--tiles { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .deck--tile .deck-rules:not(:has(.deck-verdict--warn)), .deck--tile .deck-share { display: none; }
   .deck:not(.deck--tile) { grid-template-columns: 46px minmax(0, 1fr) auto; }
   .deck:not(.deck--tile) :is(.deck-in, .deck-rules, .deck-own, .deck-broken) { grid-area: auto / 2 / auto / 4; }
   .deck:not(.deck--tile) .deck-do { grid-area: 1 / 3; }

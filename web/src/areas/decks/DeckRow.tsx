@@ -23,11 +23,11 @@ export function DeckRow({ deck, tiles, select, entries, onFavorite, onTag }: Dec
   const { display_name: name, summary, favorite, tags } = deck;
   const place = `${folderName(deck.folder)}, changed ${changedDay(deck.updated_at)}`;
   return (
-    <li className={["deck", tiles && "deck--tile", select?.checked && "deck--on"].filter(Boolean).join(" ")}>
+    <li className={["deck", tiles && "deck--tile", select && "deck--selecting", select?.checked && "deck--on"].filter(Boolean).join(" ")}>
       <Cover id={deck.cover_card_id} name={name} />
       <div className="deck-what">
         <span className="deck-name">
-          {select ? <Tick name={name} checked={select.checked} onChange={select.onChange} /> : <Link className="deck-link" to={deckAddress(deck)}>{name}</Link>}
+          {select ? <><Tick name={name} checked={select.checked} onChange={select.onChange} /><b className="deck-link">{name}</b></> : <Link className="deck-link" to={deckAddress(deck)}>{name}</Link>}
           <button type="button" className="deck-star" aria-label={`Favourite: ${name}`} aria-pressed={favorite} data-tip={favorite ? "Remove from favourites" : "Add to favourites"} onClick={onFavorite}><Icon name={STAR} /></button>
         </span>
         <span className="deck-counts" data-tip="Main, Extra and Side Deck">

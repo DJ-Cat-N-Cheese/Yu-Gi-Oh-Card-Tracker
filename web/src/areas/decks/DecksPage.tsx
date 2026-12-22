@@ -191,14 +191,18 @@ export function Component() {
       intro={decksCounted(decks.length)}
       actions={
         <>
-          <Button onClick={() => setOpen({ what: "new", from: "file" })}>Import</Button>
+          <span className="decks-import"><Button onClick={() => setOpen({ what: "new", from: "file" })}>Import</Button></span>
           <Button look="main" onClick={() => setOpen({ what: "new", from: "empty" })}><Icon name="plus" />New deck</Button>
         </>
       }
     >
       {problem && <Note kind="warn">{problem}</Note>}
       {error && <Note kind="warn" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may be out of date. {messageOf(error)}</Note>}
-      {[favorite, duplicate, remove].map((change, index) => <NotSavedNote key={index} change={change} />)}
+      <div className="decks-notes">
+        <NotSavedNote change={favorite} />
+        <NotSavedNote change={duplicate} />
+        <NotSavedNote change={remove} />
+      </div>
       <div className="decks-top">
         <SearchInput label="Search decks" value={typed} onChange={search} />
         <MenuButton label={`Sort: ${SORTS[filter.sort]}`} entries={(Object.keys(SORTS) as Sort[]).map((sort) => ({ label: SORTS[sort], checked: sort === filter.sort, onSelect: () => setSort(sort) }))}>
@@ -211,9 +215,9 @@ export function Component() {
           options={[{ value: "tiles", label: <><Icon name="tiles" /><span className="sr">Tiles</span></> }, { value: "list", label: <><Icon name="list" /><span className="sr">List</span></> }]}
         />
         <Button small onClick={() => setChosen(chosen ? undefined : new Set())}>{chosen ? "Done selecting" : "Select"}</Button>
-        <MenuButton label="More" entries={[undo, { label: "Import from a link", icon: "download", onSelect: () => setOpen({ what: "new", from: "link" }) }]} />
+        <MenuButton label="More" entries={[undo, { label: "Import a file", icon: "file", onSelect: () => setOpen({ what: "new", from: "file" }) }, { label: "Import from a link", icon: "download", onSelect: () => setOpen({ what: "new", from: "link" }) }]} />
       </div>
-      <Chips label="Folders">
+      <div className="decks-folders"><Chips label="Folders">
         <Chip on={filter.view === "all"} onChange={() => show("all")}>All {decks.length}</Chip>
         <Chip on={filter.view === "favorites"} icon={STAR} onChange={(on) => show(on ? "favorites" : "all")}>Favourites {favorites}</Chip>
         {folders.map((folder) => (
@@ -224,7 +228,7 @@ export function Component() {
         ))}
         <Chip on={typeof filter.view === "object" && here === NO_FOLDER} onChange={(on) => show(on ? { folder: NO_FOLDER } : "all")}>{folderName(NO_FOLDER)} {loose}</Chip>
         <Button look="quiet" small onClick={() => setOpen({ what: "folder", parent: here })}><Icon name="plus" />Folder</Button>
-      </Chips>
+      </Chips></div>
       {current && (
         <div className="decks-folder">
           <p>{current.description}</p>

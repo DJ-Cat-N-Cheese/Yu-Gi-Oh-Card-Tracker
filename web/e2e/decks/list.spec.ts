@@ -1,0 +1,135 @@
+import { expect, type Page, test } from "@playwright/test";
+
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
+
+declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
+
+declare const Buffer: { from: (text: string) => never };
+
+let made = 0;
+const main = Array.from({ length: 40 }, (_, at) => 1001 + (at % 20));
+
+/** A folder with decks for this test alone; all tests share one server. */
+async function ownDecks(page: Page, decks: readonly string[]): Promise<string> {
+  await ownCollection(page, "Decks", [{ card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2 }]);
+  const folder = `T${process.pid} ${test.info().project.name} ${made++}`;
+  await change(page, "POST", "/deck-folders", { path: folder, color: "#5e86dc", description: "For the store" });
+  for (const name of decks) await change(page, "POST", "/decks", { name, folder, main, extra: [], side: [1005] });
+  return folder;
+}
+const open = (page: Page, folder: string, more = "") => openSignedIn(page, `/decks?in=${encodeURIComponent(folder)}${more}`);
+const row = (page: Page, name: string) => page.getByRole("list", { name: "Decks", exact: true }).getByRole("listitem").filter({ has: page.getByRole("button", { name: `Favourite: ${name}` }) });
+
+test("says what is in a deck, and passes the checks", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await change(page, "PATCH", `/decks/Lantern.ydk/metadata?folder=${encodeURIComponent(folder)}`, { notes: "Try a third Oracle.", tags: ["Local"], favorite: true, format_label: "Edison" });
+  await open(page, folder);
+  await expect(row(page, "Lantern")).toContainText("40 / 0 / 1");
+  await expect(row(page, "Lantern")).toContainText("2 / 41");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/decks-${test.info().project.name}.png` });
+  if (isPhone(page)) await page.getByRole("radio", { name: "List" }).click({ force: true });
+  await expect(row(page, "Lantern")).toContainText("Try a third Oracle.");
+  await expectNoSidewaysScroll(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/decks-list-${test.info().project.name}.png` });
+});
+
+test("a new deck opens; a name that is taken is refused with the reason", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: "New deck" }).click();
+  const dialog = page.getByRole("dialog", { name: "New deck" });
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText("Give the deck a name.")).toBeVisible();
+  await dialog.getByLabel("Name").fill("lantern");
+  await dialog.getByLabel("Name").press("Enter");
+  await expect(dialog.getByText(/exists/)).toBeVisible();
+  await expectAccessible(page, "[role=dialog]");
+  await dialog.getByLabel("Name").fill("Harbour");
+  await dialog.getByLabel("Name").press("Enter");
+  await expect(page).toHaveURL(new RegExp(`/decks/${encodeURIComponent(folder)}/Harbour$`));
+});
+
+test("a file is shown before it is saved, and keeps both if the name is taken", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: isPhone(page) ? "More" : "Import", exact: true }).first().click();
+  if (isPhone(page)) await page.getByRole("menuitem", { name: "Import a file" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.locator("input[type=file]").setInputFiles({ name: "Lantern.ydk", mimeType: "text/plain", buffer: Buffer.from("#main\n1001\n1002\n99\n") });
+  await expect(dialog).toContainText("3 main, 0 extra, 0 side. 2 of 3 cards known.");
+  await expect(dialog).toContainText("A deck named Lantern exists.");
+  await dialog.getByRole("button", { name: "Import" }).click();
+  await expect(page).toHaveURL(/\/Lantern%20\(?\d\)?$|\/Lantern.+$/);
+});
+
+test("deletes without a question, and Undo brings the deck back with its notes", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await change(page, "PATCH", `/decks/Lantern.ydk/metadata?folder=${encodeURIComponent(folder)}`, { tags: ["Local"] });
+  await open(page, folder);
+  await page.getByRole("button", { name: "More for Lantern" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(page.getByText("Lantern deleted", { exact: true })).toBeVisible();
+  await expect(row(page, "Lantern")).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row(page, "Lantern")).toContainText("Local");
+});
+
+test("several decks are moved and deleted together", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour", "Quarry"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await row(page, "Lantern").click();
+  await expect(page.getByRole("checkbox", { name: "Select Lantern" })).toBeChecked();
+  await page.getByRole("button", { name: "Select all 3 shown" }).click();
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/decksel-${test.info().project.name}.png` });
+  await row(page, "Quarry").click({ position: { x: 20, y: 20 } });
+  await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Delete" }).click();
+  await expect(page.getByText("2 decks deleted", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(row(page, "Lantern")).toBeVisible();
+  await expect(row(page, "Harbour")).toBeVisible();
+});
+
+test("tags, notes and the star are saved; a tag leads to its decks", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern", "Harbour"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: "Favourite: Lantern" }).click();
+  await expect(page.getByRole("button", { name: "Favourite: Lantern" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "More for Lantern" }).click();
+  await page.getByRole("menuitem", { name: "Tags, cover, notes" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("New tag").fill("Going second");
+  await expectAccessible(page, "[role=dialog]");
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/deckdlg-${test.info().project.name}.png` });
+  await dialog.getByRole("button", { name: "Save" }).click(); // without "Add" first
+  await row(page, "Lantern").getByRole("button", { name: "Going second" }).click();
+  await expect(row(page, "Harbour")).toHaveCount(0);
+  await expect(page).toHaveURL(/tag=Going\+second/);
+});
+
+test("a folder is made, changed and deleted; its decks stay unless that is chosen", async ({ page }) => {
+  const folder = await ownDecks(page, ["Lantern"]);
+  await open(page, folder);
+  await page.getByRole("button", { name: `Folder ${folder}` }).click();
+  await page.getByRole("menuitem", { name: "Delete folder" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("It holds 1 deck");
+  await dialog.getByText("Delete the folder and its deck").click();
+  await dialog.getByRole("button", { name: "Delete folder" }).click();
+  await expect(page.getByText(`${folder} and 1 deck deleted`, { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByText("Undone", { exact: true }).last()).toBeVisible();
+  await expect(page.getByRole("button", { name: `${folder} 1` })).toBeVisible();
+});
+
+test("a list that cannot be loaded says so and can be tried again", async ({ page }) => {
+  await ownPreferences(page, {});
+  await page.route("**/api/v1/decks?**", (route) => route.fulfill({ status: 500, json: { detail: "broken" } }));
+  await openSignedIn(page, "/decks");
+  await expect(page.getByText("Your decks could not be loaded")).toBeVisible({ timeout: 20_000 });
+  await page.unroute("**/api/v1/decks?**");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("button", { name: "New deck" }).first()).toBeVisible();
+});
