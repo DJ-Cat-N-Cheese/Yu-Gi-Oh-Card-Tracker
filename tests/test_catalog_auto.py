@@ -62,7 +62,7 @@ def env(tmp_path, monkeypatch):
     web = Web(copy.deepcopy(UPSTREAM))
     client = SourceClient(SourceStore(str(tmp_path / "sources")), settings(), web, sleep)
     updates = CatalogUpdates(client, service, PrintingStore(str(tmp_path / "catalog")), lambda: TODAY)
-    owned = SimpleNamespace(cards=set(), printings=set())
+    owned = SimpleNamespace(cards=set(), printings=cu.Owned())
     monkeypatch.setattr(updates, "_references", lambda: (owned.cards, owned.printings))
     monkeypatch.setattr(updates, "printings_in_collections", lambda: owned.printings)
     e = SimpleNamespace(service=service, web=web, updates=updates, owned=owned, store=updates.store, tmp=tmp_path)
@@ -219,7 +219,7 @@ def test_undo_keeps_what_is_in_use_or_changed_since(env):
                        + [_card(9, "Ninth", [("Epsilon", "EPS-EN009", "Common")]),
                           _card(10, "Tenth", [("Epsilon", "EPS-EN010", "Common")])])["languages"]["en"]["update_id"]
     new = next(s for s in _view(env.service)[1]["card_sets"] if s["set_code"] == "EPS-EN001")
-    env.owned.printings.add(new["variant_id"])
+    env.owned.printings.ids.add(new["variant_id"])
     env.owned.cards.add(9)
     run(env.service.update_card_fields(10, {"desc": "Mine"}))
     result = run(env.updates.undo(update_id))
@@ -238,7 +238,9 @@ def test_references_read_collections_and_decks_and_fail_loudly(env, monkeypatch,
     fake = SimpleNamespace(list_collections=lambda: ["x.json"], load_collection=lambda _: collection,
                            decks_dir=str(tmp_path / "decks"))
     monkeypatch.setattr(cu, "persistence", fake)
-    assert CatalogUpdates._references(env.updates) == ({7, 42, 43}, {"v7"})
+    cards, printings = CatalogUpdates._references(env.updates)
+    assert cards == {7, 42, 43} and printings.ids == {"v7"}
+    assert printings.has(7, {"variant_id": "of the catalog", "set_code": "a-1", "set_rarity": "Common"})
 
     def broken(_):
         raise ValueError("damaged")
@@ -311,7 +313,7 @@ def test_random_edits_and_updates_keep_every_promise(env, seed):
             for s in card["card_sets"]:
                 if rng.random() < 0.3:
                     held.setdefault((card["id"], s["variant_id"]), True)
-                    env.owned.printings.add(s["variant_id"])
+                    env.owned.printings.ids.add(s["variant_id"])
                     env.owned.cards.add(card["id"])
         action = rng.choice(["source", "source", "edit", "rarity", "add", "delete", "undo", "rename", "restart"])
         cid = rng.choice(sorted(view))
@@ -711,7 +713,7 @@ def test_a_printing_from_one_source_says_so_until_the_other_agrees(env):
     assert marks["GAM-EN041"] is None and marks["GAM-EN042"] == marks["GAM-EN043"] == "yugipedia"
     questions = {q["set_code"]: q for q in env.updates.questions() if q["kind"] == "unlisted"}
     assert "other source lists Common" in questions["GAM-EN042"]["reason"] and "any more" in questions["GAM-EN043"]["reason"]
-    env.owned.printings.add(questions["GAM-EN042"]["variant_id"])
+    env.owned.printings.ids.add(questions["GAM-EN042"]["variant_id"])
     done = run(env.updates.accept([q["id"] for q in questions.values()]))
     assert done["applied"] == 1 and done["skipped"][0]["reason"] == "a collection has copies of it"
     assert "GAM-EN043" not in _marks(env) and "GAM-EN042" in _marks(env)
@@ -784,7 +786,7 @@ def test_guard_an_undo_that_would_lose_something_is_refused(env, monkeypatch):
 
 def test_guard_a_new_card_whose_printing_is_owned_stays(env):
     update_id = env.go(copy.deepcopy(UPSTREAM) + [_card(9, "Ninth", [("Epsilon", "EPS-EN009", "Common")])])["languages"]["en"]["update_id"]
-    env.owned.printings.add(_view(env.service)[9]["card_sets"][0]["variant_id"])  # known by its printing only
+    env.owned.printings.ids.add(_view(env.service)[9]["card_sets"][0]["variant_id"])  # known by its printing only
     assert run(env.updates.undo(update_id))["kept"][0]["card_id"] == 9 and 9 in _reloaded(env.service)
 
 

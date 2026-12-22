@@ -135,6 +135,16 @@ test("a new ban list goes back, and a refused one is taken over after a look", a
   await window.getByRole("button", { name: "Undo" }).click();
   await expect(changed.filter({ hasText: "TCG ban list" })).toContainText("Undone");
   await expect(window).toBeHidden();
+  // It does not return by itself, but by hand.
+  await page.route("**/ban-lists/bl-1/take-over", (route) => {
+    bans = BANS;
+    return route.fulfill({ json: { undo_id: "bl-9" } });
+  });
+  await page.getByRole("button", { name: /TCG ban list/ }).click();
+  await window.getByRole("button", { name: "Use again" }).click();
+  await expect(page.locator(".toast-text").first()).toHaveText("The list is used again");
+  await expect(window).toHaveCount(0);
+  await expect(changed.filter({ hasText: "TCG ban list" })).not.toContainText("Undone");
 
   await expect(page.getByText("Genesys ban list not taken over:")).toBeVisible();
   await page.getByRole("button", { name: "Look" }).click();

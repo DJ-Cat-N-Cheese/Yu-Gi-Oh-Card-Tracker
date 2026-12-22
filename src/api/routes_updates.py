@@ -669,7 +669,7 @@ async def ban_list_update(list_id: str, offset: int = Query(0, ge=0), limit: int
 
 @router.post("/updates/ban-lists/{list_id}/take-over", response_model=BanListTaken, dependencies=ADMIN)
 async def take_ban_list_over(list_id: str, body: TakeOverIn) -> Any:
-    """Uses a list that was refused, after the owner has looked at it."""
+    """Uses a list that was refused, after the owner has looked at it, or one that was taken back."""
     return {"undo_id": await _change(banlist_service.take_over, list_id, body.date)}
 
 

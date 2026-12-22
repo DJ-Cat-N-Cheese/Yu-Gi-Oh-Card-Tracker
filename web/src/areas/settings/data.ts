@@ -38,6 +38,12 @@ export const restoredQuery = queryOptions({
   queryFn: ({ signal }) => take(api.GET("/api/v1/backup/restored", { signal })),
 });
 
+/** Said before a backup is made: the photos of scanned cards that wait for a look are private, and in it. */
+export const photosQuery = queryOptions({
+  queryKey: ["settings", "backup-photos"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/backup/check", { params: { query: { images: false } }, signal })),
+});
+
 const localDay = (iso: string): string => {
   const time = new Date(iso);
   return `${time.getFullYear()}-${String(time.getMonth() + 1).padStart(2, "0")}-${String(time.getDate()).padStart(2, "0")}`;

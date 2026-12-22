@@ -187,4 +187,5 @@ def _back(data: str, journal: Dict[str, Any]) -> None:
         os.replace(old, data)
     _move_some(journal["move"], new, data)
     forget(data)
-    shutil.rmtree(new, ignore_errors=True)
+    if not journal.get("keep_new"):  # then it is the only copy of its data
+        shutil.rmtree(new, ignore_errors=True)

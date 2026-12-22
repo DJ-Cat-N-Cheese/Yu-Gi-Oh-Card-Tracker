@@ -3986,7 +3986,7 @@ export interface paths {
         put?: never;
         /**
          * Take Ban List Over
-         * @description Uses a list that was refused, after the owner has looked at it.
+         * @description Uses a list that was refused, after the owner has looked at it, or one that was taken back.
          */
         post: operations["take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post"];
         delete?: never;
@@ -4280,6 +4280,27 @@ export interface paths {
         get: operations["last_restore_api_v1_backup_restored_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/backup/go-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go Back
+         * @description Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.
+         *     The data of now is kept in a folder in its turn, so this can be taken back as well.
+         */
+        post: operations["go_back_api_v1_backup_go_back_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4977,6 +4998,17 @@ export interface components {
              */
             problems: string[];
             /**
+             * Photos
+             * @description Photos of scanned cards that wait for a look; they are in it
+             * @default 0
+             */
+            photos: number;
+            /**
+             * Photo Bytes
+             * @default 0
+             */
+            photo_bytes: number;
+            /**
              * Left Out
              * @description Files whose names a restore would refuse, so they are not in it
              */
@@ -5534,7 +5566,10 @@ export interface components {
             typeline?: string[] | null;
             /** Race */
             race?: string | null;
-            /** Atk */
+            /**
+             * Atk
+             * @description -1: a question mark on the card
+             */
             atk?: number | null;
             /** Def */
             def?: number | null;
@@ -7247,7 +7282,10 @@ export interface components {
             typeline?: string[] | null;
             /** Race */
             race?: string | null;
-            /** Atk */
+            /**
+             * Atk
+             * @description -1: a question mark on the card
+             */
             atk?: number | null;
             /** Def */
             def?: number | null;
@@ -8466,6 +8504,14 @@ export interface components {
             points: number;
             /** Limit */
             limit: number | null;
+        };
+        /** GoBack */
+        GoBack: {
+            /**
+             * Id
+             * @description Of the last restore, from `GET /backup/restored`
+             */
+            id: string;
         };
         /** HandTraps */
         HandTraps: {
@@ -12050,9 +12096,10 @@ export interface components {
             at: string;
             /**
              * Mode
+             * @description `back`: went back to the data from before a restore
              * @enum {string}
              */
-            mode: "replace" | "merge";
+            mode: "replace" | "merge" | "back";
             /**
              * Ok
              * @description Every file of the backup is there with its size
@@ -12078,6 +12125,12 @@ export interface components {
              * @description The folder with the data from before, seen from the folder in which `data` is
              */
             kept_in?: string | null;
+            /**
+             * Can Go Back
+             * @description `POST /backup/go-back` can use this folder
+             * @default false
+             */
+            can_go_back: boolean;
         };
         /** Restored */
         Restored: {
@@ -14472,6 +14525,22 @@ export interface components {
              * @description Of the newest list; null: there is none
              */
             cards_before: number | null;
+        };
+        /**
+         * WaitingGoBack
+         * @description OpenYuGi starts again and goes back to the data from before.
+         */
+        WaitingGoBack: {
+            /**
+             * Id
+             * @description `GET /backup/restored` has the result under this id
+             */
+            id: string;
+            /**
+             * Restarts
+             * @description False: OpenYuGi cannot start itself again here; somebody has to do it
+             */
+            restarts: boolean;
         };
         /** WaitingImport */
         WaitingImport: {
@@ -26334,6 +26403,48 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LastRestore"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    go_back_api_v1_backup_go_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GoBack"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WaitingGoBack"];
                 };
             };
             /** @description The request was refused */

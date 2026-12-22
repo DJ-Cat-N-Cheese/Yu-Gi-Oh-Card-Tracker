@@ -14,7 +14,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Progress } from "../../ui/Progress";
 import { say } from "../../ui/say";
-import { type Checked, countsOf, effectOf, madeQuery, type Mode, restoredQuery, sendBackup, type Waiting } from "./data";
+import { type Checked, countsOf, effectOf, madeQuery, type Mode, photosQuery, restoredQuery, sendBackup, type Waiting } from "./data";
 
 export function Backup() {
   return (
@@ -30,6 +30,7 @@ const SHOWN = 5;
 function Download() {
   const [images, setImages] = useState(true);
   const before = useQuery(madeQuery).data;
+  const photos = useQuery(photosQuery).data;
   const make = useMutation({
     mutationFn: () => take(api.GET("/api/v1/backup/check", { params: { query: { images } } })),
     onSuccess: ({ problems }) => {
@@ -47,6 +48,7 @@ function Download() {
       <h3 id="settings-backup-get">Download</h3>
       <p className="small">Everything but passwords and keys, in one file.</p>
       <CheckBox label="With card pictures (large)" checked={images} onChange={({ target }) => setImages(target.checked)} />
+      {photos !== undefined && photos.photos > 0 && <p className="small">With {photos.photos === 1 ? "the photo of 1 scanned card" : `the photos of ${photos.photos.toLocaleString("en-US")} scanned cards`} that you have yet to check ({Math.max(0.1, photos.photo_bytes / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 })} MB).</p>}
       <Button look="main" busy={make.isPending} onClick={() => make.mutate()}><Icon name="download" />Download backup</Button>
       <div role="alert">
         {make.error && <Note kind="bad">{messageOf(make.error)}</Note>}
@@ -67,6 +69,7 @@ function Restore() {
   const [sent, setSent] = useState(0);
   const [mode, setMode] = useState<Mode>("replace");
   const [asking, setAsking] = useState(false);
+  const [goingBack, setGoingBack] = useState(false);
   const [waiting, setWaiting] = useState<{ id?: string; byHand: boolean }>();
   const last = useQuery(restoredQuery).data?.last;
   // A restored backup loads the page anew; it is still here only if that failed.
@@ -79,6 +82,14 @@ function Restore() {
       setAsking(false);
       setFile(undefined);
       check.reset();
+      setWaiting({ ...(saved && { id: saved.id }), byHand: saved?.restarts === false });
+    },
+  });
+  const back = useChange({
+    send: ({ id }: { id: string }, once) => take(api.POST("/api/v1/backup/go-back", { body: { id }, headers: once })),
+    refreshes: ["settings"],
+    onSaved: (saved) => {
+      setGoingBack(false);
       setWaiting({ ...(saved && { id: saved.id }), byHand: saved?.restarts === false });
     },
   });
@@ -95,9 +106,9 @@ function Restore() {
       <h3 id="settings-restore">Restore</h3>
       {isWaiting && (waiting.byHand ? <Note kind="warn"><b>Start OpenYuGi again now.</b> The backup is restored then.</Note> : <Progress label="Restoring. OpenYuGi starts again by itself" done={0} total={undefined} text="" />)}
       {!isWaiting && !plan && last && (
-        <Note kind={last.ok ? "good" : "bad"}>
-          <b>{last.ok ? "Restored" : "Not restored"} {timeWords(last.at)}{last.ok ? `: ${(last.files ?? 0).toLocaleString("en-US")} ${last.files === 1 ? "file" : "files"}.` : `. ${last.error}.`}</b>
-          {last.kept_in ? ` The data from before is in the folder ${last.kept_in}.` : !last.ok && !last.files && last.mode === "replace" && " Nothing was changed."}
+        <Note kind={last.ok ? "good" : "bad"} action={last.can_go_back && <Button small onClick={() => setGoingBack(true)}><Icon name="undo" />Go back to the data from before</Button>}>
+          <b>{last.ok ? (last.mode === "back" ? "Went back" : "Restored") : last.mode === "back" ? "Did not go back" : "Not restored"} {timeWords(last.at)}{last.ok ? `: ${(last.files ?? 0).toLocaleString("en-US")} ${last.files === 1 ? "file" : "files"}.` : `. ${last.error}.`}</b>
+          {last.kept_in ? ` The data from before is in the folder ${last.kept_in}.` : !last.ok && !last.files && last.mode !== "merge" && " Nothing was changed."}
         </Note>
       )}
       {!isWaiting && !plan && !check.isPending && <FileDrop label="Choose a backup" hint="It is checked first. Nothing changes yet." accept=".zip" onFiles={([chosen]) => chosen && choose(chosen)} />}
@@ -123,6 +134,15 @@ function Restore() {
           </div>
         </>
       )}
+      <Dialog
+        open={goingBack}
+        onClose={() => !back.busy && setGoingBack(false)}
+        title="Go back to the data from before?"
+        actions={<><Button disabled={back.busy} onClick={() => setGoingBack(false)}>Cancel</Button><Button look="confirm" busy={back.busy} onClick={() => last && back.run({ id: last.id })}>Go back now</Button></>}
+      >
+        <p>Everything becomes as it was before that. The data of now is kept too, so you can change your mind again. OpenYuGi starts again by itself, and every open page is loaded again.</p>
+        <NotSavedNote change={back} />
+      </Dialog>
       <Dialog
         open={asking}
         onClose={() => !restore.busy && setAsking(false)}

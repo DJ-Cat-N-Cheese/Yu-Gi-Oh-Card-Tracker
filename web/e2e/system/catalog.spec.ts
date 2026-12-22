@@ -240,6 +240,17 @@ test("a card comes by link, with only the chosen printings", async ({ page }) =>
   expect(asked).toEqual({ url: "https://yugipedia.com/wiki/Harbor_Owl", language: "en", printings: [{ set_code: "HRB-EN001", set_rarity: "Common" }] });
 });
 
+test("the address opens Add by link, for a card or a set, and closing takes it out", async ({ page }) => {
+  for (const [add, kind] of [["link", "Card"], ["set", "Set"]] as const) {
+    await open(page, { add, view: "sets" });
+    const window = page.getByRole("dialog", { name: "Add by link" });
+    await expect(window.getByRole("radio", { name: kind })).toBeChecked();
+    await window.getByRole("button", { name: "Close" }).first().click();
+    await expect(window).toBeHidden();
+    await expect(page).toHaveURL(/\/catalog\?view=sets$/);
+  }
+});
+
 test("a picture is pasted, and text on the clipboard is no picture", async ({ page }) => {
   const { id } = await ownCard(page);
   await open(page, { view: "cards", card: `${id}` });

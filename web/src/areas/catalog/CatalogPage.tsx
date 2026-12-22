@@ -1,7 +1,7 @@
 import "./catalog.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture, printingId, setPicture } from "../../data/addresses";
@@ -58,7 +58,6 @@ export function Component() {
   const own = useQuery(ownQuery).data;
   const address = useAddressFilter(FIXED);
   const { params, typed, search } = address;
-  const [adding, setAdding] = useState(false);
   const undo = useUndoEntry();
   const isWide = useMedia(SIDE_BY_SIDE);
   const asked = params.get("view") ?? "";
@@ -70,6 +69,7 @@ export function Component() {
   /** The address of the same list with something else opened beside it. */
   const to = (open: { card?: number; printing?: string; set?: string; view?: View }): string => {
     const next = new URLSearchParams(params);
+    next.delete("add");
     for (const key of ["card", "printing", "set"] as const) {
       if (open[key] === undefined) next.delete(key);
       else next.set(key, String(open[key]));
@@ -87,7 +87,7 @@ export function Component() {
   }
   const actions = (
     <>
-      <Button onClick={() => setAdding(true)}><Icon name="plus" />Add by link</Button>
+      <Button onClick={() => address.put({ add: "link" })}><Icon name="plus" />Add by link</Button>
       <MenuButton label="More" entries={[undo]} />
     </>
   );
@@ -122,7 +122,7 @@ export function Component() {
         {(isWide || !isOpen) && list}
         {editor || (isWide && <div className="catalog-nothing"><Empty icon="edit" title="Choose something to change" /></div>)}
       </div>
-      <AddByLink open={adding} onClose={() => setAdding(false)} />
+      <AddByLink from={params.get("add") ?? undefined} onClose={() => address.put({ add: undefined })} />
     </Page>
   );
 }

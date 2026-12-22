@@ -223,20 +223,27 @@ class BanlistService:
             self._save_records(records)
         raise BanListRefused(problem)
 
-    def _written_over(self, family: str) -> Optional[Dict[str, Any]]:
-        """The change that put the newest list in the place of another one of the same day."""
+    def _written_over(self, family: str) -> List[Dict[str, Any]]:
+        """The changes that put the newest list in the place of another one of the same day, the last one first."""
         newest = self._newest(family)
-        return next((c for c in self._records()["changes"] if newest and c["family"] == family and not c["undone"] and c["before"]
-                     and c["after"] == newest[1] and c["before"].get("cards") != c["after"]["cards"]), None)
+        found: List[Dict[str, Any]] = []
+        there = newest[1] if newest else None
+        for change in reversed(self._records()["changes"]):
+            if (there and change["family"] == family and not change["undone"] and change["before"] and change["after"] == there
+                    and change["before"].get("cards") != there["cards"]):
+                found.append(change)
+                there = change["before"]
+        return found
 
     def _give_later_day(self, family: str, date: Optional[str]) -> None:
         """The cards were new before their day was on Konami's page, so they stand under the day of the list before
         them. Now that it is there, both lists get their own file."""
         with lock_for(self.records_path):
             early = self._written_over(family)
-            if early and date and date > early["after"]["date"]:
-                self._change(family, date, early["after"]["cards"], early["before"].get("cards") or {})
-                self.undo(early["id"])
+            if early and date and date > early[0]["after"]["date"]:
+                self._change(family, date, early[0]["after"]["cards"], early[-1]["before"].get("cards") or {})
+                for change in early:
+                    self.undo(change["id"])
 
     # what changed, and the way back ----------------------------------------------------
 
@@ -341,10 +348,19 @@ class BanlistService:
         return self._lines(newest[1].get("cards") if newest else None, records["waiting"][family]["cards"])
 
     def take_over(self, list_id: str, date: Optional[str] = None) -> str:
-        """The owner has looked at a refused list and wants it. Returns the id for :meth:`undo`."""
-        family = list_id.removeprefix("wait-")
+        """The owner wants a list that was refused, or one that was taken back. Returns the id for :meth:`undo`."""
         with lock_for(self.records_path):
-            one = self._records()["waiting"].get(family)
+            records = self._records()
+            change = next((c for c in records["changes"] if c["id"] == list_id and c["undone"]), None)
+            if change:
+                after = change["after"]
+                family, one = change["family"], {"cards": after["cards"], "date": None if after.get("date_is") == "seen" else after["date"]}
+                now_used = self._newest(family)
+                if now_used and now_used[1].get("cards") == one["cards"]:
+                    raise BanListRefused("This list is in use already")
+            else:
+                family = list_id.removeprefix("wait-")
+                one = records["waiting"].get(family)
             if one is None:
                 raise LookupError("This ban list is not known any more")
             day = date or one["date"]

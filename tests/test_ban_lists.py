@@ -369,3 +369,34 @@ def test_over_http(world, api):
     assert again.status_code == 409 and again.json()["code"] == "already_undone"
     assert api.post("/api/v1/updates/ban-lists/wait-Goat/take-over", json={}).status_code == 404
     assert api.told == [("changes", "changed", {"areas": ["updates"]})] * 2
+
+
+def test_a_list_that_changed_twice_before_its_day_gives_the_old_day_its_first_cards(world):
+    world.fetch()
+    before = world.files()
+    for limit in ("Semi-Limited", "Forbidden"):
+        world.site.cards["TCG"]["1"] = limit
+        world.fetch()
+    world.site.day = "2027-01-15"
+    world.fetch()
+    assert _cards(world, DAY)["1"] == "Limited" and _cards(world, "2027-01-15")["1"] == "Forbidden"
+    assert world.files()[f"TCG_{DAY}.json"] == before[f"TCG_{DAY}.json"]
+    world.service.undo(world.service.changes()[0]["id"])
+    assert world.files() == before
+
+
+def test_a_list_that_was_taken_back_can_be_used_again(world):
+    world.fetch()
+    before = world.files()
+    world.site.cards["TCG"]["1"] = "Forbidden"
+    world.fetch()
+    after, change = world.files(), world.service.changes()[0]
+    with pytest.raises(LookupError):  # it is in use
+        world.service.take_over(change["id"])
+    world.service.undo(change["id"])
+    again = world.service.take_over(change["id"])
+    assert world.files() == after
+    with pytest.raises(bans.BanListRefused, match="in use already"):
+        world.service.take_over(change["id"])
+    world.service.undo(again)
+    assert world.files() == before

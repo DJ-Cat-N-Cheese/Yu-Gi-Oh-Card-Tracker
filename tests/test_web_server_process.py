@@ -333,6 +333,16 @@ def test_after_a_restore_nobody_sees_or_saves_old_data(process):
         status, answer, _ = _ask(process, method, "/api/v1/collections", body, old_page)
         assert (status, answer["code"]) == (409, "data_replaced")
     assert not (process.folder / "data" / "collections" / "FromAnOldPage.json").exists()
+
+    for there, gone in (("Later", "\n"), ("Old", "Later")):  # back, and forward again
+        name = headers["X-OpenYuGi-Data"]
+        status, waiting, _ = _ask(process, "POST", "/api/v1/backup/go-back", json.dumps({"id": last["id"]}).encode())
+        assert status == 202 and waiting["restarts"], waiting
+        _, _, headers = _until(process, lambda status, _, headers: status == 200 and headers["X-OpenYuGi-Data"] != name)
+        names = json.dumps(_ask(process, "GET", "/api/v1/collections")[1])
+        assert there in names and gone not in names
+        last = _ask(process, "GET", "/api/v1/backup/restored")[1]["last"]
+        assert last["ok"] and last["mode"] == "back" and last["id"] == waiting["id"] and last["can_go_back"]
     assert "Traceback" not in process.log()
     process.server.send_signal(signal.SIGTERM)  # still the same process for whoever started it
     assert process.server.wait(30) in (0, -signal.SIGTERM)

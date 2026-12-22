@@ -63,3 +63,9 @@ export function artworkWords({ printings, cards }: Library, printing: number): s
   const number = images.indexOf(printings.image[printing] ?? images[0]!);
   return images.length > 1 && number >= 0 ? `artwork ${number + 1}` : "";
 }
+
+/** The language of card texts from Settings, with which the text begins. */
+export const textLanguageQuery = queryOptions({
+  queryKey: ["settings", "app"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/settings", { signal })),
+});

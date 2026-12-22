@@ -154,8 +154,9 @@ test("a key is made, shown once, and revoked", async ({ page }) => {
 });
 
 test("a key whose answer was lost is not made twice", async ({ page }) => {
-  const name = `Lost ${test.info().project.name}`;
+  const name = `Lost ${test.info().project.name} ${test.info().repeatEachIndex}`;
   await openSignedIn(page, "/settings?tab=keys");
+  await expect(page.locator("[aria-busy=true]")).toHaveCount(0); // the button moves when the keys are there
   await page.route("**/api/v1/keys", async (route) => {
     if (route.request().method() !== "POST") return route.fallback();
     await route.fetch();
@@ -243,6 +244,38 @@ test("a backup is checked before anything changes, and restored once although th
   await expect(part(page).getByText("Nothing was changed.")).toBeVisible();
 });
 
+test("the way back after a restore, asked for once and sent once", async ({ page }) => {
+  await signIn(page);
+  const last = { id: "r1", at: new Date().toISOString(), mode: "replace", ok: true, error: null, files: 12, mismatched: [], kept_in: "data.pre-restore-1", can_go_back: true };
+  let now: object = last;
+  await page.route("**/api/v1/backup/restored", (route) => route.fulfill({ json: { last: now } }));
+  await page.route("**/api/v1/backup/check?*", (route) => route.fulfill({ json: { problems: [], left_out: [], photos: 3, photo_bytes: 1_240_000 } }));
+  const sent: unknown[] = [];
+  await page.route("**/api/v1/backup/go-back", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { id: "r2", restarts: true } });
+  });
+  await openSignedIn(page, "/settings?tab=backup");
+  await expect(part(page).getByText(/^With the photos of 3 scanned cards .*\(1\.2 MB\)/)).toBeVisible();
+  await part(page).getByRole("button", { name: "Go back to the data from before" }).click();
+  const window = page.getByRole("dialog", { name: "Go back to the data from before?" });
+  await expect(window).toContainText("The data of now is kept too");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "go-back");
+  await window.getByRole("button", { name: "Go back now" }).click();
+  await expect(part(page).getByText("Restoring. OpenYuGi starts again by itself")).toBeVisible();
+  expect(sent).toEqual([{ id: "r1" }]);
+  now = { ...last, id: "r2", mode: "back" };
+  let away = true;
+  await page.route("**/api/v1/session", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "Restoring, please wait.", code: "restarting" } }) : route.fallback()));
+  await page.evaluate(() => dispatchEvent(new Event("offline")));
+  await expect(page.getByText("Restoring, please wait.", { exact: true })).toBeVisible();
+  away = false;
+  await expect(part(page).getByText(/^Went back/)).toBeVisible({ timeout: 15_000 });
+  await expect(part(page).getByRole("button", { name: "Go back to the data from before" })).toBeVisible(); // and forward again
+});
+
 test("a page from before a restore is loaded again, whatever it does next", async ({ page }) => {
   await openSignedIn(page, "/settings?tab=general");
   await expect(part(page).getByRole("switch", { name: "Cardmadillo visits" })).toBeEnabled();
@@ -263,4 +296,26 @@ test("old change logs are added once", async ({ page }) => {
   await openSignedIn(page, "/settings?tab=data");
   await part(page).getByRole("button", { name: "Add to the history" }).click();
   await expect(part(page).getByText(/^(There are no old change logs\.|[\d,]+ lines? added)/)).toBeVisible();
+});
+
+test("the text of a card begins with the language from Settings", async ({ page }) => {
+  await page.route("**/api/v1/app/manifest*", async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    await route.fulfill({ response: answer, json: { ...body, catalog: { ...body.catalog, languages: ["en", "de"] } } });
+  });
+  await page.route("**/api/v1/settings", async (route) => {
+    const answer = await route.fetch();
+    const body = await answer.json();
+    await route.fulfill({ response: answer, json: { ...body, app: { ...body.app, language: "de" } } });
+  });
+  const asked: string[] = [];
+  page.on("request", (request) => {
+    const language = /\/app\/catalog\/.*texts.*?(en|de)\b/.exec(request.url())?.[1];
+    if (language) asked.push(language);
+  });
+  await openSignedIn(page, "/cards/1002");
+  await page.getByRole("tab", { name: "Card text" }).click();
+  await expect(page.getByRole("radio", { name: "German" })).toBeChecked();
+  expect(asked).not.toContain("en");
 });

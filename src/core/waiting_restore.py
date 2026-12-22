@@ -83,7 +83,8 @@ def give_name(folder: str) -> None:
 
 # ------------------------------------------------------------------ before the restart
 def put(bundle: str, data_dir: str, mode: str, legacy: bool, actor: Dict[str, Any]) -> str:
-    """Take the checked ``bundle`` for the next start. Returns the id under which :func:`result` answers. From now on
+    """Take the checked ``bundle`` for the next start. With the mode ``back`` it is the name of the folder with the data
+    from before, as in the last result. Returns the id under which :func:`result` answers. From now on
     this process holds the lock. ``Busy``: a backup is waiting already."""
     lock = alone(data_dir, 0.0)
     lock.__enter__()
@@ -101,10 +102,11 @@ def _put(bundle: str, data_dir: str, mode: str, legacy: bool, actor: Dict[str, A
     shutil.rmtree(folder, ignore_errors=True)
     os.mkdir(folder, 0o700)
     try:
-        shutil.move(bundle, os.path.join(folder, BUNDLE))
+        if mode != "back":
+            shutil.move(bundle, os.path.join(folder, BUNDLE))
         restore = uuid.uuid4().hex
         # Last, and all at once: without it nothing is restored.
-        _write(os.path.join(folder, HOW), {"id": restore, "mode": mode, "legacy": legacy, "actor": actor, "tries": 0})
+        _write(os.path.join(folder, HOW), {"id": restore, "mode": mode, "legacy": legacy, "actor": actor, "tries": 0, **({"folder": bundle} if mode == "back" else {})})
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -218,7 +220,8 @@ def _carry_out(data_dir: str) -> None:
                 if how["tries"] > MOST_TRIES:
                     raise backup_service.BackupError("OpenYuGi was stopped each time while it restored the backup")
             with acting_as(Actor(**how["actor"])):
-                report = backup_service.restore_alone(os.path.join(folder, BUNDLE), data_dir, how["mode"], how["legacy"], how["id"])
+                report = (backup_service.go_back_alone(data_dir, how["folder"], how["id"]) if how["mode"] == "back" else
+                          backup_service.restore_alone(os.path.join(folder, BUNDLE), data_dir, how["mode"], how["legacy"], how["id"]))
             answer.update(ok=report["verified"], files=report["restored_files"], mismatched=report["mismatched"])
             if not report["verified"]:
                 answer["error"] = "Not every file is as it is in the backup"

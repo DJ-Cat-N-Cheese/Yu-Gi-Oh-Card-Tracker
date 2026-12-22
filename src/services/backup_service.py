@@ -25,6 +25,7 @@ import tempfile
 import time
 import unicodedata
 import zipfile
+import zlib
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from itertools import chain
@@ -49,7 +50,7 @@ BACKUPS_DIR_NAME = "backups"
 # Never in a bundle, never overwritten by a restore: secrets and machine-local state.
 SECRET_NAMES = frozenset({".storage_secret", "api_keys.json", ".api_keys.json.lock", "config.json"})
 # sources: the last downloads of public files, fetched again when missing. Collected prices do travel.
-LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME, "sources", "review_queue.json.frames", "idempotency"})
+LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME, "sources", "idempotency"})
 # The overlay's safety copy (#591) is rebuilt from overlay.json after a restore; signed-in
 # browsers belong to this instance (matched by path: a collection may be called "sessions").
 LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "sessions.json", waiting_restore.NAME_FILE})
@@ -67,6 +68,8 @@ TOTALS, STATED_LINKS = "prices/collection_totals.json", "prices/recorded_links.j
 # Left out of bundles: the app builds them from the recorded days and the product lists.
 REBUILT = frozenset({"prices/links.json.gz", "prices/current.json.gz", "prices/values_state.json"})
 PRODUCT_LISTS = tuple(f"sources/{name}.json.gz" for name in ("cardmarket_singles", "cardmarket_sealed", "tcgplayer_products"))
+# The photos of the cards that wait for a look: private (``src/services/review_frames.py``), each called like its card.
+REVIEW_QUEUE, REVIEW_PHOTOS = "review_queue.json", "review_queue.json.frames"
 # Moved from the old data/ into the restored one: secrets and local-only folders.
 CARRY_OVER = (".storage_secret", "sessions.json", "api_keys.json", ".api_keys.json.lock", ".nicegui", BACKUPS_DIR_NAME)
 
@@ -533,8 +536,8 @@ def verify_bundle(bundle_path: str) -> Dict[str, Any]:
                 with bundle.open(info) as handle:
                     for chunk in iter(lambda: handle.read(CHUNK), b""):
                         digest.update(chunk)
-            except (zipfile.BadZipFile, OSError, EOFError) as exc:
-                errors.append(f"unreadable: {rel} ({exc})")
+            except (zipfile.BadZipFile, zlib.error, OSError, EOFError) as exc:
+                errors.append(f"is damaged: {rel} ({exc})")
                 continue
             if digest.hexdigest() != item.get("sha256"):
                 errors.append(f"checksum mismatch: {rel}")
@@ -666,6 +669,37 @@ def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:
     if resting:
         save(SOURCE_STATUS, resting)
     return copied, more_rates
+
+
+def review_photos(data_dir: str) -> List[str]:
+    try:
+        folder = os.path.join(data_dir, REVIEW_PHOTOS)
+        return [os.path.join(folder, name) for name in sorted(os.listdir(folder)) if name.endswith(".jpg")]
+    except OSError:
+        return []
+
+
+def _keep_review_photos(data_dir: str, staging: str) -> None:
+    """Older backups have the open cards without their photos: take those that are still here."""
+    try:
+        with open(os.path.join(staging, REVIEW_QUEUE), encoding="utf-8") as handle:
+            queue = handle.read()
+    except (OSError, ValueError):
+        return
+    for path in review_photos(data_dir):
+        name = os.path.basename(path)
+        target = os.path.join(staging, REVIEW_PHOTOS, name)
+        if name.removesuffix(".jpg") in queue and not os.path.lexists(target):
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            shutil.copy2(path, target)
+
+
+def _make_photos_private(data_dir: str) -> None:
+    folder = os.path.join(data_dir, REVIEW_PHOTOS)
+    if os.path.isdir(folder):
+        os.chmod(folder, 0o700)
+        for path in review_photos(data_dir):
+            os.chmod(path, 0o600)
 
 
 def _keep_price_series(data_dir: str, other: str, report: Dict[str, Any]) -> int:
@@ -810,6 +844,7 @@ def _add_missing(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
             work_done.note_saved()  # a later file can still fail
             report["restored_files"] += 1
             report["restored_bytes"] += item["size"]
+        _make_photos_private(data_dir)
         report["kept_price_days"] = _keep_price_series(data_dir, aside, report)
         _keep_recorded(data_dir, aside, report, live_first=True)
 
@@ -834,25 +869,70 @@ def _prepare_new(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: st
             MIGRATIONS[version](staging, manifest)
         move: List[str] = []
         if os.path.exists(data_dir):
-            report["kept_price_files"], report["more_rates"] = _keep_price_days(data_dir, staging)
-            report["kept_price_days"] = _keep_price_series(staging, data_dir, report)
-            _keep_recorded(staging, data_dir, report, live_first=False)
-            for rel in PRODUCT_LISTS:  # without them no card has a value until they are fetched again
-                if os.path.isfile(os.path.join(data_dir, rel)):
-                    os.makedirs(os.path.join(staging, "sources"), exist_ok=True)
-                    shutil.copy2(os.path.join(data_dir, rel), os.path.join(staging, rel))
-            for name in (*CARRY_OVER, *(() if manifest.get("include_images", True) else (IMAGE_CACHE_DIR,))):
-                source = os.path.join(data_dir, name)
-                if os.path.isdir(source) and not os.path.islink(source):
-                    move.append(name)  # gigabytes are not copied
-                elif os.path.lexists(source):
-                    shutil.copy2(source, os.path.join(staging, name), follow_symlinks=False)
+            _keep_review_photos(data_dir, staging)
+            move = _take_along(data_dir, staging, report, manifest.get("include_images", True))
+        _make_photos_private(staging)
         waiting_restore.give_name(staging)
         return data_swap.begin(data_dir, staging, data_swap.folder_for_old(data_dir, _precise_stamp()), move,
                                restore=restore, restored_files=report["restored_files"], report=report)
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+
+
+def _take_along(data_dir: str, staging: str, report: Dict[str, Any], has_images: bool) -> List[str]:
+    """What the new data gets from the present one: secrets, and what cannot be fetched again. Returns the folders that
+    are moved instead of copied."""
+    report["kept_price_files"], report["more_rates"] = _keep_price_days(data_dir, staging)
+    report["kept_price_days"] = _keep_price_series(staging, data_dir, report)
+    _keep_recorded(staging, data_dir, report, live_first=False)
+    for rel in PRODUCT_LISTS:  # without them no card has a value until they are fetched again
+        if os.path.isfile(os.path.join(data_dir, rel)):
+            os.makedirs(os.path.join(staging, "sources"), exist_ok=True)
+            shutil.copy2(os.path.join(data_dir, rel), os.path.join(staging, rel))
+    move = []
+    for name in (*CARRY_OVER, *(() if has_images else (IMAGE_CACHE_DIR,))):
+        source = os.path.join(data_dir, name)
+        if os.path.isdir(source) and not os.path.islink(source):
+            move.append(name)  # gigabytes are not copied
+        elif os.path.lexists(source):
+            shutil.copy2(source, os.path.join(staging, name), follow_symlinks=False)
+    return move
+
+
+def kept_folder(data_dir: str, shown: Optional[str]) -> Optional[str]:
+    """The folder with the data from before that the result of a restore names, if it is still there and complete enough
+    to be used."""
+    folder = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(data_dir)), *(shown or "").split("/")))
+    beside = os.path.dirname(data_swap.folder_for_old(data_dir, "x"))
+    return folder if shown and os.path.dirname(folder) == beside and os.path.isdir(folder) and not os.path.islink(folder) else None
+
+
+def go_back_alone(data_dir: str, shown: str, restore: str) -> Dict[str, Any]:
+    """Swap the data with the folder that a restore has kept, by the same swap. The present data is kept in its turn.
+    For whoever holds the lock, like :func:`restore_alone`."""
+    data_dir = os.path.abspath(data_dir)
+    swap = data_swap.read(data_dir)
+    if swap is None:
+        folder = kept_folder(data_dir, shown)
+        if folder is None:
+            raise BackupError("The folder with the data from before is not there any more")
+        report: Dict[str, Any] = {"mode": "back"}
+        move = _take_along(data_dir, folder, report, os.path.isdir(os.path.join(folder, IMAGE_CACHE_DIR)))
+        waiting_restore.give_name(folder)
+        local = _local_files(folder)
+        report.update(restored_files=len(local), counts=entity_counts(local), current_counts=entity_counts(_local_files(data_dir)))
+        swap = data_swap.begin(data_dir, folder, data_swap.folder_for_old(data_dir, _precise_stamp()), move, keep_new=True,
+                               restore=restore, restored_files=len(local), report=report)
+    data_swap.forward(data_dir, swap)
+    report = swap["report"]
+    from src.core.audit import AuditLog  # noqa: PLC0415
+
+    old = os.path.basename(data_swap.paths(data_dir, swap)["old"])
+    AuditLog(os.path.join(data_dir, "audit")).record(
+        "backup", shown, "restore", before=report["current_counts"], after=report["counts"], source="system",
+        summary="Went back to the data from before a restore", metadata={"pre_restore_backup": old})
+    return {**report, "verified": True, "mismatched": []}
 
 
 def _finish(bundle_path: str, data_dir: str, report: Dict[str, Any], convert_legacy: bool) -> Dict[str, Any]:

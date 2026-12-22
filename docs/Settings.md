@@ -128,7 +128,7 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
 - **Download backup**: one zip with `manifest.json` (format version, app version, every file with
   size and sha256, counts per entity) and everything under `data/`: collections and storage
   photos, decks and folders, card databases and `overlay.json`, prices, banlists, sets, flags,
-  scans, history and legacy changelogs. Card images are optional (on by default). Never included:
+  scans, the photos of scanned cards that wait for a look, history and legacy changelogs. Card images are optional (on by default). Never included:
   `config.json`, `data/sessions.json`, `data/api_keys.json` and its lock, `data/.storage_secret` and
   `.nicegui/` of earlier versions,
   `data/backups/` and the local overlay safety copies (`overlay.last-good.json`, `db/pre_overlay/`).
@@ -162,6 +162,8 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   everything stays as it was and this page says why. Only one process restores at a time: a second start waits until
   the first one is gone. A restore that was stopped at any moment, also by a power cut, is finished by the next start; the
   data is then all from before or all from the backup, never a mixture (*Only add missing files* adds the rest).
+  **Go back to the data from before**, beside the result, swaps the two again in the same way, as often as you like: the
+  data you leave is kept in a folder each time. Sessions, keys, pictures and prices recorded meanwhile stay.
   If `data/` is a volume of its own, as with Docker, the old data is kept inside it, in `data/.restore/before-<time>/`.
   On Windows the restart is not tested.
 - API (admin key): `GET /api/v1/backup/check?images=true|false` (whether one can be made, and what it would leave out),

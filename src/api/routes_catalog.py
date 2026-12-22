@@ -62,11 +62,11 @@ class CardFieldsUpdate(BaseModel):
     desc: Optional[str] = None
     typeline: Optional[List[str]] = None
     race: Optional[str] = None
-    atk: Optional[int] = None
-    def_: Optional[int] = Field(None, alias="def")
-    level: Optional[int] = None
-    scale: Optional[int] = None
-    linkval: Optional[int] = None
+    atk: Optional[int] = Field(None, ge=-1, description="-1: a question mark on the card")
+    def_: Optional[int] = Field(None, ge=-1, alias="def")
+    level: Optional[int] = Field(None, ge=0, le=13)
+    scale: Optional[int] = Field(None, ge=0, le=13)
+    linkval: Optional[int] = Field(None, ge=0, le=8)
     linkmarkers: Optional[List[str]] = None
     attribute: Optional[str] = None
     archetype: Optional[str] = None
@@ -79,6 +79,21 @@ class CustomCardCreate(CardFieldsUpdate):
     name: str = Field(..., min_length=1)
     type: str = Field(..., min_length=1)
     card_images: List[ApiCardImage] = []
+
+    @field_validator("card_images")
+    @classmethod
+    def _addresses(cls, images: List[ApiCardImage]) -> List[ApiCardImage]:
+        for image in images:
+            for address in (image.image_url, image.image_url_small, image.image_url_cropped):
+                _web_address(address)
+        return images
+
+
+def _web_address(value: Optional[str]) -> Optional[str]:
+    """It becomes a link on a page, or is fetched: nothing but an ordinary address of a website."""
+    if value and not re.fullmatch(r"https://[^\s/?#@]+\.[^\s/?#@]+(?:[/?#]\S*)?", value):
+        raise ValueError("must begin with https://")
+    return value
 
 
 def _required_text(value: Optional[str]) -> Optional[str]:
@@ -112,6 +127,8 @@ class VariantUpdate(BaseModel):
     set_rarity: Optional[str] = Field(None, min_length=1)
     image_id: Optional[int] = None
     cardmarket_url: Optional[str] = None
+
+    _address = field_validator("cardmarket_url")(classmethod(lambda cls, v: _web_address(v)))
 
 
 class PrefixRename(BaseModel):
@@ -778,7 +795,7 @@ async def get_card_entry(card_id: int, language: str = Depends(_language)) -> An
     if card is None and entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database")
     return {"card": card, "languages": languages, **edited_parts(entry),
-            "in_collections": None if used is None else [s.variant_id for s in (card.card_sets if card else []) if s.variant_id in used]}
+            "in_collections": None if used is None else [s.variant_id for s in (card.card_sets if card else []) if used.has(card_id, s.model_dump(include={"variant_id", "set_code", "set_rarity"}))]}
 
 
 PICTURE_FORM = {"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {"type": "object", "properties": {

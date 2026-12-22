@@ -1,10 +1,11 @@
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
+import { sayWithUndo } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Select } from "../../ui/Field";
@@ -109,6 +110,7 @@ function LeftOutList() {
 }
 
 function Detail({ change, onDone }: { change: Change; onDone: () => void }) {
+  const client = useQueryClient();
   const { id, parts, what, isUndone } = change;
   const { data, error, refetch, hasNextPage, fetchNextPage, isFetchingNextPage } = useInfiniteQuery({
     queryKey: ["updates", "detail", what, id],
@@ -142,8 +144,22 @@ function Detail({ change, onDone }: { change: Change; onDone: () => void }) {
       onDone();
     },
   });
+  const useAgain = useChange({
+    send: (_: { again: string }, once) => take(api.POST("/api/v1/updates/ban-lists/{list_id}/take-over", { params: { path: { list_id: id } }, body: {}, headers: once })),
+    refreshes: ["updates", "app", "collections", "decks"],
+    onSaved: (output) => {
+      if (output) sayWithUndo(client, "The list is used again", ["updates", "app", "decks"], (more) => take(api.POST("/api/v1/updates/ban-lists/{list_id}/undo", { params: { path: { list_id: output.undo_id } }, headers: more })));
+      onDone();
+    },
+  });
   return (
     <>
+      <NotSavedNote change={useAgain} />
+      {isUndone && what === "bans" && (
+        <div className="updates-by-hand-line">
+          <Button small busy={useAgain.busy} onClick={() => useAgain.run({ again: id })}><Icon name="refresh" />Use again</Button>
+        </div>
+      )}
       <NotSavedNote change={{ ...undo, problem: undo.problem && { ...undo.problem, text: undo.problem.text.replace("Not saved", "Not undone") } }} />
       {!isUndone && (
         <div className="updates-by-hand-line">

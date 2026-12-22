@@ -86,6 +86,8 @@ class BackupCheck(BaseModel):
     """What stands in the way of a backup, before it is made."""
 
     problems: List[str] = Field(description="While there is one, `/backup/export` is refused")
+    photos: int = Field(0, description="Photos of scanned cards that wait for a look; they are in it")
+    photo_bytes: int = 0
     left_out: List[LeftOutFile] = Field(description="Files whose names a restore would refuse, so they are not in it")
 
 
@@ -125,12 +127,13 @@ class WaitingRestore(BaseModel):
 class RestoreResult(BaseModel):
     id: str
     at: str
-    mode: Literal["replace", "merge"]
+    mode: Literal["replace", "merge", "back"] = Field(description="`back`: went back to the data from before a restore")
     ok: bool = Field(description="Every file of the backup is there with its size")
     error: Optional[str] = Field(None, description="Why it was not restored, or not completely")
     files: Optional[int] = Field(None, description="Restored files. Null: nothing was changed")
     mismatched: List[str] = []
     kept_in: Optional[str] = Field(None, description="The folder with the data from before, seen from the folder in which `data` is")
+    can_go_back: bool = Field(False, description="`POST /backup/go-back` can use this folder")
 
 
 class LastRestore(BaseModel):
@@ -168,7 +171,9 @@ def export_to_temp(include_images: bool, data_dir: str | None = None,
 async def check_backup(images: bool = Query(True, description="With the card image cache")) -> BackupCheck:
     """Whether a backup can be made, and what it would leave out. Makes none."""
     def read() -> BackupCheck:
-        return BackupCheck(problems=backup_service.overlay_migration_problems(DATA_DIR),
+        photos = backup_service.review_photos(DATA_DIR)
+        return BackupCheck(photos=len(photos), photo_bytes=sum(os.path.getsize(path) for path in photos if os.path.exists(path)),
+                           problems=backup_service.overlay_migration_problems(DATA_DIR),
                            left_out=[LeftOutFile(**one) for one in backup_service.left_out_files(DATA_DIR, images)])
 
     return await io_bound(read)
@@ -232,13 +237,7 @@ async def restore_backup(request: Request, response: Response,
         plan = await io_bound(backup_service.plan_restore, path, DATA_DIR, mode)
         if dry_run:
             return {"dry_run": True, **plan}
-        if data_guard.closed:
-            raise ApiError(503, "Another backup is being restored", "restarting")
-        actor = asdict(get_current_actor())
-        try:
-            restore = await io_bound(waiting_restore.put, path, DATA_DIR, mode, legacy, actor)
-        except waiting_restore.Busy as exc:
-            raise ApiError(503, str(exc), "restarting") from exc
+        restore = await _wait_for_restart(path, mode, legacy)
         response.status_code = status.HTTP_202_ACCEPTED
         return {"dry_run": False, "id": restore, "mode": mode, "restarts": data_guard.close(), "plan": plan}
     except backup_service.BackupError as exc:
@@ -250,7 +249,42 @@ async def restore_backup(request: Request, response: Response,
 @router.get("/backup/restored", dependencies=ADMIN, response_model=LastRestore)
 async def last_restore() -> LastRestore:
     """How the last restore through the web app or this API ended."""
-    return LastRestore(last=await io_bound(waiting_restore.result, DATA_DIR))
+    def read() -> LastRestore:
+        last = waiting_restore.result(DATA_DIR)
+        return LastRestore(last=last and RestoreResult(**{**last, "can_go_back": backup_service.kept_folder(DATA_DIR, last.get("kept_in")) is not None}))
+
+    return await io_bound(read)
+
+
+class GoBack(BaseModel):
+    id: str = Field(description="Of the last restore, from `GET /backup/restored`")
+
+
+class WaitingGoBack(BaseModel):
+    """OpenYuGi starts again and goes back to the data from before."""
+
+    id: str = Field(description="`GET /backup/restored` has the result under this id")
+    restarts: bool = Field(description="False: OpenYuGi cannot start itself again here; somebody has to do it")
+
+
+@router.post("/backup/go-back", dependencies=ADMIN, response_model=WaitingGoBack, status_code=status.HTTP_202_ACCEPTED)
+async def go_back(body: GoBack) -> WaitingGoBack:
+    """Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.
+    The data of now is kept in a folder in its turn, so this can be taken back as well."""
+    last = await io_bound(waiting_restore.result, DATA_DIR)
+    if last is None or last["id"] != body.id or await io_bound(backup_service.kept_folder, DATA_DIR, last.get("kept_in")) is None:
+        raise ApiError(409, "The data from before is not there any more", "gone")
+    restore = await _wait_for_restart(last["kept_in"], "back", False)
+    return WaitingGoBack(id=restore, restarts=data_guard.close())
+
+
+async def _wait_for_restart(what: str, mode: str, legacy: bool) -> str:
+    if data_guard.closed:
+        raise ApiError(503, "Another backup is being restored", "restarting")
+    try:
+        return await io_bound(waiting_restore.put, what, DATA_DIR, mode, legacy, asdict(get_current_actor()))
+    except waiting_restore.Busy as exc:
+        raise ApiError(503, str(exc), "restarting") from exc
 
 
 @router.post("/history/legacy-import", dependencies=ADMIN, response_model=LegacyImport)

@@ -20043,7 +20043,7 @@
           "updates"
         ],
         "summary": "Take Ban List Over",
-        "description": "Uses a list that was refused, after the owner has looked at it.",
+        "description": "Uses a list that was refused, after the owner has looked at it, or one that was taken back.",
         "operationId": "take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post",
         "security": [
           {
@@ -21126,6 +21126,63 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/LastRestore"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/backup/go-back": {
+      "post": {
+        "tags": [
+          "backup"
+        ],
+        "summary": "Go Back",
+        "description": "Uses the data from before the last restore again, in the same way as a restore: OpenYuGi starts again by itself.\nThe data of now is kept in a folder in its turn, so this can be taken back as well.",
+        "operationId": "go_back_api_v1_backup_go_back_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoBack"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingGoBack"
                 }
               }
             }
@@ -23256,6 +23313,17 @@
             "title": "Problems",
             "description": "While there is one, `/backup/export` is refused"
           },
+          "photos": {
+            "type": "integer",
+            "title": "Photos",
+            "description": "Photos of scanned cards that wait for a look; they are in it",
+            "default": 0
+          },
+          "photo_bytes": {
+            "type": "integer",
+            "title": "Photo Bytes",
+            "default": 0
+          },
           "left_out": {
             "items": {
               "$ref": "#/components/schemas/LeftOutFile"
@@ -24798,18 +24866,21 @@
           "atk": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Atk"
+            "title": "Atk",
+            "description": "-1: a question mark on the card"
           },
           "def": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
@@ -24820,7 +24891,9 @@
           "level": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -24831,7 +24904,9 @@
           "scale": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -24842,7 +24917,9 @@
           "linkval": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 8.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -29523,18 +29600,21 @@
           "atk": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Atk"
+            "title": "Atk",
+            "description": "-1: a question mark on the card"
           },
           "def": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "minimum": -1.0
               },
               {
                 "type": "null"
@@ -29545,7 +29625,9 @@
           "level": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -29556,7 +29638,9 @@
           "scale": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 13.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -29567,7 +29651,9 @@
           "linkval": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 8.0,
+                "minimum": 0.0
               },
               {
                 "type": "null"
@@ -32734,6 +32820,20 @@
           "limit"
         ],
         "title": "GenesysPoints"
+      },
+      "GoBack": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "Of the last restore, from `GET /backup/restored`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "GoBack"
       },
       "HandTraps": {
         "properties": {
@@ -42637,9 +42737,11 @@
             "type": "string",
             "enum": [
               "replace",
-              "merge"
+              "merge",
+              "back"
             ],
-            "title": "Mode"
+            "title": "Mode",
+            "description": "`back`: went back to the data from before a restore"
           },
           "ok": {
             "type": "boolean",
@@ -42689,6 +42791,12 @@
             ],
             "title": "Kept In",
             "description": "The folder with the data from before, seen from the folder in which `data` is"
+          },
+          "can_go_back": {
+            "type": "boolean",
+            "title": "Can Go Back",
+            "description": "`POST /backup/go-back` can use this folder",
+            "default": false
           }
         },
         "type": "object",
@@ -49570,6 +49678,27 @@
         ],
         "title": "WaitingBanList",
         "description": "A download that was refused. Its source is asked again by itself; the owner can also take it over as it is."
+      },
+      "WaitingGoBack": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id",
+            "description": "`GET /backup/restored` has the result under this id"
+          },
+          "restarts": {
+            "type": "boolean",
+            "title": "Restarts",
+            "description": "False: OpenYuGi cannot start itself again here; somebody has to do it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "restarts"
+        ],
+        "title": "WaitingGoBack",
+        "description": "OpenYuGi starts again and goes back to the data from before."
       },
       "WaitingImport": {
         "properties": {

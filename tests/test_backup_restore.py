@@ -381,7 +381,7 @@ def test_api_export_download_and_restore_dry_run_then_restore(api, instance):
 
 
 def test_api_says_before_a_backup_what_it_leaves_out(api, instance, monkeypatch):
-    assert api.get("/api/v1/backup/check").json() == {"problems": [], "left_out": []}
+    assert api.get("/api/v1/backup/check").json() == {"problems": [], "left_out": [], "photos": 0, "photo_bytes": 0}
     _write(str(instance / "decks" / "what\\\\ever.ydk"), "#main")
     monkeypatch.setattr(bs, "overlay_migration_problems", lambda *a, **k: ["de: not done"])
     answer = api.get("/api/v1/backup/check", params={"images": "false"}).json()
@@ -767,3 +767,126 @@ def test_a_restore_that_always_ends_the_process_is_given_up(instance, tmp_path):
     waiting_restore.carry_out(str(instance))
     assert "stopped each time" in waiting_restore.result(str(instance))["error"]
     assert not os.path.exists(waiting_restore.folder_of(str(instance)))
+
+
+def _photo(data, item):
+    folder = data / "review_queue.json.frames"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    (folder / f"{item}.jpg").write_bytes(b"\xff\xd8" + item.encode())
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+def test_open_cards_keep_their_photos(instance, tmp_path, monkeypatch, volume):
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume)
+    first, second, other = "a" * 12, "b" * 12, "c" * 12
+    _write(str(instance / "review_queue.json"), json.dumps([{"id": first}, {"id": second}]))
+    _photo(instance, first)
+    bundle = _bundle(instance, tmp_path)  # as from an older version: one photo is missing
+    _photo(instance, second)
+    _photo(instance, other)
+    (instance / "review_queue.json").write_text("[]")
+    bs.restore_bundle(bundle, str(instance))
+    folder = instance / "review_queue.json.frames"
+    assert sorted(os.listdir(folder)) == [f"{first}.jpg", f"{second}.jpg"]
+    if os.name != "nt":
+        assert folder.stat().st_mode & 0o077 == 0 and all(path.stat().st_mode & 0o077 == 0 for path in folder.iterdir())
+
+
+def test_a_backup_says_how_much_the_photos_of_open_cards_are(api, instance):
+    _photo(instance, "a" * 12)
+    answer = api.get("/api/v1/backup/check").json()
+    assert (answer["photos"], answer["photo_bytes"]) == (1, 14)
+
+
+def test_damaged_bytes_in_a_backup_are_a_reason_and_no_server_error(api, instance, tmp_path):
+    _write(str(instance / "decks" / "Long.ydk"), "\n".join(str(number * 7919) for number in range(20000)))
+    raw = bytearray(Path(_bundle(instance, tmp_path)).read_bytes())
+    at = raw.index(b"data/decks/Long.ydk") + 2000
+    raw[at:at + 40] = bytes(40)
+    answer = api.post("/api/v1/backup/restore", content=bytes(raw))
+    assert answer.status_code == 422 and "is damaged: decks/Long.ydk" in answer.json()["detail"]
+
+
+def test_of_four_restores_at_once_one_is_taken(api, instance, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+
+    body = Path(_bundle(instance, tmp_path)).read_bytes()
+    with ThreadPoolExecutor(4) as pool:
+        answers = list(pool.map(lambda _: api.post("/api/v1/backup/restore", params={"dry_run": "false"}, content=body), range(4)))
+    assert sorted(answer.status_code for answer in answers) == [202, 503, 503, 503]
+    waiting_restore.carry_out(str(instance))
+    assert api.get("/api/v1/backup/restored").json()["last"]["id"] == next(a.json()["id"] for a in answers if a.status_code == 202)
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("images", [False, True], ids=["without pictures", "with pictures"])
+def test_the_data_from_before_a_restore_comes_back_in_the_same_way(api, instance, tmp_path, monkeypatch, volume, images):
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume)
+    guard = __import__("src.api.backup_routes", fromlist=["x"]).data_guard
+    path = tmp_path / "b.zip"
+    bs.export_bundle(str(path), str(instance), include_images=images, check_overlay=False)
+    _write(str(instance / "collections" / "Later.json"), _collection([(9, 9)]))
+    _write(str(instance / "images" / "2.jpg"), b"\xff\xd8two", "wb")
+    before = {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
+
+    def restart():
+        waiting_restore.carry_out(str(instance))
+        monkeypatch.setattr(guard, "closed", False)
+        return api.get("/api/v1/backup/restored").json()["last"]
+
+    def now():
+        return {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
+
+    api.post("/api/v1/backup/restore", params={"dry_run": "false", "legacy": "false"}, content=path.read_bytes())
+    last = restart()
+    restored = now()
+    assert last["ok"] and last["can_go_back"] and "collections/Later.json" not in restored
+    (instance / "sessions.json").write_text("signed in since")
+
+    assert api.post("/api/v1/backup/go-back", json={"id": "other"}).status_code == 409
+    waiting = api.post("/api/v1/backup/go-back", json={"id": last["id"]})
+    assert waiting.status_code == 202 and waiting.json()["restarts"]
+    assert api.post("/api/v1/backup/go-back", json={"id": last["id"]}).status_code == 503
+    back = restart()
+    assert back["ok"] and back["mode"] == "back" and back["id"] == waiting.json()["id"] and back["can_go_back"]
+    assert now() == before and (instance / "sessions.json").read_text() == "signed in since"
+    assert (instance / ".storage_secret").read_text() == "S" * 64 and (instance / "backups" / "old.zip").exists()
+
+    api.post("/api/v1/backup/go-back", json={"id": back["id"]})  # and forward again
+    assert restart()["ok"] and now() == {**restored, **({} if images else {"images/2.jpg": before["images/2.jpg"]})}
+    api.scope["value"] = "write"
+    assert api.post("/api/v1/backup/go-back", json={"id": "x"}).status_code == 403
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("step", range(0, 30, 2))
+def test_going_back_that_is_refused_or_killed_loses_nothing(instance, tmp_path, monkeypatch, volume, step):
+    class Killed(BaseException):
+        pass
+
+    is_volume = data_swap.is_volume
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume or is_volume(path))
+    bundle = _bundle(instance, tmp_path)
+    _write(str(instance / "collections" / "Later.json"), _collection([(9, 9)]))
+    before = {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
+    kept = data_swap.shown(str(instance), bs.restore_bundle(bundle, str(instance), convert_legacy=False)["pre_restore_backup"])
+    waiting_restore.put(kept, str(instance), "back", False, ACTOR)
+    moves, real = [], os.replace
+
+    def replace(source, target):
+        moves.append(target)
+        if len(moves) == step + 1:
+            raise Killed
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replace)
+        patch.setattr(bs.shutil, "rmtree", lambda *a, **k: None)
+        try:
+            waiting_restore.carry_out(str(instance))
+        except Killed:
+            pass
+    waiting_restore.carry_out(str(instance))
+    last = waiting_restore.result(str(instance))
+    assert last["ok"] and {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")} == before
+    assert not (instance.parent / last["kept_in"] / "collections" / "Later.json").exists()

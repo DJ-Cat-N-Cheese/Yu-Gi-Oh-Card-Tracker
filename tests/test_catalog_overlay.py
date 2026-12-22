@@ -629,3 +629,31 @@ def test_a_card_edit_can_be_taken_back(api):
     assert back["desc"] == "One" and local() == {"desc": "One"}  # it was a correction before, the attack was not
     assert c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"]).json()["desc"] == "Original text."
     assert local() == {} and _cards(api.svc)[1].desc == "Original text."
+
+
+@pytest.mark.parametrize("method, path, body", [
+    ("PATCH", "/api/v1/db/cards/1", {"level": -5}), ("PATCH", "/api/v1/db/cards/1", {"atk": -2}),
+    ("PATCH", "/api/v1/db/cards/1", {"def": -2}), ("PATCH", "/api/v1/db/cards/1", {"linkval": 9}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "javascript:alert(1)"}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "http://www.example.com/a"}),
+    ("PATCH", "/api/v1/db/cards/1/variants/v", {"cardmarket_url": "https://user@www.example.com/a"}),
+    ("POST", "/api/v1/db/cards", {"name": "X", "type": "Spell Card", "card_images": [{"id": 5, "image_url": "javascript:alert(1)", "image_url_small": ""}]}),
+])
+def test_impossible_values_and_unsafe_addresses_are_refused(method, path, body):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from src.api import routes_catalog
+    from src.api.auth import Principal, get_principal
+
+    app = FastAPI()
+    app.include_router(routes_catalog.router)
+    app.dependency_overrides[get_principal] = lambda: Principal(kind="user", name="admin", scope="admin")
+    assert TestClient(app).request(method, path, json=body).status_code == 422
+
+
+@pytest.mark.parametrize("address", [None, "", "https://www.cardmarket.com/en/YuGiOh/Products/Singles/A/B?language=1", "https://example.com"])
+def test_ordinary_addresses_pass(address):
+    from src.api.routes_catalog import VariantUpdate
+
+    assert VariantUpdate(cardmarket_url=address).cardmarket_url == address
