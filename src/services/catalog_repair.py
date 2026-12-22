@@ -126,6 +126,11 @@ class Refusal:
     rarity: str = ""
 
 
+def _unexpected(card_id: int, name: Optional[str], error: Exception, code: Optional[str] = None, rarity: Optional[str] = None) -> Refusal:
+    logger.error("Card %s could not be looked at for the correction", card_id, exc_info=error)
+    return Refusal(name or "", f"an unexpected error came up ({type(error).__name__})", code or "", rarity or "")
+
+
 def _same(rarity: Optional[str]) -> str:
     found = rarities.find(rarity)
     return (found.name if found else rarity or "").lower()
@@ -150,17 +155,16 @@ def totals(what: Any) -> Tuple[int, float]:
 
 def correct_collection(collection: Collection, corrections: Mapping[Key, Target], always: Set[Key], alone: Set[str],
                        decided: Mapping[str, Any], right: Mapping[Tuple[int, str, str, str], Key] = MappingProxyType({}),
-                       left: Container[int] = ()) -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
+                       left: Container[int] = (), failed: Optional[Dict[int, Refusal]] = None) -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
     """Apply the corrections to a loaded collection. Returns what was done, the keys that could not be done, and the
     printings that have another id now. ``right``: card, inner id, code and rarity of stacks that have the right name
     already, but share the inner id of a corrected one; they get the new id with it, because their purchases do. ``left``: cards that
-    stay as they are."""
+    stay as they are. ``failed`` takes the cards with an unexpected error; the collection is of no use then."""
     moves: Dict[Tuple[int, str], Move] = {}
     done: List[Dict[str, Any]] = []
     held: Set[Key] = set()
-    for card in collection.cards:
-        if card.card_id in left:
-            continue
+
+    def correct(card: Any) -> None:
         for variant in list(card.variants):
             key = (card.card_id, variant.set_code, variant.rarity)
             target = corrections.get(key)
@@ -195,6 +199,16 @@ def correct_collection(collection: Collection, corrections: Mapping[Key, Target]
                     done.append({"id": change_id, "kind": "joined", "card_id": card.card_id, "name": card.name,
                                  "from": [code, rarity], "to": [code, rarity], "copies": copies})
                     moves[card.card_id, old_id] = Move(card.card_id, old_id, keep, code, rarity, code, rarity)
+
+    for card in collection.cards:
+        if card.card_id in left:
+            continue
+        try:
+            correct(card)
+        except Exception as exc:
+            if failed is None:
+                raise
+            failed[card.card_id] = _unexpected(card.card_id, card.name, exc)
     return done, held, list(moves.values())
 
 
@@ -212,6 +226,7 @@ class LanguageRepair:
         self.fields: Dict[int, Dict[str, Any]] = {}  # values that take the place of a removed local edit
         self.new_base = Packed()
         self.names: Dict[Tuple[int, str, str], str] = {}
+        self.failed: Dict[int, Refusal] = {}  # an unexpected error with this card, so the others go on without it
 
     def change(self, kind: str, change_id: str, card: Mapping[str, Any], before: Any, after: Any, reason: str) -> bool:
         if change_id in self.found.decided and self.found.decided[change_id].get("decision") != "applied":
@@ -225,14 +240,23 @@ class LanguageRepair:
         for cid, entry in list(self.overlay["cards"].items()):
             card = self.view.get(int(cid))
             if card is not None and not entry.get("deleted") and int(cid) not in self.found.left:
-                new = self._edits(card, copy.deepcopy(dict(entry)))
+                try:
+                    new = self._edits(card, copy.deepcopy(dict(entry)))
+                except Exception as exc:
+                    self.failed[int(cid)] = _unexpected(int(cid), card.get("name"), exc)
+                    continue
                 if new != entry:
                     self.overlay["cards"][cid] = new
         doubled = {i for i, n in Counter(self.base.ids).items() if n > 1}
         for number, card in enumerate(self.base):
             if number % 500 == 0:
                 self.stop()
-            self.new_base.append(card if card["id"] in doubled or card["id"] in self.found.left else self._card(card))
+            if card["id"] not in doubled and card["id"] not in self.found.left and card["id"] not in self.failed:
+                try:
+                    card = self._card(card)
+                except Exception as exc:
+                    self.failed[card["id"]] = _unexpected(card["id"], card.get("name"), exc)
+            self.new_base.append(card)
         self.overlay["cards"] = {cid: e for cid, e in self.overlay["cards"].items()
                                  if e or cid in (self.old_overlay.get("cards") or {}) and e == self.old_overlay["cards"][cid]}
         return self
@@ -606,10 +630,16 @@ class CatalogRepair:
         alone = {vid for vid in used if files[vid] > 1}
         found = Findings({}, {}, set(), used, alone, [], defaultdict(dict), set(), {}, decided, defaultdict(list), left=left)
         reasons: Dict[Key, Tuple[str, Tuple[Target, ...], str]] = {}
+        failed: Dict[int, Refusal] = {}
         for key in sorted(uses, key=lambda k: (catalog_faults.prefix_of(k[1].upper()), k)):
             check()
             use = uses[key]
-            verdict = catalog_faults.judge(lists, *key, use.languages or catalog_faults.language_of(key[1]))
+            try:
+                verdict = catalog_faults.judge(lists, *key, use.languages or catalog_faults.language_of(key[1]))
+            except Exception as exc:
+                if key[0] not in left:
+                    failed[key[0]] = _unexpected(key[0], use.name, exc, *key[1:])
+                verdict = Verdict(FINE)
             if verdict.state == FINE and lists.rarities(key[0], key[1].upper())[0]:
                 verdict = Verdict(FINE, "listed")
             found.verdicts[key] = verdict
@@ -626,16 +656,22 @@ class CatalogRepair:
                 found.corrections[key] = verdict.targets[0]
             elif verdict.state == ASK:
                 reasons[key] = (verdict.topic, verdict.targets, verdict.reason)
+        if failed:  # the next look is without them
+            found.refused = failed
+            return found
         while True:
             after, held, moves = {}, set(), []
             found.right = {(key[0], vid, *target): key for key, target in found.corrections.items() for vid in uses[key].ids if vid in used}
             for filename, collection in loaded.items():
                 check()
                 after[filename] = collection.working_copy()
-                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided, found.right, left)
+                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided, found.right, left, failed)
                 moves += [(filename, move) for move in moved]
                 found.collections[filename] = done
                 held |= not_done
+            if failed:
+                found.refused = failed
+                return found
             if not held:
                 break
             for key in held:
@@ -962,6 +998,10 @@ class CatalogRepair:
               check: Check) -> Tuple[LanguageRepair, Any, List[RawCard], List[RawCard], Dict[int, Refusal]]:
         """The last one: cards for which it cannot be done. Raises if one is among them that is left alone already."""
         plan = LanguageRepair(language, current.base, current.view, current.overlay, found, Lists(self.store), upstream, records, check).run()
+        if plan.failed:
+            if len(plan.failed) > LEFT_AT_MOST:
+                raise TooManyRefused(f"{len(plan.failed)} cards could not be corrected. {_of(plan.failed)}")
+            return plan, None, [], [], plan.failed
         if not plan.changes and plan.overlay == plan.old_overlay:
             return plan, None, [], [], {}
         preferred = {s["variant_id"] for c in current.view for s in c.get("card_sets") or [] if s.get("variant_id")}
