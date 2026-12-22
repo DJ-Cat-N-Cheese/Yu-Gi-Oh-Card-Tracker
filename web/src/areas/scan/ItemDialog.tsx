@@ -20,6 +20,7 @@ import { LanguageStays } from "../../ui/LanguageStays";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
+import { useWithoutLetters } from "../../ui/useWithoutLetters";
 import { useSetCode } from "../../ui/useReadField";
 import { printingsQuery, seen, useItemsChange } from "./data";
 
@@ -82,6 +83,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
   const isOther = picked === OTHER;
   const known = useMemo(() => knownCodes(library?.printings.code ?? NONE, library?.vocabulary.regions ?? {}), [library]);
   const code = useSetCode({ known, mayLack: true, start: item.set_code ?? "" });
+  const without = useWithoutLetters(code.value, language, listed, library);
   const rarity = useField(item.rarity ?? "", (text) => (text ? undefined : "Choose the rarity"));
   const [lacks, setLacks] = useState(false);
   const [edition, setEdition] = useState(item.first_edition ? "first" : "unlimited");
@@ -105,13 +107,13 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
     event.preventDefault();
     if (isOther && !fieldsReady(event.currentTarget, [code, rarity])) return;
     const body: Schemas["ScanItemChange"] = {
-      revision: item.revision, more_copies: more, not_in_catalog: isOther && lacks,
+      revision: item.revision, more_copies: more, not_in_catalog: isOther && (lacks || (without.on && !item.filed)),
       ...(condition !== item.condition && { condition: condition as Condition }),
       ...(storage !== (item.storage ?? "") && { storage: storage || null }),
       ...(position.trim() !== (item.position ?? "") && { position: position.trim() || null }),
       ...(clear && language !== item.language && { language }),
       ...(clear && (edition === "first") !== item.first_edition && { first_edition: edition === "first" }),
-      ...(isOther && code.value !== null && { set_code: code.value, rarity: rarity.value, ...(artwork !== null && { image_id: artwork }) }),
+      ...(isOther && code.value !== null && { set_code: lacks ? without.meant! : code.value, rarity: rarity.value, ...(artwork !== null && { image_id: artwork }) }),
       ...(clear && !isOther && chosen && (chosen !== current || artwork !== item.image_id || language !== item.language) && {
         printing_id: chosen.id, ...(chosen.image_id === null && artwork !== null && { image_id: artwork }),
       }),
@@ -152,7 +154,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
               </Select>
             </div>
           )}
-          {isOther && <LanguageStays code={code.value} language={language} listed={listed} library={library} onChange={setLanguage} />}
+          {isOther && <LanguageStays code={without} library={library} onChange={setLanguage} mayLack={!item.filed} />}
           {isOther && !item.filed && (unknown || lacks) && <CheckBox label="It exists, add it to the catalog" checked={lacks} onChange={({ target }) => setLacks(target.checked)} />}
           <div className="scan-pair">
             <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}><Languages library={library} /></Select>

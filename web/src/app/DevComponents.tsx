@@ -403,7 +403,7 @@ function LibraryWall() {
   const { cards, printings, rarities } = library;
   const { card, printing, stack, copies, totals } = result;
   const first = groupOf(library.printingsOfCard, card[0]!)[0]!;
-  const copy = { card_id: cards.id[card[0]!]!, set_code: printings.code[first]!, rarity: rarities[printings.rarity[first]!]!.label, quantity: 1, language: "EN", condition: "Near Mint", first_edition: false };
+  const copy = { card_id: cards.id[card[0]!]!, set_code: printings.code[first]!, exact_code: true, rarity: rarities[printings.rarity[first]!]!.label, quantity: 1, language: "EN", condition: "Near Mint", first_edition: false };
   return (
     <Section title="Cards of the server">
       <Figures totals={totals} />

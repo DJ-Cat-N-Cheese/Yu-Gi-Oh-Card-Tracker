@@ -206,6 +206,8 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 
 ### Cards and entries
 
+A `set_code` without letters that neither the catalog nor the collection has, but whose sister the catalog lists (`DS11-012`, there `DS11-EN012`), means that sister, written in the language of the copy (`DS11-DE012`). This holds for adding, setting and correcting copies, alone and in a batch; `warnings` says it. `exact_code: true` stores the code as written.
+
 - `GET/POST /collections/{f}/cards`
 - `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`
 - `PATCH /collections/{f}/entries` (`{entry, changes, copies, printing}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack; `copies` changes only so many of the stack; `printing` (`set_code`, `rarity`, `image_id`) corrects the printing: cost, dates and links of scans stay, and the purchase in the ledger goes along, for exactly these copies; its `undo_id` then names an operation, not a change of the file. Not in one batch with `set`, `remove` or a new `quantity`)

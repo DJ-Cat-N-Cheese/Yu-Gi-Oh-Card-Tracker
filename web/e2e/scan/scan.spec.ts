@@ -848,6 +848,16 @@ test("a typed set code never changes the language by itself; the page says so, a
   await expect(dialog.getByText(`Language stays German: ${german}.`)).toBeVisible();
   await save();
   expect(await items(page)).toMatchObject([{ set_code: german, language: "DE", new_printing: false }]);
+  const bare = english.replace("-EN", "-");
+  await type(bare);
+  await dialog.getByLabel(`The card says ${bare}, without letters`).check(); // an old card
+  await expect(dialog.getByText("Language stays")).toHaveCount(0);
+  await save();
+  expect(await items(page)).toMatchObject([{ set_code: bare, language: "DE", new_printing: true }]);
+  await type(english.replace("-EN", "-FR")); // another one that the catalog lacks: not added to it unasked
+  await expect(dialog.getByText(`Language stays German: ${german}.`)).toBeVisible();
+  await save();
+  expect(await items(page)).toMatchObject([{ set_code: german, language: "DE", new_printing: false }]);
   await type(english);
   await dialog.getByRole("button", { name: "Change to English" }).click();
   await expect(dialog.getByText("Language stays")).toHaveCount(0);

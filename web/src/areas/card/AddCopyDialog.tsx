@@ -76,8 +76,8 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const all = [...groupOf(library.printingsOfCard, card)];
   const chosen = useField(printing ?? (all.length === 0 ? OTHER : ""), (one) => (one === OTHER || (one && printingWithId(library, card, one) !== undefined) ? undefined : "Choose the printing you have"));
   const other = chosen.value === OTHER;
-  const byHand = useOtherPrinting(library, other);
   const [language, setLanguage] = useState(last?.language ?? "EN");
+  const byHand = useOtherPrinting(library, other, card, language);
   const [condition, setCondition] = useState(last?.condition ?? BEST_KNOWN);
   const [first, setFirst] = useState(false); // never preselected: it is worth money and easily overlooked
   const [place, setPlace] = useState(last?.storage ?? "");
@@ -99,7 +99,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [into, chosen, ...byHand.fields]) || collection.isPending) return;
-    // A typed code is taken as it stands on the card; the one of the catalog may be of another language.
+    // A typed code is taken as the form shows it; the one of the catalog may be of another language.
     const known = other ? undefined : printingName(library, printingWithId(library, card, chosen.value)!);
     const { code, rarity, image } = known ? { ...known, code: codeForLanguage(known.code, language, vocabulary.regions) } : { ...byHand.typed!, image: null };
     onBusy(true);
@@ -108,7 +108,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
     add.run({
       file: into.value,
       body: {
-        card_id: cards.id[card]!, set_code: code, rarity, image_id: image ?? cards.images[card]![0] ?? null,
+        card_id: cards.id[card]!, set_code: code, exact_code: true, rarity, image_id: image ?? cards.images[card]![0] ?? null,
         quantity, language, condition, first_edition: first, storage_location: storage || null,
       },
     });

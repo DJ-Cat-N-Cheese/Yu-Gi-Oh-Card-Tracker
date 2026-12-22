@@ -32552,6 +32552,12 @@
             ],
             "title": "Variant Id"
           },
+          "exact_code": {
+            "type": "boolean",
+            "title": "Exact Code",
+            "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
+          },
           "expected_quantity": {
             "anyOf": [
               {
@@ -32867,6 +32873,14 @@
           },
           "collection": {
             "$ref": "#/components/schemas/Collection"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
           }
         },
         "type": "object",
@@ -32944,6 +32958,12 @@
               }
             ],
             "title": "Variant Id"
+          },
+          "exact_code": {
+            "type": "boolean",
+            "title": "Exact Code",
+            "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
           },
           "expected_quantity": {
             "anyOf": [
@@ -33621,6 +33641,12 @@
               }
             ],
             "title": "Variant Id"
+          },
+          "exact_code": {
+            "type": "boolean",
+            "title": "Exact Code",
+            "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
           },
           "expected_quantity": {
             "anyOf": [
@@ -35307,6 +35333,12 @@
               }
             ],
             "title": "Variant Id"
+          },
+          "exact_code": {
+            "type": "boolean",
+            "title": "Exact Code",
+            "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
           },
           "expected_quantity": {
             "anyOf": [
@@ -50796,6 +50828,14 @@
           },
           "collection": {
             "$ref": "#/components/schemas/Collection"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
           }
         },
         "type": "object",
@@ -55709,6 +55749,12 @@
               }
             ],
             "title": "Image Id"
+          },
+          "exact_code": {
+            "type": "boolean",
+            "title": "Exact Code",
+            "description": "Store `set_code` as it is written. Otherwise a code without letters that neither the catalog nor this collection has (DS11-012) means the one the catalog lists with them (DS11-EN012), written in the language of the copy",
+            "default": false
           }
         },
         "type": "object",
@@ -59298,7 +59344,7 @@
           "not_in_catalog": {
             "type": "boolean",
             "title": "Not In Catalog",
-            "description": "The person says: this printing exists, the catalog lacks it",
+            "description": "The person says: this printing exists as `set_code` is written, the catalog lacks it. Only then is it added there",
             "default": false
           },
           "edition_for_all": {
@@ -60237,7 +60283,7 @@
           "not_in_catalog": {
             "type": "boolean",
             "title": "Not In Catalog",
-            "description": "The person says: this printing exists, the catalog lacks it",
+            "description": "The person says: this printing exists as `set_code` is written, the catalog lacks it. Only then is it added there",
             "default": false
           },
           "edition_for_all": {
@@ -63482,6 +63528,14 @@
           "collection": {
             "$ref": "#/components/schemas/Collection"
           },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings",
+            "description": "Codes that were stored in another way than they were sent, see `exact_code`"
+          },
           "already_committed": {
             "type": "boolean",
             "title": "Already Committed",
@@ -63964,7 +64018,7 @@
           "not_in_catalog": {
             "type": "boolean",
             "title": "Not In Catalog",
-            "description": "The person says: this set code and rarity exist, the catalog lacks them. Not for a card that is saved already",
+            "description": "The person says: this set code and rarity exist, the catalog lacks them. Only then are they added there. Not for a card that is saved already",
             "default": false
           },
           "more_copies": {

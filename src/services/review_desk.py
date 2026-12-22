@@ -19,10 +19,10 @@ from collections import Counter
 from dataclasses import dataclass, replace
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from src.core.utils import REGION_TO_LANGUAGE_MAP, language_of_code, transform_set_code
+from src.core.utils import language_of_code, transform_set_code
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
-from src.services.scan_printings import Printing, Printings, code_of, printed_code
+from src.services.scan_printings import Printing, Printings, code_of, is_in, printed_code
 from src.services.scan_session import OF_ONE_SAVE, PARTS, LikelyPrinting, ScanItem, ScanSession, SessionError, edition_words, summary_of
 from src.services.scanner.finish_evidence import concrete_rarity
 
@@ -73,9 +73,10 @@ def language_with(item: ScanItem, new_code: str) -> Tuple[Optional[str], bool]:
     return (None, False) if set(item.other_languages) - {old} else ("EN", True)
 
 
-def _is_in(code: str, language: str) -> bool:
-    """Do the letters of this code fit the language? Asian English is English, and a code without letters too, as in ``contradiction``."""
-    return (language_of_code(code) or "EN") == REGION_TO_LANGUAGE_MAP.get(language, language)
+def _is_new(printing: Printing, said: bool) -> bool:
+    """Is it added to the catalog when the card is saved? A typed code that the catalog has only with other letters (``region``) is not,
+    unless a person ``said`` that it exists, or chose it from the list."""
+    return printing.source == "said" or printing.source == "region" and said
 
 
 class ReviewDesk:
@@ -157,9 +158,10 @@ class ReviewDesk:
         return [p.id for p in self._likely(item)]
 
     def _likely(self, item: ScanItem) -> List[Printing]:
-        """Every rarity of a set code that was read, the likely ones first; then what the scanner names of other codes."""
-        named = [p for one in item.likely for p in self._as(item, one)[:1]]
-        read = list(dict.fromkeys(code_of(one.set_code) for one in item.likely if one.read))
+        """Every rarity of the set code that is proposed and of those that were read, the likely ones first; then what the scanner names of other codes."""
+        proposed = self._proposed(item)
+        named = [*([proposed] if proposed else []), *(p for one in item.likely for p in self._as(item, one)[:1])]
+        read = list(dict.fromkeys([*([proposed.set_code] if proposed else []), *(code_of(one.set_code) for one in item.likely if one.read)]))
         found: List[Printing] = []
         for code in read:
             of_code = [p for p in named if p.set_code == code]
@@ -233,11 +235,11 @@ class ReviewDesk:
         if language is None:
             # The letters of the code that was read count too, if a printing of the catalog is named: those are mostly English.
             supposed = () if read else (item.language, language_of_code(item.set_code or "") if listed else None)
-            other = next((one for one in supposed if one and not _is_in(named, one)), None)
+            other = next((one for one in supposed if one and not is_in(named, one)), None)
             if other:  # perhaps a German card: it does not become an English one without a word
                 raise self._needed(item, "language", first=other)
             return named, None
-        if _is_in(named, language):
+        if is_in(named, language):
             return named, language
         code = transform_set_code(named, language)
         if code == named and listed and said is None:  # no letters to change
@@ -318,7 +320,7 @@ class ReviewDesk:
         if not named and "printing" in item.certain and card_id == item.card_id:  # read without letters: nobody names it, and it means another one
             read_code = code_of(item.set_code)
             named = read_code if self.printings.lettered(card_id, read_code) != read_code else named
-        bare, named = named, self.printings.lettered(card_id, named)
+        bare, named = named, named if answer.not_in_catalog else self.printings.lettered(card_id, named)
         written, kept = self._kept(item, card_id, named, answer.language, read=chosen is not None and chosen.source != "catalog", bare=bare != named) if named else (None, None)
         said: Dict[str, Any] = {
             "card": chosen.card_id if chosen else answer.card_id,
@@ -357,7 +359,7 @@ class ReviewDesk:
         self.session.refuse_contradiction(item, full["card"], printing.set_code, full["language"])
         fields = dict(card_id=full["card"], name=printing.name, set_code=printing.set_code, rarity=printing.rarity,
                       image_id=printing.image_id if printing.image_id is not None else self._artwork(item, full["card"], artwork),
-                      variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"], new_printing=printing.source in ("region", "said"),
+                      variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"], new_printing=_is_new(printing, answer.not_in_catalog or chosen is not None),
                       derived=("language",) if concluded else () if answer.language is not None or other_code and not kept else item.derived)
         if answer.condition:
             fields["condition"] = answer.condition
@@ -393,7 +395,7 @@ class ReviewDesk:
         name = self.printings.name(full["card"])
         if name is None:
             raise SessionError("card_unknown", "The catalog does not have this card.", status=422, field="card", current={"item_id": item.id})
-        found = self.printings.find(full["card"], full["printing"], full["rarity"], artwork, answer.variant_id)
+        found = self.printings.find(full["card"], full["printing"], full["rarity"], artwork, answer.variant_id, exact=answer.not_in_catalog)
         if len(found) > 1:
             if len({p.image_id for p in found}) > 1:
                 raise self._needed(item, "artwork")
@@ -451,12 +453,12 @@ class ReviewDesk:
         answer = Answer(not_in_catalog=not_in_catalog)
         typed = self.printings.understood(card, set_code)
         typed = printed_code(typed) or typed
-        named = self.printings.lettered(card, typed)
+        named = typed if not_in_catalog else self.printings.lettered(card, typed)
         found = self._find(item, answer, {"card": card, "printing": named, "rarity": rarity}, image_id)
         code, kept = self._kept(item, card, found.set_code, language, bare=named != typed)
-        return self._corrected(item, self._in_code(found, code), image_id, language or kept)
+        return self._corrected(item, self._in_code(found, code), image_id, language or kept, said_new=not_in_catalog)
 
-    def _corrected(self, item: ScanItem, found: Printing, image_id: Optional[int], language: Optional[str]) -> Dict[str, Any]:
+    def _corrected(self, item: ScanItem, found: Printing, image_id: Optional[int], language: Optional[str], said_new: bool = True) -> Dict[str, Any]:
         spoken: Dict[str, Any] = {}
         if language is None and code_of(found.set_code) != code_of(item.set_code):
             now, concluded = language_with(item, found.set_code)
@@ -465,7 +467,7 @@ class ReviewDesk:
             spoken = {"language": now, "derived": ("language",) if concluded else ()}
         artwork = found.image_id if found.image_id is not None else self._artwork(item, found.card_id, image_id)
         return dict(card_id=found.card_id, name=found.name, set_code=found.set_code, rarity=found.rarity, image_id=artwork,
-                    variant_id=found.variant_id, new_printing=found.source in ("region", "said"), **spoken)
+                    variant_id=found.variant_id, new_printing=_is_new(found, said_new), **spoken)
 
     # ------------------------------------------------------------------ later, never, again
     def one_more(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:

@@ -183,6 +183,25 @@ test("a set code typed by hand keeps the language of the card, and says so", asy
   expect(await items(page)).toMatchObject([{ state: "ready", language: "EN", set_code: "ZZ99-EN004" }]);
 });
 
+for (const says of [false, true]) {
+  test(`a code typed without letters is ${says ? "stored so if the card has none" : "the printing the catalog has with them"}`, async ({ page }) => {
+    await emptySession(page, "Without letters");
+    await scanned(page, { number: 4, shows: "rarityUnclear" });
+    const [read] = await items(page);
+    const bare = (read!.set_code as string).replace("-EN", "-");
+    await page.goto("/review");
+    await page.getByRole("button", { name: "None of these" }).click();
+    await page.getByRole("switch", { name: "The catalog does not have this printing" }).click();
+    await page.getByLabel("Set code").fill(bare);
+    await page.getByLabel("Set code").blur();
+    await page.getByLabel("Rarity", { exact: true }).selectOption({ label: "Secret Rare" });
+    if (says) await page.getByLabel(`The card says ${bare}, without letters`).check();
+    await page.getByRole("button", { name: "Use this printing" }).click();
+    await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+    expect(await items(page)).toMatchObject([{ state: "ready", language: "EN", set_code: says ? bare : read!.set_code, new_printing: says }]);
+  });
+}
+
 test("an answer to a card that changed meanwhile does nothing", async ({ page }) => {
   await emptySession(page, "Meanwhile");
   await scanned(page, { number: 8, shows: "editionUnclear" });

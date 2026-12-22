@@ -68,7 +68,7 @@ class ReviewAnswer(Strict):
     first_edition: Optional[bool] = None
     condition: Optional[Condition] = None
     storage: Optional[Place] = None
-    not_in_catalog: bool = Field(False, description="The person says: this printing exists, the catalog lacks it")
+    not_in_catalog: bool = Field(False, description="The person says: this printing exists as `set_code` is written, the catalog lacks it. Only then is it added there")
     edition_for_all: bool = Field(False, description="`first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))

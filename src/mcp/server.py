@@ -437,13 +437,14 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         storage_location: Annotated[Optional[str], Field(description="Existing storage; default: none")] = None,
         image_id: Optional[int] = None,
         variant_id: Optional[str] = None,
+        exact_code: bool = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
-        """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card: the API
-        does not reject printings the catalog does not list."""
+        """Add copies of a card printing to a collection. Take set_code and rarity from catalog_get_card:
+        unlisted printings are not refused. exact_code: no letters on the card."""
         body = {"card_id": card_id, "set_code": set_code, "rarity": rarity, "quantity": quantity,
                 "condition": condition, "language": language, "first_edition": first_edition,
-                "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id}
+                "storage_location": storage_location, "image_id": image_id, "variant_id": variant_id, "exact_code": exact_code or None}
         r = await call("POST", f"/collections/{seg(collection)}/cards", json={k: v for k, v in body.items() if v is not None},
                        request_id=request_id)
         return changed(r, f"Added {quantity}x {card_id} {set_code} {rarity} to {collection}",

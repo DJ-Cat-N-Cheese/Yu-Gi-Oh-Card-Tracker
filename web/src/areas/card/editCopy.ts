@@ -69,7 +69,7 @@ export function operationOf(library: Library, stack: number, form: CopyForm, ent
     ...(form.quantity < before.quantity && { copies: form.quantity }),
     ...(reprinted && {
       printing: {
-        set_code: code, rarity: rarityOf(library, form),
+        set_code: code, exact_code: true, rarity: rarityOf(library, form),
         image_id: imageOf(library, form.printing), // a typed one keeps the artwork that the copy has
       },
     }),
