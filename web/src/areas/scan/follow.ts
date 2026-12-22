@@ -324,10 +324,11 @@ export const CARD_FROM = 0.3;
 
 const NEAR = { match: 0.97, shift: 1.5 }; // as alike and as near: nobody touched it
 const SEEN = 0.72; // this card, wherever it is
-const UNSEEN_LEAST = 2; // pictures without either of the two
 const CLEAR = 0.9; // at least this alike: nothing lies over it
-const A_HAND = 0.15; // strange print: less is a hand, and from A_CARD on a card; between them nothing is said
-const A_CARD = 0.2;
+const A_HAND = 0.1; // strange print: with less, nobody laid a card down
+// And with so much somebody did, if neither was seen in no, one, or more pictures. The band of a lamp lies on every card
+// alike, so with one few pictures show neither.
+const A_CARD = { none: 0.5, one: 0.25, more: 0.2 };
 const LONGEST = 45; // pictures
 
 /**
@@ -381,7 +382,7 @@ class Movement {
       unseen++;
       over = Math.max(over, print);
     }
-    if (unseen >= UNSEEN_LEAST && over >= A_CARD) return this.lost ? undefined : "laid";
+    if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) return this.lost ? undefined : "laid";
     if (this.lost || strange >= A_HAND) return undefined; // nobody knows: the person is asked
     if (unseen === 0) return "moved";
     const { outline, match } = this.card.find(last, START, 24);

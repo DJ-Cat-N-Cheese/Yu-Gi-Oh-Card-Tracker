@@ -182,9 +182,10 @@ class _Movement:
     picture at rest. Without such print a hand covered everything, and what it did there nobody knows.
     """
     SEEN = .72                          # correlation: this card, wherever it is
-    LEAST = 2                           # pictures without either of the two
     CLEAR = .9                          # at least this alike: nothing lies over it
-    HAND, CARD = .15, .2                # strange print: less is a hand, more a card; between them nothing is said
+    HAND = .1                           # strange print: with less, nobody laid a card down
+    CARD = .5, .25, .2                  # and with so much somebody did, if neither was seen in 0, 1, or 2 and more pictures.
+    #                                     The band of a lamp lies on every card alike, so with one few pictures show neither
     THERE = .97, 1.5                    # as alike and as near: nobody touched it
     LONGEST = 45
 
@@ -228,7 +229,8 @@ class _Movement:
                 strange = max(strange, print_there)
                 if best < self.SEEN:
                     unseen, over = unseen + 1, max(over, print_there)
-        if unseen >= self.LEAST and over >= self.CARD:
+        none, one, more = self.CARD
+        if strange >= (one if unseen else none) or unseen > 1 and over >= more:
             return None if self._lost else "laid"
         if self._lost or strange >= self.HAND:
             return None                 # nobody knows: the person is asked
