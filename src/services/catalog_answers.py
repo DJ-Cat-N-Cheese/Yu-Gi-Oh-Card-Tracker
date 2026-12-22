@@ -1,5 +1,6 @@
 """Answers to the questions of the card database, and the way back: the questions are open again and everything their
-answer changed is as before.
+answer changed is as before. An answer that comes while the catalog is being checked waits; the check that follows
+carries out one after the other, each as a correction of its own.
 
 ``answers.json`` in the catalog store keeps the last ones. An answer is noted with its questions before its first write
 and marked as done at the end. If the app was stopped in between, :meth:`CatalogAnswers.resume` takes a half answer
@@ -112,6 +113,7 @@ class CatalogAnswers:
         """``waiting``: saved, and corrected with the next check."""
         answers, repair = [dict(a) for a in answers], self.updates.repair
         async with self._turn:
+            waiting = await self._carry_waiting()
             decisions, skipped, questions = await io_bound(repair.chosen, answers)
             # The same once more after the app was stopped: everything both do is one answer.
             before = next((r for r in reversed(await io_bound(self._records)) if r.get("answers") == answers and not r["done"]
@@ -125,13 +127,36 @@ class CatalogAnswers:
                 self._save(record)
 
             try:
-                done = await repair.carry_out(record["decisions"], note, again=before is not None)
+                done = await repair.carry_out(record["decisions"], note, again=before is not None, without=waiting)
+                record["waiting"] = done["waiting"]
             except (Unreadable, RepairRefused) as exc:
                 if (await io_bound(self._finish, record))["answered"]:
                     raise type(exc)(f"Your answer is saved, but the correction could not be made: {exc}") from exc
                 raise
             kept = await io_bound(self._finish, record)
         return {**kept, "corrected": done["corrected"], "waiting": done["waiting"], "skipped": skipped}
+
+    async def carry_waiting(self) -> List[str]:
+        """Corrects what was answered during a check, one answer after the other. Returns the decisions that go on waiting."""
+        async with self._turn:
+            return await self._carry_waiting()
+
+    async def _carry_waiting(self) -> List[str]:
+        left = [r for r in await io_bound(self._records) if r.get("waiting") and not r.get("undone") and not r.get("begun")]
+        while left:
+            record = left[0]
+            later = [key for r in left[1:] for key in r["decisions"]]
+
+            def note(repair_id: str) -> None:
+                record["repairs"].append(repair_id)
+                self._save(record)
+
+            if (await self.updates.repair.carry_out(record["decisions"], note, again=True, without=later))["waiting"]:
+                break
+            record["waiting"] = False
+            await io_bound(self._save, record)
+            left.pop(0)
+        return [key for r in left for key in r["decisions"]]
 
     async def _entries(self, questions: Sequence[Mapping[str, Any]]) -> Dict[str, Any]:
         """The cards that an answer may change, as they are now."""

@@ -37,6 +37,7 @@ class BanList:
     family: str
     kind: str  # "limits" or "points"
     date: Optional[str] = None
+    date_seen: bool = False  # the day it was first seen: no source says from when it counts
     own: bool = False  # made by the owner, not downloaded
     newest: bool = True  # of its family
     max_points: Optional[int] = None
@@ -117,7 +118,7 @@ def _read(path: str, name: str) -> BanList:
     if by_points and (isinstance(most, bool) or not isinstance(most, int)):
         most, unclear = None, unclear or "The list does not say how many points a deck may have"
     own = date is None or family not in OFFICIAL
-    return BanList(name, family, "points" if by_points else "limits", date, own, max_points=most, unclear=unclear,
+    return BanList(name, family, "points" if by_points else "limits", date, content.get("date_is") == "seen", own, max_points=most, unclear=unclear,
                    **{"points" if by_points else "limits": values})
 
 

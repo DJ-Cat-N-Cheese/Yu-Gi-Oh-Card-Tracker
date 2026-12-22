@@ -19551,6 +19551,259 @@
         }
       }
     },
+    "/api/v1/updates/ban-lists": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Ban List Updates",
+        "operationId": "ban_list_updates_api_v1_updates_ban_lists_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListUpdates"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/updates/ban-lists/{list_id}": {
+      "get": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Ban List Update",
+        "description": "What differs from the list before, for a change and for a list that waits.",
+        "operationId": "ban_list_update_api_v1_updates_ban_lists__list_id__get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 1000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListLines"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/updates/ban-lists/{list_id}/take-over": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Take Ban List Over",
+        "description": "Uses a list that was refused, after the owner has looked at it.",
+        "operationId": "take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TakeOverIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListTaken"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/updates/ban-lists/{list_id}/undo": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Undo Ban List",
+        "description": "Puts the file back as it was. The same list does not return by itself.",
+        "operationId": "undo_ban_list_api_v1_updates_ban_lists__list_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "list_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "List Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BanListUndone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/prices/value": {
       "get": {
         "tags": [
@@ -22789,6 +23042,80 @@
         "title": "BalanceOut",
         "description": "Where every known cent of cost is. ``difference`` is ``\"0.00\"`` unless there is a bug."
       },
+      "BanListChange": {
+        "properties": {
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "is_seen": {
+            "type": "boolean",
+            "title": "Is Seen",
+            "description": "The date is the day it was first seen: its source does not say from when it counts"
+          },
+          "is_first": {
+            "type": "boolean",
+            "title": "Is First",
+            "description": "There was no list of this family before; the numbers count every card"
+          },
+          "undone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone",
+            "description": "When it was taken back"
+          }
+        },
+        "type": "object",
+        "required": [
+          "added",
+          "removed",
+          "changed",
+          "cards",
+          "id",
+          "at",
+          "family",
+          "date",
+          "is_seen",
+          "is_first",
+          "undone"
+        ],
+        "title": "BanListChange",
+        "description": "An official ban list that was downloaded."
+      },
       "BanListContent": {
         "properties": {
           "name": {
@@ -22881,6 +23208,12 @@
             ],
             "title": "Date"
           },
+          "date_seen": {
+            "type": "boolean",
+            "title": "Date Seen",
+            "description": "The date is the day on which the app first saw the list: its source does not say from when it counts",
+            "default": false
+          },
           "own": {
             "type": "boolean",
             "title": "Own",
@@ -22931,6 +23264,122 @@
           "max_points"
         ],
         "title": "BanListInfo"
+      },
+      "BanListLine": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Before",
+            "description": "Limit or points; null: not on the list"
+          },
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "After"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "before",
+          "after"
+        ],
+        "title": "BanListLine"
+      },
+      "BanListLines": {
+        "properties": {
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/BanListLine"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "BanListLines"
+      },
+      "BanListTaken": {
+        "properties": {
+          "undo_id": {
+            "type": "string",
+            "title": "Undo Id",
+            "description": "For POST /updates/ban-lists/{id}/undo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "undo_id"
+        ],
+        "title": "BanListTaken"
+      },
+      "BanListUndone": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "BanListUndone"
+      },
+      "BanListUpdates": {
+        "properties": {
+          "changes": {
+            "items": {
+              "$ref": "#/components/schemas/BanListChange"
+            },
+            "type": "array",
+            "title": "Changes",
+            "description": "Newest first"
+          },
+          "waiting": {
+            "items": {
+              "$ref": "#/components/schemas/WaitingBanList"
+            },
+            "type": "array",
+            "title": "Waiting"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changes",
+          "waiting"
+        ],
+        "title": "BanListUpdates"
       },
       "BanlistSave": {
         "properties": {
@@ -40335,7 +40784,12 @@
           "waiting": {
             "type": "boolean",
             "title": "Waiting",
-            "description": "The answer is saved; its entries are corrected with the next check, which comes at once if it can"
+            "description": "The answer is saved; its entries are corrected with the next check"
+          },
+          "soon": {
+            "type": "boolean",
+            "title": "Soon",
+            "description": "With waiting: the correction follows as soon as the running check has ended"
           },
           "undo_id": {
             "anyOf": [
@@ -40363,6 +40817,7 @@
           "answered",
           "corrected",
           "waiting",
+          "soon",
           "undo_id",
           "skipped"
         ],
@@ -46465,6 +46920,25 @@
         ],
         "title": "TakeOutInput"
       },
+      "TakeOverIn": {
+        "properties": {
+          "date": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date",
+            "description": "From when it counts"
+          }
+        },
+        "type": "object",
+        "title": "TakeOverIn"
+      },
       "TakePacksInput": {
         "properties": {
           "packs": {
@@ -47955,6 +48429,87 @@
           "regions"
         ],
         "title": "Vocabulary"
+      },
+      "WaitingBanList": {
+        "properties": {
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "cards": {
+            "type": "integer",
+            "title": "Cards"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "family": {
+            "type": "string",
+            "title": "Family"
+          },
+          "seen": {
+            "type": "string",
+            "title": "Seen"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "needs_date": {
+            "type": "boolean",
+            "title": "Needs Date",
+            "description": "Taking it over needs the day from which it counts"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "description": "Text for people"
+          },
+          "cards_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cards Before",
+            "description": "Of the newest list; null: there is none"
+          }
+        },
+        "type": "object",
+        "required": [
+          "added",
+          "removed",
+          "changed",
+          "cards",
+          "id",
+          "family",
+          "seen",
+          "date",
+          "needs_date",
+          "problem",
+          "cards_before"
+        ],
+        "title": "WaitingBanList",
+        "description": "A download that was refused. Its source is asked again by itself; the owner can also take it over as it is."
       },
       "WaitingImport": {
         "properties": {

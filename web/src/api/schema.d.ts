@@ -3878,6 +3878,83 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/updates/ban-lists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Ban List Updates */
+        get: operations["ban_list_updates_api_v1_updates_ban_lists_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/updates/ban-lists/{list_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ban List Update
+         * @description What differs from the list before, for a change and for a list that waits.
+         */
+        get: operations["ban_list_update_api_v1_updates_ban_lists__list_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/updates/ban-lists/{list_id}/take-over": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Ban List Over
+         * @description Uses a list that was refused, after the owner has looked at it.
+         */
+        post: operations["take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/updates/ban-lists/{list_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Ban List
+         * @description Puts the file back as it was. The same list does not return by itself.
+         */
+        post: operations["undo_ban_list_api_v1_updates_ban_lists__list_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/value": {
         parameters: {
             query?: never;
@@ -4893,6 +4970,43 @@ export interface components {
             /** Not Spread Unknown */
             not_spread_unknown: number;
         };
+        /**
+         * BanListChange
+         * @description An official ban list that was downloaded.
+         */
+        BanListChange: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Changed */
+            changed: number;
+            /** Cards */
+            cards: number;
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /** Family */
+            family: string;
+            /** Date */
+            date: string;
+            /**
+             * Is Seen
+             * @description The date is the day it was first seen: its source does not say from when it counts
+             */
+            is_seen: boolean;
+            /**
+             * Is First
+             * @description There was no list of this family before; the numbers count every card
+             */
+            is_first: boolean;
+            /**
+             * Undone
+             * @description When it was taken back
+             */
+            undone: string | null;
+        };
         /** BanListContent */
         BanListContent: {
             /** Name */
@@ -4931,6 +5045,12 @@ export interface components {
             /** Date */
             date: string | null;
             /**
+             * Date Seen
+             * @description The date is the day on which the app first saw the list: its source does not say from when it counts
+             * @default false
+             */
+            date_seen: boolean;
+            /**
              * Own
              * @description Saved by the owner; the automatic update never changes it
              */
@@ -4949,6 +5069,50 @@ export interface components {
              * @description Why no deck can be called allowed under this list
              */
             unclear?: string | null;
+        };
+        /** BanListLine */
+        BanListLine: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /**
+             * Before
+             * @description Limit or points; null: not on the list
+             */
+            before: string | null;
+            /** After */
+            after: string | null;
+        };
+        /** BanListLines */
+        BanListLines: {
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["BanListLine"][];
+        };
+        /** BanListTaken */
+        BanListTaken: {
+            /**
+             * Undo Id
+             * @description For POST /updates/ban-lists/{id}/undo
+             */
+            undo_id: string;
+        };
+        /** BanListUndone */
+        BanListUndone: {
+            /** Id */
+            id: string;
+        };
+        /** BanListUpdates */
+        BanListUpdates: {
+            /**
+             * Changes
+             * @description Newest first
+             */
+            changes: components["schemas"]["BanListChange"][];
+            /** Waiting */
+            waiting: components["schemas"]["WaitingBanList"][];
         };
         /** BanlistSave */
         BanlistSave: {
@@ -11311,9 +11475,14 @@ export interface components {
             corrected: number;
             /**
              * Waiting
-             * @description The answer is saved; its entries are corrected with the next check, which comes at once if it can
+             * @description The answer is saved; its entries are corrected with the next check
              */
             waiting: boolean;
+            /**
+             * Soon
+             * @description With waiting: the correction follows as soon as the running check has ended
+             */
+            soon: boolean;
             /**
              * Undo Id
              * @description For POST /updates/catalog/answers/{id}/undo
@@ -13369,6 +13538,14 @@ export interface components {
              */
             card: string;
         };
+        /** TakeOverIn */
+        TakeOverIn: {
+            /**
+             * Date
+             * @description From when it counts
+             */
+            date?: string | null;
+        };
         /** TakePacksInput */
         TakePacksInput: {
             /** Packs */
@@ -13969,6 +14146,43 @@ export interface components {
             regions: {
                 [key: string]: string;
             };
+        };
+        /**
+         * WaitingBanList
+         * @description A download that was refused. Its source is asked again by itself; the owner can also take it over as it is.
+         */
+        WaitingBanList: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Changed */
+            changed: number;
+            /** Cards */
+            cards: number;
+            /** Id */
+            id: string;
+            /** Family */
+            family: string;
+            /** Seen */
+            seen: string;
+            /** Date */
+            date: string | null;
+            /**
+             * Needs Date
+             * @description Taking it over needs the day from which it counts
+             */
+            needs_date: boolean;
+            /**
+             * Problem
+             * @description Text for people
+             */
+            problem: string;
+            /**
+             * Cards Before
+             * @description Of the newest list; null: there is none
+             */
+            cards_before: number | null;
         };
         /** WaitingImport */
         WaitingImport: {
@@ -24803,6 +25017,171 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RepairUndo"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ban_list_updates_api_v1_updates_ban_lists_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListUpdates"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    ban_list_update_api_v1_updates_ban_lists__list_id__get: {
+        parameters: {
+            query?: {
+                offset?: number;
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListLines"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    take_ban_list_over_api_v1_updates_ban_lists__list_id__take_over_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TakeOverIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListTaken"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_ban_list_api_v1_updates_ban_lists__list_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                list_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BanListUndone"];
                 };
             };
             /** @description The request was refused */

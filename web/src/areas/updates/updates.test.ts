@@ -49,3 +49,9 @@ test("a message says what was done", () => {
 test("a correction says what stood there before", () => {
   expect(linesOfRepair([{ kind: "value", card_id: 1, name: null, before: { atk: 1 }, after: { atk: 2 }, copies: 0 }])[0]).toMatchObject({ name: "Card 1", before: "ATK: 1", after: "ATK: 2" });
 });
+
+test("a ban list says what it changed, and whether its day is the one from which it counts", () => {
+  const list = { id: "b", at: "2026-12-22T06:00:00Z", family: "OCG", date: "2026-12-22", is_seen: true, is_first: false, cards: 180, added: 1, removed: 0, changed: 12, undone: null };
+  const lines = allChanges([], [], [list, { ...list, id: "a", at: "2026-12-21T06:00:00Z", family: "TCG", date: "2026-10-19", is_seen: false, is_first: true }]);
+  expect(lines.map(({ title, since }) => [title, since])).toEqual([["OCG ban list, 1 card added, 12 changed", "Seen on 22 Dec"], ["TCG ban list, 180 cards", "Valid from 19 Oct"]]);
+});

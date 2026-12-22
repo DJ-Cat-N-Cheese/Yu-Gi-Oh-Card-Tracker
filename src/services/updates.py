@@ -63,6 +63,7 @@ def _catalog() -> Any:
 
 
 source_client = SourceClient()
+banlist_service.client = source_client
 price_archive = PriceArchive()
 price_book = PriceBook(price_archive, source_client.store, _history)
 shown_prices = ShownPrices(pricing_service, price_book)

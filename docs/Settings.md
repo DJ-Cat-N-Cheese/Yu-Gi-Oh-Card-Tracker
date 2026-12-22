@@ -23,11 +23,15 @@ Create named keys that let scripts, agents and the MCP server call the `/api/v1`
 
 The table shows each key's prefix, scope, creation, last-used and expiry times. Headless servers can use `python -m src.cli api-key create|list|revoke`. See [REST API](API.md) for details.
 
-## Application
+## General
 
-- **Language**: Change the card database language (English, German, French, Italian, Portuguese).
-  - *Note*: Changing language requires a database update to fetch localized names.
-- **Page Size**: Adjust how many cards appear per page in Deck Builder and Bulk Add.
+- **Language of card texts**: English, German, French, Italian or Portuguese. It takes effect at once. If the card
+  database of that language is not here yet, the page says so and **Download** fetches it. Names in lists stay English.
+- **Cardmadillo visits**: whether the mascot walks across the start page now and then.
+- **Scan lab**: single pictures through the scanner, step by step.
+
+Lists load on while you scroll, so there is no page size to set any more. `deck_builder_page_size` and
+`bulk_add_page_size` stay in the API for programs that use them.
 
 ## Data Management
 
@@ -146,12 +150,15 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   second one is made, so download a backup yourself before you go forward. If the disk was completely full at the
   first start, there was no backup folder yet, and OpenYuGi is started again before anybody opened a page, the later
   backup is still called "before".
+- **Old change logs**: takes the change logs of versions before the history into the history. The files stay, and doing it
+  twice adds nothing twice.
 - **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,
   for a bundle without images, the image cache are kept). *Only add missing files* never overwrites.
   Restart OpenYuGi afterwards.
-- API (admin key): `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
+- API (admin key): `GET /api/v1/backup/check?images=true|false` (whether one can be made, and what it would leave out),
+  `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
   `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body.
 - CLI: `python -m src.cli backup export [--output FILE] [--no-images] [--allow-pending-migration]`, `backup verify FILE`,
   `backup restore FILE [--mode merge] [--yes]` (a dry run without `--yes`; stop the server first).

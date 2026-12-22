@@ -1,19 +1,22 @@
 import type { components } from "../../api/schema";
 import { counted } from "../../ui/Figures";
+import { shortDate } from "../../data/money";
 import { fieldName, fieldText } from "./words";
 
 type Schemas = components["schemas"];
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 
-/** One update of all languages, or one correction of what was wrong before. */
+/** One update of all languages, one correction of what was wrong before, or one new ban list. */
 export interface Change {
   id: string;
   /** What each language of an update did, English first. */
   parts: readonly { id: string; language: string }[];
-  what: "update" | "repair";
+  what: "update" | "repair" | "bans";
   at: string;
   title: string;
+  /** From when a ban list counts, or when it was first seen. */
+  since?: string;
   isUndone: boolean;
   /** What an earlier undo left; it can be tried again. */
   kept: number;
@@ -35,8 +38,22 @@ function updateWords({ cards, printings, fields }: Schemas["CatalogCounts"]): st
   return [news && `${news} new`, texts].filter(Boolean).join(", ") || ONLY_PRICES;
 }
 
+/** `2 cards added, 1 removed, 3 changed` */
+export function banCounts({ added, removed, changed }: Pick<Schemas["BanListChange"], "added" | "removed" | "changed">): string {
+  const words = ([[added, "added"], [removed, "removed"], [changed, "changed"]] as const).filter(([count]) => count > 0);
+  return words.map(([count, word], at) => `${at === 0 ? counted(count, "card") : count.toLocaleString("en-US")} ${word}`).join(", ") || "No card changed";
+}
+
+function banChange(one: Schemas["BanListChange"]): Change {
+  const title = `${one.family} ban list, ${one.is_first ? counted(one.cards, "card") : banCounts(one)}`;
+  return { id: one.id, parts: [], what: "bans", at: one.at, title, since: `${one.is_seen ? "Seen on" : "Valid from"} ${shortDate(one.date)}`, isUndone: Boolean(one.undone), kept: 0 };
+}
+
+export const linesOfBans = (items: readonly Schemas["BanListLine"][]): ChangeLine[] =>
+  items.map(({ card_id, name, before, after }) => ({ key: `${card_id}`, card: card_id, name, detail: "", before: before ?? "not listed", after: after ?? "not listed" }));
+
 /** Newest first. The languages of one update are one line with the numbers of the English cards, or of the first language with news: they repeat the same cards. */
-export function allChanges(runs: readonly Schemas["CatalogUpdate"][], repairs: readonly Schemas["RepairResult"][]): Change[] {
+export function allChanges(runs: readonly Schemas["CatalogUpdate"][], repairs: readonly Schemas["RepairResult"][], bans: readonly Schemas["BanListChange"][] = []): Change[] {
   const updates = new Map<string, Schemas["CatalogUpdate"][]>();
   for (const run of runs) {
     const key = run.run ?? run.id;
@@ -50,7 +67,7 @@ export function allChanges(runs: readonly Schemas["CatalogUpdate"][], repairs: r
     return { id: shown.id, parts: (news.length > 0 ? news : [shown]).map(({ id, language }) => ({ id, language })), what: "update", at: shown.at, title: updateWords(shown.counts), isUndone: languages.every(({ undone }) => undone), kept: languages.reduce((sum, { kept }) => sum + (kept ?? 0), 0) };
   });
   const corrections = repairs.map((one): Change => ({ id: one.id, parts: [], what: "repair", at: one.at, title: `${counted(one.corrected, "entry")} corrected`, isUndone: one.undone, kept: one.kept }));
-  return [...lines, ...corrections].toSorted((a, b) => b.at.localeCompare(a.at));
+  return [...lines, ...corrections, ...bans.map(banChange)].toSorted((a, b) => b.at.localeCompare(a.at));
 }
 
 /** `language` is said if it is not English. */

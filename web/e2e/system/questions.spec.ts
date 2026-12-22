@@ -143,10 +143,10 @@ test("an answer that has to wait for a check says so, and its question is gone",
   await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: answered ? [] : [{ topic: "stock", title: "Common or Short Print", copies: 2, entries: [entry] }] } }));
   await page.route("**/api/v1/updates/catalog/repair/answers", (route) => {
     answered = true;
-    return route.fulfill({ json: { answered: 1, corrected: 0, waiting: true, undo_id: "ca-1", skipped: [] } });
+    return route.fulfill({ json: { answered: 1, corrected: 0, waiting: true, soon: true, undo_id: "ca-1", skipped: [] } });
   });
   await open(page);
   await page.getByRole("region", { name: "Common or Short Print" }).getByRole("button", { name: /^Short Print/ }).click();
-  await expect(page.getByText("Saved. Corrected with the next check", { exact: true })).toBeVisible();
+  await expect(page.getByText("Saved. Corrected right after this check", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Common or Short Print" })).toHaveCount(0);
 });

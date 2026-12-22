@@ -239,7 +239,8 @@ class CatalogUpdates:
         await self.client.succeeded("ygoprodeck")
         if not dry_run:
             failed = {problem.partition(":")[0] for problem in problems}
-            result["repair"] = await self.repair.run([lang for lang in languages if lang not in failed], progress)
+            waiting = await self.answers.carry_waiting()
+            result["repair"] = await self.repair.run([lang for lang in languages if lang not in failed], progress, waiting)
         if problems:
             raise UpdateRefused("; ".join(problems))
         totals = [r["counts"] for r in result["languages"].values()]

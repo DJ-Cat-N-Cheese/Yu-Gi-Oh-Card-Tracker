@@ -22,6 +22,8 @@ export const questionsQuery = queryOptions({
 export const repairQuery = queryOptions({ queryKey: ["updates", "repair"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/repair", { signal })) });
 export const runsQuery = queryOptions({ queryKey: ["updates", "runs"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/runs", { signal })) });
 export const repairsQuery = queryOptions({ queryKey: ["updates", "repairs"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/catalog/repairs", { signal })) });
+/** What the official ban lists changed, and downloads of them that were refused. */
+export const banListsQuery = queryOptions({ queryKey: ["updates", "ban-lists"], queryFn: ({ signal }) => take(api.GET("/api/v1/updates/ban-lists", { signal })) });
 /** The last look for card pictures; `ended` makes it new after each run. */
 export const picturesQuery = (ended: string | null | undefined) =>
   queryOptions({ queryKey: ["images", "sync", ended ?? null], queryFn: ({ signal }) => take(api.GET("/api/v1/images/sync", { signal })) });

@@ -15,8 +15,8 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
-import { allChanges, type Change, linesOfRepair, linesOfUpdate } from "./changes";
-import { catalogQuery, repairsQuery, runsQuery } from "./data";
+import { allChanges, type Change, linesOfBans, linesOfRepair, linesOfUpdate } from "./changes";
+import { banListsQuery, catalogQuery, repairsQuery, runsQuery } from "./data";
 import { whenShort } from "./words";
 
 const FIRST = 10;
@@ -26,10 +26,11 @@ const PART = 100;
 export function WhatChanged() {
   const runs = useQuery(runsQuery);
   const repairs = useQuery(repairsQuery);
+  const bans = useQuery(banListsQuery);
   const [all, setAll] = useState(false);
   const [open, setOpen] = useState<Change>();
-  const changes = useMemo(() => (runs.data && repairs.data ? allChanges(runs.data, repairs.data) : undefined), [runs.data, repairs.data]);
-  const failed = [runs, repairs].find(({ data, error }) => error && !data);
+  const changes = useMemo(() => (runs.data && repairs.data && bans.data ? allChanges(runs.data, repairs.data, bans.data.changes) : undefined), [runs.data, repairs.data, bans.data]);
+  const failed = [runs, repairs, bans].find(({ data, error }) => error && !data);
   return (
     <Fold title="What changed" open>
       {failed ? <Note kind="bad" action={<Button small onClick={() => void failed.refetch()}>Try again</Button>}>{messageOf(failed.error)}</Note>
@@ -42,7 +43,7 @@ export function WhatChanged() {
                     key={change.id}
                     before={<Icon name={change.what === "repair" ? "check" : "refresh"} />}
                     title={change.title}
-                    detail={change.isUndone ? "Undone" : change.kept > 0 ? `Undone, except ${counted(change.kept, "entry")}` : change.what === "repair" ? "Correction" : change.parts.length > 1 ? `Update, ${change.parts.length} languages` : "Update"}
+                    detail={change.isUndone ? "Undone" : change.kept > 0 ? `Undone, except ${counted(change.kept, "entry")}` : change.since ?? (change.what === "repair" ? "Correction" : change.parts.length > 1 ? `Update, ${change.parts.length} languages` : "Update")}
                     figure={whenShort(change.at)}
                     onOpen={() => setOpen(change)}
                   />
@@ -88,6 +89,10 @@ function Detail({ change, onDone }: { change: Change; onDone: () => void }) {
     initialPageParam: { part: 0, offset: 0 },
     queryFn: async ({ signal, pageParam: { part, offset } }) => {
       const query = { offset, limit: PART };
+      if (what === "bans") {
+        const { items, total } = await take(api.GET("/api/v1/updates/ban-lists/{list_id}", { params: { path: { list_id: id }, query }, signal }));
+        return { lines: linesOfBans(items), total };
+      }
       if (what === "repair") {
         const { changes, total } = await take(api.GET("/api/v1/updates/catalog/repairs/{repair_id}", { params: { path: { repair_id: id }, query }, signal }));
         return { lines: linesOfRepair(changes), total };
@@ -100,10 +105,11 @@ function Detail({ change, onDone }: { change: Change; onDone: () => void }) {
   });
   const undo = useChange({
     send: async (_: { undo: string }, once): Promise<{ kept: readonly { reason: string }[] }> =>
-      what === "repair"
+      what === "bans" ? take(api.POST("/api/v1/updates/ban-lists/{list_id}/undo", { params: { path: { list_id: id } }, headers: once })).then(() => ({ kept: [] }))
+        : what === "repair"
         ? take(api.POST("/api/v1/updates/catalog/repairs/{repair_id}/undo", { params: { path: { repair_id: id } }, headers: once }))
         : take(api.POST("/api/v1/updates/catalog/runs/{update_id}/undo", { params: { path: { update_id: id } }, headers: once })),
-    refreshes: ["updates", "app", "collections"],
+    refreshes: ["updates", "app", "collections", "decks"],
     onSaved: (output) => {
       if (output && output.kept.length > 0) say(`Undone, except ${counted(output.kept.length, "entry")}: ${output.kept[0]!.reason}`);
       else say("Undone", { brief: true });
@@ -116,7 +122,7 @@ function Detail({ change, onDone }: { change: Change; onDone: () => void }) {
       {!isUndone && (
         <div className="updates-by-hand-line">
           <Button small busy={undo.busy} onClick={() => undo.run({ undo: id })}><Icon name="undo" />Undo</Button>
-          <span className="small" role="status">{undo.busy ? "Undoing. This can take a minute." : `What is in use or was changed since stays. ${what === "repair" ? "These corrections" : "These changes"} will not come back.`}</span>
+          <span className="small" role="status">{undo.busy ? "Undoing. This can take a minute." : what === "bans" ? "The list before comes back. This one does not return by itself." : `What is in use or was changed since stays. ${what === "repair" ? "These corrections" : "These changes"} will not come back.`}</span>
         </div>
       )}
       {error && !data ? <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note> : !data ? <LoadingRows count={4} /> : (

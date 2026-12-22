@@ -1,7 +1,9 @@
 """An answer about the card database can be taken back: its question is open again, and nothing else changed."""
 
+import asyncio
 import copy
 
+import httpx
 import pytest
 
 from src.api.routes_updates import Answer
@@ -79,7 +81,7 @@ def test_a_printing_that_was_removed_comes_back(api):  # noqa: F811
 
 def test_an_answer_the_next_update_used_goes_back_with_that_update(api, monkeypatch):  # noqa: F811
     env = api.env  # noqa: F811
-    monkeypatch.setattr("src.api.routes_updates.updates.update_scheduler.run_now", lambda _: [])
+    monkeypatch.setattr("src.api.routes_updates.updates.update_scheduler.run_now", lambda _, again: [])
     env.go(copied := [*_changed(), _card(500, "Early Knight", [("Gamma", "GAM-EN050", "Common")])])
     env.go([*copied[:-1], _card(12345678, "Early Knight", [("Gamma", "GAM-EN050", "Common"), ("Delta", "DEL-EN050", "Rare")])])
     question = env.updates.questions()[0]
@@ -190,14 +192,68 @@ def test_undo_leaves_what_the_same_check_found_by_itself(world):  # noqa: F811
     assert ("GAM-DE050", "Short Print", 1) in world.owned() and ("GAM-DE052", "New", 1) in world.owned()
 
 
-def test_an_answer_that_waited_cannot_go_back_alone_if_the_next_check_corrected_more(world):  # noqa: F811
+def test_answers_during_a_check_are_carried_out_after_it_each_with_its_own_undo(world, api):  # noqa: F811
+    """Over HTTP and with the real scheduler: nobody presses anything after the answers."""
     _two_faults(world)
+    before, scheduler, bodies = world.owned(), api.scheduler, []
+    checking, answered, real = asyncio.Event(), asyncio.Event(), world.repair._run
+
+    async def slow(*args, **more):
+        if not checking.is_set():
+            checking.set()
+            await answered.wait()
+        return await real(*args, **more)
+
+    world.repair._run = slow
+
+    async def all_of_it():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(api.app), base_url="http://test") as client:
+            scheduler.run_now(["catalog"])
+            await checking.wait()
+            for answer in (FIRST, SECOND):
+                bodies.append((await client.post("/api/v1/updates/catalog/repair/answers", json={"answers": answer})).json())
+            assert world.owned() == before and scheduler.status()["jobs"][0]["state"] == "running"
+            answered.set()
+            while scheduler.running or scheduler.queue:
+                await asyncio.sleep(0.01)
+        await scheduler.stop()
+
+    run(all_of_it())
+    assert [(b["waiting"], b["soon"], b["corrected"]) for b in bodies] == [(True, True, 0)] * 2
+    assert scheduler.status()["jobs"][0]["last_error"] is None and world.topics() == {}
+    assert world.owned() == {("GAM-DE050", "Short Print", 1), ("GAM-DE051", "Short Print", 1), ("GAM-DE052", "Rare", 1)}
+    assert [r["corrected"] for r in world.repair.repairs()] == [1, 2]
+    run(world.updates.answers.undo(bodies[0]["undo_id"]))  # the older one first; the other stays
+    assert world.owned() == {("GAM-DE050", "Common", 1), ("GAM-DE051", "Common", 1), ("GAM-DE052", "Rare", 1)}
+    assert list(world.topics()) == ["stock"]
+    run(world.updates.answers.undo(bodies[1]["undo_id"]))
+    assert world.owned() == before and set(world.topics()) == {"stock", "no_rarity"}
+
+
+def test_answers_that_wait_are_done_one_by_one_before_a_new_one(world):  # noqa: F811
+    _two_faults(world)
+    before = world.owned()
     with world.repair._busy:
-        first, second = (run(world.updates.answers.about_repair(answer)) for answer in (FIRST, SECOND))
+        first = run(world.updates.answers.about_repair(FIRST))
+    second = run(world.updates.answers.about_repair(SECOND))
+    assert not second["waiting"] and [r["corrected"] for r in world.repair.repairs()] == [1, 2]
+    for done in (first, second):
+        run(world.updates.answers.undo(done["undo_id"]))
+    assert world.owned() == before
+
+
+def test_a_stop_between_two_waiting_answers_does_the_rest_with_the_next_check(world, monkeypatch):  # noqa: F811
+    _two_faults(world)
+    before = world.owned()
+    with world.repair._busy:
+        done = [run(world.updates.answers.about_repair(answer)) for answer in (FIRST, SECOND)]
+    _killed(monkeypatch, world.repair, "decide", world.go, 1)  # the second one was about to begin
+    assert ("GAM-DE050", "Short Print", 1) in world.owned() and ("GAM-DE052", "New", 1) in world.owned()
     world.go()
-    with pytest.raises(RepairRefused, match="together with others"):
-        run(world.updates.answers.undo(first["undo_id"]))
-    assert second["waiting"] and ("GAM-DE050", "Short Print", 1) in world.owned()
+    assert ("GAM-DE052", "Rare", 1) in world.owned()
+    for one in done:
+        run(world.updates.answers.undo(one["undo_id"]))
+    assert world.owned() == before
 
 
 def _state(env):  # noqa: F811

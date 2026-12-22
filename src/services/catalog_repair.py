@@ -518,9 +518,15 @@ class CatalogRepair:
             found.update(m.decode() for m in _ID.findall(json.dumps(record).encode()))
         return found
 
-    def _look(self, without: FrozenSet[str], check: Check) -> Findings:
+    @staticmethod
+    def _later(known: Mapping[str, Any], decided: Mapping[str, Any]) -> Set[str]:
+        return {key for key, value in decided.items() if value.get("decision") == "applied" and known.get(key) != value}
+
+    def _look(self, without: FrozenSet[str], known: Optional[Mapping[str, Any]], check: Check) -> Findings:
         lists = Lists(self.store)
-        decided = {key: value for key, value in self.store.review()["decided"].items() if key not in without}
+        decided = self.store.review()["decided"]
+        without = without | (self._later(known, decided) if known is not None else set())
+        decided = {key: value for key, value in decided.items() if key not in without}
         loaded = {f: self.collections.load_collection(f) for f in sorted(self.collections.list_collections())}
         uses: Dict[Key, Use] = defaultdict(Use)
         for collection in loaded.values():
@@ -613,27 +619,34 @@ class CatalogRepair:
 
     # run -------------------------------------------------------------------------
 
-    async def run(self, languages: Iterable[str], progress: Callable[[str], None] = lambda _: None) -> Dict[str, Any]:
-        """Look at everything and correct what is certain. Does nothing if nothing changed since the last time."""
+    async def run(self, languages: Iterable[str], progress: Callable[[str], None] = lambda _: None,
+                  without: Iterable[str] = ()) -> Dict[str, Any]:
+        """Look at everything and correct what is certain. Does nothing if nothing changed since the last time.
+        ``without``: decisions that do not count yet; one that is made from now on waits as well, so that its own
+        correction can be undone by itself."""
+        known = await io_bound(lambda: self.store.review()["decided"])
         languages = [lang for lang in languages if await io_bound(self.service._is_migrated, lang)]
         if not self._busy.acquire(blocking=False):
             raise RepairRefused("the catalog is being checked at the moment; try again in a few minutes")
         try:
             with without_collector():
-                return await self._run(languages, progress)
+                return await self._run(languages, progress, without=without, known=known)
         finally:
             self._busy.release()
 
     async def _run(self, languages: List[str], progress: Callable[[str], None] = lambda _: None,
-                   begun: Optional[Callable[[str], None]] = None, without: Iterable[str] = ()) -> Dict[str, Any]:
-        """``begun`` hears the id of the correction before its first write. ``without``: decisions that do not count yet."""
+                   begun: Optional[Callable[[str], None]] = None, without: Iterable[str] = (),
+                   known: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+        """``begun`` hears the id of the correction before its first write. ``without``: decisions that do not count yet.
+        ``known``: the decisions at the start; a correction that was chosen later does not count either."""
         await io_bound(self._settle_all)
         state = await io_bound(self.state)
         stamp = await io_bound(self._stamp, languages)
         if state.get("stamp") == stamp:
             return {"corrected": 0, "questions": len(self.open_groups(state))}
         progress("checking existing entries")
-        found = await stoppable(self._look, frozenset(without))
+        found = await stoppable(self._look, frozenset(without), known)
+        waits = bool(without) or known is not None and bool(self._later(known, await io_bound(lambda: self.store.review()["decided"])))
         upstream = {lang: await io_bound(self._upstream, lang) for lang in languages}
         records, all_asked = await self._ask(languages, upstream)
         record = {"id": str(uuid.uuid4()), "at": iso(now()), "order": time.time_ns(), "state": "started", "files": {}, "changes": [],
@@ -644,7 +657,7 @@ class CatalogRepair:
             await io_bound(begun, record["id"])
         async with self.updates.whole(RepairRefused):
             await self._apply(languages, progress, found, upstream, records, all_asked, record, questions, problems, state,
-                              None if without else stamp)
+                              None if waits else stamp)
         if problems:
             raise RepairRefused("; ".join(problems))
         done = {"corrected": self.count(record["changes"]), "questions": len({q["topic"] for q in questions})}
@@ -979,10 +992,11 @@ class CatalogRepair:
         return decisions, skipped, [q for q in questions if q["id"] in decisions]
 
     async def carry_out(self, decisions: Mapping[str, Mapping[str, Any]], begun: Optional[Callable[[str], None]] = None,
-                        again: bool = False) -> Dict[str, Any]:
+                        again: bool = False, without: Iterable[str] = ()) -> Dict[str, Any]:
         """Save the decisions and correct what they are about, as a correction of its own: whatever else waits is done
         before it, so that an undo of this one takes back nothing else. ``waiting``: the next check corrects it.
-        ``again``: an earlier try may have saved the decisions."""
+        ``again``: an earlier try may have saved the decisions. ``without``: other answers that still wait."""
+        waiting = set(without)
         if not any(d["decision"] == "applied" for d in decisions.values()):
             await io_bound(self.decide, decisions)
             return {"corrected": 0, "waiting": False}
@@ -992,9 +1006,9 @@ class CatalogRepair:
             try:
                 with without_collector():
                     languages = [lang for lang in self.service.database_languages() if await io_bound(self.service._is_migrated, lang)]
-                    await self._run(languages, without=decisions if again else ())
+                    await self._run(languages, without={*waiting, *(decisions if again else ())})
                     await io_bound(self.decide, decisions)
-                    return {"corrected": (await self._run(languages, begun=begun))["corrected"], "waiting": False}
+                    return {"corrected": (await self._run(languages, begun=begun, without=waiting))["corrected"], "waiting": False}
             finally:
                 self._busy.release()
         except Exception as exc:

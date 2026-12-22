@@ -800,3 +800,10 @@ def test_letters_that_are_no_region_are_on_the_english_lists(env):
         "EN", "EN", "EN", "DE", "IT", "DE", "EN"]
     env.go(_changed(c1=lambda c: (_add("Gamma", "GAM-SE1", "Ultra Rare")(c), _add("Gamma", "GAM-IN051", "Ultra Rare")(c))))
     assert {("GAM-SE1", "Ultra Rare"), ("GAM-IN051", "Ultra Rare")} <= _codes(env.service, 1)
+
+
+def test_what_is_left_out_has_its_english_name_if_there_is_one(env):
+    for language, name in (("de", "Ritter"), ("en", "Knight"), ("fr", "Chevalier")):
+        env.store.save_left_out(language, [{"card_id": 3, "name": name, "set_code": "EPS-EN003", "set_name": "E", "rarity": "New"}])
+    env.store.save_left_out("de", [{"card_id": n, "name": "Ritter", "set_code": "EPS-EN003", "set_name": "E", "rarity": "New"} for n in (3, 4)])
+    assert {one["card_id"]: one["name"] for one in env.store.left_out()} == {3: "Knight", 4: "Ritter"}

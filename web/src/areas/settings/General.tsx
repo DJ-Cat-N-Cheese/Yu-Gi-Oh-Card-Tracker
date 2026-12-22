@@ -22,12 +22,12 @@ const languageName = new Intl.DisplayNames("en", { type: "language" });
 
 /** Each one takes effect at once, and is its own way back. */
 export function General() {
-  const guest = usePreferences()?.guest !== false;
+  const preferences = usePreferences();
   const remember = useRememberChoice();
   return (
     <>
       <CardLanguage />
-      <Switch label="Cardmadillo visits" checked={guest} onChange={({ target }) => remember({ guest: target.checked })} />
+      <Switch label="Cardmadillo visits" checked={preferences?.guest !== false} disabled={!preferences} onChange={({ target }) => remember({ guest: target.checked })} />
       <div><ButtonLink to="/scan/lab"><Icon name="camera" />Scan lab</ButtonLink></div>
     </>
   );

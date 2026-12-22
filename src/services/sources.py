@@ -188,10 +188,11 @@ def source_enabled(source: str) -> bool:
 
 
 class SourceError(Exception):
-    """A source could not be read; nothing was changed. ``retry_at``: not before this time."""
+    """A source could not be read; nothing was changed. ``source`` empty: the message names them itself.
+    ``retry_at``: not before this time."""
 
     def __init__(self, source: str, message: str, retry_at: Optional[datetime] = None):
-        super().__init__(f"{SOURCES[source].title if source in SOURCES else source}: {message}")
+        super().__init__(f"{SOURCES[source].title if source in SOURCES else source}: {message}" if source else message)
         self.source, self.retry_at = source, retry_at
 
 

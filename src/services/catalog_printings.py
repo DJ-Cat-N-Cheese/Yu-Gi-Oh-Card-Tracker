@@ -264,8 +264,9 @@ class PrintingStore:
     def left_out(self) -> List[Dict[str, Any]]:
         """Printings of a source without a real rarity, once for all languages. They are no questions: nobody can decide them."""
         found: Dict[Any, Dict[str, Any]] = {}
-        for items in ((read_json(self.path("left_out")) or {}).get("languages") or {}).values():
-            for item in items:
+        languages = (read_json(self.path("left_out")) or {}).get("languages") or {}
+        for language in sorted(languages, key=lambda one: (one != "en", one)):  # the English name, if there is one
+            for item in languages[language]:
                 found.setdefault((item["card_id"], item["set_code"], item["rarity"]), item)
         return sorted(found.values(), key=lambda item: (item["name"], item["set_code"] or "", item["rarity"] or ""))
 

@@ -3,22 +3,23 @@
 Every function of the old pages, where it is now, and its test. "Open": not built yet.
 
 Tests: U = `web/e2e/system/updates.spec.ts`, Q = `web/e2e/system/questions.spec.ts`, A = `tests/test_catalog_answers.py`,
+S = `web/e2e/system/settings.spec.ts`,
 C = `web/e2e/system/catalog.spec.ts` (what is stored: `tests/test_catalog_edits.py`),
 J = `tests/test_catalog_job.py`, R = `tests/test_catalog_repair.py`. "Foundation": a component of the foundation that is placed here.
 
 ## /settings: settings page (`src/ui/settings.py`)
 | Old function | Now | State, test |
 |---|---|---|
-| Display language of the cards | Settings, General | open |
-| Cards per page, deck builder and bulk add | The lists load on while scrolling; the values stay in the API | open: say so in "Differences" |
-| User name, change the password, other sessions end | Settings, Account | open |
-| API keys: list with start of the key, rights, created, last used, expiry, state | Settings, Assistants and API | open |
-| Create a key with name, rights, expiry; shown once, copy | Settings, Assistants and API | open |
-| Revoke a key | Settings, Assistants and API | open |
-| Download a backup, with or without pictures; what is not in it because of its name | Settings, Backup | open |
-| Restore: choose a file, replace or only add, what is in it and what is there now, restore, report | Settings, Backup | open |
-| Import old change logs | Settings, Data | open |
-| Live and preview price settings | Settings, Prices | open |
+| Display language of the cards | Settings, General | done, S |
+| Cards per page, deck builder and bulk add | The lists load on while scrolling; the values stay in the API | done on purpose: see `docs/Settings.md` |
+| User name, change the password, other sessions end | Settings, Account | done, S |
+| API keys: list with start of the key, rights, created, last used, expiry, state | Settings, Assistants and API | done, S |
+| Create a key with name, rights, expiry; shown once, copy | Settings, Assistants and API | done, S |
+| Revoke a key | Settings, Assistants and API | done, S |
+| Download a backup, with or without pictures; what is not in it because of its name | Settings, Backup | done, S |
+| Restore: choose a file, replace or only add, what is in it and what is there now, restore, report | Settings, Backup | done, S |
+| Import old change logs | Settings, Data | done, S |
+| Live and preview price settings | They only switched columns of the collection header, so they belong to the Cards page | open: G1 |
 | Download set list and set pictures; Yugipedia set pictures | Updates, Do it by hand | open: foundation |
 | Generate a sample collection | Settings, Data | open: foundation |
 

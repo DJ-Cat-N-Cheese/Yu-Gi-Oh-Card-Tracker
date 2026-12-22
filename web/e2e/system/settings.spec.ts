@@ -31,6 +31,8 @@ test("every part opens by its name, stands in the address where there is room, a
 });
 
 test("the language of card texts holds, and a refused choice goes back", async ({ page }) => {
+  await signIn(page);
+  await page.request.patch("/api/v1/settings/app", { headers: WEB, data: { language: "en" } });
   await openSignedIn(page, "/settings?tab=general");
   const language = part(page).getByLabel("Language of card texts");
   await page.route("**/api/v1/settings/app", (route) => route.fulfill({ status: 422, json: { detail: "The disk is full.", code: "disk_full" } }));
@@ -38,19 +40,22 @@ test("the language of card texts holds, and a refused choice goes back", async (
   await expect(part(page).getByText(/The disk is full/)).toBeVisible();
   await expect(language).toHaveValue("en");
   await page.unroute("**/api/v1/settings/app");
-  await language.selectOption("de");
-  await expect(part(page).getByText("German texts are not here yet.")).toBeVisible();
+  await language.selectOption("it");
+  await expect(part(page).getByText("Italian texts are not here yet.")).toBeVisible();
   await page.reload();
-  await expect(language).toHaveValue("de");
+  await expect(language).toHaveValue("it");
   await language.selectOption("en");
   await expect(part(page).getByText(/are not here yet/)).toBeHidden();
   await expect(part(page).getByRole("link", { name: "Scan lab" })).toHaveAttribute("href", "/scan/lab");
 });
 
 test("Cardmadillo stays away when it is switched off", async ({ page }) => {
+  await signIn(page);
+  await page.request.patch("/api/v1/preferences", { headers: WEB, data: { guest: true } });
   await openSignedIn(page, "/settings?tab=general");
   const visits = part(page).getByRole("switch", { name: "Cardmadillo visits" });
   const saved = page.waitForResponse((answer) => answer.url().endsWith("/preferences") && answer.request().method() === "PATCH");
+  await expect(visits).toBeEnabled();
   await expect(visits).toBeChecked();
   await visits.click({ force: true });
   expect((await saved).request().postDataJSON()).toEqual({ guest: false });

@@ -25,6 +25,7 @@ import { ByHand } from "./ByHand";
 import { allChanges, ONLY_PRICES } from "./changes";
 import { LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
 import { PriceSpace } from "./PriceSpace";
+import { RefusedBanLists } from "./RefusedBanLists";
 import { WhatChanged } from "./WhatChanged";
 import { everyWords, sentence, whenShort } from "./words";
 
@@ -65,6 +66,7 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
     <>
       <Summary status={status} />
       <Questions />
+      <RefusedBanLists />
       <div className="updates">
         <section aria-labelledby="kept-current">
           <h2 id="kept-current">Kept current</h2>
