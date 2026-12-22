@@ -11,6 +11,7 @@ import importlib
 import importlib.util
 import logging
 import os
+import time
 import uuid
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -24,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 STORE = "scan_session"
 NAME = "Save scanned cards"
+PICTURES_AT_ONCE = 20  # then the session is written once
+HIDE_AGAIN_SECONDS = 60.0
 
 
 def _module(name: str) -> Any:
@@ -53,7 +56,9 @@ class ScanSaver:
         self._operations, self._card_scans = operations, card_scans
         self.raw_folder = raw_folder or os.path.join("data", "scans", "raw_images")
         self._registered: Any = None
+        self._hide_after = 0.0
         session.being_saved = self.being_saved
+        session.store_pictures = self.store_pictures
 
     # ------------------------------------------------------------------ the services
     def operations(self) -> Any:
@@ -124,47 +129,56 @@ class ScanSaver:
 
     # ------------------------------------------------------------------ what follows a save or its undo
     def follow(self, data: Dict[str, Any]) -> None:
-        """Called by the operations service, also again after a crash."""
+        """Called by the operations service, also again after a crash. The pictures follow later, by the worker: other
+        requests must not wait for them."""
         if data.get("undoes"):
-            items = [ScanItem.model_validate(item) for item in data["items"]]
-            self.session.mark_unsaved(items, data["undoes"])
-            self._withdraw_pictures(items, data["undoes"])
-            return
-        self.session.mark_saved(data["item_ids"], data["operation_id"], data["collection"])
-        # After a crash the cards may be marked already while their pictures are not stored yet.
-        items = [item for i in data["item_ids"] for item in [self.session.state.items.get(i)] if item]
-        self._store_pictures(items, data["collection"], data["operation_id"])
+            self.session.mark_unsaved([ScanItem.model_validate(item) for item in data["items"]], data["undoes"])
+        else:
+            self.session.mark_saved(data["item_ids"], data["operation_id"], data["collection"])
 
-    def _withdraw_pictures(self, items: List[ScanItem], operation_id: str) -> None:
+    def store_pictures(self) -> bool:
+        """The next few pictures that are due. Repeated after a crash, each is still stored once (``scan_id_of``)."""
+        hidden = next(iter(self.session.state.hide_scans.items()), None)
+        if hidden and time.monotonic() >= self._hide_after:
+            try:
+                self._hide(*hidden)
+            except Exception as error:
+                logger.warning("The scans of an undone save are not hidden yet (%s)", type(error).__name__)
+                self._hide_after = time.monotonic() + HIDE_AGAIN_SECONDS
+            else:
+                self.session.scans_hidden(hidden[0])
+                return True
+        items = self.session.pictures_due()[:PICTURES_AT_ONCE]
+        if items:
+            self.session.pictures_stored({item.id: self._store_pictures(item) for item in items}, items)
+        return bool(items)
+
+    def _hide(self, operation_id: str, item_ids: List[str]) -> None:
         """The cards may be corrected before they are saved again, so their scans are hidden: kept for good and out of
         the bin, which only a person fills."""
-        hide = getattr(self._scans(), "hide", None)
-        for item in items if hide is not None else ():
-            try:
-                hide(scan_id_of(item.id, operation_id))
-            except Exception as error:
-                logger.info("No scan of a taken back card was hidden (%s)", type(error).__name__)
+        scans = self._scans()
+        if scans is not None:
+            scans.hide([scan_id_of(item_id, operation_id) for item_id in item_ids])
 
-    def _store_pictures(self, items: List[ScanItem], filename: str, operation_id: str) -> None:
+    def _store_pictures(self, item: ScanItem) -> Optional[str]:
+        """Returns what a person should know if it failed. The card is saved; its picture must not undo that."""
         settings, scans = self.session.state.settings, self._scans()
-        problems: Dict[str, str] = {}
-        for item in items:
-            path = self.session.picture_path(item.id, card=True)
-            try:
-                if settings.keep_card_pictures and scans is not None and os.path.exists(path):
-                    with open(path, "rb") as file:
-                        scans.add(file.read(), item.card_id, {
-                            "variant_id": item.variant_id, "set_code": item.set_code, "rarity": item.rarity, "language": item.language,
-                            "first_edition": item.first_edition, "image_id": item.image_id,
-                        }, {"file": filename, "key": stack_key(item)}, item.created_at, scan_id=scan_id_of(item.id, operation_id))
-                if settings.keep_camera_pictures and os.path.exists(self.session.picture_path(item.id)):
-                    with open(self.session.picture_path(item.id), "rb") as file:
-                        write_private(os.path.join(self.raw_folder, f"{item.card_id}-{scan_id_of(item.id, operation_id)[:12]}.jpg"), file.read())
-            except Exception as error:  # the card is saved; its picture must not undo that
-                logger.warning("The picture of a saved card was not stored (%s)", type(error).__name__)
-                problems[item.id] = "The picture of this card could not be stored."
-        if problems:
-            self.session.note_picture_problems(problems)
+        filename, scan_id = item.collection or "", scan_id_of(item.id, item.operation_id or "")
+        path = self.session.picture_path(item.id, card=True)
+        try:
+            if settings.keep_card_pictures and scans is not None and os.path.exists(path):
+                with open(path, "rb") as file:
+                    scans.add(file.read(), item.card_id, {
+                        "variant_id": item.variant_id, "set_code": item.set_code, "rarity": item.rarity, "language": item.language,
+                        "first_edition": item.first_edition, "image_id": item.image_id,
+                    }, {"file": filename, "key": stack_key(item)}, item.created_at, scan_id=scan_id)
+            if settings.keep_camera_pictures and os.path.exists(self.session.picture_path(item.id)):
+                with open(self.session.picture_path(item.id), "rb") as file:
+                    write_private(os.path.join(self.raw_folder, f"{item.card_id}-{scan_id[:12]}.jpg"), file.read())
+        except Exception as error:
+            logger.warning("The picture of a saved card was not stored (%s)", type(error).__name__)
+            return "The picture of this card could not be stored."
+        return None
 
 
 def _variant_of(item: ScanItem) -> str:

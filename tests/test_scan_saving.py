@@ -6,7 +6,7 @@ from src.core.audit_snapshots import collection_snapshot
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
 from src.services.scan_saving import ScanSaver, saving_error, stack_key
-from src.services.scan_session import SessionError
+from src.services.scan_session import PARTS, SessionError, write_private
 from tests.scan_helpers import Scanner, in_threads, seen, shows
 from tests.scan_saving_helpers import operations_for
 
@@ -22,8 +22,10 @@ class Scans:
             raise OSError("disk")
         self.kept.setdefault(scan_id, (card_id, printing, link))
 
-    def hide(self, scan_id):
-        self.hidden[scan_id] = self.kept.pop(scan_id)
+    def hide(self, scan_ids):
+        for scan_id in scan_ids:
+            if scan_id in self.kept:
+                self.hidden[scan_id] = self.kept.pop(scan_id)
 
 
 @pytest.fixture
@@ -49,6 +51,7 @@ def test_ready_cards_are_saved_and_questions_stay(desk):
     assert stacks(desk) == {key: 2} and done.result["cards"] == 2
     assert [i.state for i in desk.items()] == ["saved", "saved", "needs_review"]
     assert {i.operation_id for i in desk.items("saved")} == {done.operation_id}
+    desk.work()
     assert [link for _, _, link in desk.scans.kept.values()] == [{"file": "main.json", "key": key}] * 2
 
 
@@ -89,25 +92,99 @@ def test_a_restart_in_between_finishes_the_save(desk, monkeypatch):
     desk.start()
     ScanSaver(desk.session, desk.operations, desk.scans).operations()
     desk.operations.recover()
+    desk.work()
     assert desk.items()[0].state == "saved" and len(desk.scans.kept) == 1 and sum(stacks(desk).values()) == 1
 
 
 def test_undoing_a_save_brings_the_cards_back(desk):
     desk.scan(shows(seen("a")))
     done = desk.saver.save("main.json")
+    desk.work()
     desk.operations.undo(done.operation_id)
+    desk.work()
     assert not stacks(desk) and not desk.scans.kept and len(desk.scans.hidden) == 1  # hidden, never in the bin
     assert desk.items()[0].state == "ready"
     desk.session.edit(["a"], {"condition": "Good"})
     desk.saver.save("main.json")
+    desk.work()
     assert sum(stacks(desk).values()) == 1 and len(desk.scans.kept) == 1
+
+
+def put_in(desk, count):
+    """Many ready cards with a picture each, without scanning every one."""
+    with desk.session.change(by_person=False) as draft:
+        for number in range(count):
+            draft.add(f"x{number}", state="ready", card_id=1, name="Test Dragon", set_code="AAA-EN001", rarity="Ultra Rare", image_id=1,
+                      language="EN", first_edition=False, certain=PARTS)
+    for number in range(count):
+        write_private(desk.session.picture_path(f"x{number}", card=True), b"\xff\xd8\xff%d" % number)
+
+
+def test_saving_many_cards_keeps_every_picture_also_over_a_restart(desk):
+    put_in(desk, 420)
+    desk.saver.save("main.json")
+    assert desk.session.counts()["pictures_due"] == 420 and not desk.scans.kept
+    for _ in range(3):
+        desk.session.step()
+    desk.scan(shows(seen("later")))  # the list may shrink now, but not by a card whose picture is still due
+    desk.start()
+    ScanSaver(desk.session, desk.operations, desk.scans)
+    desk.work()
+    assert len(desk.scans.kept) == 420 and desk.session.counts()["pictures_due"] == 0
+    assert not [item for item in desk.items() if item.picture_problem]
+
+
+def test_nobody_waits_while_pictures_are_stored(desk):
+    put_in(desk, 1)
+    waited = []
+    add = desk.scans.add
+
+    def slow(*args, **kwargs):
+        waited.append(in_threads(desk.session.counts)[0]["saved"])  # another request looks at the list meanwhile
+        return add(*args, **kwargs)
+
+    desk.scans.add = slow
+    desk.saver.save("main.json")
+    desk.work()
+    assert waited == [1]
+
+
+def test_a_save_undone_while_its_pictures_are_stored_leaves_no_scan(desk):
+    put_in(desk, 1)
+    add = desk.scans.add
+    done = desk.saver.save("main.json")
+
+    def undone_meanwhile(*args, **kwargs):
+        desk.operations.undo(done.operation_id)
+        return add(*args, **kwargs)
+
+    desk.scans.add = undone_meanwhile
+    desk.work()
+    assert not desk.scans.kept and desk.items()[0].state == "ready" and not desk.session.state.hide_scans
+
+
+def test_scans_that_could_not_be_hidden_are_hidden_later(desk, monkeypatch):
+    put_in(desk, 1)
+    done = desk.saver.save("main.json")
+    desk.work()
+    hide = desk.scans.hide
+    desk.scans.hide = lambda _ids: (_ for _ in ()).throw(OSError("disk"))
+    desk.operations.undo(done.operation_id)
+    desk.work()
+    assert len(desk.scans.kept) == 1 and desk.session.state.hide_scans
+    desk.scans.hide = hide
+    monkeypatch.setattr(desk.saver, "_hide_after", 0.0)
+    desk.work()
+    assert not desk.scans.kept and not desk.session.state.hide_scans
 
 
 def test_a_picture_that_cannot_be_kept_does_not_undo_the_save(desk):
     desk.scan(shows(seen("a")))
     desk.scans.broken = True
     desk.saver.save("main.json")
+    desk.work()
     (item,) = desk.items("saved")
+    assert desk.session.counts()["pictures_missing"] == 1
     assert item.picture_problem and sum(stacks(desk).values()) == 1
 
 

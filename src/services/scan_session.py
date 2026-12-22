@@ -106,6 +106,7 @@ class ScanItem(BaseModel):
     from_import: bool = False
     operation_id: Optional[str] = None
     collection: Optional[str] = None  # where it was saved
+    pictures_due: bool = False  # saved, and its pictures still have to be stored
     picture_problem: Optional[str] = None  # the card is saved, its picture is not
 
     @property
@@ -196,6 +197,7 @@ class SessionState(BaseModel):
     undo: List[UndoEntry] = Field(default_factory=list)
     gone: List[str] = Field(default_factory=list)  # cards that left the session; the scanner may still name them
     taken_over: List[str] = Field(default_factory=list)
+    hide_scans: Dict[str, List[str]] = Field(default_factory=dict)  # undone save -> its cards, whose kept scans are still to be hidden
 
 
 @dataclass(frozen=True)
@@ -321,6 +323,7 @@ class _Draft:
             setattr(self.state, name, dict(getattr(state, name)))
         for name in ("undo", "gone", "taken_over"):
             setattr(self.state, name, list(getattr(state, name)))
+        self.state.hide_scans = dict(state.hide_scans)
 
     def order(self) -> int:
         self.state.order += 1
@@ -352,6 +355,10 @@ class _Draft:
         self.state.captures.pop(capture.id, None)
         self.state.results[capture.id] = CaptureResult(digest=capture.digest, accepted=reading.accepted, reason=reading.reason,
                                                        item_id=reading.item_id, more=reading.more, after=reading.after)
+
+    def hide_scans(self, operation_id: str, item_ids: Sequence[str]) -> None:
+        self.touched = True
+        self.state.hide_scans[operation_id] = [*self.state.hide_scans.get(operation_id, ()), *item_ids]
 
     def set_settings(self, settings: SessionSettings) -> None:
         self.touched = True
@@ -406,6 +413,8 @@ class ScanSession:
         self._worker: Optional[threading.Thread] = None
         self._stopped = False
         self.being_saved: Callable[[], Iterable[str]] = lambda: ()  # cards of a save that is not finished yet
+        # Stores the pictures of some saved cards, or hides those of an undone save. False: nothing is to be done.
+        self.store_pictures: Callable[[], bool] = lambda: False
 
     # ------------------------------------------------------------------ the file
     @property
@@ -438,7 +447,7 @@ class ScanSession:
             self._state = None  # the next call starts over; nothing of it was stored
             raise
         self._sweep()
-        if self._state.captures:
+        if self._state.captures or self._state.hide_scans or self.pictures_due():
             self._ensure_worker()
 
     def _first_settings(self) -> SessionSettings:
@@ -500,7 +509,7 @@ class ScanSession:
     def _trim(state: SessionState) -> None:
         state.undo = state.undo[-KEPT_UNDO:]
         needed = {i for entry in state.undo for i in entry.after}
-        finished = [i.id for i in state.items.values() if i.state in ("saved", "removed") and i.id not in needed]
+        finished = [i.id for i in state.items.values() if i.state in ("saved", "removed") and i.id not in needed and not i.pictures_due]
         for item_id in finished[:-KEPT_FINISHED_CARDS]:
             del state.items[item_id]
             state.gone.append(item_id)
@@ -518,7 +527,9 @@ class ScanSession:
             if name in counts:
                 counts[name] += item.quantity
         waiting = sum(capture.state == "waiting" for capture in state.captures.values())
-        return {**counts, "waiting_pictures": waiting, "unread_pictures": len(state.captures) - waiting}
+        due = sum(item.pictures_due for item in state.items.values())
+        return {**counts, "waiting_pictures": waiting, "unread_pictures": len(state.captures) - waiting, "pictures_due": due,
+                "pictures_missing": sum(item.state == "saved" and item.picture_problem is not None for item in state.items.values())}
 
     def _tell(self, old: SessionState, new: SessionState, ids: Sequence[str]) -> None:
         for item_id in ids:
@@ -573,7 +584,7 @@ class ScanSession:
     def delete_finished_pictures(self) -> int:
         """The camera pictures of answered questions. Skipped ones can still be answered and keep theirs."""
         with self.lock:
-            done = [item for item in self.state.items.values() if item.asked and item.state in ("saved", "removed")]
+            done = [item for item in self.state.items.values() if item.asked and item.state in ("saved", "removed") and not item.pictures_due]
             removed = sum(remove_file(self.picture_path(item.id)) for item in done)
             entries = [item.review_entry for item in done if item.review_entry]
             queue = self._old_queue() if entries else None
@@ -729,6 +740,8 @@ class ScanSession:
         elif capture:
             self._read(capture)
             self._busy_at = time.monotonic()
+        elif self.store_pictures():
+            return True
         elif time.monotonic() - self._busy_at > SETTLE_SECONDS:
             self.settle()
         return bool(errand or capture)
@@ -928,7 +941,7 @@ class ScanSession:
         """Empty the list. Returns the number of unsaved cards and the undo step. Open questions stay in Review, and pictures that were not read stay too."""
         with self.lock:
             self.settle()
-            leaving = [item for item in self.state.items.values() if item.state in ("ready", "saved", "removed")]
+            leaving = [item for item in self.state.items.values() if item.state in ("ready", "saved", "removed") and not item.pictures_due]
             before = self.undo_id()
             ready = sum(item.quantity for item in leaving if item.state == "ready")
             with self.change(f"Cleared {ready} scanned cards", undo="scan") as draft:
@@ -1010,17 +1023,30 @@ class ScanSession:
         """The collection has these cards. Can be called again for the same operation. Returns the cards marked now."""
         with self.change(by_person=False) as draft:
             waiting = [item for i in item_ids for item in [draft.state.items.get(i)] if item and item.state not in ("saved",)]
-            saved = [draft.change(item, state="saved", operation_id=operation_id, collection=collection) for item in waiting]
+            saved = [draft.change(item, state="saved", operation_id=operation_id, collection=collection, pictures_due=True) for item in waiting]
             if saved and not any(item.state in ("ready", "reading") for item in draft.state.items.values()):
                 draft.set_settings(draft.state.settings.model_copy(update={"same_for_all": SameForAll()}))
         self.done_with(item.id for item in saved)
+        self._ensure_worker()
         return saved
 
-    def note_picture_problems(self, problems: Dict[str, str]) -> None:
+    def pictures_due(self) -> List[ScanItem]:
+        """Saved cards whose pictures still have to be stored. They stay in the session until then, also after a crash."""
+        return [item for item in self.state.items.values() if item.pictures_due]
+
+    def pictures_stored(self, stored: Dict[str, Optional[str]], items: Sequence[ScanItem]) -> None:
+        """What became of the pictures of ``items``: a problem or ``None``. Where the save was undone meanwhile, they are to be hidden."""
         with self.change(by_person=False) as draft:
-            for item_id, problem in problems.items():
-                if item_id in draft.state.items:
-                    draft.change(draft.state.items[item_id], picture_problem=problem)
+            for item in items:
+                now = draft.state.items.get(item.id)
+                if now and now.state == "saved" and now.operation_id == item.operation_id:
+                    draft.change(now, pictures_due=False, picture_problem=stored[item.id])
+                elif item.operation_id:
+                    draft.hide_scans(item.operation_id, [item.id])
+
+    def scans_hidden(self, operation_id: str) -> None:
+        with self.change(by_person=False) as draft:
+            draft.touched = draft.state.hide_scans.pop(operation_id, None) is not None
 
     def mark_unsaved(self, items: Sequence[ScanItem], operation_id: str) -> None:
         """The saving ``operation_id`` was undone: its cards wait in the list again."""
@@ -1029,6 +1055,8 @@ class ScanSession:
                 now = draft.state.items.get(item.id)
                 if now is None or (now.state == "saved" and now.operation_id == operation_id):
                     self._bring_back(draft, item)
+                    draft.hide_scans(operation_id, [item.id])
+        self._ensure_worker()
 
     # ------------------------------------------------------------------ what the older pages left
     def _take_over(self) -> None:

@@ -32,6 +32,8 @@ class ScanCounts(BaseModel):
     saved: int
     waiting_pictures: int = Field(..., description="Taken in, still to be read")
     unread_pictures: int = Field(..., description="Could not be read; a person decides")
+    pictures_due: int = Field(..., description="Saved cards whose picture is still to be stored; happens by itself")
+    pictures_missing: int = Field(..., description="Saved cards whose picture could not be stored")
 
 
 class ScanEngineState(BaseModel):
@@ -323,11 +325,12 @@ class ScanSaveRequest(Strict):
 
 
 class ScanSaved(BaseModel):
+    """The cards are in the collection. Their pictures follow (``pictures_due`` and ``pictures_missing`` of the session)."""
+
     cards: int
     collection: str
     operation_id: str = Field(..., description="For the undo")
     in_review: int = Field(..., description="Open questions; they were not saved")
-    pictures_missing: int = Field(..., description="Saved cards whose picture could not be stored")
     warnings: List[str]
 
 

@@ -145,9 +145,8 @@ async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
         except Exception as error:
             raise saving_error(error) from error
         counts = session.counts()
-        missing = sum(i.operation_id == done.operation_id and i.picture_problem is not None for i in session.state.items.values())
         return m.ScanSaved(**done.result, operation_id=done.operation_id, in_review=counts["needs_review"] + counts["skipped"],
-                       pictures_missing=missing, warnings=list(done.warnings))
+                       warnings=list(done.warnings))
 
     return await _io_bound(work)
 
