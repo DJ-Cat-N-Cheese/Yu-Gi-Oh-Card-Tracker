@@ -11,7 +11,9 @@ import { type Filter, filterFromParams, filterToParams } from "./query/filter";
  */
 export function useAddressFilter(fixed: Partial<Filter>) {
   const [params, setParams] = useSearchParams();
-  const fromAddress = useMemo(() => filterFromParams(params), [params]);
+  // Only what is a filter and not the text: anything else in the address, and the text that follows the typing, would search the whole catalog again.
+  const filters = filterToParams({ ...filterFromParams(params), text: "" }).toString();
+  const fromAddress = useMemo(() => filterFromParams(new URLSearchParams(filters)), [filters]);
   const [typed, setTyped] = useAddressText();
   const text = useDeferredValue(typed);
   const filter = useMemo<Filter>(() => ({ ...fromAddress, ...fixed, text }), [fromAddress, fixed, text]);
