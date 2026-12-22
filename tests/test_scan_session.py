@@ -421,6 +421,18 @@ def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
     assert "saving" in refused(session.undo, "cannot_undo").args[0]
 
 
+@pytest.mark.parametrize("answer, state", [
+    ([frame(None, accepted=False, reason="blurry", more=True)], "reading"), ([frame(None, accepted=False, reason="unsure")], "reading"),
+    ([frame(None, accepted=False, reason="no_card")], "needs_review"), (shows(seen("b"), more=True), "needs_review")])
+def test_only_another_card_an_empty_table_or_time_ends_the_reading(scanner, monkeypatch, answer, state):
+    scanner.scan(shows(seen("a", reason="rarity"), more=True))
+    scanner.scan(answer)
+    assert scanner.session.item("a").state == state
+    monkeypatch.setattr(module, "SETTLE_SECONDS", -1)
+    scanner.scan([frame(None, accepted=False, reason="blurry", more=True)])  # they may go on for minutes
+    assert scanner.session.item("a").state == "needs_review"
+
+
 def test_undo_takes_back_step_after_step(scanner):
     session = scanner.session
     scanner.scan(shows(seen()))

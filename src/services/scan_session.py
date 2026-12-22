@@ -52,7 +52,7 @@ QUESTIONS = {
 }
 MAX_WAITING = 8  # pictures that wait to be read
 MAX_TRIES = 3
-SETTLE_SECONDS = 5.0  # without a new picture the card on the table is as clear as it gets
+SETTLE_SECONDS = 5.0  # without a new useful picture the card on the table is as clear as it gets
 UNAVAILABLE_SECONDS = 30.0  # then look again whether the scanner works
 CAMERA_SECONDS = 60.0  # a device that sent nothing for so long no longer holds the camera
 KEPT_UNDO, KEPT_RESULTS, KEPT_GONE, KEPT_FINISHED_CARDS = 50, 500, 5000, 300
@@ -853,10 +853,9 @@ class ScanSession:
             errand()
         elif capture:
             self._read(capture)
-            self._busy_at = time.monotonic()
         elif self.store_pictures():
             return True
-        elif time.monotonic() - self._busy_at > SETTLE_SECONDS:
+        if time.monotonic() - self._busy_at > SETTLE_SECONDS and not self._unstored:
             self.settle()
         return bool(errand or capture)
 
@@ -903,7 +902,11 @@ class ScanSession:
                     draft.put_capture(capture.model_copy(update={"tries": tries, "state": "waiting" if again else "unread", "problem": "not_read"}))
                 else:
                     draft.finish_capture(capture, reading)
-                self._settle_in(draft, reading.item_id if reading.more or again else None)
+                # A blurry picture says nothing about the card that is being read: that ends with another card, with
+                # nothing lying there, or with time.
+                if reading.item_id or reading.reason == "no_card":
+                    self._settle_in(draft, reading.item_id if reading.more or again else None)
+                    self._busy_at = time.monotonic()
                 self._keep_pictures(shown, result)
                 if reading.item_id:
                     self._note_seen(draft, capture, reading)
