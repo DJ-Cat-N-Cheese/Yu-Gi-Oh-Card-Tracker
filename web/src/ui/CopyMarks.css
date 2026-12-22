@@ -14,6 +14,9 @@
 .mark--light-played { background: var(--mark-lp); }
 .mark--played, .mark--poor, .mark--damaged { background: var(--mark-pl); }
 .mark i { margin-left: 5px; padding-left: 4px; border-left: 1px solid; font-style: normal; }
+.scans { gap: 3px; color: var(--mute); font-size: var(--t-tiny); font-weight: 600; }
+.scans .icon { width: 15px; height: 15px; }
+.scans--poor .icon:last-of-type { color: var(--warn); }
 .place-of { display: inline-flex; align-items: center; gap: 6px; min-width: 0; color: var(--mute); }
 .place-of .icon { flex: none; width: 15px; height: 15px; }
 .place-of b { color: var(--act); font-size: inherit; font-weight: 600; }

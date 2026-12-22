@@ -2,7 +2,6 @@ import "./gallery.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router";
 
 import { cardPicture } from "../../data/addresses";
 import { stacksOfCard } from "../../data/copies";
@@ -10,6 +9,7 @@ import { copiesOf, groupOf, type Library, traitsOf } from "../../data/library";
 import { type CardPictures, type CardScan, type ExactPrinting, gallery, openingPicture, type Picture } from "../../data/query/pictures";
 import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
+import { Link } from "../../ui/Link";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";
 import { cardPicturesQuery, pictureId, POOR, printingOfCatalog, printingOfStack, scanDate, stackOfScan } from "./pictures";
 import { ScanViewer } from "./ScanViewer";

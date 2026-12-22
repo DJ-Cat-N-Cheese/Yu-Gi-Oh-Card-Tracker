@@ -107,15 +107,6 @@
   .tabbar .scan { width: 54px; height: 54px; margin: -14px auto 0; border-radius: 50%; background: var(--act); color: var(--on); box-shadow: 0 0 0 5px var(--bg); }
 }
 
-/* The places under More */
-.places { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(150px, 100%), 1fr)); gap: 10px; }
-.place {
-  display: flex; align-items: center; gap: 11px; min-height: 54px; min-width: 0; padding: 0 14px;
-  border: 0; border-radius: 12px; background: var(--up); color: var(--ink);
-  font-weight: 580; font-size: var(--t-ui); text-align: left; text-decoration: none; cursor: pointer;
-}
-.place .icon { color: var(--act); }
-
 /* "Connection lost, trying again": over the page, so nothing moves when it comes and goes. */
 .connection {
   position: fixed; z-index: var(--z-toast); left: 50%; bottom: calc(20px + env(safe-area-inset-bottom)); transform: translateX(-50%);
@@ -128,22 +119,11 @@
   .connection { bottom: calc(var(--tabbar) + 14px + env(safe-area-inset-bottom)); }
 }
 
-/* Sign-in and pages outside the frame */
+/* Pages outside the frame */
 .alone { display: grid; align-content: center; justify-content: center; min-height: 100dvh; padding: var(--s6) var(--page-x); }
-.sign-in { display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); min-height: 100dvh; }
-dialog.sign-in--again { width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: inherit; overflow: auto; }
-.sign-in-art { display: grid; place-items: center; background: linear-gradient(140deg, var(--bar), var(--up3)); }
-.sign-in-art img { width: min(86%, 600px); }
-.sign-in-form { display: grid; align-content: center; justify-content: center; grid-template-columns: minmax(0, 460px); gap: 18px; padding: var(--s6) var(--page-x); }
-.sign-in-form > img { width: min(100%, 300px); height: auto; margin-bottom: var(--s2); }
-@media (max-width: 899px) {
-  .sign-in { grid-template-columns: minmax(0, 1fr); }
-  .sign-in-art { display: none; }
-}
-@media (min-width: 900px) { .sign-in-form > img { display: none; } } /* the large one stands beside it */
 @media (forced-colors: active) {
   .nav[aria-current="page"], .nav.on { forced-color-adjust: none; background: Highlight; color: HighlightText; }
-  .connection, .place { border: 1px solid ButtonText; }
+  .connection { border: 1px solid ButtonText; }
 }
 .shell-note { padding: 16px var(--page-x) 0; }
 .alone-mark { width: 64px; justify-self: start; }

@@ -35,8 +35,8 @@ export function copyWords(traits: CopyTraits): string {
   return [language.label, condition.label, editionOf(traits)?.name, storage === null ? "No storage" : storage, position].filter(Boolean).join(", ");
 }
 
-/** What a tile says about the copies it stands for. Empty stacks do not count. */
-export function summarise(library: Library, stacks: Iterable<number>): CopySummary {
+/** What a tile says about the copies it stands for. Empty stacks do not count. Near mint has a mark only with `nearMint`. */
+export function summarise(library: Library, stacks: Iterable<number>, nearMint = false): CopySummary {
   const languages = new Map<string, CopyTraits["language"]>();
   const marks = new Map<string, Shared>();
   const words: string[] = [];
@@ -51,7 +51,7 @@ export function summarise(library: Library, stacks: Iterable<number>): CopySumma
     const traits = traitsOf(library, stack);
     copies += quantity;
     languages.set(traits.language.id, traits.language);
-    if (traits.condition.id !== BEST_KNOWN) mark(traits.condition.id, traits.condition.short, traits.condition.label, quantity);
+    if (nearMint || traits.condition.id !== BEST_KNOWN) mark(traits.condition.id, traits.condition.short, traits.condition.label, quantity);
     const edition = editionOf(traits);
     if (edition) mark("edition", edition.sign, edition.name, quantity);
     words.push((quantity > 1 ? `${quantity} x ` : "") + copyWords(traits));

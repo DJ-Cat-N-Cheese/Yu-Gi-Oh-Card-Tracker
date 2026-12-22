@@ -35,7 +35,7 @@ export function Dialog({ open, onClose, ...rest }: DialogProps) {
 }
 
 /** The shape of the window while its part is on the way. */
-function Waiting({ title, failed, onClose }: { title: string; failed: boolean; onClose: () => void }) {
+export function Waiting({ title, failed, onClose }: { title: string; failed: boolean; onClose: () => void }) {
   return (
     <div className="waiting" role={failed ? "alert" : "status"}>
       <div className="waiting-box">

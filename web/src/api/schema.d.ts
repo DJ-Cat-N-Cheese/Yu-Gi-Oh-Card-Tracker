@@ -3801,6 +3801,21 @@ export interface components {
              * @description Name of the order, with a minus for descending
              */
             sort?: string | null;
+            /**
+             * Look
+             * @description Pictures side by side, or a line for each
+             */
+            look?: ("tiles" | "list") | null;
+            /**
+             * Near Mint
+             * @description Show the condition also where it is Near Mint
+             */
+            near_mint?: boolean | null;
+            /**
+             * Scans
+             * @description Show the owner's own scans instead of the catalog pictures
+             */
+            scans?: boolean | null;
         };
         /** CardPictures */
         CardPictures: {
@@ -4865,6 +4880,19 @@ export interface components {
              * @enum {string}
              */
             choice: "keep" | "take_back";
+        };
+        /** DeckChoices */
+        DeckChoices: {
+            /**
+             * Banlist
+             * @description Ban list last chosen in the deck editor
+             */
+            banlist?: string | null;
+            /**
+             * Storage
+             * @description Storage last chosen for the owned copies of a deck
+             */
+            storage?: string | null;
         };
         /** DeckContent */
         DeckContent: {
@@ -6499,6 +6527,12 @@ export interface components {
              */
             collection?: string | null;
             cards?: components["schemas"]["CardListChoices"];
+            decks?: components["schemas"]["DeckChoices"];
+            /**
+             * Recent Storages
+             * @description Where cards were moved last, the newest first
+             */
+            recent_storages?: string[] | null;
             /** @description What new copies start with */
             new_copies?: components["schemas"]["CopyChoices"];
         };

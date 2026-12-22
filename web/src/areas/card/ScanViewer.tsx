@@ -1,5 +1,4 @@
 import { type PointerEvent, type ReactNode, useRef, useState } from "react";
-import { Link } from "react-router";
 
 import { keyOf } from "../../data/collectionChange";
 import { copyWords, stacksOfCard } from "../../data/copies";
@@ -9,6 +8,7 @@ import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { RadioList } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
+import { Link } from "../../ui/Link";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";

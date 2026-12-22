@@ -46,6 +46,17 @@
         "no-restricted-imports": [
           "error",
           {
+            "paths": [
+              {
+                "name": "react-router",
+                "importNames": [
+                  "Link",
+                  "NavLink",
+                  "Form"
+                ],
+                "message": "Use Link from ui/Link; the router's own brings code that the first load has no room for."
+              }
+            ],
             "patterns": [
               {
                 "group": [
@@ -85,6 +96,17 @@
         "no-restricted-imports": [
           "error",
           {
+            "paths": [
+              {
+                "name": "react-router",
+                "importNames": [
+                  "Link",
+                  "NavLink",
+                  "Form"
+                ],
+                "message": "Use Link from ui/Link; the router's own brings code that the first load has no room for."
+              }
+            ],
             "patterns": [
               {
                 "regex": "areas/[a-z]+/",

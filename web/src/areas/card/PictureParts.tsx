@@ -1,11 +1,11 @@
 import { type ReactNode, useState } from "react";
-import { Link } from "react-router";
 
 import { cardPicture } from "../../data/addresses";
 import type { Library } from "../../data/library";
 import type { CardScan, ExactPrinting, Picture } from "../../data/query/pictures";
 import { Flag } from "../../ui/Flag";
 import { Icon } from "../../ui/Icon";
+import { Link } from "../../ui/Link";
 import { RarityStamp } from "../../ui/Rarity";
 import { pictureId, POOR, scanDate, scanDay, scanPicture } from "./pictures";
 
