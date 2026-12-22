@@ -64,9 +64,13 @@ function Windowed({ id, label, count, render, className, columns, estimate }: In
     measureElement: (element, entry, instance) =>
       measureElement(element, entry, instance) || (instance.measurementsCache[Number(element.getAttribute("data-index"))]?.size ?? estimate),
   });
+  // Where the list begins. It moves when something above it opens, closes or loads, and then the page gets longer or shorter.
   useLayoutEffect(() => {
-    const element = place.current;
-    if (element) setTop(element.getBoundingClientRect().top + window.scrollY);
+    const look = () => setTop((before) => (place.current ? Math.round(place.current.getBoundingClientRect().top + window.scrollY) : before));
+    const observer = new ResizeObserver(look);
+    look();
+    observer.observe(document.body);
+    return () => observer.disconnect();
   }, []);
   useLayoutEffect(() => () => void measured.set(key, virtualizer.measurementsCache), [key, virtualizer]);
 
