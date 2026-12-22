@@ -16,6 +16,7 @@ import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
 import { useOpenLibrary } from "../data/openLibrary";
 import { evaluate, rowPrice, sortBy, type View } from "../data/query/evaluate";
 import { EMPTY_FILTER } from "../data/query/filter";
+import { knownCodes } from "../data/setCodes";
 import { Button, ButtonLink, IconButton } from "../ui/Button";
 import { CardTile, Wall } from "../ui/CardTile";
 import { PriceChart } from "../ui/chart/PriceChart";
@@ -25,7 +26,7 @@ import { Combobox } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
 import { CopyMarks, MarkLegend, StoragePlace } from "../ui/CopyMarks";
 import { SortableList } from "../ui/dnd/Sortable";
-import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount, SearchInput, Select, Switch, TextArea, TextField } from "../ui/Field";
+import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount, SearchInput, Select, SetCodeField, Switch, TextArea, TextField } from "../ui/Field";
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
@@ -169,6 +170,8 @@ function Basics() {
   );
 }
 
+const KNOWN = knownCodes(["DS10-EN001", "DS10-DE001", "DS10-EN002", "LOB-EN001"], { EN: "EN", DE: "DE" });
+
 function Fields() {
   const [on, setOn] = useState(true);
   const [search, setSearch] = useState("lantern");
@@ -177,7 +180,6 @@ function Fields() {
   const [set, setSet] = useState<string | null>(null);
   const [level, setLevel] = useState<Range>({ from: 4, to: null });
   const [copies, setCopies] = useState(3);
-  const cents = readAmount(amount);
   return (
     <>
       <Section title="Fields">
@@ -185,8 +187,9 @@ function Fields() {
         <TextField label="Pages" error="Enter a number from 1 to 100." defaultValue="0" inputMode="numeric" />
         <PasswordField label="New password" autoComplete="new-password" />
         <Select label="Condition" defaultValue="Near Mint"><option>Mint</option><option>Near Mint</option><option>Played</option></Select>
-        <AmountField label="Price paid" value={amount} onChange={(event) => setAmount(event.target.value)} error={cents === null ? "Enter an amount like 3.50." : undefined} />
-        <DateField label="Bought on" defaultValue="2026-12-22" />
+        <AmountField label="Price paid" value={amount} onChange={(event) => setAmount(event.target.value)} />
+        <DateField label="Bought on" past />
+        <SetCodeField label="Set code" known={KNOWN} />
         <TextArea label="Notes" />
         <SearchInput label="Find in this list" value={search} onChange={setSearch} />
         <CheckBox label="First edition" defaultChecked />

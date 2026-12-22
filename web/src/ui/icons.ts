@@ -41,6 +41,7 @@ export const ICONS = {
   trash: "M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5",
   download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 20h14",
   expand: "M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7",
+  calendar: "M4 6h16v14H4zM4 10h16M8 3v4M16 3v4",
   compare: "M4 5h7v14H4zM13 5h7v14h-7z",
 } as const;
 

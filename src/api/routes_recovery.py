@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
 from src.api import common
-from src.api.common import _io_bound, make_router
+from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import ApiError
 from src.core.audit import audit
 from src.core.save_merge import SaveConflictError
@@ -170,7 +170,7 @@ async def restore_kept_edits(name: str, body: RestoreRequest = RestoreRequest())
     return await _io_bound(_restore, name, body)
 
 
-@router.delete("/recovery/{name}", response_model=Discarded)
+@router.delete("/recovery/{name}", response_model=Discarded, dependencies=ADMIN)  # for good, as deleting a collection
 async def discard_kept_edits(name: str) -> Discarded:
     """Removes them for good. The history keeps what they would have changed."""
     def discard() -> Discarded:
