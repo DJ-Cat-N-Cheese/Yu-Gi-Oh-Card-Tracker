@@ -7,11 +7,13 @@ from src.core.models import Collection, StorageDefinition
 from src.core import persistence
 from src.services import scanning
 from src.services.preferences import where_cards_go
-from src.services.scan_filing import OpeningFiler
+from src.services.ledger.model import Hold
+from src.services.scan_filing import OpeningFiler, card_of
 from src.services.scan_into_opening import OpeningScanner, Place
 from src.services.scan_saving import ScanSaver
 from src.services.review_desk import Answer, ReviewDesk
 from src.services.scan_session import PARTS, SessionError
+from src.services.sealed.openings import Assignment
 from src.services.sealed.products import FixedCard, ProductInput
 from tests.ledger_helpers import card as tde_card, world  # noqa: F401
 from tests.scan_helpers import Scanner, card, catalog, seen, shows, value
@@ -192,6 +194,30 @@ def test_after_undoing_only_the_saving_the_answer_can_still_be_undone(box, answe
     box.session.undo(scope="review")
     box.desk.work()
     assert states(box) == {"a": ("needs_review", "rarity")} and copies(box) == 0
+
+
+def test_the_right_answer_after_an_undo_saves_the_card_without_another_question(box, answers):
+    opening = box.running_box()
+    unclear(box, "a", "b", "c", "d")
+    answered(box, "a", "b", "c", "d")
+    box.desk.scan(tde("e", 5))  # the second pack has begun
+    assert packs(box, opening) == {"a": 1, "b": 1, "c": 1, "d": 1, "e": 2}
+    step = next(one for one in box.session.undo_list("review") if one["possible"])
+    [ref] = box.session.undo(step["id"])["item_ids"]
+    box.desk.work()
+    assert {hold.source_ref: hold.unit for hold in box.ledger.records("hold", Hold).values()} == {ref: 1}, "in the pack it lay in"
+    box.connect()
+    answered(box, ref)
+    assert states(box)[ref] == ("saved", None) and packs(box, opening)[ref] == 1 and copies(box) == 5
+    assert not box.ledger.records("hold", Hold)
+
+
+def test_a_card_that_a_person_took_out_is_still_asked_about(box, answers):
+    opening = box.running_box()
+    box.desk.scan(tde("a"))
+    box.filer.take_out("a", box.session.item("a").revision)
+    found = box.filer.scanner.record(Assignment(card=card_of(box.session.item("a")), source_ref="a"), Place("main.json"))
+    assert found.operation_id is None and packs(box, opening) == {} and not box.ledger.records("hold", Hold)
 
 
 def test_equal_cards_in_one_stack_do_not_stand_in_the_way(box, answers):

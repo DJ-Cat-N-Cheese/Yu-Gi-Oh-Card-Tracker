@@ -137,7 +137,7 @@ class OpeningScanner:
 
         key, last = request_of(ref), self._last(ref)
         if last is not None and last["name"] == TAKEN_OUT:
-            if not (ordinary or given.opening_id or given.order_lot_id):  # a late retry must not bring it back
+            if not (last["result"].get("answer_undone") or ordinary or given.opening_id or given.order_lot_id):  # a late retry must not bring it back
                 row = {"status": "needs_choice", "source_ref": ref, "warnings": ["You took this card out before."]}
                 return ScanSaved(self._result(row, given, preferred_id))
             key += f":{last['id']}"
@@ -269,7 +269,8 @@ class OpeningScanner:
     def take_out(self, name: str, *, request_id: Optional[str] = None, follow: Steps = (), undo_follow: Steps = (), locks: Locks = (),
                  whole: bool = False) -> Tuple[Dict[str, Any], str, bool]:
         """This card should not have been saved, for example because it was scanned twice: it leaves the collection
-        and its pack, also after it was corrected or moved to another pack. ``whole``: refused if its copy is not found."""
+        and its pack, also after it was corrected or moved to another pack. ``whole``: only the answer about it is
+        taken back, so the next answer saves it again. Refused if its copy is not found."""
         again = self.operations.answered(TAKEN_OUT, name, request_id)
         if again is not None:
             return again.result, again.operation_id, True
@@ -277,14 +278,14 @@ class OpeningScanner:
 
     def _take_out(self, name: str, pull: Optional[Pull], saved: Dict[str, Any], request_id: Optional[str], follow: Steps, undo_follow: Steps,
                   locks: Locks, whole: bool) -> Done:
-        change = self.openings.releasing([pull.id]) if pull else None
+        change = self.openings.releasing([pull.id], undone=whole) if pull else None
 
         def prepare(collection: Collection) -> Parts:
             self._still(name, pull, saved)
             taken, why = self._remove(collection, pull, saved)
             if whole and taken is None:
                 raise ConflictError(why["warnings"][0])
-            return Parts({"source_ref": saved["result"]["source_ref"], **why}, f"Took out: {saved['summary']}",
+            return Parts({"source_ref": saved["result"]["source_ref"], **({"answer_undone": True} if whole else {}), **why}, f"Took out: {saved['summary']}",
                          (lambda key: self.ledger.run(TAKEN_OUT, change, summary="Took a scanned card out", request_id=key,
                                                       entity="opening", action="delete")) if change else None,
                          list(follow), list(undo_follow), history=("opening", "delete"))
