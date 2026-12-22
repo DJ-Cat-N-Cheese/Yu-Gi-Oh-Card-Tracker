@@ -80,11 +80,11 @@ test("deleting says what goes, and Undo brings it back and opens it again", asyn
   expect(await files(page)).toContain(file);
   await task(page, "Delete");
   await dialog(page).getByRole("button", { name: "Delete 3 copies" }).click();
-  await expect(toast(page, `Deleted ${nameOf(file)}, 3 copies`)).toBeVisible();
+  await expect(toast(page, `'${nameOf(file)}' was deleted. You are now in`)).toBeVisible();
   await expect(chooser(page)).not.toHaveAccessibleName(`Collection: ${nameOf(file)}`);
   expect(await files(page)).not.toContain(file);
-  await toast(page, "Deleted").getByRole("button", { name: "Undo" }).click();
-  await expect(toast(page, "Undone")).toBeVisible();
+  await toast(page, "was deleted").getByRole("button", { name: "Undo" }).click();
+  await expect(toast(page, `Undone: '${nameOf(file)}' is back. You are now in '${nameOf(file)}'.`)).toBeVisible();
   await expect(chooser(page)).toHaveAccessibleName(`Collection: ${nameOf(file)}`);
   await expect(page.locator(".figures")).toContainText("3 copies");
 });
@@ -146,9 +146,9 @@ test("a deleted collection comes back later, under a new name if another has its
   await makeCollection(page, "Other");
   await task(page, "Delete");
   await dialog(page).getByRole("button", { name: "Delete 3 copies" }).click();
-  await expect(toast(page, `Deleted ${name}`)).toBeVisible();
+  await expect(toast(page, `'${name}' was deleted.`)).toBeVisible();
   await change(page, "POST", "/collections", { name });
-  await toast(page, `Deleted ${name}`).getByRole("button", { name: "Undo" }).click();
+  await toast(page, `'${name}' was deleted.`).getByRole("button", { name: "Undo" }).click();
   await expect(toast(page, "Cannot be undone").getByRole("button", { name: "Try again" })).toBeVisible(); // it stays
   await page.reload();
   await task(page, "Deleted collections");
@@ -180,7 +180,7 @@ test("never more is deleted than the button says", async ({ page }) => {
   await expect(dialog(page)).toContainText("changed just now on another device");
   expect(await files(page)).toContain(file);
   await dialog(page).getByRole("button", { name: "Delete 7 copies" }).click();
-  await expect(toast(page, `Deleted ${nameOf(file)}, 7 copies`)).toBeVisible();
+  await expect(toast(page, `'${nameOf(file)}' was deleted.`)).toBeVisible();
 });
 
 test("a name given on another device is said in the open windows, which go on with it", async ({ page }) => {

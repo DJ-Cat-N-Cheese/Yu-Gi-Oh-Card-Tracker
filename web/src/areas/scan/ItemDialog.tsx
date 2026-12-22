@@ -8,7 +8,7 @@ import { useChange } from "../../data/change";
 import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
 import { cardsOf, type Item, mine, sayStep, sessionQuery } from "../../data/scan";
-import { knownCodes } from "../../data/setCodes";
+import { codeOnCard, knownCodes, onCard } from "../../data/setCodes";
 import { Button, ButtonLink } from "../../ui/Button";
 import { cardPicture } from "../../data/addresses";
 import { Artworks } from "../../ui/Artworks";
@@ -63,17 +63,26 @@ const NONE: readonly string[] = [];
 function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item }) {
   const client = useQueryClient();
   const clear = item.state === "ready" || item.filed; // otherwise what it is belongs to its question in Review
-  const { data: printings = [] } = useQuery({ ...printingsQuery(item.card_id ?? 0), enabled: clear && item.card_id !== null });
-  const current = printings.find((one) => one.set_code === item.set_code && one.rarity === item.rarity && (one.image_id === null || one.image_id === item.image_id));
+  const { data: listed = [] } = useQuery({ ...printingsQuery(item.card_id ?? 0), enabled: clear && item.card_id !== null });
+  const [language, setLanguage] = useState(item.language ?? "");
+  const regions = library?.vocabulary.regions ?? {};
+  // The catalog names most printings in English. The card keeps its language, so the codes are shown as they are on it.
+  const printings = onCard(listed, language, regions);
+  const now = onCard(listed, item.language, regions).find((one) => one.code === item.set_code && one.rarity === item.rarity && (one.image_id === null || one.image_id === item.image_id));
+  /** The same printing in the chosen language; it may be another row of the catalog there. */
+  const inLanguage = (wanted: string | undefined) => {
+    const row = listed.find((one) => one.id === wanted);
+    return row && (printings.find((one) => one.id === wanted) ?? printings.find((one) => one.code === codeOnCard(row.set_code, language, regions) && one.rarity === row.rarity && one.image_id === row.image_id));
+  };
+  const current = inLanguage(now?.id);
   const [picked, setPicked] = useState<string>();
   const [artwork, setArtwork] = useState(item.image_id);
-  const chosen = printings.find(({ id: one }) => one === picked) ?? current;
+  const chosen = inLanguage(picked) ?? current;
   const isOther = picked === OTHER;
   const known = useMemo(() => knownCodes(library?.printings.code ?? NONE, library?.vocabulary.regions ?? {}), [library]);
   const code = useSetCode({ known, mayLack: true, start: item.set_code ?? "" });
   const rarity = useField(item.rarity ?? "", (text) => (text ? undefined : "Choose the rarity"));
   const [lacks, setLacks] = useState(false);
-  const [language, setLanguage] = useState(item.language ?? "");
   const [edition, setEdition] = useState(item.first_edition ? "first" : "unlimited");
   const [condition, setCondition] = useState(item.condition);
   const [storage, setStorage] = useState(item.storage ?? "");
@@ -102,7 +111,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
       ...(clear && language !== item.language && { language }),
       ...(clear && (edition === "first") !== item.first_edition && { first_edition: edition === "first" }),
       ...(isOther && code.value !== null && { set_code: code.value, rarity: rarity.value, ...(artwork !== null && { image_id: artwork }) }),
-      ...(clear && !isOther && chosen && (chosen !== current || artwork !== item.image_id) && {
+      ...(clear && !isOther && chosen && (chosen !== current || artwork !== item.image_id || language !== item.language) && {
         printing_id: chosen.id, ...(chosen.image_id === null && artwork !== null && { image_id: artwork }),
       }),
     };
@@ -118,7 +127,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
     setArtwork(image);
     if (isOther) return;
     const fits = printings.filter(({ image_id: own }) => own === null || own === image);
-    const same = fits.find((one) => one.set_code === chosen?.set_code && one.rarity === chosen.rarity);
+    const same = fits.find((one) => one.code === chosen?.code && one.rarity === chosen.rarity);
     setPicked((same ?? fits[0])?.id);
   };
   return (
@@ -129,7 +138,7 @@ function OneForm({ id, item, library, onBusy, onDone }: FormProps & { item: Item
           <Artworks images={images} value={artwork} onChange={show} />
           <Select label="Printing" value={isOther ? OTHER : (chosen?.id ?? "")} onChange={({ target }) => setPicked(target.value)}>
             {!chosen && <option value="">{[item.set_code, item.rarity].filter(Boolean).join(", ")}</option>}
-            {options.map((one) => <option key={one.id} value={one.id}>{[one.set_code, one.rarity].filter(Boolean).join(", ")}</option>)}
+            {options.map((one) => <option key={one.id} value={one.id}>{[one.code, one.rarity].filter(Boolean).join(", ")}</option>)}
             {item.card_id !== null && <option value={OTHER}>Another set code or rarity</option>}
           </Select>
           {isOther && (

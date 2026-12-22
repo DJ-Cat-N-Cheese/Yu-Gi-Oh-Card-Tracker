@@ -834,3 +834,11 @@ def test_a_german_row_stays_german_when_its_printing_is_corrected(imports):
     fix(imports, draft, row.id, printing={"card_id": 1002, "variant_id": "v1002-2"})
     now = next(r for r in imports._load(draft.draft.id).rows if r.id == row.id)
     assert now.printing.rarity == "Ultra Rare" and (now.language, now.condition, now.first_edition, now.storage) == ("DE", "Excellent", False, row.storage)
+
+
+def test_the_only_collection_is_taken_unless_the_page_wants_to_ask(imports):
+    """`null` by name: the collection that was open is gone, and the page shows another one in its place."""
+    text = "name,set_code,quantity\nTest Dragon,TDE-EN001,1"
+    assert read(imports, text).draft.options.collection == "main.json"
+    asked = read(imports, text + "\n", collection=None)
+    assert asked.draft.options.collection is None and asked.plan.block_reason == "Choose the collection."

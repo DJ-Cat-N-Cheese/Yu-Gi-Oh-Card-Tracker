@@ -3,7 +3,7 @@ import { type Ref, useEffect, useImperativeHandle, useState } from "react";
 
 import { signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
-import { collectionName } from "../../data/openCollection";
+import { collectionName, useOtherCollection } from "../../data/openCollection";
 import { positionWords } from "../../data/positions";
 import type { CardPrinting } from "../../data/printings";
 import { AmountField, CheckBox, RadioList, Select, TextField } from "../../ui/Field";
@@ -13,7 +13,7 @@ import { PrintingPicker } from "../../ui/PrintingPicker";
 import { Segmented } from "../../ui/Segmented";
 import { useField } from "../../ui/useField";
 import { useAmount } from "../../ui/useReadField";
-import { productsQuery, reasonOf, saleOptionsQuery, type SaleQuestion, type Schemas } from "./data";
+import { productsQuery, reasonOf, saleOptionsQuery, type SaleQuestion, type Schemas, useSaleCollection } from "./data";
 import { type Copy, type EntryType, type FormLine, type Stack, sourcesFor, takeFrom } from "./formLines";
 import { amount, copies, dayWords, lineWords, lookOf, signed, textOf } from "./words";
 
@@ -146,6 +146,11 @@ function useSale({ line, item, quantity, cents, about, collection }: { line: For
   const [copy, setCopy] = useState<Copy>(first ? { kind: "lot", lot: first } : line.id !== null && line.unknown === line.quantity ? { kind: "unknown" } : { kind: "oldest" });
   const [take, setTake] = useState(true);
   const [place, setPlace] = useState(0);
+  // It was ticked for the collection that is gone; out of another one nothing is taken unless somebody says so.
+  useOtherCollection(useSaleCollection(), () => {
+    setTake(false);
+    setPlace(0);
+  });
   const enabled = item !== null && about.date !== null && quantity > 0;
   const { data, error } = useQuery({
     ...saleOptionsQuery({

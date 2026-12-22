@@ -770,6 +770,31 @@ test("a scanned card can become a printing the catalog does not have, once someb
   expect(await items(page)).toMatchObject([{ state: "ready", set_code: "DS98-EN003", rarity: "Common" }]);
 });
 
+test("a German card stays German when only its printing is corrected", async ({ page }) => {
+  await emptySession(page, "German");
+  await scanned(page, { number: 51 });
+  await page.goto("/scan/session");
+  const row = page.getByRole("list", { name: "Scanned cards" }).getByRole("button", { name: / 51/ }).first();
+  const dialog = page.getByRole("dialog").filter({ has: page.getByLabel("Printing") });
+  const printing = dialog.getByLabel("Printing");
+  await row.click();
+  await dialog.getByLabel("Language").selectOption({ label: "German" });
+  await expect(printing.locator("option:checked")).toContainText("-DE051"); // the same printing, as it is on the card
+  await dialog.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const [before] = await items(page);
+  expect(before).toMatchObject({ language: "DE", set_code: expect.stringContaining("-DE051") as unknown });
+  await row.click();
+  const other = printing.locator("option:not(:checked)").first();
+  await expect(other).toContainText("-DE");
+  await printing.selectOption((await other.getAttribute("value"))!);
+  await dialog.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const [after] = await items(page);
+  expect(after).toMatchObject({ language: "DE", condition: before!.condition, first_edition: before!.first_edition, set_code: expect.stringContaining("-DE") as unknown });
+  expect([after!.set_code, after!.rarity]).not.toEqual([before!.set_code, before!.rarity]);
+});
+
 test("several cards take what is set for new cards, and the choice is remembered", async ({ page }) => {
   await emptySession(page, "Update", ["Staples Box"]);
   await scanned(page, { number: 3 }, { number: 5 });
@@ -784,4 +809,19 @@ test("several cards take what is set for new cards, and the choice is remembered
   await dialog.getByRole("button", { name: "Change", exact: true }).click();
   await expect(dialog).toBeHidden();
   expect(await items(page)).toMatchObject([{ storage: "Staples Box", condition: "Near Mint" }, { storage: "Staples Box", condition: "Near Mint" }]);
+});
+
+test("if the collection for the cards is deleted, the page asks and takes no other one", async ({ page }) => {
+  const file = await emptySession(page, "Gone");
+  const next = await emptyCollection(page, "Next");
+  await scanned(page, { number: 3 });
+  await change(page, "DELETE", `/collections/${encodeURIComponent(file)}`, undefined);
+  await page.goto("/scan");
+  const where = page.getByLabel(/was deleted\. Save these cards to$/);
+  await expect(where).toHaveValue("");
+  await expect(page.getByText("choose a collection")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Save \d/ })).toBeHidden();
+  await where.selectOption(next);
+  await page.getByRole("button", { name: /^Save \d/ }).click();
+  await expect.poll(() => copiesIn(page, next)).toBe(1);
 });

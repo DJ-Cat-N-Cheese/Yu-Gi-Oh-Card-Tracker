@@ -5,19 +5,19 @@ from __future__ import annotations
 import logging
 import os
 from functools import lru_cache
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 from src.core import config_manager
 from src.core import persistence as storage
 from src.core.config import config_manager as app_settings
 from src.core.persistence import persistence
 from src.core.utils import generate_variant_id
-from src.services import background, lab_camera
+from src.services import background, lab_camera, preferences
 from src.services.async_utils import io_bound
 from src.services.review_desk import ReviewDesk
 from src.services.review_queue import ReviewQueueService
 from src.services.scan_core import ScanCore
-from src.services.scan_filing import OpeningFiler
+from src.services.scan_filing import OpeningFiler, follow_merge, follow_rename
 from src.services.scan_into_opening import opening_scanner
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import ScanSession
@@ -45,12 +45,29 @@ def _older_choices() -> Dict[str, Any]:
 
 scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
                            old_queue=_older_queue, old_settings=_older_choices, take_over=OLDER_PAGES_ARE_GONE)
+
+
+def where_cards_go() -> preferences.Target:
+    return preferences.where_cards_go(scan_session.state.settings.collection)
+
+
+def _collection_renamed(old: str, new: str) -> None:
+    """Cards go on to the collection that somebody chose for them. A deleted one stays named, so that the page asks."""
+    follow_rename(scan_session, old, new)
+
+
+def _merged(merged: str, sources: List[str], undone: bool) -> None:
+    follow_merge(scan_session, merged, sources, undone)
+
+
+persistence.rename_listeners.append(_collection_renamed)
+persistence.merge_listeners.append(_merged)
 scan_session.was_read = lab_camera.finish_capture
 review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
 scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))
 
 
-opening_filer = OpeningFiler(scan_session, opening_scanner)
+opening_filer = OpeningFiler(scan_session, opening_scanner, where_cards_go)
 
 
 async def add_new_printings(session: Any = None, service: Any = None) -> None:
