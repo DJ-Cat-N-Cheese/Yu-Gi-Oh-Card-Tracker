@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Iterable, List, NamedTuple, Optional
 
-from src.core.audit import audit
+from src.core.audit import audit, new_correlation_id
 from src.core.changelog_manager import changelog_manager
 from src.core.file_locks import lock_for
 from src.services.collection_merges import shown
@@ -55,30 +55,45 @@ class DeletedCollections:
         names = os.listdir(self.folder) if os.path.isdir(self.folder) else []
         return sorted(name[:-5] for name in names if name.endswith(".json") and _ID.fullmatch(name[:-5]))
 
+    def _stopped(self, filename: str) -> Optional[dict]:
+        """The deletion of this file that never came to its end."""
+        for one in reversed(self._ids()):
+            record = json.loads(_read(self._path(one)) or "{}")
+            if record.get("file") == filename and not record["done"]:
+                return record
+        return None
+
     def delete(self, filename: str, expected: Optional[Iterable[str]] = None) -> Deleted:
         """``FileNotFoundError`` if there is none, ``RevisionError`` if it is not at a revision in ``expected``."""
         from src.core.persistence import exclusive_files
 
         path, log = os.path.join(self.store.data_dir, filename), changelog_manager._get_filepath(filename)
         with exclusive_files(path):
-            content = _read(path)
+            content, stopped = _read(path), self._stopped(filename)
             if content is None:
-                raise FileNotFoundError(filename)
+                if stopped is None:
+                    raise FileNotFoundError(filename)
+                # The server stopped in the middle of an earlier try: once more from the start, in the same history group.
+                content, expected = stopped["content"], None
+                self.store._atomic_write_text(path, lambda file: file.write(content))
             copies = sum(entry.quantity for card in self.store.load_collection(filename).cards for variant in card.variants for entry in variant.entries)
             moment = datetime.now(timezone.utc)
-            record = {"id": f"{moment:%Y%m%d%H%M%S}-{uuid.uuid4().hex}", "at": moment.isoformat(), "file": filename, "content": content, "log": _read(log), "change": None}
-            self._write(record)  # before it is gone
+            record = {"id": f"{moment:%Y%m%d%H%M%S}-{uuid.uuid4().hex}", "at": moment.isoformat(), "file": filename, "content": content, "log": _read(log),
+                      "change": stopped["change"] if stopped else new_correlation_id(), "done": False}
             try:
-                with audit.batch(f"Delete {shown(filename)}"):
-                    record["change"] = audit.current_correlation_id()
+                with audit.batch(f"Delete {shown(filename)}", correlation_id=record["change"]) as change:
+                    record["change"] = change
+                    self._write(record)  # before it is gone
                     self.store.delete_collection(filename, expected)
             except BaseException:
-                if os.path.exists(path):
+                if os.path.exists(path) and os.path.exists(self._path(record["id"])):
                     os.remove(self._path(record["id"]))
                 raise
-            self._write(record)
             if record["log"] is not None and os.path.exists(log):
                 os.remove(log)  # a new collection of this name must not undo changes of this one
+            self._write({**record, "done": True})
+            if stopped:
+                os.remove(self._path(stopped["id"]))
         for old in self._ids()[:-KEEP]:
             os.remove(self._path(old))
         return Deleted(record["id"], copies)
@@ -96,7 +111,7 @@ class DeletedCollections:
             with exclusive_files(os.path.join(self.store.data_dir, filename)):
                 try:
                     with audit.batch(f"Bring back {shown(filename)}"):
-                        self.store.bring_back_collection(filename, record["content"], record["change"] or deleted_id)
+                        self.store.bring_back_collection(filename, record["content"], record["change"])
                 except FileExistsError:
                     raise ConflictError(f"there is another collection called {shown(filename)} now") from None
                 if record["log"] is not None:

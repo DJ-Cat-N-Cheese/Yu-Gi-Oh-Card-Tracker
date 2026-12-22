@@ -24,7 +24,6 @@ Found by comparing the old pages with this app once more. The lines below may sa
 | C-16, C-17, C-18 | Dragging in and out, right click adds one or takes one out | Add by hand |
 | C-20, C-21, C-22 | "1st edition", the ticked values of "Change all" and both orders are remembered | Add by hand |
 | C-23, C-24 | Import of a set by link reachable from Sets; a set without a picture shows its rarest cards | Sets |
-| - | After 60 minutes without input the scan page has to lead to Home (builder of G2) | Home |
 
 ## Hand-back 1: collection (`/cards`)
 
@@ -176,7 +175,7 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 | Ways to all pages, documentation, GitHub | Menu, System | foundation, `e2e/app/shell.spec.ts` |
 | Rarity, condition, language as charts, small parts folded | "What you own": the first five, the others under "N more", nothing is lumped into "Other" | done, "value, what came in" |
 | New: what came in this week, what waits, value | Home | done, "copies from another device", "on a slow line" |
-| After 60 minutes without input the scan page goes home | Short note on Home, at `/?scan=closed` | Home: done, "what waits". **open**: the scan page has to lead there; G2 is adding it (`e2e/scan/scan.spec.ts` "after an hour without input") |
+| After 60 minutes without input the scan page goes home | Short note on Home, at `/?scan=closed` | Home: done, "what waits". The scan page leads there on feat/web-g2, dd380185: `e2e/scan/scan.spec.ts` "after an hour without input" |
 
 ## Faults of the old pages that must not come back
 

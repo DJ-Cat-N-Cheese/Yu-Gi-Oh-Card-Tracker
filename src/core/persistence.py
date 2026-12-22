@@ -548,33 +548,48 @@ class PersistenceManager:
             return collection, result
 
     def delete_collection(self, filename: str, expected: Optional[Iterable[str]] = None) -> None:
-        """Delete a collection file and record it in the audit history."""
+        """Delete a collection file and record it in the audit history.
+
+        The scans are told first: a stop in the middle must not look to them as if the copies had vanished."""
         filename = sanitize_collection_filename(filename)
         filepath = os.path.join(self.data_dir, filename)
         if not os.path.exists(filepath):
             raise FileNotFoundError(f"Collection file {filename} not found.")
-        with exclusive_files(filepath):
+        with exclusive_files(filepath), audit.batch() as change:
             self.check_revision(filename, expected)
             before = self._collection_snapshot_on_disk(filename, filepath)
             into = self._merges("into", filename)  # its copies may live on in a merged collection
-            os.remove(filepath)
-            self._remember_collection_snapshot(filepath, None)
-            recorded = audit_snapshots.record_collection_change(
-                filename, before, None, {"merged_into": into.file} if into else None)
-            change = recorded[0]["correlation_id"] if recorded else None
             self._tell_scans("collection_deleted", filename, change, into)
+            try:
+                os.remove(filepath)
+            except OSError:
+                self._tell_scans("collection_back", filename, self.collection_revision(filename), change, list((before or {}).get("entries", {})))
+                raise
+            self._remember_collection_snapshot(filepath, None)
+            audit_snapshots.record_collection_change(filename, before, None, {"merged_into": into.file} if into else None)
             self._merges("deleted", filename, into, change)
             live.publish(f"collection:{filename}", "removed", {"file": filename})
             self._tell(self.delete_listeners, filename)
 
+    def holds(self, filename: str, text: str) -> bool:
+        """Whether the file is there with exactly this content."""
+        try:
+            with open(os.path.join(self.data_dir, filename), encoding="utf-8") as file:
+                return file.read() == text
+        except (FileNotFoundError, UnicodeDecodeError):
+            return False
+
     def bring_back_collection(self, filename: str, text: str, deleted_by: str) -> None:
-        """Put a deleted collection back as it was. ``deleted_by``: the history group of the deletion."""
+        """Put a deleted collection back as it was. ``deleted_by``: the history group of the deletion.
+        If the file is there already with this content, an earlier try was stopped, and the rest of it is done."""
         filename = sanitize_collection_filename(filename)
         filepath = os.path.join(self.data_dir, filename)
         with exclusive_files(filepath):
-            if any(name.lower() == filename.lower() for name in self.list_collections()):
+            there = [name for name in self.list_collections() if name.lower() == filename.lower()]
+            if there and (there != [filename] or not self.holds(filename, text)):
                 raise FileExistsError(f"Collection file {filename} already exists.")
-            self._atomic_write_text(filepath, lambda file: file.write(text))
+            if not there:
+                self._atomic_write_text(filepath, lambda file: file.write(text))
             after = self._collection_snapshot_on_disk(filename, filepath)
             self._remember_collection_snapshot(filepath, after)
             audit_snapshots.record_collection_change(filename, None, after, {"restores": deleted_by})

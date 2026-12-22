@@ -31,3 +31,14 @@ class CollectionDeleted(BaseModel):
     message: str
     deleted_id: str = Field(description="For ``POST /collections/deleted/{deleted_id}/restore``; the latest 20 can come back")
     copies: int
+
+
+class OpenMerge(BaseModel):
+    merge_id: str
+    file: str = Field(description="The merged collection")
+    left: List[str] = Field(description="Old collections that are still there")
+    changed: List[str] = Field(description="Those of them that were changed since the merge; then ``delete-sources`` refuses")
+
+
+class OpenMerges(BaseModel):
+    merges: List[OpenMerge]

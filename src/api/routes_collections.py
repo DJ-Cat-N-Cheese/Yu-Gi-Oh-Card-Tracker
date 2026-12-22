@@ -43,7 +43,7 @@ from src.api.models import (
     MutationResponse,
     StorageCreateRequest,
 )
-from src.api.models_merge import CollectionDeleted, MergedCollection, MergeRequest, MergeStep
+from src.api.models_merge import CollectionDeleted, MergedCollection, MergeRequest, MergeStep, OpenMerges
 from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
@@ -95,6 +95,12 @@ def _apply_request(
 async def list_collections() -> CollectionListResponse:
     collections = await _io_bound(common.persistence_manager().list_collections)
     return CollectionListResponse(collections=collections)
+
+
+@router.get("/collections/merges", response_model=OpenMerges)
+async def list_open_merges() -> OpenMerges:
+    """Merges whose old collections are still there, so that their copies count twice. The newest first."""
+    return OpenMerges(merges=await _io_bound(CollectionMerges(common.persistence_manager()).still_there))
 
 
 @router.get("/collections/{filename}", response_model=Collection)

@@ -876,6 +876,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/collections/merges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Open Merges
+         * @description Merges whose old collections are still there, so that their copies count twice. The newest first.
+         */
+        get: operations["list_open_merges_api_v1_collections_merges_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}": {
         parameters: {
             query?: never;
@@ -9539,6 +9559,31 @@ export interface components {
             /** Storages */
             storages: components["schemas"]["OldStorage"][];
         };
+        /** OpenMerge */
+        OpenMerge: {
+            /** Merge Id */
+            merge_id: string;
+            /**
+             * File
+             * @description The merged collection
+             */
+            file: string;
+            /**
+             * Left
+             * @description Old collections that are still there
+             */
+            left: string[];
+            /**
+             * Changed
+             * @description Those of them that were changed since the merge; then ``delete-sources`` refuses
+             */
+            changed: string[];
+        };
+        /** OpenMerges */
+        OpenMerges: {
+            /** Merges */
+            merges: components["schemas"]["OpenMerge"][];
+        };
         /** OpeningAmountInput */
         OpeningAmountInput: {
             /**
@@ -16367,6 +16412,47 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Collection"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_open_merges_api_v1_collections_merges_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenMerges"];
                 };
             };
             /** @description The request was refused */

@@ -14,9 +14,9 @@ import os
 import re
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, Dict, List, Mapping, NamedTuple, Optional, Tuple
 
-from src.core.audit import audit
+from src.core.audit import audit, new_correlation_id
 from src.core.audit_snapshots import entry_rows
 from src.core.file_locks import lock_for
 from src.services.ledger.service import ConflictError, NotFoundError
@@ -146,7 +146,41 @@ class CollectionMerges:
                     place["file"] = new if place["file"] == old else place["file"]
                 self._write(record)
 
+    def still_there(self) -> List[Dict[str, Any]]:
+        """Merges of which an old collection still exists beside the merged one, the newest first."""
+        there, out = set(self.store.list_collections()), []
+        for record in reversed(self._all()):
+            left = [source for source in record["sources"] if not source["gone"] and source["file"] in there]
+            if left and record["file"] in there:
+                out.append({"merge_id": record["id"], "file": record["file"], "left": [source["file"] for source in left],
+                            "changed": [source["file"] for source in left if self.store.collection_revision(source["file"]) != source["revision"]]})
+        return out
+
     # ----------------------------------------------------------------------- the owner's three steps
+    def _finish(self, record: Record, deletes: bool = False) -> Tuple[Record, List[str]]:
+        """What a stopped server left half done is completed, by looking at which files are there. So every step can
+        simply be repeated. ``deleting``: the history group of the deletion, the same one for every try. The second
+        part of the answer: what was brought back by this."""
+        back: List[str] = []
+        there = self.store.list_collections()
+        for source in record["sources"]:
+            name, content = source["file"], source["content"]
+            if content is None:
+                continue
+            if source["gone"] and name in there and self.store.holds(name, content):
+                with audit.batch(f"Bring back {shown(name)}"):
+                    self.store.bring_back_collection(name, content, source["gone"])
+                back.append(name)
+            elif not source["gone"] and name not in there and record.get("deleting") and not any(one.lower() == name.lower() for one in there):
+                self.store._atomic_write_text(os.path.join(self.store.data_dir, name), lambda file, text=content: file.write(text))
+                with audit.batch(f"Delete {shown(name)}, merged into {shown(record['file'] or '')}", correlation_id=record["deleting"]):
+                    self.store.delete_collection(name)
+            elif not source["gone"] and record.get("deleting") and not deletes and self.store.holds(name, content):
+                # It was never deleted, but the scans may have been told so already.
+                keys = list(entry_rows(self.store.load_collection(name).cards))
+                self.store._tell_scans("collection_back", name, self.store.collection_revision(name), record["deleting"], keys)
+        return self._get(record["id"]), back
+
     def _locked(self, record: Record) -> Any:
         from src.core.persistence import exclusive_files
 
@@ -155,7 +189,7 @@ class CollectionMerges:
     def delete_sources(self, merge_id: str) -> List[str]:
         """Delete the old collections, both or none. Refuses if one of them holds something that was not merged."""
         with self._locked(self._get(merge_id)):
-            record = self._get(merge_id)
+            record, _ = self._finish(self._get(merge_id), deletes=True)
             if record["file"] is None or record["file"] not in self.store.list_collections():
                 raise ConflictError("the merged collection does not exist any more")
             left = [source for source in record["sources"] if not source["gone"]]
@@ -165,11 +199,13 @@ class CollectionMerges:
             for source in left:
                 with open(os.path.join(self.store.data_dir, source["file"]), encoding="utf-8") as file:
                     source["content"] = file.read()
-            self._write(record)  # before the first one is gone
+            if left:
+                record["deleting"] = record.get("deleting") or new_correlation_id()
+                self._write(record)  # before the first one is gone
             names = [source["file"] for source in left]
             done: List[str] = []
             try:
-                with audit.batch(f"Delete {' and '.join(map(shown, names))}, merged into {shown(record['file'])}"):
+                with audit.batch(f"Delete {' and '.join(map(shown, names))}, merged into {shown(record['file'])}", correlation_id=record.get("deleting")):
                     for name in names:
                         self.store.delete_collection(name)
                         done.append(name)
@@ -177,15 +213,20 @@ class CollectionMerges:
                 if done:
                     self.restore_sources(merge_id)
                 raise
+            record = self._get(merge_id)
+            if record.pop("deleting", None):
+                self._write(record)
             return names
 
     def restore_sources(self, merge_id: str) -> List[str]:
         """Bring back what :meth:`delete_sources` deleted, byte for byte."""
         with self._locked(self._get(merge_id)):
-            record = self._get(merge_id)
+            record, finished = self._finish(self._get(merge_id))
             back = [source for source in record["sources"] if source["gone"] and source["content"] is not None]
             if not back:
-                raise ConflictError("the old collections are there already")
+                if not finished:
+                    raise ConflictError("the old collections are there already")
+                return finished
             there = {name.lower() for name in self.store.list_collections()}
             for source in back:
                 if source["file"].lower() in there:
@@ -195,19 +236,23 @@ class CollectionMerges:
                     self.store.bring_back_collection(source["file"], source["content"], source["gone"])
                     source.update(gone=None, content=None)
                     self._write(record)
-            return [source["file"] for source in back]
+            return finished + [source["file"] for source in back]
 
     def undo(self, merge_id: str) -> str:
         """Delete the merged collection, while both old ones are there and nothing else would be lost."""
         with self._locked(self._get(merge_id)):
-            record = self._get(merge_id)
+            record, _ = self._finish(self._get(merge_id))
             there = self.store.list_collections()
+            if record.get("undoing") and record["undoing"] not in there:  # a stopped server had deleted it already
+                os.remove(self._path(merge_id))
+                return record["undoing"]
             if record["file"] is None or record["file"] not in there:
                 raise ConflictError("the merged collection does not exist any more")
             if any(source["gone"] or source["file"] not in there for source in record["sources"]):
                 raise ConflictError("one of the old collections was deleted, so its cards are only in the new one")
             if self.store.collection_revision(record["file"]) != record["revision"]:
                 raise ConflictError("the cards were changed since")
+            self._write({**record, "undoing": record["file"]})
             with audit.batch(f"Undo: merge into {shown(record['file'])}"):
                 self.store.delete_collection(record["file"])
             os.remove(self._path(merge_id))

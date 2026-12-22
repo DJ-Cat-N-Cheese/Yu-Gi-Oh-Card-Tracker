@@ -131,3 +131,32 @@ def test_the_export_of_everything_can_be_imported_again(client, scanned):  # noq
     assert reader.can_handle(content, "Second.json")
     read = reader.parse(content, "Second.json")
     assert (sum(record.quantity for record in read.records), read.failed_rows) == (3, [])
+
+
+@pytest.mark.parametrize("after", [False, True])
+def test_deleting_and_bringing_back_go_on_after_the_server_stopped(client, store, scanned, env, monkeypatch, after):  # noqa: F811
+    from src.core import audit_snapshots
+    from src.services import card_scans
+
+    real, before = audit_snapshots.record_collection_change, _text(env, "Second.json")
+
+    def stop(*args, **more):
+        if after:
+            real(*args, **more)
+        raise KeyboardInterrupt
+
+    def stopped(work, *args):
+        with monkeypatch.context() as patch:
+            patch.setattr(audit_snapshots, "record_collection_change", stop)
+            with pytest.raises(KeyboardInterrupt):
+                work(*args)
+        card_scans._links_checked.clear()  # as after a start
+        _links(store, scanned[0])
+
+    stopped(DeletedCollections(env.pm).delete, "Second.json")
+    gone = delete(client, "Second.json")
+    assert gone["copies"] == 3 and len(DeletedCollections(env.pm)._ids()) == 1
+    stopped(DeletedCollections(env.pm).restore, gone["deleted_id"])
+    restore(client, gone["deleted_id"])
+    assert _text(env, "Second.json") == before and _links(store, scanned[0]) == HOME
+    assert client.delete(f"{API}/Nope.json").status_code == 404

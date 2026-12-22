@@ -92,8 +92,9 @@ function whereOf(client: QueryClient, changes: readonly string[]): string {
   return chosen?.owned_from === "all" || openFile(chosen?.collection, files) !== file ? ` in ${collectionName(file)}` : "";
 }
 
-/** As `sayDone`, for what is not in a collection: `send` takes it back. With an `offer` the message stays until somebody decides. */
-export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>, offer?: { label: string; run: () => void }): void {
+/** As `sayDone`, for what is not in a collection: `send` takes it back. With an `offer` the message stays until
+ * somebody decides. `undone`: what to say afterwards, if `text` is long or no longer true then. */
+export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>, offer?: { label: string; run: () => void }, undone = text): void {
   const once: Once = { "Idempotency-Key": newKey() }; // the same for every try
   let running = false;
   const undo = () => {
@@ -103,7 +104,7 @@ export function sayWithUndo(client: QueryClient, text: string, refreshes: readon
     closeMessage(message);
     void send(once)
       .then(
-        () => sayUndone(text),
+        () => sayUndone(undone),
         (error: unknown) => {
           const refused = error instanceof ApiError && error.code === "conflict";
           say(refused ? `Cannot be undone: ${messageOf(error)}` : `Not undone. ${messageOf(error)}`, { bad: true, ...(!refused && { action: { label: "Try again", run: undo } }) });

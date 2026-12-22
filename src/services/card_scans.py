@@ -1058,7 +1058,7 @@ def _moved(old: Record, event: Mapping[str, Any]) -> Record:
     now, gone, into = _now(), event["to"] is None, event.get("into")
 
     def where(link: Link) -> Link:
-        if step and link == step["to"]:
+        if step and (link == step["to"] or link is old["link"]):
             return step["before"]["link"]
         if link is None or link["file"] != event["file"] or link["gone_at"]:
             return link
@@ -1104,7 +1104,9 @@ def _undone_step(record: Record, event: Mapping[str, Any]) -> Optional[Dict[str,
             continue
         before = step["before"]["link"]
         since = [one["before"]["link"] for one in record["trail"][number + 1:] if not one.get("stock") and one["before"]]
-        if (step["to"] == record["link"] and all(link == step["to"] for link in since)
+        # The merged collection may have been deleted since: then the copy is marked as gone in it, and is back now.
+        there = record["link"] and event["from"] is None and step["to"] and {**record["link"], "gone_at": step["to"]["gone_at"]} == step["to"]
+        if ((step["to"] == record["link"] or there) and all(link == step["to"] for link in since)
                 and before["file"] == event["file"] and before["key"] in event["back"]):
             return step
     return None

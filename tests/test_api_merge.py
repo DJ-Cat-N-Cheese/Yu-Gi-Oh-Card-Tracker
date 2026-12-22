@@ -96,6 +96,21 @@ def test_the_two_old_ones_go_and_come_back_byte_for_byte(api):
     assert _files(api) == ["One.json", "Two.json"]
 
 
+def test_merges_whose_old_ones_still_count_are_listed(api):
+    merge_id = api().json()["merge_id"]
+
+    def listed():
+        return [(one["merge_id"], one["file"], sorted(one["left"]), one["changed"]) for one in api.client.get("/api/v1/collections/merges").json()["merges"]]
+
+    assert listed() == [(merge_id, "Both.json", ["One.json", "Two.json"], [])]
+    api.store.update_collection("Two.json", lambda c: setattr(c.cards[0].variants[0].entries[0], "quantity", 5) or True)
+    assert listed()[0][3] == ["Two.json"]
+    api.store.delete_collection("Two.json")
+    assert listed() == [(merge_id, "Both.json", ["One.json"], [])]
+    api.step(merge_id, "delete-sources")
+    assert listed() == []
+
+
 def test_nothing_is_deleted_if_an_old_one_was_changed_since(api):
     merge_id = api().json()["merge_id"]
     api.store.update_collection("Two.json", lambda c: setattr(c.cards[0].variants[0].entries[0], "quantity", 9) or True)
@@ -247,3 +262,97 @@ def test_purchases_follow_the_copies_and_come_back(world, results, monkeypatch):
     merges.undo(merge_id)
     assert _split(results, "a.json", "b.json", "c.json") == apart and not _notes(results, "a.json")
     assert results.results().totals.money == whole
+
+
+def test_scans_come_back_also_after_the_merged_collection_was_deleted(client, store, scanned):  # noqa: F811
+    scans, merge = scanned
+    merge_id = merge(client)
+    assert client.post(f"/api/v1/collections/merges/{merge_id}/delete-sources").status_code == 200
+    assert client.delete("/api/v1/collections/Both.json").status_code == 200
+    assert all(link[2] for link in _links(store, scans))
+    assert client.post(f"/api/v1/collections/merges/{merge_id}/restore-sources").status_code == 200
+    assert _links(store, scans) == HOME
+
+
+# --------------------------------------------------------------------------- a server that stops in the middle
+
+
+class Stopped(BaseException):
+    """Nothing after this point is run, as if the process had been killed."""
+
+
+STEPS = ["_tell_scans", "remove", "_remember_collection_snapshot", "record", "deleted", "back", "_atomic_write_text"]
+
+
+@pytest.mark.parametrize("after", [False, True])
+@pytest.mark.parametrize("nth", [1, 2])
+@pytest.mark.parametrize("place", STEPS)
+@pytest.mark.parametrize("what", ["delete-sources", "restore-sources"])
+def test_a_step_can_be_repeated_wherever_the_server_stopped(client, store, scanned, env, monkeypatch, what, place, nth, after):  # noqa: F811
+    from src.core import audit_snapshots, persistence
+
+    scans, merge = scanned
+    merge_id, url = merge(client), "/api/v1/collections/merges"
+    before = {name: _content(env, name) for name in env.pm.list_collections()}
+    assert client.post(f"{url}/{merge_id}/delete-sources").status_code == 200
+    away = _links(store, scans)
+    if what == "delete-sources":
+        assert client.post(f"{url}/{merge_id}/restore-sources").status_code == 200
+        assert _links(store, scans) == HOME
+    owner, name = {"remove": (persistence.os, "remove"), "record": (audit_snapshots, "record_collection_change"),
+                   "deleted": (CollectionMerges, "deleted"), "back": (CollectionMerges, "back")}.get(place, (type(env.pm), place))
+    real, seen = getattr(owner, name), []
+
+    def stop(*args, **more):
+        if place != "remove" or str(args[0]).endswith(("First.json", "Second.json")):
+            seen.append(args)
+        if len(seen) != nth:
+            return real(*args, **more)
+        if after:
+            real(*args, **more)
+        raise Stopped
+
+    merges = CollectionMerges(env.pm)
+    step = merges.delete_sources if what == "delete-sources" else merges.restore_sources
+    with monkeypatch.context() as patch:
+        patch.setattr(owner, name, stop if name in ("remove", "record_collection_change") else (lambda self, *args, **more: stop(self, *args, **more)))
+        patch.setattr(CollectionMerges, "restore_sources", merges.restore_sources.__func__ if what != "delete-sources" else _killed)
+        try:
+            step(merge_id)
+        except Stopped:
+            pass
+    from src.services import card_scans
+    card_scans._links_checked.clear()  # as after a start
+    _links(store, scans)
+    answer = client.post(f"{url}/{merge_id}/{what}")
+    assert answer.status_code == 200 or "already" in answer.text, answer.text
+    if what == "delete-sources":
+        assert env.pm.list_collections() == ["Both.json"] and _links(store, scans) == away
+        assert client.post(f"{url}/{merge_id}/restore-sources").status_code == 200
+    assert {name: _content(env, name) for name in env.pm.list_collections()} == before
+    assert _links(store, scans) == HOME
+    assert client.post(f"{url}/{merge_id}/undo").status_code == 200
+
+
+def _killed(*_):
+    raise Stopped
+
+
+def _content(env, name):  # noqa: F811
+    with open(f"{env.pm.data_dir}/{name}", "rb") as file:
+        return file.read()
+
+
+@pytest.mark.parametrize("step", ["undo", "restore-sources"])
+def test_giving_up_after_a_stop_before_the_deletion_takes_the_scans_back(client, store, scanned, env, monkeypatch, step):  # noqa: F811
+    scans, merge = scanned
+    merge_id = merge(client)
+    with monkeypatch.context() as patch:
+        patch.setattr("src.core.persistence.os.remove", _killed)
+        patch.setattr(CollectionMerges, "restore_sources", _killed)
+        with pytest.raises(Stopped):
+            CollectionMerges(env.pm).delete_sources(merge_id)
+    _links(store, scans)
+    client.post(f"/api/v1/collections/merges/{merge_id}/{step}")
+    assert _links(store, scans) == HOME
+    assert sorted(env.pm.list_collections())[-2:] == ["First.json", "Second.json"]

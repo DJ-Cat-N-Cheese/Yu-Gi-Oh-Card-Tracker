@@ -1,6 +1,6 @@
 import "./merge.css";
 
-import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, queryOptions, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router";
 
@@ -12,7 +12,7 @@ import { type Once, useChange } from "../../data/change";
 import { nameProblem } from "../../data/collectionNames";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { refresh } from "../../data/refresh";
-import { newKey } from "../../data/tries";
+import { newKey, Tries } from "../../data/tries";
 import { sayIfSlow, sayWithUndo } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Select, TextField } from "../../ui/Field";
@@ -21,6 +21,7 @@ import { Loading } from "../../ui/Loading";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { fieldsReady, useField } from "../../ui/useField";
 
@@ -44,25 +45,59 @@ export function Component() {
   return <MergeForm files={files} start={file ?? files[0]!} />;
 }
 
+const deleting = new Set<string>();
 /** Their scans and purchases follow the copies. */
 function deleteOld(client: QueryClient, id: string, names: string): void {
+  if (deleting.has(id)) return; // pressed twice
   const params = { path: { merge_id: id } };
-  const headers: Once = { "Idempotency-Key": newKey() }; // the same for every try
+  const tries = new Tries<string>();
+  let attempt = tries.attempt(id, undefined); // with the same key for every try
   const run = async () => {
+    deleting.add(id);
     const stopSaying = sayIfSlow(`Deleting ${names}`);
     try {
-      await take(api.POST("/api/v1/collections/merges/{merge_id}/delete-sources", { params, headers }));
+      await take(api.POST("/api/v1/collections/merges/{merge_id}/delete-sources", { params, headers: { "Idempotency-Key": attempt.key } }));
       sayWithUndo(client, `Deleted ${names}`, AFTER, (once) => take(api.POST("/api/v1/collections/merges/{merge_id}/restore-sources", { params, headers: once })));
     } catch (error) {
       const refused = error instanceof ApiError && error.code === "conflict";
-      say(`Not deleted. ${messageOf(error)}`, { bad: true, ...(!refused && { action: { label: "Try again", run: () => void run() } }) });
+      const { saved, look, text } = tries.failed(attempt, error);
+      // The server deletes what is still there, so asking anew does nothing twice either.
+      if (look) attempt = { ...attempt, key: newKey() };
+      say(saved === "unknown" && !look ? text : saved === "unknown" ? "It is not known yet whether they were deleted. Trying again is safe." : `Not deleted. ${messageOf(error)}`, { bad: true, ...(!refused && { action: { label: "Try again", run: () => void run() } }) });
     } finally {
+      deleting.delete(id);
       stopSaying();
       void refresh(client, AFTER);
     }
   };
   void run();
 }
+/** Earlier merges whose old collections are still there, so their copies count twice. */
+function Earlier() {
+  const client = useQueryClient();
+  const { data } = useQuery(mergesQuery);
+  if (!data || data.merges.length === 0) return null;
+  return (
+    <section className="cards-merged">
+      <h2>Merged, and the old ones still count</h2>
+      <List label="Earlier merges">
+        {data.merges.map(({ merge_id: id, file, left, changed }) => {
+          const names = left.map(collectionName).join(" and ");
+          return (
+            <Row
+              key={id}
+              title={collectionName(file)}
+              detail={changed.length > 0 ? `${changed.map(collectionName).join(" and ")} changed since the merge. Look at it, then delete it from the menu of the collection.` : `${names} ${left.length === 1 ? "is" : "are"} still there`}
+              actions={changed.length === 0 && <Button small aria-label={`Delete ${names}, merged into ${collectionName(file)}`} onClick={() => deleteOld(client, id, names)}>{left.length === 1 ? "Delete the old one" : "Delete the two old ones"}</Button>}
+            />
+          );
+        })}
+      </List>
+    </section>
+  );
+}
+const mergesQuery = queryOptions({ queryKey: ["collections", "merges"], queryFn: ({ signal }) => take(api.GET("/api/v1/collections/merges", { signal })) });
+
 const AFTER = ["collections", "images", "purchases"] as const;
 
 const sum = (collection: Schemas["CompactCollection"] | undefined): number | undefined => collection?.entries.quantity.reduce((all, one) => all + one, 0);
@@ -102,7 +137,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
           await take(api.POST("/api/v1/collections/merges/{merge_id}/undo", { params, headers }));
           goBack();
         };
-        sayWithUndo(client, `${collectionName(made.file)} made, ${counted(made.copies, "copy")}. ${names} are still there and count as well.`, ["collections"], undo, { label: "Delete the two old ones", run: () => deleteOld(client, made.merge_id, names) });
+        sayWithUndo(client, `${collectionName(made.file)} made, ${counted(made.copies, "copy")}. ${names} are still there and count as well.`, ["collections"], undo, { label: "Delete the two old ones", run: () => deleteOld(client, made.merge_id, names) }, `${names} merged into ${collectionName(made.file)}`);
         choose(made.file);
       }
       void navigate("/cards");
@@ -142,6 +177,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
           <Button look="main" type="submit" busy={change.busy}>Merge</Button>
         </div>
       </form>
+      <Earlier />
     </Page>
   );
 }
