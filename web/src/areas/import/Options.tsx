@@ -1,9 +1,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
 
+import { checkRate, rateOf, signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { Button } from "../../ui/Button";
+import { CurrencySelect, RateField } from "../../ui/CurrencyField";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, DateField, Select, Switch, TextField } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
@@ -18,9 +20,6 @@ type Props = { draft: Draft; library: Library | undefined };
 type Mode = Draft["options"]["mode"];
 const NEW = "\nnew";
 const NONE = "\nnone";
-const RATE = /^\d{1,6}([.,]\d{1,8})?$/;
-const RATE_HINT = "Enter a rate, for example 0.92";
-export const SIGNS: Record<string, string> = { EUR: "€", USD: "$", GBP: "£", JPY: "¥" };
 
 /** Every storage that can be chosen: those of the collection, and those the import would create. */
 export const storageNames = (draft: Draft, library: Library | undefined): string[] =>
@@ -92,13 +91,9 @@ export function MoneyQuestions({ draft }: { draft: Draft }) {
 
 function CurrencyChoice({ draft, ask = false }: { draft: Draft; ask?: boolean }) {
   const change = useDraftChange(draft.id);
-  const { currency } = draft.order;
   return (
     <div className="import-form">
-      <Select label="Prices without a sign are in" value={ask ? "" : currency} aria-busy={change.busy || undefined} onChange={({ target }) => change.run({ draft: { order: { currency: target.value } } })}>
-        {ask && <option value="" disabled>Choose the currency</option>}
-        {[...new Set([...CURRENCIES, currency])].map((one) => <option key={one}>{one}</option>)}
-      </Select>
+      <CurrencySelect label="Prices without a sign are in" value={ask ? null : draft.order.currency} busy={change.busy} onChange={(currency) => change.run({ draft: { order: { currency } } })} />
       <NotSavedNote change={change} />
     </div>
   );
@@ -108,17 +103,17 @@ function Rates({ draft, currencies }: { draft: Draft; currencies: readonly strin
   const change = useDraftChange(draft.id);
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
-  const bad = (currency: string) => (RATE.test((texts[currency] ?? "").trim()) ? undefined : RATE_HINT);
+  const bad = (currency: string) => checkRate(texts[currency] ?? "");
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (currencies.some(bad)) return;
-    change.run({ draft: { order: { rates: Object.fromEntries(currencies.map((currency) => [currency, texts[currency]!.trim().replace(",", ".")])) } } });
+    change.run({ draft: { order: { rates: Object.fromEntries(currencies.map((currency) => [currency, rateOf(texts[currency]!)])) } } });
   };
   return (
     <form className="import-form" onSubmit={submit} noValidate>
       {currencies.map((currency) => (
-        <TextField key={currency} label={`Euro for 1 ${currency}`} inputMode="decimal" autoComplete="off" value={texts[currency] ?? ""} error={tried ? bad(currency) : undefined} onChange={({ target }) => setTexts({ ...texts, [currency]: target.value })} />
+        <RateField key={currency} currency={currency} value={texts[currency] ?? ""} error={tried ? bad(currency) : undefined} onChange={({ target }) => setTexts({ ...texts, [currency]: target.value })} />
       ))}
       <NotSavedNote change={change} />
       <div className="import-buttons">
@@ -217,8 +212,6 @@ function StoragesForm({ id, draft, library, names, change }: Props & { id: strin
   );
 }
 
-const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "JPY", "PLN", "CZK", "SEK", "DKK", "NOK", "CAD", "AUD"];
-
 /** What is typed stays while rows are corrected; it starts anew when the details themselves changed. */
 export const orderKey = ({ order }: Draft): string => JSON.stringify([order.seller, order.reference, order.date, order.currency, order.fx_rate, order.shipping, order.fees, order.unclear]);
 
@@ -231,18 +224,18 @@ export function OrderDetails({ draft }: { draft: Draft }) {
   const [seller, setSeller] = useState(order.seller);
   const [reference, setReference] = useState(order.reference ?? "");
   const [currency, setCurrency] = useState(order.currency);
-  const sign = SIGNS[currency] ?? currency;
+  const sign = signOf(currency);
   const date = useDay({ past: true, optional: true, start: order.date ?? undefined });
   const shipping = useAmount({ currency: sign, ...amountStart("shipping") });
   const fees = useAmount({ currency: sign, ...amountStart("fees") });
-  const rate = useField(order.fx_rate ?? "", (text) => (text.trim() === "" || RATE.test(text.trim()) ? undefined : RATE_HINT));
+  const rate = useField(order.fx_rate ?? "", (text) => (text.trim() === "" ? undefined : checkRate(text)));
   const change = useDraftChange(draft.id);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
       seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
-      ...(currency !== "EUR" && { fx_rate: rate.value.trim().replace(",", ".") || null }),
+      ...(currency !== "EUR" && { fx_rate: rateOf(rate.value) }),
     } } });
   };
   return (
@@ -257,8 +250,8 @@ export function OrderDetails({ draft }: { draft: Draft }) {
         <AmountField label="Fees" hint={unclear("fees") ? "Not certain in the document" : undefined} {...fees.props} />
       </div>
       <div className="import-pair">
-        <Select label="Currency" value={currency} onChange={({ target }) => setCurrency(target.value)}>{[...new Set([...CURRENCIES, order.currency])].map((one) => <option key={one}>{one}</option>)}</Select>
-        {currency !== "EUR" && <TextField label={`Euro for 1 ${currency}`} inputMode="decimal" autoComplete="off" {...rate.props} />}
+        <CurrencySelect value={currency} onChange={setCurrency} />
+        {currency !== "EUR" && <RateField currency={currency} {...rate.props} />}
       </div>
       <NotSavedNote change={change} />
       <div><Button type="submit" busy={change.busy}>Keep these details</Button></div>
