@@ -192,8 +192,13 @@ class PersistenceManager:
                 raise ValueError("Unsupported file format")
         return Collection(**data)
 
-    def _atomic_write_text(self, filepath: str, writer: Callable[[Any], None]) -> None:
-        """Atomically writes UTF-8 text via a temp file and cleans up on failure."""
+    def _atomic_write_text(self, filepath: str, writer: Callable[[Any], None],
+                           before_replace: Optional[Callable[[str], None]] = None) -> None:
+        """Atomically writes UTF-8 text via a temp file and cleans up on failure.
+
+        ``before_replace(temp file)`` runs when the new content is complete on disk but not yet
+        in place; if it raises, the old file stays.
+        """
         abs_path = os.path.abspath(filepath)
         directory = os.path.dirname(abs_path)
         os.makedirs(directory, exist_ok=True)
@@ -203,6 +208,8 @@ class PersistenceManager:
                 writer(f)
                 f.flush()
                 os.fsync(f.fileno())
+            if before_replace is not None:
+                before_replace(temp_filepath)
 
             # Retry logic for Windows file locking issues
             max_retries = 3
@@ -224,7 +231,8 @@ class PersistenceManager:
             raise
 
     def save_collection(self, collection: Collection, filename: str, *, force: bool = False,
-                        confirmed: Optional[SaveConflictError] = None, save_as: bool = False) -> SavedChange:
+                        confirmed: Optional[SaveConflictError] = None, save_as: bool = False,
+                        before_replace: Optional[Callable[[str], None]] = None) -> SavedChange:
         """Saves a collection to a file.
 
         A collection belongs to the file it was loaded from or last saved to.
@@ -248,6 +256,10 @@ class PersistenceManager:
         entry must be built from these (``undo_service.save_and_log``), because
         a merge can do less or more than the caller's own edits. If writing
         fails, ``collection`` is unchanged and the save can simply be repeated.
+
+        ``before_replace(temp file)`` is called once everything is checked and written, right
+        before the new file takes its place (``services/operations.py``: a change of several
+        stores is decided there). If it raises, nothing is saved.
         """
         filename = sanitize_collection_filename(filename)
         if not filename.endswith(('.json', '.yaml', '.yml')):
@@ -288,7 +300,7 @@ class PersistenceManager:
                     yaml.safe_dump(data, f)
 
             try:
-                self._atomic_write_text(filepath, _write)
+                self._atomic_write_text(filepath, _write, *([before_replace] if before_replace else []))
             except Exception as e:
                 logger.error(f"Error saving collection {filename}: {e}")
                 raise

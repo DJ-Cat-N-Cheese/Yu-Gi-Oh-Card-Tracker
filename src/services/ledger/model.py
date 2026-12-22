@@ -1,0 +1,166 @@
+"""Records of the ledger. No game rules: an item is identified by an opaque ``ItemRef``.
+
+Amounts are integers in minor units (cents); ``None`` always means "unknown", never free.
+"""
+
+from __future__ import annotations
+
+from datetime import date as date_type
+from typing import Any, Dict, List, Literal, Optional
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+TransactionType = Literal["buy", "sell", "open", "expense", "adjust"]
+# What an ``adjust`` line does: copies come in, copies go out, or only money comes back.
+ADJUST_IN = frozenset({"opening_balance", "found"})
+ADJUST_OUT = frozenset({"missing", "not_sent", "cancelled", "lost", "damaged", "given_away"})
+NEVER_ARRIVED = frozenset({"missing", "not_sent", "cancelled"})  # these take ordered copies on their way first
+ADJUST_MONEY = frozenset({"refund"})
+ADJUST_REASONS = ADJUST_IN | ADJUST_OUT | ADJUST_MONEY
+EXTRA_KINDS = ("shipping", "fee", "discount", "other")
+
+
+class _Record(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class ItemRef(_Record):
+    """What a line is about. ``kind``, ``game`` and ``key`` identify it; the ledger never looks inside.
+
+    ``facets`` narrow it (condition, language, ...): two refs are compatible unless both
+    name a facet with different values. ``label`` and ``info`` are for people only.
+    """
+
+    kind: str = Field(min_length=1, max_length=40, pattern=r"^[a-z][a-z0-9_-]*$")
+    key: str = Field(min_length=1, max_length=200)
+    game: str = Field("", max_length=40)
+    label: str = Field("", max_length=300)
+    facets: Dict[str, str] = Field(default_factory=dict)
+    info: Dict[str, Any] = Field(default_factory=dict)
+
+    def same_item(self, other: "ItemRef") -> bool:
+        return (self.kind, self.game, self.key) == (other.kind, other.game, other.key)
+
+    def accepts(self, other: "ItemRef") -> bool:
+        """Whether ``other`` is this item and contradicts none of its facets."""
+        return self.same_item(other) and all(
+            other.facets.get(name, value) == value for name, value in self.facets.items())
+
+
+class Source(_Record):
+    """Copies taken from one lot (``quantity`` 0: only money, for a refund)."""
+
+    lot: str
+    quantity: int = Field(ge=0)
+
+
+class Extra(_Record):
+    """Shipping, fees, discounts. Positive: it cost the owner money; negative: it saved or brought in money."""
+
+    kind: Literal["shipping", "fee", "discount", "other"]
+    amount: int
+    note: str = ""
+
+
+class Line(_Record):
+    id: str
+    item: Optional[ItemRef] = None
+    quantity: int = Field(1, ge=0, le=1_000_000)
+    amount: Optional[int] = None  # the whole line, in the transaction's currency; None = unknown
+    sources: List[Source] = Field(default_factory=list)
+    unknown_quantity: int = Field(0, ge=0)  # sold copies without a recorded purchase
+    reason: Optional[str] = None
+    label: str = ""
+    link: Dict[str, str] = Field(default_factory=dict)  # e.g. what an expense was for
+    expected: int = Field(0, ge=0)  # bought copies the owner has not confirmed as received yet
+    arrived: List[str] = Field(default_factory=list)  # scans recognised as copies of this line
+
+
+class Valuation(_Record):
+    """A price frozen with a pull: what it was worth on opening day, and what that rests on."""
+
+    amount: Optional[int] = Field(None, ge=0)  # base cents; None: no price was known
+    as_of: str  # the day the price was asked for
+    price_date: Optional[str] = None
+    low: Optional[int] = None
+    high: Optional[int] = None
+    sources: List[Dict[str, Any]] = Field(default_factory=list)
+    confidence: Literal["high", "medium", "low", "none"] = "none"
+    rule: str = ""  # version of the rule that combined the sources
+    set_by: Literal["market", "owner"] = "market"
+    notes: List[str] = Field(default_factory=list)
+
+
+class UnitInfo(_Record):
+    """One pack that differs from the rule: another number of cards, or closed by the owner."""
+
+    size: Optional[int] = Field(None, ge=1)
+    closed: bool = False
+
+
+class OpenInfo(_Record):
+    """An opened product. A "unit" is a pack; unit 0 holds the fixed contents and promos."""
+
+    units_total: Optional[int] = Field(None, ge=0)
+    unit_size: Optional[int] = Field(None, ge=1)
+    units: Dict[str, UnitInfo] = Field(default_factory=dict)
+    fixed_total: Optional[int] = Field(0, ge=0)
+    fixed_slots: bool = False  # only copies with a ``slot`` count towards ``fixed_total``
+    finished: bool = False
+    finished_on: Optional[str] = None
+    method: Literal["value", "equal"] = "value"
+    unrecorded_cards: Optional[int] = Field(None, ge=0)  # stated by the owner when pack sizes are unknown
+    unrecorded_value: Optional[int] = Field(None, ge=0)  # value of one unrecorded card, stated by the owner
+    unit_valuation: Optional[Valuation] = None  # what one loose pack was worth on opening day
+    plan: Dict[str, Any] = Field(default_factory=dict)  # product details frozen at opening; opaque here
+
+
+class Transaction(_Record):
+    id: str
+    seq: int = 0  # order of recording; never changes when the transaction is edited
+    revision: int = 1
+    type: TransactionType
+    date: str
+    currency: str = Field("EUR", pattern=r"^[A-Z]{3}$")
+    fx_rate: Optional[str] = None  # base units for one unit of ``currency`` on that day
+    lines: List[Line] = Field(min_length=1, max_length=5000)
+    extras: List[Extra] = Field(default_factory=list)
+    platform: str = Field("", max_length=60)
+    reference: Optional[str] = Field(None, max_length=120)  # the order number on that platform
+    counterparty: str = Field("", max_length=200)
+    note: str = Field("", max_length=5000)
+    open: Optional[OpenInfo] = None
+    next_line: int = 1
+    created_at: str = ""
+    updated_at: str = ""
+
+    @property
+    def finished_before_opening(self) -> bool:
+        return bool(self.open and self.open.finished_on and self.open.finished_on < self.date)
+
+    @field_validator("date")
+    @classmethod
+    def _date(cls, value: str) -> str:
+        try:
+            return date_type.fromisoformat(value).isoformat()
+        except ValueError:
+            raise ValueError("date must be YYYY-MM-DD") from None
+
+
+class Pull(_Record):
+    """One physical copy (a card, a box of a case, an unopened pack) that came out of an opened
+    product. Its id is also its lot id."""
+
+    id: str
+    seq: int = 0
+    order: int = 0  # position within the operation that recorded or moved it
+    opening_id: str
+    whole_unit: bool = False  # a pack taken out unopened, not a card; it belongs to no unit number
+    item: ItemRef
+    unit: int = Field(ge=0)
+    slot: Optional[str] = None
+    valuation: Optional[Valuation] = None
+    source_ref: Optional[str] = Field(None, max_length=200)  # the scan it came from; assigned at most once
+    assigned_by: Literal["auto", "owner", "agent", "checklist"] = "owner"
+    reasons: List[str] = Field(default_factory=list)
+    created_at: str = ""

@@ -8,6 +8,7 @@ from src.core.models import ApiCard, ApiCardSet
 from src.services.importers.models import AmbiguousImportItem, ImportRecord, ResolvedImportItem
 from src.services.importers.resolver import VariantResolver
 from src.services.pricing_service import PricingService
+from src.services.pricing_sync_helper import PricingSyncHelper
 from tests.test_import_tools_ui_redesign import _StubYgoService
 
 
@@ -60,6 +61,10 @@ def test_a_price_is_never_written_to_another_rarity(tmp_path):
     rows = [{"set_code": "TDE-EN001", "rarity": "Rare", "trend": 0.1}, {"set_code": "TDE-EN001", "rarity": "Ultra Rare", "trend": 9.0}]
     done = prices.import_cardmarket_price_guide(json.dumps(rows).encode(), ygo_service=SERVICE, snapshot_date="2026-12-01")
     assert (done["matched"], done["unmatched"]) == (1, 1)
+    assert [(r["row"], r["set_code"], r["rarity"]) for r in done["unmatched_rows"]] == [(1, "TDE-EN001", "Rare")]
+    assert "did not match" in done["unmatched_rows"][0]["reason"]
+    shown = PricingSyncHelper.import_local_file(prices, json.dumps(rows).encode(), "guide.json", SERVICE, snapshot_date="2026-12-01")
+    assert shown.ok and "Left out: TDE-EN001 Rare." in shown.message
 
 
 def test_two_artworks_of_the_rarity_are_asked_about():
