@@ -23,6 +23,7 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
+import { useArrived } from "../../ui/useArrived";
 import { AddCards, useAddSearch } from "./AddCards";
 import { CardWindow, type OpenCard } from "./CardWindow";
 import { CardHint } from "./CardHint";
@@ -116,6 +117,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const wanted = about?.banlist ?? choices.banlist ?? "";
   const counted = useDeferredValue(cards);
   const { data: summary, error: notCounted } = useQuery({ ...summaryQuery(counted, from, wanted || undefined, about?.chosen_cover_id ?? null), enabled: choices.ready });
+  const arrived = useArrived(!summary && !notCounted);
   const list = summary?.legality.banlist;
   const { data: listed } = useQuery({ ...banListQuery(list ?? ""), enabled: !!list });
   const limits = useMemo(() => (list && listed ? limitsOf(library, listed) : NO_LIMITS), [library, list, listed]);
@@ -271,7 +273,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
               onChange={setTab}
               tabs={[
                 {
-                  value: "deck", label: "Deck", content: (
+                  value: "deck", label: "Deck", content: !arrived ? <Loading lines={8} label="Loading the deck" /> : (
                     <>
                       <About deck={deck} summary={summary} rules={rules} counting={counting} onList={() => setOpen("list")} onNote={() => setOpen("details")} onCount={() => setOpen("count")} />
                       {moving && (

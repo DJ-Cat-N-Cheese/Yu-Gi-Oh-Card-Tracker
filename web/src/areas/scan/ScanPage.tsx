@@ -5,6 +5,7 @@ import { useMemo, useRef, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import type { Library } from "../../data/library";
+import { openingQuery, openingsQuery } from "../../data/openings";
 import { type Item, itemsQuery, type ScanSession, sessionQuery, useEditionForAll, useUndoHere } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -16,6 +17,7 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
 import { List, Row } from "../../ui/Row";
+import { useArrived } from "../../ui/useArrived";
 import { useKeys } from "../../ui/useKeys";
 import { CameraView } from "./CameraView";
 import { priceOf, seen, type SettingsChange, useClear, useSave, useItemsChange, useOneMore, useSameAgain, useSettings, useTakeOut } from "./data";
@@ -145,9 +147,15 @@ function SessionPanel({ session, items, target, onSettings }: PanelProps) {
   const newestFirst = useMemo(() => items.toReversed(), [items]);
   const ready = useMemo(() => items.filter(({ state }) => state === "ready"), [items]);
   const { library } = target;
+  // Above the cards stands what they are scanned into.
+  const { scanning_into: into } = session.products;
+  const openings = useQuery(openingsQuery);
+  const opening = useQuery({ ...openingQuery(into ?? ""), enabled: into !== null });
+  const arrived = useArrived(!target.arrived, openings.isLoading, opening.isLoading);
   const value = useMemo(() => valueOf(ready, (item) => priceOf(library, item)), [ready, library]);
   const more = items.length - RECENT;
   const cleared = items.filter(({ state }) => state === "ready" || state === "saved").length;
+  if (!arrived) return <LoadingRows label="Loading the session" count={RECENT} />;
   return (
     <section className="scan-session" aria-labelledby="scan-session">
       <ProductPanel session={session} items={items} onSettings={onSettings} />

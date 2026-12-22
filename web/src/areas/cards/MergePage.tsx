@@ -122,6 +122,9 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
   const loaded = useQueries({ queries: [first, second].map((one) => ({ ...collectionQuery(one), enabled: one !== "" })) });
   const [one, two] = [loaded[0]?.data, loaded[1]?.data];
   const [copiesOne, copiesTwo] = [sum(one), sum(two)];
+  // The lines are there from the start, so that nothing moves when the numbers come.
+  const counting = loaded.some(({ isLoading }) => isLoading);
+  const copiesOf = (at: 0 | 1) => (loaded[at]?.isLoading ? "Counting the copies" : loaded[at]?.data && counted(sum(loaded[at].data)!, "copy"));
   const same = one && two && !wrongSecond ? one.storages.filter((storage) => two.storages.some((other) => other.name === storage.name)).map((storage) => storage.name) : [];
 
   const change = useChange<Request, Schemas["MergedCollection"]>({
@@ -165,10 +168,10 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
   return (
     <Page title="Merge collections" intro="They become a new collection. Both of them stay as they are.">
       <form className="cards-merge" onSubmit={submit} noValidate>
-        <Select label="First collection" value={first} error={shown ? wrong : undefined} hint={copiesOne === undefined ? undefined : counted(copiesOne, "copy")} onChange={(event) => setFirst(event.target.value)}>{options}</Select>
-        <Select label="Second collection" value={second} error={shown ? wrongSecond : undefined} hint={copiesTwo === undefined ? undefined : counted(copiesTwo, "copy")} onChange={(event) => setSecond(event.target.value)}>{options}</Select>
+        <Select label="First collection" value={first} error={shown ? wrong : undefined} hint={copiesOf(0)} onChange={(event) => setFirst(event.target.value)}>{options}</Select>
+        <Select label="Second collection" value={second} error={shown ? wrongSecond : undefined} hint={copiesOf(1)} onChange={(event) => setSecond(event.target.value)}>{options}</Select>
         <TextField label="Name of the new collection" autoComplete="off" {...name.props} error={name.props.error ?? taken} />
-        <Select label="Storages with the same name" value={sameStorage} hint={same.length > 0 ? `In both: ${same.join(", ")}` : undefined} onChange={(event) => setSameStorage(event.target.value as Request["same_storage"])}>
+        <Select label="Storages with the same name" value={sameStorage} hint={wrongSecond ? undefined : same.length > 0 ? `In both: ${same.join(", ")}` : counting ? "Looking for them" : "There are none"} onChange={(event) => setSameStorage(event.target.value as Request["same_storage"])}>
           <option value="rename">Keep both, the second one gets a new name</option>
           <option value="first">One storage, described as in the first</option>
           <option value="second">One storage, described as in the second</option>
@@ -178,7 +181,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
           <option value="first">Price of the first collection</option>
         </Select>
         {loaded.some(({ error }) => error) && <Note kind="warn">A collection could not be loaded, so its numbers are missing here. It can still be merged.</Note>}
-        {!wrongSecond && copiesOne !== undefined && copiesTwo !== undefined && <p role="status"><b>{counted(copiesOne + copiesTwo, "copy")}</b> together</p>}
+        {!wrongSecond && (counting || (copiesOne !== undefined && copiesTwo !== undefined)) && <p role="status">{counting ? "Counting the copies" : <><b>{counted(copiesOne! + copiesTwo!, "copy")}</b> together</>}</p>}
         <NotSavedNote change={change} />
         <div className="cards-merge-actions">
           <ButtonLink to="/cards">Cancel</ButtonLink>

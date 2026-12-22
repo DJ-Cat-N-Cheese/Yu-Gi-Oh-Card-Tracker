@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
 const [BLUE, GREEN, RED] = ["#33a", "#3a3", "#a33"];
@@ -21,16 +21,16 @@ interface DeckLine {
 }
 
 /** Two English copies in a binder, a German one of the same line, and one of another printing, each with a scan. */
-async function start(page: Page): Promise<{ first: TestPrinting; german: TestPrinting; second: TestPrinting }> {
+async function start(page: Page): Promise<{ first: TestPrinting; german: TestPrinting; second: TestPrinting; file: string }> {
   await openSignedIn(page, "/");
   const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
   const german = { ...first, set_code: first.set_code.replace("-EN", "-DE") };
-  await ownCollection(page, "Card", [
+  const file = await ownCollection(page, "Card", [
     { card_id: CARD, ...first, language: "EN", storage_location: "Blue Binder", quantity: 2 },
     { card_id: CARD, ...german, language: "DE", condition: "Played" },
     { card_id: CARD, ...second, language: "EN" },
   ], ["Blue Binder", "Red Binder"]);
-  return { first, german, second };
+  return { first, german, second, file };
 }
 
 test("the catalog picture opens, never an own scan, and all scans of the card are there", async ({ page }) => {
@@ -217,6 +217,31 @@ test("with a finger the link to the place of a copy is high enough to hit", asyn
   await page.touchscreen.tap(box.x + 4, box.y + 4);
   await expect(page).toHaveURL(/\/storage\/Blue/);
 });
+
+for (const count of [0, 1, 2, 8]) {
+  test(`the copies stand still when ${count} other collections with the card arrive late`, async ({ page }) => {
+    const { first, file } = await start(page);
+    const others: string[] = [];
+    while (others.length < count) others.push(await makeCollection(page, `Other ${others.length}`, [{ card_id: CARD, ...first, quantity: others.length + 1 }]));
+    await page.route("**/api/v1/collections", (route) => (route.request().method() === "GET" ? route.fulfill({ json: { collections: [file, ...others] } }) : route.fallback()));
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route((url) => url.pathname.endsWith("/compact") && !url.pathname.includes(encodeURIComponent(file)), async (route) => {
+      await held;
+      await route.continue().catch(() => undefined);
+    });
+    await page.goto(`/cards/${CARD}`);
+    const list = copies(page);
+    await expect(list.getByRole("button", { name: "One less" }).first()).toBeVisible();
+    const pressed = [list.getByRole("link", { name: "Blue Binder" }), ...await list.getByRole("button").all()];
+    expect(pressed.length).toBeGreaterThan(6);
+    await page.evaluate(() => document.fonts.ready);
+    const before = await Promise.all(pressed.map((one) => one.boundingBox()));
+    release();
+    await expect(page.locator(".card-where").getByRole("button")).toHaveCount(count);
+    expect(await Promise.all(pressed.map((one) => one.boundingBox()))).toEqual(before);
+  });
+}
 
 test("a window that takes long to load says so, and opens then", async ({ page }) => {
   await start(page);

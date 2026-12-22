@@ -43,10 +43,12 @@ export interface EditionForAll {
   setMixed: (mixed: boolean) => void;
 }
 
-interface OneQuestionProps {
+export interface OneQuestionProps {
   details: Details;
   /** The cards with the same question, if they are answered as a group. */
   members?: readonly Question[] | undefined;
+  /** Answered on this page; the groups of the server follow a moment later. */
+  isAnswered: (item: Pick<Question, "id" | "revision">) => boolean;
   edition: EditionForAll;
   onDone: (ids: string[], given?: Given) => void;
   /** `again`: to be scanned once more. */
@@ -55,7 +57,7 @@ interface OneQuestionProps {
 }
 
 /** One card, its own picture beside what it could be. One press answers it; what else is open is asked, never guessed. */
-export function OneQuestion({ details, members, edition, onDone, onDiscard, discarding }: OneQuestionProps) {
+export function OneQuestion({ details, members, isAnswered, edition, onDone, onDiscard, discarding }: OneQuestionProps) {
   const { library } = useOpenLibrary();
   const { data: session } = useQuery(sessionQuery);
   const { data: groups } = useQuery(groupsQuery);
@@ -78,7 +80,7 @@ export function OneQuestion({ details, members, edition, onDone, onDiscard, disc
   const regions = library?.vocabulary.regions ?? {};
   const whole = onCard([...details.choices, ...more], language, regions);
   const choices = all ? whole : onCard(details.choices, language, regions);
-  const equal = members ? { items: members } : groups?.find(({ items }) => items.length > 1 && items.some(({ id }) => id === details.id));
+  const equal = members ? { items: members } : groups?.map(({ items }) => ({ items: items.filter((one) => !isAnswered(one)) })).find(({ items }) => items.length > 1 && items.some(({ id }) => id === details.id));
 
   useEffect(() => {
     if (follow) heading.current?.focus({ preventScroll: true }); // the button that was pressed is gone

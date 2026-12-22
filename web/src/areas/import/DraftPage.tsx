@@ -12,9 +12,11 @@ import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Fold } from "../../ui/Fold";
 import { Note } from "../../ui/Note";
+import { LoadingRows } from "../../ui/Loading";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
+import { useArrived } from "../../ui/useArrived";
 import { countQuery, type Draft, type Kind, saveOpenLines, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
 import { OrderDetails, OrderKind, SaveTo, Target, useTargetOf } from "./Options";
 import { Rows } from "./Rows";
@@ -42,11 +44,13 @@ function FilePage({ draft, library }: Props) {
   const save = useSaveImport(draft.id, () => undefined);
   const { counts, saves, preview, csv, source, new_storages: storages } = draft;
   const open = (counts.needs_decision ?? 0) + (counts.unread ?? 0);
-  const { data: noted = 0 } = useQuery(countQuery(draft.id, "noted"));
+  const { data: noted = 0, isPending } = useQuery(countQuery(draft.id, "noted"));
+  const arrived = useArrived(isPending);
   const saved = counts.saved ?? 0;
   const title = titleOf(draft);
   const kind = KINDS[source.kind as Kind];
   const intro = [kind !== title && kind, some(draft.rows, "row"), csv && `separated by ${(SEPARATORS[csv.separator] ?? csv.separator).toLowerCase()}`].filter(Boolean).join(", ");
+  if (!arrived) return <Page title={title} intro={intro}><LoadingRows label="Loading the import" /></Page>;
   return (
     <Page title={title} intro={intro}>
       <div className="import-page">
