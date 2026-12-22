@@ -69,7 +69,7 @@ function Side({ value, parts }: { value: string | Pictures; parts: readonly [str
       </span>
     );
   }
-  if (!parts?.[1]) return value;
+  if (!parts?.[1] || (!parts[0] && !parts[2])) return value; // nothing differs, or all of it does
   // In one piece for screen readers, which would stop at the mark.
   return <><span className="sr">{value}</span><span aria-hidden="true">{parts[0]}<mark>{parts[1]}</mark>{parts[2]}</span></>;
 }

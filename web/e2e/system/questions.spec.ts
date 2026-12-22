@@ -283,6 +283,8 @@ test("every kind of question says what is there now and what is there after", as
   await expect(row(page, `${name} 4`).locator(".before-after")).toHaveText([/from DS10-EN902 → to removed/, /from Rare/, /from Demo Set/]);
   await expect(row(page, `${name} 5`)).toContainText("Another card");
   await expect(row(page, `${name} 6`)).toContainText("from 14,178 → to 13,002");
+  await expect(row(page, `${name} 6`)).toContainText("Printing from DS12-EN003, Rare → to removed");
+  await expect(row(page, `${name} 3`).locator("mark")).toHaveCount(0); // all of it differs
   for (const at of [1, 2, 3, 4, 5, 6]) await expect(row(page, `${name} ${at}`).locator(".before-after").first()).toBeVisible();
   // No code is cut or broken, also on a phone.
   const cut = await page.locator(".before-after").evaluateAll((all) => all.filter((one) => one.scrollWidth > one.clientWidth + 1).length);
