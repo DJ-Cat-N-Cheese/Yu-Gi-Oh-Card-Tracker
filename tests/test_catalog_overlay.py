@@ -753,6 +753,70 @@ def test_a_file_that_somebody_made_smaller_on_purpose_is_kept_after_one_question
     assert _texts(tmp_path / "db")[-1] == {"1": "Mine 1.", "2": "New."} and {"1": "Mine 1.", "2": "Mine 2.", "3": "Mine 3."} in _texts(tmp_path / "db")
 
 
+def _backup(tmp_path, name="b.zip"):
+    from src.services import backup_service
+
+    backup_service.export_bundle(str(tmp_path / "out" / name), str(tmp_path))
+    return str(tmp_path / "out" / name)
+
+
+@pytest.mark.parametrize("mode, here", [("replace", None), ("replace", "own"), ("merge", None), ("merge", "own")])
+@pytest.mark.parametrize("how", ["one card", "cut off", "gone"])
+def test_a_backup_made_while_own_changes_are_missing_asks_the_same_question_again(api, tmp_path, tmp_path_factory, how, mode, here):
+    """V3-02: it had only the smaller file, so the restored data had lost the rest without a word."""
+    from src.services import backup_service
+
+    path, good, _status = _partly(api, tmp_path, "one card")
+    if how == "cut off":
+        path.write_text("{cut")
+    elif how == "gone":
+        path.unlink()
+    api.svc.overlay._kept = None
+    said, smaller = api.svc.overlay.damage(), path.read_bytes() if path.exists() else None
+    before = {one.name: one.read_bytes() for one in (tmp_path / "db").glob("*.json")}
+    bundle = _backup(tmp_path)
+    assert {one.name: one.read_bytes() for one in (tmp_path / "db").glob("*.json")} == before  # it only looks
+    data = tmp_path_factory.mktemp("new") / "data"
+    if here:  # with own changes, which "only add missing files" keeps
+        (data / "db").mkdir(parents=True)
+        (data / "db" / "overlay.json").write_text(json.dumps(catalog_overlay.empty_overlay()))
+        mine = (data / "db" / "overlay.json").read_bytes()
+    report = backup_service.restore_bundle(bundle, str(data), mode=mode, convert_legacy=False)
+    assert report["verified"] and not (data / "db" / "overlay.missing.json").exists()
+    store = catalog_overlay.OverlayStore(lambda: str(data / "db" / "overlay.json"))
+    if here and mode == "merge":
+        assert (data / "db" / "overlay.json").read_bytes() == mine and store.damage() is None and store.good_copy() == store.load()
+        return
+    assert (data / "db" / "overlay.last-good.json").read_bytes() == good.read_bytes()
+    assert ((data / "db" / "overlay.json").read_bytes() if smaller else None) == smaller and store.damage() == said
+    if how == "one card":  # the one choice
+        kept = store.keep_smaller(store.smaller().doc)
+        assert store.damage() is None and "2" not in store.load()["languages"]["en"]["cards"]
+        store.put_damaged_back(kept["kept"], kept["used_at"])
+        assert store.damage() == said
+    store.put_good_back()  # the other one
+    assert store.load()["languages"] == json.loads(good.read_bytes())["languages"] and set(store.load()["languages"]["en"]["cards"]) >= {"1", "2", "3"}
+    assert store.open_question() is None
+
+
+def test_a_backup_has_no_copy_without_a_question_and_a_useless_one_changes_nothing(api, tmp_path, tmp_path_factory):
+    import zipfile
+    from src.services import backup_service
+
+    _path, _good, _status = _partly(api, tmp_path, "one card")
+    asked = _backup(tmp_path, "asked.zip")
+    asyncio.run(api.svc.use_good_overlay())
+    (tmp_path / "db" / "overlay.missing.json").write_text("left by an earlier version")
+    whole = _backup(tmp_path, "whole.zip")
+    assert "data/db/overlay.missing.json" in zipfile.ZipFile(asked).namelist() and "data/db/overlay.missing.json" not in zipfile.ZipFile(whole).namelist()
+    data = tmp_path_factory.mktemp("new") / "data"
+    backup_service.restore_bundle(whole, str(data), convert_legacy=False)
+    store = catalog_overlay.OverlayStore(lambda: str(data / "db" / "overlay.json"))
+    assert not (data / "db" / "overlay.last-good.json").exists() and store.damage() is None and store.good_copy() == store.load()
+    for nonsense in (None, {}, {"good": {"languages": 3}, "info": {}}):
+        assert store.take_question(nonsense) is False and store.damage() is None
+
+
 def test_what_another_device_took_back_is_no_damage_if_the_history_says_so(svc, tmp_path):
     """V2-02: a synchronized folder, copies per device."""
     path, good, info = (tmp_path / "db" / f"overlay{name}.json" for name in ("", ".last-good", ".last-good.info"))
