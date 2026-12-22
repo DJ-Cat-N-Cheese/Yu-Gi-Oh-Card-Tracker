@@ -275,3 +275,22 @@ def test_the_routes_show_and_cancel_jobs(server, monkeypatch):  # noqa: F811
     assert cancel(pictures, headers=WEB).status_code == 200 and asked == [True]
     refused = cancel(check, headers=WEB)
     assert (refused.status_code, refused.json()["code"]) == (409, "not_cancellable")
+
+
+def test_without_the_right_no_job_is_shown_or_cancelled(server, monkeypatch):  # noqa: F811
+    service = JobService()
+    monkeypatch.setattr(routes_jobs, "jobs", service)
+    asked = []
+    run = service.begin("pictures", "Card pictures", cancel=lambda: asked.append(True))
+    stranger = server.browser(signed_in=False)
+    reader, writer, admin = (server.bearer(scope) for scope in ("read", "write", "admin"))
+    for headers in ({}, {"Authorization": "Bearer oyk_wrong"}):
+        for method, path in (("GET", ""), ("GET", f"/{run.id}"), ("POST", f"/{run.id}/cancel")):
+            answer = stranger.request(method, f"/api/v1/jobs{path}", headers=headers)
+            assert answer.status_code == 401 and "pictures" not in answer.text.lower()
+    # A key that may not start a picture run or an update may not end one either.
+    for headers in (reader, writer):
+        assert stranger.post(f"/api/v1/jobs/{run.id}/cancel", headers=headers).status_code == 403
+        assert stranger.get("/api/v1/jobs", headers=headers).status_code == 200
+    assert asked == [] and service.get(run.id).state == "running"
+    assert stranger.post(f"/api/v1/jobs/{run.id}/cancel", headers=admin).status_code == 200 and asked == [True]
