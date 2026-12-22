@@ -328,6 +328,7 @@ class PrintLook:
     edition_word: bool = False                  # by the network: the word at its place ...
     edition_first: bool = False                 # ... and the "1st" before it
     edition_other: bool = False                 # another line, such as "Limited Edition"
+    proof: bool = True                          # read by a reader whose lines may prove something
 
 
 def code_area(matrix: np.ndarray, link: bool, width: int, height: int) -> Optional[Tuple[float, float, float, float]]:
@@ -355,12 +356,11 @@ class PrintEvidence:
     # average but add no weight, so waiting never turns a doubtful code into a certain one.
     MAX_WEIGHT = 6
 
-    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet], pendulum: bool = False,
-                 independent: bool = True):
-        self._independent = independent         # the text reader is no relative of the network
+    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet], pendulum: bool = False):
         self.spellings, self._link, self._pendulum, self._net = spellings, link, pendulum, net
         self.scores = dict.fromkeys(spellings, 0.)
         self.reads: Counter = Counter()     # pictures in which a code of this card was read at its place
+        self._proofs: Counter = Counter()   # those of them that count as proof, see Line.proof
         self.hints: Counter = Counter()     # read somewhere, place unknown: orders suggestions, proves nothing
         self.free: Counter = Counter()      # complete codes exactly as read at their place
         self.letters: Counter = Counter()   # pictures in which these set letters were read at their place, folded
@@ -428,12 +428,13 @@ class PrintEvidence:
 
         lines = _edition_lines(lower, self._pendulum)
         read = _is_first_edition(lines)
+        proof = all(line.proof for line in (*whole, *lower))
         other = any(_NOT_FIRST.search(reading) for line in lines for reading in line.readings)
         word = first = False
-        if self._net is not None and not (read and self._independent):   # in full: needs no second opinion
+        if self._net is not None and not (read and proof):   # in full: needs no second opinion
             seen = read_edition(gray, matrix, self._net, self._link or self._pendulum)
             word, first, other = seen.has_word, seen.is_first, other or seen.is_other
-        return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first, other)
+        return PrintLook(set(), True, found, free, letters, views, values, supported, read, word, first, other, proof)
 
     def add(self, *picture, **options) -> None:
         """Read one picture and count it. Arguments as for ``look``."""
@@ -445,6 +446,8 @@ class PrintEvidence:
             return
         self.pictures += 1
         self.reads.update(look.found)
+        if look.proof:
+            self._proofs.update(look.found)
         self.free.update(look.free)
         self.letters.update(look.letters)
         if look.values is not None:
@@ -464,8 +467,7 @@ class PrintEvidence:
 
     def ranking(self) -> List[tuple]:
         weight = min(1., self.MAX_WEIGHT / max(1, self.pictures))
-        bonus = self.READ_BONUS if self._independent else 0.
-        total = {code: weight * score + bonus * self.reads[code] for code, score in self.scores.items()}
+        total = {code: weight * score + self.READ_BONUS * self._proofs[code] for code, score in self.scores.items()}
         return sorted(total.items(), key=lambda item: (-item[1], -self.hints[item[0]], item[0]))
 
     def _by_letters(self) -> List[str]:
@@ -489,6 +491,14 @@ class PrintEvidence:
         ranking = self.ranking()
         clear = len(ranking) == 1 or len(ranking) > 1 and ranking[0][1] - ranking[1][1] > self.CODE_MARGIN
         return bool(self._views and clear and ranking[0][0] == code and self._best_fit > self.CODE_FIT)
+
+    def may_propose(self, code: str) -> bool:
+        """Whether one tap may confirm it: read, never contradicted, and no neighbour fits the picture better."""
+        if not self.speaks_for(code) or any(fold(read) != fold(code) for read in (*self.free, *self.reads)):
+            return False
+        if not self._views or self._net is None:
+            return True
+        return self._lead(code) >= 0. if self.reads[code] or self.hints[code] else self._lead(code) > self.NEIGHBOUR_LEAD
 
     def readable(self) -> bool:
         """Whether anything of the code was read, so that the first suggestion is more than the first of a list."""
@@ -533,11 +543,11 @@ class PrintEvidence:
             return None
         if any(fold(read) != fold(code) for read in self.free):
             return None                             # read differently at the same place, if only once
-        if self.reads[code] >= 2 and self._independent:
+        if self._proofs[code] >= 2:
             # The reader may repeat an error. Where the network clearly sees another code, it is a question.
             return code if self._net is None or not self._views or self._lead(code) > -self.NEIGHBOUR_LEAD else None
         fits = self._net is not None and self._views and self._best_fit > self.CODE_FIT
-        lead = self.NEIGHBOUR_LEAD if self.reads[code] and self._independent else self.NEIGHBOUR_LEAD_UNREAD
+        lead = self.NEIGHBOUR_LEAD if self._proofs[code] else self.NEIGHBOUR_LEAD_UNREAD
         return code if fits and self._lead(code) > lead else None
 
     def _edition_looks(self) -> List[PrintLook]:
@@ -551,7 +561,7 @@ class PrintEvidence:
         if self._edition_other or not looks:
             return None
         by_network = any(look.edition_word for look in looks) and any(look.edition_first for look in looks)
-        return True if by_network or self._independent and any(look.edition_read for look in looks) else None
+        return True if by_network or any(look.edition_read and look.proof for look in looks) else None
 
     def edition_hint(self) -> Optional[bool]:
         """What was seen of the line, for a person to confirm. False only if another line was read, such as "Limited

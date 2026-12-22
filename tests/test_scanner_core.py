@@ -2,6 +2,7 @@
 import json
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -71,7 +72,6 @@ def photo(card, shift=(0, 0), angle=0., scale=2.6):
 class ScriptedReader:
     """Answers whole pictures and straightened lower cards with prepared lines."""
     name = "scripted"
-    independent = True
 
     def __init__(self):
         self.whole, self.lower, self.calls = [], [], 0
@@ -596,41 +596,42 @@ def test_doctr_loads_beside_the_pictures_and_tries_again_after_a_failure(monkeyp
         reader.read(picture)
 
 
-@pytest.mark.parametrize("independent, code, first", [(True, "TSTA-EN023", True), (False, None, None)])
-def test_what_a_relative_of_the_network_read_is_a_proposal_and_no_proof(tmp_path, independent, code, first):
+@pytest.mark.parametrize("proof, code, first", [(True, "TSTA-EN023", True), (False, None, None)])
+def test_what_a_weaker_reader_read_is_a_proposal_and_no_proof(tmp_path, proof, code, first):
     net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": -5.5})
-    printed = [line("TSTA-EN023", 760, 40), line("1st Edition", 200, 420)]
+    printed = [replace(found, proof=proof) for found in (line("TSTA-EN023", 760, 40), line("1st Edition", 200, 420))]
     for network in (net, None):
-        evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], network, 1 if network else 3, printed, independent=independent)
+        evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], network, 1 if network else 3, printed)
         assert (evidence.code(), evidence.first_edition()) == (code, first)
         assert evidence.ranking()[0][0] == "TSTA-EN023" and evidence.edition_hint() is True
 
 
 def test_repeating_it_or_a_small_lead_of_the_network_does_not_make_it_one(tmp_path):
-    printed = [line("TSTA-EN023", 760, 40)]
+    printed = line("TSTA-EN023", 760, 40)
     near = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -3.4})
     for codes, network in ((["TSTA-EN023"], None), (["TSTA-EN023", "TSTB-EN044"], near)):
-        found = [evidence_of(tmp_path, codes, network, 3, printed, independent=one).code() for one in (True, False)]
+        found = [evidence_of(tmp_path, codes, network, 3, [replace(printed, proof=proof)]).code() for proof in (True, False)]
         assert found == ["TSTA-EN023", None]
 
 
-def test_the_network_looks_at_an_edition_line_its_relative_has_read(tmp_path):
-    printed = [line("1st Edition", 200, 420)]
-    assert evidence_of(tmp_path, ["TSTA-EN001"], edition_net(["first"]), 1, printed, independent=False).first_edition()
+def test_the_network_looks_at_an_edition_line_a_weaker_reader_has_read(tmp_path):
+    printed = [replace(line("1st Edition", 200, 420), proof=False)]
+    assert evidence_of(tmp_path, ["TSTA-EN001"], edition_net(["first"]), 1, printed).first_edition()
 
 
-@pytest.mark.parametrize("independent, state", [(True, "ready"), (False, "needs_review"), (None, "needs_review")])
-def test_a_reader_that_does_not_say_it_is_independent_saves_nothing(table, monkeypatch, independent, state):
+def test_a_card_becomes_ready_when_the_better_reader_is_back(table):
     session, reader, cards = table
-    if independent is None:
-        monkeypatch.delattr(ScriptedReader, "independent")
-    else:
-        reader.independent = independent
     reader.show(*A)
+    better = reader.whole, reader.lower
+    reader.whole, reader.lower = ([replace(one, proof=False) for one in lines] for lines in better)
     for name in "abc":
-        events = session.add_frame(photo(cards[10000001]), FrameMeta(name))
-    item = items(events)[-1] if items(events) else session._table.shown
-    assert item.state == state and item.proposal is None if state == "ready" else item.proposal.set_code == "TSTA-EN001"
+        session.add_frame(photo(cards[10000001]), FrameMeta(name))
+    shown = session._table.shown
+    assert shown.state == "needs_review" and shown.proposal.set_code == "TSTA-EN001"
+    reader.whole, reader.lower = better
+    for name in "de":
+        session.add_frame(photo(cards[10000001]), FrameMeta(name))
+    assert session._table.shown.state == "ready" and session._table.shown.id == shown.id
 
 
 def test_likely_rarities_come_first_and_two_spellings_are_one():
@@ -1173,8 +1174,9 @@ def test_the_edition_question_says_what_was_seen(table, states, hint):
     item = look(session, cards[10000001], "a", "b")
     assert (item.state, item.open) == ("needs_review", ("edition",))
     assert (item.first_edition.value, item.first_edition.options) == (None, hint)
-    assert item.proposal.first_edition is (hint[0] if hint else None)
-    assert item.proposal.exists and item.proposal.complete is bool(hint)
+    # The word alone is no "1st", so that is asked. Another line is an answer.
+    assert item.proposal.first_edition is (False if hint == (False,) else None)
+    assert item.proposal.exists and item.proposal.complete is (hint == (False,))
 
 
 def test_what_is_only_assumed_is_open(tmp_path):
@@ -1202,14 +1204,14 @@ def test_the_whole_card_can_be_confirmed_at_once(tmp_path):
     assert item.state == "needs_review" and item.open == ("edition", "rarity")
     best = item.proposal
     assert (best.set_code, best.rarity, best.first_edition, best.exists, best.complete) == (
-        "TSTA-EN001", None, True, True, False), "the usual rarity is no reading"
+        "TSTA-EN001", None, None, True, False), "the usual rarity is no reading"
     assert item.rarity.options == ("Ultra Rare", "Starlight Rare")
 
 
 def suggested(tmp_path, code, scores=None, text=LANTERN, sets=("TSTA-EN001", "TSTB-EN044"), other=lambda text: -20.):
-    """A card seen once, with its edition word. What does its proposal say?"""
+    """A card seen once, with "Limited Edition" on it. What does its proposal say?"""
     card, reader = photo(picture_of(10000001, tmp_path)), ScriptedReader()
-    net = edition_net(["word"] * 9)
+    net = edition_net(["other"] * 9)
     if scores:
         class Net(type(net)):
             def explain(self, views, texts, worst=-20.):
@@ -1234,6 +1236,58 @@ def test_a_code_is_proposed_as_complete_only_if_it_was_read(tmp_path):
     assert suggested(tmp_path, None, {"TSTB-EN044": -2.}).proposal.complete
     for unclear in ({"TSTA-EN001": -2., "TSTB-EN044": -2.5}, {"TSTA-EN001": -30.}):
         assert suggested(tmp_path, None, unclear).proposal.set_code is None
+
+
+def test_a_contradicted_code_is_no_proposal(tmp_path):
+    """One tap must not save a guess."""
+    def of(codes, scores, *pictures, near=-20.):
+        evidence = PrintEvidence(dict.fromkeys(codes, ""), False, SeesText(scores, lambda text: near) if scores else None)
+        card = photo(picture_of(1, tmp_path))
+        where = Picture(card).locate([1], str(tmp_path))
+        for code in pictures:
+            evidence.add(card, where.matrix, [], [line(code, 760, 40)] if code else [])
+        return evidence.may_propose(codes[0])
+
+    one, both = ["TSTA-EN001"], ["TSTA-EN001", "TSTB-EN044"]
+    assert of(both, None, "TSTA-EN001")
+    assert not of(both, None, "TSTA-EN001", "TSTB-EN044")           # another listed code was read once
+    assert not of(one, None, "TSTA-EN001", "TSTA-EN033")            # or one the catalogue does not list
+    assert of(one, {"TSTA-EN001": -2.}, "TSTA-EN001")
+    assert not of(one, {"TSTA-EN001": -6., "TSTA-EN007": -1.}, "TSTA-EN001")            # the network sees another
+    assert not of(one, {"TSTA-EN001": -6., "TSTA-EN007": -1.}, None)                    # nothing read at all
+    assert of(one, {"TSTA-EN001": -2.}, None, near=-5.) and not of(one, {"TSTA-EN001": -2.}, None, near=-3.)
+
+
+def test_one_of_two_artworks_is_no_proposal(tmp_path):
+    picture_of(10000001, tmp_path)
+    catalogue = record(10000001, A[0], LANTERN, [("TSTA-EN001", "Common")])
+    catalogue.card_images = [SimpleNamespace(id=10000001), SimpleNamespace(id=10000009)]
+    session = ScanSession(CoreCatalog({"en": [catalogue]}), ScriptedReader(), str(tmp_path))
+    session.reader.show(*A)
+    session.reader.lower.append(line("Limited Edition", 200, 420))
+    session.add_frame(np.full((1920, 1080), 128, np.uint8), FrameMeta("a"))
+    item = session._item(session._table)
+    assert "artwork" in item.open and item.proposal
+    assert (item.proposal.image_id, item.proposal.variant_id, item.proposal.complete) == (None, None, False)
+
+
+@pytest.mark.parametrize("devices, codes", [
+    (("x", "y"), ("TSTA-EN001", "TSTA-EN001")), (("x", "y"), ("TSTA-EN001", "TSTB-EN044")), (("x", "x"), ("TSTA-EN001",) * 2)])
+def test_a_card_is_never_a_repeat_of_itself(table, devices, codes):
+    """Two alike, on two devices in turns, or on one with late pictures: only one of them asks about the other."""
+    session, reader, cards = table
+    for turn in range(3):
+        for number, (device, code) in enumerate(zip(devices, codes)):
+            reader.show(A[0], LANTERN, code)
+            meta = FrameMeta(f"{turn}{number}", placement=str(1 + 2 * number), device=device)
+            session.add_frame(photo(cards[10000001]), meta)
+            if not turn and not number:
+                reader.show(*B)
+                session.add_frame(photo(cards[10000002]), FrameMeta("between", placement="2", device=device))
+    alike = [placed.shown for placed in session._known.values() if placed.card.name == A[0]]
+    first, second = alike
+    assert first.state == "ready" and first.repeats is None
+    assert (second.state, second.repeats) == (("needs_review", first.id) if codes[0] == codes[1] else ("ready", None))
 
 
 @pytest.mark.parametrize("code, text, language", [

@@ -15,7 +15,7 @@ from src.services.scanner.core import network
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import crashing, limited, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
+from tests_support_scanner import confirming, crashing, limited, mac_reader, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -377,6 +377,49 @@ def test_forgetting_never_waits_for_a_picture(engine, tmp_path):
     assert scanner.add_frame(PICTURE, FrameMeta("c"))[0].item_id == "item-7"
 
 
+@pytest.fixture
+def busy(engine, tmp_path):
+    """An engine with one card seen whose next picture hangs, and what became of that picture."""
+    scanner, answers = engine(confirming, timeout=20.), []
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+
+    def next_one():
+        try:
+            answers.append(scanner.add_frame(PICTURE, FrameMeta("b")))
+        except EngineError as error:
+            answers.append(error.code)
+    (tmp_path / "hang").touch()
+    reading_one = threading.Thread(target=next_one)
+    reading_one.start()
+    time.sleep(.5)
+    yield scanner, reading_one, answers
+    (tmp_path / "hang").unlink(missing_ok=True)
+    reading_one.join(30.)
+
+
+def test_stop_and_the_picture_of_an_item_do_not_wait_for_a_picture(busy, tmp_path):
+    scanner, reading_one, answers = busy
+    began = time.monotonic()
+    assert scanner.picture("item-1") == "straight picture" and scanner.picture("unknown") is None
+    child = scanner._process.pid
+    scanner.stop()
+    assert time.monotonic() - began < .5
+    reading_one.join(5.)
+    assert answers == ["engine_stopped"] and scanner.status == "stopped" and gone(child)
+    (tmp_path / "hang").unlink()
+    assert scanner.add_frame(PICTURE, FrameMeta("c"))[0].reason is None      # and it starts again when needed
+
+
+def test_one_more_copy_is_accepted_while_a_picture_is_read(busy, tmp_path):
+    scanner, reading_one, answers = busy
+    scanner.TAP = .1
+    assert scanner.confirm_copy("item-1") is True and scanner.confirm_copy("unknown") is None
+    (tmp_path / "hang").unlink()
+    reading_one.join(20.)
+    assert [event.item_id for event in answers[0] if event.type == "item"] == ["item-1"]
+    assert scanner.confirm_copy("item-1").id == "item-1"                     # at once when nothing is in the way
+
+
 @pytest.mark.parametrize("known", [("before", [1]), ("before", None), ("before", 99999999)])
 def test_a_useless_id_in_the_memory_stops_nothing(engine, tmp_path, known):
     from src.services.scanner.core.session import Known
@@ -417,6 +460,82 @@ def test_a_helper_that_goes_on_refusing_is_an_outage(engine, tmp_path):
     scanner = engine(reading_soon, timeout=2.)
     (tmp_path / "refuse").touch()
     wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("a")) and scanner.status == "paused")
+
+
+# -- the accurate reader of macOS fails: a simpler one helps out -------------------------------
+
+@pytest.fixture
+def mac(tmp_path):
+    reader = mac_reader(str(tmp_path))
+    yield reader
+    reader.close()
+
+
+def read(reader):
+    found, = reader.read(PICTURE)
+    return found.text, found.proof
+
+
+def test_a_healthy_mac_uses_the_accurate_reader_from_the_first_picture(mac, tmp_path):
+    mac.WAIT = 20.
+    assert read(mac) == ("ACCURATE", True) and mac.state == "ready"
+    assert not (tmp_path / "simple").exists()
+
+
+@pytest.mark.parametrize("trouble", ["refuse", "hang"])
+def test_a_refusing_or_hanging_helper_is_replaced_by_the_simple_one_until_it_recovers(mac, tmp_path, trouble):
+    (tmp_path / trouble).touch()
+    began = time.monotonic()
+    assert read(mac) == ("SIMPLE", False) and mac.state == "simple"
+    assert time.monotonic() - began < 6.
+    began = time.monotonic()
+    assert read(mac) == ("SIMPLE", False) and time.monotonic() - began < .5         # no more waiting
+    if trouble == "refuse":                                                         # a new helper for every attempt
+        wait_for(lambda: len((tmp_path / "accurate").read_text().split()) >= 3)
+    (tmp_path / trouble).unlink()
+    wait_for(lambda: read(mac) == ("ACCURATE", True))
+    assert mac.state == "ready"
+
+
+def test_a_helper_that_hangs_while_it_works_costs_no_picture(mac, tmp_path):
+    mac.WAIT = 20.
+    read(mac)
+    (tmp_path / "hang").touch()
+    assert read(mac) == ("SIMPLE", False) and mac.state == "simple"
+    (tmp_path / "hang").unlink()
+    wait_for(lambda: read(mac) == ("ACCURATE", True))
+
+
+def test_no_helper_is_left_behind(mac, tmp_path):
+    (tmp_path / "hang").touch()
+    read(mac)
+    mac.close()
+    assert mac.state == "cold"
+    for name in ("accurate", "simple"):
+        assert all(gone(int(number)) for number in (tmp_path / name).read_text().split())
+
+
+def test_the_page_is_told_and_old_scans_wait_for_the_better_reader(engine, tmp_path):
+    (tmp_path / "refuse").touch()
+    scanner = engine(on_a_mac)
+    assert scanner.add_frame(PICTURE, FrameMeta("a"))[0].reason is None
+    assert (scanner.status, scanner.message, scanner.details()["simple"]) == ("ready", scanner.SIMPLER, True)
+    with pytest.raises(EngineError) as error:
+        scanner.match_crop(PICTURE, 1)
+    assert error.value.code == "reader_simple"          # an outage for the job: it ends and goes on later
+    (tmp_path / "refuse").unlink()
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("b")) and scanner.message is None)
+    assert scanner.status == "ready" and not scanner.details()["simple"]
+    assert scanner.match_crop(PICTURE, 1).state == "other_card"
+
+
+def test_when_no_reader_answers_it_is_an_outage(engine, tmp_path):
+    (tmp_path / "refuse").touch()
+    (tmp_path / "hang all").touch()
+    scanner = engine(on_a_mac, timeout=3.)
+    for name in "abcd":
+        scanner.add_frame(PICTURE, FrameMeta(name))
+    assert scanner.status == "paused"
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac prepares its reader early")

@@ -12,8 +12,9 @@ import sys
 import threading
 import time
 from dataclasses import dataclass
+from itertools import chain, repeat
 from pathlib import Path
-from typing import Callable, List, Optional, Protocol, Tuple
+from typing import Callable, List, Optional, Protocol, Sequence, Tuple
 
 import cv2
 import numpy as np
@@ -27,6 +28,7 @@ class Line:
     confidence: float
     corners: Tuple[float, ...]          # x, y of top left, top right, bottom right, bottom left
     others: Tuple[str, ...] = ()
+    proof: bool = True                  # False from a weaker reader: what it reads of the printing is only proposed
 
     @property
     def readings(self) -> Tuple[str, ...]:
@@ -47,8 +49,6 @@ class Line:
 
 
 class TextReader(Protocol):
-    """``independent``: its mistakes are not those of the small print network. Then what it read of the printing may
-    prove something; without the attribute it counts as such a reader."""
     name: str
 
     def read(self, gray: np.ndarray) -> List[Line]: ...
@@ -96,6 +96,10 @@ def build_helper(folder: str) -> Optional[str]:
         return None
 
 
+def _test_picture() -> np.ndarray:
+    return cv2.putText(np.full((240, 640), 235, np.uint8), "1st Edition", (40, 140), cv2.FONT_HERSHEY_SIMPLEX, 2., 20, 3)
+
+
 class AppleVisionReader:
     """A small helper process around macOS text recognition. It uses the Neural Engine.
 
@@ -104,10 +108,10 @@ class AppleVisionReader:
     ``ready``, or ``failing`` when that did not come or a helper follows one that failed.
     """
     name = "apple_vision"
-    independent = True
 
-    def __init__(self, folder: str = "", first_timeout: float = PREPARING, timeout: float = 10.):
+    def __init__(self, folder: str = "", first_timeout: float = PREPARING, timeout: float = 10., simple: bool = False):
         self._folder, self._first_timeout, self._timeout = folder, first_timeout, timeout
+        self._simple = simple               # the "fast" level of macOS: weaker, but it needs no preparation
         self.deadline = float("inf")
         self._process: Optional[subprocess.Popen] = None
         self._warm, self._started, self._ask_after = False, 0., 0.
@@ -148,7 +152,7 @@ class AppleVisionReader:
             command = self.command(self._folder)
             if not command:
                 raise ReaderUnavailable("reader_missing", "Text recognition of macOS is not available.")
-            self._process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            self._process = subprocess.Popen([*command, *["fast"] * self._simple], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                              stderr=subprocess.DEVNULL, bufsize=0)
             self._started = time.monotonic()
             for stream in (self._process.stdin, self._process.stdout):
@@ -186,8 +190,7 @@ class AppleVisionReader:
 
     def prepare(self) -> None:
         """Read a small picture, so that macOS gets its models ready before the first card."""
-        self.read(cv2.putText(np.full((240, 640), 235, np.uint8), "1st Edition", (40, 140),
-                              cv2.FONT_HERSHEY_SIMPLEX, 2., 20, 3))
+        self.read(_test_picture())
 
     def read(self, gray: np.ndarray) -> List[Line]:
         ok, image = cv2.imencode(".jpg", gray, [cv2.IMWRITE_JPEG_QUALITY, 92])
@@ -211,11 +214,101 @@ class AppleVisionReader:
                 self.close()
                 raise OSError("text recognition gave an unusable answer") from error
 
-    @staticmethod
-    def _line(text, score, corners, others) -> Line:
+    def _line(self, text, score, corners, others) -> Line:
         if len(corners) != 8:
             raise ValueError("four corners expected")
-        return Line(str(text), float(score), tuple(map(float, corners)), tuple(map(str, others)))
+        return Line(str(text), float(score), tuple(map(float, corners)), tuple(map(str, others)),
+                    not self._simple)
+
+
+class MacReader:
+    """Text recognition of macOS, with a weaker reader for the time in which it does not answer.
+
+    The accurate level sometimes fails for minutes: macOS cannot prepare its models, and a helper that was refused once
+    never recovers. So it is prepared in the background, with a new helper for every attempt, and pictures never wait
+    for it longer than a moment. Meanwhile the "fast" level reads, or docTR where it is installed. ``state``: ``cold``,
+    ``preparing``, ``ready``, ``simple`` while a weaker reader helps out, ``failing`` when none of them answers.
+    """
+    name = "apple_vision"
+    WAIT = 3.                           # seconds the first picture waits for the accurate level
+    PAUSES = (0., 30., 60., 120., 300., 600.)       # before the attempts; the last one from then on
+
+    def __init__(self, folder: str = "", best: Optional[AppleVisionReader] = None, others: Optional[Sequence] = None):
+        self.deadline = float("inf")
+        self._best = best or AppleVisionReader(folder, timeout=6.)
+        self._others = others if others is not None else [
+            AppleVisionReader(folder, first_timeout=8., timeout=5., simple=True),
+            *([DoctrReader()] if DoctrReader.installed() else [])]
+        self._ready, self._closed = threading.Event(), threading.Event()
+        self._preparing: Optional[threading.Thread] = None
+        self._helped: Optional[bool] = None
+
+    @property
+    def state(self) -> str:
+        if self._ready.is_set():
+            return "ready"
+        if self._helped is not None:
+            return "simple" if self._helped else "failing"
+        return "preparing" if self._preparing else "cold"
+
+    def _prepare_best(self) -> None:
+        for pause in chain(self.PAUSES, repeat(self.PAUSES[-1])):
+            if self._closed.wait(pause):
+                return
+            try:
+                self._best.deadline = float("inf")
+                self._best.prepare()
+                self._ready.set()
+                return
+            except (OSError, EOFError, ReaderUnavailable) as error:
+                if not self._closed.is_set():
+                    logger.warning("Accurate text recognition not ready (%s)", error)
+                    self._best.close()
+
+    def _start(self) -> None:
+        self._ready.clear()
+        self._closed.clear()
+        self._preparing = threading.Thread(target=self._prepare_best, name="accurate-reader", daemon=True)
+        self._preparing.start()
+
+    def prepare(self) -> None:
+        self.read(_test_picture())
+
+    def read(self, gray: np.ndarray) -> List[Line]:
+        if self._preparing is None:
+            self._start()
+        if self._helped is None:
+            self._ready.wait(max(0., min(self.WAIT, self.deadline - time.monotonic())))
+        if self._ready.is_set():
+            try:
+                self._best.deadline = self.deadline
+                return self._best.read(gray)
+            except (OSError, EOFError):
+                self._best.close()
+                self._start()
+        for reader in self._others:
+            try:
+                reader.deadline = self.deadline
+                lines = reader.read(gray)
+                self._helped = True
+                return lines
+            except (OSError, EOFError, ReaderUnavailable):
+                if isinstance(reader, AppleVisionReader):
+                    reader.close()
+        self._helped = False
+        raise TimeoutError("no text recognition answers")
+
+    def close(self) -> None:
+        self._closed.set()
+        process = self._best._process
+        if process:
+            process.kill()                  # ends the wait of the background attempt
+        if self._preparing:
+            self._preparing.join(5.)
+        self._preparing, self._helped = None, None
+        self._ready.clear()
+        for reader in (self._best, *self._others):
+            reader.close()
 
 
 # docTR sometimes sees two words in one set code: "LOB- EN001".
@@ -227,10 +320,9 @@ class DoctrReader:
     first time after a download of 165 MB. Pictures of that time are not lost: they are asked for again.
 
     The small print network comes from the same weights as this reader, so both make the same mistakes. What only this
-    reader read of the printing is therefore a proposal, never a proof: ``independent`` is false.
+    reader read of the printing is therefore a proposal: its lines are no ``proof``.
     """
     name = "doctr"
-    independent = False
     WAIT, RETRY = 20., 60.               # seconds a picture waits for the models; until a failed start is repeated
 
     def __init__(self, load: Optional[Callable] = None):
@@ -283,7 +375,7 @@ class DoctrReader:
         self._model = None
 
     def prepare(self) -> None:
-        self.read(np.full((240, 640), 235, np.uint8))
+        self.read(_test_picture())
 
     def read(self, gray: np.ndarray) -> List[Line]:
         with self._lock:
@@ -309,7 +401,7 @@ class DoctrReader:
                 text = " ".join(word.value for word in line.words)
                 lines.append(Line(_SPLIT_CODE.sub(r"\1-\2", text),
                                   min(float(word.confidence) for word in line.words),
-                                  (x0, y0, x1, y0, x1, y1, x0, y1)))
+                                  (x0, y0, x1, y0, x1, y1, x0, y1), proof=False))
         return lines
 
 
@@ -321,7 +413,7 @@ def create_reader(prefer: Optional[str] = None, folder: str = "") -> TextReader:
     On a Mac that is always the built-in one; docTR only when asked for by name.
     """
     if prefer in (None, "apple_vision") and AppleVisionReader.command(folder):
-        return AppleVisionReader(folder)
+        return MacReader(folder)
     if (prefer == "doctr" or prefer is None and sys.platform != "darwin") and DoctrReader.installed():
         return DoctrReader()
     raise ReaderUnavailable(
