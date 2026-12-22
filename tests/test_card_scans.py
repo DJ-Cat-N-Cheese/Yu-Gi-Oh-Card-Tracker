@@ -526,3 +526,53 @@ def test_undo_of_a_group_and_not_after_another_change(store, start, old):
     store.delete(store.all()[0]["scan_id"])
     with pytest.raises(ScanError):
         store.undo(change_id)
+
+
+@pytest.mark.parametrize("kind", ["user", "api_key"])
+def test_undoing_the_saving_of_a_scan_hides_it_for_good_or_until_it_is_done_again(store, start, env, kind):  # noqa: F811
+    from src.core.actor_context import Actor, acting_as
+    [key] = start(entry())
+    with audit.batch() as saving:
+        scan = store.add(picture(), 1, link={"file": FILE, "key": key})
+    with acting_as(Actor(kind=kind, name="x", source="api")):
+        [hidden] = store.undo(saving)
+    assert hidden["hidden"] and hidden["deleted_at"] is None
+    assert store.all() == store.all(deleted=True) == []
+    path = env.tmp / "scans" / "cards" / scan["scan_id"][:2] / f"{scan['scan_id']}.json"
+    old = (datetime.now(timezone.utc) - timedelta(days=4000)).timestamp()
+    for file in path.parent.iterdir():
+        os.utime(file, (old, old))
+    module._folders.clear()
+    module._last_purge.clear()
+    assert store.all() == [] and len(list(path.parent.glob(f"{scan['scan_id']}*"))) == 3
+    undone = history("card_scan", scan["scan_id"])[0]
+    assert undone["action"] == "undo" and undone["actor"]["kind"] == kind
+    store.undo(undone["correlation_id"])
+    [back] = store.all()
+    assert back["printing"] == scan["printing"] and key_of(store, scan) == key
+    store.undo(saving)  # and once more
+    assert store.all() == []
+    assert store.bring_back(scan["scan_id"])["hidden"] is False and len(store.all()) == 1
+
+
+def test_undoing_a_bring_back_does_not_start_the_old_30_days_again(store, env):  # noqa: F811
+    scan = store.add(picture(), 1)
+    store.delete(scan["scan_id"])
+    path = age(env, scan, 29)
+    with audit.batch() as change_id:
+        store.bring_back(scan["scan_id"])
+    record = json.loads(path.read_text())
+    record["trail"][-1]["before"]["deleted_at"] = (datetime.now(timezone.utc) - timedelta(days=60)).isoformat()
+    path.write_text(json.dumps(record))  # as if two months had passed
+    module._folders.clear()
+    [undone] = store.undo(change_id)
+    module._last_purge.clear()
+    assert store.all() == [] and undone["hidden"] and undone["deleted_at"] is None and path.exists()
+
+
+def test_undoing_a_deletion_shows_the_scan(store):
+    scan = store.add(picture(), 1)
+    with audit.batch() as change_id:
+        store.delete(scan["scan_id"])
+    store.undo(change_id)
+    assert len(store.all()) == 1 and store.all(deleted=True) == []

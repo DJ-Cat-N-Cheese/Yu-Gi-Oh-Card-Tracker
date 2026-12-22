@@ -56,8 +56,8 @@ TRAIL_LENGTH = 20
 
 # What a change can alter, and what undoing it puts back.
 _STATE = ("card_id", "state", "printing", "link", "decided_by", "deleted_at", "suggestions", "reasons", "other_name",
-          "read")
-_IN_HISTORY = ("card_id", "state", "printing", "link", "decided_by", "deleted_at")
+          "read", "hidden")
+_IN_HISTORY = ("card_id", "state", "printing", "link", "decided_by", "deleted_at", "hidden")
 _WHERE = ("variant_id", "condition", "language", "first_edition", "storage_location", "storage_position")
 _LOOKS = ("variant_id", "condition", "language", "first_edition")
 
@@ -233,7 +233,8 @@ class CardScans:
         """Every scan, newest first; with ``deleted`` those that can still be brought back instead."""
         self._catch_up_for_reading()
         found = [record for record in self._load().values()
-                 if not record["superseded"] and (self._in_bin(record) if deleted else record["deleted_at"] is None)]
+                 if not record["superseded"] and not record["hidden"]
+                 and (self._in_bin(record) if deleted else record["deleted_at"] is None)]
         return sorted(found, key=lambda record: (record["captured_at"] or "", record["scan_id"]), reverse=True)
 
     @staticmethod
@@ -345,7 +346,8 @@ class CardScans:
                 "card_id": card_id, "state": "open", "printing": None, "link": None, "quality": None,
                 "quality_reason": None, "captured_at": None, "date_from": None, "suggestions": [], "reasons": [],
                 "other_name": None, "read": None, "decided_by": decided_by, "matcher_version": None,
-                "deleted_at": None, "superseded": False, "followed": 0.0, "trail": []}
+                "deleted_at": None, "superseded": False, "hidden": False, "followed": 0.0,
+                "trail": [], "redo": None}
 
     @staticmethod
     def _link(link: Optional[Mapping[str, str]]) -> Optional[Dict[str, Any]]:
@@ -459,24 +461,29 @@ class CardScans:
         def change(record: Record) -> None:
             if record["deleted_at"] and not self._in_bin(record):
                 raise ScanError("This scan was deleted more than 30 days ago.")
-            record["deleted_at"] = None
+            record.update(deleted_at=None, hidden=False)
 
         return self._edit(scan_id, change, "restore")
 
     def undo(self, correlation_id: str) -> List[Record]:
-        """Take back every change of one history group, or none if a scan was changed again since."""
+        """Take back every change of one history group, or none if a scan was changed again since. The group of an
+        undo can be taken back as well: then everything is as it was before the undo."""
         with self._lock():
             self.catch_up()
-            touched = [record for record in self._load().values()
-                       if any(step["change"] == correlation_id for step in record["trail"])]
+            records = self._load().values()
+            again = [record for record in records if record["redo"] and record["redo"]["change"] == correlation_id]
+            touched = [record for record in records if any(step["change"] == correlation_id for step in record["trail"])]
             if any(record["trail"][-1]["change"] != correlation_id for record in touched):
                 raise ScanError("Some of these scans were changed again since; nothing was undone.")
-            with audit.batch():
-                return [self._store(old, self._taken_back(old, correlation_id), "undo", "Undid a change to a scan",
-                                    trail=False) for old in touched]
+            with audit.batch() as undo:
+                return [
+                    *(self._store(old, copy.deepcopy({**old, **old["redo"]["state"], "redo": None}), "redo",
+                                  "Did a change to a scan again", trail=False) for old in again),
+                    *(self._store(old, self._taken_back(old, correlation_id, undo), "undo", "Undid a change to a scan",
+                                  trail=False) for old in touched)]
 
     @staticmethod
-    def _taken_back(record: Record, correlation_id: str) -> Record:
+    def _taken_back(record: Record, correlation_id: str, undo: str) -> Record:
         number = next(place for place, step in enumerate(record["trail"]) if step["change"] == correlation_id)
         before = record["trail"][number]["before"]
         back = copy.deepcopy({**record, "trail": record["trail"][:number]})
@@ -485,8 +492,12 @@ class CardScans:
         elif record["source_file"]:
             back.update(state="open", printing=None, link=None)
         else:
-            back["deleted_at"] = _now()
+            back["hidden"] = True
+        if back["deleted_at"] and not record["deleted_at"]:
+            # Only a person who deletes a scan starts the 30 days, never an undo.
+            back.update(deleted_at=None, hidden=True)
         back["decided_by"] = "person"  # otherwise the job would do the same again
+        back["redo"] = {"change": undo, "state": copy.deepcopy({name: record[name] for name in (*_STATE, "trail")})}
         return back
 
     def _edit(self, scan_id: str, change: Callable[[Record], None], action: str) -> Record:
@@ -573,7 +584,8 @@ class CardScans:
                 link = step["before"]["link"]
                 if link["file"] == event["file"] and link["key"] in event["after"]:
                     # Only the link: what a person said about the scan since stays.
-                    return {**record, "link": link, "trail": record["trail"][:number], "followed": event["at"]}
+                    return {**record, "link": link, "trail": record["trail"][:number], "followed": event["at"],
+                            "redo": None}
         return None
 
     def _rename(self, old: Record, event: Mapping[str, Any]) -> None:
@@ -614,12 +626,12 @@ class CardScans:
             _links_checked.add(self.records)
 
     def _empty_bin(self) -> None:
-        """Remove what a person deleted more than 30 days ago. Pictures of the old scan page always stay."""
+        """Remove what a person deleted (never what an undo hid) more than 30 days ago. Pictures of the old scan page always stay."""
         if time.monotonic() - _last_purge.get(self.records, float("-inf")) < 3600:
             return
         with self._lock():
             for record in list(self._load().values()):
-                if record["deleted_at"] is None or self._in_bin(record) or record["source_file"] is not None:
+                if record["deleted_at"] is None or record["hidden"] or self._in_bin(record) or record["source_file"] is not None:
                     continue
                 for ending in (".webp", "_t.webp", ".json"):  # the record last, so that a stopped removal goes on
                     try:
@@ -649,7 +661,7 @@ class CardScans:
             if trail:
                 step = {"at": stock_at or time.time(), "change": change, "stock": stock_at is not None,
                         "before": {name: old[name] for name in _STATE} if old else None}
-                record = {**record, "trail": [*record["trail"], step][-TRAIL_LENGTH:]}
+                record = {**record, "trail": [*record["trail"], step][-TRAIL_LENGTH:], "redo": None}
             path = self._path(record["scan_id"])
             self.persistence._atomic_write_text(
                 path, lambda file: json.dump(record, file, ensure_ascii=False, indent=1))
