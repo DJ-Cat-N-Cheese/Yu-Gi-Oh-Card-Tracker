@@ -131,9 +131,23 @@ def test_a_card_that_never_gets_sharp_is_still_sent():
 
 
 def test_sharpness_falls_with_motion_and_defocus():
-    big = cv2.resize(drawn(3), (1080, 1920), interpolation=cv2.INTER_NEAREST)
+    small = np.random.default_rng(3).integers(0, 255, (480, 270), np.uint8)     # fine print, 4 pixels a stroke
+    big = cv2.resize(small, (1080, 1920), interpolation=cv2.INTER_NEAREST)
     moved = cv2.blur(big, (15, 1))
     assert sharpness(big) > 2 * sharpness(moved) > 2 * sharpness(cv2.GaussianBlur(big, (0, 0), 9))
+
+
+def test_the_part_with_the_code_decides_and_no_single_edge():
+    """Before the first answer: the artwork and a reflection may be sharp while the code is not."""
+    detail = np.random.default_rng(3).integers(0, 255, (1920, 1080), np.uint8)
+    soft = cv2.GaussianBlur(detail, (0, 0), 3)
+    code = (slice(int(.42 * 1920), int(.62 * 1920)), slice(int(.5 * 1080), int(.92 * 1080)))
+    art, sharp_code, edge = detail.copy(), soft.copy(), soft.copy()
+    art[code] = soft[code]
+    sharp_code[code] = detail[code]
+    edge[:, 600:640] = 255
+    assert sharpness(art) < sharpness(sharp_code) / 2
+    assert sharpness(edge) < sharpness(soft) * 1.2
 
 
 def test_the_picture_sharpest_at_the_code_is_sent_first():

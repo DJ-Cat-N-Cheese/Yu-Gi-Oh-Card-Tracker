@@ -79,10 +79,10 @@ export class Frames {
     return { gray: grayOf(this.small[1], WIDTH, HEIGHT), sharp: () => this.sharp(plane, rotation), shot: () => this.shot() };
   }
 
-  /** The lower half of the card with its small print, at half size, as in `follow.py`. */
+  /** The part of the picture where the code usually lies, at half size, as in `follow.py`. */
   private sharp(plane: Plane, rotation: Rotation): number {
     const { crop } = plane;
-    const part = { x: crop.x + 0.15 * crop.width, y: crop.y + 0.5 * crop.height, width: 0.73 * crop.width, height: 0.3 * crop.height };
+    const part = { x: crop.x + 0.5 * crop.width, y: crop.y + 0.42 * crop.height, width: 0.42 * crop.width, height: 0.2 * crop.height };
     const [width, height] = [Math.round(part.width / 2), Math.round(part.height / 2)];
     if (this.detail?.[0].width !== width || this.detail[0].height !== height) this.detail = canvasOf(width, height, true);
     this.draw(this.detail, plane, rotation, part);

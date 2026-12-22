@@ -74,6 +74,12 @@ test("a blurred picture has less detail", () => {
   expect(sharpness(soft, 20, 20)).toBeLessThan(sharpness(sharp, 20, 20));
 });
 
+test("one hard edge does not make a picture sharp", () => {
+  const fine = Array.from({ length: 64 * 64 }, (_, i) => ((i + Math.floor(i / 64)) % 2 ? 110 : 90));
+  const edge = Array.from({ length: 64 * 64 }, (_, i) => (i % 64 < 8 ? 250 : 0));
+  expect(sharpness(edge, 64, 64)).toBeLessThan(sharpness(fine, 64, 64));
+});
+
 test("the first picture goes out soon, the next when the camera has settled, always the sharpest", () => {
   const dropped: string[] = [];
   const pictures = new SharpestPicture<string>((one) => dropped.push(one), 3);
