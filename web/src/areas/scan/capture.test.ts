@@ -41,10 +41,10 @@ beforeEach(() => {
   start(1);
 });
 
-function start(unasked?: number): void {
+function start(unasked?: number, isRead = true): void {
   let id = 0;
   capturer = new Capturer({
-    outbox, mayPass, page: "", onMissed: () => missed++,
+    outbox, mayPass, isRead: () => isRead, page: "", onMissed: () => missed++,
     ask: vi.fn((capture_id: string) => Promise.resolve({ capture_id, state: "done" as const })),
     place: () => place(),
     newId: () => `c${++id}`,
@@ -120,6 +120,15 @@ test("a slow answer costs no good picture: up to four go out by themselves, unti
   await show(1, 60);
   expect(sent).toHaveLength(6);
   expect(states.at(-1)!.reading).toBe(false);
+});
+
+test("while reading is paused one picture of each card has to do", async () => {
+  start(undefined, false);
+  await show(0, 60);
+  await show(1, 60);
+  await show(2, 60);
+  expect(new Set(sent.map(({ placement }) => placement)).size).toBe(3);
+  expect(sent).toHaveLength(3);
 });
 
 test("a picture that did not arrive is sent again as the same one", async () => {

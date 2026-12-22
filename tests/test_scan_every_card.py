@@ -289,13 +289,6 @@ def test_the_first_picture_of_every_card_is_read_before_any_second_one(scanner):
     assert "".join(meta.placement for meta in scanner.engine.metas) == "1233111"
 
 
-def test_a_card_that_no_picture_showed_well_before_a_hand_moved_it_has_one_line(scanner):
-    scanner.scan(reads(1), placement="1", card=True)
-    scanner.scan(nothing(), placement="2", card=True, began="laid")
-    scanner.scan(reads(2), placement="3", card=True, began="moved")
-    assert lines(scanner) == [("Test Dragon", "ready"), ("Test Trap", "ready")]
-
-
 def test_an_unread_card_keeps_its_line_when_the_scanner_names_the_card_below(scanner):
     """It may be one more copy of that one."""
     scanner.scan(reads(1), placement="1", card=True)
@@ -308,7 +301,7 @@ def test_an_unread_card_keeps_its_line_when_the_scanner_names_the_card_below(sca
 def test_an_unread_card_keeps_its_line_when_another_is_laid_on_it(scanner):
     scanner.scan(reads(1), placement="1", card=True)
     scanner.scan(nothing(), placement="2", card=True, began="laid")
-    for began in ("laid", None):
+    for began in ("laid", None, "moved"):       # "moved" may be a mistake, and nothing was read that proves it
         scanner.scan(reads(2), placement=f"3{began}", card=True, began=began)
         assert len([item for item in scanner.items() if item.unseen]) == 1
 
@@ -321,5 +314,5 @@ def test_a_card_that_could_not_be_read_keeps_its_line_when_the_next_one_is_moved
     name = in_order(scanner)[-1].id
     for _ in range(2):
         scanner.scan([frame(name)] if second == "read" else reads(2, more=True), placement="a.3", card=True, began="moved")
-        assert len(scanner.items()) == 2
+        assert len(scanner.items()) == (3 if second == "blurred" else 2)  # nothing proves that the blurred one is the moved one
     assert in_order(scanner)[0].unseen

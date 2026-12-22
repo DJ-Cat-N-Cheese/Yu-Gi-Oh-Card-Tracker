@@ -215,7 +215,7 @@ class _Movement:
         last = self._pictures[-1][0]
         unseen, over, strange = 0, 0., 0.
         first = next((at for at, (_, match) in enumerate(self._pictures) if match < self.CLEAR), None)
-        pose = 0., 0., 1., 0.
+        pose, together = (0., 0., 1., 0.), first is None    # one picture in which both are seen
         for gray, match in reversed(list(self._pictures)[first:] if first is not None else []):
             found, other = now.find(gray, pose)
             if found.match < PlacementFollower.GONE:
@@ -224,7 +224,7 @@ class _Movement:
                     found, other = again, wide
             if found.match >= PlacementFollower.GONE:
                 pose = other
-            best = max(match, found.match)
+            best, together = max(match, found.match), together or min(match, found.match) >= PlacementFollower.GONE
             if best < self.CLEAR:
                 print_there = foreign(gray, self.rest, last)
                 strange = max(strange, print_there)
@@ -235,8 +235,8 @@ class _Movement:
             return None if self._lost else "laid"
         if self._lost or strange >= self.HAND:
             return None                 # nobody knows: the person is asked
-        if not unseen:
-            return "moved"
+        if not unseen:                  # no picture shows how one became the other: then it may be another card
+            return "moved" if together or now.find(self.rest, reach=24)[0].match >= PlacementFollower.GONE else None
         found, _ = self.card.find(last, reach=24)
         shift = float(np.abs(found.outline - self.card.outline).max())
         return "moved" if found.match >= self.THERE[0] and shift <= self.THERE[1] else None
