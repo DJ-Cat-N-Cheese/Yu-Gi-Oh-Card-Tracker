@@ -2,7 +2,7 @@
 .scan-page { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr); align-items: start; gap: 24px 28px; }
 .scan-left, .scan-session, .scan-notes { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; min-width: 0; }
 .scan-notes { gap: 10px; }
-:is(.scan-notes, .scan-session, .page:has(.scan-bar)) > div[role="alert"]:empty, .scan-notes:not(:has(.note)) { display: none; }
+.scan-notes > div[role="alert"]:empty, .scan-session > div[role="alert"]:empty, .scan-notes:not(:has(.note)) { display: none; }
 
 /* The camera. Its colours stay the same whatever it shows, so text on it stands on a dark ground. */
 .scan-view { position: relative; aspect-ratio: 718/471; max-height: calc(100dvh - 290px); min-height: 300px; width: 100%; overflow: hidden; border-radius: var(--r2); background: var(--up); }
@@ -49,7 +49,7 @@
 .scan-figures-bone { width: 170px; height: 22px; }
 .scan-none { color: var(--mute); }
 .scan-session > .btn--quiet { justify-self: start; margin-left: -13px; color: var(--act); }
-.scan-recent .row small, .virtual .row small { white-space: normal; }
+.scan-recent .row small, .scan-all .row small { white-space: normal; }
 .scan-recent .row:first-child { animation: row-in var(--d-move) var(--e-out); }
 .scan-printing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; vertical-align: middle; }
 .scan-stamp { display: none; }
@@ -92,9 +92,7 @@
 }
 @media (max-width: 699px) {
   /* The parts of the page in one column, so that the camera can stand before "New in". */
-  .page:has(> .scan-page) .page-head, .scan-page, .scan-left { display: contents; }
-  .page:has(> .scan-page) .page-head > div:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .page:has(> .scan-page) { gap: 14px; padding-top: 14px; }
+  .scan-page, .scan-left { display: contents; }
   .scan-view { order: 1; width: auto; min-height: 0; max-height: 62dvh; aspect-ratio: 390/437; margin: 0 calc(-1 * var(--page-x)); border-radius: 0; }
   .scan-new { order: 2; justify-content: flex-start; }
   .scan-buttons { order: 3; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }

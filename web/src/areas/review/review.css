@@ -8,7 +8,8 @@
 .review-one { gap: 18px; }
 .review-list .row:has([aria-current]) { border-radius: var(--r); background: var(--up2); }
 .review-asks { font-size: var(--t-bar); }
-.review-one > div[role="alert"]:empty, .page:has(.review-bar) > div[role="alert"]:empty { display: none; }
+.review-notes { display: grid; gap: 10px; }
+.review-one > div[role="alert"]:empty, .review-notes > div[role="alert"]:empty, .review-notes:not(:has(.note)) { display: none; }
 
 .review-traits { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .review-traits p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }

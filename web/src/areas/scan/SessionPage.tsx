@@ -161,16 +161,18 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
           <Icon name="sort" /><span className="scan-wide">{ORDERS[question.order]}</span>
         </MenuButton>
       </div>
-      <NotSavedNote change={change} />
-      <NotSavedNote change={copy} />
-      <NotSavedNote change={clear} />
+      <div className="scan-notes">
+        <NotSavedNote change={change} />
+        <NotSavedNote change={copy} />
+        <NotSavedNote change={clear} />
+      </div>
       {groups.length === 0 ? <Empty icon="search" title="No card matches" action={<Button onClick={clearFilters}>Clear filters</Button>} /> : (
         <>
           <div className="scan-select">
             <Button look="quiet" small onClick={() => setTicked(new Set(groups.flatMap((group) => group.items.map(({ id }) => id))))}>Select all {shown}</Button>
             {isFiltered && <span className="small" role="status">{shown} of {cardsOf(items.length)}</span>}
           </div>
-          <VirtualList
+          <div className="scan-all"><VirtualList
             id="scan-session" label="Scanned cards" count={groups.length}
             render={(index) => {
               const group = groups[index]!;
@@ -190,7 +192,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
                 />
               );
             }}
-          />
+          /></div>
         </>
       )}
       <SelectionBar count={chosen.length} onClear={() => setTicked(new Set())}>

@@ -131,9 +131,12 @@ export function Component() {
         </div>
       }
     >
-      <NotSavedNote change={accept} />
-      <NotSavedNote change={editionForAll} />
-      <NotSavedNote change={discard} />
+      <div className="review-notes">
+        <NotSavedNote change={accept} />
+        <NotSavedNote change={editionForAll} />
+        <NotSavedNote change={discard} />
+        <NotSavedNote change={deletePictures} />
+      </div>
       {!nothingAtAll && (
         <div className="review-bar">
           <Chips label="Questions">
@@ -210,7 +213,6 @@ export function Component() {
       >
         <p>Those of answered cards, for good. The cards stay, and so do the pictures of open questions.</p>
       </Dialog>
-      <NotSavedNote change={deletePictures} />
     </Page>
   );
 }

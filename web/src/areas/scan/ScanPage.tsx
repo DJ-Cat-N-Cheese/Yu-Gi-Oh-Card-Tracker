@@ -52,7 +52,7 @@ export function Component() {
   }
   if (!session.data || !items.data) {
     return (
-      <Page title="Scan">
+      <Page title="Scan" bare>
         <div className="scan-page">
           <Bone className="scan-view scan-view--bone" />
           <LoadingRows label="Loading the session" count={RECENT} />
@@ -86,7 +86,7 @@ function Scan({ session, items }: { session: ScanSession; items: Item[] }) {
   useKeys({ " ": pause, f: more, z: undo });
 
   return (
-    <Page title="Scan" actions={<NewCards settings={settings} target={target} onChange={changeSettings} />}>
+    <Page title="Scan" bare actions={<NewCards settings={settings} target={target} onChange={changeSettings} />}>
       <div className="scan-page">
         <div className="scan-left">
           <CameraView
