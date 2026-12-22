@@ -40,7 +40,7 @@ from src.core.models import ApiCard, Deck
 from src.services import deck_export
 from src.services.deck_analytics import UNASSIGNED_STORAGE_SENTINEL, compute_filtered_owned_map
 from src.services.deck_import_service import fetch_ygoprodeck_deck, validate_ygoprodeck_url
-from src.services.deck_library import FolderNode
+from src.services.deck_library import DeckDetailsUnreadable, FolderNode
 
 router = make_router("decks")
 
@@ -76,6 +76,8 @@ def _deck_exists(folder: str, filename: str) -> bool:
 
 
 def _map_errors(exc: Exception) -> HTTPException:
+    if isinstance(exc, DeckDetailsUnreadable):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc))
     if isinstance(exc, FileNotFoundError):
         return not_found(str(exc) or "Not found")
     if isinstance(exc, FileExistsError):
