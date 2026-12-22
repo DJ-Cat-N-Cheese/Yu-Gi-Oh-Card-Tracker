@@ -5,19 +5,25 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, NamedTuple, Optional
 
+from src.core import live
 from src.core import persistence as persistence_module
 from src.core.file_locks import lock_for
-from src.core.persistence import persistence
+from src.core.persistence import collection_order, collections_in, persistence
 
 logger = logging.getLogger(__name__)
 MOST_CHOICES = 200
+MOST_FORMER = 20
 OLDER = "older_pages"  # marks that the choices of the pages before the web app were taken over
 
 
 def preferences_path() -> str:
     return os.path.join(persistence_module.DATA_DIR, "preferences.json")
+
+
+def _files() -> List[str]:
+    return collections_in(os.path.join(persistence_module.DATA_DIR, "collections"))
 
 
 def _stored() -> Optional[Dict[str, Any]]:
@@ -38,11 +44,68 @@ def load_preferences() -> Dict[str, Any]:
     return _stored() or {}
 
 
-def collection_renamed(old: str, new: str) -> None:
-    """The collection last opened stays open under its new file name."""
+def _to_change() -> Dict[str, Any]:
+    """For whoever writes the file. If it is damaged, nobody knows any more whether the older choices were taken over; they
+    are not taken again."""
+    stored = _stored()
+    return {OLDER: True} if stored is None else stored
+
+
+def open_collection(stored: Dict[str, Any], files: List[str]) -> Optional[str]:
+    """Which collection is open: the one chosen last; if it is gone the last one that was open before it, and otherwise the
+    first by name. The web app finds the same one (``openFile`` in ``web/src/data/whichOpen.ts``)."""
+    return next((name for name in (stored.get("collection"), *_former(stored)) if name in files), files[0] if files else None)
+
+
+def _former(stored: Dict[str, Any]) -> List[str]:
+    former = stored.get("former_collections")
+    return [name for name in former if isinstance(name, str)] if isinstance(former, list) else []
+
+
+class Target(NamedTuple):
+    """Where new cards go. Neither: there is no collection."""
+
+    collection: Optional[str]
+    gone: Optional[str] = None  # they were to go there, and it is not there any more: a person has to choose
+
+
+def where_cards_go(chosen: Optional[str] = None, files: Optional[List[str]] = None) -> Target:
+    """The only answer to it, for scans, opened products, questions and imports: ``chosen`` for them, otherwise the open
+    collection. ``files``: the collections that there are."""
+    files = _files() if files is None else files
+    if chosen:
+        return Target(chosen) if chosen in files else Target(None, chosen)
+    stored = load_preferences()
+    was = stored.get("collection")
+    gone = was if was and was not in files else stored.get("replaced_collection")
+    return Target(None, gone) if gone and files else Target(open_collection(stored, files))
+
+
+def merge_undone(merged: str, _sources: List[str], undone: bool) -> None:
+    """Going back to the collection before a merge is what its Undo is for: nobody has to be asked."""
     with lock_for(preferences_path()):
-        if load_preferences().get("collection") == old:
-            update_preferences({"collection": new})
+        stored = load_preferences()
+        if undone and stored.get("replaced_collection") == merged:
+            _store({**stored, "replaced_collection": None})
+
+
+def collection_renamed(old: str, new: str) -> None:
+    """A collection stays open, or stays the one that was open before, under its new file name."""
+    with lock_for(preferences_path()):
+        stored = load_preferences()
+        former = [new if name == old else name for name in _former(stored)]
+        if stored.get("collection") == old or former != _former(stored):
+            _store({**stored, "collection": new if stored.get("collection") == old else stored.get("collection"), "former_collections": former})
+
+
+def collection_deleted(gone: str, _change: Any = None) -> None:
+    """If it was the open one, the one before it is open now, on every device. ``replaced_collection`` stays until somebody
+    chooses a collection: whatever new cards went to without anybody naming a collection has to ask."""
+    with lock_for(preferences_path()):
+        stored, files = _to_change(), _files()
+        if open_collection(stored, sorted({*files, gone}, key=collection_order)) == gone:
+            now = open_collection({**stored, "collection": None}, files)
+            _store({**stored, "collection": now, "former_collections": [name for name in _former(stored) if name != now], "replaced_collection": gone})
 
 
 def add_older(found: Dict[str, Any]) -> bool:
@@ -50,8 +113,7 @@ def add_older(found: Dict[str, Any]) -> bool:
 
     A file that cannot be read stays too: it held choices, and the older ones must not come back in their place.
     """
-    path = preferences_path()
-    with lock_for(path):
+    with lock_for(preferences_path()):
         stored = _stored()
         if stored is None or stored.get(OLDER):
             return False
@@ -62,17 +124,18 @@ def add_older(found: Dict[str, Any]) -> bool:
             else:
                 stored.setdefault(name, value)
         stored[OLDER] = True
-        persistence._atomic_write_text(path, lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
+        _store(stored)
     return True
 
 
 def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
     """Merge ``changes`` one level deep and store the result. ``None`` forgets a choice."""
-    path = preferences_path()
-    with lock_for(path):
-        stored = _stored()
-        if stored is None:
-            stored = {OLDER: True}  # nobody knows any more whether they were taken over; they are not taken again
+    with lock_for(preferences_path()):
+        stored = _to_change()
+        if changes.get("collection"):
+            was = open_collection(stored, _files())
+            former = [name for name in dict.fromkeys([was, *_former(stored)]) if name and name != changes["collection"]]
+            changes = {**changes, "former_collections": former[:MOST_FORMER], "replaced_collection": None}
         for name, value in changes.items():
             if isinstance(value, dict) and isinstance(stored.get(name), dict):
                 stored[name] = {**stored[name], **value}
@@ -80,5 +143,17 @@ def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
                 stored[name] = value
         if isinstance(stored.get("choices"), dict):  # these names come and go with the pages
             stored["choices"] = dict([(name, value) for name, value in stored["choices"].items() if value is not None][-MOST_CHOICES:])
-        persistence._atomic_write_text(path, lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
+        _store(stored)
     return stored
+
+
+def _store(stored: Dict[str, Any]) -> None:
+    before = load_preferences()
+    persistence._atomic_write_text(preferences_path(), lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
+    if any(before.get(name) != stored.get(name) for name in ("collection", "replaced_collection")):
+        live.publish("changes", "changed", {"areas": ["scan"]})  # new cards may go somewhere else now, see where_cards_go()
+
+
+persistence.rename_listeners.append(collection_renamed)
+persistence.delete_listeners.append(collection_deleted)
+persistence.merge_listeners.append(merge_undone)

@@ -5,7 +5,8 @@ import { ConnectionError } from "../api/errors";
 import { closeMessage, messageStore } from "../ui/say";
 import type { CollectionChange } from "./collectionChange";
 import { forgetUndo, savingEnded, savingStarted, setLastUndo, undoLast } from "./lastUndo";
-import { fileRenamed, rememberDone, type SameKind, sayDone, sayWithUndo } from "./undo";
+import { fileRenamed } from "./renames";
+import { rememberDone, type SameKind, sayDone, sayWithUndo } from "./undo";
 
 /** What the server was asked to undo, and what it refuses. */
 let undone: string[] = [];

@@ -45,6 +45,7 @@ from src.core.work_done import note_replayed
 from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, RevisionChanged, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
+from src.services.preferences import where_cards_go
 from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput, ProductService, SealedProduct, product_service
 from src.services.sealed.yugioh import check_language
@@ -293,9 +294,8 @@ class ImportDraftService:
         read_source(draft, content, self.resolver, kind=kind)  # may take a while: others are not kept waiting
         if options is not None:
             self._set_options(draft, options)
-        if draft.options.collection is None:
-            files = self.store.list_collections()
-            draft.options.collection = files[0] if len(files) == 1 else None
+        if draft.options.collection is None and (options is None or "collection" not in options.model_fields_set):  # named as null: ask
+            draft.options.collection = where_cards_go(files=self.store.list_collections()).collection
         if request_id:
             draft.requests[request_id] = mark
         self._view(draft)  # before saving, so that nothing impossible is stored
@@ -403,7 +403,7 @@ class ImportDraftService:
                     self._collection = (signature, self.store.load_collection(name))
                 state.collection = self._collection[1]
             except FileNotFoundError:
-                state.collection_problem = f"The collection {name} does not exist any more; choose another one."
+                state.collection_problem = f"The collection {os.path.splitext(name)[0]} does not exist any more. Choose another one."
             except ValueError:
                 state.collection_problem = f"The collection {name} cannot be read."
         plan = make_plan(draft, state)

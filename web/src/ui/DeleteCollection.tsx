@@ -4,9 +4,10 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../api/client";
 import { collectionQuery } from "../data/catalog";
-import { useChange } from "../data/change";
-import { OF_A_COLLECTION, setCollections } from "../data/collectionNames";
-import { collectionName } from "../data/openCollection";
+import { type Once, useChange } from "../data/change";
+import { collectionDeleted, deletingHere, deletionFailed, goneText, OF_A_COLLECTION, setCollections } from "../data/collectionNames";
+import { collectionName, lastShown } from "../data/openCollection";
+import { preferencesQuery, rememberChoice } from "../data/preferences";
 import { sayWithUndo } from "../data/undo";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
@@ -31,15 +32,26 @@ export function DeleteCollection({ file, was, onClose }: Props) {
   const name = collectionName(file);
   const change = useChange({
     // Only the copies that were counted here: if there are others by now, the server refuses, and the window counts again.
-    send: ({ filename, revision }: { filename: string; revision: string | undefined }, once) =>
-      take(api.DELETE("/api/v1/collections/{filename}", { params: { path: { filename } }, headers: { ...once, ...(revision && { "If-Match": `"${revision}"` }) } })),
+    send: ({ filename, revision, wasOpen }: { filename: string; revision: string | undefined; wasOpen: boolean }, once) => {
+      if (wasOpen) deletingHere(filename); // with every try
+      return take(api.DELETE("/api/v1/collections/{filename}", { params: { path: { filename } }, headers: { ...once, ...(revision && { "If-Match": `"${revision}"` }) } }));
+    },
     refreshes: OF_A_COLLECTION,
-    onSaved: (gone, { filename }) => {
-      setCollections(client, (files) => files.filter((other) => other !== filename));
-      if (!gone) say(`Deleted ${collectionName(filename)}`);
+    onNotSaved: (_, { filename, wasOpen }) => deletionFailed(client, filename, wasOpen),
+    onSaved: (gone, { filename, wasOpen }) => {
+      const next = collectionDeleted(client, filename, wasOpen);
+      const said = next === undefined ? `Deleted ${collectionName(filename)}${gone ? `, ${counted(gone.copies, "copy")}` : ""}` : goneText(filename, next);
+      if (!gone) say(said);
       else {
-        sayWithUndo(client, `Deleted ${collectionName(filename)}, ${counted(gone.copies, "copy")}`, OF_A_COLLECTION, (once) =>
-          take(api.POST("/api/v1/collections/deleted/{deleted_id}/restore", { params: { path: { deleted_id: gone.deleted_id } }, headers: once })));
+        let isOpen = false;
+        const restore = async (once: Once) => {
+          await take(api.POST("/api/v1/collections/deleted/{deleted_id}/restore", { params: { path: { deleted_id: gone.deleted_id } }, headers: once }));
+          setCollections(client, (files) => (files.includes(filename) ? files : [...files, filename]));
+          // Open again, unless somebody has chosen another one since.
+          isOpen = next !== undefined && client.getQueryData(preferencesQuery.queryKey)?.replaced_collection === filename;
+          if (isOpen) rememberChoice(client, { collection: filename });
+        };
+        sayWithUndo(client, said, OF_A_COLLECTION, restore, undefined, () => `'${collectionName(filename)}' is back.${isOpen ? ` You are now in '${collectionName(filename)}'.` : ""}`);
       }
       onClose();
     },
@@ -51,7 +63,7 @@ export function DeleteCollection({ file, was, onClose }: Props) {
       open
       onClose={onClose}
       title={`Delete ${name}?`}
-      actions={<><Button onClick={onClose}>Cancel</Button><Button look="confirm" busy={change.busy} onClick={() => change.run({ filename: file, revision: data?.revision })}>{copies ? `Delete ${counted(copies, "copy")}` : "Delete"}</Button></>}
+      actions={<><Button onClick={onClose}>Cancel</Button><Button look="confirm" busy={change.busy} onClick={() => change.run({ filename: file, revision: data?.revision, wasOpen: lastShown() === file })}>{copies ? `Delete ${counted(copies, "copy")}` : "Delete"}</Button></>}
     >
       <div className="delete-collection">
         <p>{data ? <>This takes <b>{what}</b> out of what you own.</> : error ? "How many copies it holds could not be loaded." : "Counting the copies …"}</p>

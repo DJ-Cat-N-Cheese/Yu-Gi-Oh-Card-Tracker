@@ -78,7 +78,7 @@ class ScanAutoSlot(BaseModel):
 
 
 class ScanSettings(BaseModel):
-    collection: Optional[str] = Field(..., description="Collection file the cards are saved to")
+    collection: Optional[str] = Field(..., description="Chosen for scanned cards; null: they go to the open one, see `target`")
     defaults: ScanDefaults
     same_for_all: ScanSameForAll
     auto_slot: ScanAutoSlot
@@ -94,6 +94,13 @@ class ScanSettings(BaseModel):
     reader: Literal["automatic", "accurate", "fast", "doctr"] = Field(..., description=READER)
     result_ms: int = Field(..., description="How long the card that was read stands over the camera picture")
     not_from: List[str] = Field(..., description="Openings and sealed products these cards are not from")
+
+
+class ScanTarget(BaseModel):
+    """Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection."""
+
+    collection: Optional[str]
+    gone: Optional[str] = Field(..., description="They were to go there, but it was deleted. No other one is taken for it: ask, and set `settings.collection`")
 
 
 class WaitingPicture(BaseModel):
@@ -136,6 +143,7 @@ class ScanProducts(BaseModel):
 class ScanSessionOut(BaseModel):
     revision: int = Field(..., description="Rises with every change of the session")
     settings: ScanSettings
+    target: ScanTarget
     counts: ScanCounts
     engine: ScanEngineState
     camera: Optional[ScanCameraState] = Field(None, description="The device that sends pictures now")
@@ -464,7 +472,7 @@ class ScanPrintings(BaseModel):
 
 
 class ScanSaveRequest(Strict):
-    collection: Optional[str] = Field(None, description="Default: that of the session")
+    collection: Optional[str] = Field(None, description="Default: `target` of the session")
     items: List[ItemSeen] = Field(..., min_length=1, max_length=MAX_SAVED, description="The ready cards as they were shown. Exactly these are saved, or none")
 
 

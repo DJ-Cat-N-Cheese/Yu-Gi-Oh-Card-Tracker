@@ -407,7 +407,7 @@ async def value_history(filename: str) -> Any:
     """One total per day since the app began to record them."""
     name = safe_collection_filename(filename)
     if name not in await io_bound(common.persistence.list_collections):
-        raise not_found("Collection not found")
+        raise common.collection_gone(name)
     days: Dict[str, Any] = await io_bound(updates.collection_totals.history, name)
     return {"collection": name, "points": [
         {**total, "date": day, **{name: _cents(total[name]) for name in ("value", "low", "high", "unpriced_offers", "uncertain_value")},

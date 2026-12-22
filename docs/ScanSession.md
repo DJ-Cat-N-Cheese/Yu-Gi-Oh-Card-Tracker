@@ -52,6 +52,8 @@ A picture shows one physical card. If an answer says "3 copies", one of the thre
 The pictures of a card are deleted when it has left the session and no undo step needs it. Of saved cards taken off the list, the last 300 straightened pictures stay, for an undone save.
 
 ## Saving
+Where cards go has one answer, `preferences.where_cards_go()`: the collection chosen for them (`settings.collection`), otherwise the open one. The session gives it as `target`; filing into an opened product, saving and new imports use the same. The choice follows a rename, a merge and the Undo of that merge. If it was deleted, `target.gone` names it, cards for an opened product wait, and the page asks.
+
 `POST /scan/session/commit` needs `src/services/operations.py`; without it the answer is `503 saving_not_ready` and the cards stay. `503 operation_pending`: the save finishes by itself, its cards are locked (`being_saved`) until then. The request names the cards that were shown, each with its `revision`; exactly these are saved, or none (`409 session_changed`).
 
 The scans follow afterwards, stored by the worker: `pictures_due` and `pictures_missing` in the counts. No card leaves the session before its picture is stored, also after a crash. A picture that could not be stored stays due and is tried again after 5 seconds, then after twice as long each time, at most 15 minutes, and at once after a restart. Only one that is gone or is no picture is given up; `picture_problem` says so.

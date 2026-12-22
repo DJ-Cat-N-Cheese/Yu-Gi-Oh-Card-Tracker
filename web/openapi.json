@@ -54143,6 +54143,36 @@
             "title": "Collection",
             "description": "File name of the collection last opened"
           },
+          "former_collections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 255
+                },
+                "type": "array",
+                "maxItems": 20
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Former Collections",
+            "description": "Which were open before it, the latest first: the first of them that is still there is open if `collection` is gone. Kept by the server; not to be changed"
+          },
+          "replaced_collection": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 255
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Replaced Collection",
+            "description": "It was open and was deleted, so `collection` is open instead of it without anybody having chosen it. Until somebody does, pages ask where new cards go. Kept by the server; not to be changed"
+          },
           "owned_from": {
             "anyOf": [
               {
@@ -64491,7 +64521,7 @@
               }
             ],
             "title": "Collection",
-            "description": "Default: that of the session"
+            "description": "Default: `target` of the session"
           },
           "items": {
             "items": {
@@ -64836,6 +64866,9 @@
           "settings": {
             "$ref": "#/components/schemas/ScanSettings"
           },
+          "target": {
+            "$ref": "#/components/schemas/ScanTarget"
+          },
           "counts": {
             "$ref": "#/components/schemas/ScanCounts"
           },
@@ -64910,6 +64943,7 @@
         "required": [
           "revision",
           "settings",
+          "target",
           "counts",
           "engine",
           "pictures",
@@ -64932,7 +64966,7 @@
               }
             ],
             "title": "Collection",
-            "description": "Collection file the cards are saved to"
+            "description": "Chosen for scanned cards; null: they go to the open one, see `target`"
           },
           "defaults": {
             "$ref": "#/components/schemas/ScanDefaults"
@@ -65078,6 +65112,40 @@
           "owned"
         ],
         "title": "ScanSuggestion"
+      },
+      "ScanTarget": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "gone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gone",
+            "description": "They were to go there, but it was deleted. No other one is taken for it: ask, and set `settings.collection`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collection",
+          "gone"
+        ],
+        "title": "ScanTarget",
+        "description": "Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection."
       },
       "ScanTargetInput": {
         "properties": {

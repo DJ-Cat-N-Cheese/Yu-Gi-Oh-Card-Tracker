@@ -110,7 +110,11 @@ def test_older_choices_do_not_come_back_when_the_new_ones_are_damaged(start, tmp
     assert start(OLD) == {}
     assert file.read_text() == damaged
     preferences.update_preferences({"collection": "Demo.json"})  # the next choice makes the file whole again
-    assert start(OLD) == {"collection": "Demo.json"}
+    assert start(OLD) == {"collection": "Demo.json", "former_collections": []}
+    file.write_text(damaged)
+    preferences.collection_deleted("Gone.json")  # it was the only one, so it was open; this writes the file too
+    assert json.loads(file.read_text())["replaced_collection"] == "Gone.json"
+    assert "new_copies" not in start(OLD)
 
 
 @pytest.fixture

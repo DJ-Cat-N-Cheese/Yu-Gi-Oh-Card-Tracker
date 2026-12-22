@@ -15399,6 +15399,16 @@ export interface components {
              */
             collection?: string | null;
             /**
+             * Former Collections
+             * @description Which were open before it, the latest first: the first of them that is still there is open if `collection` is gone. Kept by the server; not to be changed
+             */
+            former_collections?: string[] | null;
+            /**
+             * Replaced Collection
+             * @description It was open and was deleted, so `collection` is open instead of it without anybody having chosen it. Until somebody does, pages ask where new cards go. Kept by the server; not to be changed
+             */
+            replaced_collection?: string | null;
+            /**
              * Owned From
              * @description What sets, decks and the list of cards count as owned: the open collection (also if unset), all collections together, or nothing
              */
@@ -19116,7 +19126,7 @@ export interface components {
         ScanSaveRequest: {
             /**
              * Collection
-             * @description Default: that of the session
+             * @description Default: `target` of the session
              */
             collection?: string | null;
             /**
@@ -19229,6 +19239,7 @@ export interface components {
              */
             revision: number;
             settings: components["schemas"]["ScanSettings"];
+            target: components["schemas"]["ScanTarget"];
             counts: components["schemas"]["ScanCounts"];
             engine: components["schemas"]["ScanEngineState"];
             /** @description The device that sends pictures now */
@@ -19266,7 +19277,7 @@ export interface components {
         ScanSettings: {
             /**
              * Collection
-             * @description Collection file the cards are saved to
+             * @description Chosen for scanned cards; null: they go to the open one, see `target`
              */
             collection: string | null;
             defaults: components["schemas"]["ScanDefaults"];
@@ -19331,6 +19342,19 @@ export interface components {
             image_id?: number | null;
             /** Owned */
             owned: boolean;
+        };
+        /**
+         * ScanTarget
+         * @description Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection.
+         */
+        ScanTarget: {
+            /** Collection */
+            collection: string | null;
+            /**
+             * Gone
+             * @description They were to go there, but it was deleted. No other one is taken for it: ask, and set `settings.collection`
+             */
+            gone: string | null;
         };
         /** ScanTargetInput */
         ScanTargetInput: {

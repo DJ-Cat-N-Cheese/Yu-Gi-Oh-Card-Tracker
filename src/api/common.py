@@ -165,6 +165,11 @@ def not_found(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=detail)
 
 
+def collection_gone(filename: str) -> HTTPException:
+    """A change names its collection. If that one is gone nothing is changed, and no other one is taken instead."""
+    return not_found(f"The collection '{display_name_for(filename)}' was deleted or renamed.")
+
+
 def conflict(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=detail)
 
@@ -203,7 +208,7 @@ async def load_collection(filename: str) -> Collection:
     try:
         return await _io_bound(load)
     except FileNotFoundError:
-        raise not_found("Collection not found") from None
+        raise collection_gone(safe_name) from None
     except ValueError as exc:
         raise bad_request(str(exc)) from exc
 

@@ -4,12 +4,12 @@ import { api, take } from "../api/client";
 import { checkConnection, isConnectionLost } from "../api/connection";
 import { LiveChannel, type LiveEvent } from "../api/live";
 import { type CollectionChange, refreshAround, takeCollectionChange } from "./collectionChange";
+import { collectionRenamed } from "./collectionNames";
 import { collectionKey, type QueryArea } from "./keys";
 import { type Job, takeJob } from "./jobs";
-import { preferencesQuery } from "./preferences";
+import { deleted } from "./openCollection";
 import { refresh, refreshAll, reload } from "./refresh";
 import { sessionQuery } from "./session";
-import { fileRenamed } from "./undo";
 
 /** An import saves many times a second. Lists that the server makes are loaded at most this often because of it. */
 const REFRESH_EVERY_MS = 2_000;
@@ -75,10 +75,10 @@ function collectionNews(client: QueryClient, file: string, { type, data }: LiveE
   // Removed or renamed: whoever has it open goes on with the new name, or with another collection.
   if (type === "renamed") {
     const { file: to } = data as { file: string };
-    fileRenamed(file, to);
-    client.setQueryData(preferencesQuery.queryKey, (old) => (old?.collection === file ? { ...old, collection: to } : old));
+    collectionRenamed(client, file, to);
     void reload(client, { queryKey: collectionKey(to) });
   }
+  if (type === "removed") deleted.add(file);
   if (type === "removed") client.removeQueries({ queryKey: collectionKey(file), type: "inactive" });
   void refreshAround(client);
 }

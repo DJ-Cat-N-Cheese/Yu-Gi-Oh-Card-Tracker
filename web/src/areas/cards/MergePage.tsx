@@ -9,9 +9,10 @@ import { ApiError, messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { collectionQuery } from "../../data/catalog";
 import { type Once, useChange } from "../../data/change";
-import { nameProblem } from "../../data/collectionNames";
+import { collectionDeleted, deletingHere, deletionFailed, nameProblem } from "../../data/collectionNames";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { refresh } from "../../data/refresh";
+import { fileNow } from "../../data/renames";
 import { failedText, newKey, Tries } from "../../data/tries";
 import { sayIfSlow, sayWithUndo } from "../../data/undo";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -32,7 +33,7 @@ type Request = Schemas["MergeRequest"];
 export function Component() {
   const { files, file, error } = useOpenCollection();
   const client = useQueryClient();
-  if (!files) {
+  if (!files || file === undefined) { // as long as nobody knows which one is open, none may stand in the form
     return (
       <Page title="Merge collections">
         {error ? <Empty icon="warning" title="The collections could not be loaded" action={<Button look="main" onClick={() => void client.refetchQueries({ queryKey: ["collections"] })}>Try again</Button>}>{messageOf(error)}</Empty> : <Loading lines={4} label="Loading the collections" />}
@@ -42,7 +43,7 @@ export function Component() {
   if (files.length < 2) {
     return <Page title="Merge collections"><Empty icon="copies" title="There is only one collection" action={<ButtonLink look="main" to="/cards">To your cards</ButtonLink>}>Merging needs two.</Empty></Page>;
   }
-  return <MergeForm files={files} start={file ?? files[0]!} />;
+  return <MergeForm files={files} start={file ?? ""} />;
 }
 
 const deleting = new Set<string>();
@@ -107,10 +108,6 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
   const client = useQueryClient();
   const navigate = useNavigate();
   const { choose, countFrom, from } = useOpenCollection();
-  const goBack = () => {
-    choose(start);
-    if (from !== "open") countFrom(from);
-  };
   const [wantedFirst, setFirst] = useState(start);
   const [wantedSecond, setSecond] = useState("");
   // Another device may have removed one meanwhile.
@@ -135,10 +132,20 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
         const params = { path: { merge_id: made.merge_id } };
         const names = `${collectionName(input.first)} and ${collectionName(input.second)}`;
         const undo = async (headers: Once) => {
-          await take(api.POST("/api/v1/collections/merges/{merge_id}/undo", { params, headers }));
-          goBack();
+          const wasOpen = deletingHere(fileNow(made.file));
+          try {
+            await take(api.POST("/api/v1/collections/merges/{merge_id}/undo", { params, headers }));
+          } catch (error) {
+            deletionFailed(client, fileNow(made.file), wasOpen);
+            throw error;
+          }
+          const next = collectionDeleted(client, fileNow(made.file), wasOpen, true);
+          if (wasOpen && from !== "open") countFrom(from);
+          else if (next) now = ` You are now in '${collectionName(next)}'.`;
         };
-        sayWithUndo(client, `${collectionName(made.file)} made, ${counted(made.copies, "copy")}. ${names} are still there and count as well.`, ["collections"], undo, { label: "Delete the two old ones", run: () => deleteOld(client, made.merge_id, names) }, `${names} merged into ${collectionName(made.file)}`);
+        let now = "";
+        const merged = `${names} merged into ${collectionName(made.file)}`;
+        sayWithUndo(client, `${collectionName(made.file)} made, ${counted(made.copies, "copy")}. ${names} are still there and count as well.`, ["collections"], undo, { label: "Delete the two old ones", run: () => deleteOld(client, made.merge_id, names) }, () => (now ? `${merged}.${now}` : merged));
         choose(made.file);
       }
       void navigate("/cards");

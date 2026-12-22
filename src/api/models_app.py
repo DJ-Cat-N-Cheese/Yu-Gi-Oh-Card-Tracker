@@ -264,6 +264,12 @@ class Preferences(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     collection: Optional[str] = Field(None, max_length=255, description="File name of the collection last opened")
+    former_collections: Optional[List[Annotated[str, Field(max_length=255)]]] = Field(
+        None, max_length=20, description="Which were open before it, the latest first: the first of them that is still there is open if "
+                                         "`collection` is gone. Kept by the server; not to be changed")
+    replaced_collection: Optional[str] = Field(
+        None, max_length=255, description="It was open and was deleted, so `collection` is open instead of it without anybody having chosen "
+                                          "it. Until somebody does, pages ask where new cards go. Kept by the server; not to be changed")
     owned_from: Optional[Literal["open", "all", "none"]] = Field(
         None, description="What sets, decks and the list of cards count as owned: the open collection (also if unset), all "
                           "collections together, or nothing")
