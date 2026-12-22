@@ -158,7 +158,7 @@ test("without a connection the message covers nothing of the window", async ({ p
   await page.goto(`/money/purchases/${id}`);
   await button(page, "Edit").click();
   const window = dialog(page, "Edit expense");
-  await window.getByLabel("Paid").fill("11");
+  await window.getByLabel("Seller").fill(ownName("Shop"));
   await context.setOffline(true);
   await button(window, "Save").click();
   await expect(page.getByText("Connection lost, trying again")).toBeVisible();
