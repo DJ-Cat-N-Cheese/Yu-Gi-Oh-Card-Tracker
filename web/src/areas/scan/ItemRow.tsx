@@ -61,7 +61,7 @@ export const pictureOfItem = ({ image_id: image, frame_url: frame }: Pick<Item, 
 export const ItemThumb = ({ item }: { item: Item }) => <Thumb picture={pictureOfItem(item)} />;
 
 /** What is unsure about a card, instead of its price: one word below the sign, so that the row keeps its lines. The whole of it for a screen reader. */
-export function ItemDoubt({ item }: { item: Item }) {
+export function ItemDoubt({ item }: { item: Pick<Item, "state" | "question"> }) {
   const doubt = doubtOf(item);
   if (!doubt) return null;
   return (

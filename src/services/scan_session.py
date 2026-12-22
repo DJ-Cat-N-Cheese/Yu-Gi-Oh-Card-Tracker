@@ -1371,6 +1371,7 @@ class ScanSession:
                     self._settle_in(draft, (reading.item_id, laid and laid.id) if (reading.more or again) and not draft.state.settings.paused else ())
                 if reading.item_id or reading.reason == "no_card" or laid:
                     self._busy_at = time.monotonic()
+                enough = self._drop_needless(draft, capture, reading) if not (again or left) else []
                 if laid and laid.id not in shown and not os.path.exists(self.picture_path(laid.id)):
                     shown.append(laid.id)
                 self._keep_pictures(shown, result)
@@ -1386,6 +1387,20 @@ class ScanSession:
         live.publish("scan", "capture.done", {
             "capture_id": capture.id, "accepted": reading.accepted, "reason": reading.reason, "item_id": reading.item_id,
             "more": reading.more, "after": reading.after, "lamp": reading.lamp})
+        for needless in enough:
+            self.was_read(needless, None, "enough")
+            live.publish("scan", "capture.done", {"capture_id": needless, "accepted": True, "reason": None, "item_id": reading.item_id, "more": False,
+                                                  "after": 0.0, "lamp": False})
+
+    def _drop_needless(self, draft: _Draft, read: Capture, reading: Reading) -> List[str]:
+        """The page sends more pictures of a card before it hears about the first. If the card is clear, they need no reading."""
+        card, item = self._put_down(read), draft.state.items.get(reading.item_id or "")
+        if card is None or item is None or item.state != "ready" or reading.more or not reading.accepted or not reading.cards:
+            return []
+        needless = [one for one in draft.state.captures.values() if one.state == "waiting" and one.meta.get("auto") and one.id != read.id and self._put_down(one) == card]
+        for one in needless:
+            draft.finish_capture(one, Reading(item_id=item.id))
+        return [one.id for one in needless]
 
     @staticmethod
     def _note_seen(draft: _Draft, capture: Capture, reading: Reading) -> None:

@@ -340,7 +340,7 @@ def test_later_pictures_do_not_change_what_a_person_decided(scanner, decide):
 
 # ---------------------------------------------------------------- pictures are not lost
 def test_a_picture_survives_a_crash_before_it_was_read(scanner):
-    assert scanner.send() == {"accepted": True, "reason": None, "queue": 1}
+    assert scanner.send() == {"accepted": True, "reason": None, "queue": 1, "item_id": None}
     scanner.start()
     scanner.engine.answers = [shows(seen())]
     scanner.work()
@@ -478,7 +478,7 @@ def test_a_full_disk_neither_loses_nor_doubles_a_card(scanner, monkeypatch):
 def test_the_queue_has_an_end_and_pausing_refuses(scanner):
     for _ in range(module.MAX_WAITING):
         assert scanner.send()["accepted"]
-    assert scanner.send() == {"accepted": False, "reason": "queue_full", "queue": module.MAX_WAITING}
+    assert scanner.send() == {"accepted": False, "reason": "queue_full", "queue": module.MAX_WAITING, "item_id": None}
     scanner.session.update_settings({"paused": True})
     assert scanner.send()["reason"] == "paused"
 

@@ -97,9 +97,10 @@ interface LineProps {
   lit: boolean;
   actions: RowActions;
 }
+const READING = { state: "reading", question: null } as const;
 const Line = memo(function Line({ item, waiting, number, library, inPack, lit, actions }: LineProps) {
   const { onChange, onRemove, onAgain, onFrom, onAgree } = actions;
-  if (!item) return <Row before={<><Number value={number} /><Thumb picture={waiting?.picture} /></>} title="Being read" detail="Picture on its way" figure={<span className="spin" aria-hidden="true" />} />;
+  if (!item) return <Row before={<><Number value={number} /><Thumb picture={waiting?.picture} /></>} title="Being read" detail="Picture on its way" figure={<ItemDoubt item={READING} />} actions={<span className="scan-no-menu" />} />;
   const name = nameOrState(item);
   const fits = item.set_code === null ? item.fits : null;
   const unread = item.state === "needs_review" && item.card_id === null;
@@ -110,11 +111,11 @@ const Line = memo(function Line({ item, waiting, number, library, inPack, lit, a
       detail={unread ? "Choose the card" : (
         <>
           {!fits && <ItemPrinting item={item} library={library} />}{" "}
-          {item.fits && <Proposal item={item} withCode={fits !== null} onAgree={() => onAgree(item)} />}{" "}
+          {item.fits && <Proposal item={item} withCode={fits !== null} />}{" "}
           <ItemMarks item={item} library={library} place={item.position !== null} /> <ItemProduct item={item} inPack={inPack} onChange={() => onFrom(item)} />
         </>
       )}
-      figure={doubtOf(item) ? <ItemDoubt item={item} /> : <Ago at={item.created_at} />}
+      figure={canAgree(item) ? <Agree item={item} onAgree={() => onAgree(item)} /> : doubtOf(item) ? <ItemDoubt item={item} /> : <Ago at={item.created_at} />}
       actions={
         <MenuButton
           label={`More for ${item.name ?? "this card"}`} entries={[
@@ -133,17 +134,13 @@ const Line = memo(function Line({ item, waiting, number, library, inPack, lit, a
 /** The how manyth card of the session it is, in the order of laying down. */
 const Number = ({ value }: { value: number }) => <small className="scan-number">{value}</small>;
 
-/** Only one printing goes with what was read. One press says yes; if more is open, the line asks the rest. */
-export function Proposal({ item, withCode, onAgree }: { item: Item; withCode: boolean; onAgree: () => void }) {
-  const { fits, name } = item;
-  if (!fits) return null;
-  const what = [withCode && fits.set_code, fits.rarity].filter(Boolean).join(", ");
-  return (
-    <span className="scan-fits">
-      <span>{what}?</span>
-      {canAgree(item) && <Button small aria-label={`Yes, ${name ?? "this card"} is ${fits.set_code}, ${fits.rarity}`} onClick={onAgree}>Yes</Button>}
-    </span>
-  );
+/** Only one printing goes with what was read. */
+function Proposal({ item: { fits }, withCode }: { item: Item; withCode: boolean }) {
+  return fits && <span className="scan-fits">{[withCode && fits.set_code, fits.rarity].filter(Boolean).join(", ")}?</span>;
+}
+/** One press says yes to it. If more is open, the line asks the rest instead. */
+function Agree({ item: { fits, name }, onAgree }: { item: Item; onAgree: () => void }) {
+  return fits && <Button small aria-label={`Yes, ${name ?? "this card"} is ${fits.set_code}, ${fits.rarity}`} onClick={onAgree}>Yes</Button>;
 }
 
 const Ago = ({ at }: { at: string }) => <small>{ago(at, useContext(Now))}</small>;
