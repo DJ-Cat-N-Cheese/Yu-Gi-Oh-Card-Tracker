@@ -279,3 +279,11 @@ def test_pictures_that_wait_for_a_card_that_is_clear_are_left_out_and_the_page_h
     assert lines(scanner) == [("Test Dragon", "ready"), ("Test Trap", "ready")]
     assert {data["capture_id"] for kind, data in told if kind == "capture.done"} == {"c1", "c2", "c3", "c4", "c5"}
     assert not scanner.session.state.captures
+
+
+def test_the_first_picture_of_every_card_is_read_before_any_second_one(scanner):
+    for place in "1111233":
+        scanner.send(placement=place, card=True, auto=True)
+    scanner.engine.answers += [reads(card, "edition", first_edition=value(None), more=True) for card in (1, 2, 3, 3, 1, 1, 1)]
+    scanner.work()
+    assert "".join(meta.placement for meta in scanner.engine.metas) == "1233111"

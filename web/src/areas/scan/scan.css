@@ -69,8 +69,9 @@
   .scan-list--live > .row { transition: opacity var(--d-move) var(--e-out), translate var(--d-move) var(--e-out); }
   @starting-style { .scan-list--live > .row { opacity: 0; translate: 0 -10px; } }
 }
-.scan-fits { position: relative; z-index: 1; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; vertical-align: middle; }
-.scan-fits > span { color: var(--act); }
+.scan-fits { color: var(--act); }
+.scan-list .num > .btn { position: relative; z-index: 1; } /* above the link of the row */
+.scan-no-menu { flex: none; width: 40px; }
 .scan-printing { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; vertical-align: middle; }
 .scan-stamp { display: none; }
 .scan-doubt { display: inline-flex; flex-direction: column; align-items: center; gap: 1px; text-align: center; }
@@ -127,6 +128,7 @@
   .scan-buttons kbd { display: none; }
   .scan-notes { order: 4; }
   .scan-session, .scan-page > .loading { order: 5; }
+  .scan-session > .scan-list { order: 1; } /* Save stands above it: the list can be long */
   .scan-wide { display: none; }
   .scan-all-top > .figures { flex: 1 1 100%; }
   .scan-bar > .input { flex: 1 1 0; }
