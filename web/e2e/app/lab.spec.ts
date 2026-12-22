@@ -21,9 +21,30 @@ const RESULT = { frames: 3, rotation: 0, first: 2 / 3, first_five: 1, confident:
   failures: [{ file: "1200.jpg", expected: HIT, found: [{ card_id: 1201, name: "Another" }], reason: "ambiguous" }] };
 
 /** The recognition needs large models; here the server's answers are made up. */
+const labSays = (page: Page, state: object = {}): Promise<unknown> =>
+  page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null, ...state } }));
+
+/** Before the page is opened. What it returns tells the page news of a job, as the server does. */
+async function liveJobs(page: Page): Promise<(job: object) => Promise<void>> {
+  let send: ((job: object) => void) | undefined;
+  await page.routeWebSocket(/\/api\/v1\/live/, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((message) => server.send(message));
+    server.onMessage((message) => {
+      const { seq } = JSON.parse(String(message)) as { seq: number };
+      send = (data) => socket.send(JSON.stringify({ topic: "jobs", type: "changed", seq, data }));
+      socket.send(message);
+    });
+  });
+  return async (job) => {
+    await expect.poll(() => send !== undefined).toBe(true);
+    send!(job);
+  };
+}
+
 async function openLab(page: Page, state: object = {}): Promise<void> {
   await signIn(page);
-  await page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null, ...state } }));
+  await labSays(page, state);
   await page.goto("/scan/lab");
   await expect(page.locator("h1")).toHaveText("Scan lab");
 }
@@ -66,8 +87,9 @@ test("card pictures are read again, once, with their progress, and damaged ones 
   const run = { id: "r1", kind: "scan_pictures", title: "Reading card pictures", step: null, done: 40, total: 12_000, counts: {}, error: null, can_cancel: true, started_at: null, ended_at: null };
   let jobs: object[] = [];
   let asked = 0;
+  const tell = await liveJobs(page);
   await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs } }));
-  await openLab(page, { unusable_pictures: null, unusable: [] });
+  await openLab(page, { unusable_pictures: 0, unusable: [] });
   const state = { available: true, message: "Scanner ready", references: 12_000, building: true, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null };
   await page.route("**/api/v1/scan/lab/index", (route) => {
     asked += 1;
@@ -75,12 +97,15 @@ test("card pictures are read again, once, with their progress, and damaged ones 
     return route.fulfill({ status: 202, json: state });
   });
   const section = page.getByRole("region", { name: "Card pictures to compare with" });
+  await expect(section.getByText("The scanner can use all of them.")).toBeVisible();
   await section.getByRole("button", { name: "Read again" }).click();
   await expect(section.getByText("40 of 12,000")).toBeVisible();
   await section.locator("button[aria-busy=true]").click();
   expect(asked).toBe(1);
-  jobs = [{ ...run, state: "done", done: 12_000, can_cancel: false, ended_at: "2026-01-02T10:00:00+00:00" }];
-  await openLab(page, { unusable_pictures: 1, unusable: [{ card_id: 1200, name: "Ashen Guardian", score: null }] });
+  await labSays(page, { unusable_pictures: 1, unusable: [{ card_id: 1200, name: "Ashen Guardian", score: null }] });
+  const done = { ...run, state: "done", done: 12_000, can_cancel: false, ended_at: "2026-01-02T10:00:00+00:00" };
+  jobs = [done];
+  await tell(done); // no reload; `building` was never true here, as on a second device
   await section.getByText("Damaged or empty (1)").click();
   await expect(section.getByText("1200.jpg")).toBeVisible();
   await expectAccessible(page);
@@ -91,16 +116,7 @@ test("card pictures are read again, once, with their progress, and damaged ones 
 test("the result of the benchmark appears when it has ended, without a reload", async ({ page }) => {
   const run = { id: "b1", kind: "scan_lab", title: "Scan lab benchmark", step: null, done: 1, total: 3, counts: {}, error: null, can_cancel: true, started_at: null, ended_at: null };
   let job: object | undefined;
-  let tell: ((news: object) => void) | undefined;
-  await page.routeWebSocket(/\/api\/v1\/live/, (socket) => {
-    const server = socket.connectToServer();
-    socket.onMessage((message) => server.send(message));
-    server.onMessage((message) => {
-      const { seq } = JSON.parse(String(message)) as { seq: number };
-      tell = (data) => socket.send(JSON.stringify({ topic: "jobs", type: "changed", seq, data }));
-      socket.send(message);
-    });
-  });
+  const tell = await liveJobs(page);
   await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs: job ? [job] : [] } }));
   await openLab(page);
   await page.route("**/api/v1/scan/lab/benchmark", (route) => {
@@ -110,10 +126,9 @@ test("the result of the benchmark appears when it has ended, without a reload", 
   const section = page.getByRole("region", { name: "Benchmark" });
   await section.getByRole("button", { name: "Run" }).click();
   await expect(section.getByText("1 of 3")).toBeVisible();
-  await expect.poll(() => tell !== undefined).toBe(true);
-  await page.route("**/api/v1/scan/lab", (route) => route.fulfill({ json: { available: true, message: "Scanner ready", references: 12_000, building: false, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: RESULT } }));
+  await labSays(page, { benchmark: RESULT });
   job = { ...run, state: "done", done: 3, can_cancel: false, ended_at: "2026-01-02T10:00:00+00:00" };
-  tell!(job);
+  await tell(job);
   await expect(section.getByText("67%")).toBeVisible();
   await expect(section.getByText("Wrong or not sure (1)")).toBeVisible();
 });
