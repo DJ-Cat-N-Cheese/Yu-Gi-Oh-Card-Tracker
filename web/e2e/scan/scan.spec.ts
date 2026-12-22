@@ -1044,3 +1044,20 @@ test("if the collection for the cards is deleted, the page asks and takes no oth
   await page.getByRole("button", { name: /^Save \d/ }).click();
   await expect.poll(() => copiesIn(page, next)).toBe(1);
 });
+
+test("a later picture of a card makes its line better where it stands, and the order stays that of laying down", async ({ page }) => {
+  await emptySession(page, "Order");
+  await scanned(page, { number: 41, shows: "nothingClear", placement: "first" }, { number: 42 }, { number: 43 });
+  await page.goto("/scan");
+  const lines = page.getByRole("list", { name: "Cards of this session" }).getByRole("listitem");
+  await expect(lines).toHaveCount(3);
+  await expect(lines.nth(2)).toContainText("Not recognized");
+  const others = await lines.filter({ hasNotText: "Not recognized" }).getByRole("button").first().textContent();
+  await scanned(await page.context().newPage(), { number: 41, placement: "first" });
+  await expect(lines.nth(2)).not.toContainText("Not recognized");
+  await expect(lines).toHaveCount(3);
+  await expect(lines.locator(".scan-number")).toHaveText(["3", "2", "1"]);
+  await page.reload();
+  await expect(lines.locator(".scan-number")).toHaveText(["3", "2", "1"]);
+  await expect(lines.nth(0)).toContainText(others!);
+});

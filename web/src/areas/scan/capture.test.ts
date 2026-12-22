@@ -94,6 +94,14 @@ test("the next card does not wait for the answer about the one before", async ()
   expect(states.at(-1)!.reading).toBe(true);
 });
 
+test("a card that goes before the answer about its only picture gets a later one: the hand was perhaps still there", async () => {
+  await show(0, 25);
+  expect(sent).toHaveLength(1); // nobody has answered, so the card still waits with it
+  await show(1);
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1", "1.2"]);
+  expect(sent[1]!.at! - sent[0]!.at!).toBeGreaterThan(0.25);
+});
+
 test("a picture that did not arrive is sent again as the same one", async () => {
   answers = [new Error("lost"), new Error("lost"), { accepted: true, queue: 1 }];
   await show(0);
@@ -109,6 +117,7 @@ test("a full queue and a pause are waited for: the card was laid down before", a
   expect(states.at(-1)!.stuck).toBe("queue_full");
   await show(0, 20);
   expect(sent.map(({ capture_id: id }) => id)).toEqual(["c1", "c1"]);
+  done("c1");
   answers = [{ accepted: false, reason: "paused", queue: 0 }];
   await show(1);
   expect(states.at(-1)).toMatchObject({ stuck: "paused", waiting: 1 });
@@ -151,7 +160,10 @@ test("a card every 1.2 seconds while each upload takes 2.5: none is lost", async
 });
 
 test.each([0.066, 0.2, 0.4])("a slow phone that looks every %s seconds loses no card, and sends each once", async (between) => {
-  for (let i = 0; i < 6; i++) await show(i, Math.max(4, Math.round(1.6 / between)), between); // a card every 1.6 seconds
+  for (let i = 0; i < 6; i++) {
+    await show(i, Math.max(4, Math.round(1.6 / between)), between); // a card every 1.6 seconds
+    done(`c${i + 1}`);
+  }
   await show(5, 3, between);
   expect(sent.map(({ placement }) => placement)).toEqual([1, 2, 3, 4, 5, 6].map((card) => `1.${card}`));
   expect(missed).toBe(0);

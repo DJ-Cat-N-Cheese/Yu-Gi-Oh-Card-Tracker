@@ -233,3 +233,38 @@ def test_discarding_the_only_picture_takes_the_entry_with_it(scanner):
     (capture,) = scanner.session.state.captures
     scanner.session.discard_capture(capture)
     assert not scanner.items()
+
+
+def test_nothing_that_happens_to_a_card_changes_the_order_of_laying_down(scanner):
+    """An early picture that is read last, a later reading, an answer, one more copy, taking back, saving, a restart."""
+    for place in "1234":
+        scanner.send(placement=place, card=True)
+    ids = [item.id for item in in_order(scanner)]
+    session = scanner.session
+
+    def listed():
+        return [item.id for item in in_order(scanner) if item.id in ids]
+    scanner.engine.answers += [nothing(), reads(1, "edition", first_edition=value(None)), reads(2), reads(3)]
+    scanner.work()
+    assert listed() == ids
+    scanner.scan(reads(2), placement="1", card=True)                       # better, and long after the others
+    scanner.desk.resolve([ids[1]], Answer(first_edition=True))
+    copy = session.add_copy(ids[1])
+    assert listed() == ids and in_order(scanner)[-1].id == copy.id         # laid now, so it is the newest
+    session.remove([ids[2]])
+    session.undo()
+    assert listed() == ids
+    session.mark_saved([ids[3]], "op", "main.json")
+    assert listed() == ids
+    session.mark_unsaved([item for item in scanner.items() if item.id == ids[3]], "op")
+    scanner.start()
+    assert listed() == ids
+
+
+def test_from_which_product_can_be_said_although_the_card_was_read_again(scanner):
+    scanner.scan(reads(1), placement="1", card=True)
+    (shown,) = scanner.items()
+    scanner.scan(reads(1, rarity=value("Common")), placement="1", card=True)
+    assert scanner.session.item(shown.id).revision > shown.revision
+    scanner.session.say_product({shown.id: shown.revision}, "opened-1", 1, None)
+    assert scanner.session.item(shown.id).product == "opened-1"

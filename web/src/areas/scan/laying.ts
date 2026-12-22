@@ -18,9 +18,14 @@ class Layings {
   private list: readonly Laying[] = [];
   /** Which card of the session a placement became. */
   private readonly keys = new Map<string, string>();
+  /** The how manyth card of this tab a placement was. Kept, so that a later card that is known sooner stays above it. */
+  private readonly places = new Map<string, number>();
+  private count = 0;
   private readonly watchers = new Set<() => void>();
 
   add(key: string, picture: Promise<Blob>): void {
+    this.places.set(key, ++this.count);
+    if (this.places.size > KEPT) this.places.delete(this.places.keys().next().value!);
     this.set([...this.list, { key, at: new Date().toISOString(), picture: undefined }]);
     picture.then((blob) => {
       if (!this.list.some((one) => one.key === key)) return;
@@ -42,6 +47,11 @@ class Layings {
   /** The key of a line, the same before and after the server knew the card. */
   keyOf(item: string): string {
     return this.keys.get(item) ?? item;
+  }
+
+  /** When it was laid down, among the cards of this tab. Nothing is known about those of other devices. */
+  placeOf(key: string): number | undefined {
+    return this.places.get(key);
   }
 
   gone(key: string): void {

@@ -176,23 +176,52 @@ export function byPack(groups: readonly Group[]): Pack[] | undefined {
   if (![...packs.values()].some(({ name }) => name !== undefined)) return undefined;
   return [...packs.values()].toSorted((a, b) => Number(a.name === undefined) - Number(b.name === undefined));
 }
-/** Cards one after the other that are from the same pack. The list stays in its order, so a pack can come twice. */
-export interface Run extends Omit<Pack, "groups"> {
-  items: Item[];
+/** One line of the session on the scan page. `number`: 1 is the first card that was laid down. */
+export type SessionLine<Waiting> = { number: number; item?: Item; waiting?: Waiting };
+/** Lines one after the other that are from the same pack. The list stays in the order of laying down, so a pack can come twice. */
+export interface Run<Waiting> extends Omit<Pack, "groups"> {
+  lines: SessionLine<Waiting>[];
 }
-export function runsOf(items: readonly Item[]): Run[] {
-  const runs: Run[] = [];
-  let before: string | undefined;
+
+/**
+ * The session as it was laid down, the last card first. `items`: in the order of the server. `waiting`: cards that the
+ * session does not have yet, in order; each stands below those that were laid after it, also if those were known sooner.
+ * `placeOf`: when this device laid a line down, if it did. Packs only divide the list, and nothing else has a say in it.
+ */
+export function sessionLines<Waiting extends { key: string }>(items: readonly Item[], waiting: readonly Waiting[], keyOf: (id: string) => string, placeOf: (key: string) => number | undefined): Run<Waiting>[] {
+  const lines: SessionLine<Waiting>[] = [];
+  let left = waiting;
+  const add = (line: Omit<SessionLine<Waiting>, "number">) => lines.push({ ...line, number: lines.length + 1 });
   for (const item of items) {
-    const { product } = item;
-    const key = product ? `${product.opening_id} ${product.pack}` : "";
+    const place = placeOf(keyOf(item.id));
+    if (place !== undefined && left.length > 0) {
+      const isLater = (one: Waiting) => (placeOf(one.key) ?? Infinity) > place;
+      left.filter((one) => !isLater(one)).forEach((one) => add({ waiting: one }));
+      left = left.filter(isLater);
+    }
+    add({ item });
+  }
+  left.forEach((one) => add({ waiting: one }));
+
+  const runs: Run<Waiting>[] = [];
+  let before: string | undefined;
+  for (const line of lines) {
+    const { item } = line;
+    const product = item?.product;
+    // Where a card is from is not known before it is read: until then it stands with the one below it, where most belong.
+    const isKnown = item !== undefined && (!!product || item.state === "ready" || item.state === "saved");
+    const key = isKnown ? (product ? `${product.opening_id} ${product.pack}` : "") : before;
     const run = runs.at(-1);
-    if (run && key === before) run.items.push(item);
-    else runs.push({ key: "", name: product?.name, pack: product?.pack ?? 0, items: [item] });
+    if (run && (key === before || before === undefined)) {
+      run.lines.unshift(line);
+      if (before === undefined && isKnown) Object.assign(run, { name: product?.name, pack: product?.pack ?? 0 });
+    } else {
+      // Named after its first card: the next ones come in above it.
+      runs.push({ key: item ? keyOf(item.id) : line.waiting!.key, name: product?.name, pack: product?.pack ?? 0, lines: [line] });
+    }
     before = key;
   }
-  // Named after its first card: the next ones come in above it.
-  return runs.map((run) => ({ ...run, key: run.items.at(-1)!.id }));
+  return runs.toReversed();
 }
 export const packName = ({ name, pack }: Pick<Pack, "name" | "pack">): string => (name === undefined ? "From no product" : pack === 0 ? "In every copy" : `Pack ${pack}`);
 

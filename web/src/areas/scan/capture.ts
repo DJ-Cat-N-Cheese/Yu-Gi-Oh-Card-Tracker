@@ -99,11 +99,13 @@ const LAMP_GONE = 0.03; // of the card is still white: no lamp mirrors on it
 const LAMP_GONE_FOR = 0.3; // seconds, or a hand in front of the lamp would do
 const LAMP_TRIES = 3; // more pictures of one card because its light got better
 const GAP = 0.6; // seconds without a look: a card may have been changed in the meantime
+const CLEARLY_LATER = 0.25; // seconds; a picture taken right after another shows the same
 const KEPT = 50; // earlier placements whose pictures may still be read
 
 interface Taken {
   shot: Shot;
   card: boolean;
+  at: number;
 }
 
 /** What became of a card that was laid down. */
@@ -137,6 +139,7 @@ export class Capturer {
   /** When the button was pressed; its picture is not taken yet. */
   private pressed: number | undefined;
   private asked: string | undefined;
+  private postedAt = 0;
   private notBefore = 0;
   private laid: Laid | undefined;
   private earlier: Laid[] = [];
@@ -212,10 +215,10 @@ export class Capturer {
       this.pressed = undefined;
       if (!this.tools.outbox.full) {
         this.wanted = !step.gone;
-        this.post({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM }, "button", now, step.gone ? undefined : this.laid);
+        this.post({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM, at: now }, "button", now, step.gone ? undefined : this.laid);
       }
     } else {
-      if (this.wanted && step.steady && !step.gone) this.pictures.add({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM }, view.sharp(), now);
+      if (this.wanted && step.steady && !step.gone) this.pictures.add({ shot: view.shot(), card: printed(view.gray) >= CARD_FROM, at: now }, view.sharp(), now);
       this.next(now);
     }
     this.lookAfter(now);
@@ -276,9 +279,13 @@ export class Capturer {
   private finish(now: number): void {
     const card = this.laid;
     if (!card) return;
-    if (this.wanted && !this.asked && !this.tools.outbox.full) {
+    // Nobody has said yet whether the first picture was enough, and in it the hand was perhaps still over the card. A
+    // later one goes too, unless pictures wait here: the first one of each card is worth more.
+    const isSecond = this.asked !== undefined && this.latest.size === 1 && this.tools.outbox.count === 0;
+    if (this.wanted && (!this.asked || isSecond) && !this.tools.outbox.full) {
       const taken = this.pictures.best();
-      if (taken) this.post(taken, "auto", now);
+      if (taken && (!this.asked || taken.at - this.postedAt >= CLEARLY_LATER)) this.post(taken, "auto", now);
+      else taken?.shot.free();
     }
     this.pictures.clear();
     this.laid = undefined;
@@ -344,6 +351,8 @@ export class Capturer {
       ...this.tools.mark?.(),
     };
     this.asked = id;
+    this.postedAt = now;
+    this.pictures.clear(); // from now on only later ones
     card?.open.add(id);
     this.latest.add(id);
     const picture = shot.jpeg().finally(shot.free);

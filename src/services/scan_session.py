@@ -1942,7 +1942,7 @@ class ScanSession:
 
     def say_product(self, seen: Mapping[str, int], product: str, pack: Optional[int], order: Optional[str]) -> None:
         with self.lock:
-            items = self.open_items(list(seen), seen)
+            items = self.open_items(list(seen), seen, late=True)
             unclear = [item.id for item in items if item.state != "ready" and item.question != "product"]
             if unclear:
                 raise SessionError("needs_review", f"{len(unclear)} of these cards still have an open question. Answer it first.", current={"item_ids": unclear})

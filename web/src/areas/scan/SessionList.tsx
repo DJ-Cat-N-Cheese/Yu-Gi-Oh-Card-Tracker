@@ -7,7 +7,7 @@ import { MenuButton } from "../../ui/Menu";
 import { Row, Thumb } from "../../ui/Row";
 import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
 import { laying, type Laying, useLaying } from "./laying";
-import { ago, canAgree, canSayFrom, doubtOf, nameOrState, packName, type Run, runsOf } from "./list";
+import { ago, canAgree, canSayFrom, doubtOf, nameOrState, packName, type Run, type SessionLine, sessionLines } from "./list";
 import { rightClick } from "./rightClick";
 import { useNow } from "./useNow";
 
@@ -20,7 +20,7 @@ export interface RowActions {
   onFrom: (item: Item) => void;
   onAgree: (item: Item) => void;
 }
-type Entry = { item: Item; head?: undefined } | { head: Run; item?: undefined };
+type Entry = SessionLine<Laying> | { head: Run<Laying> };
 interface SessionListProps extends RowActions {
   /** In the order they were laid down. */
   items: readonly Item[];
@@ -37,7 +37,10 @@ export function SessionList({ items, library, joined, ...actions }: SessionListP
   const steady = useSteady(actions);
   const waiting = useWaiting(items);
   const hasPacks = items.some(({ product }) => product);
-  const lines = useMemo((): Entry[] => (hasPacks ? runsOf(items.toReversed()).flatMap((head) => [{ head }, ...head.items.map((item) => ({ item }))]) : items.toReversed().map((item) => ({ item }))), [items, hasPacks]);
+  const lines = useMemo(
+    (): Entry[] => sessionLines(items, waiting, (id) => laying.keyOf(id), (key) => laying.placeOf(key)).flatMap((head) => [...(hasPacks ? [{ head }] : []), ...head.lines]),
+    [items, waiting, hasPacks],
+  );
   useHeld(list);
   useEffect(() => {
     if (!end) return;
@@ -55,13 +58,15 @@ export function SessionList({ items, library, joined, ...actions }: SessionListP
   return (
     <Now value={now}>
       <ul ref={list} className={isLive ? "list scan-list scan-list--live" : "list scan-list"} aria-label="Cards of this session">
-        {[
-          // In one row of siblings, so that a line is the same one before and after the session has its card.
-          ...waiting.toReversed().map((one) => <Line key={one.key} waiting={one} library={library} inPack={hasPacks} lit={false} actions={steady} />),
-          ...lines.slice(0, shown).map(({ item, head }) => (item
-            ? <Line key={laying.keyOf(item.id)} item={item} library={library} inPack={hasPacks} lit={joined?.id === item.id} actions={steady} />
-            : <li key={`pack ${head.key}`} className="scan-list-pack"><h3>{packName(head)} <small>{head.name}</small></h3></li>)),
-        ]}
+        {/* In one row of siblings, so that a line is the same one before and after the session has its card. */}
+        {lines.slice(0, shown).map((line) => ("head" in line
+          ? <li key={`pack ${line.head.key}`} className="scan-list-pack"><h3>{packName(line.head)} <small>{line.head.name}</small></h3></li>
+          : (
+              <Line
+                key={line.item ? laying.keyOf(line.item.id) : line.waiting!.key} {...line} library={library} inPack={hasPacks}
+                lit={line.item !== undefined && joined?.id === line.item.id} actions={steady}
+              />
+            )))}
         {lines.length > shown && <li key={`more ${shown}`} ref={setEnd} className="scan-list-end" aria-hidden="true" />}
       </ul>
     </Now>
@@ -72,33 +77,36 @@ const Now = createContext(0);
 /** Cards that were laid down and are not among `items` yet. */
 export function useWaiting(items: readonly Item[]): readonly Laying[] {
   const all = useLaying();
-  const known = new Set(items.map(({ id }) => laying.keyOf(id)));
-  const there = all.filter(({ key }) => known.has(key)).map(({ key }) => key).join("\n");
+  const [waiting, there] = useMemo(() => {
+    const known = new Set(items.map(({ id }) => laying.keyOf(id)));
+    return [all.filter(({ key }) => !known.has(key)), all.filter(({ key }) => known.has(key)).map(({ key }) => key).join("\n")];
+  }, [items, all]);
   useEffect(() => {
     if (there) there.split("\n").forEach((key) => laying.gone(key));
   }, [there]);
-  return all.filter(({ key }) => !known.has(key));
+  return waiting;
 }
 
 interface LineProps {
   /** Without it the picture is on its way, and `waiting` says what is known. */
   item?: Item;
   waiting?: Laying;
+  number: number;
   library: Library | undefined;
   inPack: boolean;
   lit: boolean;
   actions: RowActions;
 }
-const Line = memo(function Line({ item, waiting, library, inPack, lit, actions }: LineProps) {
+const Line = memo(function Line({ item, waiting, number, library, inPack, lit, actions }: LineProps) {
   const { onChange, onRemove, onAgain, onFrom, onAgree } = actions;
-  if (!item) return <Row before={<Thumb picture={waiting?.picture} />} title="Being read" detail="Picture on its way" figure={<span className="spin" aria-hidden="true" />} />;
+  if (!item) return <Row before={<><Number value={number} /><Thumb picture={waiting?.picture} /></>} title="Being read" detail="Picture on its way" figure={<span className="spin" aria-hidden="true" />} />;
   const name = nameOrState(item);
   const fits = item.set_code === null ? item.fits : null;
   const unread = item.state === "needs_review" && item.card_id === null;
   return (
     <Row
       state={lit ? "joined" : undefined}
-      before={<ItemThumb item={item} />} title={name} tip={itemWords(item)} onOpen={() => onChange(item)} mouse={rightClick(() => onRemove(item))}
+      before={<><Number value={number} /><ItemThumb item={item} /></>} title={name} tip={itemWords(item)} onOpen={() => onChange(item)} mouse={rightClick(() => onRemove(item))}
       detail={unread ? "Choose the card" : (
         <>
           {!fits && <ItemPrinting item={item} library={library} />}{" "}
@@ -121,6 +129,9 @@ const Line = memo(function Line({ item, waiting, library, inPack, lit, actions }
     />
   );
 });
+
+/** The how manyth card of the session it is, in the order of laying down. */
+const Number = ({ value }: { value: number }) => <small className="scan-number">{value}</small>;
 
 /** Only one printing goes with what was read. One press says yes; if more is open, the line asks the rest. */
 export function Proposal({ item, withCode, onAgree }: { item: Item; withCode: boolean; onAgree: () => void }) {
