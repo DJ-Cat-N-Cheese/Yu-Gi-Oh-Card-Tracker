@@ -24,7 +24,7 @@ test("two collections become a new one, on a slow line too; Undo takes it away a
   await page.getByLabel("Second collection").selectOption(second);
   await expect(page.getByText("In both: Box")).toBeVisible();
   await expect(page.getByText("4 copies together")).toBeVisible();
-  await page.getByLabel("Name of the new collection").fill(together);
+  await page.getByRole("textbox", { name: "Name of the new collection" }).fill(together);
   await expectAccessible(page);
   await expectNoSidewaysScroll(page);
   let sent = 0;
@@ -50,7 +50,7 @@ test("two collections become a new one, on a slow line too; Undo takes it away a
 test("Undo does not take away what another device has changed since", async ({ page }) => {
   const { second, together } = await start(page);
   await page.getByLabel("Second collection").selectOption(second);
-  await page.getByLabel("Name of the new collection").fill(together);
+  await page.getByRole("textbox", { name: "Name of the new collection" }).fill(together);
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(toast(page, "made")).toBeVisible();
   await change(page, "POST", `/collections/${encodeURIComponent(together)}.json/batch`, { operations: [{ op: "add", quantity: 1, card_id: 1012, set_code: "DS22-DE012", rarity: "Common" }] });
@@ -62,10 +62,10 @@ test("Undo does not take away what another device has changed since", async ({ p
 test("a name that another device took meanwhile is said at the field, and nothing is lost", async ({ page }) => {
   const { second, together } = await start(page);
   await page.getByLabel("Second collection").selectOption(second);
-  await page.getByLabel("Name of the new collection").fill(together);
+  await page.getByRole("textbox", { name: "Name of the new collection" }).fill(together);
   await page.route("**/api/v1/collections/merge", (route) => route.fulfill({ status: 409, json: { detail: "There is a collection with this name", code: "conflict", field: "name" } }));
   await page.getByRole("button", { name: "Merge", exact: true }).click();
   await expect(page.getByText("There is a collection with this name").first()).toBeVisible();
-  await expect(page.getByLabel("Name of the new collection")).toHaveValue(together);
+  await expect(page.getByRole("textbox", { name: "Name of the new collection" })).toHaveValue(together);
   await expect(page.getByLabel("Second collection")).toHaveValue(second);
 });
