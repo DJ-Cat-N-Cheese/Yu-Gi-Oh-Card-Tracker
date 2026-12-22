@@ -157,7 +157,7 @@ def test_discarding_waits_while_they_are_being_saved(app, monkeypatch):
 
     def discard():
         assert during.wait(10)
-        kept = app.client.get("/api/v1/recovery").json()["files"][0]["name"]
+        kept = name.replace(unsaved_edits.SUFFIX, unsaved_edits.SAVING)  # its name for this moment
         answers.append(app.client.delete(f"/api/v1/recovery/{kept}", headers=WEB).json().get("code"))
 
     monkeypatch.setattr(unsaved_edits, "save_and_log", slow)

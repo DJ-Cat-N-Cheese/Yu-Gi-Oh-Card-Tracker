@@ -19,7 +19,7 @@ import os
 import re
 import time
 from contextlib import nullcontext
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, ContextManager, Dict, List, Optional, Tuple
 
 from src.core.audit_snapshots import collection_snapshot
 from src.core.models import Collection
@@ -86,17 +86,44 @@ def waiting(persistence: Any) -> List[Dict[str, Any]]:
     listed, so the user learns about it. ``interrupted``: see the module text."""
     if not os.path.isdir(persistence.data_dir):
         return []
-    found = []
+    found, seen = [], set()
     for name in sorted(n for n in os.listdir(persistence.data_dir) if n.endswith(SUFFIX)):
         filename = None
         try:
-            filename = _read(persistence, name)[0]
+            if name.endswith(SAVING):
+                name = _settled(persistence, name)
+            try:
+                filename = _read(persistence, name)[0]
+            except FileNotFoundError:
+                name = _settled(persistence, name)
+                filename = _read(persistence, name)[0]
         except FileNotFoundError:
             continue  # just saved or discarded on another page
         except Exception as error:  # whatever is wrong with one file must not hide the others
             logger.error("Cannot read the recovery file %s: %s", name, error)
-        found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING)})
+        if name not in seen:
+            seen.add(name)
+            found.append({"name": name, "collection": filename, "interrupted": name.endswith(SAVING)})
     return found
+
+
+def _lock_of(persistence: Any, name: str) -> ContextManager[Any]:
+    """The lock of the collection that a recovery file is about."""
+    match = _NAME.fullmatch(name)
+    try:
+        return persistence.collection_lock(sanitize_collection_filename(match[1])) if match else nullcontext()
+    except ValueError:  # it belongs to no collection there can be
+        return nullcontext()
+
+
+def _settled(persistence: Any, name: str) -> str:
+    """The name of a recovery file when nobody is saving it: while ``restore`` runs it has another one for a moment."""
+    stem = name[:-len(SAVING if name.endswith(SAVING) else SUFFIX)]
+    with _lock_of(persistence, name):
+        for one in (stem + SUFFIX, stem + SAVING):
+            if os.path.exists(_path(persistence, one)):
+                return one
+    raise FileNotFoundError(name)
 
 
 def changes(persistence: Any, name: str) -> Dict[str, Any]:
@@ -169,10 +196,6 @@ def restore(persistence: Any, manager: Any, name: str, *, despite_interruption: 
 
 def discard(persistence: Any, name: str) -> None:
     """Remove them for good. While they are being saved this waits, and then finds nothing left to discard."""
-    path, match = _path(persistence, name), _NAME.fullmatch(name)
-    try:
-        lock = persistence.collection_lock(sanitize_collection_filename(match[1])) if match else nullcontext()
-    except ValueError:  # it belongs to no collection there can be
-        lock = nullcontext()
-    with lock:
+    path = _path(persistence, name)
+    with _lock_of(persistence, name):
         os.remove(path)
