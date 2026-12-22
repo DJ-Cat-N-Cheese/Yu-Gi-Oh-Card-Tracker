@@ -126,7 +126,7 @@ export function MoneyQuestions({ draft }: { draft: Draft }) {
   return (
     <Note kind="warn">
       {lost.map(([currency, count]) => `${some(count, "price")} in ${currency}`).join(", ")}{options.without_prices ? ": will stay empty." : ". What was it worth?"}
-      <Rates key={lost.map(([currency]) => currency).join()} canLeave draft={draft} currencies={lost.map(([currency]) => currency)} />
+      <Rates key={lost.map(([currency]) => currency).join()} isMissing draft={draft} currencies={lost.map(([currency]) => currency)} />
     </Note>
   );
 }
@@ -141,27 +141,31 @@ function CurrencyChoice({ draft, ask = false }: { draft: Draft; ask?: boolean })
   );
 }
 
-export function Rates({ draft, currencies, canLeave = false }: { draft: Draft; currencies: readonly string[]; canLeave?: boolean }) {
+/** `isMissing`: asked because prices have no rate. It counts for these only, and they can stay empty. Otherwise it is for all prices. */
+export function Rates({ draft, currencies, isMissing = false }: { draft: Draft; currencies: readonly string[]; isMissing?: boolean }) {
   const change = useDraftChange(draft.id);
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [tried, setTried] = useState(false);
   // The server fills in what it knows. What is asked here may have become known since.
   const known = useQueries({ queries: currencies.map((currency) => rateQuery(currency, draft.order.date ?? "")) });
   const bad = (currency: string) => checkRate(texts[currency] ?? "");
+  const hasOthers = (currency: string) => draft.saves.rates.some((use) => use.currency === currency);
+  const hint = (currency: string) => (!isMissing ? `Replaces the rate of the day for all prices in ${currency}` : hasOthers(currency) ? "Only for the prices without a rate. The others keep the rate of their day." : undefined);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, currencies.map((currency) => ({ problem: bad(currency), show: () => setTried(true) })))) return;
-    change.run({ draft: { order: { rates: Object.fromEntries(currencies.map((currency) => [currency, rateOf(texts[currency]!)])) } } });
+    const rates = Object.fromEntries(currencies.map((currency) => [currency, rateOf(texts[currency]!)]));
+    change.run({ draft: { order: isMissing ? { missing_rates: rates } : { rates } } });
   };
   return (
     <form className="import-form" onSubmit={submit} noValidate>
       {currencies.map((currency, at) => (
-        <RateField key={currency} currency={currency} amount={null} known={known[at]?.data?.rate} onUse={() => setTexts({ ...texts, [currency]: known[at]?.data?.rate?.per_eur ?? "" })} value={texts[currency] ?? ""} error={tried ? bad(currency) : undefined} onChange={({ target }) => setTexts({ ...texts, [currency]: target.value })} />
+        <RateField key={currency} currency={currency} hint={hint(currency)} amount={null} known={known[at]?.data?.rate} onUse={() => setTexts({ ...texts, [currency]: known[at]?.data?.rate?.per_eur ?? "" })} value={texts[currency] ?? ""} error={tried ? bad(currency) : undefined} onChange={({ target }) => setTexts({ ...texts, [currency]: target.value })} />
       ))}
       <NotSavedNote change={change} />
       <div className="import-buttons">
         <Button small type="submit" busy={change.busy}>Use this rate</Button>
-        {canLeave && !draft.options.without_prices && <Button small look="quiet" disabled={change.busy} onClick={() => change.run({ draft: { options: { without_prices: true } } })}>Leave empty</Button>}
+        {isMissing && !draft.options.without_prices && <Button small look="quiet" disabled={change.busy} onClick={() => change.run({ draft: { options: { without_prices: true } } })}>Leave empty</Button>}
       </div>
     </form>
   );

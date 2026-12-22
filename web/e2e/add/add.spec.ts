@@ -300,6 +300,27 @@ test("Undo last takes back one tap at a time once the message is closed, and nam
   expect(await places(page, file)).toEqual(["Azure Wizard 24: - - x1"]);
 });
 
+test("One more in Added now, saved but the answer was lost: Try again finds that out", async ({ page }) => {
+  const file = await stored(page, "More lost", []);
+  await openSignedIn(page, "/add?q=azure%20wizard%2024");
+  await page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" }).getByRole("button", { name: /^Add / }).click();
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: - - x1"]);
+  let tries = 0;
+  await page.route("**/entries?*", async (route) => {
+    if (tries++ > 0) return route.fallback();
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  const window = await added(page);
+  await window.getByRole("button", { name: "One more" }).first().click();
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: - - x2"]);
+  await page.waitForTimeout(700); // the page loads what the server has
+  await window.getByRole("button", { name: "Try again" }).click();
+  await expect(window.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  expect(tries).toBe(2);
+  expect(await places(page, file)).toEqual(["Azure Wizard 24: - - x2"]);
+});
+
 test("a lost answer: Try again saves once, and leaves no old note", async ({ page }) => {
   const copies = await demoCopies(page, 9);
   const file = await stored(page, "Many", [{ name: "Red" }], copies.map((copy) => ({ copy, storage: null })));

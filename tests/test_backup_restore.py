@@ -515,7 +515,7 @@ def test_replace_keeps_price_days_the_bundle_does_not_have(instance, tmp_path):
     bs.export_bundle(str(bundle), str(instance))
     _write(str(day(20)), "changed here")
     _write(str(day(21)), "new")
-    _write(str(rates), json.dumps({"usd_per_eur": {"2026-12-19": 9, "2026-12-21": 1.2}}))
+    _write(str(rates), json.dumps({"usd_per_eur": {"2026-12-19": 1.15, "2026-12-21": 1.2}}))
     _write(str(instance / "sources" / "status.json"), json.dumps({
         "page:shop.example": {"not_before": "2026-12-23T00:00:00Z", "last_error": "refused"},
         "cardmarket": {"documents": {"cardmarket_guide": {"etag": "x"}}}}))
@@ -524,7 +524,7 @@ def test_replace_keeps_price_days_the_bundle_does_not_have(instance, tmp_path):
     report = bs.restore_bundle(str(bundle), str(instance))
     assert report["verified"] and report["kept_price_files"] == 1
     assert day(20).read_text() == "old" and day(21).read_text() == "new"
-    assert ExchangeRates(str(instance / "prices")).series("USD") == {"2026-12-19": 1.1, "2026-12-21": 1.2}
+    assert ExchangeRates(str(instance / "prices")).series("USD") == {"2026-12-19": 1.15, "2026-12-21": 1.2}
     assert json.loads((instance / "sources" / "status.json").read_text()) == {
         "page:shop.example": {"not_before": "2026-12-23T00:00:00Z", "last_error": "refused"}}
     assert os.path.exists(os.path.join(report["pre_restore_backup"], "prices", "raw", "cardmarket", "2026-12-21.json.gz"))

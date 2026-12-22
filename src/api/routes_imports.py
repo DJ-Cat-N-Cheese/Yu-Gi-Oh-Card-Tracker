@@ -96,6 +96,7 @@ class OrderOut(BaseModel):
     fx_source: Optional[Literal["ecb", "hand", "typed"]]
     fx_day: Optional[str]  # day of a rate from the list
     rates: Dict[str, str]  # EUR for one unit of the other currencies among the prices
+    missing_rates: Dict[str, str]  # typed for the prices of a currency whose day has no known rate; the others keep that of their day
     shipping: str
     fees: str
     stated_articles: Optional[str]  # as printed on the document
@@ -222,8 +223,8 @@ class ImportOut(ImportHead):
             **ImportHead.values(draft), base=plan.base, options=draft.options, csv=draft.csv, counts=plan.counts, kinds=plan.kinds,
             order=OrderOut(
                 platform=order.platform, reference=order.reference, seller=order.seller, date=order.date, currency=order.currency,
-                fx_rate=None if order.currency == "EUR" else order.rate(order.currency), fx_source=listed.source if listed else "typed" if order.fx_rate else None,
-                fx_day=listed and listed.day, rates=order.rates, shipping=text(order.shipping), fees=text(order.fees),
+                fx_rate=None if order.currency == "EUR" else order.rate(order.currency), fx_source=listed.source if listed else "typed" if order.typed(order.currency) else None,
+                fx_day=listed and listed.day, rates=order.rates, missing_rates=order.missing_rates, shipping=text(order.shipping), fees=text(order.fees),
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
                 difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of),
             saves=SavesOut.model_validate(plan.saves),
