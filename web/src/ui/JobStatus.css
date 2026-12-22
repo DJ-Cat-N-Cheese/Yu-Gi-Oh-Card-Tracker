@@ -1,0 +1,2 @@
+.job { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: var(--s3); }
+.job > :only-child, .job > [role="alert"] { grid-column: 1 / -1; }

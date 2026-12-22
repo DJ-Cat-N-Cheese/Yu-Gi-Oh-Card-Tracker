@@ -1,0 +1,106 @@
+name: Web App
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the locked packages, without running their scripts
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+
+      - name: The types belong to the committed API schema
+        run: npm run api:check
+
+      - name: Types, build and size limits
+        run: npm run build
+
+      # Once the built app is committed for the platform builds, it has to be the one of these sources.
+      - name: The committed build is current
+        run: git diff --exit-code --stat -- ../src/web/dist
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: requirements-test.txt
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install the server's packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r ../requirements-test.txt
+
+      - name: Install the locked packages, without running their scripts
+        run: npm ci --ignore-scripts
+
+      - name: Install the browser
+        run: npx playwright install --with-deps ${{ matrix.browser }}
+
+      - name: Browser tests on a phone and a desktop
+        run: npm run e2e -- --project=${{ matrix.browser }}-390 --project=${{ matrix.browser }}-1440
+        env:
+          PYTHON: python
+
+      - name: Keep the traces of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: traces-${{ matrix.browser }}
+          path: web/test-results/
+          retention-days: 7

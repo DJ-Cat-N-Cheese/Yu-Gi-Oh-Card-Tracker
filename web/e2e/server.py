@@ -8,12 +8,29 @@ import sys
 import tempfile
 from pathlib import Path
 
+from fastapi.routing import APIRoute
+
 WEB = Path(__file__).resolve().parent.parent
 HOST, PORT = "127.0.0.1", int(os.environ.get("WEB_TEST_PORT") or 8110)
 
 
 async def _offline() -> None:
     """Instead of the start step that would download the card catalog."""
+
+
+def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: str = "") -> str:
+    """What the app leaves behind if it stops and cannot save: the first stack of ``file`` with another number."""
+    from src.core.persistence import persistence
+    from src.services import unsaved_edits
+
+    edited = persistence.load_collection(file)
+    entry = edited.cards[0].variants[0].entries[0]
+    entry.quantity, entry.condition = quantity, condition or entry.condition
+    name = unsaved_edits.keep(persistence, edited, file)
+    if interrupted:
+        path = Path(persistence.data_dir) / name
+        path.rename(path.with_name(name.replace(".unsaved", ".saving.unsaved")))
+    return name
 
 
 def main() -> None:
@@ -41,7 +58,9 @@ def main() -> None:
         sessions.login_limiter = FailedAttemptLimiter(max_failures=1000)
         config_manager.set_auth_credentials("admin", generate_password_hash("fictional-password", method="scrypt"))
         shutdown.GRACE_SECONDS = 1.0
-        GracefulServer(server_config(create_app(), host=HOST, port=PORT, log_level="warning")).run()
+        app = create_app()
+        app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))
+        GracefulServer(server_config(app, host=HOST, port=PORT, log_level="warning")).run()
         os.chdir("/")
 
 
