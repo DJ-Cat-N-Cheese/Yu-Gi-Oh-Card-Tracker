@@ -73,14 +73,14 @@ def _deck_names_locked_if_new(method: Callable[..., Any]) -> Callable[..., Any]:
     return locked
 
 
-def _same_name(name: str) -> str:
+def same_name(name: str) -> str:
     """Two names are the same if they differ only in case or in how accents are stored."""
     return unicodedata.normalize('NFC', name).casefold()
 
 
 def _names_like(directory: str, name: str) -> List[str]:
     try:
-        return [other for other in os.listdir(directory) if _same_name(other) == _same_name(name)]
+        return [other for other in os.listdir(directory) if same_name(other) == same_name(name)]
     except OSError:
         return []
 
@@ -852,7 +852,7 @@ class PersistenceManager:
                   if os.path.join(new_parent, name) != old_dir]
         if others:
             raise FileExistsError(f"Deck group '{clean_new}' already exists")
-        case_only_rename = new_parent == os.path.dirname(old_dir) and _same_name(clean_old) == _same_name(clean_new)
+        case_only_rename = new_parent == os.path.dirname(old_dir) and same_name(clean_old) == same_name(clean_new)
 
         os.makedirs(new_parent, exist_ok=True)
         old_files = deck_files_under(old_dir)
@@ -964,14 +964,14 @@ class PersistenceManager:
 
     def names_in_main(self, group_dir: str) -> List[Tuple[str, str, str]]:
         """``(folder, filename, new filename)`` of a folder's decks if they are all moved to the root."""
-        taken = {_same_name(f) for f in os.listdir(self.decks_dir)}
+        taken = {same_name(f) for f in os.listdir(self.decks_dir)}
         found: List[Tuple[str, str, str]] = []
         for old_dir, name, _path in self._decks_below(group_dir):
             new_name, suffix = name, 2
-            while _same_name(new_name) in taken:
+            while same_name(new_name) in taken:
                 new_name = _numbered(name[:-4], f" ({suffix})")
                 suffix += 1
-            taken.add(_same_name(new_name))
+            taken.add(same_name(new_name))
             found.append((old_dir, name, new_name))
         return found
 
@@ -1050,7 +1050,7 @@ class PersistenceManager:
         target = self._path_key(filepath)
         if loaded_from is None or loaded_from == target:
             return loaded_from is not None
-        if _same_name(loaded_from) != _same_name(target):
+        if same_name(loaded_from) != same_name(target):
             return False
         try:
             return not os.path.exists(loaded_from) or os.path.samefile(loaded_from, target)
@@ -1191,16 +1191,23 @@ class PersistenceManager:
         return os.path.join(self.decks_dir, DELETED_DECKS_DIR, f"{copy_id}.json")
 
     def deleted_deck(self, copy_id: str) -> Dict[str, Any]:
-        """The copy of a deleted deck: ``folder``, ``filename``, ``details``, ``mtime_ns`` and ``content``."""
+        """The copy of a deleted deck: ``folder``, ``filename``, ``details``, ``mtime_ns`` and ``content``.
+
+        ``folder`` is spelled as it is on the disk by now; what is not there any more keeps its old name.
+        """
         try:
             with open(self._deleted_deck_path(copy_id), encoding="utf-8") as f:
-                return json.load(f)
+                kept = json.load(f)
         except FileNotFoundError:
             raise FileNotFoundError("Not a deck that can be brought back") from None
+        names: List[str] = []
+        for name in kept["folder"].split('/') if kept["folder"] != 'main' else []:
+            names.append(_name_on_disk(os.path.join(self.decks_dir, *names), name) or name)
+        return {**kept, "folder": '/'.join(names) or 'main'}
 
     @_deck_names_locked
     def restore_deck(self, copy_id: str) -> Tuple[str, str]:
-        """Bring a deleted deck back byte for byte, under exactly the names it had.
+        """Bring a deleted deck back byte for byte, with its name and into its folder.
 
         Raises ``FileExistsError`` if a deck has that name by now; nothing is overwritten.
         """
@@ -1250,7 +1257,7 @@ class PersistenceManager:
         if any(name != clean_old for name in _names_like(group_dir, clean_new)):
             raise FileExistsError(f"Deck file {clean_new} already exists in group {clean_group}")
 
-        if _same_name(clean_old) == _same_name(clean_new):
+        if same_name(clean_old) == same_name(clean_new):
             fd, tmp_path = tempfile.mkstemp(prefix=".openyugi-rename-", suffix=".tmp", dir=group_dir)
             os.close(fd)
             os.remove(tmp_path)

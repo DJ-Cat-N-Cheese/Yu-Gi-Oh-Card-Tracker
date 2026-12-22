@@ -29,6 +29,7 @@ from src.core.persistence import (
     MAX_DECK_FOLDER_DEPTH,
     PersistenceManager,
     persistence as default_persistence,
+    same_name,
 )
 from src.core.ydk import card_id
 
@@ -1021,14 +1022,17 @@ class DeckLibraryService:
             restored: List[Tuple[str, str]] = []
             errors: List[Dict[str, str]] = []
             found: Dict[str, Dict[str, Any]] = {}
+            names: set[str] = set()
             for restore_id in dict.fromkeys(restore_ids):
                 try:
                     kept = self.persistence.deleted_deck(restore_id)
-                    if self.persistence.deck_name_is_taken(kept["folder"], kept["filename"]):
+                    name = same_name(_deck_key(kept["folder"], kept["filename"]))
+                    if name in names or self.persistence.deck_name_is_taken(kept["folder"], kept["filename"]):
                         errors.append({"folder": kept["folder"], "filename": kept["filename"],
                                        "error": "A deck with that name exists by now"})
                     else:
                         found[restore_id] = kept
+                        names.add(name)
                 except (OSError, ValueError) as exc:
                     errors.append({"folder": "", "filename": restore_id, "error": str(exc)})
             if not found:
@@ -1037,8 +1041,7 @@ class DeckLibraryService:
             # The details first: if they cannot be saved, no deck comes back without them and Undo can be repeated.
             meta = self._load_metadata()
             for kept in found.values():
-                if kept["details"]:
-                    meta["decks"][_deck_key(kept["folder"], kept["filename"])] = {**_default_deck_meta(), **kept["details"]}
+                meta["decks"][_deck_key(kept["folder"], kept["filename"])] = {**_default_deck_meta(), **kept["details"]}
             try:
                 self._save_metadata(meta)
             except OSError as exc:

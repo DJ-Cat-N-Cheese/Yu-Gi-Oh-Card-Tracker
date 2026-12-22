@@ -527,6 +527,7 @@ async def update_deck_metadata(filename: str, request: DeckDetailsRequest, folde
 async def rename_deck(filename: str, request: DeckRenameRequest, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
     new_filename = _new_name(request.new_name)
+    await _load(folder, filename)  # a file the answer cannot show is refused before anything changes
     renamed = await _call(common.deck_library().rename_deck, filename, new_filename, folder)
     return await _detail(folder, renamed, await _load(folder, renamed))
 
@@ -535,6 +536,7 @@ async def rename_deck(filename: str, request: DeckRenameRequest, folder: str = F
 async def move_deck(filename: str, request: DeckMoveRequest, folder: str = FOLDER_QUERY) -> DeckPage:
     folder, filename = _deck_path(filename, folder)
     destination = _folder(request.destination_folder)
+    await _load(folder, filename)
     await _call(common.deck_library().move_deck, filename, folder, destination)
     return await _detail(destination, filename, await _load(destination, filename))
 
@@ -544,6 +546,7 @@ async def duplicate_deck(filename: str, request: DeckDuplicateRequest, folder: s
     folder, filename = _deck_path(filename, folder)
     target = _folder(request.target_folder) if request.target_folder is not None else folder
     new_filename = _new_name(request.new_name) if request.new_name else None
+    await _load(folder, filename)
     created = await _call(common.deck_library().duplicate_deck, filename, new_filename, folder, target)
     return await _detail(target, created, await _load(target, created))
 

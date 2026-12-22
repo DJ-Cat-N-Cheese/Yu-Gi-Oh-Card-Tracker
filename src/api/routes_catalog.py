@@ -638,7 +638,8 @@ async def save_banlist(name: str, request: BanlistSave) -> BanListContent:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=(
             f"Not understood: {', '.join(wrong[:3])}. "
             + ("Points are whole numbers" if by_points else "Use Forbidden, Limited, Semi-Limited or Unlimited")))
-    await banlist_service.save_banlist(name, request.cards, date=request.date,
+    cards = {card: value.strip() if by_points else deck_rules.usual_word(value) for card, value in request.cards.items()}
+    await banlist_service.save_banlist(name, cards, date=request.date,
                                        banlist_type=request.type, max_points=request.max_points)
     return await _banlist(f"{name}_{request.date}" if request.date else name)
 

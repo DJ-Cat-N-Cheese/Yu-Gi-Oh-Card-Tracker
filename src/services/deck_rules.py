@@ -81,6 +81,11 @@ def limit_of(value: str) -> Optional[int]:
     return LIMITS.get("-".join(value.lower().replace("-", " ").split()))
 
 
+def usual_word(value: str) -> str:
+    """How today's app, which compares whole words, spells the limit in ``value``."""
+    return {0: "Forbidden", 1: "Limited", 2: "Semi-Limited", 3: "Unlimited"}[limit_of(value) or 0]
+
+
 def points_of(value: str) -> Optional[int]:
     return int(value) if value.isascii() and value.isdigit() and len(value) < 6 else None
 

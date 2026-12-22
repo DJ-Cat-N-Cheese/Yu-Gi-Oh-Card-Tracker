@@ -2,6 +2,7 @@
 
 import json
 import os
+import unicodedata
 from types import SimpleNamespace
 
 import pytest
@@ -565,6 +566,81 @@ def test_bringing_back_never_overwrites_and_takes_only_deleted_decks(decks):
     created = next(entry["id"] for entry in history("deck") if entry["action"] == "create")
     refused = decks.post("/api/v1/decks/restore", json={"undo": [created, "nothing"]}).json()
     assert refused["done"] == [] and len(refused["errors"]) == 2
+
+
+def _make(decks, name, folder="main", main=(1,), notes=""):
+    assert decks.post("/api/v1/decks", json={"name": name, "folder": folder, "main": list(main)}).status_code == 201
+    assert decks.patch(f"/api/v1/decks/{name}/metadata", params={"folder": folder}, json={"notes": notes}).status_code == 200
+
+
+@pytest.mark.parametrize("old, new", [("Tour", "tour"), (unicodedata.normalize("NFD", "Pok\u00e9mon"), "Pok\u00e9mon")])
+@pytest.mark.parametrize("made_again", [False, True])
+def test_undo_finds_a_folder_that_is_spelled_differently_by_now(decks, env, old, new, made_again):
+    os.makedirs(os.path.join(env.pm.decks_dir, old))
+    _make(decks, "Mine", old, notes="my notes")
+    if made_again:
+        undo = decks.delete("/api/v1/deck-folders", params={"path": old, "mode": "delete_contents"}).json()["undo"]
+        assert decks.post("/api/v1/deck-folders", json={"path": new}).status_code == 201
+    else:
+        undo = decks.delete("/api/v1/decks/Mine", params={"folder": old}).json()["undo"]
+        os.rename(os.path.join(env.pm.decks_dir, old), os.path.join(env.pm.decks_dir, new))
+    answer = decks.post("/api/v1/decks/restore", json={"undo": undo}).json()
+    assert answer["errors"] == [] and answer["done"] == [{"folder": new, "filename": "Mine.ydk"}]
+    listed = [deck["folder"] for deck in decks.get("/api/v1/decks").json() if deck["filename"] == "Mine.ydk"]
+    assert listed == [new]
+    assert decks.get("/api/v1/decks/Mine", params={"folder": new}).json()["metadata"]["notes"] == "my notes"
+    assert len([name for name in os.listdir(env.pm.decks_dir) if name.lower().startswith(("tour", "pok"))]) == 1
+
+
+def test_undo_of_two_decks_with_one_name_does_not_mix_them(decks):
+    undo = []
+    for number in (1, 2):
+        _make(decks, "Twin", main=(number,), notes=f"notes {number}")
+        undo += decks.delete("/api/v1/decks/Twin").json()["undo"]
+    answer = decks.post("/api/v1/decks/restore", json={"undo": undo}).json()
+    assert len(answer["done"]) == 1 and [error["error"] for error in answer["errors"]] == ["A deck with that name exists by now"]
+    deck = decks.get("/api/v1/decks/Twin").json()
+    assert (deck["main"], deck["metadata"]["notes"]) == ([1], "notes 1")
+
+
+def test_a_file_that_cannot_be_read_is_not_renamed_moved_or_copied(decks, env):
+    path = os.path.join(env.pm.decks_dir, "wide.ydk")
+    with open(path, "wb") as f:
+        f.write("#main\n1\n".encode("utf-16"))
+    before = sorted(os.listdir(env.pm.decks_dir)), sorted(os.listdir(os.path.join(env.pm.decks_dir, "Casual")))
+    for action, body in (("rename", {"new_name": "other"}), ("move", {"destination_folder": "Casual"}), ("duplicate", {})):
+        assert decks.post(f"/api/v1/decks/wide/{action}", json=body).status_code == 400
+        assert before == (sorted(os.listdir(env.pm.decks_dir)), sorted(os.listdir(os.path.join(env.pm.decks_dir, "Casual")))), action
+
+
+@pytest.mark.parametrize("sign", ["\x85", "\u2028", "\x0b", "\x1e"])
+def test_a_comment_never_becomes_a_card(decks, sign):
+    text = f"#main\n1\n#a{sign}77\n2\r3\r\n"
+    answer = decks.post("/api/v1/decks/import", json={"name": "Commented", "ydk": text})
+    assert answer.status_code == 201 and answer.json()["main"] == [1, 2, 3]
+
+
+def test_a_folder_names_the_decks_that_stayed(decks, env, monkeypatch):
+    _make(decks, "Stuck", "Casual")
+    remove = type(env.pm)._remove_deck_file
+
+    def refuse(self, group, filename, *args):
+        if filename == "Stuck.ydk":
+            raise PermissionError(1, "Operation not permitted")
+        return remove(self, group, filename, *args)
+
+    monkeypatch.setattr(type(env.pm), "_remove_deck_file", refuse)
+    answer = decks.delete("/api/v1/deck-folders", params={"path": "Casual", "mode": "delete_contents"}).json()
+    assert answer["folder_stays"] is True and "Stuck.ydk" in answer["left"]
+    assert answer["errors"] == [{"folder": "Casual", "filename": "Stuck.ydk", "error": "Operation not permitted"}]
+
+
+def test_a_ban_list_is_saved_in_the_words_todays_app_knows(decks, lists):
+    words = {"1": "forbidden", "2": "banned", "3": "semi limited", "4": " Limited ", "5": "UNLIMITED"}
+    saved = decks.put("/api/v1/banlists/House", json={"cards": words, "type": "classical"}).json()
+    assert saved["cards"] == {"1": "Forbidden", "2": "Forbidden", "3": "Semi-Limited", "4": "Limited", "5": "Unlimited"}
+    points = decks.put("/api/v1/banlists/Points", json={"cards": {"1": " 30 "}, "type": "genesys"}).json()
+    assert points["cards"] == {"1": "30"}
 
 
 def test_ban_lists_with_details_and_a_name_with_a_comma(decks, lists):
