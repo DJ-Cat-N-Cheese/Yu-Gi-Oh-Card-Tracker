@@ -37201,7 +37201,7 @@
               }
             ],
             "title": "Ecb",
-            "description": "Of the same day"
+            "description": "What counts if this one is removed"
           }
         },
         "type": "object",
@@ -45665,7 +45665,7 @@
               }
             ],
             "title": "Ecb",
-            "description": "What the ECB published for exactly this day, per euro, also if one by hand counts"
+            "description": "The rate of the ECB, per euro, also if one by hand counts"
           },
           "by_hand": {
             "anyOf": [

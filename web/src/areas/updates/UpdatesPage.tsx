@@ -25,6 +25,7 @@ import { ByHand } from "./ByHand";
 import { allChanges, ONLY_PRICES } from "./changes";
 import { LOOK_FOR_PICTURES, picturesQuery, QUESTIONS, questionsQuery, repairQuery, runsQuery, scansQuery, statusQuery, type UpdateJob, type UpdateStatus } from "./data";
 import { PriceSpace } from "./PriceSpace";
+import { Rates } from "./Rates";
 import { WhatChanged } from "./WhatChanged";
 import { everyWords, sentence, whenShort } from "./words";
 
@@ -79,6 +80,7 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
         <WhatChanged />
         <Fold title="Do it by hand"><ByHand /></Fold>
         <Fold title="Switches"><Switches status={status} /></Fold>
+        <Fold title="Exchange rates"><Rates /></Fold>
         <Fold title="Price history"><PriceSpace /></Fold>
       </div>
     </>
