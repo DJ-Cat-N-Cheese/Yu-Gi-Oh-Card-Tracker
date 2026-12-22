@@ -47,17 +47,21 @@ class ChangelogManager:
             entry["stacks"] = stacks
         return self._write_entry(collection_name, entry)
 
-    def log_batch_change(self, collection_name: str, description: str, changes: List[Dict[str, Any]]):
+    def log_batch_change(self, collection_name: str, description: str, changes: List[Dict[str, Any]],
+                         operation_id: Optional[str] = None):
         """
         Logs a batch of changes as a single transaction.
         changes: List of dicts, each containing {'action':..., 'quantity':..., 'card_data':...}
+        operation_id: the change is one part of this operation (``src.services.operations``),
+                      which also changed other stores and is undone as a whole
         """
         return self._write_entry(collection_name, {
             "action": "BATCH",
             "description": description,
             "changes": changes,
-            "type": "batch"
-        })
+            "type": "batch",
+            **({"operation_id": operation_id} if operation_id else {}),
+        }, raise_errors=operation_id is not None)  # the operation tries again
 
     def _write_entry(self, collection_name: str, entry_data: Dict[str, Any], raise_errors: bool = False) -> int:
         """Append one line and return its id."""
@@ -68,8 +72,10 @@ class ChangelogManager:
 
         try:
             os.makedirs(self.data_dir, exist_ok=True)
-            with open(filepath, 'a', encoding='utf-8') as f:
-                f.write(json.dumps(entry_data) + "\n")
+            with open(filepath, 'ab') as f:
+                # A line that a crash or a full disk cut off must not swallow this one.
+                torn = f.tell() > 0 and not self._ends_with_newline(filepath)
+                f.write(("\n" if torn else "").encode() + json.dumps(entry_data).encode("utf-8") + b"\n")
                 f.flush()
                 os.fsync(f.fileno())
 
@@ -82,6 +88,12 @@ class ChangelogManager:
             if raise_errors:
                 raise
         return entry_data['id']
+
+    @staticmethod
+    def _ends_with_newline(filepath: str) -> bool:
+        with open(filepath, 'rb') as f:
+            f.seek(-1, os.SEEK_END)
+            return f.read(1) == b"\n"
 
     def get_last_change(self, collection_name: str) -> Optional[Dict[str, Any]]:
         """Returns the last change that has not been undone, or None."""

@@ -39,8 +39,8 @@ function undoOnce(client: QueryClient, id: string): () => void {
       await take(api.POST("/api/v1/undo", { body: { operation_id: id }, headers: { "Idempotency-Key": attempt.key } }));
       say("Undone");
     } catch (error) {
-      if (error instanceof ApiError && error.code === "already_done") say("Undone");
-      else if (error instanceof ApiError && error.code === "undo_refused") say("Cannot be undone, the cards were changed since. See History.", { bad: true });
+      if (error instanceof ApiError && (error.code === "already_done" || error.code === "already_undone")) say("Undone");
+      else if (error instanceof ApiError && error.code === "conflict") say(`Cannot be undone: ${error.message}`, { bad: true });
       else {
         const problem = tries.failed(attempt, error);
         if (problem.look) say(problem.text, { bad: true });

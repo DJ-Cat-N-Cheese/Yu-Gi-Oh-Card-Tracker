@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from src.core.audit import AuditLog
 from src.services.backup_service import is_excluded
 from src.web import idempotency
+from src.web.app import openapi_document
 from tests.web_helpers import WEB, server  # noqa: F401  (fixture)
 
 KEY = {"Idempotency-Key": "key-00001", **WEB}
@@ -308,3 +309,23 @@ def test_a_damaged_file_never_leads_to_a_second_change(server, made):
     (file,) = idempotency.idempotency_store.folder.iterdir()
     file.write_text(json.dumps({"started": time.time()})[:-3])
     assert client.post(ADD, json={}, headers=KEY).json()["code"] == "outcome_unknown" and len(made) == 1
+
+
+# --------------------------------------------------------------------------- routes with a record of their own
+
+
+def test_exactly_the_routes_that_take_the_key_themselves_are_left_alone():
+    paths = openapi_document()["paths"]
+    own = {(method.upper(), path) for path, methods in paths.items() for method, route in methods.items()
+           if any(one["name"] == idempotency.HEADER for one in route.get("parameters", []))}
+    skipped = {(method.upper(), path) for path, methods in paths.items() for method in methods
+               if method != "get" and idempotency.keeps_own_record(method.upper(), path)}
+    # Deciding about an interrupted operation is not repeatable by itself, so it is not among them.
+    assert own and own == skipped
+
+
+def test_their_answers_say_that_they_are_the_result_for_the_key(server):
+    client = server.browser()
+    refused = client.post("/api/v1/undo", json={"operation_id": "unknown"}, headers=KEY)
+    assert refused.status_code == 404 and refused.headers[idempotency.REPLAYED_HEADER] == "false"
+    assert not idempotency.idempotency_store.folder.exists()
