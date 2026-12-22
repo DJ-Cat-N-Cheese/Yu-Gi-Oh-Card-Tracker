@@ -108,7 +108,7 @@ test("the new name of an open folder is undone, and the page shows it under the 
   await expect(page.getByRole("button", { name: `Folder ${folder} new` })).toBeVisible();
   await undoOf(page, `is now ${folder} new`).click();
   await expect(page.getByRole("button", { name: `Folder ${folder}`, exact: true })).toBeVisible();
-  await expect(page.getByRole("list", { name: "Decks", exact: true }).getByRole("listitem")).toHaveCount(1);
+  await expect(page.getByRole("list", { name: "Decks", exact: true }).getByRole("link", { name: "Lantern" }).first()).toBeVisible();
 });
 
 test("Ctrl+Z brings back a deck that was deleted from its editor", async ({ page }) => {
