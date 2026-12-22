@@ -11,6 +11,7 @@ from src.api import common
 from src.api.errors import ApiError
 from src.api.routes_scan_session import send_capture
 from src.core.models import Collection
+from src.core import persistence
 from src.core.persistence import PersistenceManager
 from src.services import operations as operations_module
 from src.services import scanning
@@ -31,6 +32,7 @@ def app(server, tmp_path, monkeypatch):  # noqa: F811
     scanner = Scanner(tmp_path)
     store = PersistenceManager(data_dir=str(tmp_path / "collections"))
     store.save_collection(Collection(name="Main", cards=[]), "main.json")
+    monkeypatch.setattr(persistence, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(common, "card_database", cards)
     monkeypatch.setattr(scanning, "scan_session", scanner.session)
     monkeypatch.setattr(scanning, "review_desk", scanner.desk)

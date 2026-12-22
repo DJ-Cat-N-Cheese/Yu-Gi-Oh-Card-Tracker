@@ -2,6 +2,8 @@ import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
 import { change, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { copiesIn as saved, emptySession, scanned, test as scanTest } from "../scan/session";
+import { noSealed, opened, openingsNow } from "../sealed/helpers";
 
 declare const Buffer: { from: (text: string) => never }; // no Node types are installed
 
@@ -173,4 +175,30 @@ test("a second device never shows another collection while one is renamed", asyn
   await page.waitForTimeout(500);
   await expect.poll(() => seen(page)).toEqual([nameOf(old), now]);
   await expect(toast(page, "You are now in")).toBeHidden();
+});
+
+// Here, because it needs the real choices of the server too.
+scanTest("cards for an opened product go to the open collection as long as none was chosen for scans, and ask when that is deleted", async ({ page }) => {
+  const file = await emptySession(page, "Never chosen");
+  await noSealed(page);
+  await change(page, "PATCH", "/scan/session", { collection: null });
+  await choose(page, file);
+  await opened(page, "Fictional box");
+  const recorded = async () => (await openingsNow(page)).map(({ cards }) => cards.recorded);
+  await scanned(page, { number: 12 });
+  await expect.poll(recorded, { timeout: 15_000 }).toEqual([1]);
+  expect(await saved(page, file)).toBe(1);
+
+  const next = await makeCollection(page, "Next one", []);
+  await change(page, "DELETE", pathOf(file), undefined);
+  await scanned(page, { number: 28 });
+  await page.goto("/scan");
+  const where = page.getByLabel(`'${nameOf(file)}' was deleted. Save these cards to`);
+  await expect(where).toHaveValue("");
+  await expect(page.getByRole("button", { name: /^Save \d/ })).toBeHidden();
+  expect(await recorded()).toEqual([1]);
+  await where.selectOption(next);
+  await expect.poll(recorded, { timeout: 15_000 }).toEqual([2]);
+  expect(await saved(page, next)).toBe(1);
+  await noSealed(page);
 });

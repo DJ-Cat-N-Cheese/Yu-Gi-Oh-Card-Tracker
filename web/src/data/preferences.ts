@@ -63,6 +63,7 @@ async function send(client: QueryClient): Promise<void> {
   let isDone = true;
   try {
     await take(api.PATCH("/api/v1/preferences", { body: now, keepalive: true })); // also if the page is left right after it
+    if (now.collection) void client.invalidateQueries({ queryKey: ["scan", "session"] }); // scanned cards may go there
     if (asking > 0) savedMeanwhile = savedMeanwhile ? merged(savedMeanwhile, now) : now;
   } catch (error) {
     // If the server refuses, the choice still holds on this page and is only not remembered: no reason to interrupt anyone.

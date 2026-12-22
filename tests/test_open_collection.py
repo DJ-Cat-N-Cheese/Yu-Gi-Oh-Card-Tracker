@@ -5,7 +5,8 @@ import pytest
 from src.api import common
 from src.core import persistence as persistence_module
 from src.core.persistence import PersistenceManager
-from src.services import preferences
+from src.services import preferences, scanning
+from tests.scan_helpers import Scanner
 from tests.web_helpers import WEB, server  # noqa: F401
 
 
@@ -15,6 +16,11 @@ def web(server, tmp_path, monkeypatch):  # noqa: F811
     files = PersistenceManager(data_dir=str(tmp_path / "data" / "collections"))
     files.rename_listeners.append(preferences.collection_renamed)
     files.delete_listeners.append(preferences.collection_deleted)
+    files.merge_listeners.append(preferences.merge_undone)
+    scan = Scanner(tmp_path / "scan").session
+    monkeypatch.setattr(scanning, "scan_session", scan)
+    files.rename_listeners.append(scanning._collection_renamed)
+    files.merge_listeners.append(scanning._merged)
     monkeypatch.setattr(common, "persistence", files)
     client = server.browser()
 
@@ -35,6 +41,15 @@ def choose(web, name):
 def opened(web):
     now = web("GET", "/preferences")
     return now["collection"], now["replaced_collection"]
+
+
+def merge(web, first, second):
+    return web("POST", "/collections/merge", {"first": f"{first}.json", "second": f"{second}.json", "name": "All", "same_storage": "rename", "same_copies": "average"}, 201)
+
+
+def target(web):
+    now = web("GET", "/scan/session")["target"]
+    return now["collection"], now["gone"]
 
 
 def test_collections_come_by_name_whatever_the_disk_says(web):
@@ -86,10 +101,69 @@ def test_a_new_name_is_followed_also_by_the_one_before(web):
 
 def test_undo_of_a_merge_goes_back_to_the_one_before_it(web):
     choose(web, "beta")
-    made = web("POST", "/collections/merge", {"first": "Gamma.json", "second": "Alpha.json", "name": "All", "same_storage": "rename", "same_copies": "average"}, 201)
+    made = merge(web, "Gamma", "Alpha")
     choose(web, "All")
     web("POST", f"/collections/merges/{made['merge_id']}/undo")
-    assert opened(web) == ("beta.json", "All.json")
+    assert opened(web) == ("beta.json", None), "that is what was asked for, so new cards ask nothing"
+
+
+def test_new_cards_go_to_the_open_collection_until_one_is_chosen_for_them(web):
+    assert target(web) == ("Alpha.json", None), "nobody has ever chosen anything"
+    choose(web, "beta")
+    assert target(web) == ("beta.json", None)
+    web("PATCH", "/scan/session", {"collection": "Gamma.json"})
+    choose(web, "Alpha")
+    assert target(web) == ("Gamma.json", None)
+
+
+def test_new_cards_ask_when_their_collection_is_gone(web):
+    choose(web, "beta")
+    web("DELETE", "/collections/beta.json")
+    assert target(web) == (None, "beta.json")
+    refused = web("POST", "/scan/session/commit", {"items": [{"id": "a", "revision": 1}]}, 422)
+    assert (refused["code"], refused["detail"]) == ("collection_needed", "The collection 'beta' was deleted or renamed. Choose where the cards go.")
+    choose(web, "Gamma")
+    assert target(web) == ("Gamma.json", None)
+    web("PATCH", "/scan/session", {"collection": "Gamma.json"})
+    web("DELETE", "/collections/Gamma.json")
+    assert target(web) == (None, "Gamma.json")
+    web("PATCH", "/scan/session", {"collection": "Alpha.json"})
+    assert target(web) == ("Alpha.json", None)
+
+
+def test_without_any_collection_there_is_nowhere_to_go(web):
+    for name in ("Alpha", "beta", "Gamma"):
+        web("DELETE", f"/collections/{name}.json")
+    assert target(web) == (None, None)
+
+
+def test_the_choice_for_new_cards_follows_a_rename_a_merge_and_its_undo(web):
+    web("PATCH", "/scan/session", {"collection": "beta.json"})
+    web("POST", "/collections/beta.json/rename", {"new_name": "Delta"})
+    assert target(web) == ("Delta.json", None)
+    made = merge(web, "Delta", "Alpha")
+    assert target(web) == ("All.json", None)
+    web("POST", "/collections/Delta.json/rename", {"new_name": "Echo"})
+    web("POST", f"/collections/merges/{made['merge_id']}/undo")
+    assert target(web) == ("Echo.json", None)
+
+
+def test_a_merge_takes_nothing_from_a_choice_that_is_not_in_it(web):
+    web("PATCH", "/scan/session", {"collection": "beta.json"})
+    made = merge(web, "Gamma", "Alpha")
+    assert target(web) == ("beta.json", None)
+    web("POST", f"/collections/merges/{made['merge_id']}/undo")
+    assert target(web) == ("beta.json", None)
+
+
+def test_undo_of_a_merge_leads_back_from_what_followed_it_but_not_from_a_choice(web):
+    web("PATCH", "/scan/session", {"collection": "Gamma.json"})
+    web("POST", f"/collections/merges/{merge(web, 'Gamma', 'Alpha')['merge_id']}/undo")
+    assert target(web) == ("Gamma.json", None)
+    made = merge(web, "Gamma", "Alpha")
+    web("PATCH", "/scan/session", {"collection": "All.json"})  # said by a person
+    web("POST", f"/collections/merges/{made['merge_id']}/undo")
+    assert target(web) == (None, "All.json")
 
 
 def test_what_the_server_keeps_cannot_be_sent(web):

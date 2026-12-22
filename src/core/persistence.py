@@ -314,6 +314,7 @@ class PersistenceManager:
         self._collection_snapshots: dict = {}
         self.rename_listeners: list = []  # called with (old, new) file name
         self.delete_listeners: list = []  # called with the file name and the history group of the deletion
+        self.merge_listeners: list = []  # called with (merged file, the files it was made of, whether that was undone)
         self.back_listeners: list = []  # a deleted one was brought back: (its name then, its name now, history group of the deletion)
 
     @staticmethod

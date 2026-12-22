@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 import logging
 import os
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, NamedTuple, Optional
 
+from src.core import live
 from src.core import persistence as persistence_module
 from src.core.file_locks import lock_for
 from src.core.persistence import collection_order, collections_in, persistence
@@ -47,6 +48,33 @@ def open_collection(stored: Dict[str, Any], files: List[str]) -> Optional[str]:
 def _former(stored: Dict[str, Any]) -> List[str]:
     former = stored.get("former_collections")
     return [name for name in former if isinstance(name, str)] if isinstance(former, list) else []
+
+
+class Target(NamedTuple):
+    """Where new cards go. Neither: there is no collection."""
+
+    collection: Optional[str]
+    gone: Optional[str] = None  # they were to go there, and it is not there any more: a person has to choose
+
+
+def where_cards_go(chosen: Optional[str] = None, files: Optional[List[str]] = None) -> Target:
+    """The only answer to it, for scans, opened products, questions and imports: ``chosen`` for them, otherwise the open
+    collection. ``files``: the collections that there are."""
+    files = _files() if files is None else files
+    if chosen:
+        return Target(chosen) if chosen in files else Target(None, chosen)
+    stored = load_preferences()
+    was = stored.get("collection")
+    gone = was if was and was not in files else stored.get("replaced_collection")
+    return Target(None, gone) if gone and files else Target(open_collection(stored, files))
+
+
+def merge_undone(merged: str, _sources: List[str], undone: bool) -> None:
+    """Going back to the collection before a merge is what its Undo is for: nobody has to be asked."""
+    with lock_for(preferences_path()):
+        stored = load_preferences()
+        if undone and stored.get("replaced_collection") == merged:
+            _store({**stored, "replaced_collection": None})
 
 
 def collection_renamed(old: str, new: str) -> None:
@@ -105,8 +133,12 @@ def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _store(stored: Dict[str, Any]) -> None:
+    before = load_preferences()
     persistence._atomic_write_text(preferences_path(), lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
+    if any(before.get(name) != stored.get(name) for name in ("collection", "replaced_collection")):
+        live.publish("changes", "changed", {"areas": ["scan"]})  # new cards may go somewhere else now, see where_cards_go()
 
 
 persistence.rename_listeners.append(collection_renamed)
 persistence.delete_listeners.append(collection_deleted)
+persistence.merge_listeners.append(merge_undone)

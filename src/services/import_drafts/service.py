@@ -44,6 +44,7 @@ from src.core.work_done import note_replayed
 from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
+from src.services.preferences import where_cards_go
 from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput, ProductService, SealedProduct, product_service
 from src.services.sealed.yugioh import check_language
@@ -291,8 +292,7 @@ class ImportDraftService:
         if options is not None:
             self._set_options(draft, options)
         if draft.options.collection is None and (options is None or "collection" not in options.model_fields_set):  # named as null: ask
-            files = self.store.list_collections()
-            draft.options.collection = files[0] if len(files) == 1 else None
+            draft.options.collection = where_cards_go(files=self.store.list_collections()).collection
         if request_id:
             draft.requests[request_id] = mark
         self._view(draft)  # before saving, so that nothing impossible is stored

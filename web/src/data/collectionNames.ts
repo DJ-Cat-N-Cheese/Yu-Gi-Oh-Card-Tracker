@@ -66,10 +66,11 @@ export function deletingHere(file: string): boolean {
   return true;
 }
 
-/** After it. The same one opens as on every other device; the answer is that one, or undefined if `wasOpen` is false. */
-export function collectionDeleted(client: QueryClient, gone: string, wasOpen: boolean): string | null | undefined {
+/** After it. The same one opens as on every other device; the answer is that one, or undefined if `wasOpen` is false.
+ * `isBefore`: it was a merge that was undone, so going back is what was asked for, and new cards go there too. */
+export function collectionDeleted(client: QueryClient, gone: string, wasOpen: boolean, isBefore = false): string | null | undefined {
   const files = client.getQueryData(collectionsQuery.queryKey) ?? [];
-  client.setQueryData(preferencesQuery.queryKey, (old) => old && { ...old, ...without(old, gone, files, gone) });
+  client.setQueryData(preferencesQuery.queryKey, (old) => old && { ...old, ...without(old, gone, files, gone), ...(isBefore && { replaced_collection: null }) });
   setCollections(client, (known) => known.filter((file) => file !== gone));
   return wasOpen ? (openNow(client) ?? null) : undefined;
 }

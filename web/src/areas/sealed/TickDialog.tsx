@@ -40,7 +40,7 @@ function Fields({ opening, start, onChoose }: TickProps) {
   // The scanned cards of it are in the collection of the scan session, so the others belong there too.
   const isScanned = session?.products.scanning_into === opening.id || opening.pulls.some(({ source_ref: ref }) => ref && !ref.startsWith("tick:"));
   const [chosen, setFile] = useState(start?.collection);
-  const wanted = chosen ?? ((isScanned && session?.settings.collection) || (replaced ? undefined : file));
+  const wanted = chosen ?? (isScanned ? session?.target.collection : replaced ? undefined : file);
   const collection = wanted && files.includes(wanted) ? wanted : ""; // if it is gone, no other one is taken for it
   const [language, setLanguage] = useState(start?.language ?? opening.language ?? last?.language ?? "EN");
   const [condition, setCondition] = useState<string>(start?.condition ?? last?.condition ?? BEST_KNOWN);

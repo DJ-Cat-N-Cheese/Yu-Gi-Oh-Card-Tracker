@@ -139,7 +139,7 @@ function MergeForm({ files, start }: { files: string[]; start: string }) {
             deletionFailed(client, fileNow(made.file), wasOpen);
             throw error;
           }
-          const next = collectionDeleted(client, fileNow(made.file), wasOpen);
+          const next = collectionDeleted(client, fileNow(made.file), wasOpen, true);
           if (wasOpen && from !== "open") countFrom(from);
           else if (next) now = ` You are now in '${collectionName(next)}'.`;
         };

@@ -64329,7 +64329,7 @@
               }
             ],
             "title": "Collection",
-            "description": "Default: that of the session"
+            "description": "Default: `target` of the session"
           },
           "items": {
             "items": {
@@ -64674,6 +64674,9 @@
           "settings": {
             "$ref": "#/components/schemas/ScanSettings"
           },
+          "target": {
+            "$ref": "#/components/schemas/ScanTarget"
+          },
           "counts": {
             "$ref": "#/components/schemas/ScanCounts"
           },
@@ -64748,6 +64751,7 @@
         "required": [
           "revision",
           "settings",
+          "target",
           "counts",
           "engine",
           "pictures",
@@ -64770,7 +64774,7 @@
               }
             ],
             "title": "Collection",
-            "description": "Collection file the cards are saved to"
+            "description": "Chosen for scanned cards; null: they go to the open one, see `target`"
           },
           "defaults": {
             "$ref": "#/components/schemas/ScanDefaults"
@@ -64916,6 +64920,40 @@
           "owned"
         ],
         "title": "ScanSuggestion"
+      },
+      "ScanTarget": {
+        "properties": {
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "gone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gone",
+            "description": "They were to go there, but it was deleted. No other one is taken for it: ask, and set `settings.collection`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "collection",
+          "gone"
+        ],
+        "title": "ScanTarget",
+        "description": "Where the cards go: the collection chosen for them, otherwise the open one. Neither: there is no collection."
       },
       "ScanTargetInput": {
         "properties": {
