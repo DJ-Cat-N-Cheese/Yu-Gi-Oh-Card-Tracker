@@ -1329,3 +1329,12 @@ def test_memory_handed_over_piece_by_piece_goes_on_like_the_whole(table):
     other.restore(memory, rest)
     assert list(other._known) == list(session._known) and other._table.id == session._table.id
     assert items(lay(other, reader, cards, B, "4", covered=.9, device="p"))[-1].repeats == list(session._known)[1]
+
+
+def test_the_installed_app_uses_the_helper_it_brings_along(tmp_path, monkeypatch):
+    monkeypatch.setattr(readers.sys, "platform", "darwin")
+    monkeypatch.setattr(readers, "__file__", str(tmp_path / "readers.py"))
+    monkeypatch.setattr(readers, "build_helper", lambda folder: pytest.fail("nothing to build, there is no source"))
+    assert readers.AppleVisionReader.command(str(tmp_path / "models")) is None
+    (tmp_path / "text_reader").write_text("program")
+    assert readers.AppleVisionReader.command(str(tmp_path / "models")) == [str(tmp_path / "text_reader")]

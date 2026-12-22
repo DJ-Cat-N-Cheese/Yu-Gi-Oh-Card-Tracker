@@ -99,7 +99,7 @@ def make_handler(folder: str, engine, store: ScanStore,
         job.total = len(scans)
         if not done:
             job.done = 0
-        waiting, answered = [], 0       # pictures the reader did not answer, and how many answers it gave
+        waiting, in_a_row, proven = [], 0, None     # not answered by the reader; the last picture that was
         for name, card_id in scans:
             if name in done:
                 continue
@@ -122,12 +122,13 @@ def make_handler(folder: str, engine, store: ScanStore,
                     except EngineError as error:
                         # An outage says nothing about the picture. Nothing is saved, and it is tried again.
                         logger.warning("Old scan has to wait (%s)", error.code)
-                        waiting.append((name, card_id, answered))
-                        if len(waiting) >= 3 and waiting[-3][2] == answered:
+                        waiting.append((name, card_id))
+                        in_a_row += 1
+                        if in_a_row >= 3:
                             raise               # it does not come back at the moment
                         yield
                         continue
-                    answered += 1
+                    in_a_row, proven = 0, (data, card_id)
                     store.save(scan, match, MATCHER_VERSION)
                     state = match.state
             job.counts[state] = job.counts.get(state, 0) + 1
@@ -136,17 +137,18 @@ def make_handler(folder: str, engine, store: ScanStore,
                 job.position = {"last": name}
             yield
 
-        for name, card_id, before in waiting:
+        for name, card_id in waiting:
             data = _read(os.path.join(folder, name))
             if data is None:
                 state = "unreadable"
             else:
                 try:
                     match = _match(engine, data, card_id, owned)
-                    answered += 1
                 except EngineError as error:
-                    if answered == before:      # no other picture was answered since: still the outage
+                    # Is it this picture, or does the reader not work at all? One that it has read before tells.
+                    if proven is None:
                         raise
+                    _match(engine, *proven, owned)
                     logger.warning("Old scan not matched (%s)", error.code)
                     match = _open(card_id, "recognition_failed")
                 store.save(OldScan(name, card_id, hashlib.sha256(data).hexdigest()), match, MATCHER_VERSION)
