@@ -335,6 +335,12 @@ test("equal cards are answered together, or one of them alone", async ({ page })
   await page.goto("/review");
   await page.getByRole("button", { name: "Equal cards 1" }).click();
   await expect(page).toHaveURL(/groups=1/);
+  await expect(page.getByRole("button", { name: "Equal cards 1" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "All 4" })).toHaveAttribute("aria-pressed", "false");
+  await page.getByRole("button", { name: "All 4" }).click();
+  await expect(page).not.toHaveURL(/groups/);
+  await expect(page.getByRole("button", { name: "All 4" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Equal cards 1" }).click();
   await expect(page.getByRole("list", { name: "3 cards" }).getByRole("link")).toHaveCount(3);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
@@ -358,6 +364,22 @@ test("one more copy counts at once; what is open about it stays a question, also
   await page.reload();
   await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
   expect(await items(page)).toMatchObject([{ state: "ready" }, { state: "needs_review", question: "edition" }]);
+});
+
+test("Undo takes one more copy back, also after the scanner has answered", async ({ page }) => {
+  await emptySession(page, "Copy back");
+  for (const shows of ["sameCardEditionUnclear", "sameCard"] as const) {
+    await scanned(page, { number: 7 }, { number: 7, shows });
+    await page.goto("/review");
+    await page.getByRole("button", { name: "Yes, one more copy" }).click();
+    const asked = async () => (await items(page)).map(({ state, question }) => (state === "needs_review" ? question : state));
+    await expect.poll(async () => (await asked()).at(-1)).toBe(shows === "sameCard" ? "ready" : "edition");
+    await page.waitForTimeout(500); // the scanner's own answer comes after that of the server
+    await undo(page).click();
+    await expect.poll(async () => (await asked()).at(-1)).toBe("possible_copy");
+    await expect(page.getByRole("button", { name: "Yes, one more copy" })).toBeVisible();
+    await emptySession(page, "Copy back");
+  }
 });
 
 test("a card nobody could name is scanned again: the bad picture goes, Undo brings it back", async ({ page }) => {

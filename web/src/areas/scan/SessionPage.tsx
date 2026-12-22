@@ -32,7 +32,8 @@ import { exportSession } from "./export";
 import { FromDialog } from "./FromDialog";
 import { ChangeDialog } from "./ItemDialog";
 import { ItemDoubt, ItemMarks, ItemPrinting, ItemProduct, ItemThumb, itemWords } from "./ItemRow";
-import { byPack, canSayFrom, doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, packName, type RangeName, RANGES, rangesIn, rangeText, rangeWords, rememberOrder, valueOf } from "./list";
+import { byPack, canSayFrom, doubtOf, type Facet, type FacetOption, FACETS, type Group, isUncertain, type ListQuestion, listed, type Order, orderIn, ORDERS, optionsOf, type RangeName, RANGES, rangesIn, rangeText, rangeWords, rememberOrder, valueOf } from "./list";
+import { Packs } from "./Packs";
 import { rightClick } from "./rightClick";
 import { SaveCards } from "./SaveCards";
 import { type Target, useTarget } from "./useTarget";
@@ -253,18 +254,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
           </div>
           <div className="scan-all">
             {packs && inPacks ? (
-              <div className="scan-packs">
-                {packs.map((pack) => {
-                  const cards = pack.groups.reduce((sum, group) => sum + group.items.length, 0);
-                  const label = [packName(pack), pack.name].filter(Boolean).join(", ");
-                  return (
-                    <section key={pack.key} className="scan-pack" aria-label={label}>
-                      <h2>{packName(pack)} <small>{[pack.name, cardsOf(cards)].filter(Boolean).join(" · ")}</small></h2>
-                      {list(`scan-session ${pack.key}`, label, pack.groups, true)}
-                    </section>
-                  );
-                })}
-              </div>
+              <Packs packs={packs} look={look}>{(pack, label) => list(`scan-session ${pack.key}`, label, pack.groups, true)}</Packs>
             ) : list("scan-session", "Scanned cards", groups, false)}
           </div>
         </>

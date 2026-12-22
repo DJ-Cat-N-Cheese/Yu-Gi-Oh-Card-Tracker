@@ -24,7 +24,7 @@ from src.api.common import ADMIN, _io_bound, make_router
 from src.api.errors import NOTHING_SAVED, ApiError, own_changes_damaged
 from src.api.models_decks import BanListContent, BanListInfo
 from src.api.routes_pictures import _TOO_LARGE as TOO_LARGE, _picture_from as picture_from
-from src.api.models_catalog import (DeletionsChanged, DoubledCards, GoodCopyUsed, OldEdits, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
+from src.api.models_catalog import (DeletionsChanged, DoubledCards, GoodCopyUsed, KeepSmaller, OldEdits, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
 from src.core import ydk
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
@@ -369,9 +369,19 @@ async def use_last_good_copy() -> Any:
     return used
 
 
+@router.post("/db/overlay/last-good/keep-file", response_model=GoodCopyUsed, dependencies=ADMIN)
+async def keep_smaller_file(body: KeepSmaller) -> Any:
+    """Uses ``overlay.json`` although it lacks changes that the last good copy has. That copy stays among the former ones.
+    409: there is nothing to decide, or something else is missing now."""
+    try:
+        return await ygo_service.keep_smaller_overlay(body.lost)
+    except (LookupError, catalog_overlay.OverlayError) as exc:
+        raise ApiError(409, str(exc.args[0]), "conflict") from exc
+
+
 @router.post("/db/overlay/last-good/undo", response_model=GoodCopyUsed, dependencies=ADMIN)
 async def undo_last_good_copy(body: GoodCopyUsed) -> Any:
-    """Puts the damaged file back. 409 if own changes were made since."""
+    """Takes back which file was used. 409 if own changes were made since."""
     try:
         await ygo_service.undo_good_overlay(body.kept, body.used_at)
     except (LookupError, ValueError) as exc:

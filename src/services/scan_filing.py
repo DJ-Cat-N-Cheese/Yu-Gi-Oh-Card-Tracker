@@ -19,6 +19,7 @@ from src.core import live
 from src.core.actor_context import Actor, acting_as
 from src.core.utils import generate_variant_id
 from src.services.ledger.model import Hold, Pull, Transaction
+from src.services.scan_saving import saving_error
 from src.services.scan_session import NO_PRODUCT, STORE, ScanItem, ScanSession, SessionError, summary_of
 from src.services.sealed.matching import TICKED, Suggestion
 from src.services.sealed.openings import Assignment
@@ -73,6 +74,7 @@ class OpeningFiler:
         session.file_cards = self.step
         session.to_be_filed = self.waiting
         session.is_undone = self._is_undone
+        session.take_back = self.take_back
 
     @property
     def openings(self) -> Any:
@@ -317,6 +319,24 @@ class OpeningFiler:
         _, operation_id, _ = self.scanner.take_out(item.id, follow=self._change(item, {"state": "removed"}), undo_follow=self._change(item, {"state": "saved"}))
         self._note(summary_of("Removed", [item]), operation_id, [item.id])
         return operation_id
+
+    def take_back(self, items: Sequence[ScanItem], step: str) -> None:
+        """Undo of an answer: its cards leave the collection and their packs, and the questions stand again. All of them
+        can be taken out, or none is."""
+        place = 1
+        try:
+            self.scanner.check_take_out([item.id for item in items])
+            for place, item in enumerate(items, 1):
+                back = {"item_ids": [item.id], "take_back": item.operation_id, "step": step if place == len(items) else None}
+                again = item.model_dump(mode="json", exclude={"id", "order", "revision", "created_at", "changed_at"})
+                self.scanner.take_out(item.id, whole=True, follow=[{"store": STORE, "data": back}], undo_follow=self._change(item, again))
+        except Exception as error:
+            refused = saving_error(error)
+            if place > 1:  # somebody changed it between the look and the work
+                raise SessionError("cannot_undo", f"{place - 1} of {len(items)} cards are out of the collection again, the others are still in it. Try again.") from error
+            if refused is error and isinstance(error, ValueError):
+                raise SessionError("cannot_undo", f"{str(error)[:1].upper()}{str(error)[1:]}") from error
+            raise refused from error
 
     @staticmethod
     def _change(item: ScanItem, fields: Dict[str, Any]) -> List[Dict[str, Any]]:

@@ -340,3 +340,51 @@ test("scanned cards stand pack by pack; the product of a row is changed by press
   await page.getByRole("menuitemcheckbox", { name: "Pack by pack" }).or(page.getByRole("menuitemradio", { name: "Pack by pack" })).or(page.getByRole("menuitem", { name: "Pack by pack" })).click();
   await expect(page.getByRole("list", { name: "Scanned cards" }).getByRole("listitem")).toHaveCount(3);
 });
+
+test("Undo of an answer takes the card out of its pack and the collection again", async ({ page }) => {
+  await emptySession(page, "Answer back");
+  await noSealed(page);
+  await opened(page, "Back Box");
+  for (const way of ["message", "button"]) {
+    const file = await emptySession(page, "Answer back");
+    await scanned(page, { number: 12, shows: "editionUnclear" });
+    await page.goto("/review");
+    await page.locator(".review-words").getByRole("button", { name: /^Unlimited/ }).click();
+    await expect.poll(() => recorded(page)).toEqual([1]);
+    await (way === "message" ? undo(page) : page.locator(".review-top").getByRole("button", { name: /^Undo/ })).click();
+    await expect.poll(() => recorded(page)).toEqual([0]);
+    expect(await copiesIn(page, file)).toBe(0);
+    await expect(page.getByRole("heading", { name: "Is it a 1st Edition?" })).toBeVisible();
+    expect(await items(page)).toMatchObject([{ state: "needs_review", question: "edition" }]);
+  }
+});
+
+for (const look of ["tiles", "list"]) {
+  test(`a thousand cards pack by pack, as ${look}: only what is near the screen is in the page`, async ({ page }) => {
+    await emptySession(page, "Many", [], { "scan.look": look });
+    await scanned(page, { number: 7 });
+    await page.route(/\/api\/v1\/scan\/items(\?.*)?$/, async (route) => {
+      const answer = await route.fetch();
+      const body = (await answer.json()) as { items: Record<string, unknown>[] };
+      const many = Array.from({ length: 1000 }, (_, at) => ({
+        ...body.items[0], id: `x${at}`, order: at, name: `Card ${at}`, state: "saved", filed: true,
+        product: { opening_id: "o1", name: "Probe Box", pack: 1 + Math.floor(at / 9), pull_id: `p${at}` },
+      }));
+      await route.fulfill({ json: { ...body, items: many } });
+    });
+    await page.goto("/scan/session");
+    const packs = page.locator(".scan-pack");
+    await expect(packs).toHaveCount(112);
+    const inPage = () => page.locator(".scan-all").getByRole("listitem").count();
+    await expect.poll(inPage).toBeGreaterThan(8);
+    expect(await inPage()).toBeLessThan(200);
+    await packs.nth(60).scrollIntoViewIfNeeded();
+    await expect(packs.nth(60).getByRole("listitem")).toHaveCount(9);
+    await expect(packs.first().getByRole("listitem")).toHaveCount(0);
+    expect(await inPage()).toBeLessThan(200);
+    await expectAccessible(page);
+    await page.getByRole("searchbox", { name: "Search" }).fill("Card 777");
+    await expect(packs).toHaveCount(1);
+    await expect(packs.getByRole("listitem")).toHaveCount(1);
+  });
+}

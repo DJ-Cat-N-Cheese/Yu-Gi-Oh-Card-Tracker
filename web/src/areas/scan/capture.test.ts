@@ -4,7 +4,7 @@ import { Capturer, type CaptureMeta, type CaptureState, type View } from "./capt
 import { HEIGHT, WIDTH } from "./follow";
 import { MOST, Outbox } from "./outbox";
 
-vi.setConfig({ testTimeout: 30_000 }); // minutes of made-up time are computed; a busy machine needs longer
+vi.setConfig({ testTimeout: 30_000 }); // nothing waits for real time, but minutes of pictures are computed: 5 s are too few on a busy machine
 
 const CARDS = Array.from({ length: 6 }, (_, at) => at + 1).map((card) => Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => {
   const x = at % WIDTH;
@@ -50,13 +50,13 @@ beforeEach(() => {
 });
 
 /** The camera shows this card for so many pictures. */
-async function show(card: number, pictures = 6): Promise<void> {
+async function show(card: number, pictures = 6, between = 0.066): Promise<void> {
   const view: View = {
     gray: CARDS[card]!, sharp: () => 1,
     shot: () => ({ jpeg: () => Promise.resolve(new Blob(["x"])), free: () => freed++ }),
   };
   for (let i = 0; i < pictures; i++) {
-    now += 0.066;
+    now += between;
     capturer.look(view, now);
     for (const one of later.splice(0)) {
       if (one.at <= now) one.run();
@@ -147,6 +147,13 @@ test("a card every 1.2 seconds while each upload takes 2.5: none is lost", async
     await new Promise((resolve) => setTimeout(resolve));
   }
   expect(reached).toEqual([1, 2, 3, 4, 5, 6].map((card) => `1.${card}`));
+  expect(missed).toBe(0);
+});
+
+test.each([0.066, 0.2, 0.4])("a slow phone that looks every %s seconds loses no card, and sends each once", async (between) => {
+  for (let i = 0; i < 6; i++) await show(i, Math.max(4, Math.round(1.6 / between)), between); // a card every 1.6 seconds
+  await show(5, 3, between);
+  expect(sent.map(({ placement }) => placement)).toEqual([1, 2, 3, 4, 5, 6].map((card) => `1.${card}`));
   expect(missed).toBe(0);
 });
 
@@ -247,7 +254,13 @@ test("a picture is taken at once, but sent only when it is known where its card 
 
 test("a picture of the next card never goes out under the name of the one before", async () => {
   const seen: { meta: CaptureMeta; card: number }[] = [];
-  const outboxes = new Outbox({ send: async (picture, meta) => { seen.push({ meta, card: Number(await picture.text()) }); return { accepted: true, queue: 1 }; }, mayPass, after: () => undefined });
+  const shows = new Map<Blob, number>(); // reading a blob takes real time
+  const picture = (card: number) => {
+    const blob = new Blob(["x"]);
+    shows.set(blob, card);
+    return blob;
+  };
+  const outboxes = new Outbox({ send: (blob, meta) => { seen.push({ meta, card: shows.get(blob)! }); return Promise.resolve({ accepted: true, queue: 1 }); }, mayPass, after: () => undefined });
   let id = 0;
   const own = new Capturer({
     outbox: outboxes, mayPass, page: "", onMissed: () => missed++, ask: () => new Promise(() => {}), place: () => Promise.resolve(undefined), newId: () => `n${++id}`, device: "d", onChange: () => undefined,
@@ -256,8 +269,8 @@ test("a picture of the next card never goes out under the name of the one before
   const look = async (card: number, pictures: number) => {
     for (let i = 0; i < pictures; i++) {
       now += 0.13; // a slow phone
-      own.look({ gray: CARDS[card]!, sharp: () => card + 1, shot: () => ({ jpeg: () => Promise.resolve(new Blob([`${card}`])), free: () => undefined }) }, now);
-      await new Promise((resolve) => setTimeout(resolve, 1));
+      own.look({ gray: CARDS[card]!, sharp: () => card + 1, shot: () => ({ jpeg: () => Promise.resolve(picture(card)), free: () => undefined }) }, now);
+      await new Promise((resolve) => setTimeout(resolve));
       // The first card cannot be read: another picture of it is always wanted.
       for (const { meta } of seen.filter(({ card: one }) => one === 0)) own.heard({ capture_id: meta.capture_id, state: "done", accepted: false, reason: "blurry", more: true, after: 0 }, now);
     }
@@ -266,7 +279,6 @@ test("a picture of the next card never goes out under the name of the one before
   await look(1, 2);
   own.press();
   await look(1, 8);
-  await vi.waitFor(() => expect(seen.some(({ card }) => card === 1)).toBe(true));
   expect(new Set(seen.map(({ meta, card }) => `${card} as ${meta.placement}`))).toEqual(new Set(["0 as 1.1", "1 as 1.2"]));
   expect(missed).toBe(1);
 });
