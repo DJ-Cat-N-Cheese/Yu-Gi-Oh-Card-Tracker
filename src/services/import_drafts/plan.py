@@ -15,7 +15,7 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.core.stack_cost import entry_cost
-from src.services.import_drafts.model import Draft, Row
+from src.services.import_drafts.model import ORDERS, Draft, Row
 from src.services.import_drafts.reader import product_type
 from src.services.import_drafts.stacks import (WORDS, RateBasis, StackKey, UsedRate, differences, fill_in, kept_values, other_values, partly_said, rate_of,
                                                replaced, without_rate)
@@ -697,7 +697,7 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
             return f"Enter the {' and the '.join(order.unclear)}: the document cannot be read for certain."
     elif not options.arrived:
         return "Copies on their way can only be recorded as a purchase."
-    if saves.open_rows and (options.record_purchase or draft.kind == "cardmarket_order"):
+    if saves.open_rows and (options.record_purchase or draft.kind in ORDERS):
         return f"Decide the {saves.open_rows} open {'row' if saves.open_rows == 1 else 'rows'} first: match them or leave them out."
     if not any(counts[s] for s in SAVED) and not saves.removed \
             and not (options.record_purchase and counts["skipped"]):

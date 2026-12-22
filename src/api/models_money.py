@@ -15,6 +15,7 @@ from src.services.ledger.model import ItemRef
 from src.services.ledger.money import convert, format_amount
 from src.services.ledger.service import Amount, LineInput, TransactionInput
 from src.services.order_times import Moments, days_in_transit, days_until_sent
+from src.services.sellers import Seller, SellerList, seller_id
 from src.services.money_entries import Entry, EntryLine, EntryList, EntryType, SaleOptions, State, Taken, Totals, Use, mark_of, shown_name
 
 DESCRIBE_STATE = ("`counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or "
@@ -215,6 +216,7 @@ class EntryDetail(EntryRow):
     note: str
     received_on: Optional[str]
     moments: Optional[MomentsOut] = Field(description="Purchases only")
+    seller_id: Optional[str] = Field(description="Purchases with a seller: for `GET /money/sellers/{id}`")
     fx_rate: Optional[str]
     fx_source: Optional[Literal["ecb", "hand", "typed"]] = Field(description="Of the exchange rate: the list (ECB, or entered there by hand), or typed "
                                                                              "for this entry. null: not known")
@@ -244,6 +246,7 @@ class EntryDetail(EntryRow):
         rate = tx.fx_rate if tx else None
         return cls(
             **EntryRow.fields(entry), revision=tx.revision if tx else mark_of(entry.order) if entry.order else None, reference=entry.reference, note=entry.note, received_on=entry.received_on,
+            seller_id=seller_id(entry.platform, entry.counterparty) if entry.type == "buy" and entry.counterparty.strip() else None,
             moments=MomentsOut.of(entry.moments) if entry.type == "buy" else None,
             fx_rate=rate, fx_source=tx.fx_source if tx else None, fx_day=tx.fx_day if tx else None, total_eur=None if entry.total is None else eur(convert(entry.total, entry.currency, rate)),
             items=money(sum(line.amount or 0 for line in entry.lines)), postage=money(entry.postage), fees=money(entry.fees), other_costs=money(entry.other),
@@ -312,3 +315,63 @@ class SaleOptionsOut(BaseModel):
                                                       storage=s.storage_location, position=s.storage_position) for s in found.stacks])
 
 
+
+
+class SellerSpent(BaseModel):
+    """In one currency. Amounts of two currencies are never added up."""
+
+    currency: str
+    amount: str = Field(description="Sum of what is known")
+    without_price: int = Field(description="Orders of which a price is missing: the sum is then not all of it")
+
+
+class SellerOut(BaseModel):
+    id: str
+    platform: str
+    name: str
+    names: List[str] = Field(description="As written on the orders; several if they were joined")
+    orders: int
+    copies: int
+    spent: List[SellerSpent]
+    first_order: Optional[str]
+    last_order: Optional[str]
+    days_until_sent: Optional[int] = Field(description="Usually, from the payment. null: not known for any order")
+    days_until_sent_of: int = Field(description="From how many orders")
+    days_in_transit: Optional[int]
+    days_in_transit_of: int
+    not_received: int = Field(description="Copies that are missing, were not sent or were cancelled")
+    on_the_way: int
+
+    @classmethod
+    def of(cls, seller: Seller) -> "SellerOut":
+        (sent, sent_of), (transit, transit_of), days = seller.usual("sent"), seller.usual("transit"), seller.days
+        return cls(id=seller.id, platform=seller.platform, name=seller.name, names=seller.names, orders=len(seller.orders), copies=seller.copies,
+                   spent=[SellerSpent(currency=currency, amount=format_amount(known, currency) or "", without_price=missing)
+                          for currency, (known, missing) in sorted(seller.spent.items(), key=lambda t: (t[0] != "EUR", t[0]))],
+                   first_order=days[0] if days else None, last_order=days[-1] if days else None, days_until_sent=sent, days_until_sent_of=sent_of,
+                   days_in_transit=transit, days_in_transit_of=transit_of, not_received=seller.not_received, on_the_way=seller.on_the_way)
+
+
+class SellersOut(BaseModel):
+    sellers: List[SellerOut]
+    alike: List[List[str]] = Field(description="Groups of ids whose names differ only in how they are written. Nothing is joined by itself")
+    orders_without_seller: int
+
+    @classmethod
+    def of(cls, found: SellerList) -> "SellersOut":
+        return cls(sellers=[SellerOut.of(seller) for seller in found.sellers], alike=[[seller.id for seller in group] for group in found.alike],
+                   orders_without_seller=found.without_name)
+
+
+class SellerGroup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sellers: List[str] = Field(min_length=2, max_length=50, description="Ids, all of one platform")
+
+
+class SellerJoin(SellerGroup):
+    name: Optional[str] = Field(None, max_length=200, description="Which of the names is shown; without it that with the most orders")
+
+
+class SellerChange(ChangeOut):
+    sellers: SellersOut

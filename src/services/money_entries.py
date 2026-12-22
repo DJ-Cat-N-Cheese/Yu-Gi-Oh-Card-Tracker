@@ -24,6 +24,7 @@ from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, pars
 from src.services.ledger.results import extra_shares
 from src.services.ledger.service import ORDER_TIMES, Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
 from src.services.order_times import Moments, OrderTimes, corrected, moments_of
+from src.services.sellers import Sellers
 from src.services.purchase_models import PurchaseItem, PurchaseOrder
 from src.services.purchase_orders import KIND, PLATFORMS, OrderRecord, Orders, card_ref, stated, to_float, to_minor, tx_total, write
 from src.services.purchases_service import PurchasesService
@@ -248,9 +249,13 @@ class MoneyEntries:
         return taken_out(combined.list(limit=1_000_000))
 
     def list(self, *, type: Optional[EntryType] = None, only: Optional[Only] = None, platform: Optional[str] = None,
-             since: Optional[str] = None, until: Optional[str] = None, query: str = "", limit: int = 50, offset: int = 0) -> EntryList:
+             since: Optional[str] = None, until: Optional[str] = None, query: str = "", limit: int = 50, offset: int = 0,
+             seller: Optional[str] = None) -> EntryList:
         everything, *_ = self._all()
         needle = " ".join(query.lower().split())
+        if seller is not None:
+            site, names = Sellers(self).names(seller)
+            everything = [e for e in everything if e.type == "buy" and _same(e.platform) == site and e.counterparty.strip() in names]
         fits = [e for e in everything if (platform is None or _same(e.platform) == _same(platform)) and (not needle or needle in _text(e))]
         dated = [e for e in fits if _in_time(e, since, until)] if since or until else fits
         counts: Counter = Counter(e.type for e in dated)

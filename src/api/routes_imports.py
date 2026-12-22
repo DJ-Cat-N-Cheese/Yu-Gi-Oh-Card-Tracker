@@ -22,6 +22,7 @@ from src.services.import_drafts.plan import RowPlan, Status, proposed_product
 from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
 from src.services.import_drafts.stacks import RateBasis
 from src.services.ledger.model import ItemRef
+from src.services.import_drafts.shop_order import ShopOrder
 from src.services.order_times import Moments
 from src.services.ledger.money import format_amount
 from src.core.process_lock import LockTimeout
@@ -82,7 +83,7 @@ router.route_class = ImportRoute
 
 
 class SourceOut(BaseModel):
-    kind: str = Field(description="cardmarket_order, card_list, csv, collection_backup or scan_export")
+    kind: str = Field(description="cardmarket_order, shop_order, card_list, csv, collection_backup or scan_export")
     filename: str
     size: int
 
@@ -458,6 +459,27 @@ async def create_import(data: ImportInput, key: Optional[str] = IdempotencyKey) 
         filename = data.filename.strip().encode("utf-8", "replace").decode("utf-8")
         view, replayed = drafts.import_draft_service.create(data.content(), filename, options=data.options, kind=data.kind,
                                                             request_id=key)
+        return ImportOut.of(view, replayed)
+
+    return await _do(work)
+
+
+class OrderImport(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order: ShopOrder
+    options: Optional[OptionsInput] = None
+
+
+@router.post("/imports/orders", response_model=ImportOut, status_code=201)
+async def create_order_import(data: OrderImport, key: Optional[str] = IdempotencyKey) -> ImportOut:
+    """An order of any shop, already read by an agent, into the same draft as a Cardmarket order: same matching, same
+    questions, and nothing else is saved. The same order sent again answers with the draft that waits (`replayed`), as it is
+    now; if it is saved already, the draft says so in `order.duplicate_of` and cannot be saved again."""
+    await common.card_database()
+
+    def work() -> ImportOut:
+        view, replayed = drafts.import_draft_service.create(data.order.content(), "", options=data.options, kind="shop_order", request_id=key)
         return ImportOut.of(view, replayed)
 
     return await _do(work)

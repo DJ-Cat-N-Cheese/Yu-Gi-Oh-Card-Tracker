@@ -127,3 +127,12 @@ def test_unknown_stays_unknown():
     assert news(Moments(paid="2026-11-04"), Moments(paid="2026-11-04T09:15")) == {"paid": "2026-11-04T09:15"}
     with pytest.raises(ValueError):
         order_times.check_moment("04.11.2026")
+
+
+def test_whether_the_parcel_has_arrived_is_preselected(imports):  # noqa: F811
+    from tests.test_import_drafts import ORDER
+
+    assert [read(imports, text).draft.options.arrived for text in (ARRIVED, SENT, PAID, ORDER)] == [True, False, False, True]
+    assert read(imports, SENT, arrived=True).draft.options.arrived  # said by a person
+    entry = save(imports, read(imports, SENT)).result["transaction_id"]
+    assert sum(line.expected for line in imports._entries().get(entry).lines) == 6

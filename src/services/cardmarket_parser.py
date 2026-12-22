@@ -86,6 +86,7 @@ class OrderMeta:
     date_text: str = ""
     # "Unpaid: 03.11.2026 14:02   Paid: ...   Sent: ...   Not yet arrived", by step: ordered, paid, sent, arrived.
     step_texts: Dict[str, str] = field(default_factory=dict)
+    not_arrived: bool = False  # it says so: "Not yet arrived"
     tracking: Optional[str] = None
     amount_texts: Dict[str, List[str]] = field(default_factory=dict)  # articles, shipping, fees, total
 
@@ -99,6 +100,7 @@ _STEP_WORDS = {"unpaid": "ordered", "unbezahlt": "ordered", "paid": "paid", "bez
 _STEP = re.compile(r'\b(' + "|".join(_STEP_WORDS) + r')\s*:\s*(\d+[-./]\s?\d+[-./]\s?\d+(?:,?\s+\d{1,2}:\d\d(?::\d\d)?)?)', re.IGNORECASE)
 # The state of the order at the top: "Arrived 09.11.2026 12:10". The line with all dates says the same again.
 _STATE = re.compile(r'^(?:' + "|".join(_STEP_WORDS) + r')\s+\d+[-./]\d+[-./]\d+(?:\s+\d{1,2}:\d\d)?$', re.IGNORECASE)
+_NOT_ARRIVED = re.compile(r"\bnot yet (?:arrived|sent|paid)\b|\bnoch nicht (?:angekommen|versandt|versendet|bezahlt)\b", re.IGNORECASE)
 _MAX_ADDRESS = 10  # lines
 _META_DATE_LABELLED = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt|Bought|Gekauft)\s*(?:on|am)?\s*:?\s*(\d{1,2})[./](\d{1,2})[./](\d{4})', re.IGNORECASE)
 _META_DATE_ISO = re.compile(r'\b(?:Date|Datum|Paid|Bezahlt)\s*:?\s*(\d{4})-(\d{2})-(\d{2})', re.IGNORECASE)
@@ -158,6 +160,7 @@ def parse_order_meta(text: str) -> OrderMeta:
                     meta.order_date = f"{m.group(1)}-{m.group(2)}-{m.group(3)}"
         for word, moment in _STEP.findall(line):
             meta.step_texts.setdefault(_STEP_WORDS[word.lower()], moment)
+        meta.not_arrived = meta.not_arrived or bool(_NOT_ARRIVED.search(line))
         if meta.tracking is None:
             m = _META_TRACKING.match(line)
             meta.tracking = m.group(1).strip()[:120] if m else None

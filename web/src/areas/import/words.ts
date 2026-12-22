@@ -31,10 +31,10 @@ export const rowRate = ({ basis, day }: NonNullable<ImportRow["unit_rate"]>, cur
   `1 € = ${perEuro} ${currency}${basis === "typed" ? "" : basis === "today" ? " today, no date" : day ? ` on ${longDate(day)}` : ""}`;
 
 export const KINDS: Record<Kind, string> = {
-  cardmarket_order: "Cardmarket order", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",
+  cardmarket_order: "Cardmarket order", shop_order: "Order from another site", card_list: "Card list", csv: "Table", collection_backup: "Backup", scan_export: "Scan session",
 };
-export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order";
-export const titleOf = ({ source: { kind, filename } }: Pick<Draft, "source">): string => (kind === "cardmarket_order" ? "Cardmarket order" : filename || "Pasted text");
+export const isOrder = ({ source }: Pick<Draft, "source">): boolean => source.kind === "cardmarket_order" || source.kind === "shop_order";
+export const titleOf = ({ source: { kind, filename } }: Pick<Draft, "source">): string => (kind === "cardmarket_order" || kind === "shop_order" ? KINDS[kind] : filename || "Pasted text");
 
 /** `price` in the main unit, as text from the server. */
 export const amount = (price: string, currency: string): string => money(Number(price), currency);

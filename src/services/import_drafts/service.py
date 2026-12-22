@@ -34,7 +34,7 @@ from src.core.persistence import PersistenceManager, persistence, sanitize_colle
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
-from src.services.import_drafts.model import Draft, Kind, Mode, Options, Printing, Row, RowKind
+from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan, only_rates_differ
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
@@ -43,7 +43,7 @@ from src.services.ledger.money import BASE_CURRENCY, MoneyError, exponent, parse
 from src.core.process_lock import process_lock
 from src.core.work_done import note_replayed
 from src.services.order_times import Moments, OrderTimes, news
-from src.services.sellers import same_seller
+from src.services.sellers import same_seller, same_site
 from src.services.ledger.service import ORDER_TIMES, Amount, ConflictError, LedgerService, NotFoundError, RevisionChanged, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
@@ -58,7 +58,6 @@ logger = logging.getLogger(__name__)
 IMPORTS_DIR = os.path.join("data", "imports")
 MAX_BYTES = 20 * 1024 * 1024
 MAX_REQUESTS = 50
-ORDERS = ("cardmarket_order", "shop_order")
 _ID = re.compile(r"^imp-[0-9a-f]{12}$")
 
 
@@ -294,6 +293,11 @@ class ImportDraftService:
             earlier = self._earlier(request_id, mark)
         if earlier is not None:
             return self._view(earlier), True
+        if kind == "shop_order":  # an agent that asks twice gets the order that waits already
+            waiting = next((head for head in self.list() if head.kind == kind and head.sha256 == digest and head.state != "committed"), None)
+            if waiting is not None:
+                note_replayed()
+                return self.get(waiting.id), True
         draft = Draft(id=f"imp-{uuid.uuid4().hex[:12]}", kind="", filename=re.split(r"[/\\\\]", filename)[-1][:200],
                       size=len(content), sha256=digest, created_at=_now(), updated_at=_now(), request_id=request_id)
         kept = read_source(draft, content, self.resolver, kind=kind)  # may take a while: others are not kept waiting
@@ -442,13 +446,13 @@ class ImportDraftService:
 
     def _duplicate(self, draft: Draft) -> Optional[str]:
         order = draft.order
-        platform, reference = order.platform.strip().lower(), order.reference
+        reference = order.reference
         if draft.state == "committed" or not (reference or draft.kind in ORDERS):
             return None
         bought = [tx for tx in self.ledger.records("tx", Transaction).values()
-                  if tx.type == "buy" and tx.platform.strip().lower() == platform]
+                  if tx.type == "buy" and same_site(tx.platform, order.platform)]
         if reference:
-            found = next((tx.id for tx in bought if tx.reference == reference), None) or self._duplicate_order(platform, reference)
+            found = next((tx.id for tx in bought if tx.reference == reference), None) or self._duplicate_order(order.platform.strip().lower(), reference)
             if found or draft.kind not in ORDERS:
                 return found
         # Saved without its number, as the older reader did: the same day, seller, copies and prices.

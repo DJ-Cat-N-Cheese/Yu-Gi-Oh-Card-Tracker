@@ -25,6 +25,7 @@ from src.core.utils import normalize_card_name
 from src.services.cardmarket_parser import CardmarketParser, OrderLine, parse_order_meta, section_kind
 from src.services.import_drafts.model import Csv, Draft, Kind, Printing, Row
 from src.services.import_drafts.pdf import UnreadablePdf, pdf_text
+from src.services.import_drafts.shop_order import ShopOrder, record_of, shown
 from src.services.importers.adapters import (
     CSV_PRESETS, CardmarketAdapter, CsvColumnMapperAdapter, JsonBackupAdapter, ScanExportAdapter,
 )
@@ -33,7 +34,7 @@ from src.services.importers.models import (
     matching_rarities, normalize_language,
 )
 from src.services.importers.resolver import VariantResolver
-from src.services.ledger.money import MAX_MINOR, exponent, format_amount
+from src.services.ledger.money import MAX_MINOR, exponent, format_amount, parse_amount
 from src.services.order_times import Moments
 from src.services.sealed.products import type_from_text
 from src.services.sealed.yugioh import CardInput, check_language
@@ -205,6 +206,8 @@ def _read(draft: Draft, content: bytes, resolver: VariantResolver, column_map: O
         _read_csv(draft, text, resolver, column_map, preset, separator)
     elif kind == "cardmarket_order":
         return _read_order(draft, text, resolver)
+    elif kind == "shop_order":
+        _read_shop_order(draft, ShopOrder.model_validate_json(text), resolver)
     else:
         draft.kind = "card_list"
         lines = [line.strip() for line in text.splitlines() if line.strip()]
@@ -257,6 +260,7 @@ def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> str:
     order.platform, order.reference, order.seller = "cardmarket", meta.order_id, meta.seller or ""
     said = {name: _warned(draft, label, read_moment(meta.step_texts.get(name))) for name, label in _MOMENTS.items()}
     order.moments = Moments(**said, tracking=meta.tracking)
+    draft.options.arrived = said["arrived"] is not None or not meta.not_arrived  # to begin with; a person can say otherwise
     # The entry goes by the day the money went, as before; only an order that is not paid yet goes by its own day.
     order.date = _warned(draft, "Date of the order", read_date(meta.date_text)) or (said["ordered"] or "")[:10] or None
     lines = CardmarketParser.parse_order(text)
@@ -277,6 +281,30 @@ def _read_order(draft: Draft, text: str, resolver: VariantResolver) -> str:
     if not draft.rows:
         draft.warnings.append("No articles were found in this document.")
     return text
+
+
+def _read_shop_order(draft: Draft, given: ShopOrder, resolver: VariantResolver) -> None:
+    draft.kind, order = "shop_order", draft.order
+    order.platform, order.seller, order.reference, order.currency = given.site.casefold(), given.seller, given.reference, given.currency
+    order.moments = given.moments
+    order.date = (given.moments.paid or given.moments.ordered or "")[:10] or None
+    amounts = {name: None if text is None else parse_amount(text, given.currency)
+               for name, text in (("shipping", given.shipping), ("fees", given.fees), ("total", given.total))}
+    order.shipping, order.fees, order.stated_total = amounts["shipping"] or 0, amounts["fees"] or 0, amounts["total"]
+    if amounts["shipping"] is None:
+        order.unclear.append("shipping")
+        draft.warnings.append("Shipping: the confirmation does not say what it cost.")
+    draft.options.record_purchase = True
+    for number, line in enumerate(given.lines, start=1):
+        row = Row(id=number, kind=line.kind, source_text=shown(line, given.currency), name=line.name, quantity=line.quantity,
+                  comment=line.comment, code=None if line.kind == "card" else line.code,
+                  unit_amount=None if line.price is None else parse_amount(line.price, given.currency))
+        if line.language or line.kind == "card":
+            row.language = _language(row, line.language)
+        if line.kind == "card":
+            row.condition, row.first_edition = _condition(row, line.condition), line.first_edition
+            _match(row, record_of(line, row.language or "EN"), resolver)
+        draft.rows.append(row)
 
 
 def _warned(draft: Draft, what: str, answer: Tuple[Any, str]) -> Any:

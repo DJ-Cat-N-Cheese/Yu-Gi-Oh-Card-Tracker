@@ -82,6 +82,40 @@ def add_import_tools(tool: Callable[..., Any], call: Call) -> None:
         r = await call("POST", "/imports", json=body, request_id=request_id)
         return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
 
+    @tool(foreign=True, needs=("POST", "/imports/orders", "orders of any shop"))
+    async def import_order(
+        order: Annotated[Dict[str, Any], Field(description=(
+            "{site, seller (on a market place; never an address), reference (order number), moments: {ordered, paid, sent, arrived: 'YYYY-MM-DD' or "
+            "'YYYY-MM-DDTHH:MM', tracking}, currency: 'EUR', shipping ('0' if free), fees, total, lines: [{kind: card|sealed|accessory, name, "
+            "quantity, code: 'TDE-EN001' or only the set, rarity, language, condition, first_edition, price: of one copy as text like '3.50', comment}]}"))],
+        options: Annotated[Optional[Dict[str, Any]], Field(description="As for import_start; arrived: false while it is on its way")] = None,
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """The confirmation of any other shop, read by you, into a draft. Not for Cardmarket: give its PDF or text to import_start.
+        Leave out what the confirmation does not name; never guess. Nothing is saved yet: show the user the draft and what is open, and call
+        import_save only when the user says so. The same order can be sent again: it stays one."""
+        r = await call("POST", "/imports/orders", json=given(order=order, options=options), request_id=request_id)
+        return changed(r, "Read into a draft; nothing is saved yet", draft=_draft(r.data), undo=None)
+
+    @tool(needs=("POST", "/imports/{import_id}/dates", "dates of orders"))
+    async def import_add_dates(
+        import_id: IMPORT_ID,
+        revision: REVISION,
+        base: Annotated[str, Field(description="`base` of the draft the user saw")],
+        request_id: REQUEST_ID = None,
+    ) -> Dict[str, Any]:
+        """The order is recorded already, and this document knows more (`order.new_dates`): when it was paid, sent, arrived, or the tracking code.
+        Adds only that, no cards and no costs."""
+        r = await call("POST", f"/imports/{seg(import_id)}/dates", json={"revision": revision, "base": base}, request_id=request_id)
+        return changed(r, "Added dates to an order that was there", dates=r.data["dates"], entry_id=r.data["entry_id"])
+
+    @tool(read_only=True, foreign=True, needs=("GET", "/money/sellers", "sellers"))
+    async def purchases_sellers(limit: LIMIT = 50, offset: OFFSET = 0) -> Dict[str, Any]:
+        """Whom the user ordered from, the last order first: orders, copies, spent, usual days until sent and in transit, copies that did not come.
+        null: not known. `alike`: ids of names that may be the same seller; the user decides that in OpenYuGi."""
+        data = (await call("GET", "/money/sellers")).data
+        return {**page(data["sellers"], "sellers", limit, offset), "alike": data["alike"], "orders_without_seller": data["orders_without_seller"]}
+
     @tool(read_only=True, needs=("GET", "/imports", IMPORTS))
     async def import_get(
         import_id: Annotated[Optional[str], Field(description="Omit to list the drafts, newest first")] = None,

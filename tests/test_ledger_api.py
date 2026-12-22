@@ -45,6 +45,7 @@ LEDGER_SCOPE_TABLE = {
     ("POST", "/api/v1/operations/{operation_id}/resolve"): "write",
     ("POST", "/api/v1/imports/{import_id}/commit"): "write",
     ("POST", "/api/v1/imports/{import_id}/dates"): "write",
+    ("POST", "/api/v1/imports/orders"): "write",
     ("GET", "/api/v1/imports/{import_id}/removals"): "read",
     ("GET", "/api/v1/imports/{import_id}/open-rows"): "read",
     ("GET", "/api/v1/imports"): "read",

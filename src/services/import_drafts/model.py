@@ -14,6 +14,7 @@ from src.services.sealed.products import ProductInput
 
 RowKind = Literal["card", "sealed", "accessory", "storage", "unread"]
 Mode = Literal["add", "replace", "subtract", "prices_only"]
+ORDERS = ("cardmarket_order", "shop_order")
 
 
 class _Stored(BaseModel):
@@ -92,7 +93,7 @@ class Row(_Stored):
         return self.quantity if self.priced_quantity is None else min(self.priced_quantity, self.quantity)
 
 
-Kind = Literal["cardmarket_order", "card_list", "csv", "collection_backup", "scan_export"]
+Kind = Literal["cardmarket_order", "shop_order", "card_list", "csv", "collection_backup", "scan_export"]
 
 
 class Order(_Stored):
@@ -161,7 +162,7 @@ class Draft(_Stored):
     revision: int = 1
     state: Literal["needs_columns", "ready", "committed"] = "ready"
     operation_id: Optional[str] = None  # what saved it, or its latest part
-    kind: str  # cardmarket_order, card_list, csv, collection_backup, scan_export
+    kind: str  # cardmarket_order, shop_order, card_list, csv, collection_backup, scan_export
     filename: str = ""
     size: int = 0
     sha256: str = ""

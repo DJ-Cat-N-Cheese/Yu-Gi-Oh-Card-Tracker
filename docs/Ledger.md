@@ -20,6 +20,8 @@ The rest of this page is for programs and developers.
 
 `data/ledger/journal.jsonl` holds one operation per line, with the complete new value of every record it changed. Lines are only ever added; the current state is the journal read from top to bottom. Undo adds an operation that puts the previous values back; undoing that undo brings the change back. Every operation is also written to the [history](History.md).
 
+Besides transactions, products and openings, the ledger holds `order_times` (when an order was ordered, paid, sent and arrived, under the id of the order; the day of the entry and the day it arrived count if somebody corrected them) and `seller` (names that a person joined or kept apart).
+
 Several processes may use one ledger. A writer locks `journal.jsonl.lock` from reading the latest state until its line is on disk; if the lock stays busy for 15 seconds, nothing is written and the request fails with an error.
 
 ### The file, and what happens if it is damaged
