@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef } from "react";
 
 import { useChoice } from "../../data/choice";
 import type { useAddressFilter } from "../../data/useAddressFilter";
@@ -25,7 +25,9 @@ export function useSort({ params, put, filter }: ReturnType<typeof useAddressFil
   const text = (searches === inAddress ? params.get("sort") : null) ?? (searches ? "" : last);
   const key = text.replace(/^-/, "");
   const known = Object.hasOwn(SORT_LABELS, key) && (key !== "relevance" || searches);
-  const sort: Sort = known ? { key: key as SortKey, descending: text.startsWith("-") } : sortBy(searches ? "relevance" : start);
+  const { key: by, descending }: Sort = known ? { key: key as SortKey, descending: text.startsWith("-") } : sortBy(searches ? "relevance" : start);
+  // The same object while the order is the same: with a new one the whole catalog is sorted again.
+  const sort = useMemo((): Sort => ({ key: by, descending }), [by, descending]);
   const set = (next: Sort) => {
     const order = `${next.descending ? "-" : ""}${next.key}`;
     put({ sort: searches ? order : undefined });

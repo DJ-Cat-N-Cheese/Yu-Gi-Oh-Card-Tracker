@@ -4,6 +4,8 @@ import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "../storage/helpers";
 
+declare const process: { platform: string };
+
 const main = (page: Page) => page.locator("main");
 const button = (page: Page, name: string | RegExp) => main(page).getByRole("button", { name, exact: true });
 const toast = (page: Page, text: string | RegExp) => page.locator(".toast").filter({ hasText: text });
@@ -423,7 +425,7 @@ test("with a mouse: the right button adds one and takes one out, and so does dra
 });
 
 test("1st edition and the order of the cards are remembered", async ({ page }) => {
-  test.slow(); // three times a page full of pictures: 3 seconds on a Mac, up to 90 in WebKit on the computers of GitHub
+  if (process.platform === "linux") test.setTimeout(240_000); // WebKit there needs over a second to draw this page once, and this test has many steps
   await stored(page, "Kept", []);
   await openSignedIn(page, "/add");
   await button(page, "Change").click();
@@ -467,4 +469,36 @@ test("the order of the added copies and what is changed together are remembered"
   await expect(form.getByLabel("Language")).toHaveValue("DE");
   await expect(form.getByLabel("Condition").locator("option:checked")).toHaveText("Keep");
   await expect(form.getByLabel("Storage").locator("option:checked")).toHaveText("Blue");
+});
+
+test("the whole catalog is sorted once for a new order, and not at all for a window that opens", async ({ page }) => {
+  await page.addInitScript(() => {
+    const count = window as unknown as { sorted: number };
+    count.sorted = 0;
+    // oxlint-disable-next-line typescript/unbound-method -- called with its own array below
+    const { toSorted } = Array.prototype;
+    // oxlint-disable-next-line no-extend-native -- only in this page: long lists that are sorted are counted
+    Array.prototype.toSorted = function <T>(this: T[], ...order: [((a: T, b: T) => number)?]) {
+      if (this.length > 200) count.sorted += 1;
+      return toSorted.apply(this, order as never) as T[];
+    };
+  });
+  // Other tests change prices and collections meanwhile. News of that would rightly sort everything again.
+  await page.routeWebSocket("**/api/v1/live", () => undefined);
+  const sorted = () => page.evaluate(() => (window as unknown as { sorted: number }).sorted);
+  await stored(page, "Once", []);
+  await openSignedIn(page, "/add");
+  await expect(main(page).getByRole("status").first()).toContainText("printings");
+  await page.waitForLoadState("networkidle");
+  const before = await sorted();
+  expect(before).toBeGreaterThan(0);
+  await button(page, "Change").click();
+  await dialog(page, "New copies").getByRole("button", { name: "Done" }).click();
+  await expect(dialog(page, "New copies")).toBeHidden();
+  expect(await sorted()).toBe(before);
+  await button(page, "Sort: Name").click();
+  await page.getByRole("menu").getByText("Price", { exact: true }).click();
+  await expect(button(page, "Sort: Price")).toBeVisible();
+  await remembered(page, '"add.sort":"-price"');
+  expect(await sorted()).toBe(before + 2); // by price, and once more to put equal printings together
 });
