@@ -620,3 +620,11 @@ test("a copy can get a set code and a rarity that the catalog does not have", as
   await expect(copies(page)).not.toContainText("ZZZZ-EN999");
   await expect(copies(page)).toContainText(first.set_code);
 });
+
+test("an answer that never comes does not hide the copies for good", async ({ page }) => {
+  await start(page);
+  await page.route(/\/api\/v1\/collections$/, () => undefined); // taken, and never answered
+  await page.goto(`/cards/${CARD}`);
+  await expect(page.getByText("Loading your copies")).toBeAttached();
+  await expect(copies(page)).toBeVisible({ timeout: 8000 });
+});
