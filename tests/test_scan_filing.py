@@ -206,6 +206,14 @@ def test_a_product_still_marked_as_closed_is_asked_about_once(box):
     box.desk.scan(tde("a"))
     [closed] = box.filer.still_closed()
     assert closed.product_id == product and closed.item_ids == ("a",) and states(box) == {"a": ("ready", None)}
+
+    class FiledMeanwhile(list):
+        def __iter__(self):
+            box.filer._closed["later"] = []
+            return super().__iter__()
+
+    box.filer._closed["a"] = FiledMeanwhile(box.filer._closed["a"])
+    assert box.filer.still_closed() == [closed]  # a page asks while another card is filed
     box.session.update_settings({"not_from": [product]})
     box.desk.work()
     assert box.filer.still_closed() == []
