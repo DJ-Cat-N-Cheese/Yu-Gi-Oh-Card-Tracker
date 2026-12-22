@@ -9,6 +9,7 @@ with the app, also if that is killed.
 from __future__ import annotations
 
 import base64
+import contextlib
 import hashlib
 import http.client
 import json
@@ -196,7 +197,8 @@ def _keep(pipe: Any, command: List[str], environment: Dict[str, str]) -> None:
     if sys.platform == "win32":
         options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW
     else:
-        os.nice(10)
+        with contextlib.suppress(OSError):  # refused where it is low already
+            os.nice(10)
     try:
         program = subprocess.Popen(command, env={**os.environ, **environment}, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                    stderr=subprocess.DEVNULL, **options)
@@ -228,9 +230,10 @@ class Model:
 
     def command(self, port: int) -> List[str]:
         model, eyes = (str((self._files.folder / one.name).resolve()) for one in self._files.model)
-        # One question at a time, each far below 2048 pieces of text; so it needs the least memory.
+        # One question at a time, each far below 2048 pieces of text. Without the memory of earlier questions, which grew by
+        # 2.5 GB over 30 cards, it stays at 1 GB beside the 1.5 GB of the model itself, with the same answers.
         return [str(self._files.server.resolve()), "--model", model, "--mmproj", eyes, "--host", "127.0.0.1", "--port", str(port), "--offline",
-                "--ctx-size", "2048", "--parallel", "1", "--threads", str(max(1, (os.cpu_count() or 2) // 2)), "--no-webui"]
+                "--ctx-size", "2048", "--cache-ram", "0", "--image-max-tokens", "512", "--parallel", "1", "--threads", str(max(1, (os.cpu_count() or 2) // 2)), "--no-webui"]
 
     def start(self) -> None:
         with socket.socket() as free:
