@@ -1,10 +1,14 @@
 import { expect, type Page } from "@playwright/test";
 
-import { test } from "../quiet";
+import { alone, WAITS } from "../lock";
+import { test as base } from "../quiet";
 import { addScan } from "../card/helpers";
 import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
 
 declare const process: { pid: number; env: Record<string, string | undefined> }; // no Node types are installed
+
+/** One at a time: a question of another test that comes in during a press moves the rows, and the press is lost. */
+const test = base.extend<{ questions: void }>({ questions: [({ page }, use) => alone(page, "Tests of the questions", use), WAITS] });
 
 let made = 0;
 const CARDS: Record<string, number> = { "chromium-390": 1160, "chromium-820": 1180, "chromium-1440": 1200, "webkit-390": 1220, "webkit-1440": 1240 };

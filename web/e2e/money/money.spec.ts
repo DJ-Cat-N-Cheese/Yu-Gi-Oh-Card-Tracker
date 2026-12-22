@@ -316,13 +316,15 @@ test("copies in two places: the one that is chosen leaves the collection", async
   const file = await withCopies(page, 2);
   await send(page, "POST", `/collections/${encodeURIComponent(file)}/batch`, { operations: [{ op: "add", card_id: 1002, variant_id: "v2-0", set_code: "DS12-EN002", rarity: "Super Rare", quantity: 1 }] });
   const buyer = ownName("Buyer");
-  await record(page, { type: "buy", date: "2026-02-12", counterparty: ownName("Shop"), lines: [line(2, 1, "3.00")] });
+  const seller = ownName("Shop");
+  await record(page, { type: "buy", date: "2026-02-12", counterparty: seller, lines: [line(2, 1, "3.00")] });
   await open(page, buyer);
   await button(page, "Add entry").click();
   const window = dialog(page, "Add entry");
   await kind(window, "Sold");
   await chooseCard(window, page, "Silent Dragon 2", "DS12-EN002, Super Rare");
   await window.getByLabel("Received", { exact: true }).fill("5");
+  await window.getByRole("radio", { name: new RegExp(`bought 12 Feb 2026 from ${seller}`) }).check(); // other tests sell this card too
   const place = window.getByRole("combobox", { name: "From" });
   await expect(place.getByRole("option")).toHaveCount(2);
   await place.selectOption({ label: (await place.getByRole("option", { name: /Blue Binder/ }).textContent())! });
