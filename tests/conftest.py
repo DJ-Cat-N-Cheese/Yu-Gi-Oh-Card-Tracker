@@ -2,6 +2,7 @@ import importlib
 import importlib.util
 import os
 import pkgutil
+import random
 import shutil
 import socket
 import sys
@@ -50,6 +51,21 @@ def _load_old_pages():
         importlib.import_module(module.name)
 
 
+def pytest_collection_modifyitems(items):
+    """``OPENYUGI_TEST_ORDER=7``: the files, and the tests in each, in a random order that is the same for the same number."""
+    seed = os.environ.get("OPENYUGI_TEST_ORDER")
+    if seed:
+        order = random.Random(seed)
+        files = {}
+        for item in items:
+            files.setdefault(item.path, []).append(item)
+        groups = list(files.values())
+        order.shuffle(groups)
+        for group in groups:
+            order.shuffle(group)
+        items[:] = [item for group in groups for item in group]
+
+
 def pytest_unconfigure(config):
     """Restore original working directory and remove the temporary test workspace."""
     original_cwd = getattr(config, "_openyugi_original_cwd", None)
@@ -62,15 +78,34 @@ def pytest_unconfigure(config):
 
 
 @pytest.fixture(autouse=True, scope="module")
-def no_choices_of_another_file(request):
-    """The collection that the tests of one file opened must not decide where the cards of the next file go."""
-    choices = os.path.join(request.config._openyugi_isolated_cwd, "data", "preferences.json")
-    if os.path.exists(choices):
-        os.remove(choices)
+def nothing_left_by_a_file(request):
+    """Also what the fixtures of a whole test file made."""
+    from tests.nothing_left import Memory, nothing_left
+
+    with nothing_left(request.config._openyugi_isolated_cwd, Memory()):
+        yield
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _memory(nothing_left_by_a_file):
+    """Filled by the first test, after the fixtures of the file."""
+    return []
 
 
 @pytest.fixture(autouse=True)
-def no_waiting_between_requests(monkeypatch, request):
+def nothing_left_by_a_test(request, _memory):
+    """Every test starts with an empty data folder and services that remember nothing. The folder is the same one for all,
+    because some modules take its address when they are loaded. Has to come before ``monkeypatch``, to be undone after it."""
+    from tests.nothing_left import Memory, nothing_left
+
+    if not _memory:
+        _memory.append(Memory())
+    with nothing_left(request.config._openyugi_isolated_cwd, _memory[0]):
+        yield
+
+
+@pytest.fixture(autouse=True)
+def no_waiting_between_requests(nothing_left_by_a_test, monkeypatch, request):
     """Requests to a source are spaced; tests replace the request and need not wait."""
     if "real_spacing" not in request.fixturenames:
         monkeypatch.setattr("src.services.sources.SPACING.wait", lambda _: 0.0)
