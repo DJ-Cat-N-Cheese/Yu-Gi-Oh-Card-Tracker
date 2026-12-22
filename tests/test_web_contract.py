@@ -38,6 +38,8 @@ OPEN_PARTS = {
     "GET /api/v1/db/sets/{set_code}": {".cards[]", ".set"},
     "GET /api/v1/history/status": {".storage"},
     "GET /api/v1/live/poll": {".events[].data"},  # a part of it per topic: web/src/data/live.ts
+    "GET /api/v1/preferences": {".choices"},  # each page checks its own: web/src/data/choice.ts
+    "PATCH /api/v1/preferences": {".choices"},
     "GET /api/v1/prices/history": {"[].points[].x"},
     "GET /api/v1/prices/latest": {"[].point.x"},
     "GET /api/v1/updates": {".jobs[].result"},
