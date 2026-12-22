@@ -115,20 +115,23 @@ export function LineEditor({ line, type, library, about, collection, isSaving, i
               {products.data?.map(({ product: one }) => <option key={one.id} value={one.id}>{one.name}</option>)}
             </Select>
           )
-        ) : library ? <PrintingPicker library={library} start={start} onChoose={(one) => { setPrinting(one); setProblem(undefined); }} /> : <Loading lines={2} label="Loading the cards" />}
+        ) : library ? <PrintingPicker library={library} start={start} onChoose={(one) => { setPrinting(one); setProblem(undefined); }} /> : (
+          // As high as the field that comes, so that the window does not move under a finger.
+          <div className="field"><span aria-hidden="true">Card</span><div className="input money-waits"><Loading lines={1} label="Loading the cards" /></div></div>
+        )}
       <div className="money-pair">
         {line.reason !== "refund" && <TextField label="Copies" inputMode="numeric" autoComplete="off" {...count.props} />}
         <AmountField label={quantity > 1 ? `${words} for all ${copies(quantity)}` : words} hint={type === "adjust" || isSale ? undefined : "Empty: not known"} {...paid.props} />
       </div>
-      {type === "buy" && kind === "card" && library && (
+      {type === "buy" && kind === "card" && (
         <div className="money-three">
           <Select label="Language" value={language} onChange={({ target }) => setLanguage(target.value)}>
             <option value="">Not said</option>
-            {library.vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
+            {library?.vocabulary.languages.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
           </Select>
           <Select label="Condition" value={condition} onChange={({ target }) => setCondition(target.value)}>
             <option value="">Not said</option>
-            {library.vocabulary.conditions.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
+            {library?.vocabulary.conditions.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
           </Select>
           <Select label="Edition" value={edition} onChange={({ target }) => setEdition(target.value)}>
             <option value="">Not said</option>
@@ -161,9 +164,11 @@ function useSale({ line, item, quantity, cents, about, collection, isSaving, isU
   // From Save until its result is known, what was chosen from stays as it was: what is gone since is most likely this
   // very sale, and only the same request again is not done twice. Who changes the form gets the present state.
   const isSent = isSaving || isUnknown;
-  const [sent, setSent] = useState<string>();
-  if (isSent !== (sent !== undefined)) setSent(isSent ? JSON.stringify(question) : undefined);
-  const { data, error, isFetching } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent !== JSON.stringify(question) });
+  const asks = JSON.stringify(question);
+  const [sent, setSent] = useState<{ asks: string; data: Schemas["SaleOptionsOut"] | undefined }>();
+  const { data: loaded, error, isFetching } = useQuery({ ...saleOptionsQuery(question), enabled: enabled && sent?.asks !== asks });
+  if (isSent !== (sent !== undefined)) setSent(isSent ? { asks, data: loaded } : undefined);
+  const data = sent?.asks === asks ? sent.data : loaded; // also if an answer still comes that was asked for before Save
   const asked = JSON.stringify([item?.kind, item?.key, item?.facets?.["language"], about.date, quantity, collection]);
   const untouched = line.id !== null && item === line.item && quantity === line.quantity;
   const kept = { sources: line.sources, unknown: line.unknown, takes: line.takes };

@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences } from "../app/helpers";
 import { CARD, printingsOf, type TestPrinting } from "../card/helpers";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -223,6 +223,32 @@ test("by card, only copies from this set count, and the others are named", async
   await expect(page).toHaveURL(/by=card/);
   await expect(page.locator(".sets-hero")).toContainText("1 more owned from other sets");
   await expect(chip(page, "Owned 0")).toBeVisible();
+});
+
+test("prices whose version just ended are loaded again without a word, and nothing moves", async ({ page }) => {
+  const { other } = await start(page);
+  const [asked, answer] = [later(), later()];
+  let manifests = 0;
+  await page.route("**/api/v1/app/manifest", async (route) => {
+    if (++manifests > 1) {
+      asked.resolve();
+      await answer.promise;
+      return route.continue();
+    }
+    const now = await route.fetch();
+    const manifest = (await now.json()) as { prices: object };
+    // The first one names prices that the server no longer has.
+    return route.fulfill({ response: now, json: { ...manifest, prices: { ...manifest.prices, version: "0".repeat(16) } } });
+  });
+  await page.goto(`/sets/${other}`);
+  await asked.promise;
+  const choice = page.getByRole("group", { name: "Show" });
+  await expect(choice).toBeVisible();
+  const before = await choice.boundingBox();
+  await expect(page.getByText("The prices could not be loaded")).toHaveCount(0);
+  answer.resolve();
+  await expect(wall(page).filter({ hasText: "€" }).first()).toBeVisible();
+  expect(await choice.boundingBox()).toEqual(before);
 });
 
 test("the plus on a missing card leads to adding exactly this printing", async ({ page }) => {

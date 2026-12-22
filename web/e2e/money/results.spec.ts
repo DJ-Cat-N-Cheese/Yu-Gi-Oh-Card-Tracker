@@ -1,7 +1,7 @@
 import { expect as plain, type Page } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { line, message, ownName, record, send } from "./helpers";
 
@@ -202,6 +202,18 @@ test("an opening amount for one collection is never shared over all of them when
   const window = page.getByRole("dialog", { name: "Opening amount" });
   await window.getByLabel("Paid for all of them, about").fill("10");
   await expect(window.getByText("What each copy gets (2)")).toBeVisible();
+  // The figures come before the list of the collections, and already know no copies in this one.
+  const figures = await results(page, `group_by=area&limit=25&held_only=true&collection=${encodeURIComponent(file)}`);
+  figures.totals.unknown.copies_held = 0;
+  const isTold = later();
+  await page.route("**/api/v1/ledger/results?*collection=*", async (route) => {
+    await route.fulfill({ json: figures });
+    setTimeout(isTold.resolve, 300);
+  });
+  await page.route("**/api/v1/collections", async (route) => {
+    await isTold.promise;
+    return route.continue();
+  });
   await send(page, "DELETE", `/collections/${encodeURIComponent(file)}`);
   await expect(window.getByText(`'${file.replace(".json", "")}' was deleted`)).toBeVisible();
   let saved = 0;
