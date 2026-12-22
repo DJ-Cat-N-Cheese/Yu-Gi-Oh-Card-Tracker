@@ -40,7 +40,6 @@ def compare_by(game: str, printing: Callable[["ItemRef"], str]) -> None:
 
 class ItemRef(_Record):
     """What a line is about. ``kind``, ``game`` and ``key`` identify it; the ledger never looks inside.
-    Whether two are the same is asked of the game, see :func:`compare_by`.
 
     ``facets`` narrow it (condition, language, ...): two refs are compatible unless both
     name a facet with different values. ``label`` and ``info`` are for people only.
@@ -59,6 +58,7 @@ class ItemRef(_Record):
         return value or DEFAULT_GAME  # entries saved without a game mean the only one there was
 
     def same_item(self, other: "ItemRef") -> bool:
+        """Equal keys, or the same to the game; see :func:`compare_by`."""
         return (self.kind, self.game, self.key) == (other.kind, other.game, other.key) or self.identity == other.identity
 
     @property

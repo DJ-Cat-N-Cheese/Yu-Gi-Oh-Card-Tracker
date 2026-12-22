@@ -229,7 +229,13 @@ class Draft:
             quick = update_book(self._service.book(), self.transactions(), self.pulls(), self.holds(), touched)
             if quick is not None:
                 return quick
-        return build_book(self.transactions(), self.pulls(), self.holds())
+        try:
+            lots = self._service.book().lots
+        except LedgerError:  # this change may be the one that puts it right
+            lots = {}
+        stored = {(line.item.key, source.lot, lots[source.lot].item.key) for tx in self._service._parsed("tx", Transaction).values()
+                  for line in tx.lines if line.item for source in line.sources if source.lot in lots}
+        return build_book(self.transactions(), self.pulls(), self.holds(), stored)
 
 
 class LedgerService:
@@ -767,11 +773,6 @@ class LedgerService:
                 continue
             before = previous.get(line.id)
             if given.sources is not None:
-                kept = {source.lot for source in before.sources} if before else set()
-                for source in line.sources:
-                    lot = None if source.lot in kept else draft.book().lots.get(source.lot)
-                    if lot is not None and not line.item.same_item(lot.item):
-                        raise LedgerError([f"{line.item.label or line.item.key}: {lot.id} is a different item ({lot.item.label or lot.item.key})"])
                 if sells and given.unknown_quantity is None:
                     line.unknown_quantity = max(0, line.quantity - sum(s.quantity for s in line.sources))
             elif before and before.item and given.unknown_quantity is None and before.quantity == line.quantity \

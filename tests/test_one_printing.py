@@ -146,6 +146,13 @@ def test_the_book_still_adds_up_when_the_catalog_changes(world, lines):  # noqa:
     assert sum(lot.used for lot in world.ledger.book().lots.values()) == 1
 
 
+def test_a_purchase_cannot_become_another_printing_under_its_sale(world):  # noqa: F811
+    done = buy(world, LISTED)
+    world.ledger.record(tx("sell", {"item": IN_FILE.item(), "quantity": 1, "amount": "9.00"}, date="2026-10-05"))
+    with pytest.raises(ValueError, match="different item"):
+        world.ledger.update(done.result["id"], tx("buy", {"id": "1", "item": GERMAN.item(), "quantity": 2, "amount": "20.00"}, date="2026-10-03"))
+
+
 def test_a_corrected_card_takes_its_purchase_along(world):  # noqa: F811
     buy(world, GERMAN)
     put(world, (GERMAN_IN_FILE, 2))
