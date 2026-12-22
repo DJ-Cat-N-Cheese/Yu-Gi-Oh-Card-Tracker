@@ -1164,8 +1164,12 @@ def test_a_language_is_proposed_only_from_what_was_read(tmp_path, code, text, la
     assert (proposal.set_code, proposal.language, proposal.complete) == (code, language, language is not None)
 
 
-def test_a_code_that_contradicts_the_text_is_not_proposed_as_complete(tmp_path):
+def test_where_code_and_text_disagree_about_the_language_it_is_asked(tmp_path, table):
     assert not suggested(tmp_path, "TSTA-DE001", sets=("TSTA-DE001",)).proposal.complete
+    session, reader, cards = table
+    reader.show("Lantern Keeper Ondra", LANTERN, "TSTA-DE001")
+    proposal = look(session, cards[10000001], "a", "b").proposal
+    assert (proposal.set_code, proposal.language, proposal.complete) == ("TSTA-DE001", None, False)
 
 
 def test_a_certain_card_and_an_unknown_code_have_no_proposal(table):
