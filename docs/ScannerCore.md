@@ -109,6 +109,10 @@ The small print network is optional; without it more cards end in review. It is 
 
 `engine.details()` gives the status for the page: `reader`, and `network` with `state` (`unknown`, `preparing`, `ready`, `missing`), `source` and `reason` (`not_installed`, `download_failed`, `checksum`, `failed`). After a failure it tries again after six hours or the next start of the app.
 
+### Why the older recognition is gone
+
+Until 2026 the artwork was compared with vectors of a YOLO network (Ultralytics), and EasyOCR read the text. In a comparison on 53 cards from camera recordings, in colour, the network's first choice was right for 1 card with the old crop and for 6 with a perfect one; plain gradient directions were right for 41 with that perfect crop. The network did find 20 of 21 catalog pictures among all of them, so it works, but not on camera pictures.
+
 ## Old saved scans
 
 `engine.match_crop(picture, card_id, owned)` finds the exact printing of one finished card picture. Only printings of that card are candidates, and the rules for "certain" are those of a live scan. Cards the user owns come first among the suggestions; owning a printing never makes it certain. A picture that shows another card than its file name says gives `other_card` and is not assigned. A missing first edition line is never proven, so scans without a readable one stay open.

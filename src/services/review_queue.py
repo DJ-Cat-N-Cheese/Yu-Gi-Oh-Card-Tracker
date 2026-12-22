@@ -2,7 +2,7 @@
 Pure-Python, Persistent, Non-Blocking Uncertainty Review Queue Service.
 
 Shared by both the Scanner (`source="scan"`) and Import Tools (`source="import"`).
-Zero dependency on NiceGUI, OpenCV, PyTorch, Ultralytics, EasyOCR, DocTR, or SciPy
+Zero dependency on NiceGUI, OpenCV, PyTorch, DocTR, or SciPy
 so it runs deterministically in lightweight CI and headless tests.
 """
 

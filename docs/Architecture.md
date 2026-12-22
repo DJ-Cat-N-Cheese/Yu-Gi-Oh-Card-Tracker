@@ -156,9 +156,9 @@ The application includes authenticated `/api/v1` endpoints for collection listin
 
 ## Scanner threading model
 
-The `ScannerManager` performs processing on a dedicated worker thread. It places requests on a queue and emits lifecycle events; consumers read those events from the queue. This is the concrete application of implementation rule 6, and it is why the scanner never blocks the event loop even while running heavy computer-vision models.
+Recognition runs in a process of its own (`ScanEngine`), which the scan session (`src/services/scan_session.py`) asks from its worker thread. So neither the event loop nor a crash of the text reader stops the server. `src/services/scan_core.py` is the only place that knows the core; the photo scan of the API shares its engine.
 
-For the full scanner pipeline, matching algorithm, and Debug Lab reference, see [Card Scanning](CardScanning.md).
+See [Card scanning](CardScanning.md) for using it and [Scanner core](ScannerCore.md) for how it decides.
 
 ## Collection data model
 

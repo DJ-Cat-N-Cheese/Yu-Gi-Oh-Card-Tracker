@@ -16,11 +16,11 @@ if not (web_app / 'index.html').is_file():
 
 native = []
 if sys.platform == "darwin":
-    for source, folder in (("vision_reader", "src/services/scanner"), ("text_reader", "src/services/scanner/core")):
-        helper = Path("build") / source
-        helper.parent.mkdir(exist_ok=True)
-        subprocess.run(["xcrun", "swiftc", "-O", f"{folder}/{source}.swift", "-o", str(helper)], check=True)
-        native.append(f"--add-binary={helper}{os.pathsep}{folder}")
+    source, folder = "text_reader", "src/services/scanner/core"
+    helper = Path("build") / source
+    helper.parent.mkdir(exist_ok=True)
+    subprocess.run(["xcrun", "swiftc", "-O", f"{folder}/{source}.swift", "-o", str(helper)], check=True)
+    native.append(f"--add-binary={helper}{os.pathsep}{folder}")
 
 logger.info('Starting PyInstaller build for OpenYuGi')
 PyInstaller.__main__.run([

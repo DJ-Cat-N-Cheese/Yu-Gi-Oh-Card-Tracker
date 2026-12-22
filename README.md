@@ -81,13 +81,11 @@ OpenYuGi is a full workshop, not a single tool. Here is what lives inside — ea
 
 ### 📷 Webcam scanner (beta)
 
-- Capture a card in the browser and process it entirely locally.
-- Detect and flatten card boundaries using classic OpenCV or experimental YOLO preprocessing.
-- Run EasyOCR and/or DocTR against the warped card.
-- Detect likely set codes, names, edition text, rarity information, and card art.
-- Compare art against an index built from `data/images/`.
-- Pause for manual resolution when competing matches are too close.
-- Inspect intermediate images, OCR output, confidence, and pipeline steps in the Debug Lab.
+- Scan card after card with the camera; everything is recognised on your own computer.
+- Read the name, set code, edition and language, and match the artwork with `data/images/`.
+- Enter a card by itself only if everything about its printing is certain.
+- Ask about the rest in Review, the most likely answer first.
+- Needs a Mac for now: Windows and Linux have no text reader yet.
 
 > The scanner is an assistive **beta** feature, not a guarantee of printing-level identification. Confirm ambiguous or valuable cards before committing them to a collection.
 
@@ -101,7 +99,7 @@ OpenYuGi is a full workshop, not a single tool. Here is what lives inside — ea
 - **An internet connection** for the initial card database download, image downloads, banlist refreshes, pricing data, and Yugipedia imports.
 - **Additional disk space** if you download the full image cache, especially high-resolution images.
 
-The scanner dependencies are included in `requirements.txt`. A CUDA-capable GPU can improve some model workloads but is not required. OpenYuGi uses EasyOCR and DocTR; it does **not** use Tesseract.
+The scanner dependencies are included in `requirements.txt`. No graphics card is needed. Text is read by macOS itself; there is no reader for Windows and Linux yet. Tesseract is **not** used.
 
 > 🐣 New to Python or the command line? The [Cross-Platform Beginner Tutorial](docs/Cross%E2%80%91Platform%20Beginner%20Tutorial%20to%20Run%20Yu%E2%80%91Gi%E2%80%91Oh%E2%80%91Card%E2%80%91Tracker%20on%20Windows%2C%20macOS%2C%20and%20Ubuntu%20Using%20Conda.md) walks through a full Conda setup on Windows, macOS, and Ubuntu step by step, and there is a printable [beginner guide](docs/openyugi_beginner_guide.pdf) too.
 
@@ -146,7 +144,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Torch, OCR, OpenCV, and Ultralytics make this a relatively large environment, so a longer install time and download size are normal. ☕
+Torch and OpenCV make this a relatively large environment, so a longer install time and download size are normal. ☕
 
 ### 4. Run OpenYuGi
 
@@ -255,29 +253,25 @@ Scanner accuracy depends more on your capture environment than on any single mod
 4. Avoid direct reflections from sleeves and foil patterns.
 5. Grant camera permission to the browser and close other applications using the camera.
 
-A light background can work well with the preprocessing mode optimized for light surfaces; a dark playmat can work better for light card borders. Use the Debug Lab to see which choice produces a clean contour on your hardware.
-
-### How it processes a card
+### How it recognises a card
 
 ```text
-Browser capture
+Picture from the camera
     ↓
-Edge or YOLO card detection
+Text recognition: name and effect text
     ↓
-Perspective correction and region extraction
+The artwork from the catalog is found in the picture
     ↓
-EasyOCR / DocTR text recognition
+The lower part of the card is straightened and read again
     ↓
-Edition, rarity, type, and art analysis
+Set code, rarity, edition and language, with all pictures of the card together
     ↓
-Heuristic candidate scoring
-    ↓
-Automatic result or ambiguity dialog
+Ready, or a question in Review
 ```
 
-Processing runs on a dedicated worker thread so the UI never blocks, and the **Debug Lab** lets you compare preprocessing modes, OCR engines, and matching thresholds while inspecting every intermediate image.
+This runs in a process of its own, so the app stays quick meanwhile.
 
-📖 The full walkthrough — hardware tips, the weighted matching algorithm, Debug Lab controls, and scanner-specific troubleshooting — lives in the [Card Scanning guide](docs/CardScanning.md).
+📖 More in the [Card scanning guide](docs/CardScanning.md) and, for how it decides, in [Scanner core](docs/ScannerCore.md).
 
 ## 💾 Local data, backups, and offline use
 
@@ -512,9 +506,8 @@ A synchronous file operation, network request, or CPU-heavy task is probably run
 
 - Make the full card visible with a contrasting, uncluttered background.
 - Reduce sleeve and foil glare with diffuse side lighting.
-- Check the contour and warped-card output in Debug Lab.
-- Compare classic and YOLO preprocessing.
-- Confirm OCR/model dependencies imported successfully.
+- Go near enough that you can read the set code in the picture.
+- On Windows and Linux there is no text reader yet; the scan page says so.
 </details>
 
 <details>
@@ -541,7 +534,7 @@ The README is the front door; these guides are the rooms. 🚪
 | [Bulk Add](docs/BulkAdd.md) | High-volume collection entry and batch editing |
 | [Import Tools](docs/ImportTools.md) | JSON, Cardmarket, and collection-merge imports |
 | [Database Editor](docs/DBEditor.md) | Local metadata and custom card/set maintenance |
-| [Card Scanning](docs/CardScanning.md) | Scanner workflow, Debug Lab, and pipeline details |
+| [Card Scanning](docs/CardScanning.md) | Using the scanner, what it asks and what helps |
 | [Settings](docs/Settings.md) | Preferences and data downloads |
 | [History](docs/History.md) | Audit log of every change, its filters and API |
 | [FAQ and troubleshooting](docs/FAQ_Troubleshooting.md) | Additional operating and scanner help |

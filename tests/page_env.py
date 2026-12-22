@@ -17,7 +17,7 @@ from src.core.models import (ApiCard, ApiCardImage, ApiCardSet, Collection, Coll
 from src.core.persistence import PersistenceManager
 from src.core.utils import generate_variant_id
 from src.services import collection_autosave
-from src.ui import (browse_sets, bulk_add, collection, collection_saving, import_tools, save_conflict, scan, storage)
+from src.ui import (browse_sets, bulk_add, collection, collection_saving, import_tools, save_conflict, storage)
 from src.ui.components import single_card_view
 
 CODE = "TST-EN001"
@@ -91,7 +91,7 @@ def pages(tmp_path, monkeypatch):
     fakes = {"persistence": pm, "changelog_manager": log, "ui": ui, "ygo_service": catalog, "config_manager": config,
              "run": SimpleNamespace(io_bound=_in_thread), "io_bound": _in_thread, "audit_io_bound": _in_thread,
              "image_manager": MagicMock(ensure_image=AsyncMock(), ensure_flag_image=AsyncMock())}
-    for module in (browse_sets, bulk_add, collection, collection_saving, import_tools, save_conflict, scan, storage,
+    for module in (browse_sets, bulk_add, collection, collection_saving, import_tools, save_conflict, storage,
                    single_card_view):
         for name, fake in fakes.items():
             if hasattr(module, name):

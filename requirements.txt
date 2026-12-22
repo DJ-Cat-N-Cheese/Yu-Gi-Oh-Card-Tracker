@@ -10,12 +10,10 @@ requests
 aiohttp>=3.12
 aiofiles
 Pillow
-opencv-python-headless<4.10
-opencv-contrib-python<4.10
-langdetect
+# The only OpenCV package: docTR asks for this one, and it contains SIFT. Several of them overwrite each other.
+opencv-python>=4.8,<4.10
 pypdf
-easyocr
-ultralytics
+# Only to make the small print network once on this computer (docs/ScannerCore.md).
 python-doctr[torch]
 numpy<2
 orjson

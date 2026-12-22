@@ -224,40 +224,32 @@ and answers `{server_id, seq, resync, events}`.
 
 ## Photo scan
 
-Identify a card from one photo with the same pipeline as the Scan page (card detection, OCR of name,
-set id and passcode, YOLO art match), then add the chosen printing.
+Identify a card from one photo with the recognition of the scan page, then add the chosen printing. The
+card on the table and the list of the scan session are left alone.
 
-- `GET /scan/status` (read): `{"available", "missing", "message"}`. The scanner's dependencies
-  (OpenCV, PyTorch, EasyOCR, docTR, Ultralytics, langdetect) are optional; without them every `POST /scan`
-  answers `503` with this object instead of failing. When available it also reports `models_loaded`
-  and `art_index` (`ready`, `items`, `building`, `progress`). The status never loads the models: they
-  load on the first scan and unload after `OPENYUGI_SCANNER_IDLE_UNLOAD_SECONDS` (default 600) without
-  one. The art index is built in the background on the first scan and updated with new or changed
-  images (by file and mtime) at most every 10 minutes; until it is ready, scans still work from OCR,
-  without the art match, and each scan response says so in `art_index` (`ready`, `building`). An
-  artwork match alone proposes a card only when it is strong (similarity 0.60 or more); weaker
-  matches only support a card that the name, set code or passcode already found.
+- `GET /scan/status` (read): `{"available", "missing", "message", "state", "reader"}`. Without OpenCV, or on
+  a computer without a text reader (Windows and Linux for now), `POST /scan` answers `503` with the
+  reason. Asking for the status starts nothing.
 - `POST /scan?rotation=0|90|180|270&max_candidates=5` (write): the photo as the multipart field
   `file`, the raw body (`Content-Type: image/jpeg`), or JSON `{"image_base64": "..."}` (a `data:` URL
   prefix is accepted). JPEG, PNG or WebP, at most 10 MB (`413`; as base64 the request body is capped,
   so about 7.5 MB of image), at most 40 megapixels (`413`; read from the image header before any
   decoding, so a small file that expands to a huge image is refused cheaply) and at least 64 px per
-  side (`422`); other types give `415`. One scan runs at a time, shared with the Scan page; a request
-  that waits longer than 60 s gets `503`, a scan over 120 s `504`.
-  The answer has `scan_id`, `card_detected`, `best` and up to `max_candidates` ranked `candidates`,
-  each with `rank`, `card_id`, `name`, `set_code`, `rarity`, `image_id`, `variant_id`, `language`,
-  `first_edition`, `score`, `confidence` (0 to 1) and `why` (the evidence: OCR'd name, set id,
-  passcode, art match). `confidence` is about the card's identity; same-art printings of one card
-  share it, and whether the printing is certain is given by `ambiguous`. A name read only
-  approximately (an OCR slip) is labelled "fuzzy name" in `why`, scores lower and, when another
-  real card name is just as close or no artwork confirms it, makes the scan `ambiguous`. Artwork
-  similarity below 0.75 is labelled "weak art similarity". It also has `overall_confidence`, `auto_accept`, `ambiguous`,
-  `review_reason`, the OCR text, `seconds`, `photo_stored: false` and `expires_in_seconds`.
-  Nothing is added to a collection.
+  side (`422`); other types give `415`. One picture is read at a time, shared with the scan page. While
+  text recognition gets ready or is paused there is a `503` with `Retry-After`; a scan over 120 s gives `504`.
+  The answer has `scan_id`, `card_detected`, `best` and up to `max_candidates` ranked `candidates`, each
+  with `rank`, `card_id`, `name`, `set_code`, `rarity`, `image_id`, `variant_id`, `language`,
+  `first_edition`, `confidence` and `why` (what was read or matched). `auto_accept` is true only if
+  everything about the printing is certain; then there is one candidate. Otherwise `open_questions` names what a
+  person has to say (`review_reason` is the first of it), and `language` and `first_edition` are `null`
+  if the photo does not show them clearly. `read_code` is a clearly printed set code the catalog does
+  not have. `confidence` is 1 if the artwork or the set code confirmed the card and 0.5 if only its name was
+  read; it says nothing about the printing. Also `ambiguous`, `seconds`, `photo_stored: false` and
+  `expires_in_seconds`. Nothing is added to a collection.
 - `POST /scan/{scan_id}/commit` (write): `{"collection": "main.json", "rank": 1, "quantity": 1,
   "condition": "Near Mint", "language": null, "first_edition": null, "storage_location": null}`
   adds that candidate through the same code as `POST /collections/{f}/cards`. Language and edition
-  default to what the scan read. It is recorded in the history as one operation with source `scan`,
+  default to what the scan read; if that was `null`, send them, otherwise the answer is `422`. It is recorded in the history as one operation with source `scan`,
   `via: api` and the key as actor. Unknown or expired `scan_id` gives `404`; a `rank` beyond the
   candidates gives `400`; an invalid field (for example `condition`) gives `422` naming it.
   Commits are idempotent per scan: repeating the same request (a retry after a timeout) returns the
@@ -267,12 +259,10 @@ set id and passcode, YOLO art match), then add the chosen printing.
 Retention: the photo is never stored or logged. It is decoded in memory and dropped when the scan
 ends. (While a multipart request is parsed, the web server may buffer a part over 1 MB in an
 anonymous temporary file that is closed and removed with the request; send the raw body or base64
-to avoid that.) Only the scan's text result (candidates, OCR text) is kept, in memory, for 30
+to avoid that.) Only the scan's result (the candidates) is kept, in memory, for 30
 minutes (at most 200 scans) so it can be committed, and it is gone on restart.
 
-Limits: works best with the whole card visible on a contrasting background. A tight crop is
-retried with an added border. A card whose edges are cut off by the photo is often not detected;
-send a wider shot.
+Limits: the whole card should be visible, and near enough that the set code can be read.
 
 
 ## Own scans

@@ -24,7 +24,7 @@ The scanner requires specific Python libraries to function. Ensure you have inst
 ```bash
 pip install -r requirements.txt
 ```
-**Note**: OpenYuGi uses **YOLOv8** and **EasyOCR/DocTR**. It does **NOT** use Tesseract. You do not need to install Tesseract.
+**Note**: Text is read by macOS itself. There is no text reader for Windows and Linux yet; the scan page says so. You do not need to install Tesseract.
 
 #### "Live Scan" is black / Camera not working
 1. Check if your browser/OS has granted camera permissions to the terminal or browser running the app.
@@ -34,7 +34,7 @@ pip install -r requirements.txt
 
 #### The Scanner isn't detecting my cards
 - Ensure the card is fully visible and placed on a contrasting background (e.g., a dark playmat).
-- Use the **Capture & Scan** button. The app does not currently support "continuous auto-scan" to save resources; it processes the frame you capture.
+- Hold still for a moment and avoid reflections, above all on the lower edge of the card. See [Card scanning](CardScanning.md).
 
 ### Data & Images
 
@@ -56,8 +56,3 @@ This often happens on **Windows** if:
 Check the console output. Common causes:
 - **Port 8080 in use**: Another app is using the default port. Start with `python main.py --port 8081`.
 - **Corrupt Config**: Delete `data/config.json` to reset settings.
-
-### Advanced Debugging
-
-#### Enabling Debug Mode
-If you are developing or facing complex issues, you can enable the **Debug Lab** in the Scan tab. This provides a visual breakdown of the pipeline (Crop -> OCR -> Match).

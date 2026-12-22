@@ -6,7 +6,7 @@ with a running limit) and returns ranked candidates with confidence and the
 evidence behind each. The photo is never stored. ``POST /scan/{scan_id}/commit``
 adds one of those candidates to a collection; it is audited with source
 ``scan`` (channel ``api``) and the caller as actor. ``GET /scan/status`` says
-whether the optional scanner dependencies are installed.
+whether cards can be recognised on this computer.
 """
 
 from __future__ import annotations
@@ -37,8 +37,8 @@ class ScanCommitRequest(BaseModel):
     rank: int = Field(1, ge=1, description="Which candidate of the scan to add (1 = best)")
     quantity: int = Field(1, gt=0, le=1000)
     condition: Condition = "Near Mint"
-    language: Optional[str] = Field(None, description="Defaults to the language detected on the photo")
-    first_edition: Optional[bool] = Field(None, description="Defaults to the edition detected on the photo")
+    language: Optional[str] = Field(None, description="Defaults to the language read on the photo; needed when that was not clear")
+    first_edition: Optional[bool] = Field(None, description="Defaults to the edition read on the photo; needed when that was not clear")
     storage_location: Optional[str] = None
 
     @field_validator("language")
@@ -100,7 +100,7 @@ async def _photo_bytes(request: Request) -> bytes:
 
 @router.get("/scan/status")
 async def scan_status() -> Dict[str, Any]:
-    """Whether photo scanning is available on this install (optional ML dependencies)."""
+    """Whether photo scanning is available on this install, and why not."""
     return scan_api.status()
 
 
@@ -119,7 +119,7 @@ async def scan_photo(request: Request, rotation: int = Query(0, description="Rot
     Check ``best``, ``auto_accept`` and ``review_reason``, confirm the printing
     with the user when unsure, then call ``POST /scan/{scan_id}/commit``. The
     photo is not stored; the candidates are kept in memory for 30 minutes.
-    503 when the scanner dependencies are missing or the scanner stays busy.
+    503 when cards cannot be recognised here, or not at the moment.
     """
     if rotation not in (0, 90, 180, 270):
         raise bad_request("rotation must be 0, 90, 180 or 270")
@@ -161,12 +161,16 @@ async def commit_scan(scan_id: str, request: ScanCommitRequest) -> ScanCommitRes
     if request.rank > len(candidates):
         raise bad_request(f"The scan has {len(candidates)} candidate(s)")
     chosen = candidates[request.rank - 1]
+    for field in ("language", "first_edition"):
+        if getattr(request, field) is None and entry[field] is None:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail=f"{field}: the photo does not show it clearly; send it with the commit")
     filename = common.safe_collection_filename(request.collection)
     try:
         add = CardAddRequest(
             card_id=chosen["card_id"], set_code=chosen["set_code"], rarity=chosen["rarity"],
             quantity=request.quantity, condition=request.condition,
-            language=request.language or entry["language"] or "EN",
+            language=request.language or entry["language"],
             first_edition=entry["first_edition"] if request.first_edition is None else request.first_edition,
             storage_location=request.storage_location, image_id=chosen.get("image_id"),
             variant_id=chosen.get("variant_id"),
