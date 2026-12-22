@@ -284,6 +284,16 @@ test("on a slow line a second move waits for the first, and both are saved; Undo
   expect(await places(page, file)).toEqual(before);
 });
 
+test("a section that is still in its field is saved too", async ({ page }) => {
+  await stored(page, "Typed", [BOX], []);
+  await openSignedIn(page, "/storage/Staples");
+  await menu(page, "More", "Edit");
+  await page.getByRole("dialog", { name: "Edit Staples" }).getByRole("textbox", { name: "New section" }).fill("Fields, Extra");
+  await page.locator(".storage-form").evaluate((form: HTMLFormElement) => form.requestSubmit()); // the field has not lost the focus
+  await expect(page.getByRole("tab", { name: "Extra 0" })).toBeAttached();
+  await expect(page.getByRole("tab", { name: "Fields 0" })).toBeAttached();
+});
+
 test("a refused move goes back, says so, and the next ones are saved all the same", async ({ page }) => {
   const file = await stored(page, "Refused", [BINDER], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }]);
   await openSignedIn(page, "/storage/Blue");
