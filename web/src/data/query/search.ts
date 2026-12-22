@@ -1,5 +1,6 @@
 import type { Library } from "../library";
 import { groupOf } from "../library";
+import { readSection, readSlot } from "../positions";
 import { withoutRegion } from "../setCodes";
 import { fold } from "../text";
 
@@ -113,24 +114,31 @@ export function searchText(library: Library, text: string, server?: ServerHits, 
   return { score, printings: found, wholeCard, stacks };
 }
 
-/** The rarity with this name. Without one, every rarity in which a word begins like it: `secret`, `ultra`. */
+const PART_FROM = 3;
+const INSIDE_FROM = 5;
+/** The rarity with this name. Without one, every rarity in which a word begins like it, `sec`, or has a longer part of it, `light`. */
 function raritiesFor(rarities: Library["rarities"], query: string): Set<number> {
   const which = (test: (label: string, short: string) => boolean) =>
     rarities.flatMap(({ label, short, known }, rarity) => (known && test(fold(label), fold(short)) ? [rarity] : []));
   const exact = which((label, short) => label === query || (short.length > 2 && short === query));
-  return new Set(exact.length > 0 || query.length < 4 ? exact : which((label) => ` ${label}`.includes(` ${query}`)));
+  return new Set(exact.length > 0 || query.length < PART_FROM ? exact : which((label) => (query.length >= INSIDE_FROM && !query.includes(" ") ? label.includes(query) : ` ${label}`.includes(` ${query}`))));
 }
 
-/** Points for the copies in a storage with this name or a part of it, also with the place in it: `blue binder p3`, `p3-s1`. Undefined if there are none. */
+/** Points for the copies in a storage with this name or a part of it, or in a section or slot, `traps`, `p3`, also both: `blue binder p3`. Undefined if there are none. */
 function stacksAt({ stacks, storages }: Library, query: string): Uint16Array | undefined {
   const names = storages.map(({ name }) => fold(name));
   const words = query.split(" ");
-  const points = (storage: number, position: string): number => {
+  const points = (storage: number, place: string): number => {
     const name = names[storage]!;
+    const position = fold(place);
     if (name === query) return 850;
     if (query.length > 2 && name.includes(query)) return 770;
     if (!position) return 0;
     if (position === query) return 860;
+    const section = fold(readSection(place) ?? "");
+    if (section === query || (query.length > 2 && section.includes(query))) return 765;
+    const slot = readSlot(place);
+    if (slot && query === `p${slot.page}`) return 765;
     const [inName, others] = [words.filter((word) => name.includes(word)), words.filter((word) => !name.includes(word))];
     return inName.length > 0 && others.length > 0 && others.every((word) => position.split(" ").includes(word)) ? 780 : 0;
   };
@@ -143,7 +151,7 @@ function stacksAt({ stacks, storages }: Library, query: string): Uint16Array | u
     if (storage < 0 || stacks.quantity[stack]! <= 0) continue;
     const position = stacks.position[stack] ?? "";
     let own = known[storage]!.get(position);
-    if (own === undefined) known[storage]!.set(position, (own = points(storage, fold(position))));
+    if (own === undefined) known[storage]!.set(position, (own = points(storage, position)));
     if (own === 0) continue;
     found[stack] = own;
     isAny = true;

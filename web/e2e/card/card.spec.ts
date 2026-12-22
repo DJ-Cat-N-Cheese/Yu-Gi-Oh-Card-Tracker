@@ -205,6 +205,34 @@ test("copies go into the chosen part of a deck, three at most", async ({ page })
   expect([deck.main.length, deck.side.length]).toEqual([1, 2]);
 });
 
+test("with a finger the link to the place of a copy is high enough to hit", async ({ page, hasTouch }) => {
+  test.skip(!hasTouch, "a finger");
+  await start(page);
+  await page.goto(`/cards/${CARD}`);
+  const link = copies(page).getByRole("link", { name: "Blue Binder" });
+  const box = (await link.boundingBox())!;
+  expect(box.height).toBeGreaterThanOrEqual(36);
+  expect(box.width).toBeGreaterThanOrEqual(44);
+  await page.touchscreen.tap(box.x + 4, box.y + 4);
+  await expect(page).toHaveURL(/\/storage\/Blue/);
+});
+
+test("a window that takes long to load says so, and opens then", async ({ page }) => {
+  await start(page);
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route("**/assets/windows-*.js", async (route) => {
+    await held;
+    await route.continue();
+  });
+  await page.goto(`/cards/${CARD}`);
+  await page.getByRole("button", { name: "Add to deck" }).click();
+  await expect(page.locator(".toast").filter({ hasText: "Opening" })).toBeVisible();
+  release();
+  await expect(page.getByRole("dialog", { name: "Add to deck" })).toBeVisible();
+  await expect(page.locator(".toast")).toHaveCount(0);
+});
+
 test("a wrong printing is corrected without losing the scan or what the copy cost", async ({ page }) => {
   await openSignedIn(page, "/");
   const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
