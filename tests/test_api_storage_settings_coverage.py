@@ -272,6 +272,16 @@ ROUTES = [  # (method, path, minimum scope)
     ("GET", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync/cancel", "admin"),
+    ("GET", "/api/v1/app/manifest", "read"),
+    ("GET", "/api/v1/app/catalog/V/cards", "read"),
+    ("GET", "/api/v1/app/catalog/V/printings", "read"),
+    ("GET", "/api/v1/app/catalog/V/texts", "read"),
+    ("GET", "/api/v1/app/prices/V", "read"),
+    ("GET", "/api/v1/app/search?q=dragon", "read"),
+    ("GET", "/api/v1/app/vocabulary", "read"),
+    ("GET", "/api/v1/collections/main.json/compact", "read"),
+    ("GET", "/api/v1/preferences", "read"),
+    ("PATCH", "/api/v1/preferences", "write"),
 ]
 ORDER = ["read", "write", "admin"]
 
@@ -300,6 +310,7 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/collections/main.json", "/collections/{filename}").replace("Binder A", "{name}")
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
+        path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)
 
     listed = {(method, to_template(path)) for method, path, _ in ROUTES}
