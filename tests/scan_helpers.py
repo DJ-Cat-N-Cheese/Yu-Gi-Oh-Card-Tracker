@@ -84,7 +84,7 @@ class FakeEngine:
         return {"status": self.status, "message": None, "reader": "test"}
 
     def __getattr__(self, name: str) -> Any:
-        if name not in ("forget", "clear", "catalog_changed", "stop"):
+        if name not in ("forget", "clear", "catalog_changed", "stop", "remember"):
             raise AttributeError(name)
         return lambda *values: self.told.append((name, *values))
 

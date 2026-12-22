@@ -9,6 +9,7 @@ from src.core import live
 from src.core.persistence import persistence
 from src.services import scan_session as module
 from src.services.review_queue import ReviewQueueService
+from src.services.scan_core import Known
 from src.services.scan_session import SessionError
 from tests.scan_helpers import EngineError, ReaderUnavailable, Scanner, frame, in_threads, jpeg, seen, shows, value
 
@@ -469,6 +470,22 @@ def test_undoing_clear_brings_back_what_was_said_for_all_cards(scanner):
     assert scanner.session.state.settings.same_for_all.first_edition is None
     scanner.session.undo()
     assert scanner.session.state.settings.same_for_all.first_edition is True
+
+
+@pytest.mark.parametrize("then", ["ready", "saved", "cleared"])
+def test_after_a_restart_the_scanner_knows_the_card_on_the_table(scanner, then):
+    scanner.scan(shows(seen("a")), placement="p1")
+    scanner.scan(shows(seen("b", card_id=2)), placement="p2")
+    if then == "saved":
+        scanner.session.mark_saved(["b"], "op", "main.json")
+    if then == "cleared":
+        scanner.session.clear()
+    scanner.scan([frame("b", more=True)], placement="p3")  # it was moved
+    scanner.start()
+    scanner.scan([frame("b")], placement="p3")
+    (told,) = [what[1] for what in scanner.engine.told if what[0] == "remember"]
+    assert told[-1] == Known("b", 2, "phone", "p3")
+    assert told[:-1] == ([] if then == "cleared" else [Known("a", 1)])
 
 
 def test_undo_in_a_message_means_its_own_change(scanner):

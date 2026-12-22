@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
-from src.services.scan_core import CardSeen, CoreUnavailable, PictureFailed, Reading, ScanCore
+from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
 from src.services.scanner.finish_evidence import concrete_rarity
 
 logger = logging.getLogger(__name__)
@@ -193,6 +193,15 @@ class UndoEntry(BaseModel):
     same: Optional[Tuple[SameForAll, SameForAll]] = None
 
 
+class LastSeen(BaseModel):
+    """The card of the last picture. It may still lie there after a restart, whatever became of it in the list."""
+
+    item_id: str
+    card_id: Optional[int] = None
+    device: Optional[str] = None
+    placement: Optional[str] = None
+
+
 class SessionState(BaseModel):
     version: int = 1
     revision: int = 0
@@ -203,6 +212,7 @@ class SessionState(BaseModel):
     results: Dict[str, CaptureResult] = Field(default_factory=dict)
     undo: List[UndoEntry] = Field(default_factory=list)
     gone: List[str] = Field(default_factory=list)  # cards that left the session; the scanner may still name them
+    last_seen: Optional[LastSeen] = None
     taken_over: List[str] = Field(default_factory=list)
     older_held: bool = False  # after a damaged file: cards of the older pages are taken over only if a person says so
     kept_files: List[str] = Field(default_factory=list)  # pictures of a session that could not be read
@@ -437,6 +447,7 @@ class ScanSession:
         self.frames = frames
         self.core = core
         self.core.on_status = self._tell_engine
+        self.core.known = self.known_cards
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
         self._takes_over = take_over
         self.lock = threading.RLock()  # taken after the lock of an operation, never before it
@@ -890,6 +901,8 @@ class ScanSession:
                     draft.finish_capture(capture, reading)
                 self._settle_in(draft, reading.item_id if reading.more or again else None)
                 self._keep_pictures(shown, result)
+                if reading.item_id:
+                    self._note_seen(draft, capture, reading)
             self._unstored = None
         if again or left:
             live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": "not_read", "unread": left})
@@ -898,6 +911,23 @@ class ScanSession:
         live.publish("scan", "capture.done", {
             "capture_id": capture.id, "accepted": reading.accepted, "reason": reading.reason, "item_id": reading.item_id,
             "more": reading.more, "after": reading.after})
+
+    @staticmethod
+    def _note_seen(draft: _Draft, capture: Capture, reading: Reading) -> None:
+        assert reading.item_id
+        item, last = draft.state.items.get(reading.item_id), draft.state.last_seen
+        card_id = next((card.card_id for card in reading.cards if card.id == reading.item_id), None) or (
+            last.card_id if last and last.item_id == reading.item_id else item.card_id if item else None)
+        draft.state.last_seen = LastSeen(item_id=reading.item_id, card_id=card_id, device=capture.meta.get("device"), placement=capture.meta.get("placement"))
+
+    def known_cards(self) -> List[Known]:
+        """For the scanner after a restart: without it, a card that still lies there would be counted again. Saved, removed
+        and cleared cards count as well."""
+        with self.lock:
+            last = self.state.last_seen
+            cards = [Known(item.id, item.card_id) for item in sorted(self.state.items.values(), key=lambda item: item.order)
+                     if item.card_id and item.source == "camera" and not (last and item.id == last.item_id)]
+            return [*cards[-KEPT_FINISHED_CARDS:], *([Known(last.item_id, last.card_id, last.device, last.placement)] if last and last.card_id else ())]
 
     def _failed(self, capture: Capture, error: PictureFailed) -> None:
         tries = capture.tries + 1

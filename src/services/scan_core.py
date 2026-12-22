@@ -139,6 +139,16 @@ def _all_cards(service: Any) -> Dict[str, Any]:
     return cards
 
 
+@dataclass(frozen=True)
+class Known:
+    """A card reported before this start; the fields of the core's own class."""
+
+    item_id: str
+    card_id: int
+    device: Optional[str] = None
+    placement: Optional[str] = None
+
+
 class ScanCore:
     """Blocking; used by the worker of the scan session only, except :meth:`status`."""
 
@@ -146,6 +156,7 @@ class ScanCore:
                  make_engine: Optional[Callable[..., Any]] = None) -> None:
         self._service, self._make_engine = service, make_engine
         self.on_status = on_status
+        self.known: Callable[[], List[Known]] = list  # the last cards, oldest first; one of them may still lie there
         self._engine: Any = None
         self._cards: Any = None  # the catalog the engine knows
         self._counted: Any = None  # the catalog ``_artworks`` was made from
@@ -180,6 +191,7 @@ class ScanCore:
                 make = importlib.import_module(f"{PACKAGE}.engine").ScanEngine
             self._engine = make(lambda: _all_cards(self._service), IMAGES_DIR, NETWORK_DIR,
                                 on_status=lambda _status, _message: self.on_status())
+            self._tell("remember", self.known())
         return self._engine
 
     def read(self, jpeg: bytes, capture: Dict[str, Any]) -> Reading:
