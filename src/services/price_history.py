@@ -281,6 +281,7 @@ class PriceHistoryStore:
         return doc
 
     def _write(self, doc: Dict[str, Any]) -> None:
+        self._doc = None  # ``doc`` was changed already: if it cannot be written, the next look reads the file again
         directory = os.path.dirname(os.path.abspath(self.path)) or "."
         os.makedirs(directory, exist_ok=True)
         fd, tmp = tempfile.mkstemp(prefix=".openyugi-price-history-", suffix=".tmp", dir=directory)
@@ -290,7 +291,7 @@ class PriceHistoryStore:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(tmp, self.path)
-            self._mtime = self._file_mtime()
+            self._doc, self._mtime = doc, self._file_mtime()
         finally:
             if os.path.exists(tmp):
                 os.remove(tmp)
@@ -520,6 +521,37 @@ class PriceHistoryStore:
         if removed:
             self._notify()
         return removed
+
+    def order_points(self, order_id: str) -> List[Dict[str, Any]]:
+        """The purchase price points of one order, as :meth:`restore_points` takes them."""
+        with self._lock:
+            return [{"series": {**{k: v for k, v in series.items() if k != "points"}}, "point": dict(point)}
+                    for series in self._load()["series"].values() if series["price_type"] == "purchase"
+                    for point in series["points"] if (point.get("x") or {}).get("order_id") == order_id]
+
+    def restore_points(self, saved: Iterable[Dict[str, Any]], *, summary: str) -> int:
+        """Put removed points back as they were; safe to repeat. A series holds one value per time: a point recorded
+        there since stays. Returns how many could not come back for that reason."""
+        restored = taken = 0
+        with self._lock, lock_for(self.path):
+            doc = self._load()
+            for one in saved:
+                about, point = one["series"], dict(one["point"])
+                names = ("subject", "source", "currency", "price_type", "condition", "language", "first_edition")
+                values = [about.get(name) for name in names]
+                series = self._ensure_series(doc, series_key(*values), *values)
+                now = next((p for p in series["points"] if p.get("t") == point["t"]), None)
+                if now is None:
+                    series["points"].append(point)
+                    restored += 1
+                elif now != point:
+                    taken += 1
+            if restored:
+                self._write(doc)
+                audit.record("price", "price_history", "update", before={"purchase_points": 0}, after={"purchase_points": restored}, summary=summary)
+        if restored:
+            self._notify()
+        return taken
 
     def set_offers(self, card_id: str, variant_id: str, observed: str, offers: List[Dict[str, Any]],
                    *, source: str = "cardmarket-offer", currency: str = "EUR") -> int:

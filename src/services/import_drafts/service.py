@@ -177,7 +177,7 @@ class ImportDraftService:
                  doubts: Optional[Callable[[], Dict[str, Dict[str, Any]]]] = None) -> None:
         self.directory = directory
         self.ledger, self.store, self.products, self.operations = ledger, store, products, operations
-        operations.add_store("import_draft", self._mark)
+        operations.add_store("import_draft", self._mark, self._writing)
         self.resolver = VariantResolver(catalog, doubts=doubts or _known_doubts)
         self._duplicate_order = duplicate_order or _older_order
         self._plans: Dict[str, Tuple[Any, Plan]] = {}
@@ -716,10 +716,10 @@ def _known_doubts() -> Dict[str, Dict[str, Any]]:
 
 
 def _older_order(platform: str, reference: str) -> Optional[str]:
-    """Orders recorded before the ledger existed."""
+    """Orders that are no purchase of the ledger: not moved yet, or only notes."""
     from src.services.purchases_service import purchases_service
 
-    found = purchases_service.find_duplicate(platform, reference)
+    found = purchases_service.find_outside_ledger(platform, reference)
     return found.id if found else None
 
 

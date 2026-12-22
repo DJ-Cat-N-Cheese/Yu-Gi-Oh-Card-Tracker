@@ -11,7 +11,8 @@ import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import ExitStack, contextmanager
-from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
+from pydantic import AfterValidator
+from typing import Annotated, Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
@@ -120,6 +121,10 @@ def sanitize_collection_filename(filename: str) -> str:
         raise ValueError('Collection name cannot include path components')
 
     return clean_filename
+
+
+# For request models: a wrong name is a wrong request, not a server error.
+CollectionFile = Annotated[str, AfterValidator(sanitize_collection_filename)]
 
 
 class RevisionError(ValueError):
@@ -377,7 +382,7 @@ class PersistenceManager:
                 error = WrongCollectionFileError(os.path.basename(collection._base_path), filename)
                 logger.error(str(error))
                 raise error
-            before = self._collection_snapshot_on_disk(filename, filepath)
+            before, new_file = self._collection_snapshot_on_disk(filename, filepath), not os.path.exists(filepath)
             # Only a copy loaded from this very file can be stale; a copy saved
             # under another name (save as) is written as given.
             base = collection._base_snapshot if same_file else None
@@ -409,6 +414,8 @@ class PersistenceManager:
                 for name in type(collection).model_fields:
                     setattr(collection, name, getattr(saving, name))
             self._remember_collection_snapshot(filepath, after)
+            if new_file:
+                self._changelog(filename, "follow_new_file", after["entries"])
             collection._base_snapshot = after
             collection._base_path = self._path_key(filepath)
             audit_snapshots.record_collection_change(filename, before, after)
@@ -516,6 +523,7 @@ class PersistenceManager:
             before = self._collection_snapshot_on_disk(filename, filepath)
             os.remove(filepath)
             self._remember_collection_snapshot(filepath, None)
+            self._changelog(filename, "put_aside", (before or {}).get("entries"))
             audit_snapshots.record_collection_change(filename, before, None)
             self._tell(self.delete_listeners, filename)
 
@@ -595,6 +603,14 @@ class PersistenceManager:
         return collection
 
     @staticmethod
+    def _changelog(filename: str, step: str, content: Any) -> None:
+        from src.core.changelog_manager import changelog_manager
+        try:
+            getattr(changelog_manager, step)(filename, content)
+        except OSError as exc:
+            logger.warning(f"The undo changelog of {filename} could not follow: {exc}")
+
+    @staticmethod
     def _move_changelog(old_filename: str, new_filename: str) -> None:
         if old_filename == new_filename:
             return
@@ -602,7 +618,9 @@ class PersistenceManager:
         old_log = changelog_manager._get_filepath(old_filename)
         new_log = changelog_manager._get_filepath(new_filename)
         try:
-            if os.path.exists(old_log) and not os.path.exists(new_log):
+            if os.path.exists(new_log) and not (os.path.exists(old_log) and os.path.samefile(old_log, new_log)):
+                changelog_manager.put_aside(new_filename)  # of a file that is gone
+            if os.path.exists(old_log):
                 os.replace(old_log, new_log)
         except OSError as exc:
             logger.warning(f"Could not move the undo changelog of {old_filename}: {exc}")

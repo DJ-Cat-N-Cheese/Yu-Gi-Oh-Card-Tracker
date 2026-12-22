@@ -258,7 +258,7 @@ def overlay_migration_problems(data_dir: str, service: Any = None) -> List[str]:
 
 # One change can touch several of these, so a backup takes them all at one moment.
 WAIT_FOR_CATALOG = 120.0  # seconds: a repair writes every language and the collections
-TOGETHER = ("db", "catalog", "collections", "changelogs", "ledger", "imports", "operations", "review_queue.json", "decks")
+TOGETHER = ("db", "catalog", "collections", "changelogs", "ledger", "imports", "operations", "review_queue.json", "decks", "purchases")
 
 
 def _belongs_together(rel: str) -> bool:
@@ -266,6 +266,8 @@ def _belongs_together(rel: str) -> bool:
         return False  # a file somebody put into a deck folder
     if rel.startswith(("db/pre_overlay/", "catalog/backup/")):
         return False  # copies of earlier files, which nobody changes
+    if rel.startswith("prices/"):  # what is stored about cards, products and totals; not the many recorded days, which only grow
+        return rel.count("/") == 1 and rel not in REBUILT
     return rel.split("/", 1)[0] in TOGETHER and not rel.startswith("collections/storage/")  # pictures of storages
 
 
@@ -273,13 +275,13 @@ def _belongs_together(rel: str) -> bool:
 def _nothing_saves(data_dir: str) -> Iterator[None]:
     """Wait for the end of an automatic catalog update, a repair or their undo, which change several files; then
     hold back every change of collections and purchases, also by other processes, as far as the drive allows it,
-    and in this process those of deck names, folders and notes. A backup is made wherever the files can be read."""
+    and in this process those of prices and of deck names, folders and notes. A backup is made wherever the files can be read."""
     def at(*parts: str) -> str:
         return os.path.join(data_dir, *parts)
 
     collections = at("collections")
     names = os.listdir(collections) if os.path.isdir(collections) else []
-    with ExitStack() as held:  # in the order of ``services/operations.py``
+    with ExitStack() as held:  # in the order of ``src/core/file_locks.py``
         if os.path.isdir(at("db")):
             held.enter_context(one_turn(catalog_lock_file(at("db")), WAIT_FOR_CATALOG))
         for folder, path in (("operations", at("operations", ".lock")), ("imports", at("imports", ".lock"))):
@@ -291,6 +293,7 @@ def _nothing_saves(data_dir: str) -> Iterator[None]:
             held.enter_context(lock_for(at("ledger", "journal.jsonl")))
             held.enter_context(lock_if_possible(at("ledger", "journal.jsonl.lock")))
         held.enter_context(lock_for(at("decks")))
+        held.enter_context(lock_for(at("prices", "price_history.json")))
         yield
 
 

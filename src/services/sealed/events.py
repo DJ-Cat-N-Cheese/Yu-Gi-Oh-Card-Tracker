@@ -42,6 +42,8 @@ def event_of(op: Operation) -> Optional[OpeningEvent]:
         before = op.before.get((kind, record_id))
         if kind == "tx" and "open" in ((before or {}).get("type"), (after or {}).get("type")):
             touched[record_id] = None
+        elif kind == "hold":
+            touched.update({value["opening_id"]: None for value in (before, after) if value is not None})
         elif kind == "pull":
             for value in (before, after):
                 if value is not None:

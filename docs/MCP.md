@@ -41,14 +41,20 @@ The tool name prefix says the area. Tools marked **destructive** say `DESTRUCTIV
 | Settings and keys | `settings_get`, `settings_update`, `keys_list` (never shows key values) | admin |
 | Prices | `prices_record` (cite the source and `source_url`), `prices_query`, `prices_value` (combined value of a printing or sealed product, and the products behind it) | write / read |
 | Purchases | `purchases_record`, `purchases_list` | write / read |
+| Ledger | `ledger_list`, `ledger_record` (purchase, sale, expense, adjustment; a sale can take its cards out of the collection), `ledger_correct` (destructive: replaces the entry), `ledger_remove` (destructive), `ledger_receive`, `ledger_results` (profit and loss) | write / read |
+| Sealed products | `sealed_list`, `sealed_create`, `sealed_add_stock` | write / read |
+| Openings | `opening_list`, `opening_get`, `opening_start`, `opening_add_card`, `opening_correct_card`, `opening_move_cards`, `opening_take_out_card` (destructive), `opening_finish`, `opening_cancel` (destructive) | write / read |
+| Undo | `undo_list`, `undo_apply` (destructive): takes back one change in all stores; every ledger, sealed and opening tool returns the `operation_id` for it | write / read |
 | Scan | `scan_photo` (base64 image, returns candidates; adds nothing), `scan_commit` | write |
 | Images | `images_sync` (dry run by default: images and printings per source, missing with reasons, ambiguous, local-only; `dry_run=false` downloads missing files, never overwriting), `images_sync_status` | admin |
 | Images | `images_get` (one file from `data/images`, e.g. a local-only upload; saved only into `OPENYUGI_MCP_OUTPUT_DIR`, never replacing a file; without it, returns how to download) | read |
 | Backup | `backup_export`: without `OPENYUGI_MCP_OUTPUT_DIR`, returns how to download the backup (URL, header, curl) and downloads nothing; with it, saves the zip in that folder (plain file name only, no overwrite unless `overwrite=true`) and returns size and SHA-256 | admin |
 
-Catalog admin, prices, purchases, scan and backup tools are **feature-detected**. Before calling, they check that the server's `/api/openapi.json` lists the route. On an older server they return a clear "this OpenYuGi server has no ... route" error instead of failing. `info_whoami` lists which of these features the server offers.
+Catalog admin, prices, purchases, ledger, sealed, opening, undo, scan and backup tools are **feature-detected**. Before calling, they check that the server's `/api/openapi.json` lists the route. On an older server they return a clear "this OpenYuGi server has no ... route" error instead of failing. `info_whoami` lists which of these features the server offers.
 
 Every name or id a tool puts in a URL path (collection, deck, set code, variant, history entry, scan id, ...) is percent-encoded as one path segment, so `../keys?` or `a/b` can never reach another route. `.`, `..` and empty values are refused.
+
+The ledger, sealed, opening and undo tools take a `request_id` (`opening_add_card`: `source_ref`). It is required where money or stock is recorded: `purchases_record`, `ledger_record`, `ledger_correct`, `sealed_add_stock`, `opening_start` and `opening_finish`. Repeating a call with the same one after a lost answer returns the first answer and never records twice.
 
 Tools that take a free-form object (`collection_batch`, `prices_record`, `purchases_record`, `scan_commit`) accept the API's request body. `info_describe_route` returns that body's schema.
 

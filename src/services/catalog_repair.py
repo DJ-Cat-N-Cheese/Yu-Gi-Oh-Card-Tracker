@@ -33,6 +33,7 @@ import uuid
 from collections import Counter, defaultdict
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Set, Tuple
 
 from src.core import rarities
@@ -97,6 +98,7 @@ class Findings:
     decided: Mapping[str, Any]
     missing: Dict[int, List[RawCard]]  # owned, on a list
     movers: Dict[Tuple[int, str], Set[str]] = field(default_factory=lambda: defaultdict(set))  # old id: the collections with it
+    right: Dict[Tuple[int, str, str, str], Key] = field(default_factory=dict)  # see :func:`correct_collection`
     stacks: Dict[Tuple[int, str], Set[Target]] = field(default_factory=lambda: defaultdict(set))  # id: what stacks with it are called
 
 
@@ -122,9 +124,10 @@ def totals(collection: Collection) -> Tuple[int, float]:
 
 
 def correct_collection(collection: Collection, corrections: Mapping[Key, Target], always: Set[Key], alone: Set[str],
-                       decided: Mapping[str, Any]) -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
+                       decided: Mapping[str, Any], right: Mapping[Tuple[int, str, str, str], Key] = MappingProxyType({})) -> Tuple[List[Dict[str, Any]], Set[Key], List[Move]]:
     """Apply the corrections to a loaded collection. Returns what was done, the keys that could not be done, and the
-    printings that have another id now."""
+    printings that have another id now. ``right``: card, inner id, code and rarity of stacks that have the right name
+    already, but share the inner id of a corrected one; they get the new id with it, because their purchases do."""
     moves: Dict[Tuple[int, str], Move] = {}
     done: List[Dict[str, Any]] = []
     held: Set[Key] = set()
@@ -132,14 +135,16 @@ def correct_collection(collection: Collection, corrections: Mapping[Key, Target]
         for variant in list(card.variants):
             key = (card.card_id, variant.set_code, variant.rarity)
             target = corrections.get(key)
+            if target is None and (card.card_id, variant.variant_id, *key[1:]) in right:
+                key, target = right[card.card_id, variant.variant_id, *key[1:]], key[1:]
             if target is None:
                 continue
-            copies, new_id = variant.total_quantity, generate_variant_id(card.card_id, *target, variant.image_id)
-            move = Move(card.card_id, variant.variant_id, new_id, *target, *key[1:])
+            was, copies, new_id = (variant.set_code, variant.rarity), variant.total_quantity, generate_variant_id(card.card_id, *target, variant.image_id)
+            move = Move(card.card_id, variant.variant_id, new_id, *target, *was)
             if CollectionEditor.correct_printing(collection, card.card_id, variant.variant_id, new_id, *target,
                                                  join="always" if key in always else "equal"):
                 done.append({"id": printing_id(*key), "kind": "owned", "card_id": card.card_id, "name": card.name,
-                             "from": list(key[1:]), "to": list(target), "copies": copies})
+                             "from": list(was), "to": list(target), "copies": copies})
                 moves[card.card_id, move.old_id] = move
             else:
                 held.add(key)
@@ -566,10 +571,11 @@ class CatalogRepair:
                 reasons[key] = (verdict.topic, verdict.targets, verdict.reason)
         while True:
             after, held, moves = {}, set(), []
+            found.right = {(key[0], vid, *target): key for key, target in found.corrections.items() for vid in uses[key].ids if vid in used}
             for filename, collection in loaded.items():
                 check()
                 after[filename] = collection.working_copy()
-                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided)
+                done, not_done, moved = correct_collection(after[filename], found.corrections, found.always, alone, decided, found.right)
                 moves += [(filename, move) for move in moved]
                 found.collections[filename] = done
                 held |= not_done
@@ -654,7 +660,8 @@ class CatalogRepair:
                 except (RepairRefused, catalog_base.CatalogGuardError, catalog_overlay.OverlayError) as exc:
                     problems.append(f"{language}: {exc}")
             if not problems:  # otherwise a copy could point to a printing the catalog does not show yet
-                for filename, changes in found.collections.items():
+                # Those that only get another inner id (``right``) first: after a stop the wrong name still leads here.
+                for filename, changes in sorted(found.collections.items(), key=lambda one: any(c["from"] != c["to"] for c in one[1])):
                     if changes:
                         progress(f"correcting the collection {filename}")
                         try:
@@ -897,7 +904,7 @@ class CatalogRepair:
 
         def prepare(collection: Optional[Collection]) -> Parts:
             before = totals(collection)
-            done, _, moved = correct_collection(collection, found.corrections, found.always, found.alone, found.decided)
+            done, _, moved = correct_collection(collection, found.corrections, found.always, found.alone, found.decided, found.right)
             moves = Moves(m.beside(found.stacks.get((m.card_id, m.old_id), ())) for m in moved)
             if totals(collection) != before:
                 raise RepairRefused(f"copies or cost of {filename} would change")

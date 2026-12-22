@@ -138,8 +138,8 @@ several collections have the printing they share its purchases, so all of them g
 **Safety.** Every file is copied to `data/catalog/repairs/<id>/` and checked before it changes, the history has one entry
 for the whole repair, and undo puts the files back byte for byte (after a crash in the undo, with the same content). **The undo works until one of the corrected cards is changed**, in a collection or in a
 purchase, sale or opening: then all collections stay as they are, and the answer (`kept`) names the cards. So a price or a date that
-you entered after the repair is never reset. In the card database what you changed since, and cards with a printing that a collection
-uses since, stay and are listed; the undo can be repeated. The list of repairs says only what really happened, also after a failed
+you entered after the repair is never reset. A purchase or sale of a corrected card that was entered after the repair keeps the repair too: undo that entry first. In the card database what you changed since, and cards with a printing that a collection
+uses since, stay and are listed; the undo can be repeated. If another collection has the right printing under the inner id of the wrong one, it gets the right inner id too, so that all its purchases still find it. A purchase, sale or order that was removed before the repair and is brought back later gets the corrected names, and loses them again if the repair is undone after that; if its cards come back too, both keep the old name until the next repair. Nothing is guessed: an entry that was made after the repair, or whose cards were changed since, or that names several printings which the repair had joined, is not brought back after the repair was undone (409); enter it again. The list of repairs says only what really happened, also after a failed
 write or a crash; a run that corrected nothing and only took over inner ids is not in it. An undone or refused
 correction is not made again. After a crash or with a full disk every file is whole, old or new, and the next run does the rest.
 The result does not depend on time or device, so two devices with a shared folder write the same.

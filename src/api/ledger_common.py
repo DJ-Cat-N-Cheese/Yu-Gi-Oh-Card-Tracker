@@ -50,28 +50,35 @@ def _error(status: int, code: str, message: str, **more: Any) -> HTTPException:
     return HTTPException(status_code=status, detail={"code": code, "message": message, **more})
 
 
+REFUSALS = (NotFoundError, ConflictError, LedgerError, IncompleteOpening, MissingValues, JournalError, RepairRefused, ValueError, ArithmeticError)
+
+
+def refusal(exc: Exception) -> HTTPException:
+    if isinstance(exc, NotFoundError):
+        return _error(404, "not_found", str(exc))
+    if isinstance(exc, ConflictError):
+        return _error(409, "conflict", str(exc), existing_id=exc.existing_id)
+    if isinstance(exc, LedgerError):
+        return _error(409, "does_not_add_up", str(exc), problems=exc.problems)
+    if isinstance(exc, IncompleteOpening):
+        return _error(409, "not_all_recorded", str(exc), packs=exc.packs, cards=exc.cards, undecided=exc.undecided)
+    if isinstance(exc, MissingValues):
+        return _error(422, "missing_values", str(exc), fields=exc.fields)
+    if isinstance(exc, JournalFault):
+        return _error(503, f"ledger_{exc.fault.kind}", str(exc), line=exc.fault.line)
+    if isinstance(exc, JournalError):
+        return _error(503, "ledger_unavailable", str(exc))
+    if isinstance(exc, RepairRefused):
+        return _error(409, "repair_refused", str(exc))
+    return _error(422, "invalid", str(exc))
+
+
 async def call(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
     """Run a blocking service call in a thread (keeps the request's actor) and map its errors."""
     try:
         return await asyncio.to_thread(func, *args, **kwargs)
-    except NotFoundError as exc:
-        raise _error(404, "not_found", str(exc)) from None
-    except ConflictError as exc:
-        raise _error(409, "conflict", str(exc), existing_id=exc.existing_id) from None
-    except LedgerError as exc:
-        raise _error(409, "does_not_add_up", str(exc), problems=exc.problems) from None
-    except IncompleteOpening as exc:
-        raise _error(409, "not_all_recorded", str(exc), packs=exc.packs, cards=exc.cards) from None
-    except MissingValues as exc:
-        raise _error(422, "missing_values", str(exc), fields=exc.fields) from None
-    except JournalFault as exc:
-        raise _error(503, f"ledger_{exc.fault.kind}", str(exc), line=exc.fault.line) from None
-    except JournalError as exc:
-        raise _error(503, "ledger_unavailable", str(exc)) from None
-    except RepairRefused as exc:
-        raise _error(409, "repair_refused", str(exc)) from None
-    except (ValueError, ArithmeticError) as exc:
-        raise _error(422, "invalid", str(exc)) from None
+    except REFUSALS as exc:
+        raise refusal(exc) from None
 
 
 async def incomplete_reads(request: Request, response: Response, allow_incomplete: bool = Query(

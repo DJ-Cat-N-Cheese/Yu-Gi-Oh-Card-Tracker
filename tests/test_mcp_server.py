@@ -100,7 +100,7 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
 
     tools = {t.name: t for t in run(listing())}
     prefixes = {"info", "catalog", "collection", "storage", "deck", "history", "settings", "keys", "prices",
-                "purchases", "scan", "backup", "images"}
+                "purchases", "scan", "backup", "images", "ledger", "sealed", "opening", "undo"}
     assert {name.split("_")[0] for name in tools} == prefixes
     for name, t in tools.items():
         assert t.description and len(t.description) > 30, name
@@ -112,6 +112,7 @@ def test_tools_are_grouped_described_and_flag_destructive_ones():
         "catalog_delete_card", "catalog_delete_variant", "catalog_delete_set", "catalog_update_apply",
         "catalog_resolve_possible_deletions", "collection_remove_card", "collection_set_quantity",
         "collection_edit_entry", "collection_batch", "deck_save", "deck_import", "settings_update", "backup_export",
+        "ledger_correct", "ledger_remove", "opening_take_out_card", "opening_cancel", "undo_apply",
     }
     assert {name for name, t in tools.items() if t.annotations.destructive_hint} == can_delete_or_overwrite
     for name in can_delete_or_overwrite:
@@ -206,7 +207,7 @@ def test_catalog_read_tools_and_feature_detection_on_the_real_app(app_env, monke
     assert isinstance(_data(sets)["sets"], list)
     me = _data(whoami)
     assert me["me"]["name"] == "agent-admin" and me["me"]["scope"] == "admin"
-    assert set(me["features"]) == {"catalog_admin", "prices", "purchases", "scan", "backup", "images"}
+    assert set(me["features"]) == {"catalog_admin", "prices", "purchases", "ledger", "sealed", "openings", "undo", "scan", "backup", "images"}
     assert not edit.is_error, edit.content[0].text  # the route exists now; the tool finds it
     assert "at least one filter" in _error(run(_call(api, "catalog_search_cards", {})))
     described = _data(run(_call(api, "info_describe_route", {"method": "POST", "path": "/collections/{filename}/cards"})))
@@ -390,7 +391,7 @@ def test_price_purchase_scan_and_backup_tools(fake, tmp_path):
         ("prices_record", {"points": [point, point]}),
         ("prices_query", {"card_id": "1"}),
         ("prices_query", {"card_id": "1", "latest": False, "since": "2026-01-01"}),
-        ("purchases_record", {"order": {"seller": "S", "items": []}}),
+        ("purchases_record", {"order": {"seller": "S", "items": []}, "request_id": "p1"}),
         ("purchases_list", {"params": {"seller": "S"}}),
         ("scan_photo", {"image_base64": photo}),
         ("scan_commit", {"scan_id": "s1", "choice": {"rank": 0, "collection": "main.json"}}),
@@ -574,7 +575,7 @@ def test_price_and_purchase_tools_against_the_real_routes(app_env, tmp_path, mon
         ("info_whoami", {}),
         ("prices_record", {"points": [point]}),
         ("prices_query", {"card_id": "1"}),
-        ("purchases_record", {"order": order}),
+        ("purchases_record", {"order": order, "request_id": "p2"}),
         ("purchases_list", {"params": {"seller": "fictional"}}),
     ))
     assert _data(whoami)["features"]["prices"] is True and _data(whoami)["features"]["purchases"] is True

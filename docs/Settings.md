@@ -130,7 +130,7 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
-  The card database, collections, their changelogs, purchases, imports and decks are copied at one moment, so a change is in
+  The card database, collections, their changelogs, purchases, imports, stored prices and decks are copied at one moment, so a change is in
   the bundle completely or not at all. An automatic catalog update, the repair of old entries and their undo are finished
   first (the backup waits up to two minutes) and wait while a backup copies; pictures follow afterwards. A file whose name no restore would accept
   (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.

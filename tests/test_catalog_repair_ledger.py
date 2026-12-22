@@ -384,7 +384,8 @@ def test_old_orders_and_prices_follow(shop):
     fix(shop)
     after = orders.list_orders()[0]
     assert orders.cost_basis(1, RIGHT)["EUR"] == {"quantity": 3, "cost": 12.0, "average": 4.0} and not orders.cost_basis(1, OLD)
-    assert after.import_fingerprint == order_fingerprint("other", "Test", "2026-11-01", after.items) != order.import_fingerprint
+    now = order_fingerprint("other", "Test", "2026-11-01", after.items)
+    assert now != order.import_fingerprint and orders.find_duplicate("other", None, now).id == order.id, "it is recognised when it is imported again"
     (series,) = prices.series().values()
     assert series["subject"]["variant_id"] == RIGHT and sorted((p["t"], p["p"]) for p in series["points"]) == [("2026-11-01", 2.0), ("2026-11-02", 9.0)]
     prices.add_points([{**point, "subject": {**subject, "variant_id": RIGHT}, "price": 5.0, "observed_at": "2026-11-20"}])
@@ -500,10 +501,41 @@ def test_two_corrected_printings_with_one_inner_id_part(shop):
 
 
 def test_what_names_the_right_code_always_follows(shop):
+    """Also the stack that has the right code already, but shares the inner id."""
     shop.own(_stack(*REAL, 2, vid=OLD), name="Other.json")
-    deal(shop, quantity=3, code=REAL[0])
+    deal(shop, quantity=3)
+    other = deal(shop, quantity=2, code=REAL[0], amount="7.00")
+    before, figures = booked(shop), money(shop)
     fix(shop)
-    assert booked(shop) == owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {OLD: (*REAL, 2)}
+    assert booked(shop) == {RIGHT: (*REAL, 5)} and owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {RIGHT: (*REAL, 2)}
+    assert money(shop) == figures and other
+    sold = shop.ledger.record(TransactionInput(type="sell", date="2026-12-01", lines=[{"item": card(RIGHT, REAL[0]).item(), "quantity": 1, "amount": "9.00"}]))
+    assert not sold.warnings and booked(shop) == {RIGHT: (*REAL, 4)}
+    shop.ledger.undo(sold.operation_id)
+    assert undo(shop) == [] and owned(shop, "Other.json") == {OLD: (*REAL, 2)} and owned(shop) == {OLD: (*WRONG, 3)}
+    assert money(shop) == figures and set(booked(shop)) == set(before)
+
+
+def test_a_stop_between_two_collections_with_one_inner_id_is_made_good(shop, monkeypatch):
+    shop.own(_stack(*REAL, 2, vid=OLD), name="Other.json")
+    deal(shop, quantity=3)
+    deal(shop, quantity=2, code=REAL[0])
+    real, seen = CatalogRepair._collection, []
+
+    def once(self, filename, *more):
+        if seen:
+            raise Stop()
+        seen.append(filename)
+        return real(self, filename, *more)
+
+    monkeypatch.setattr(CatalogRepair, "_collection", once)
+    with pytest.raises(Stop):
+        fix(shop)
+    assert seen == ["Other.json"]
+    monkeypatch.setattr(CatalogRepair, "_collection", real)
+    start(shop)
+    fix(shop)
+    assert owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {RIGHT: (*REAL, 2)} and booked(shop) == {RIGHT: (*REAL, 5)}
 
 
 def test_an_open_scan_page_does_not_bring_the_old_names_back(shop):

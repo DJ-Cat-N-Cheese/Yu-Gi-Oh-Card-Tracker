@@ -587,3 +587,10 @@ def test_what_one_change_touches_is_copied_at_one_moment(instance, tmp_path, mon
         assert {packed.read("data/" + name) for name in names} == {b"old"}
         assert not [n for n in packed.namelist() if n.endswith(".lock")]
     assert bs.verify_bundle(str(bundle)) and not [n for n in os.listdir(tmp_path) if n.startswith(".openyugi")]
+
+
+def test_prices_and_attachments_are_copied_with_the_purchases(instance):
+    together = {rel for rel, _ in bs.iter_data_files(str(instance)) if bs._belongs_together(rel)}
+    assert "prices/daily_card_pricing.json" in together
+    assert bs._belongs_together("prices/price_history.json") and bs._belongs_together("purchases/attachments/a.pdf")
+    assert not [rel for rel in ("prices/raw/cardmarket/2026-12-20.json.gz", "prices/series/x/00.gz", "prices/current.json.gz") if bs._belongs_together(rel)]

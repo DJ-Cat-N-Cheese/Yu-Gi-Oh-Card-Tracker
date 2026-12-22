@@ -16,9 +16,11 @@ import os
 import re
 import threading
 import weakref
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import astuple, dataclass, replace
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from datetime import datetime
+from typing import Any, Callable, Container, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
 from src.core import rarities
 from src.core.audit import audit
@@ -58,8 +60,9 @@ class Move:
 
 
 class Moves:
-    def __init__(self, moves: Iterable[Move]):
+    def __init__(self, moves: Iterable[Move], undoes: Optional[str] = None, repair: Optional["Moves"] = None):
         self.all = list(moves)
+        self.undoes, self.repair = undoes, repair  # when the repair ran that these take back, and what it did
         self._ids = {(m.card_id, m.old_id): m for m in self.all}
         self._codes: Dict[Tuple[int, str], List[Move]] = {}
         for move in self.all:
@@ -100,6 +103,19 @@ class Moves:
                if (str(m.card_id), m.old_code.upper(), rarities.key(m.old_rarity)) == (card_id, code, rarity)} - {(code, rarity)}
         return "|".join((f"card:{card_id}", *new.pop(), image)) if len(new) == 1 else None
 
+    def without(self, printings: Container[Tuple[Any, Any]]) -> "Moves":
+        return Moves((m for m in self.all if (m.card_id, m.old_id) not in printings), self.undoes, self.repair)
+
+    def backwards(self, at: str) -> "Moves":
+        """What an undo of the repair, which ran ``at``, does. Where several printings became one, only the record can say
+        which it was (:func:`names_before`)."""
+        return Moves((Move(m.card_id, m.new_id, m.old_id, m.old_code, m.old_rarity, m.set_code, m.rarity) for m in self.all), at, self)
+
+    def sure(self) -> "Moves":
+        """Without those of which nobody can say which printing it was."""
+        came = Counter((m.card_id, m.old_id) for m in self.all)
+        return Moves((m for m in self.all if came[m.card_id, m.old_id] == 1), self.undoes, self.repair)
+
     def _values(self, node: Mapping[str, Any], card_id: Any) -> Dict[str, Any]:
         """The fields of one object that are different now."""
         move, new = _of(self.by_id(card_id, node.get("variant_id")), node), {}
@@ -135,6 +151,72 @@ class Moves:
             for name, item in node.items():
                 changed |= self.apply(item, places, card_id, (*at, name))
         return changed
+
+
+def _named(record: Any) -> Iterator[Tuple[Tuple[str, str], str, str, int]]:
+    """``(card id, variant id), code, rarity, copies`` of each card in a record of the ledger, always in the same order."""
+    todo = [record]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, dict):
+            item = node.get("item")
+            if isinstance(item, dict) and item.get("kind") == "card":
+                card_id, _, variant_id = str(item.get("key")).partition("/")
+                info = item.get("info") or {}
+                yield (card_id, variant_id), info.get("set_code") or "", info.get("rarity") or "", int(node.get("quantity", 1))
+            todo.extend(node.values())
+        elif isinstance(node, list):
+            todo.extend(node)
+
+
+def printings(record: Any) -> Dict[Tuple[str, str], int]:
+    """``{(card id, variant id): copies}`` that a record of the ledger names."""
+    out: Dict[Tuple[str, str], int] = Counter()
+    for printing, _, _, copies in _named(record):
+        out[printing] += copies
+    return out
+
+
+def names_before(record: Any, undone: Iterable[Moves], value_at: Callable[[str], Any]) -> Optional[Moves]:
+    """How the names in a record go back that catalog repairs gave it which were taken back since (``undone``).
+    ``value_at``: what the record said at a time, None if it is newer. Nothing is guessed: the answer is None if the
+    record is newer than such a repair, if its cards were changed since, or if several of its printings had become one."""
+    touched, repairs = set(printings(record)), []
+    for moves in sorted(undone, key=lambda one: datetime.fromisoformat(str(one.undoes)), reverse=True):
+        if touched & {(str(m.card_id), m.old_id) for m in moves.all}:
+            repairs.insert(0, moves)
+            touched |= {(str(m.card_id), m.new_id) for m in moves.all}
+    if not repairs:
+        return Moves(())
+    earlier = value_at(str(repairs[0].undoes))
+    if earlier is None:
+        return None
+    renamed = copy.deepcopy(earlier)
+    for moves in repairs:
+        assert moves.repair is not None
+        moves.repair.apply(renamed)
+    names = {(str(m.card_id), name) for moves in repairs for m in moves.all for name in (m.old_id, m.new_id)}
+
+    def copies(value: Any) -> Dict[Any, int]:
+        out: Dict[Any, int] = Counter()
+        for name, code, rarity, count in _named(value):
+            if name in names:
+                out[name, code, rarity] += count
+        return out
+
+    if copies(renamed) != copies(record):
+        return None
+    came: Dict[Tuple[str, str], Dict[Any, Any]] = {}
+    for (old, old_code, old_rarity, _), (new, code, rarity, _) in zip(_named(earlier), _named(renamed)):
+        came.setdefault(new, {})[old, old_code, old_rarity] = (code, rarity)
+    back = []
+    for new, sources in came.items():
+        for (old, old_code, old_rarity), (code, rarity) in sources.items():
+            if (old, old_code, old_rarity) != (new, code, rarity):
+                if len(sources) > 1:
+                    return None
+                back.append(Move(int(new[0]), new[1], old[1], old_code, old_rarity, code, rarity))
+    return Moves(back)
 
 
 def _of(move: Optional[Move], node: Mapping[str, Any]) -> Optional[Move]:
@@ -246,7 +328,7 @@ def _edit(data_dir: str, path: str, edit: Callable[[Any], bool], before_write: C
         review_queue.edit_everywhere(path, edit, before_write)
         return
     orders = name == "purchases/purchases.json"
-    with (drafts_lock(data_dir) if name.startswith("imports/") else purchases_service.purchases_service._lock if orders else lock_for(path)):
+    with (drafts_lock(data_dir) if name.startswith("imports/") else lock_for(path)):
         try:
             with open(path, encoding="utf-8") as handle:
                 document = json.load(handle)
@@ -377,4 +459,4 @@ def files_back(data_dir: str, kept_at: str) -> None:
                  metadata={"files": sorted(kept["files"]), "price_series": len(kept["prices"]), "product_links": sorted(links)})
 
 
-__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "ledger_changes", "ledger_entry", "put_back"]
+__all__ = ["Move", "Moves", "drafts_lock", "files_back", "files_follow", "ledger_changes", "ledger_entry", "names_before", "printings", "put_back"]

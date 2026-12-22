@@ -34,6 +34,7 @@ from src.services.importers.models import (
 )
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.money import MAX_MINOR, exponent, format_amount
+from src.services.sealed.products import type_from_text
 from src.services.sealed.yugioh import CardInput, check_language
 
 logger = logging.getLogger(__name__)
@@ -553,10 +554,4 @@ def printings(resolver: VariantResolver, card: Any) -> List[Printing]:
 
 def product_type(row: Row) -> str:
     """What kind of sealed product a line most likely is, from its heading and name."""
-    text = f"{row.section} {row.name}".lower()
-    for pattern, kind in ((r"\bcase", "case"), (r"structure deck", "structure_deck"), (r"starter deck", "starter_deck"),
-                          (r"\btin", "tin"), (r"special edition", "special_edition"), (r"bundle", "bundle"),
-                          (r"booster box|display|boosterbox", "booster_box"), (r"booster", "booster_pack")):
-        if re.search(pattern, text):
-            return kind
-    return "other"
+    return type_from_text(f"{row.section} {row.name}")
