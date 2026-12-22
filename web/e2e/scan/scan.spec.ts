@@ -242,7 +242,7 @@ test("the list: find, filter, change, remove and bring back", async ({ page }) =
   await rows.filter({ hasText: "EN003" }).last().getByRole("checkbox").check();
   await page.getByRole("group", { name: "Selection" }).getByRole("button", { name: "Remove" }).click();
   await expect(rows).toHaveCount(3);
-  await page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Undo", exact: true }).first().click();
+  await page.getByRole("dialog", { name: "2 cards removed from the session" }).getByRole("button", { name: "Undo", exact: true }).click();
   await expect(rows).toHaveCount(5);
   expect(await items(page)).toHaveLength(5);
 });

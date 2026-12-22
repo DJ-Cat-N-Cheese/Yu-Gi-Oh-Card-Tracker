@@ -63,6 +63,9 @@ test("one press confirms rarity and edition together, and says so", async ({ pag
   await page.goto("/review");
   await press(page, "Unlimited", "2");
   await expect(page.getByText("Unlimited, please check")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Is this one more copy" })).toBeInViewport();
+  await expect(page.getByText("Unlimited, please check")).toBeInViewport();
+  await expect(page.getByRole("button", { name: "Yes, one more copy" })).toBeInViewport();
   await expectAccessible(page);
   await page.getByRole("button", { name: "Yes, one more copy" }).click();
   await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();

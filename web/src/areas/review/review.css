@@ -62,14 +62,18 @@
   .review-top kbd, .review-one kbd { display: none; }
   /* The question first; the list of the others comes after it, or before it while cards are selected. */
   .review { grid-template-columns: minmax(0, 1fr); }
-  .review-one { order: -1; scroll-margin-top: 120px; }
+  .review-one { order: -1; scroll-margin-top: 72px; }
   .review--selecting .review-one { display: none; }
   .review-bar > .chips { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
   .review-bar > .chips > * { flex: none; }
   .review-bar > .input { flex: 1 1 100%; }
-  .review-compare { flex-direction: column; align-items: stretch; }
-  .review-own { justify-self: center; width: min(136px, 40vw); margin: auto; }
-  .review-choices { flex: none; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 10px; }
+  /* The own card and the first two choices side by side at one size, so that the answer is in reach without scrolling. */
+  .review-compare { gap: 16px 10px; }
+  .review-own { width: calc((100% - 20px) / 3); font-size: var(--t-small); }
+  .review-compare:has(> .review-words) > .review-own { width: min(150px, 40vw); }
+  /* Two pictures: small enough that the answers stay above the message about the last card. */
+  .review-compare:has(> .review-own + .review-own) > .review-own { width: calc((100% - 20px) / 3); }
+  .review-choices { flex: 1 1 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
   .review-choices .btn { padding-inline: 4px; }
-  .review-words { flex: none; justify-content: center; }
+  .review-words { flex: 1 1 170px; }
 }

@@ -1,7 +1,7 @@
 import "./review.css";
 
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useDeferredValue, useEffect, useRef, useState } from "react";
+import { type RefObject, useDeferredValue, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
@@ -227,16 +227,23 @@ interface PlaceProps {
   discarding: boolean;
 }
 
+/** On a phone the button that answered the last one stands further down than the next question. Not hidden behind the bar at the top either. */
+function ComeIntoView({ place }: { place: RefObject<HTMLElement | null> }) {
+  useEffect(() => {
+    const element = place.current;
+    if (element && element.getBoundingClientRect().top < parseFloat(getComputedStyle(element).scrollMarginTop)) element.scrollIntoView({ block: "start" });
+  }, [place]);
+  return null;
+}
+
 /** The question itself, with what the list knows about it until its choices are there. */
 function QuestionPlace({ id, question, ...rest }: PlaceProps) {
   const details = useQuery(detailsQuery(id));
   const place = useRef<HTMLElement>(null);
-  useEffect(() => {
-    // On a phone the button that answered the last one stands further down than the next question.
-    if (place.current && place.current.getBoundingClientRect().top < 0) place.current.scrollIntoView({ block: "start" });
-  }, []);
   return (
     <section ref={place} className="review-one" aria-label={question.asks.text}>
+      {/* Once more when the choices are there: the page grows then. */}
+      <ComeIntoView key={String(details.data !== undefined)} place={place} />
       {details.data ? <OneQuestion details={details.data} {...rest} /> : (
         <>
           <h2 className="review-asks">{question.asks.text}</h2>
