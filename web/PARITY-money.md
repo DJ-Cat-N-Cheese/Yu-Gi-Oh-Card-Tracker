@@ -20,9 +20,9 @@ Addresses: `/money` profit and loss, `/money/purchases` purchases and sales, `/m
 | Open an order: item, printing, condition, language, edition, quantity, unit price, line total, collection | row opens in its place; the same on its own page | the same | page |
 | Items, shipping, fees, total | below the lines | the same | page |
 | Stated total other than items, shipping and fees | the stated one counts; the entry shows the difference; an edit keeps it unless the field is changed | `stated_total`, `stated_difference` | page |
-| Sealed lines: product name in the column of the item; "—" for a line without a collection | the name of the product; the place is only named where there is one | the same | built |
-| Received on | below the lines; Edit | `PUT /money/entries/{id}` | built |
-| Notes | below the lines; Edit | the same | built |
+| Sealed lines: product name in the column of the item; "—" for a line without a collection | the name of the product; the place is only named where there is one | the same | page |
+| Received on | below the lines; Edit | `PUT /money/entries/{id}` | page |
+| Notes | below the lines; Edit | the same | page |
 | Attachments (kept with an order, the page never opened them) | PDF opens the file | `GET /money/entries/{id}/documents/{number}`, as a download | page |
 | Import a Cardmarket order | Import order | the page `/import` | page |
 | Opened from the purchase history of a card: one order, "Show all orders" | `/money/purchases/:id` with a way back to the list | `GET /money/entries/{id}` | page |
@@ -31,6 +31,7 @@ Addresses: `/money` profit and loss, `/money/purchases` purchases and sales, `/m
 | Copies already sold or gone: warnings | in the question, and what could not be removed in the message | the same | page |
 | Refused while an opening uses its copies | the question says why, with links to the openings; sales stay and lose their cost | the same | page |
 | Order whose import was undone: only the note goes | said in the question | the same | page |
+| Card taken out again after it arrived with an order (new) | mark on the row and the line; it still counts as received | `taken_out` | page |
 | Result of deleting, number of cards removed | message with Undo; what Undo could not bring back (a price, a second order with the number) stays on the screen | `POST /undo`, `warnings` | page |
 | Older addresses: `/purchases`, `/purchases?order=<id>`, the links of the card page | lead to the list and the entry; the entry answers to the id of the order and to its id in the ledger | `GET /money/entries/{id}` | page |
 | "No purchases match" and the hint to import | no match: Clear filters; nothing yet: Import order, Add entry | | page |
@@ -41,13 +42,13 @@ Addresses: `/money` profit and loss, `/money/purchases` purchases and sales, `/m
 |---|---|---|---|
 | Enter an order (only by program) | Add entry, Bought | `POST /ledger/transactions` | page |
 | Change an order (only by program) | Edit | `PUT /money/entries/{id}` with its revision; a change from elsewhere is never written over | page |
-| Change an order that is only a note, not moved or without a date | Edit; with a date it counts from then on | the same | built |
+| Change an order that is only a note, not moved or without a date | Edit; with a date it counts from then on | the same | page |
 | Delete a sale, an expense or a loss | Delete, without a question, with Undo; says that cards taken out do not come back | `DELETE /ledger/transactions/{id}`, `warnings` | page |
 | Order number recorded twice is refused | message with a link to the entry that is there, and "Save anyway" | `409`, `existing_id`, `allow_duplicate` | page |
 | Moving the old list into the ledger, once | question on Purchases; opens what would happen to each order | `GET /ledger/old-orders`, `POST …/move` | page |
 | Its totals before and after, per currency | in that window | the same | page |
 | Its unclear orders with reasons | first in that window, each with its reason; what stays unclear can be opened and changed after moving | the same | page |
-| Copies the collections do not have; new products it creates | in that window | the same | built |
+| Copies the collections do not have; new products it creates | in that window | the same | page |
 
 ## Ledger without a page so far (`src/cli.py ledger`, `/ledger`)
 | Function | New place | Route | Status |
@@ -60,15 +61,16 @@ Addresses: `/money` profit and loss, `/money/purchases` purchases and sales, `/m
 | Another currency and its rate | field in the form, entry shows paid, rate, euro | `fx_rate` | page |
 | Opening amount for copies without a cost, with preview | button in the note on Profit and loss | `/ledger/opening-amount` | page |
 | Profit and loss: in all, by month, product, single opening, set, card, collection | Profit and loss | `/ledger/results` | page |
+| Without a price and in no collection (sealed products, for example) | under a chosen collection one line that leads to All collections; listed there | `unknown.*_no_collection` | page |
 | Collections that hold the same stacks: counted twice | note next to the figures | `overlaps` | built |
-| Take back a change | message, History, Ctrl+Z | `POST /undo` | built |
+| Take back a change | message, History, Ctrl+Z | `POST /undo` | page |
 | `ledger check` | banner on every money page if something is wrong; `/money/check` | `GET /ledger/status`, `/ledger/balance` | page |
 | `ledger repair`: preview, choose between several entries, only up to the damaged line, take back later entries, accept what is lost | Check, administrators only | `GET, POST /ledger/repair` | page |
-| `--accept-missing` | Check: "Leave them out" | `POST /ledger/missing/accept` | built |
+| `--accept-missing` | Check: "Leave them out" | `POST /ledger/missing/accept` | page |
 | Damaged file is kept beside the ledger | said before repairing | the same | page |
 | Copy of everything | link to Backup in Settings | `/settings` | built |
-| Written by a newer version | banner: update the app, nothing is wrong with the data | `503 ledger_newer` | built |
-| An interrupted change waits for a decision | banner; keep or take back | `/operations/pending`, `…/resolve` | built |
+| Written by a newer version | banner: update the app, nothing is wrong with the data | `503 ledger_newer` | page |
+| An interrupted change waits for a decision | banner; keep or take back | `/operations/pending`, `…/resolve` | page |
 | Openings (`type=open`) | not in the list: they move no money. "Where these cards went" of an order and "Was it worth opening?" lead to them | `used_by`, `GET /openings` | page |
 | "What you paid" on the card page (promised in PARITY-g1.md): purchases, sum, price of each, link to the order | card page; the link leads to the entry | `GET /ledger/results/…` | page |
 
