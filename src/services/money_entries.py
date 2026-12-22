@@ -580,6 +580,20 @@ def _extras(entry: Entry, tx: Transaction) -> None:
             entry.other += extra.amount
 
 
+def arrives_in(tx: Transaction, lines: Optional[Mapping[str, int]]) -> Optional[str]:
+    """The collection an import chose for the cards that are said to arrive, if it still exists."""
+    name = next((line.link["into"] for line in tx.lines if line.link.get("into") and (lines is None or lines.get(line.id))), None)
+    return name if name and os.path.exists(os.path.join(operations.operations.store.data_dir, name)) else None
+
+
+def only_booked(tx: Transaction, lines: Optional[Mapping[str, int]], copies: int) -> List[str]:
+    """What to say if cards arrived and nobody named a collection."""
+    if not copies or not any(line.item is not None and line.item.kind == "card" and (lines is None or lines.get(line.id)) for line in tx.lines):
+        return []
+    return ["The cards count as received, but they were not added to a collection. To add them, take this back (`POST /undo` with its "
+            f"`operation_id`) and send `POST /money/entries/{tx.id}/arrived` with `collection`."]
+
+
 def _put_into(collection: Collection, entry: Entry, lines: Optional[Mapping[str, int]]) -> int:
     """The cards that arrived, with what was paid for them and the storage that the import chose."""
     added, arrived = 0, False
