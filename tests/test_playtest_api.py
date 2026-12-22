@@ -2,6 +2,7 @@
 
 import json
 import time
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -10,6 +11,7 @@ from fastapi.testclient import TestClient
 from src.api import common, routes
 from src.api.auth import Principal, get_principal
 from src.api.errors import install_error_handlers
+from src.api.models_playtest import DuelActionRequest, DuelSetup
 from src.core.models import ApiCard, ApiCardImage, Deck
 from src.services import playtest_duels
 from tests.api_coverage_helpers import env, history  # noqa: F401
@@ -271,3 +273,106 @@ def test_duels_belong_to_who_started_them_and_end(client, monkeypatch):
     real = time.time
     monkeypatch.setattr(playtest_duels.time, "time", lambda: real() + playtest_duels.KEEP_SECONDS + 1)
     assert client.get(BASE).json() == []
+
+
+# What the page shows before the answer (web/src/areas/playtest/expect.ts) has to be what really happens. The cases
+# are made here and read by the tests of the page. Write them anew: python -m tests.test_playtest_api
+CASES = Path(__file__).parent.parent / "web" / "src" / "areas" / "playtest" / "expect.cases.json"
+
+
+def changes(before, after):
+    """``{"turn": 2, "p1.hand": [...]}``"""
+    changed = {name: value for name, value in after.items() if name not in ("p1", "p2") and value != before[name]}
+    return changed | {f"{side}.{name}": value for side in ("p1", "p2") for name, value in after[side].items() if value != before[side][name]}
+
+
+def expected_cases():
+    setup = DuelSetup(you={"filename": "Mine"}, other={"filename": "Theirs"}, seed="7")
+    decks = (Deck(name="Mine", main=[1, 1, 4, 6, 1, 1, 1], extra=[5], side=[]), Deck(name="Theirs", main=[2, 3, 6, 1, 4, 2, 3], extra=[], side=[]))
+    duel = playtest_duels.Duel("o", decks, setup, {one.id: one for one in CARDS})
+    cases = {}
+
+    def state():
+        return {name: value for name, value in duel.show().items() if name not in ("log", "setup", "id", "version")}
+
+    def do(action, **values):
+        action = {"action": action, **values}
+        before = state()
+        duel.act(DuelActionRequest.model_validate({"do": action}).do)
+        cases.setdefault("start", before)
+        cases.setdefault("steps", []).append({"action": action, "changed": changes(before, state())})
+
+    def find(name, side="p1", place="hand"):
+        return next(one["id"] for one in state()[side][place] if one and one["name"] == name)
+
+    def play(card, verb, zone=None, slot=None, player=None):
+        do("play", card=card, verb=verb, **({"zone": zone, "slot": slot, "player": player} if zone else {}))
+
+    dragons = [one["id"] for place in ("hand", "deck") for one in state()["p1"][place] if one["name"] == "White Dragon"]
+    for card in dragons[:4]:
+        play(card, "to_hand")
+    first, second, third, fourth = dragons[:4]
+    play(first, "normal_summon", "MMZ", 2, "p1")
+    play(first, "change_position")
+    play(first, "move_zone", "MMZ", 0, "p1")
+    play(first, "flip_face_down")
+    play(first, "flip_summon")
+    do("adjust_counters", card=first, by=1, kind="generic")
+    do("adjust_counters", card=first, by=-1, kind="generic")
+    do("adjust_counters", card=first, by=2, kind="generic")
+    play(second, "set_monster", "MMZ", 1, "p1")
+    play(second, "flip_face_up")
+    play(third, "special_summon_def", "EMZ", 0, "p1")
+    play(third, "move_zone", "EMZ", 1, "p1")
+    play(fourth, "banish_fd")
+    play(first, "to_gy")
+    play(first, "deck_bottom")
+    play(second, "banish")
+    play(third, "deck_top")
+    do("draw", player="p1", count=1)
+    play(find("Utopia", place="extra"), "special_summon_atk", "MMZ", 4, "p1")
+    play(find("Utopia", place="monsters"), "to_extra")
+    for name, side in (("Trade", "p2"), ("Mirror", "p2"), ("Meadow", "p2"), ("Swinger", "p2")):
+        if name not in [one["name"] for one in state()[side]["hand"]]:
+            play(find(name, side, "deck"), "to_hand")
+    play(find("Trade", "p2"), "activate", "STZ", 0, "p2")
+    play(find("Mirror", "p2"), "set_st", "STZ", 1, "p2")
+    play(find("Mirror", "p2", "spells"), "flip_face_up")
+    play(find("Trade", "p2", "spells"), "flip_face_down")
+    play(find("Meadow", "p2"), "activate", "FIELD_ZONE", None, "p2")
+    play(state()["p2"]["field"]["id"], "to_hand")
+    play(find("Swinger", "p2"), "activate", "STZ", 4, "p2")
+    do("spawn_token", player="p2", name="Sheep")
+    play(find("Sheep", "p2", "monsters"), "to_gy")
+    dragged = state()["p1"]["hand"][0]["id"]
+    for zone, slot, side in (("MMZ", 3, "p1"), ("EMZ", 0, "p1"), ("MMZ", 2, "p2"), ("STZ", 2, "p2"), ("HAND", None, "p1"), ("GY", None, "p2"),
+                             ("MAIN_DECK", None, "p1"), ("BANISHED", None, "p1"), ("EXTRA_DECK", None, "p1"), ("HAND", None, "p1")):
+        do("move", card=dragged, zone=zone, slot=slot, player=side)
+    do("adjust_lp", player="p1", mode="delta", amount=-999)
+    do("adjust_lp", player="p1", mode="halve", amount=0)
+    do("adjust_lp", player="p2", mode="delta", amount=-9000)
+    do("adjust_lp", player="p2", mode="set", amount=4000)
+    do("set_phase", phase="BP")
+    do("next_phase")
+    do("set_phase", phase="EP")
+    do("next_phase")
+    do("next_turn")
+    do("set_view", view="p1")
+    play(find("White Dragon", place="hand"), "set_monster", "MMZ", 0, "p1")
+    play(state()["p2"]["hand"][0]["id"], "to_gy")
+    return cases
+
+
+def written(cases):
+    def line(value):
+        return json.dumps(value, separators=(",", ":"))
+
+    return '{"start":' + line(cases["start"]) + ',\n"steps":[\n' + ",\n".join(map(line, cases["steps"])) + "\n]}\n"
+
+
+def test_the_cases_of_the_page_are_what_the_board_does():
+    assert CASES.read_text(encoding="utf-8") == written(expected_cases())
+
+
+if __name__ == "__main__":
+    CASES.write_text(written(expected_cases()), encoding="utf-8")

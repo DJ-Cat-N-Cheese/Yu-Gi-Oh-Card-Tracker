@@ -1,0 +1,105 @@
+.play { display: grid; gap: var(--s6) 40px; }
+@media (min-width: 1100px) { .play { grid-template-columns: minmax(0, 1fr) 330px; align-items: start; } }
+.play-board { position: relative; display: grid; gap: var(--s4); min-width: 0; outline: none; }
+.play-player { display: flex; align-items: center; gap: var(--s4); padding: 0 4px; }
+.play-player > div { flex: 1; min-width: 0; }
+.play-player h2 { margin: 0; overflow-wrap: anywhere; font-size: var(--t-body); }
+.play-player p { margin: 2px 0 0; }
+.play-points { min-height: var(--h); padding: 0 4px; border: 0; border-radius: var(--r-s); background: none; color: var(--ink); font: 700 var(--t-figure)/1 var(--font); font-variant-numeric: tabular-nums; cursor: pointer; }
+.play-points:hover { background: var(--up); }
+
+.play-mat { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 7px; width: 100%; max-width: 760px; margin: auto; padding: 12px; border-radius: var(--r2); background: var(--bar); }
+.play-slot { position: relative; display: grid; place-items: center; aspect-ratio: 98 / 110; border: 1px solid var(--line2); border-radius: 7px; }
+.play-slot-name { padding: 2px; color: var(--mute); font-size: var(--t-small); text-align: center; }
+.play-slot.board-area--over { outline-offset: 0; }
+.play-free { position: absolute; inset: 0; border: 1.5px dashed var(--act); border-radius: 7px; background: var(--tint); color: var(--act); font-weight: 700; cursor: pointer; }
+.play-free:hover { background: var(--tint-hover); }
+
+.play-face { position: relative; display: grid; place-items: center; width: 100%; aspect-ratio: 59 / 86; overflow: hidden; border-radius: var(--r-card); background: var(--up3); box-shadow: var(--shadow-card); color: var(--soft); font-size: var(--t-micro); line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
+.play-face img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.play-face--back { border: 3px solid var(--up3); background: var(--card-back) center / cover, repeating-linear-gradient(45deg, var(--up2) 0 5px, var(--up) 5px 10px); }
+.play-card { position: relative; }
+.play-slot > .play-card { width: 72%; }
+.play-card > button, .play-pile { position: relative; display: block; width: 100%; padding: 0; border: 0; border-radius: var(--r-card); background: none; cursor: pointer; }
+.play-card--defence > button { transform: rotate(-90deg) scale(.92); }
+.play-card--selected > button { outline: 2px solid var(--act); outline-offset: 2px; }
+.play-card--target > button { outline: 2px dashed var(--act); outline-offset: 2px; }
+.play-badge { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; min-width: 20px; height: 20px; padding: 0 5px; border-radius: var(--r-full); background: var(--act); color: var(--on); font-size: var(--t-tiny); font-weight: 700; }
+.play-badge--below { top: auto; bottom: -6px; background: var(--ink); color: var(--on-ink); }
+.play-slot > .play-pile { position: absolute; inset: 0; display: grid; place-items: center; width: auto; border-radius: 6px; overflow: hidden; }
+.play-pile > .play-face { width: 72%; }
+.play-pile-name { position: absolute; inset: auto 0 0; padding: 1px 2px; background: var(--shade); color: var(--ink); font-size: var(--t-small); font-weight: 600; text-align: center; }
+
+.play-hand { display: flex; justify-content: center; min-height: 108px; padding: 2px 12px; border-radius: var(--r); }
+.play-hand > .play-card { flex: 0 1 82px; min-width: 0; padding-right: 8px; }
+.play-hand > .play-card > button { width: 74px; }
+.play-hand > .play-card:is(:hover, :focus-within, .play-card--selected) { z-index: 1; }
+.play-hand--small { min-height: 0; }
+.play-hand--small > .play-card { flex-basis: 48px; padding-right: 6px; }
+.play-hand--small > .play-card > button { width: 42px; }
+.play-hand > .play-slot-name { align-self: center; }
+
+.play-choosing { position: sticky; bottom: var(--s4); z-index: var(--z-sticky); display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 10px 10px 16px; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--up2); box-shadow: var(--shadow-pop); }
+.play-choosing > span { flex: 1 1 200px; font-weight: 600; }
+
+.play-aside { display: grid; gap: var(--s4); min-width: 0; }
+.play-panel { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 10px 12px; align-items: start; min-height: 140px; }
+.play-panel--none { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 0; padding: var(--s4); border: 1px dashed var(--line2); border-radius: var(--r2); color: var(--mute); }
+.play-panel h2 { margin: 0 0 4px; font-size: var(--t-head); overflow-wrap: anywhere; }
+.play-panel h3 { margin: 0 0 6px; font-size: var(--t-ui); }
+.play-panel p { margin: 0 0 6px; }
+.play-panel .play-materials, .play-panel .play-text, .play-panel .play-link { grid-column: 1 / -1; }
+.play-panel .play-text { max-height: 132px; overflow: auto; margin: 0; color: var(--soft); font-size: var(--t-small); white-space: pre-line; }
+.play-panel--all .play-text { max-height: none; }
+.play-link { display: inline-flex; align-items: center; gap: 4px; min-height: var(--h); }
+.play-do, .play-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.play-materials ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.play-materials button { width: 48px; padding: 0; border: 0; background: none; cursor: pointer; }
+
+.play-controls, .play-side { display: grid; gap: var(--s3); }
+.play-controls .seg { width: 100%; }
+.play-next { display: flex; gap: 10px; }
+.play-next > :first-child { flex: 1; }
+.play-lp { display: flex; align-items: end; gap: 10px; }
+.play-lp:has(.field-error) { align-items: center; }
+.play-lp > .field { flex: 1; min-width: 0; }
+.play-lp > div:last-child { display: flex; gap: 8px; }
+.play-lp button { min-width: var(--h); padding: 0 12px; }
+.play-log { max-height: 260px; margin: 0 0 8px; padding: 0; overflow: auto; list-style: none; font-size: var(--t-small); }
+.play-log li { padding: 7px 0; border-bottom: 1px solid var(--line); }
+.play-log small, .play-controls summary small { color: var(--mute); font-weight: 400; }
+.play-log small { display: block; }
+.play-setup { display: grid; gap: var(--s3); }
+.play-setup p { margin: 0; }
+.play-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; margin: 0; font-size: var(--t-small); }
+.play-keys > div { display: flex; align-items: center; gap: 8px; }
+.play-keys dd { margin: 0; color: var(--soft); }
+@media (pointer: coarse) { .play-keys { display: none; } }
+
+.play-window, .play-form { display: grid; gap: var(--s4); }
+.play-window .small { margin: 0; }
+.play-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 14px 10px; margin: 0; padding: 0; list-style: none; }
+.play-tiles button { display: grid; gap: 5px; width: 100%; padding: 0; border: 0; border-radius: var(--r-s); background: none; color: var(--soft); font: inherit; font-size: var(--t-tiny); text-align: left; cursor: pointer; }
+.play-tiles button > span:last-child { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.play-form .field-error { margin: -8px 0 0; }
+.play-form .radios small { display: block; color: var(--mute); }
+.play-field { display: grid; gap: 6px; }
+.play-field > b { font-size: var(--t-small); }
+
+.play-bar { display: flex; gap: 10px; }
+.play-bar > :nth-child(-n + 2) { flex: 1; }
+@media (max-width: 699px) {
+  .play-mat { width: auto; margin-inline: -10px; padding: 7px; gap: 4px; }
+  .play-slot { aspect-ratio: 49 / 66; }
+  .play-slot > .play-card, .play-pile > .play-face { width: 84%; }
+  .play-card--defence > button { transform: rotate(-90deg) scale(.76); }
+  .play-slot-name, .play-pile-name { font-size: var(--t-micro); }
+  .play-hand { min-height: 94px; padding-inline: 0; }
+  .play-hand > .play-card { flex-basis: 70px; }
+  .play-hand > .play-card > button { width: 62px; }
+  .play-hand--small { min-height: 0; }
+  .play-hand--small > .play-card { flex-basis: 38px; padding-right: 4px; }
+  .play-hand--small > .play-card > button { width: 34px; }
+  .play-panel { grid-template-columns: 84px minmax(0, 1fr); }
+  .play-choosing { bottom: calc(var(--tabbar) + 8px); }
+}

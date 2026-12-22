@@ -1,5 +1,79 @@
-import { NotBuiltYet } from "../../ui/Page";
+import "./playtest.css";
 
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router";
+
+import { api, take } from "../../api/client";
+import { ApiError, messageOf } from "../../api/errors";
+import { useChange } from "../../data/change";
+import { useOpenLibrary } from "../../data/openLibrary";
+import { Button, ButtonLink } from "../../ui/Button";
+import { Loading } from "../../ui/Loading";
+import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Empty, Page } from "../../ui/Page";
+import { deckNamesQuery, duelAddress, duelQuery, duelsQuery, setupFor } from "./data";
+import type { Setup } from "./duel";
+import { SetupDialog } from "./SetupDialog";
+import { Table } from "./Table";
+
+/** `?duel=`: a running game. `?deck=`: starts one with this deck. Neither: the last one goes on. */
 export function Component() {
-  return <NotBuiltYet title="Playtest" />;
+  const client = useQueryClient();
+  const go = useNavigate();
+  const [params] = useSearchParams();
+  const id = params.get("duel");
+  const deck = params.get("deck") ?? undefined;
+  const { library } = useOpenLibrary();
+  const decks = useQuery(deckNamesQuery);
+  const running = useQuery(duelsQuery);
+  const duel = useQuery({ ...duelQuery(id ?? ""), enabled: id !== null });
+  const [setup, setSetup] = useState(false);
+
+  const start = useChange({
+    send: (body: Setup, once) => take(api.POST("/api/v1/playtest/duels", { body, headers: once })),
+    refreshes: [],
+    onSaved: (made) => {
+      setSetup(false);
+      void client.invalidateQueries({ queryKey: duelsQuery.queryKey });
+      if (!made) return;
+      client.setQueryData(duelQuery(made.id).queryKey, made);
+      void go(duelAddress(made.id), { replace: id === null });
+    },
+  });
+  const suggested = decks.data && running.data && setupFor(deck, decks.data, duel.data?.setup ?? running.data[0]?.setup);
+  const ready = suggested !== undefined;
+
+  const asked = useRef<string>(undefined);
+  const begin = useEffectEvent((wanted: string) => {
+    if (asked.current === wanted) return;
+    asked.current = wanted;
+    start.run(suggested!);
+  });
+  useEffect(() => {
+    if (id === null && deck !== undefined && ready) begin(deck);
+  }, [id, deck, ready]);
+  const latest = running.data?.[0]?.id;
+  useEffect(() => {
+    if (id === null && deck === undefined && latest) void go(duelAddress(latest), { replace: true });
+  }, [id, deck, latest, go]);
+
+  const failed = duel.error ?? (id === null ? (decks.error ?? running.error) : null);
+  const ended = failed instanceof ApiError && failed.status === 404;
+  const dialog = setup && suggested && decks.data && <SetupDialog decks={decks.data} first={suggested} start={start} onClose={() => setSetup(false)} />;
+  if (id !== null && duel.data && !ended) return <><Table key={id} duel={duel.data} library={library} onSetup={() => setSetup(true)} />{dialog}</>;
+
+  const newGame = <Button look="main" disabled={!ready} onClick={() => setSetup(true)}>New game</Button>;
+  const content = () => {
+    if (ended) return <Empty icon="play" title="This game has ended" action={newGame}>A game ends after a day without a move, and when OpenYuGi starts again.</Empty>;
+    if (failed) {
+      const again = () => void Promise.all([decks.refetch(), running.refetch(), id !== null && duel.refetch()]);
+      return <Empty icon="warning" title="The game could not be loaded" action={<Button onClick={again}>Try again</Button>}>{messageOf(failed)}</Empty>;
+    }
+    if (start.problem && !setup) return <NotSavedNote change={start} />;
+    if (id !== null || !decks.data || !running.data || running.data.length > 0 || (deck !== undefined && ready)) return <Loading label="Loading the game" lines={6} />;
+    if (!ready) return <Empty icon="decks" title="There is no deck yet" action={<ButtonLink look="main" to="/decks">Go to the decks</ButtonLink>}>Make or import a deck to try it here.</Empty>;
+    return <Empty icon="play" title="Try a deck" action={newGame}>Alone, or against another of your decks. The decks themselves are never changed.</Empty>;
+  };
+  return <Page title="Playtest">{content()}{dialog}</Page>;
 }
