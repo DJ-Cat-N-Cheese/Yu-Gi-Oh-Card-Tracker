@@ -1469,6 +1469,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/home": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Home Status
+         * @description What waits for a decision, and what was spent. One part that fails does not hide the others.
+         */
+        get: operations["home_status_api_v1_home_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/{filename}/added": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Added Copies
+         * @description The copies that came into a collection in the last days, scanned, imported or by hand.
+         */
+        get: operations["added_copies_api_v1_collections__filename__added_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/images/sync": {
         parameters: {
             query?: never;
@@ -3439,6 +3479,30 @@ export interface components {
              * @description Leave out to keep the password
              */
             new_password?: string | null;
+        };
+        /** AddedCopies */
+        AddedCopies: {
+            /** Days */
+            days: number;
+            /**
+             * Added
+             * @description The latest first. What was removed again or undone does not count
+             */
+            added: components["schemas"]["AddedPrinting"][];
+        };
+        /** AddedPrinting */
+        AddedPrinting: {
+            /** Card Id */
+            card_id: number;
+            /** Variant Id */
+            variant_id: string;
+            /** Copies */
+            copies: number;
+            /**
+             * At
+             * @description The last time, in seconds since 1970
+             */
+            at: number;
         };
         /** ApiCard */
         ApiCard: {
@@ -6607,6 +6671,52 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * HomeMoney
+         * @description What orders have cost, by currency. Undone imports do not count.
+         */
+        HomeMoney: {
+            /** Orders */
+            orders: number;
+            /** Total */
+            total: {
+                [key: string]: number;
+            };
+            /** This Month */
+            this_month: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * HomeStatus
+         * @description What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;
+         *     it never looks like nothing.
+         */
+        HomeStatus: {
+            /**
+             * Scans To Check
+             * @description Cards of Review without an answer, scanned and imported
+             */
+            scans_to_check: number | null;
+            /**
+             * Openings
+             * @description Not finished, the one used last first
+             */
+            openings: components["schemas"]["RunningOpening"][] | null;
+            /**
+             * Imports
+             * @description Not saved yet, the newest first
+             */
+            imports: components["schemas"]["WaitingImport"][] | null;
+            /**
+             * Failed Updates
+             * @description Names of sources whose last update failed
+             */
+            failed_updates: string[] | null;
+            money: components["schemas"]["HomeMoney"] | null;
+            /** Failed */
+            failed: ("scans_to_check" | "openings" | "imports" | "failed_updates" | "money")[];
+        };
         /** ImageSyncRequest */
         ImageSyncRequest: {
             /**
@@ -8951,6 +9061,23 @@ export interface components {
             /** Queued */
             queued: string[];
         };
+        /** RunningOpening */
+        RunningOpening: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Pack
+             * @description Where the next card goes; null: every pack is full, or it has none
+             */
+            pack?: number | null;
+            /**
+             * Packs Closed
+             * @description null: not known
+             */
+            packs_closed?: number | null;
+        };
         /**
          * SavesOut
          * @description What saving would do, exactly. ``copies`` is the number for the button.
@@ -10221,6 +10348,17 @@ export interface components {
             regions: {
                 [key: string]: string;
             };
+        };
+        /** WaitingImport */
+        WaitingImport: {
+            /** Id */
+            id: string;
+            /** Filename */
+            filename?: string | null;
+            /** Kind */
+            kind: string;
+            /** Rows */
+            rows: number;
         };
         /** WhoAmIResponse */
         WhoAmIResponse: {
@@ -14402,6 +14540,86 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    home_status_api_v1_home_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HomeStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    added_copies_api_v1_collections__filename__added_get: {
+        parameters: {
+            query?: {
+                days?: number;
+            };
+            header?: never;
+            path: {
+                filename: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AddedCopies"];
                 };
             };
             /** @description The request was refused */

@@ -7379,6 +7379,123 @@
         }
       }
     },
+    "/api/v1/home": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Status",
+        "description": "What waits for a decision, and what was spent. One part that fails does not hide the others.",
+        "operationId": "home_status_api_v1_home_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{filename}/added": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Added Copies",
+        "description": "The copies that came into a collection in the last days, scanned, imported or by hand.",
+        "operationId": "added_copies_api_v1_collections__filename__added_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 366,
+              "minimum": 1,
+              "default": 7,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedCopies"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/images/sync": {
       "get": {
         "tags": [
@@ -17680,6 +17797,57 @@
         ],
         "title": "AccountChangeRequest"
       },
+      "AddedCopies": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/AddedPrinting"
+            },
+            "type": "array",
+            "title": "Added",
+            "description": "The latest first. What was removed again or undone does not count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days",
+          "added"
+        ],
+        "title": "AddedCopies"
+      },
+      "AddedPrinting": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "variant_id": {
+            "type": "string",
+            "title": "Variant Id"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "at": {
+            "type": "number",
+            "title": "At",
+            "description": "The last time, in seconds since 1970"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "variant_id",
+          "copies",
+          "at"
+        ],
+        "title": "AddedPrinting"
+      },
       "ApiCard": {
         "properties": {
           "id": {
@@ -26449,6 +26617,132 @@
         ],
         "title": "HistoryStatus"
       },
+      "HomeMoney": {
+        "properties": {
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "total": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Total"
+          },
+          "this_month": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "This Month"
+          }
+        },
+        "type": "object",
+        "required": [
+          "orders",
+          "total",
+          "this_month"
+        ],
+        "title": "HomeMoney",
+        "description": "What orders have cost, by currency. Undone imports do not count."
+      },
+      "HomeStatus": {
+        "properties": {
+          "scans_to_check": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scans To Check",
+            "description": "Cards of Review without an answer, scanned and imported"
+          },
+          "openings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RunningOpening"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openings",
+            "description": "Not finished, the one used last first"
+          },
+          "imports": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WaitingImport"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imports",
+            "description": "Not saved yet, the newest first"
+          },
+          "failed_updates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Updates",
+            "description": "Names of sources whose last update failed"
+          },
+          "money": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HomeMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "scans_to_check",
+                "openings",
+                "imports",
+                "failed_updates",
+                "money"
+              ]
+            },
+            "type": "array",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scans_to_check",
+          "openings",
+          "imports",
+          "failed_updates",
+          "money",
+          "failed"
+        ],
+        "title": "HomeStatus",
+        "description": "What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;\nit never looks like nothing."
+      },
       "ImageSyncRequest": {
         "properties": {
           "dry_run": {
@@ -33105,6 +33399,48 @@
         ],
         "title": "RunUpdatesResult"
       },
+      "RunningOpening": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "pack": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack",
+            "description": "Where the next card goes; null: every pack is full, or it has none"
+          },
+          "packs_closed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packs Closed",
+            "description": "null: not known"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "RunningOpening"
+      },
       "SavesOut": {
         "properties": {
           "copies": {
@@ -36550,6 +36886,40 @@
           "regions"
         ],
         "title": "Vocabulary"
+      },
+      "WaitingImport": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "rows"
+        ],
+        "title": "WaitingImport"
       },
       "WhoAmIResponse": {
         "properties": {
