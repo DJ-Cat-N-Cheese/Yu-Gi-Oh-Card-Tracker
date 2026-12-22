@@ -8475,7 +8475,8 @@ export interface components {
         };
         /**
          * ReviewSuggested
-         * @description What to show first. null: nothing was read, so nothing is suggested.
+         * @description What to show first. null: nothing is known, so it has to be asked. What is still in `open` is only confirmed by an
+         *     answer that says it: a page shows it to be checked.
          */
         ReviewSuggested: {
             /** Choice Id */
@@ -8894,7 +8895,7 @@ export interface components {
             unread_pictures: number;
             /**
              * Asks Edition
-             * @description Waiting cards whose edition was not read, while nothing is said for all: one question for the whole session. `same_for_all.first_edition` answers it
+             * @description Waiting cards whose edition was not read, while nothing is said for all: one question for the whole session, see `same_for_all.first_edition`
              */
             asks_edition: number;
             /**

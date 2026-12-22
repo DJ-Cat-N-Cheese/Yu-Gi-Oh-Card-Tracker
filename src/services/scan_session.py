@@ -331,6 +331,13 @@ def _never(*_values: Any) -> Optional[str]:
     return None
 
 
+def edition_fits(read: Optional[bool], looks_first: bool, wanted: bool) -> Optional[bool]:
+    """Whether the picture supports the edition that was said for all cards. ``None``: it shows nothing about it. Then the
+    choice is only the first answer in the question: a pile may be mixed, and nobody would notice the wrong one."""
+    shown = True if read is None and looks_first else read
+    return None if shown is None else shown == wanted
+
+
 def _next_question(certain: Iterable[str]) -> Optional[str]:
     return next((part for part in ("card", "printing", "rarity", "language", "artwork", "edition") if part not in certain), None)
 
@@ -339,8 +346,8 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
               contradiction: Callable[[Optional[int], Optional[str], Optional[str]], Optional[str]] = _never) -> Dict[str, Any]:
     """What the scanner saw as fields of an item. "Ready" is believed only if every part is there and certain.
 
-    ``same`` is what the owner said about all cards of this session. It fills only what the scanner could not read;
-    if the scanner saw something else, the card becomes a question. ``one_artwork``: the card exists with one artwork
+    ``same`` is what the owner said about all cards of this session. It fills only what the scanner could not read, the
+    edition only if the picture supports it (``edition_fits``); if the scanner saw something else, the card becomes a question. ``one_artwork``: the card exists with one artwork
     only, so it cannot be another one. ``contradiction`` says why a set code and a language exclude each other.
     """
     fields: Dict[str, Any] = dict(
@@ -351,10 +358,13 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
     said, against = set(), []
     for part, name in (("edition", "first_edition"), ("language", "language")):
         wanted = getattr(same, name, None)
-        if wanted is not None and fields[name] in (None, wanted) and not (part == "edition" and not wanted and fields["looks_first"]):
+        if wanted is None:
+            continue
+        fits = edition_fits(fields[name], fields["looks_first"], wanted) if part == "edition" else fields[name] in (None, wanted)
+        if fits:
             fields[name] = wanted
             said.add(part)
-        elif wanted is not None:
+        elif fits is False:
             against.append(part)
     language_read = "language" in said or (bool(fields["language"]) and card.language.state == "certain")
     # A set code without a region is an English one, unless the text says something else.
@@ -1152,11 +1162,11 @@ class ScanSession:
                 and "edition" not in item.certain)
 
     def _edition_said(self, first: bool) -> Dict[str, Dict[str, Any]]:
-        """The edition was said for all cards: what that answers of the cards that wait already. A card that looks different
-        keeps its question, and so does one that was skipped: somebody wanted to look at it again."""
+        """The edition was said for all cards: what that answers of the cards that wait already. A card whose picture does not
+        support it keeps its question, and so does one that was skipped: somebody wanted to look at it again."""
         answered: Dict[str, Dict[str, Any]] = {}
         for item in self.state.items.values():
-            if not self._edition_open(item) or item.first_edition not in (None, first) or (item.looks_first and not first):
+            if not self._edition_open(item) or not edition_fits(item.first_edition, item.looks_first, first):
                 continue
             certain = tuple(part for part in PARTS if part in item.certain or part == "edition")
             fields: Dict[str, Any] = {"first_edition": first, "certain": certain}

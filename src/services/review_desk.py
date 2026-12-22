@@ -142,9 +142,12 @@ class ReviewDesk:
         return found, found[0] if self.safe(entry) else None
 
     def offered(self, item: ScanItem, best: Optional[Printing]) -> Dict[str, Any]:
-        """Language and edition to show first. ``None``: not read, so it is shown as open."""
+        """Language and edition to show first. Of the edition what the picture shows, or else what was said for all cards; one
+        that is still open has to be confirmed. ``None``: nobody knows, so it is asked."""
         entry = self._old_entry(item)
-        first = item.first_edition if "edition" in item.certain else None
+        first = True if item.first_edition is None and item.looks_first else item.first_edition
+        if first is None and not item.from_import:
+            first = self.session.state.settings.same_for_all.first_edition
         if entry is not None and entry.raw_metadata.get("hybrid"):
             edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
             first = None if edition is None else edition == "1st Edition"

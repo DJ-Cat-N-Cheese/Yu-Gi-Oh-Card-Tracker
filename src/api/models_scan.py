@@ -33,7 +33,7 @@ class ScanCounts(BaseModel):
     waiting_pictures: int = Field(..., description="Taken in, still to be read")
     unread_pictures: int = Field(..., description="Could not be read; a person decides")
     asks_edition: int = Field(..., description="Waiting cards whose edition was not read, while nothing is said for all: one question "
-                                               "for the whole session. `same_for_all.first_edition` answers it")
+                                               "for the whole session, see `same_for_all.first_edition`")
     pictures_due: int = Field(..., description="Saved cards whose picture is still to be stored; happens by itself")
     pictures_missing: int = Field(..., description="Saved cards whose picture is lost or not stored yet; those still in pictures_due are tried again")
     pictures_unlinked: int = Field(..., description="Saved cards whose picture is kept, but not linked to a copy: moved or sold before it was stored")

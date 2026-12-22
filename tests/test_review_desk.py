@@ -88,7 +88,7 @@ def test_an_open_rarity_or_edition_is_never_preselected(scanner):
         first_edition=value(True, "suggested"))  # the catalog knows one rarity only, and still it was not read
     item = scanner.session.item("a")
     choices, best = scanner.desk.choices(item)
-    assert len(choices) == 1 and best is None and scanner.desk.offered(item, best)["first_edition"] is None
+    assert len(choices) == 1 and best is None and "edition" in item.open_parts  # shown first, but to be checked
 
 
 def test_a_choice_without_an_artwork_takes_the_one_that_is_said(scanner):

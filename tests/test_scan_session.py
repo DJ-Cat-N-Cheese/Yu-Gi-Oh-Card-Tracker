@@ -79,6 +79,7 @@ def test_a_second_doubt_beside_a_possible_copy_stays_open(scanner):
 
 FIRST = {"same_for_all": {"first_edition": True}}
 UNREAD = dict(reason="edition", first_edition=value(None))
+HINT = dict(reason="edition", first_edition=value(None, options=(True,)))  # the word was seen, not the "1st"
 
 
 def one(scanner):
@@ -94,14 +95,14 @@ def test_nothing_is_the_same_for_all_cards_at_the_start(scanner):
 
 def test_what_the_owner_says_about_all_cards_fills_what_was_not_read(scanner):
     scanner.session.update_settings(FIRST)
-    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    scanner.scan(shows(seen(card_id=2, **HINT)))
     assert (one(scanner).state, one(scanner).first_edition, one(scanner).open_parts) == ("ready", True, [])
 
 
 @pytest.mark.parametrize("changes, question", [
-    (dict(UNREAD, card_id=1), "artwork"),  # two artworks: the scanner names one doubt only, this one could hide behind it
-    (dict(UNREAD, card_id=2, rarity=value(None)), "rarity"), (dict(UNREAD, card_id=2, language=value("EN", "suggested")), "language"),
-    (dict(UNREAD, card_id=2, repeats="z"), "possible_copy"), (dict(reason="set_code", set_code=value(None)), "printing"),
+    (dict(HINT, card_id=1), "artwork"),  # two artworks: the scanner names one doubt only, this one could hide behind it
+    (dict(HINT, card_id=2, rarity=value(None)), "rarity"), (dict(HINT, card_id=2, language=value("EN", "suggested")), "language"),
+    (dict(HINT, card_id=2, repeats="z"), "possible_copy"), (dict(reason="set_code", set_code=value(None)), "printing"),
     (dict(reason="no_card", card_id=None), "card"),
 ])
 def test_it_answers_nothing_else(scanner, changes, question):
@@ -132,7 +133,7 @@ def test_the_language_can_be_the_same_for_all(scanner):
 
 def test_a_later_picture_can_still_object(scanner):
     scanner.session.update_settings(FIRST)
-    scanner.scan(shows(seen(card_id=2, **UNREAD), more=True))
+    scanner.scan(shows(seen(card_id=2, **HINT), more=True))
     assert one(scanner).state == "reading"  # not to be saved yet
     scanner.scan(shows(seen(card_id=2)))
     assert (one(scanner).state, one(scanner).question) == ("needs_review", "edition")
@@ -140,44 +141,62 @@ def test_a_later_picture_can_still_object(scanner):
 
 def test_without_a_later_picture_it_is_ready(scanner):
     scanner.session.update_settings(FIRST)
-    scanner.scan(shows(seen(card_id=2, **UNREAD), more=True))
+    scanner.scan(shows(seen(card_id=2, **HINT), more=True))
     scanner.session.settle()
     assert (one(scanner).state, one(scanner).asked) == ("ready", False)
-
-
-HINT = dict(reason="edition", first_edition=value(None, options=(True,)))
 
 
 def waiting(scanner):
     return {item.id: (item.state, item.question, item.first_edition) for item in scanner.items()}
 
 
+@pytest.mark.parametrize("before", [True, False])
+@pytest.mark.parametrize("read, first, state", [
+    (value(None), True, "needs_review"), (value(None), False, "needs_review"),  # a mixed pile: nothing speaks for this card
+    (value(None, options=(False,)), True, "needs_review"), (value(None, options=(False,)), False, "needs_review"),
+    (value(None, options=(True,)), True, "ready"), (value(None, options=(True,)), False, "needs_review"),
+    (value(False, "suggested"), False, "ready"), (value(True, "suggested"), True, "ready"),
+])
+def test_what_is_said_for_all_completes_a_card_only_if_its_picture_supports_it(scanner, read, first, state, before):
+    said = {"same_for_all": {"first_edition": first}}
+    if before:
+        scanner.session.update_settings(said)
+    scanner.scan(shows(seen(card_id=2, reason="edition", first_edition=read)))
+    if not before:
+        scanner.session.update_settings(said)
+    item = one(scanner)
+    assert item.state == state
+    if state != "ready":
+        assert "edition" in item.open_parts
+        assert ReviewDesk(scanner.session, lambda: {}).offered(item, None)["first_edition"] is (True if True in read.options else first)
+
+
 def test_one_answer_about_the_edition_settles_every_card_that_waits_for_it(scanner):
-    for card in (seen("a", card_id=2, **UNREAD), seen("b", card_id=2, **UNREAD), seen("c", card_id=2, reason="rarity", rarity=value(None), first_edition=value(None))):
+    for card in (seen("a", card_id=2, **HINT), seen("b", card_id=2, **HINT), seen("c", card_id=2, reason="rarity", rarity=value(None), first_edition=HINT["first_edition"])):
         scanner.scan(shows(card))
     assert scanner.session.counts()["asks_edition"] == 3
-    scanner.session.update_settings({"same_for_all": {"first_edition": False}})
-    assert waiting(scanner) == {"a": ("ready", "edition", False), "b": ("ready", "edition", False), "c": ("needs_review", "rarity", False)}
+    scanner.session.update_settings(FIRST)
+    assert waiting(scanner) == {"a": ("ready", "edition", True), "b": ("ready", "edition", True), "c": ("needs_review", "rarity", True)}
     assert scanner.session.item("c").open_parts == ["rarity"]
     assert scanner.session.counts()["asks_edition"] == 0
-    scanner.scan(shows(seen("d", card_id=2, **UNREAD)))
-    assert waiting(scanner)["d"] == ("ready", None, False)
+    scanner.scan(shows(seen("d", card_id=2, **HINT)))
+    assert waiting(scanner)["d"] == ("ready", None, True)
 
 
 def test_the_answer_about_the_edition_can_be_undone_and_given_again(scanner):
-    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    scanner.scan(shows(seen(card_id=2, **HINT)))
     scanner.session.update_settings(FIRST)
     step = scanner.session.state.undo[-1]
     assert step.summary == "1st Edition for 1 card"
     scanner.session.undo(step.id)
     assert waiting(scanner) == {"a": ("needs_review", "edition", None)}
     assert scanner.session.state.settings.same_for_all.first_edition is None
-    scanner.session.update_settings({"same_for_all": {"first_edition": False}})
-    assert waiting(scanner)["a"][::2] == ("ready", False)
+    scanner.session.update_settings(FIRST)
+    assert waiting(scanner)["a"][::2] == ("ready", True)
 
 
 def test_undone_it_leaves_nothing_behind_that_a_later_picture_was_filled_up_with(scanner):
-    card = dict(card_id=2, reason="rarity", rarity=value(None), first_edition=value(None))
+    card = dict(card_id=2, reason="rarity", rarity=value(None), first_edition=HINT["first_edition"])
     scanner.scan(shows(seen(**card)))
     scanner.session.update_settings(FIRST)
     step = scanner.session.state.undo[-1]
@@ -201,7 +220,7 @@ def test_a_card_that_looks_different_keeps_its_question(scanner, card, first, be
 
 
 def test_what_looks_like_a_first_edition_is_not_chosen_but_fits_the_answer(scanner):
-    scanner.scan(shows(seen(card_id=2, **{k: v for k, v in HINT.items()})))
+    scanner.scan(shows(seen(card_id=2, **HINT)))
     assert (one(scanner).first_edition, one(scanner).looks_first) == (None, True)
     scanner.session.update_settings(FIRST)
     assert (one(scanner).state, one(scanner).first_edition) == ("ready", True)
@@ -223,7 +242,7 @@ def test_the_catalog_is_known_right_after_a_start_and_while_it_is_updated(monkey
 
 
 def test_a_skipped_card_is_not_answered_with_the_others(scanner):
-    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    scanner.scan(shows(seen(card_id=2, **HINT)))
     ReviewDesk(scanner.session, lambda: {}).skip("a")
     assert scanner.session.counts()["asks_edition"] == 0
     scanner.session.update_settings(FIRST)
@@ -232,13 +251,13 @@ def test_a_skipped_card_is_not_answered_with_the_others(scanner):
 
 def test_a_card_without_a_name_is_not_asked_about_the_edition_again(scanner):
     scanner.session.update_settings(FIRST)
-    scanner.scan(shows(seen(reason="no_card", card_id=None, name=None, first_edition=value(None))))
+    scanner.scan(shows(seen(reason="no_card", card_id=None, name=None, first_edition=HINT["first_edition"])))
     assert one(scanner).question == "card" and "edition" not in one(scanner).open_parts
 
 
 def test_it_ends_with_the_list(scanner):
     scanner.session.update_settings(FIRST)
-    scanner.scan(shows(seen(card_id=2, **UNREAD)))
+    scanner.scan(shows(seen(card_id=2, **HINT)))
     scanner.start()  # a restart is not the end
     assert scanner.session.state.settings.same_for_all.first_edition is True
     scanner.session.mark_saved(["a"], "co-1", "main.json")

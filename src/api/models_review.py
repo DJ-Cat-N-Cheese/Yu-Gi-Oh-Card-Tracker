@@ -16,7 +16,8 @@ class ReviewQuestion(BaseModel):
 
 
 class ReviewSuggested(BaseModel):
-    """What to show first. null: nothing was read, so nothing is suggested."""
+    """What to show first. null: nothing is known, so it has to be asked. What is still in `open` is only confirmed by an
+    answer that says it: a page shows it to be checked."""
 
     choice_id: Optional[str]
     language: Optional[str]
