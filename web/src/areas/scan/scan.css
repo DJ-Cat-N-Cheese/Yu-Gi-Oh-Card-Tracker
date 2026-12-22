@@ -113,7 +113,10 @@
   .scan-bar > .input { flex: 1 1 0; }
   .scan-bar > .chips { order: 1; flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
   .scan-bar > .chips > * { flex: none; }
-  .scan-all-save { bottom: calc(var(--tabbar) + 10px + env(safe-area-inset-bottom)); }
+  .scan-all-save { position: static; width: auto; justify-self: stretch; display: flex; flex-wrap: wrap; box-shadow: none; }
+  .scan-all-save:empty { display: none; }
+  .scan-all-save > * { flex: 1 1 100%; }
+  .scan-all-save > .btn { flex: 1 1 auto; width: auto; }
   .scan-row-actions { flex-direction: column; }
 }
 @media (forced-colors: active) { .scan-dot, .scan-frame { forced-color-adjust: none; } }

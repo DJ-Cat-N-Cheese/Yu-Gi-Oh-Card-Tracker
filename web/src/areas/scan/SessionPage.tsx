@@ -27,6 +27,7 @@ import { Row } from "../../ui/Row";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useArrived } from "../../ui/useArrived";
+import { useMedia } from "../../ui/useMedia";
 import { VirtualList, VirtualWall } from "../../ui/Virtual";
 import { priceOf, seen, useClear, useSave, useItemsChange, useOneMore, useTakeOut } from "./data";
 import { exportSession } from "./export";
@@ -136,6 +137,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
   const packs = useMemo(() => byPack(groups), [groups]);
   const isFiltered = Object.keys(ranges).length > 0 || question.text.trim() !== "" || question.uncertain || Object.keys(question.facets).length > 0;
   const saved = items.filter(({ filed }) => filed).length;
+  const isPhone = useMedia("(max-width: 699px)");
   const remove = (gone: readonly Item[]) => (gone[0]?.filed ? takeOut.run(gone[0]) : change.run({ action: "remove", items: seen(gone) }));
   const remove1 = ({ items: [first] }: Group) => () => remove([first!]);
   const select = (next: ReadonlySet<string>) => {
@@ -203,6 +205,9 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
     ? <VirtualWall id={id} label={label} count={some.length} render={(index) => tile(some[index]!, index)} />
     : <VirtualList id={id} label={label} count={some.length} render={(index) => row(some[index]!, inPack)} />);
 
+  // Beside the pictures there is no room on a phone, so it stands above them and stays there.
+  const saving = chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>;
+
   return (
     <Page
       title="Scanned cards"
@@ -220,6 +225,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         </div>
       }
     >
+      {isPhone && saving}
       <div className="scan-bar">
         <SearchInput label="Search" value={text} onChange={search} />
         <Chips label="Filters">
@@ -265,7 +271,7 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
         {chosen.every(canSayFrom) && <Button onClick={() => setAsking(chosen)}>From product</Button>}
         {!chosen.some(({ filed }) => filed) && <><Button onClick={() => setChanging(chosen)}>Change</Button><Button look="danger" busy={change.busy} onClick={() => remove(chosen)}>Remove</Button></>}
       </SelectionBar>
-      {chosen.length === 0 && <div className="scan-all-save"><SaveCards save={save} session={session} ready={ready} target={target} /></div>}
+      {!isPhone && saving}
       <ChangeDialog items={changing} library={library} onClose={() => setChanging(undefined)} onDone={stopSelecting} />
       <FromDialog items={asking} onClose={() => setAsking(undefined)} onDone={stopSelecting} />
       <Dialog open={filtering} onClose={() => setFiltering(false)} title="Filters" actions={<><Button onClick={clearFilters}>Clear filters</Button><Button look="main" onClick={() => setFiltering(false)}>Show {cardsOf(shown)}</Button></>}>

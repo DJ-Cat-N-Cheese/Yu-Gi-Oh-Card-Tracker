@@ -743,7 +743,11 @@ test("the scanned cards as pictures: open, take one out with the right button, s
   await expect(page.getByRole("dialog", { name: "Crimson Dragon 3" })).toBeVisible();
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await expect(page.getByRole("dialog", { name: "Crimson Dragon 3" })).toHaveCount(0);
-  if (!isPhone(page)) {
+  if (isPhone(page)) { // Save and Review stand above the pictures and cover none
+    const review = (await page.locator("main").getByRole("link", { name: /^Review/ }).boundingBox())!;
+    expect(review.y + review.height).toBeLessThanOrEqual((await tiles.first().boundingBox())!.y);
+    await expect(page.locator("main").getByRole("button", { name: /^Save 3 of 4 cards/ })).toBeInViewport({ ratio: 1 });
+  } else {
     await tiles.filter({ has: page.getByRole("button", { name: /^Look at Crimson Dragon 3/ }) }).click({ button: "right" });
     await expect.poll(async () => (await items(page)).length).toBe(3); // one copy, not both
     await messages(page).getByRole("button", { name: "Undo", exact: true }).first().click();
