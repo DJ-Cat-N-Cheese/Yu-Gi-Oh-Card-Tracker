@@ -165,6 +165,8 @@ test("a question about an owned printing shows the own photo beside the catalog 
   const window = page.getByRole("dialog", { name: "Lantern Oracle" });
   await expect(window.getByRole("img", { name: "Your card, DS12-EN002" })).toBeVisible();
   await expect(window.getByRole("img", { name: "From the catalog" })).toBeVisible();
+  // The large picture is not there yet: the small one stands in.
+  await expect.poll(() => window.getByRole("img", { name: "From the catalog" }).evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
   await expectNoSidewaysScroll(page);
   await expectAccessible(page, "[role=dialog]");
   await shot(page, "questions-scan");

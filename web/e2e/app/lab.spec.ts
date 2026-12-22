@@ -57,9 +57,10 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
     asked.push(new URL(route.request().url()).search);
     if (!fails) return route.fulfill({ json: FOUND });
     fails = false;
-    return route.abort("connectionreset");
+    return route.fulfill({ status: 500, json: { detail: "It stopped." } });
   });
   await page.getByLabel("Choose a picture").setInputFiles(PICTURE);
+  await expect(page.getByText("It stopped.")).toBeVisible();
   await page.getByRole("button", { name: "Try again" }).click();
   await expect(page.getByText("set code missing, 812 ms")).toBeVisible();
   await page.getByRole("radio", { name: "90°" }).first().click({ force: true });
@@ -81,6 +82,15 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
   await page.getByRole("button", { name: "Keep picture" }).click();
   await expect(page.getByRole("button", { name: "Kept" })).toBeDisabled();
   expect(kept).toBe("?card_id=1200&rotation=90");
+});
+
+test("a picture that got lost on the way is sent again by itself once the server answers", async ({ page }) => {
+  await openLab(page);
+  let sent = 0;
+  await page.route("**/api/v1/scan/lab/analyse?*", (route) => (sent++ ? route.fulfill({ json: FOUND }) : route.abort("connectionreset")));
+  await page.getByLabel("Choose a picture").setInputFiles(PICTURE);
+  await expect(page.getByText("set code missing, 812 ms")).toBeVisible();
+  expect(sent).toBe(2);
 });
 
 test("card pictures are read again, once, with their progress, and damaged ones are named", async ({ page }) => {
@@ -205,12 +215,17 @@ async function press(page: Page, name: string, then: string): Promise<void> {
   }).toPass({ timeout: 90_000 });
 }
 
+/** WebKit on Linux has no recorder for video. What the page says then has a test of its own. */
+const needsRecorder = async (page: Page) =>
+  test.skip(!(await page.evaluate(() => typeof MediaRecorder !== "undefined" && ["video/webm;codecs=vp8", "video/webm", "video/mp4"].some((type) => MediaRecorder.isTypeSupported(type)))), "this browser cannot record video");
+
 test.describe("the camera", () => {
   test.describe.configure({ mode: "serial", timeout: 120_000 }); // one recording at a time
 
   test("a recording over a slow line that loses an answer, with a picture taken meanwhile", async ({ page }) => {
     await drawnCamera(page);
     await openLab(page);
+    await needsRecorder(page);
     let asked = "";
     await page.route("**/api/v1/scan/lab/analyse?*", (route) => {
       asked = new URL(route.request().url()).search;
@@ -243,6 +258,7 @@ test.describe("the camera", () => {
   test("leaving the page ends a recording properly, closing the tab ends it too", async ({ page, context }) => {
     await drawnCamera(page);
     await openLab(page);
+    await needsRecorder(page);
     await page.getByRole("button", { name: "Open camera" }).click();
     await press(page, "Record", "Stop recording");
     await expect(page.getByText(/^Recording 0:0[1-9]/)).toBeVisible();
@@ -268,6 +284,7 @@ test.describe("the camera", () => {
   test("if the server knows the recording no more, it says so, and the next one can start", async ({ page }) => {
     await drawnCamera(page);
     await openLab(page);
+    await needsRecorder(page);
     await page.route(CHUNKS, (route) => route.fulfill({ status: 404, json: { detail: "This recording has ended.", code: "not_found" } }));
     await page.getByRole("button", { name: "Open camera" }).click();
     let id = "";
@@ -294,6 +311,17 @@ test.describe("the camera", () => {
     const gone = page.waitForResponse((response) => response.request().method() === "DELETE");
     await page.getByRole("button", { name: "Stop sharing" }).click();
     expect((await gone).status()).toBe(204);
+  });
+
+  test("a browser that cannot record says so, and still takes pictures", async ({ page }) => {
+    await page.addInitScript(() => Reflect.deleteProperty(window, "MediaRecorder"));
+    await drawnCamera(page);
+    await openLab(page);
+    await page.getByRole("button", { name: "Open camera" }).click();
+    await expect(page.getByRole("button", { name: "Take picture" })).toBeVisible();
+    await expect(page.getByText("This browser cannot record video.")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Record", exact: true })).toHaveCount(0);
+    await expectAccessible(page);
   });
 
   test("without the private folder nothing can be recorded, and it says how", async ({ page }) => {

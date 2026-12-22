@@ -163,7 +163,7 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
               <p>{detail}</p>
               <div className="updates-question-scan">
                 <figure><img src={`/api/v1/card-scans/${scan.scan_id}/picture?size=full`} alt={`Your card, ${scan.set_code}`} /><figcaption><Icon name="camera" /> Your card</figcaption></figure>
-                <figure><img src={cardPicture(card!, "large")} alt="From the catalog" /><figcaption>Catalog picture</figcaption></figure>
+                <figure><CatalogPicture card={card!} /><figcaption>Catalog picture</figcaption></figure>
               </div>
             </Dialog>
           )}
@@ -179,6 +179,13 @@ function QuestionRow({ question, onAnswer, tick }: QuestionRowProps) {
       }
     />
   );
+}
+
+/** If the large picture is not there yet the small one stands in, and without any it says so. */
+function CatalogPicture({ card }: { card: number }) {
+  const [failed, setFailed] = useState(0);
+  const address = [cardPicture(card, "large"), cardPicture(card)][failed];
+  return address ? <img key={address} src={address} alt="From the catalog" onError={() => setFailed(failed + 1)} /> : <p className="small">No picture yet</p>;
 }
 
 const capital = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);

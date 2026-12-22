@@ -672,9 +672,13 @@ test("the result stands as long as was chosen, and the text reader can be chosen
 });
 
 test("the camera is recorded and shared while scanning, with what became of the pictures", async ({ page }) => {
+  test.setTimeout(120_000); // it waits until no other test records
   await emptySession(page, "Recorded");
   await startScanning(page);
   const window = await diagnostics(page);
+  const canRecord = await page.evaluate(() => typeof MediaRecorder !== "undefined" && ["video/webm;codecs=vp8", "video/webm", "video/mp4"].some((type) => MediaRecorder.isTypeSupported(type)));
+  if (!canRecord) await expect(window.getByText("This browser cannot record video.")).toBeVisible();
+  test.skip(!canRecord, "this browser cannot record video");
   await expect(async () => {
     await window.getByRole("button", { name: "Record", exact: true }).click({ timeout: 1000 });
     await expect(window.getByRole("button", { name: "Stop recording" })).toBeVisible({ timeout: 1000 });

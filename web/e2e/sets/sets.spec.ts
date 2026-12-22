@@ -106,7 +106,7 @@ test("without a collection nothing counts as owned", async ({ page }) => {
 });
 
 test("a set shows what is there and what is missing", async ({ page }) => {
-  const { first, code } = await start(page);
+  const { code } = await start(page);
   await page.goto("/sets");
   await tile(page, nameOf(code)).getByRole("link").click();
   await expect(page).toHaveURL(new RegExp(`/sets/${code}$`));
@@ -119,6 +119,11 @@ test("a set shows what is there and what is missing", async ({ page }) => {
     const tops = await page.locator(".sets-bar > *").evaluateAll((parts) => parts.map((part) => Math.round((part.getBoundingClientRect().top + part.getBoundingClientRect().bottom) / 2)));
     expect(new Set(tops).size).toBeLessThanOrEqual(3);
   }
+});
+
+test("a set by what is owned and missing, searched and sorted", async ({ page }) => {
+  const { first, code } = await start(page);
+  await page.goto(`/sets/${code}`);
   await chip(page, "Owned 1").click();
   await expect(wall(page)).toHaveCount(1);
   await expect(wall(page).first()).toContainText(first.set_code);
