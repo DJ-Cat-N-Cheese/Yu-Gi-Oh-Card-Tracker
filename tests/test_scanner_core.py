@@ -767,6 +767,50 @@ def test_readings_that_come_after_the_better_reader_are_dropped(helped):
     assert session.second_opinions() == [] and not session.waiting and session._table.second is None
 
 
+@pytest.mark.parametrize("moment", ["between two readings", "as a reading begins"])
+def test_docTR_is_not_loaded_again_when_the_better_reader_returns_in_the_middle_of_a_picture(helped, moment):
+    """One picture takes several readings. What a reading loads after the return would stay until the process ends."""
+    session, reader, cards = helped
+    loads, readings = [], []
+
+    class Doctr(readers.DoctrReader):
+        def read(self, gray, deadline=None):
+            readings.append(1)
+            if moment == "as a reading begins" and len(readings) == 2:
+                back()
+            super().read(gray, deadline)
+            if moment == "between two readings" and len(readings) == 1:
+                back()
+            return reader.second_lines.read(gray)
+
+    def back():
+        reader.second = None
+        doctr.close()
+    doctr = Doctr(lambda: loads.append(1) or (lambda pictures: SimpleNamespace(pages=[SimpleNamespace(blocks=[])])))
+    reader.second_lines, reader.second = reader.second, doctr
+    looked(session, photo(cards[10000001]), "a")
+    assert len(readings) == (1 if moment == "between two readings" else 2)
+    assert len(loads) == len(readings) and doctr.state == "cold"
+    assert session._table.second is None and not session.waiting
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_load_that_ends_after_closing_is_dropped(fails):
+    go = threading.Event()
+
+    def load():
+        go.wait(10)
+        if fails:
+            raise OSError("no connection")
+        return "models"
+    reader = readers.DoctrReader(load)
+    loading = reader._start()
+    reader.close()
+    go.set()
+    loading.join(5)
+    assert (reader.state, reader.reason) == ("cold", None)
+
+
 def test_a_single_picture_uses_the_second_reader_only_when_it_is_loaded(helped):
     session, reader, cards = helped
     reader.deadline = 123.
