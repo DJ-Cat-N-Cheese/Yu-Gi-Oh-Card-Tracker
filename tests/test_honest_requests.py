@@ -69,8 +69,9 @@ def test_a_refused_deck_page_is_asked_once(monkeypatch):
     assert len(session.seen) == 1 and session.seen[0]["User-Agent"].startswith("OpenYuGi/")
 
 
-def test_a_refused_price_page_is_asked_once(monkeypatch, tmp_path):
-    session = Session()
+@pytest.mark.parametrize("status", [401, 403])
+def test_a_refused_price_page_is_asked_once(monkeypatch, tmp_path, status):
+    session = Session(status)
     monkeypatch.setattr("src.services.pricing_service.aiohttp.ClientSession", session)
     service = PricingService(daily_pricing_file=str(tmp_path / "a.json"), offers_pricing_file=str(tmp_path / "b.json"))
     first, second = (asyncio.run(service.fetch_html_from_url("https://shop.example/card")) for _ in range(2))

@@ -266,7 +266,7 @@ class PricingService:
                     resp_headers = getattr(response, "headers", {}) or {}
                     body = await response.text()
 
-                    if status == 403 or _is_cloudflare_block(status, resp_headers, body):
+                    if status in (401, 403) or _is_cloudflare_block(status, resp_headers, body):
                         await asyncio.to_thread(remember_refusal, url, status or 403)
                         is_cf = _is_cloudflare_block(status, resp_headers, body)
                         err_code = "CLOUDFLARE_CHALLENGE" if is_cf else "HTTP_403_BLOCKED"
