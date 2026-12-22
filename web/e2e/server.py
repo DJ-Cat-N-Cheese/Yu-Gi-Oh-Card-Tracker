@@ -18,6 +18,17 @@ async def _offline() -> None:
     """Instead of the start step that would download the card catalog."""
 
 
+def _picture_from_yugipedia(data: Path, card: int, file: str) -> None:
+    """As after the search for pictures: the file name of the source says which printing the picture shows."""
+    import json
+
+    from demo import _picture
+
+    _picture(data / "images" / f"{card}.jpg", card)
+    (data / "image_sources.json").write_text(json.dumps({"images": {f"{card}.jpg": {
+        "source": "yugipedia", "url": f"https://ms.yugipedia.com/a/b/{file}", "page": f"https://yugipedia.com/wiki/File:{file}", "sha256": "x"}}}))
+
+
 def _keep_edits(file: str, quantity: int, interrupted: bool = False, condition: str = "") -> str:
     """What the app leaves behind if it stops and cannot save: the first stack of ``file`` with another number."""
     from src.core.persistence import persistence
@@ -60,6 +71,7 @@ def main() -> None:
         from demo import write_demo_data
 
         write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
+        _picture_from_yugipedia(Path(folder) / "data", 1290, "FictionalCard-DS10-EN-R-1E.png")
         from werkzeug.security import generate_password_hash
 
         from src.core.config import config_manager

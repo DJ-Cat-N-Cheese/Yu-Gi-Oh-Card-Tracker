@@ -30,7 +30,7 @@ from datetime import datetime, timezone
 from itertools import chain
 from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
 
-from src.core import waiting_restore, work_done
+from src.core import data_swap, waiting_restore, work_done
 from src.core.file_locks import lock_for
 from src.core.persistence import exclusive_files
 from src.core.process_lock import LockTimeout, catalog_lock_file, lock_if_possible, one_turn, process_lock
@@ -131,7 +131,7 @@ def is_excluded(rel: str, include_images: bool = True) -> bool:
         return True
     if any(rel.startswith(tree) for tree in LOCAL_ONLY_TREES) and not MIGRATION_REPORT.fullmatch(rel):
         return True
-    if parts[-1].endswith(".tmp") or parts[0].startswith(".restore-"):
+    if parts[-1].endswith(".tmp") or parts[0].startswith(data_swap.INNER):
         return True
     if not include_images and parts[0] == IMAGE_CACHE_DIR:
         return True
@@ -724,107 +724,144 @@ def _keep_recorded(data_dir: str, other: str, report: Dict[str, Any], live_first
 
 
 def tidy_left_restore(data_dir: str) -> None:
-    """What a restore that was killed has left beside ``data/``. Folders that it had moved already go back."""
+    """What a restore that was killed has left beside ``data/``, or the one of an older version. The caller holds the lock."""
     data_dir = os.path.abspath(data_dir)
-    parent, name = os.path.split(data_dir)
-    for left in sorted(os.listdir(parent)):
-        staging = os.path.join(parent, left)
-        if left.startswith(f".{name}-series-"):
-            shutil.rmtree(staging, ignore_errors=True)
-        if not left.startswith(f".{name}-restore-") or staging == waiting_restore.folder_of(data_dir):
+    for what in data_swap.left(data_dir):
+        path = data_swap.beside(data_dir, what)
+        if what.startswith(("series-", "new-")):
+            shutil.rmtree(path, ignore_errors=True)
+        if what.startswith("swap.json.") and what.endswith(".tmp"):
+            os.remove(path)
+        if not what.startswith("restore-") or what == waiting_restore.WAITING:
             continue
         if not os.path.isdir(data_dir):  # killed between the two moves of the swap: this is the complete new data
-            os.replace(staging, data_dir)
+            os.replace(path, data_dir)
             continue
         for moved in (*CARRY_OVER, IMAGE_CACHE_DIR):
-            if os.path.isdir(os.path.join(staging, moved)) and not os.path.lexists(os.path.join(data_dir, moved)):
-                os.replace(os.path.join(staging, moved), os.path.join(data_dir, moved))
-        shutil.rmtree(staging, ignore_errors=True)
+            if os.path.isdir(os.path.join(path, moved)) and not os.path.lexists(os.path.join(data_dir, moved)):
+                os.replace(os.path.join(path, moved), os.path.join(data_dir, moved))
+        shutil.rmtree(path, ignore_errors=True)
 
 
 def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replace",
                    convert_legacy: bool = True) -> Dict[str, Any]:
     """Restore a verified bundle. Returns a verification report. Only while no server works
     with ``data_dir``; one that does notices it and starts again (``src.web.data_guard``)."""
-    plan = plan_restore(bundle_path, data_dir, mode)  # verifies everything first
+    with waiting_restore.alone(data_dir):
+        swap = data_swap.read(data_dir)
+        if swap is not None:  # one was killed in the middle
+            data_swap.forward(data_dir, swap)
+            data_swap.forget(data_dir)
+        tidy_left_restore(data_dir)
+        report = restore_alone(bundle_path, data_dir, mode, convert_legacy)
+        data_swap.forget(data_dir)
+        return report
+
+
+class _Told:
+    """Says how far it is, but not for each of thousands of files."""
+
+    def __init__(self, data_dir: str, total: int) -> None:
+        self.data_dir, self.total, self.last = data_dir, total, 0.0
+
+    def __call__(self, done: int) -> None:
+        if done == self.total or time.monotonic() - self.last > 0.3:
+            self.last = time.monotonic()
+            waiting_restore.tell(self.data_dir, done, self.total)
+
+
+def restore_alone(bundle_path: str, data_dir: str, mode: str, convert_legacy: bool, restore: Optional[str] = None) -> Dict[str, Any]:
+    """:func:`restore_bundle` for whoever holds the lock and then forgets the journal of the swap. With the id
+    ``restore`` it goes on with the swap that was begun for it."""
     data_dir = os.path.abspath(data_dir)
-    parent = os.path.dirname(data_dir)
-    stamp = _precise_stamp()
-    report: Dict[str, Any] = {"mode": mode, "plan": plan, "restored_files": 0, "restored_bytes": 0}
+    swap = data_swap.read(data_dir)
+    if swap is None:
+        report: Dict[str, Any] = {"mode": mode, "plan": plan_restore(bundle_path, data_dir, mode),  # verifies everything first
+                                  "restored_files": 0, "restored_bytes": 0}
+        with zipfile.ZipFile(bundle_path) as bundle:
+            manifest = read_manifest(bundle)
+            if mode == "merge":
+                _add_missing(bundle, manifest, data_dir, report)
+            else:
+                swap = _prepare_new(bundle, manifest, data_dir, report, restore)
+    if swap is not None:
+        data_swap.forward(data_dir, swap)
+        report = swap["report"]
+        old = data_swap.paths(data_dir, swap)["old"]
+        if os.path.isdir(old):
+            report["pre_restore_backup"] = old
+    return _finish(bundle_path, data_dir, report, convert_legacy)
+
+
+def _add_missing(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: str, report: Dict[str, Any]) -> None:
+    local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
+    os.makedirs(data_dir, exist_ok=True)
+    data_swap.make_place(data_dir)
+    waiting_restore.give_name(data_dir)  # before the first file: from now on it is other data
+    told = _Told(data_dir, len(manifest["files"]))
+    folder, prefix = os.path.split(data_swap.beside(data_dir, "series-"))
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=folder) as aside:
+        for number, item in enumerate(manifest["files"], 1):
+            told(number)
+            joined = item["path"].startswith(PRICE_SERIES) or item["path"] in (TOTALS, STATED_LINKS)  # below
+            if not joined and path_key(item["path"]) in local_keys:
+                continue
+            _extract_verified(bundle, item, os.path.join(aside if joined else data_dir, *item["path"].split("/")))
+            work_done.note_saved()  # a later file can still fail
+            report["restored_files"] += 1
+            report["restored_bytes"] += item["size"]
+        report["kept_price_days"] = _keep_price_series(data_dir, aside, report)
+        _keep_recorded(data_dir, aside, report, live_first=True)
+
+
+def _prepare_new(bundle: zipfile.ZipFile, manifest: Dict[str, Any], data_dir: str, report: Dict[str, Any], restore: Optional[str]) -> Dict[str, Any]:
+    """The whole new data folder beside the present one. Nothing of the present data is touched before its files are
+    all there."""
+    data_swap.make_place(data_dir)
+    folder, prefix = os.path.split(data_swap.beside(data_dir, "new-"))
+    staging = tempfile.mkdtemp(prefix=prefix, dir=folder)
+    told = _Told(data_dir, len(manifest["files"]))
+    try:
+        for number, item in enumerate(manifest["files"], 1):
+            _extract_verified(bundle, item, os.path.join(staging, *item["path"].split("/")))
+            report["restored_files"] += 1
+            report["restored_bytes"] += item["size"]
+            told(number)
+        for item in manifest["files"]:
+            if not os.path.isfile(os.path.join(staging, *item["path"].split("/"))):
+                raise BackupError(f"{item['path']} was removed while the backup was being restored")
+        for version in range(manifest["format_version"], FORMAT_VERSION):
+            MIGRATIONS[version](staging, manifest)
+        move: List[str] = []
+        if os.path.exists(data_dir):
+            report["kept_price_files"], report["more_rates"] = _keep_price_days(data_dir, staging)
+            report["kept_price_days"] = _keep_price_series(staging, data_dir, report)
+            _keep_recorded(staging, data_dir, report, live_first=False)
+            for rel in PRODUCT_LISTS:  # without them no card has a value until they are fetched again
+                if os.path.isfile(os.path.join(data_dir, rel)):
+                    os.makedirs(os.path.join(staging, "sources"), exist_ok=True)
+                    shutil.copy2(os.path.join(data_dir, rel), os.path.join(staging, rel))
+            for name in (*CARRY_OVER, *(() if manifest.get("include_images", True) else (IMAGE_CACHE_DIR,))):
+                source = os.path.join(data_dir, name)
+                if os.path.isdir(source) and not os.path.islink(source):
+                    move.append(name)  # gigabytes are not copied
+                elif os.path.lexists(source):
+                    shutil.copy2(source, os.path.join(staging, name), follow_symlinks=False)
+        waiting_restore.give_name(staging)
+        return data_swap.begin(data_dir, staging, data_swap.folder_for_old(data_dir, _precise_stamp()), move,
+                               restore=restore, restored_files=report["restored_files"], report=report)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _finish(bundle_path: str, data_dir: str, report: Dict[str, Any], convert_legacy: bool) -> Dict[str, Any]:
+    """Look whether every file is there, and write the restore into the history. Can be done again."""
+    mode, plan = report["mode"], report["plan"]
     with zipfile.ZipFile(bundle_path) as bundle:
         manifest = read_manifest(bundle)
-        if mode == "merge":
-            local_keys = _local_keys(data_dir) if os.path.isdir(data_dir) else {}
-            os.makedirs(data_dir, exist_ok=True)
-            waiting_restore.give_name(data_dir)  # before the first file: from now on it is other data
-            with tempfile.TemporaryDirectory(prefix=f".{os.path.basename(data_dir)}-series-", dir=parent) as aside:
-                for item in manifest["files"]:
-                    joined = item["path"].startswith(PRICE_SERIES) or item["path"] in (TOTALS, STATED_LINKS)  # below
-                    if not joined and path_key(item["path"]) in local_keys:
-                        continue
-                    _extract_verified(bundle, item, os.path.join(aside if joined else data_dir, *item["path"].split("/")))
-                    work_done.note_saved()  # a later file can still fail
-                    report["restored_files"] += 1
-                    report["restored_bytes"] += item["size"]
-                report["kept_price_days"] = _keep_price_series(data_dir, aside, report)
-                _keep_recorded(data_dir, aside, report, live_first=True)
-        else:
-            os.makedirs(parent, exist_ok=True)
-            moved: List[str] = []
-            more_rates = False
-            staging = tempfile.mkdtemp(prefix=f".{os.path.basename(data_dir)}-restore-", dir=parent)
-            try:
-                for item in manifest["files"]:
-                    _extract_verified(bundle, item, os.path.join(staging, *item["path"].split("/")))
-                    report["restored_files"] += 1
-                    report["restored_bytes"] += item["size"]
-                for version in range(manifest["format_version"], FORMAT_VERSION):
-                    MIGRATIONS[version](staging, manifest)
-                carry = list(CARRY_OVER)
-                if not manifest.get("include_images", True):
-                    carry.append(IMAGE_CACHE_DIR)
-                backup_dir = _unique_path(f"{data_dir}.pre-restore-{stamp}")
-                if os.path.exists(data_dir):
-                    report["kept_price_files"], more_rates = _keep_price_days(data_dir, staging)
-                    report["kept_price_days"] = _keep_price_series(staging, data_dir, report)
-                    _keep_recorded(staging, data_dir, report, live_first=False)
-                    for rel in PRODUCT_LISTS:  # without them no card has a value until they are fetched again
-                        if os.path.isfile(os.path.join(data_dir, rel)):
-                            os.makedirs(os.path.join(staging, "sources"), exist_ok=True)
-                            shutil.copy2(os.path.join(data_dir, rel), os.path.join(staging, rel))
-                    for name in carry:
-                        src = os.path.join(data_dir, name)
-                        if not os.path.lexists(src):
-                            continue
-                        dst = os.path.join(staging, name)
-                        if os.path.isdir(src) and not os.path.islink(src):
-                            # Folders (image cache, .nicegui, backups) move instead of copying
-                            # gigabytes; they go back if the swap fails.
-                            os.replace(src, dst)
-                            moved.append(name)
-                        else:
-                            shutil.copy2(src, dst, follow_symlinks=False)
-                waiting_restore.give_name(staging)
-                if os.path.exists(data_dir):
-                    os.replace(data_dir, backup_dir)
-                    report["pre_restore_backup"] = backup_dir
-                try:
-                    os.replace(staging, data_dir)
-                except OSError:
-                    if os.path.exists(backup_dir):
-                        os.replace(backup_dir, data_dir)
-                    raise
-            except BaseException:
-                if os.path.isdir(staging):
-                    if os.path.isdir(data_dir):
-                        for name in moved:
-                            if os.path.lexists(os.path.join(staging, name)) \
-                                    and not os.path.lexists(os.path.join(data_dir, name)):
-                                os.replace(os.path.join(staging, name), os.path.join(data_dir, name))
-                    shutil.rmtree(staging, ignore_errors=True)
-                raise
     restored = _local_files(data_dir)
-    completed = {TOTALS, STATED_LINKS} | ({PRICE_RATES} if mode == "replace" and more_rates else set())
+    completed = {TOTALS, STATED_LINKS} | ({PRICE_RATES} if mode == "replace" and report.pop("more_rates", False) else set())
     completed |= set(plan.get("conflicts") or [])  # `merge`: they stay as they are here, on purpose
     mismatched = [item["path"] for item in manifest["files"] if item["path"] not in completed and not item["path"].startswith(PRICE_SERIES)
                   and (item["path"] not in restored or os.path.getsize(restored[item["path"]]) != item["size"])]

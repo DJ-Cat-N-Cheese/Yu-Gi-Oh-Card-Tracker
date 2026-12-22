@@ -10,11 +10,15 @@ import { DATA_HEADER, isSameData } from "./dataName";
 const FIRST_RETRY_MS = 500;
 const LONGEST_RETRY_MS = 10_000;
 const PROBE_TIMEOUT_MS = 5_000;
+const RESTARTING = "X-OpenYuGi-Restarting";
+const WHILE_RESTORING_MS = 1_500; // the text says how far it is
 const PROBE_URL = "/api/v1/session"; // answers with or without a session
 
 type Listener = () => void;
 
 let lost = false;
+/** What OpenYuGi says itself while it cannot answer: that it restores a backup, and how far it is. */
+let words: string | undefined;
 /** Asking the server failed too, so it was not only that one request. */
 let confirmed = false;
 let probing = false;
@@ -27,6 +31,16 @@ function setLost(value: boolean): void {
   if (lost === value) return;
   lost = value;
   confirmed = false;
+  words = undefined;
+  for (const listener of changed) listener();
+}
+
+/** The text of an answer that only says that OpenYuGi is not ready. */
+async function hear(response: Response): Promise<void> {
+  if (!response.headers.has(RESTARTING)) return;
+  const said = ((await response.json()) as { detail?: string }).detail;
+  if (!said || said === words) return;
+  words = said;
   for (const listener of changed) listener();
 }
 
@@ -52,7 +66,7 @@ export function reportConnectionLost(): void {
 function schedule(): void {
   clearTimeout(timer);
   timer = setTimeout(() => void probe(), delay);
-  delay = Math.min(delay * 2, LONGEST_RETRY_MS);
+  delay = Math.min(delay * 2, words ? WHILE_RESTORING_MS : LONGEST_RETRY_MS);
 }
 
 async function probe(): Promise<void> {
@@ -73,6 +87,7 @@ async function probe(): Promise<void> {
 async function serverAnswers(): Promise<boolean> {
   try {
     const response = await fetch(PROBE_URL, { cache: "no-store", signal: AbortSignal.timeout(PROBE_TIMEOUT_MS) });
+    if (isGatewayFailure(response)) await hear(response);
     return !isGatewayFailure(response) && isSameData(response.headers.get(DATA_HEADER));
   } catch {
     return false;
@@ -81,7 +96,7 @@ async function serverAnswers(): Promise<boolean> {
 
 /** A reverse proxy answers these when OpenYuGi itself does not run. OpenYuGi says itself when it starts again. */
 export function isGatewayFailure(response: Response): boolean {
-  return [502, 503, 504].includes(response.status) && (!isJson(response) || response.headers.has("X-OpenYuGi-Restarting"));
+  return [502, 503, 504].includes(response.status) && (!isJson(response) || response.headers.has(RESTARTING));
 }
 
 function isJson(response: Response): boolean {
@@ -117,4 +132,9 @@ function subscribe(listener: Listener): Listener {
 
 export function useConnectionLost(): boolean {
   return useSyncExternalStore(subscribe, () => lost);
+}
+
+/** Why there is no connection, if OpenYuGi says so itself. */
+export function useServerWords(): string | undefined {
+  return useSyncExternalStore(subscribe, () => words);
 }

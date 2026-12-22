@@ -12075,7 +12075,7 @@ export interface components {
             mismatched: string[];
             /**
              * Kept In
-             * @description The folder beside `data` that has the data from before
+             * @description The folder with the data from before, seen from the folder in which `data` is
              */
             kept_in?: string | null;
         };

@@ -158,8 +158,12 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   for a bundle without images, the image cache are kept). *Only add missing files* never overwrites.
   OpenYuGi then finishes the changes that are being made, refuses all others, starts again by itself and restores the
   backup before it reads any data. Every open page is loaded again, on every device, and cannot save anything about the
-  old data. If restoring fails, everything stays as it was and this page says why; after a power cut the next start goes on
-  with it. On Windows the restart is not tested.
+  old data. While the backup is restored, every page says "Restoring, please wait" and how far it is. If restoring fails,
+  everything stays as it was and this page says why. Only one process restores at a time: a second start waits until
+  the first one is gone. A restore that was stopped at any moment, also by a power cut, is finished by the next start; the
+  data is then all from before or all from the backup, never a mixture (*Only add missing files* adds the rest).
+  If `data/` is a volume of its own, as with Docker, the old data is kept inside it, in `data/.restore/before-<time>/`.
+  On Windows the restart is not tested.
 - API (admin key): `GET /api/v1/backup/check?images=true|false` (whether one can be made, and what it would leave out),
   `GET /api/v1/backup/export?images=true|false&allow_pending_migration=false|true`,
   `POST /api/v1/backup/restore?mode=replace|merge&dry_run=true|false` with the zip as the body

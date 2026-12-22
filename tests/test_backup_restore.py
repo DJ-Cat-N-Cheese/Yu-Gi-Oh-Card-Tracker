@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from src.core import waiting_restore, work_done
+from src.core import data_swap, waiting_restore, work_done
 from src.services import backup_service as bs
 
 
@@ -671,9 +671,15 @@ def test_a_waiting_restore_that_fails_changes_nothing_and_says_why(instance, tmp
 
 
 @pytest.mark.parametrize("mode", ["replace", "merge"])
-@pytest.mark.parametrize("step", range(0, 60, 4))
-def test_a_restore_that_is_killed_is_done_by_the_next_start(instance, tmp_path, monkeypatch, mode, step):
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("step", range(0, 75, 3))
+def test_a_restore_that_is_killed_is_done_by_the_next_start(instance, tmp_path, monkeypatch, mode, step, volume):
     """Stopped before any one of its moves of files and folders, as by a power cut."""
+    is_volume = data_swap.is_volume
+
+    def as_volume():
+        monkeypatch.setattr(data_swap, "is_volume", lambda path: volume or is_volume(path))
+
     class Killed(BaseException):
         pass
 
@@ -681,10 +687,14 @@ def test_a_restore_that_is_killed_is_done_by_the_next_start(instance, tmp_path, 
     wanted = {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")}
     os.remove(instance / "collections" / "Main.json")
     os.remove(instance / "banlists" / "TCG.json")
+    as_volume()
+    old = {rel: content for rel, content in _tree(instance).items() if not rel.startswith(("images/", ".nicegui/", "backups/"))}
     waiting_restore.put(bundle, str(instance), mode, False, ACTOR)
     moves, real = [], os.replace
 
     def replace(source, target):
+        if volume:  # nothing can be moved out of a volume or into it
+            assert os.path.commonpath([source, instance]) == os.path.commonpath([target, instance]) == str(instance)
         moves.append(target)
         if len(moves) == step + 1:
             raise Killed
@@ -699,11 +709,55 @@ def test_a_restore_that_is_killed_is_done_by_the_next_start(instance, tmp_path, 
     except Killed:
         pass
     monkeypatch.undo()
+    as_volume()
     waiting_restore.carry_out(str(instance))
     assert {rel: content for rel, content in _tree(instance).items() if rel in wanted} == wanted
     assert (instance / ".storage_secret").read_text() == "S" * 64 and (instance / "images" / "1.jpg").exists()
-    assert waiting_restore.result(str(instance))["ok"]
-    assert [name for name in os.listdir(instance.parent) if name.startswith(".data")] == []
+    last = waiting_restore.result(str(instance))
+    assert last["ok"] and last["files"] is not None
+    if mode == "replace":  # the page names the folder that really has the data from before
+        kept = _tree(instance.parent / last["kept_in"])
+        assert {rel: content for rel, content in kept.items() if not rel.startswith(("images/", ".nicegui/", "backups/"))} == old
+    left = [what for what in data_swap.left(str(instance)) if not what.startswith("before-")]
+    assert left == ["restore.lock"] and not waiting_restore._to_do(str(instance))
+
+
+def test_only_one_restore_at_a_time(instance, tmp_path):
+    waiting_restore.put(_bundle(instance, tmp_path), str(instance), "merge", False, ACTOR)
+    with pytest.raises(waiting_restore.Busy):
+        waiting_restore.put(_bundle(instance, tmp_path, "c.zip"), str(instance), "replace", False, ACTOR)
+    waiting_restore.carry_out(str(instance))
+    assert waiting_restore.result(str(instance))["mode"] == "merge"
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+@pytest.mark.parametrize("step", range(0, 24, 2))
+def test_a_swap_that_is_refused_changes_nothing(instance, tmp_path, monkeypatch, volume, step):
+    """A folder that cannot be moved, for example because a program of Windows has it open."""
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume)
+    old = _tree(instance)
+    waiting_restore.put(_bundle(instance, tmp_path), str(instance), "replace", False, ACTOR)
+    moves, real, forward = [], os.replace, data_swap._forward
+
+    def replace(source, target):
+        moves.append(target)
+        if len(moves) == step + 1:
+            raise PermissionError(13, "In use")
+        real(source, target)
+
+    def refused(*args):
+        monkeypatch.setattr(os, "replace", replace)
+        forward(*args)
+
+    monkeypatch.setattr(data_swap, "_forward", refused)
+    waiting_restore.carry_out(str(instance))
+    monkeypatch.setattr(os, "replace", real)
+    last = waiting_restore.result(str(instance))
+    now = {rel: content for rel, content in _tree(instance).items() if not rel.startswith((".restore/", "backups/"))}
+    if last["ok"]:
+        assert (instance.parent / last["kept_in"]).is_dir()
+    else:
+        assert last["error"] == "In use" and last.get("kept_in") is None and last.get("files") is None and now == old
 
 
 def test_a_restore_that_always_ends_the_process_is_given_up(instance, tmp_path):

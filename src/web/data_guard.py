@@ -19,12 +19,12 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from src.api.errors import NOTHING_SAVED, error_body
 from src.core import waiting_restore
+from src.core.restoring_page import RESTARTING
 from src.services.auth_middleware import is_public_path
 
 logger = logging.getLogger(__name__)
 
 HEADER = "X-OpenYuGi-Data"
-RESTARTING = "X-OpenYuGi-Restarting"  # the page then waits as for a server that is away
 DATA_DIR = "data"
 
 
@@ -105,7 +105,7 @@ class DataGuardMiddleware:
             await send({"type": "websocket.close", "code": 1012, "reason": "OpenYuGi starts again"})
             return
         if data_guard.restarts:
-            body, more = error_body(503, "A backup is being restored. OpenYuGi is back in a moment.", "restarting"), {RESTARTING: "true"}
+            body, more = error_body(503, "Restoring, please wait.", "restarting"), {RESTARTING: "true"}
         else:
             body, more = error_body(503, "A backup was restored. Please start OpenYuGi again.", "restart_needed"), {}
         await JSONResponse(body, status_code=503, headers={"Retry-After": "5", **more, **NOTHING_SAVED})(scope, receive, send)

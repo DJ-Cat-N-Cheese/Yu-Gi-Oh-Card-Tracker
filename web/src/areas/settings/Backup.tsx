@@ -97,7 +97,7 @@ function Restore() {
       {!isWaiting && !plan && last && (
         <Note kind={last.ok ? "good" : "bad"}>
           <b>{last.ok ? "Restored" : "Not restored"} {timeWords(last.at)}{last.ok ? `: ${(last.files ?? 0).toLocaleString("en-US")} ${last.files === 1 ? "file" : "files"}.` : `. ${last.error}.`}</b>
-          {last.kept_in ? ` The data from before is in the folder ${last.kept_in}.` : !last.ok && !last.files && " Nothing was changed."}
+          {last.kept_in ? ` The data from before is in the folder ${last.kept_in}.` : !last.ok && !last.files && last.mode === "replace" && " Nothing was changed."}
         </Note>
       )}
       {!isWaiting && !plan && !check.isPending && <FileDrop label="Choose a backup" hint="It is checked first. Nothing changes yet." accept=".zip" onFiles={([chosen]) => chosen && choose(chosen)} />}

@@ -130,7 +130,7 @@ class RestoreResult(BaseModel):
     error: Optional[str] = Field(None, description="Why it was not restored, or not completely")
     files: Optional[int] = Field(None, description="Restored files. Null: nothing was changed")
     mismatched: List[str] = []
-    kept_in: Optional[str] = Field(None, description="The folder beside `data` that has the data from before")
+    kept_in: Optional[str] = Field(None, description="The folder with the data from before, seen from the folder in which `data` is")
 
 
 class LastRestore(BaseModel):
@@ -235,7 +235,10 @@ async def restore_backup(request: Request, response: Response,
         if data_guard.closed:
             raise ApiError(503, "Another backup is being restored", "restarting")
         actor = asdict(get_current_actor())
-        restore = await io_bound(waiting_restore.put, path, DATA_DIR, mode, legacy, actor)
+        try:
+            restore = await io_bound(waiting_restore.put, path, DATA_DIR, mode, legacy, actor)
+        except waiting_restore.Busy as exc:
+            raise ApiError(503, str(exc), "restarting") from exc
         response.status_code = status.HTTP_202_ACCEPTED
         return {"dry_run": False, "id": restore, "mode": mode, "restarts": data_guard.close(), "plan": plan}
     except backup_service.BackupError as exc:

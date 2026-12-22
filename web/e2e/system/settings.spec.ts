@@ -31,6 +31,7 @@ test("every part opens by its name, stands in the address where there is room, a
 });
 
 test("the language of card texts holds, and a refused choice goes back", async ({ page }) => {
+  test.skip(test.info().project.name !== "webkit-390", "one setting for the whole server, which these tests share");
   await signIn(page);
   await page.request.patch("/api/v1/settings/app", { headers: WEB, data: { language: "en" } });
   await openSignedIn(page, "/settings?tab=general");
@@ -231,12 +232,12 @@ test("a backup is checked before anything changes, and restored once although th
   expect(keys[1]).toBe(keys[0]);
 
   // The server is back and could not restore: the page stays, and says why.
-  last = { id: "r1", at: new Date().toISOString(), mode: "merge", ok: false, error: "There is no space left on the disk", mismatched: [] };
+  last = { id: "r1", at: new Date().toISOString(), mode: "replace", ok: false, error: "There is no space left on the disk", mismatched: [] };
   let away = true;
-  await page.route("**/api/v1/settings", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "", code: "restarting" } }) : route.fallback()));
-  await page.route("**/api/v1/session", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "", code: "restarting" } }) : route.fallback()));
+  await page.route("**/api/v1/settings", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "Restoring, please wait. 1,200 of 6,000 files", code: "restarting" } }) : route.fallback()));
+  await page.route("**/api/v1/session", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "Restoring, please wait. 1,200 of 6,000 files", code: "restarting" } }) : route.fallback()));
   await page.evaluate(() => dispatchEvent(new Event("offline")));
-  await expect(page.getByText("Connection lost, trying again")).toBeVisible();
+  await expect(page.getByText("Restoring, please wait. 1,200 of 6,000 files")).toBeVisible();
   away = false;
   await expect(part(page).getByText(/^Not restored .*There is no space left on the disk\.$/)).toBeVisible({ timeout: 15_000 });
   await expect(part(page).getByText("Nothing was changed.")).toBeVisible();

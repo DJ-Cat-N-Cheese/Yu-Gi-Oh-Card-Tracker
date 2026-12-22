@@ -1,8 +1,10 @@
 """What only a real server process shows: connections, memory and stopping."""
 
+import contextlib
 import http.client
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -396,3 +398,73 @@ def test_data_replaced_from_outside_is_noticed(process):
     _until(process, lambda status, _, headers: status == 200 and headers["X-OpenYuGi-Data"] != old)
     names = json.dumps(_ask(process, "GET", "/api/v1/collections")[1])
     assert "Old" in names and "Later" not in names and "TooLate" not in names
+
+
+@pytest.mark.parametrize("after, child_too", [(0.4, False), (0.7, True), (1.0, False), (1.3, True), (1.8, False)])
+def test_a_server_killed_while_it_restores_and_started_again_has_all_or_nothing(tmp_path, after, child_too):
+    """The process that restores can outlive its server. The next server then waits for it, and says so."""
+    from src.core import waiting_restore
+    from src.services import backup_service
+
+    data, files = tmp_path / "data", 500
+    (data / "collections").mkdir(parents=True)
+
+    def fill(count, note):
+        for number in range(count):
+            (data / "collections" / f"C{number}.json").write_text(json.dumps({"name": f"C{number}", "description": note, "cards": []}))
+
+    fill(files, "new")
+    backup_service.export_bundle(str(tmp_path / "b.zip"), str(data), check_overlay=False)
+    shutil.rmtree(data / "collections")
+    (data / "collections").mkdir()
+    fill(20, "old")
+    waiting_restore.put(str(tmp_path / "b.zip"), str(data), "replace", False, {"kind": "user", "name": "admin"})
+    waiting_restore.let_go()
+
+    environment = {name: value for name, value in os.environ.items() if not name.startswith("OPENYUGI_")}
+    said, servers = set(), []
+
+    def start():
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        with open(tmp_path / "output.txt", "a") as output:
+            servers.append(subprocess.Popen([sys.executable, "-B", str(ROOT / "main.py"), "--host", "127.0.0.1", "--port", str(port), "--no-browser"],
+                                            cwd=tmp_path, env={**environment, "OPENYUGI_AUTO_UPDATES": "off"}, stdout=output, stderr=output))
+        return port
+
+    try:
+        start()
+        time.sleep(after)
+        children = subprocess.run(["pgrep", "-P", str(servers[0].pid)], capture_output=True, text=True).stdout.split()
+        servers[0].kill()
+        servers[0].wait()
+        for child in children if child_too else ():
+            with contextlib.suppress(ProcessLookupError):  # it was finished
+                os.kill(int(child), signal.SIGKILL)
+        port = start()
+        for _ in range(600):
+            assert servers[1].poll() is None, (tmp_path / "output.txt").read_text()
+            try:
+                connection = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                connection.request("GET", SESSION)
+                answer = connection.getresponse()
+                body = json.loads(answer.read())
+                if answer.status == 200:
+                    break
+                assert answer.status == 503 and answer.headers["X-OpenYuGi-Restarting"], body
+                said.add(body["detail"])
+            except OSError:
+                pass
+            time.sleep(0.05)
+        else:
+            pytest.fail((tmp_path / "output.txt").read_text())
+        notes = [json.loads(path.read_text())["description"] for path in (data / "collections").glob("*.json")]
+        assert notes == ["new"] * files
+        last = waiting_restore.result(str(data))
+        assert last["ok"] and last["files"] == files and len(list((tmp_path / last["kept_in"] / "collections").glob("*.json"))) == 20
+        assert all(text.startswith("Restoring, please wait.") for text in said)
+    finally:
+        for server in servers:
+            server.kill()
+            server.wait()
