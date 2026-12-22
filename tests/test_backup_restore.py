@@ -793,7 +793,10 @@ def test_open_cards_keep_their_photos(instance, tmp_path, monkeypatch, volume):
 
 
 def test_a_backup_says_how_much_the_photos_of_open_cards_are(api, instance):
+    _write(str(instance / "review_queue.json"), json.dumps({"items": [
+        {"id": "a" * 12, "status": "pending"}, {"id": "b" * 12, "status": "resolved", "resolution": {"committed": True}}]}))
     _photo(instance, "a" * 12)
+    _photo(instance, "b" * 12)
     answer = api.get("/api/v1/backup/check").json()
     assert (answer["photos"], answer["photo_bytes"]) == (1, 14)
 

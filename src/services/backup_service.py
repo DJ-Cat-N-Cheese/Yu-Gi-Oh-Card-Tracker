@@ -29,7 +29,7 @@ import zlib
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from itertools import chain
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Set, Tuple
 
 from src.core import data_swap, waiting_restore, work_done
 from src.core.file_locks import lock_for
@@ -141,6 +141,19 @@ def is_excluded(rel: str, include_images: bool = True) -> bool:
     return False
 
 
+def _open_photos(data_dir: str) -> Set[str]:
+    """The photos of the scanned cards that nobody has decided about yet. A photo shows the surroundings too, so no
+    other one leaves this computer, nor does any while the queue cannot be read."""
+    try:
+        with open(os.path.join(data_dir, REVIEW_QUEUE), encoding="utf-8") as handle:
+            queue = json.load(handle)
+        cards = queue["items"] if isinstance(queue, dict) else queue
+        return {f"{card['id']}.jpg" for card in cards if card.get("status", "pending") == "pending" or (
+            card["status"] == "resolved" and not (card.get("resolution") or {}).get("committed"))}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+
+
 def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tuple[str, str]]:
     """``(relative path, absolute path)`` of every regular file that belongs in a bundle."""
     for root, dirs, files in os.walk(data_dir):
@@ -150,6 +163,8 @@ def iter_data_files(data_dir: str, include_images: bool = True) -> Iterable[Tupl
         dirs[:] = [d for d in dirs if (path_key(rel_root + d + "/") in LOCAL_ONLY_TREES
                                        or not is_excluded(rel_root + d + "/x", include_images))
                    and not os.path.islink(os.path.join(root, d))]
+        if path_key(rel_root) == f"{REVIEW_PHOTOS}/":
+            files = sorted(_open_photos(data_dir).intersection(files))
         for name in sorted(files):
             path = os.path.join(root, name)
             rel = rel_root + name
@@ -669,6 +684,12 @@ def _keep_price_days(data_dir: str, staging: str) -> Tuple[int, bool]:
     if resting:
         save(SOURCE_STATUS, resting)
     return copied, more_rates
+
+
+def open_photos(data_dir: str) -> List[str]:
+    """The photos that a backup has."""
+    names = _open_photos(data_dir)
+    return [path for path in review_photos(data_dir) if os.path.basename(path) in names]
 
 
 def review_photos(data_dir: str) -> List[str]:

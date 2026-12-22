@@ -171,7 +171,7 @@ def export_to_temp(include_images: bool, data_dir: str | None = None,
 async def check_backup(images: bool = Query(True, description="With the card image cache")) -> BackupCheck:
     """Whether a backup can be made, and what it would leave out. Makes none."""
     def read() -> BackupCheck:
-        photos = backup_service.review_photos(DATA_DIR)
+        photos = backup_service.open_photos(DATA_DIR)
         return BackupCheck(photos=len(photos), photo_bytes=sum(os.path.getsize(path) for path in photos if os.path.exists(path)),
                            problems=backup_service.overlay_migration_problems(DATA_DIR),
                            left_out=[LeftOutFile(**one) for one in backup_service.left_out_files(DATA_DIR, images)])
