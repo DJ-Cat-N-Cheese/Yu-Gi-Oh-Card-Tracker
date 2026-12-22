@@ -27,7 +27,7 @@ from src.services import sales
 from src.services.import_drafts import service as drafts
 from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
-from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only
+from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only, only_booked
 from src.services.order_changes import OrderChanger
 from src.services.results_service import find_item
 from src.services.sealed.items import complete
@@ -127,9 +127,15 @@ async def change_order(data: OrderChangeInput, key: Optional[str] = IdempotencyK
 
 @router.post("/money/entries/{entry_id}/arrived", response_model=EntryChange)
 async def entry_arrived(entry_id: str, data: ArrivedInput, revision: Optional[int] = None, key: Optional[str] = IdempotencyKey) -> EntryChange:
-    """Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``."""
-    return await _changed(await guarded(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key,
-                                          collection=data.collection))
+    """Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``.
+    Without the field `collection`, `warnings` says how the cards get into one; `null` means that they should not."""
+    outcome = await guarded(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key,
+                            collection=data.collection)
+    changed = await _changed(outcome)
+    if "collection" not in data.model_fields_set:
+        entry = await call(_service().get, entry_id)
+        changed.warnings += only_booked(entry.transaction, data.lines, outcome.result["copies"])
+    return changed
 
 
 @router.get("/money/entries/{entry_id}/documents/{number}", response_class=Response,

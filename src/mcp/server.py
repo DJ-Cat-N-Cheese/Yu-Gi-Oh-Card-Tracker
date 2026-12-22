@@ -943,7 +943,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         chosen = (line["link"].get("into") for line in order["lines"] if lines is None or lines.get(line["id"]))
         into = collection or next((name for name in chosen if name), None)
         r = await call("POST", f"/money/entries/{seg(transaction_id)}/arrived", request_id=request_id, json={
-            "lines": lines, "received_on": received_on or date_type.today().isoformat(), "collection": into})
+            "lines": lines, "received_on": received_on or date_type.today().isoformat(), **({"collection": into} if into else {})})
         now = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
         return changed(r, f"Copies of {transaction_id} arrived", transaction=now, collection=into if r.data["added"] else None)
 

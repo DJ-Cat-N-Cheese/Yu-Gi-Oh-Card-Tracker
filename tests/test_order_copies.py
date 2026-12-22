@@ -150,3 +150,34 @@ def test_the_page_and_an_assistant_get_the_same_choice(shop, api, monkeypatch): 
     assert [line["removable"] for line in (entry.get("data") or entry)["line_list"]] == [2, 4]
     answer = api("DELETE", f"/purchases/{order}?remove_cards=true")
     assert answer.status_code == 200 and shop.copies() == before
+
+
+def test_an_order_that_only_the_ledger_is_told_about_still_brings_its_cards(shop, api, imports, monkeypatch):  # noqa: F811
+    """``POST /ledger/transactions/{id}/receive``: into the collection of the import, and never twice."""
+    from src.api import routes_ledger
+    from src.services.ledger import service as ledger_module
+    monkeypatch.setattr(ledger_module, "ledger_service", imports.ledger)
+    monkeypatch.setattr(routes_ledger.purchases, "purchases_service", shop.orders)
+    before, order = shop.copies(), shop.order(SENT, arrived=False)
+    first, second = (line.id for line in MoneyEntries(shop.orders).get(order).lines)
+    for _ in range(2):
+        answer = api("POST", f"/ledger/transactions/{order}/receive", {"lines": {second: 1}}, key="came")
+        assert answer.status_code == 200 and answer.json()["warnings"] == [] and shop.copies()["Lonely Knight", None] == 1
+    done = api("POST", f"/ledger/transactions/{order}/receive", {}).json()
+    assert [line["expected"] for line in done["transaction"]["lines"]] == [0, 0] and sum(shop.copies().values()) == sum(before.values()) + 6
+    shop.operations.undo(done["operation_id"])
+    assert sum(shop.copies().values()) == sum(before.values()) + 1
+
+
+def test_cards_that_reach_no_collection_are_named_with_the_way_out(shop, api, imports, monkeypatch):  # noqa: F811
+    from src.api import routes_ledger
+    monkeypatch.setattr(routes_ledger.purchases, "purchases_service", shop.orders)
+    before, order = shop.copies(), shop.order(SENT, arrived=False)
+    path = f"/money/entries/{order}/arrived"
+    said = api("POST", path, {"received_on": "2026-11-09"}).json()
+    assert shop.copies() == before and "not added to a collection" in said["warnings"][0] and path in said["warnings"][0]
+    assert api("POST", "/undo", {"operation_id": said["operation_id"]}).status_code == 200  # as the warning says
+    done = api("POST", path, {"received_on": "2026-11-09", "collection": "main.json"}).json()
+    assert done["warnings"] == [] and done["added"] == 6 and sum(shop.copies().values()) == sum(before.values()) + 6
+    shop.operations.undo(done["operation_id"])
+    assert api("POST", path, {"received_on": "2026-11-09", "collection": None}).json()["warnings"] == []  # said on purpose
