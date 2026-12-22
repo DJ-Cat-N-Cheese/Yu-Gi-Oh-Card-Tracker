@@ -182,6 +182,25 @@ def test_custom_card_deleted_with_its_last_variant_is_forgotten(svc):
     assert custom.id not in _cards(svc)
 
 
+def test_a_printing_from_a_scan_stays_marked_until_it_is_edited(svc):
+    new = asyncio.run(svc.add_card_variant(1, "LOB", "LOB-DE001", "Ultra Rare", image_id=1, origin="scan"))
+
+    def mark():
+        op = svc.overlay.language("en")["cards"]["1"]["variants"][new.variant_id]
+        return op["op"], op.get("origin"), op.get("confirmed")
+
+    assert mark() == ("add", "scan", False)
+    _reload(svc)
+    svc.test_refresh()
+    assert mark() == ("add", "scan", False) and ("LOB-DE001", "Ultra Rare") in _codes(_cards(svc)[1])
+    asyncio.run(svc.update_card_variant(1, new.variant_id, "LOB-DE001", "Super Rare", 1))
+    assert mark() == ("add", None, None)
+    doc = svc.overlay.load()
+    doc["languages"]["en"]["cards"]["1"]["variants"][new.variant_id]["confirmed"] = "no"
+    with pytest.raises(catalog_overlay.OverlayError):
+        catalog_overlay.validate_overlay(doc)
+
+
 def test_overlay_apply_is_idempotent():
     cards = [ApiCard(**c) for c in json.loads(json.dumps(API_V1))]
     for card in cards:

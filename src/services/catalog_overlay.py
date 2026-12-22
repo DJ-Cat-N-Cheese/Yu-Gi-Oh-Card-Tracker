@@ -198,6 +198,8 @@ def _validate_variant_op(cid: str, vid: Any, op: Any) -> None:
     if op["op"] == "add":
         if not isinstance(data, Mapping):
             raise OverlayError(f"{where}: 'data' must be an object")
+        if not isinstance(op.get("origin", ""), str) or not isinstance(op.get("confirmed", False), bool):
+            raise OverlayError(f"{where}: 'origin' must be text and 'confirmed' true or false")
         _check_model(ApiCardSet, data, data, f"{where}: invalid 'data'")
         if not _printing_named(data) or not _nonempty_str(data.get("set_rarity")):
             raise OverlayError(f"{where}: 'data' needs set_rarity and a set_code (or, for a "
@@ -446,10 +448,13 @@ def forget_local_card(lang_doc: Dict[str, Any], card_id: int) -> None:
         del cards[str(int(card_id))]
 
 
-def record_variant_add(lang_doc: Dict[str, Any], card_id: int, variant: ApiCardSet) -> None:
+def record_variant_add(lang_doc: Dict[str, Any], card_id: int, variant: ApiCardSet, origin: Optional[str] = None) -> None:
+    """``origin``: where it came from if no source of the catalog knows it, for example ``scan``. It is then marked as
+    not confirmed until somebody edits it."""
     entry = _card_entry(lang_doc, card_id)
     entry.pop("deleted", None)
-    entry.setdefault("variants", {})[variant.variant_id] = {"op": "add", "data": variant_dump(variant)}
+    entry.setdefault("variants", {})[variant.variant_id] = {
+        "op": "add", "data": variant_dump(variant), **({"origin": origin, "confirmed": False} if origin else {})}
 
 
 def record_variant_edit(lang_doc: Dict[str, Any], card_id: int, original: ApiCardSet,
@@ -461,6 +466,8 @@ def record_variant_edit(lang_doc: Dict[str, Any], card_id: int, original: ApiCar
     existing = variants.get(vid)
     if existing and existing.get("op") == "add":
         existing["data"] = variant_dump(updated)
+        for mark in ("origin", "confirmed"):  # somebody looked at it and said how it is
+            existing.pop(mark, None)
         return
     old_data = variant_dump(original)
     new_data = variant_dump(updated)

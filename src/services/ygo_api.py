@@ -918,11 +918,13 @@ class YugiohService:
     @_catalog_mutation
     async def add_card_variant(self, card_id: int, set_name: str, set_code: str, set_rarity: str,
                                set_rarity_code: Optional[str] = None, set_price: Optional[str] = None,
-                               image_id: Optional[int] = None, language: str = "en") -> Optional[ApiCardSet]:
+                               image_id: Optional[int] = None, language: str = "en",
+                               origin: Optional[str] = None) -> Optional[ApiCardSet]:
         """
         Adds a new custom variant to a card in the database.
         Generates a unique variant_id using UUID to distinguish it from API-sourced variants.
         Returns the new ApiCardSet if successful, or None if a duplicate exists.
+        ``origin`` marks it as not confirmed, see ``catalog_overlay.record_variant_add``.
         """
         cards = await self.load_card_database(language)
         card = catalog_duplicates.single_card(cards, card_id)
@@ -956,7 +958,7 @@ class YugiohService:
         )
 
         await self._record_overlay(
-            language, lambda doc: catalog_overlay.record_variant_add(doc, card_id, new_set),
+            language, lambda doc: catalog_overlay.record_variant_add(doc, card_id, new_set, origin),
             summary=f"Added variant {set_code} ({set_rarity}) to card {card.name}",
         )
         card.card_sets.append(new_set)
