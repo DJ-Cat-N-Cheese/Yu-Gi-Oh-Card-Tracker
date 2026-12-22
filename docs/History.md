@@ -4,6 +4,10 @@ OpenYuGi keeps an append-only history of every change to your data: who made it,
 which channel, what it looked like before and after, and which other changes belong to the
 same operation. Entries are never edited or deleted. An undo is recorded as a new entry.
 
+![History](images/history.jpg)
+
+**History** shows the changes as a readable list with **Undo**. **Full log** has every entry, with filters.
+
 ## Where it is stored
 
 - `data/audit/YYYY-MM.jsonl`: one JSON object per line, one file per UTC month.
@@ -166,7 +170,7 @@ none does.
 ## Legacy changelogs
 
 Changes made before the audit log exist only in `data/changelogs/*.log` and
-`data/changelogs/decks/*.log`. **Settings → Backup & restore → Import legacy changelogs**,
+`data/changelogs/decks/*.log`. **Settings → Data**,
 `POST /api/v1/history/legacy-import` (admin) or `python -m src.cli history import-legacy`
 copies them into the history; a restore does it automatically. Every line becomes an entry with
 source `legacy`, the line's original timestamp, one correlation id per file and

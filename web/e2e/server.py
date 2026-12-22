@@ -60,6 +60,10 @@ def main() -> None:
         from demo import write_demo_data
 
         write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
+        if os.environ.get("DEMO_ART"):  # for the pictures in docs/
+            from demo_art import draw_all
+
+            draw_all(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
         from werkzeug.security import generate_password_hash
 
         from src.core.config import config_manager

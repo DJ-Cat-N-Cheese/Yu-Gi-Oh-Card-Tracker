@@ -2,6 +2,13 @@
 
 Put cards under a camera one after the other. OpenYuGi recognises each one on your own computer; no picture is sent anywhere. How it decides is described in [Scanner core](ScannerCore.md).
 
+<img src="images/scan-phone.jpg" alt="The scan page on a phone" width="260">
+
+1. Open **Scan** and look at the line that says what new cards get. **Change** sets it.
+2. Press **Start scanning**. The camera never starts by itself.
+3. Put a card down and keep it still. The picture is taken by itself, unless you switch **Hands-free** off.
+4. Answer the open questions in **Review**, then save the cards to your collection.
+
 ## What you need
 
 * **A Mac, or Windows or Linux with more patience.** On a Mac recognition uses the text reader that is part of macOS. From the source it also needs the Xcode command line tools (`xcode-select --install`); the packaged app brings the helper along. Windows and Linux use docTR: about three seconds per picture on a fast computer, about 3 GB of memory while scanning, and more cards that you confirm.

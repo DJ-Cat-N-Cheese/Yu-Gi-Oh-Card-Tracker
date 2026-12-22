@@ -27,27 +27,15 @@ The table shows each key's prefix, scope, creation, last-used and expiry times. 
 
 - **Language**: Change the card database language (English, German, French, Italian, Portuguese).
   - *Note*: Changing language requires a database update to fetch localized names.
-- **Page Size**: Adjust how many cards appear per page in Deck Builder and Bulk Add.
-
-## Data Management
-
-- **Card database update** (card below the buttons, #632): replaces "Update card database" and
-  "Update all languages". **Check for updates (dry run)** compares the catalog with Yugipedia and
-  YGOPRODeck for all languages and lists new cards and printings, renames and field changes per
-  category, with both sources' values; tick rows and **Apply selected**. Applied items are local
-  edits (history, undo). The old blind download is under **Advanced: raw refresh**. Details:
-  [Catalog.md](Catalog.md#reviewed-update-yugipedia-and-ygoprodeck).
-- **Generate Sample Collection**: Creates a dummy collection with random cards for testing purposes.
 
 ## Card images
 
-The **Card images** card replaces the old "Download low-res / high-res card images" buttons (#621).
-File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and
-`data/images/<image id>_high.jpg` (detail views, with **Also large images**).
+**System → Updates** fetches pictures by itself. **Updates → Do it by hand → Card pictures** has two buttons, described below. File names stay as they were: `data/images/<image id>.jpg` (lists and grids) and
+`data/images/<image id>_high.jpg` (detail views, with **Large ones too**).
 
-- **Check images (dry run)** reports, for every image id the catalog (all languages) and the
+- **Only look** reports, for every image id the catalog (all languages) and the
   collections use, where its picture comes from and what is missing, without downloading images.
-- **Download missing images** fetches only missing or broken files (a file is kept when it is a
+- **Download missing** fetches only missing or broken files (a file is kept when it is a
   complete JPEG/PNG/WebP/GIF; empty, truncated or HTML files are replaced). Valid files are never
   overwritten, and nothing is ever deleted.
 

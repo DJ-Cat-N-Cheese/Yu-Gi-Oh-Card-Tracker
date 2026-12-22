@@ -1,35 +1,26 @@
-# Import Tools
+# Import
 
-Import Tools allow you to bring external data into OpenYuGi.
+**Add → Import** reads a file or pasted text. OpenYuGi finds out by itself what it is:
 
-![Import Tools](images/import_tools.png)
+- a Cardmarket order (PDF or text),
+- a table (CSV) from another program,
+- a list with one card per line, for example `3 Azure Dragon`,
+- a backup of a collection or a scan session.
 
-## 1. Import Manager
-Supports importing from:
-- **JSON Backup**: Restore a collection file previously exported from OpenYuGi.
-- **Cardmarket**: Import a list of cards from a Cardmarket export (PDF or Text).
+![Import](images/import.jpg)
 
-### Modes
-- **Add to Collection**: Increases quantities of existing cards or adds new ones.
-- **Subtract from Collection**: Decreases quantities (useful for removing a sold list).
+1. Choose the file, drop it, or paste text.
+2. Choose the collection, and what to do: add the cards, take them away, only fill in prices, or replace everything.
+3. Rows that are not certain wait for your answer. Nothing is guessed.
+4. Press **Import**. Until then nothing in your collection has changed.
 
-### Procedure
-1. Select the **Target Collection**.
-2. Choose **Source Type** and **Mode**.
-3. Upload the file.
-4. **Review**: The system will parse the file and show a summary:
-   - **Ready to Import**: Clean matches.
-   - **Ambiguous**: Cards needing manual resolution (e.g., matching names but unknown sets).
-   - **Failures**: Rows that could not be understood.
-5. Click **Import** to finalize.
+You can stop at any time and go on later; unfinished imports are on the same page. An import can be undone as a whole.
 
-## 2. Merge Collections
-Combine two collections into a new file.
-- Select **Collection A** and **Collection B**.
-- Enter a **New Name**.
-- Click **Merge**. The new collection will contain the sum of quantities from both sources.
+An order can also be recorded as a purchase, with postage and fees.
 
-## 3. Import drafts (API)
+To put two collections together, use **Add → Merge**.
+
+## Import drafts (API)
 `/api/v1/imports` reads a Cardmarket order (PDF or pasted text), a card list, a CSV/TSV file or an OpenYuGi backup into a **draft**. The draft shows every line and what saving would do. Nothing else changes until you save it.
 
 - **Every line is a row:** cards, sealed products, accessories (sleeves, dice), storages of a backup, and lines that could not be read (`unread`). Lines that are neither an article nor a known part of the document are in `ignored_lines`, unused CSV columns in `warnings`.
