@@ -347,7 +347,7 @@ class ScanItemChange(Strict):
     set_code: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=2, max_length=40)]] = Field(
         None, description="With rarity, instead of printing_id: any set code. It only chooses the printing: for a German card LOB-EN001 is stored as LOB-DE001, unless language says another one")
     rarity: Optional[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]] = None
-    not_in_catalog: bool = Field(False, description="The person says: this set code and rarity exist, the catalog lacks them. Not for a card that is saved already")
+    not_in_catalog: bool = Field(False, description="The person says: this set code and rarity exist, the catalog lacks them. Only then are they added there. Not for a card that is saved already")
     more_copies: int = Field(0, ge=0, le=99, description="So many more of the same, as cards of their own")
 
     _language = field_validator("language")(classmethod(lambda cls, value: check_language(value)))

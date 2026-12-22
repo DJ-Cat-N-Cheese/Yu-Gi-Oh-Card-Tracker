@@ -433,6 +433,33 @@ test("a copy that the catalog does not list can be added with its code and rarit
   await expect(copies(page)).toContainText("Not in the catalog");
 });
 
+test("a typed code without letters means the printing the catalog has with them, and the page says so", async ({ page }) => {
+  const { first } = await start(page);
+  const [bare, german] = [first.set_code.replace("-EN", "-"), first.set_code.replace("-EN", "-DE")];
+  await page.goto(at(first));
+  await page.getByRole("button", { name: "Add copy" }).click();
+  const add = page.getByRole("dialog", { name: "Add copy" });
+  await add.getByLabel("Printing").selectOption("Not in this list");
+  await add.getByLabel("Set code").fill(bare);
+  await add.getByLabel("Rarity").selectOption(first.rarity);
+  await add.getByLabel("Language").selectOption({ label: "German" });
+  await expect(add.getByText(`Language stays German: ${german}.`)).toBeVisible();
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await add.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(copies(page)).toContainText(german);
+  await expect(copies(page)).not.toContainText(bare);
+  await copies(page).getByRole("listitem").filter({ hasText: german }).first().getByRole("button", { name: /^Edit / }).click();
+  const edit = page.getByRole("dialog", { name: "Edit copy" });
+  await edit.getByLabel("Printing").selectOption({ label: "Not in this list" });
+  await edit.getByLabel("Set code").fill(bare);
+  await expect(edit.getByText(`Language stays German: ${german}.`)).toBeVisible();
+  await edit.getByLabel(`The card says ${bare}, without letters`).check();
+  await expect(edit.getByText("Language stays")).toHaveCount(0);
+  await edit.getByRole("button", { name: "Save copy" }).click();
+  await expect(copies(page)).toContainText(bare); // somebody said so
+});
+
 test("with only German copies the page and the tile show the German code", async ({ page }) => {
   await openSignedIn(page, "/");
   const [first] = (await printingsOf(page, CARD)) as [TestPrinting];

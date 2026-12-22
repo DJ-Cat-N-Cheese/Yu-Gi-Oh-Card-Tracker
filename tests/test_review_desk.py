@@ -162,6 +162,8 @@ LETTERS = [("EN", "AAA-DE001", "AAA-EN001"), ("DE", "AAA-EN001", "AAA-DE001"), (
 @pytest.mark.parametrize("language, typed, stored", LETTERS)
 def test_a_typed_code_chooses_the_printing_and_never_the_language(scanner, language, typed, stored, sure):
     """K1-01. In the scan list and in Review, also if the person says that the catalog lacks it."""
+    if sure and typed == "AAA-001":
+        stored = typed  # K3-01: the card really has no letters
     card = dict(set_code=value(f"BBB-{language}007"), language=value(language))
     scanner.scan(shows(seen(**card)))
     ask(scanner, "b", **card)
@@ -169,10 +171,10 @@ def test_a_typed_code_chooses_the_printing_and_never_the_language(scanner, langu
     (answered,) = scanner.desk.resolve(["b"], Answer(set_code=typed, rarity="Common", image_id=1, not_in_catalog=sure))
     for one in (item, answered):
         assert (one.set_code, one.language, one.rarity) == (stored, language, "Common")
-        assert typed != "AAA-001" or not one.new_printing  # K2-01: nothing goes into the owner's catalog
+        assert one.new_printing is (sure and typed in ("AAA-FR001", "AAA-AE001", "AAA-001"))  # K2-01, K2-03: nothing goes into the owner's catalog unasked
 
 
-@pytest.mark.parametrize("rarity, sure, stored", [("Common", False, None), ("Common", True, "ZZ99-012"), ("Secret Rare", True, "AAA-DE001")])
+@pytest.mark.parametrize("rarity, sure, stored", [("Common", False, None), ("Common", True, "ZZ99-012"), ("Secret Rare", True, "AAA-001")])
 def test_a_typed_code_that_the_catalog_lacks_is_added_only_if_the_person_says_so(scanner, rarity, sure, stored):
     """K2-01. No sister in the catalog, or none in this rarity."""
     scanner.scan(shows(seen(**GERMAN)))
@@ -497,6 +499,15 @@ def test_a_chosen_code_without_a_region_is_english_unless_the_text_says_somethin
     else:
         (done,) = scanner.desk.resolve(["a"], said)
         assert (done.language, done.derived) == ("EN", ("language",))
+
+
+@pytest.mark.parametrize("read", [False, True])
+def test_the_other_rarities_of_a_code_that_is_only_supposed_are_shown_too(scanner, read):
+    """N1-09. If no code was read, the page shows the first twelve."""
+    item = put(scanner, likely=(likely("BBB-EN007", "Rare", 11, read=read),), proposal=proposal(), **OPEN_CODE)
+    choices = scanner.desk.choices(item)[0]
+    assert [(c.set_code, c.rarity) for c in choices[:3]] == [("AAA-EN001", "Common"), ("AAA-EN001", "Ultra Rare"), ("BBB-EN007", "Rare")]
+    assert scanner.desk.likely(item) == ([c.id for c in choices[:3]] if read else [])
 
 
 def test_an_order_without_a_read_code_says_nothing(scanner):
