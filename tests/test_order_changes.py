@@ -128,6 +128,9 @@ def test_a_sold_copy_is_asked_about(imports, order, api):  # noqa: F811
     preview = look(api, {"do": "remove", "line": "Lonely Knight"})
     [question] = preview["questions"]
     assert preview["token"] is None and question["id"] == "1.used" and question["choices"] == [{"id": "rest", "words": "Change only the 1"}]
+    refunded = {"do": "remove", "line": "Lonely Knight", "refund": "2.10"}  # said for both
+    assert look(api, refunded)["questions"][0]["choices"] == [{"id": "rest", "words": "Change only the 1, with 1.05 EUR back"}]
+    assert look(api, refunded, answers={"1.used": "rest"})["refunded"] == "1.05"
     change(api, {"do": "remove", "line": "Lonely Knight"}, answers={"1.used": "rest"})
     assert detail(api, order)["line_list"][1]["never_came"] == 1
     assert look(api, {"do": "remove", "line": "Lonely Knight"}, status=409)
@@ -145,7 +148,7 @@ def test_a_copy_that_was_moved_with_others_is_asked_about(imports, order, api): 
         "3 in Box in main (EN, Excellent)", "None: leave the collection as it is"]
     before = stacks(imports)
     preview = look(api, {"do": "remove", "line": "Lonely Knight"}, answers={"1.stack": question["choices"][0]["id"]})
-    assert "2 copies leave Box in main" in preview["steps"][0]["words"][1]
+    assert "2 copies come out of Box in main" in preview["steps"][0]["words"][1]
     change(api, {"do": "remove", "line": "Lonely Knight"}, answers={"1.stack": "none"})
     assert stacks(imports) == before
 
@@ -274,6 +277,8 @@ def test_money_that_came_back_before_counts_for_the_line(order, api):  # noqa: F
     [said] = look(api, {"do": "remove", "line": "TLK-EN004", "refund": "2.10"})["warnings"]
     assert "3.10" in said and "2.10" in said
     assert "came back in all" in str(look(api, {"do": "remove", "line": "TLK-EN004", "refund": "2.40"}, status=422))
+    both = [{"do": "remove", "line": "TLK-EN004", "refund": "1.10"}, {"do": "refund", "amount": "1.00"}]
+    assert look(api, *both)["warnings"] == []  # its share of what came back for the whole order is postage
     look(api, {"do": "refund", "line": "TLK-EN004", "amount": "2.40"}, status=409)  # copies that were kept
     assert look(api, {"do": "remove", "line": "TDE-EN001", "refund": "6.40"})["warnings"] == []
 

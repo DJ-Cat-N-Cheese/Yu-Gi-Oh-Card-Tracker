@@ -68,7 +68,7 @@ test("before saving: German, another card, not available, a gift and a tip", asy
   await frozen.getByRole("radio", { name: "Not available", exact: true }).check();
   await expect(frozen.getByLabel("Money back", { exact: true })).toHaveValue("1.10");
   await button(frozen, "Done").click();
-  await expect(rows(page).filter({ hasText: "Frozen Dragon 6" })).toContainText("Not available, €1.10 back on 3 November 2026");
+  await expect(rows(page).filter({ hasText: "Frozen Dragon 6" })).toContainText("Not available, €1.10 back on 4 November 2026");
 
   await button(page, "Add an item").click();
   const add = dialog(page, "Add an item");
@@ -176,7 +176,7 @@ test("a copy that was sold is asked about, and nothing is guessed", async ({ pag
   await expect(button(window, "Save 1 change")).toBeDisabled();
   await expect(window.locator(".note--warn")).toBeVisible();
   await expectAccessible(page, "[role=dialog]");
-  await window.locator(".note--warn").getByRole("button").first().click();
+  await button(window, "Change only the 1, with 3.20 EUR back").click();
   await expect(button(window, "Save 1 change")).toBeEnabled();
   expect((await entryOf(page, id)).not_received).toBe(0);
 });

@@ -189,7 +189,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
       {what === "gone" ? (
         <>
           {!late && (
-            <div className="order-pair">
+            <div className="order-pair order-when">
               {typed ? <AmountField label="Money back" {...gone.props} />
                 : <AmountField label="Money back" {...gone.props} value={due === null ? "" : (due / 100).toFixed(2)} onChange={(event) => { setTyped(true); gone.props.onChange(event); }} />}
               <DateField label="On" {...day.props} />
@@ -206,7 +206,7 @@ export function LineForm({ id, library, currency, ordered, line, before, day: us
               ...(part ? [{ value: "back" as const, label: "Part of it came back" }] : []), { value: "other", label: "Another price" },
             ]}
           />
-          {price === "back" && <div className="order-pair"><AmountField label="Money back" {...back.props} /><DateField label="On" {...day.props} /></div>}
+          {price === "back" && <div className="order-pair order-when"><AmountField label="Money back" {...back.props} /><DateField label="On" {...day.props} /></div>}
           {price === "other" && <AmountField label={copies > 1 ? "Price per copy" : "Price"} {...each.props} />}
         </>
       )}
@@ -273,7 +273,7 @@ export function MoneyForm({ id, currency, ordered, before, day: usual, lines, pa
     <form id={id} className="order-form" noValidate onSubmit={submit}>
       <Segmented label="What it is" value={kind} options={MONEY} onChange={setKind} />
       {kind === "other" && <Segmented label="Dearer or cheaper" value={cheaper ? "less" : "more"} options={[{ value: "more", label: "Costs more" }, { value: "less", label: "Costs less" }]} onChange={(value) => setCheaper(value === "less")} />}
-      <div className="order-pair"><AmountField label="Amount" {...amount.props} /><DateField label="Date" {...day.props} /></div>
+      <div className="order-pair order-when"><AmountField label="Amount" {...amount.props} /><DateField label="Date" {...day.props} /></div>
       {lines && lines.length > 0 && (
         <Select label="For" value={line} onChange={({ target }) => setLine(target.value)}>
           <option value="">The whole order, shared among its items</option>

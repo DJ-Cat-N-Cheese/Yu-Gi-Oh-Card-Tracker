@@ -2,6 +2,7 @@
 .order-form { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; min-width: 0; }
 .order-form > div[role="alert"]:empty { display: none; }
 .order-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); align-items: start; gap: 14px; }
+.order-when { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } /* a whole day fits on a phone */
 .order-count { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .order-form .radios { display: grid; gap: 10px; }
 .order-gone { opacity: .45; }

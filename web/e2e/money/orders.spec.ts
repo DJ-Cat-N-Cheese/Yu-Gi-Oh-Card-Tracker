@@ -119,7 +119,7 @@ test("paid, sent and the tracking code are written by hand", async ({ page }) =>
   await expectNoSidewaysScroll(page);
   await window.getByRole("button", { name: "Save", exact: true }).click();
   await expect(window).toBeHidden();
-  await expect(page.getByRole("list", { name: "Way of this order" }).getByRole("listitem")).toHaveText([/^Ordered.*1 November 2026$/, /^Paid.*2 November 2026$/, /^Sent.*3 November 2026$/, /^Arrived/]);
+  await expect(page.getByRole("list", { name: "Way of this order" }).getByRole("listitem")).toHaveText([/^Ordered1 Nov 2026$/, /^Paid2 Nov 2026$/, /^Sent3 Nov 2026$/, /^Arrived/]);
   await expect(page.getByText(/tracking LX000000000DE/)).toBeVisible();
   expect((await entryOf(page, id)).moments).toMatchObject({ ordered: "2026-11-01", paid: "2026-11-02", sent: "2026-11-03", arrived: null, tracking: "LX000000000DE" });
 });

@@ -315,8 +315,8 @@ def _facets_words(item: ItemRef) -> str:
 
 def _place_words(place: Place) -> str:
     file, (condition, language, first, storage, position) = place
-    where = " ".join(part for part in (storage, position) if part) or "no storage"
-    return f"{where} in {file.removesuffix('.json')} ({language}, {condition}{', 1st Edition' if first else ''})"
+    where, name = " ".join(part for part in (storage, position) if part), file.removesuffix(".json")
+    return f"{f'{where} in {name}' if where else f'{name}, without a storage'} ({language}, {condition}{', 1st Edition' if first else ''})"
 
 
 def _stack_of(entry: CollectionEntry) -> Stack:
@@ -394,7 +394,7 @@ class _Work:
             self._money(number, change, day, step)
         else:
             line = self._line(number, change.line or "")
-            count = self._available(number, line, change)
+            count, change = self._available(number, line, change)
             if change.do == "remove":
                 self._remove(number, line, count, change, day, step)
             else:
@@ -422,11 +422,13 @@ class _Work:
         out.refunded = None if foreign else sum(line.amount or 0 for line in rows)
         if out.total is not None and out.refunded is not None and out.refunded > out.total:
             raise ValueError(f"{self._eur(out.refunded)} would have come back, but the order cost {self._eur(out.total)}")
-        for line in tx.lines:
+        costs = sum(max(0, extra.amount) for extra in tx.extras)
+        weights = [line.amount or 0 for line in tx.lines]
+        for line, share in zip(tx.lines, split(costs, weights) if any(weights) else weights):
             back = sum(one.amount or 0 for one in rows if any(source.lot == f"{tx.id}:{line.id}" for source in one.sources))
-            if line.id not in self.back_for or line.amount is None or back <= line.amount:
+            if line.id not in self.back_for or line.amount is None or back <= line.amount + share:
                 continue
-            most, said = line.amount + sum(max(0, extra.amount) for extra in tx.extras), f"{shown_label(line.item)}: {self._eur(back)} came back in all, but it cost {self._eur(line.amount)}"
+            most, said = line.amount + costs, f"{shown_label(line.item)}: {self._eur(back)} came back in all, but it cost {self._eur(line.amount)}"
             if back > most:
                 raise ValueError(f"{said}, or {self._eur(most)} with all postage and other costs")
             self.draft.warnings.append(f"{said}. The rest then counts as postage or other costs")
@@ -473,22 +475,27 @@ class _Work:
             Choice(line.id, f"{line.quantity}x {shown_label(line.item)} ({', '.join(p for p in (_facets_words(line.item), self._eur(line.amount)) if p)})") for line in fits])
         return next(line for line in fits if line.id == chosen)
 
-    def _available(self, number: int, line: Line, change: OrderChange) -> int:
-        """How many copies are meant. Copies that were sold, opened, lost or reported before are not there any more."""
+    def _available(self, number: int, line: Line, change: OrderChange) -> Tuple[int, OrderChange]:
+        """How many copies are meant. Copies that were sold, opened, lost or reported before are not there any more. What came
+        back was said for all of them, so fewer copies get their share of it, and the question names it."""
         lot = self.draft.book().lots[f"{self.tx.id}:{line.id}"]
         used, name = lot.used - lot.never_came, shown_label(line.item)
         if change.quantity is not None and change.quantity > line.quantity:
             raise ValueError(f"{name}: the order has only {_copies(line.quantity)}")
         count = change.quantity or line.quantity - lot.never_came
         if count <= lot.remaining:
-            return count
+            return count, change
         if not lot.remaining:
             raise ConflictError(f"{name}: no copy of this order is left to change; " + (
                 "they were sold, opened or given away since" if used else "all of them were reported as not received before"))
+        back = parse_amount(change.refund, self.tx.currency) if change.refund else None
+        if back:
+            back = portion(back, count, 0, lot.remaining)
+            change = change.model_copy(update={"refund": self._text(back)})
         if used:
             self.ask(number, "used", f"{name}: {_copies(used)} of this order {'was' if used == 1 else 'were'} sold, opened or given away since, so only "
-                     f"{lot.remaining} can be changed.", [Choice("rest", f"Change only the {lot.remaining}")])
-        return lot.remaining
+                     f"{lot.remaining} can be changed.", [Choice("rest", f"Change only the {lot.remaining}" + (f", with {self._eur(back)} back" if back else ""))])
+        return lot.remaining, change
 
     def _split(self, line: Line, count: int) -> Tuple[Line, Optional[int], int]:
         """(the line that has exactly these copies, what they cost, how many of them are on their way)"""
@@ -776,7 +783,7 @@ class _Work:
                 self._take(move, place, count)
             if move.new is None:
                 self.changes.taken[move.origin] = self.changes.taken.get(move.origin, 0) + move.out
-                step.words.append(f"{_copies(move.out)} {'leaves' if move.out == 1 else 'leave'} " + ", ".join(_place_words(place) for place, _ in taken))
+                step.words.append(f"{_copies(move.out)} {'comes' if move.out == 1 else 'come'} out of " + ", ".join(_place_words(place) for place, _ in taken))
                 return
         elif move.into is not None:
             taken = [((move.into[0], (None, None, None, move.into[1], None)), move.came)]
@@ -788,7 +795,7 @@ class _Work:
             self._put(move, now, count)
             put.append((now, count))
             step.words.append(f"{_copies(count)} {'goes' if count == 1 else 'go'} into {_place_words(now)}" if move.into else
-                              f"{_copies(count)} {'is' if count == 1 else 'are'} now {_place_words(now)}")
+                              f"{_copies(count)} {'is' if count == 1 else 'are'} now in {_place_words(now)}")
         self._stay(move, put)
 
     def _stay(self, move: _Move, places: Sequence[Tuple[Place, int]]) -> None:
