@@ -289,6 +289,23 @@ def test_details_wait_for_a_file_that_is_missing_for_a_while(client, env, monkey
     assert notes_after_restart(env) == {"main/A.ydk": ""}
 
 
+@pytest.mark.parametrize("what", ["deck", "folder"])
+def test_changing_the_case_of_a_name_keeps_the_changes_of_both(client, env, what):  # noqa: F811
+    make(client, "Blue", "Tour")
+    open_elsewhere = env.pm.load_deck("Blue.ydk", "Tour")
+    if what == "deck":
+        client.post(f"{API}/decks/Blue/rename", params={"folder": "Tour"}, json={"new_name": "BLUE"})
+    else:
+        client.post(f"{API}/deck-folders/rename", json={"path": "Tour", "new_path": "TOUR"})
+    now = env.pm.load_deck("blue.ydk", "tour")
+    now.main.append(5)
+    env.pm.save_deck(now, "blue.ydk", "tour")
+    open_elsewhere.main.append(7)
+    env.pm.save_deck(open_elsewhere, "Blue.ydk", "Tour")
+    assert env.pm.load_deck("blue.ydk", "tour").main == [1, 5, 7]
+    assert len(decks_on_disk(env)) == 1
+
+
 # --------------------------------------------------------------------------- the details file
 
 

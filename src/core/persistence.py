@@ -1014,6 +1014,18 @@ class PersistenceManager:
             logger.error(f"Error loading deck {filename}: {e}")
             raise
 
+    def _is_same_deck(self, loaded_from: Optional[str], filepath: str) -> bool:
+        """Whether a deck was read from ``filepath``, also if only the case of a name has changed since."""
+        target = self._path_key(filepath)
+        if loaded_from is None or loaded_from == target:
+            return loaded_from is not None
+        if _same_name(loaded_from) != _same_name(target):
+            return False
+        try:
+            return not os.path.exists(loaded_from) or os.path.samefile(loaded_from, target)
+        except OSError:  # only one of them is there: two decks on a disk that tells the names apart
+            return False
+
     @staticmethod
     def _check_name_is_free(group: str, filename: str, filepath: str) -> None:
         if _names_like(os.path.dirname(filepath), filename):
@@ -1051,7 +1063,7 @@ class PersistenceManager:
 
         with lock_for(filepath):
             before = audit_snapshots.read_ydk_sections(filepath)
-            base = deck._base_sections if deck._base_path == self._path_key(filepath) else None
+            base = deck._base_sections if self._is_same_deck(deck._base_path, filepath) else None
             if base is not None and before is None and not force:
                 raise SaveConflictError(f"Deck {clean_group}/{filename}", [], gone=True)
             if not force and base is not None and before is not None and before != base:
