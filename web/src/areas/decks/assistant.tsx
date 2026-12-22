@@ -1,6 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
 
-import { messageOf } from "../../api/errors";
+import { ApiError, messageOf } from "../../api/errors";
 import { forgetUndo, setLastUndo } from "../../data/lastUndo";
 import { refresh } from "../../data/refresh";
 import { ButtonLink } from "../../ui/Button";
@@ -13,14 +13,22 @@ export function ConnectDialog({ open, onClose }: { open: boolean; onClose: () =>
   return (
     <Dialog open={open} onClose={onClose} title="Connect your assistant" actions={<ButtonLink look="main" to="/settings">Open the settings</ButtonLink>}>
       <ol className="decks-steps">
-        <li>Create an API key in the settings. Its scope “write” is enough.</li>
+        <li>Create an API key in the settings. Choose “Read and suggest only”.</li>
         <li>Add OpenYuGi to Claude, or another assistant that speaks MCP, with this key. The <a href={GUIDE} target="_blank" rel="noreferrer">guide</a> has the lines to copy.</li>
         <li>Ask it for a deck, or open a deck and ask about it.</li>
       </ol>
-      <p className="small">It only suggests. A deck changes when you press Apply.</p>
+      <p className="small">With this key it reads decks and cards and suggests; a deck changes when you press Apply. With a “write” key it can change your decks itself.</p>
     </Dialog>
   );
 }
+
+/** Somebody was faster on another device: `null`, and it is said. Trying again cannot help, the page shows what is there now. */
+export const unlessDecided = <Output,>(answer: Promise<Output>): Promise<Output | null> =>
+  answer.catch((error: unknown) => {
+    if (!(error instanceof ApiError && error.code === "already_decided")) throw error;
+    say(error.message);
+    return null;
+  });
 
 /** Says what was decided about something of an assistant; Undo opens it again, also after the page was left. */
 export function sayDecided(client: QueryClient, text: string, bringBack: () => Promise<unknown>): void {
@@ -28,7 +36,7 @@ export function sayDecided(client: QueryClient, text: string, bringBack: () => P
     forgetUndo(undo);
     bringBack()
       .then(
-        () => say("Undone", { brief: true }),
+        () => say(`Taken back: ${text}`, { brief: true }),
         (error: unknown) => say(`Not undone. ${messageOf(error)}`, { bad: true, action: { label: "Try again", run: undo } }),
       )
       .finally(() => void refresh(client, ["decks"]));

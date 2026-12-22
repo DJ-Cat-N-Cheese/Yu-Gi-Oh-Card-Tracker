@@ -93,6 +93,8 @@
 /* Dialogs */
 .decks-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .decks-form p { margin: 0; }
+/* The room for what a file holds, and for the question about its name: the buttons below stay where they are. */
+.decks-found { display: grid; align-content: start; gap: var(--s3); min-height: 168px; padding: 14px; border-radius: var(--r2); background: var(--bar); }
 .decks-form .radios small { display: block; color: var(--mute); font-size: var(--t-small); }
 .decks-filter { display: grid; align-content: start; gap: 8px; }
 .decks-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -238,4 +240,10 @@
   .decks-missing { font-size: 10px; }
   .decks-card { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; }
   .decks-hand-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Undo, Redo, "Add cards", Playtest and "More" stand in one row, also on a phone. */
+.decks-undo { display: flex; }
+@media (max-width: 1099px) {
+  .decks-play { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

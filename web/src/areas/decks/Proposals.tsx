@@ -11,7 +11,7 @@ import { Dialog } from "../../ui/Dialog";
 import { LargePicture } from "../../ui/LargePicture";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
-import { ConnectDialog, sayDecided } from "./assistant";
+import { ConnectDialog, sayDecided, unlessDecided } from "./assistant";
 import { cardsCounted, changedDay, deckName, proposalsQuery } from "./data";
 import { SECTIONS } from "./deck";
 import { SECTION_NAMES } from "./DeckBoard";
@@ -31,19 +31,19 @@ export function Proposals({ library, folder }: { library: Library | undefined; f
   const [connecting, setConnecting] = useState(false);
   const close = () => setShown(undefined);
   const make = useChange({
-    send: ({ id }: Proposal, once) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/apply", { params: { path: { proposal_id: id } }, body: { folder }, headers: once })),
+    send: ({ id }: Proposal, once) => unlessDecided(take(api.POST("/api/v1/deck-proposals/{proposal_id}/apply", { params: { path: { proposal_id: id } }, body: { folder }, headers: once }))),
     refreshes: ["decks"],
     onSaved: (done, { id }) => {
       close();
-      sayDecided(client, done ? `${deckName(done.deck.filename)} created` : "Deck created", () => bringBack(id));
+      if (done !== null) sayDecided(client, done ? `${deckName(done.deck.filename)} created` : "Deck created", () => bringBack(id));
     },
   });
   const dismiss = useChange({
-    send: ({ id }: Proposal, once) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/dismiss", { params: { path: { proposal_id: id } }, headers: once })),
+    send: ({ id }: Proposal, once) => unlessDecided(take(api.POST("/api/v1/deck-proposals/{proposal_id}/dismiss", { params: { path: { proposal_id: id } }, headers: once }))),
     refreshes: ["decks"],
-    onSaved: (_, { id, name }) => {
+    onSaved: (done, { id, name }) => {
       close();
-      sayDecided(client, `${name} dismissed`, () => bringBack(id));
+      if (done !== null) sayDecided(client, `${name} dismissed`, () => bringBack(id));
     },
   });
   const nameOf = (passcode: number) => {

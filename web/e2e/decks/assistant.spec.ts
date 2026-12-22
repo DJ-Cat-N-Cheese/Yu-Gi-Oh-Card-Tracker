@@ -27,11 +27,35 @@ test("a suggestion is applied with one step, undone, dismissed and brought back"
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual(MAIN);
   await expect(page.getByText("on another device")).toHaveCount(0);
 
+  await expect(page.getByText(/^Taken back: /).last()).toBeVisible();
+  await page.locator(".page-head").getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Apply", exact: true })).toHaveCount(0);
+  await page.getByText("Earlier, 1").click();
+  await page.locator(".decks-suggested").getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
+
   await page.getByRole("button", { name: "Dismiss" }).click();
   await expect(waiting(page).getByRole("listitem")).toHaveCount(0);
-  await page.getByText("Earlier, 1").click();
-  await page.getByRole("button", { name: "Bring back" }).click();
+  const back = page.getByRole("button", { name: "Bring back" });
+  if (!(await back.isVisible())) await page.getByText("Earlier, 1").click();
+  await back.click();
   await expect(page.getByRole("button", { name: "Apply", exact: true })).toBeVisible();
+});
+
+test("a suggestion that was applied on another device is not offered to be tried again", async ({ page }) => {
+  const folder = await openDeck(page, "Lantern", MAIN);
+  await suggest(page, folder, "More room", [{ card_id: 1002, copies: 1, from_section: "main" }]);
+  await page.goto(`${page.url()}?tab=suggestions`);
+  await page.route("**/apply?**", async (route) => {
+    const sent = route.request();
+    await page.request.post(sent.url(), { headers: { "X-OpenYuGi-Client": "web" }, data: sent.postDataJSON() as object }); // the other one is faster
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
+  await expect(page.getByText("This suggestion was applied already")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
+  await expect(page.getByText("Earlier, 1")).toBeVisible();
+  expect((await savedDeck(page, folder, "Lantern")).main).toHaveLength(39);
 });
 
 test("a suggestion for an older deck says so before it is applied", async ({ page }) => {
@@ -63,6 +87,7 @@ test("a proposed deck is looked at, created, and undone", async ({ page }) => {
   await page.getByRole("dialog", { name }).getByRole("button", { name: "Dismiss" }).click();
   await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "How to connect" }).click();
-  await expect(page.getByRole("dialog", { name: "Connect your assistant" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Connect your assistant" })).toContainText("Read and suggest only");
+  await expect(page.getByRole("dialog", { name: "Connect your assistant" })).toContainText("With a “write” key it can change your decks itself.");
   await shot(page, "connect");
 });

@@ -61,19 +61,37 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
   );
 }
 
+/** What is pulled already. Kept as long as the browser tab is open, also over another tab of the deck and a reload. */
+function usePulled(list: string): [ReadonlySet<string>, (key: string, on: boolean) => void] {
+  const name = `openyugi-pulled ${list}`;
+  const [ticked, setTicked] = useState(() => ({ name, keys: pulledOf(name) }));
+  if (ticked.name !== name) setTicked({ name, keys: pulledOf(name) });
+  const tick = (key: string, on: boolean) => {
+    const keys = new Set(ticked.keys);
+    if (on) keys.add(key);
+    else keys.delete(key);
+    setTicked({ name, keys });
+    try {
+      sessionStorage.setItem(name, JSON.stringify([...keys]));
+    } catch {} // the browser keeps nothing
+  };
+  return [ticked.keys, tick];
+}
+function pulledOf(name: string): ReadonlySet<string> {
+  try {
+    const keys: unknown = JSON.parse(sessionStorage.getItem(name) ?? "[]");
+    return new Set(Array.isArray(keys) ? keys.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export function PullListTab({ deck, collection, saving }: { deck: Place; collection: string | undefined; saving: boolean }) {
   const { data, error, refetch } = useQuery({ ...pullListQuery(deck, collection ?? ""), enabled: collection !== undefined && !saving });
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const [ticked, tick] = usePulled(`${deck.folder}/${deck.filename} ${collection ?? ""}`);
   if (!collection) return <Empty icon="storage" title="No collection to pull from">Choose one with “Count cards from”.</Empty>;
   if (error && !data) return <Empty icon="warning" title="The pull list could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Empty>;
   if (!data) return <LoadingRows label="Loading the pull list" />;
-  const tick = (key: string, on: boolean) =>
-    setTicked((before) => {
-      const next = new Set(before);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
   return (
     <div className="decks-pull">
       <p>{data.total_cards_owned} of {cardsCounted(data.total_cards_needed)} are yours{data.total_cards_missing > 0 ? `, ${data.total_cards_missing} missing` : ""}.</p>

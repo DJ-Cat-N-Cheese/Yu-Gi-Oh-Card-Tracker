@@ -50,7 +50,7 @@ test("a file is shown before it is saved, and keeps both if the name is taken", 
   const dialog = page.getByRole("dialog");
   await dialog.locator("input[type=file]").setInputFiles({ name: "Lantern.ydk", mimeType: "text/plain", buffer: Buffer.from("#main\n1001\n1002\n99\n") });
   await expect(dialog).toContainText("3 main, 0 extra, 0 side. 2 of 3 cards known.");
-  await expect(dialog).toContainText("A deck named Lantern exists.");
+  await expect(dialog).toContainText("Lantern exists");
   await dialog.getByRole("button", { name: "Import" }).click();
   await expect(page).toHaveURL(/\/Lantern%20\(?\d\)?$|\/Lantern.+$/);
 });
@@ -112,6 +112,8 @@ test("tags, notes and the star are saved; a tag leads to its decks", async ({ pa
   await open(page, folder);
   await page.getByRole("button", { name: "Favourite: Lantern" }).click();
   await expect(page.getByRole("button", { name: "Favourite: Lantern" })).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".toast").filter({ hasText: "Lantern is a favourite" }).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Favourite: Lantern" })).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "More for Lantern" }).click();
   await page.getByRole("menuitem", { name: "Tags, cover, notes" }).click();
   const dialog = page.getByRole("dialog");
@@ -135,7 +137,7 @@ test("a folder is made, changed and deleted; its decks stay unless that is chose
   await dialog.getByRole("button", { name: "Delete folder" }).click();
   await expect(page.getByText(`${folder} and 1 deck deleted`, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByText("Undone", { exact: true }).last()).toBeVisible();
+  await expect(page.getByText(`Taken back: ${folder} and 1 deck deleted`).last()).toBeVisible();
   await expect(page.getByRole("button", { name: `${folder} 1` })).toBeVisible();
 });
 

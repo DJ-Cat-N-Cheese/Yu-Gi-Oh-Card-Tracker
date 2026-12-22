@@ -232,6 +232,11 @@ test("pull list and stats", async ({ page }) => {
   await expect(page.getByRole("region", { name: "Oak Box" })).toContainText("2×");
   await page.getByRole("region", { name: "Oak Box" }).locator(".check").click();
   await expect(page.getByRole("checkbox", { name: /pulled/ })).toBeChecked();
+  await page.getByRole("tab", { name: "Stats" }).click();
+  await page.getByRole("tab", { name: "Pull list" }).click();
+  await expect(page.getByRole("checkbox", { name: /pulled/ })).toBeChecked();
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /pulled/ })).toBeChecked();
   await expectAccessible(page);
   await shot(page, "pull");
   await page.getByRole("tab", { name: "Stats" }).click();
@@ -239,4 +244,11 @@ test("pull list and stats", async ({ page }) => {
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "stats", true);
+});
+
+test("between phone and desktop: a problem of the deck is said once", async ({ page }) => {
+  await openDeck(page, "Lantern", [1002, 1003, 1004]);
+  await page.setViewportSize({ width: 820, height: 1100 });
+  await expect(page.getByText("3 cards in the Main Deck, at least 40").filter({ visible: true })).toHaveCount(1);
+  await shot(page, "problem-820");
 });

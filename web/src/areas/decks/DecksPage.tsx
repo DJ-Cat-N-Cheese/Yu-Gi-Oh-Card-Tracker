@@ -8,7 +8,7 @@ import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import { useUndoEntry } from "../../data/lastUndo";
-import { rememberDone, sayDone } from "../../data/undo";
+import { sayDone } from "../../data/undo";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { Button } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
@@ -24,7 +24,7 @@ import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useAddressText } from "../../ui/useAddressText";
 import { useDeckChoices } from "./choices";
-import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderBefore, folderName, foldersQuery, oneOf, type Place, sayDeleted } from "./data";
+import { deckAddress, playAddress, deckName, decksCounted, decksQuery, folderName, foldersQuery, oneOf, otherFolders, type Place, sayDeleted } from "./data";
 import { DetailsDialog, ExportDialog, failedText, MoveDecksDialog, NewDeckDialog, RenameDeckDialog } from "./DeckDialogs";
 import { DeckRow, STAR } from "./DeckRow";
 import { allTags, type DeckFilter, type DeckItem, flatFolders, folderColor, type FolderNode, NO_FOLDER, selectDecks, type Sort, SORTS } from "./deckList";
@@ -104,7 +104,7 @@ export function Component() {
     send: ({ folder, filename, on }: Place & { on: boolean }, once) =>
       take(api.PATCH("/api/v1/decks/{filename}/metadata", { params: { path: { filename }, query: { folder } }, body: { favorite: on }, headers: once })),
     refreshes: ["decks"],
-    onSaved: (deck) => deck?.undo_id && rememberDone(client, [deck.undo_id]),
+    onSaved: (deck, { filename, on }) => sayDone(client, `${deckName(filename)} ${on ? "is a favourite" : "is no longer a favourite"}`, deck),
   });
   const duplicate = useChange({
     send: ({ folder, filename }: Place, once) => take(api.POST("/api/v1/decks/{filename}/duplicate", { params: { path: { filename }, query: { folder } }, body: {}, headers: once })),
@@ -125,9 +125,10 @@ export function Component() {
   const viewed = typeof filter.view === "object" ? filter.view.folder : undefined;
   const showFolder = useEffectEvent((folder: string) => show({ folder }));
   useEffect(() => {
-    if (viewed === undefined || isTreeLoading || !tree || flatFolders(tree).some(({ path }) => path === viewed)) return;
-    const old = folderBefore(viewed);
-    if (old !== undefined) showFolder(old); // its new name was undone
+    if (viewed === undefined || isTreeLoading || !tree) return;
+    if (flatFolders(tree).some(({ path }) => path === viewed)) return otherFolders.seen(viewed);
+    const other = otherFolders.insteadOf(viewed);
+    if (other !== undefined) showFolder(other); // its new name was undone, or given again
   }, [viewed, isTreeLoading, tree]);
 
   const emptyFolder = useDeleteFolder(() => show("all"));

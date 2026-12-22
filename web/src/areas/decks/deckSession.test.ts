@@ -9,14 +9,14 @@ import { DeckSession } from "./deckSession";
 
 /** A server with one deck: revisions, If-Match, and an undo that takes back what a change put in or took out. */
 let main: number[] = [];
-let changes: { id: string; from: number[]; to: number[] }[] = [];
+let changes: { id: string; from: number[]; to: number[]; undoes?: string }[] = [];
 let requests: string[] = [];
 let answer: ((request: Request) => Promise<Response> | undefined) | undefined;
 let last: string | undefined;
 
 const revision = () => main.join("-");
 const page = (undo_id: string | null = null) =>
-  ({ folder: "main", filename: "Tide.ydk", main, extra: [], side: [], revision: revision(), undo_id, last_change: last ? { undo_id: last, summary: "", reason: null } : null }) as unknown as Deck;
+  ({ folder: "main", filename: "Tide.ydk", main, extra: [], side: [], revision: revision(), undo_id, last_change: last ? { undo_id: last, summary: "", reason: null, at: 0, by: "Helper", by_key: true, source: "mcp", before: cards(...(changes.find(({ id }) => id === last)?.from ?? [1, 2])) } : null }) as unknown as Deck;
 const minus = (cards: number[], gone: number[]) => gone.reduce((left, card) => (left.includes(card) ? left.toSpliced(left.lastIndexOf(card), 1) : left), cards);
 async function serve(request: Request): Promise<Response> {
   requests.push(`${request.method} ${new URL(request.url).pathname.split("/").at(-1)}`);
@@ -32,12 +32,14 @@ async function serve(request: Request): Promise<Response> {
   }
   if (request.method === "POST") {
     const { operation_id: id } = (await request.json()) as { operation_id: string };
-    const { from, to } = changes.find((change) => change.id === id)!;
+    const { from, to, undoes } = changes.find((change) => change.id === id)!;
     const come = minus(to, from);
     if (come.some((card) => !main.includes(card))) return Response.json({ detail: "The cards of Tide were changed since", code: "conflict" }, { status: 409 });
     main = [...minus(main, come), ...minus(from, to)];
-    last = undefined;
-    return Response.json({});
+    last = undoes; // an undo that is undone: its change stands again
+    const undo = { id: `undo-${changes.length}`, from: to, to: from, undoes: id };
+    changes.push(undo);
+    return Response.json({ operation_id: undo.id });
   }
   return Response.json(page());
 }
@@ -46,6 +48,7 @@ const texts = () => messageStore.get().map(({ text }) => text);
 const cards = (...ids: number[]): Cards => ({ main: ids, extra: [], side: [] });
 const start = () => {
   const session = new DeckSession(new QueryClient(), { folder: "main", filename: "Tide.ydk" }, page());
+  session.sayWith((from, to) => `${from.main.join("")} to ${to.main.join("")}`);
   return { session, leave: session.attach(), shown: () => session.get().cards.main };
 };
 const settled = async (session: DeckSession) => {
@@ -56,6 +59,8 @@ const settled = async (session: DeckSession) => {
 beforeEach(() => {
   vi.useFakeTimers();
   [main, changes, requests, answer, last] = [[1, 2], [], [], undefined, undefined];
+  const kept = new Map<string, string>();
+  vi.stubGlobal("localStorage", { getItem: (name: string) => kept.get(name) ?? null, setItem: (name: string, value: string) => kept.set(name, value) });
   vi.stubGlobal("location", { origin: "http://local.test" });
   vi.stubGlobal("fetch", serve);
 });
@@ -186,13 +191,66 @@ test("after a reload Undo takes back the last change of the earlier visit", asyn
   expect(session.get().canUndo).toBe(false);
 });
 
-test("a change made elsewhere while the page is open is not undone from here", () => {
+test("a change made elsewhere is only undone after a yes", async () => {
   const { session } = start();
-  main = [1, 2, 8];
-  last = "deck-9";
+  changes.push({ id: "deck-9", from: [1, 2], to: [1, 2, 8] });
+  [main, last] = [[1, 2, 8], "deck-9"];
   session.receive(page());
   expect(texts()).toEqual(["This deck was changed on another device"]);
-  expect(session.get()).toMatchObject({ canUndo: false, cards: cards(1, 2, 8) });
+  session.undo();
+  await settled(session);
+  expect(requests).toEqual([]);
+  expect(session.get()).toMatchObject({ cards: cards(1, 2, 8), asking: { text: "12 to 128", change: { by: "Helper" } } });
+  session.leaveAsked();
+  expect([session.get().asking, main]).toEqual([undefined, [1, 2, 8]]);
+  session.undo();
+  session.takeAsked();
+  await settled(session);
+  expect(main).toEqual([1, 2]);
+  expect(texts()).toContain("Taken back: 12 to 128");
+  session.redo();
+  await settled(session);
+  expect(main).toEqual([1, 2, 8]);
+});
+
+test("a change from elsewhere after a step from here is asked about first; once it is left, Undo takes back the step", async () => {
+  const { session } = start();
+  session.step(cards(1, 2, 3), "add 3");
+  await settled(session);
+  changes.push({ id: "deck-9", from: [1, 2, 3], to: [1, 2, 3, 8] });
+  [main, last] = [[1, 2, 3, 8], "deck-9"];
+  session.receive(page());
+  session.undo();
+  expect([session.get().asking?.change.undo_id, main]).toEqual(["deck-9", [1, 2, 3, 8]]);
+  session.leaveAsked();
+  session.undo();
+  await settled(session);
+  expect(main).toEqual([1, 2, 8]);
+});
+
+test("an earlier visit in another browser is asked about too", () => {
+  changes.push({ id: "deck-far", from: [1], to: [1, 2] });
+  last = "deck-far";
+  const { session } = start();
+  session.undo();
+  expect(session.get().asking?.change.undo_id).toBe("deck-far");
+});
+
+test("a suggestion that is taken back can be applied again", async () => {
+  const { session } = start();
+  changes.push({ id: "deck-0", from: main, to: [1, 2, 8] });
+  [main, last] = [[1, 2, 8], "deck-0"];
+  session.hold();
+  session.adopt(page(), "Suggestion applied");
+  changes.push({ id: "undo-1", from: [1, 2, 8], to: [1, 2], undoes: "deck-0" });
+  [main, last] = [[1, 2], undefined];
+  session.hold();
+  session.adoptBack(page(), "undo-1");
+  expect(texts()).toEqual(["Taken back: 12 to 128"]);
+  expect(session.get()).toMatchObject({ canUndo: false, canRedo: true });
+  messageStore.get()[0]!.action!.run();
+  await settled(session);
+  expect([main, requests]).toEqual([[1, 2, 8], ["POST undo", "GET Tide.ydk"]]);
 });
 
 test("refused: the page shows what is saved, and Try again makes the step again", async () => {
@@ -236,7 +294,7 @@ test("leaving the page saves at once, and Undo last still works", async () => {
   undoLast();
   await settled(session);
   expect(main).toEqual([1, 2]);
-  expect(texts()).toEqual(["Undone"]);
+  expect(texts()).toEqual(["Taken back: 12 to 123"]);
 });
 
 test("redo makes the step again", async () => {
@@ -248,5 +306,39 @@ test("redo makes the step again", async () => {
   session.redo();
   await settled(session);
   expect(main).toEqual([1, 2, 3]);
+  expect(requests.filter((one) => one === "POST undo")).toHaveLength(2); // the server knows it is the same change again
+  expect(texts()).toEqual(["Done again: 12 to 123"]);
   expect(session.get()).toMatchObject({ canUndo: true, canRedo: false });
+  session.undo();
+  await settled(session);
+  expect(main).toEqual([1, 2]);
+});
+
+test("undo and redo pressed at once, also of a step that was never sent", async () => {
+  const { session } = start();
+  session.step(cards(1, 2, 3), "add 3");
+  session.undo();
+  session.redo();
+  await settled(session);
+  expect([main, requests.length]).toEqual([[1, 2, 3], 1]);
+  session.undo();
+  session.redo();
+  session.undo();
+  await settled(session);
+  expect(main).toEqual([1, 2]);
+  expect(session.get()).toMatchObject({ canUndo: false, canRedo: true });
+});
+
+test("an undo that is refused is there again to be undone", async () => {
+  const { session, shown } = start();
+  session.step(cards(1, 2, 3), "add 3");
+  await settled(session);
+  answer = () => Promise.resolve(Response.json({ detail: "The disk is full" }, { status: 400 }));
+  session.undo();
+  await settled(session);
+  expect([shown(), texts(), session.get().canUndo, session.get().canRedo]).toEqual([[1, 2, 3], [], true, false]);
+  answer = undefined;
+  session.again();
+  await settled(session);
+  expect(main).toEqual([1, 2]);
 });

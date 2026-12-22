@@ -13,7 +13,7 @@ import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
-import { ConnectDialog, sayDecided } from "./assistant";
+import { ConnectDialog, sayDecided, unlessDecided } from "./assistant";
 import { changedDay, type Deck, type Place, suggestionsQuery } from "./data";
 import { SECTION_NAMES } from "./DeckBoard";
 
@@ -36,8 +36,8 @@ interface Props {
   settled: boolean;
   /** Undefined where nothing is counted. */
   owned: ((passcode: number) => number) | undefined;
-  /** Around a change of the cards by the server; `adopt` and `release` end it. */
-  session: { hold: () => void; adopt: (deck: Deck, text: string) => void; release: () => void };
+  /** Around a change of the cards by the server; `adopt`, `adoptBack` and `release` end it. */
+  session: { hold: () => void; adopt: (deck: Deck, text: string) => void; adoptBack: (deck: Deck, operation: string | null | undefined) => void; release: () => void };
 }
 
 /** What an assistant suggested. The words are somebody else's, so they stand here as plain text, and nothing changes before somebody presses Apply. */
@@ -51,24 +51,24 @@ export function SuggestionsTab({ place, revision, settled, owned, session }: Pro
   const apply = useChange({
     send: ({ id, deck_changed: changed }: Suggestion, once) => {
       session.hold();
-      return take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply", { params: at(id), body: { revision, although_changed: changed }, headers: once }));
+      return unlessDecided(take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/apply", { params: at(id), body: { revision, although_changed: changed }, headers: once })));
     },
     refreshes: ["decks"],
     onSaved: (done) => (done ? session.adopt(done.deck, "Suggestion applied") : session.release()),
     onNotSaved: session.release,
   });
   const dismiss = useChange({
-    send: ({ id }: Suggestion, once) => take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss", { params: at(id), headers: once })),
+    send: ({ id }: Suggestion, once) => unlessDecided(take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/dismiss", { params: at(id), headers: once }))),
     refreshes: ["decks"],
-    onSaved: (_, { id }) => sayDecided(client, "Suggestion dismissed", () => bringBack(id)),
+    onSaved: (done, { id }) => done !== null && sayDecided(client, "Suggestion dismissed", () => bringBack(id)),
   });
   const reopen = useChange({
     send: ({ id }: Suggestion, once) => {
       session.hold();
-      return take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: at(id), headers: once }));
+      return unlessDecided(take(api.POST("/api/v1/decks/{filename}/suggestions/{suggestion_id}/undo", { params: at(id), headers: once })));
     },
     refreshes: ["decks"],
-    onSaved: (done, { state }) => (done && state === "applied" ? session.adopt(done.deck, "Suggestion taken back") : session.release()),
+    onSaved: (done, { state }) => (done && state === "applied" ? session.adoptBack(done.deck, done.undo_id) : session.release()),
     onNotSaved: session.release,
   });
 
