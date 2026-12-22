@@ -155,6 +155,7 @@ def _serialize_cards(cards: Iterable[ApiCard]) -> List[dict]:
 class YugiohService:
     def __init__(self):
         self._cards_cache: Dict[str, List[ApiCard]] = {}
+        self.times_shown: Dict[str, int] = {}  # language -> how often its cards were changed or loaded
         self.duplicate_passcodes: Dict[str, List[int]] = {}  # #641: card ids listed more than once, per language
         self._cards_by_id: Dict[str, Dict[int, ApiCard]] = {}
         self._cards_by_name: Dict[str, Dict[str, ApiCard]] = {}
@@ -594,6 +595,7 @@ class YugiohService:
         self._cards_cache[language] = cards
         self._rebuild_card_lookups(language, cards)
         self._rebuild_card_metadata(language, cards)
+        self.times_shown[language] = self.times_shown.get(language, 0) + 1
 
     async def baked_edits(self, language: str = "en") -> Dict[str, Any]:
         """Report local edits that are also written into the base file (#643). Changes nothing; the next

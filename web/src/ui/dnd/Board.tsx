@@ -83,7 +83,8 @@ export function Board({ onDrop, areaName, keyboard = true, children }: {
       accessibility={{ announcements, screenReaderInstructions: { draggable: !keyboard ? "" : "Press space to lift, the arrow keys to move, space again to put down, escape to cancel." } }}
     >
       {children}
-      {createPortal(<DragOverlay>{lifted && <div className="board-overlay">{lifted.picture}</div>}</DragOverlay>, document.body)}
+      {/* Without the flight back: the card is in its new place already, and the picture would lie over the card one takes next. */}
+      {createPortal(<DragOverlay dropAnimation={null}>{lifted && <div className="board-overlay">{lifted.picture}</div>}</DragOverlay>, document.body)}
     </DndContext>
   );
 }

@@ -44,7 +44,9 @@ test("shows what happened, and undoes it", async ({ page }) => {
 
 test("filters stand in the address, and what follows each other is one entry", async ({ page }) => {
   const file = await ownCollection(page, "Fold");
-  for (const number of [1, 2, 3]) await add(page, file, copy(number));
+  await add(page, file, copy(1));
+  await change(page, "POST", "/decks", { name: `Between ${file.replace(".json", "")}`, main: [1001], extra: [], side: [] });
+  for (const number of [2, 3]) await add(page, file, copy(number));
   await openSignedIn(page, "/history");
   // Not Opened, Bought or Sold: those belong to every collection, and other tests make some.
   await page.getByRole("button", { name: "Moved", exact: true }).click();
@@ -52,6 +54,9 @@ test("filters stand in the address, and what follows each other is one entry", a
   await expect(page.getByText("Nothing under Moved yet")).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "Show everything" }).click();
+  await expect(page).not.toHaveURL(/show=/);
+  // Decks belong to every collection too: the one between the three parts them, but not under Added.
+  await page.getByRole("button", { name: "Added", exact: true }).click();
   await days(page).getByRole("button", { name: "Added 3 cards" }).click();
   const steps = page.getByRole("dialog", { name: "Added 3 cards" });
   await expect(steps.getByRole("listitem")).toHaveCount(3);

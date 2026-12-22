@@ -363,23 +363,29 @@ test("with a mouse: the right button adds one and takes one out, and so does dra
   const tile = page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" });
   const list = page.getByRole("complementary", { name: /^Added now/ });
   const row = list.getByRole("listitem").filter({ hasText: "DS18-EN024" });
+  // A press means the number that the page shows; from an older one the server refuses it, and the page says so.
+  const has = async (copies: string) => {
+    await expect.poll(() => places(page, file)).toEqual([`Azure Wizard 24: Blue - x${copies.split(" ")[0]}`]);
+    await expect(page.getByRole("complementary", { name: `Added now, ${copies}`, exact: true })).toBeVisible();
+  };
   await tile.locator(".art").click({ button: "right" });
-  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x1"]);
+  await has("1 copy");
   await drag(page, tile.locator(".art"), list);
-  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x2"]);
+  await has("2 copies");
   await expect(page).toHaveURL(/\/add\?/);
   await drag(page, tile.locator(".art"), list);
-  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x3"]);
+  await has("3 copies");
   await row.click({ button: "right", position: { x: 80, y: 20 } });
-  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x2"]);
+  await has("2 copies");
   await drag(page, row.locator(".add-line"), page.locator(".add-main"));
-  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x1"]);
+  await has("1 copy");
   await expect(page).toHaveURL(/\/add\?/); // the row is a link, and dragging does not follow it
   // The last one out, and back with Undo.
   await row.click({ button: "right", position: { x: 80, y: 20 } });
   await expect.poll(() => places(page, file)).toEqual([]);
-  await list.getByRole("button", { name: /^Undo/ }).or(page.locator(".toast").getByRole("button", { name: "Undo" })).first().click();
-  await expect.poll(async () => (await places(page, file)).length).toBe(1);
+  // The one in the message brings back this copy; the small one in the row, while it is still there, all three.
+  await page.locator(".toast", { hasText: "removed" }).getByRole("button", { name: "Undo" }).click();
+  await has("1 copy");
 
   await page.goto("/add/collection");
   await main(page).getByRole("list", { name: "Copies" }).getByRole("listitem").first().click({ button: "right", position: { x: 80, y: 20 } });

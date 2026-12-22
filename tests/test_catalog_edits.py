@@ -2,6 +2,7 @@
 
 import copy
 import io
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -12,7 +13,7 @@ from PIL import Image
 from src.api import routes_catalog, routes_db
 from src.api.auth import Principal, get_principal
 from src.api.errors import ApiError, install_error_handlers
-from src.services import card_pictures, catalog_edits
+from src.services import app_data, card_pictures, catalog_edits
 from src.services.catalog_edits import AlreadyUndone, EditRefused
 from tests.test_catalog_auto import _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import _base, _normal, _reloaded, _view, run
@@ -68,6 +69,24 @@ def test_every_change_can_be_taken_back(hand, name):
     assert (now.get("cards"), now.get("set_rules")) == (overlay.get("cards"), overlay.get("set_rules"))
     with pytest.raises(AlreadyUndone):
         run(hand.edits.undo(edit))
+
+
+def test_who_asks_while_an_edit_is_saved_does_not_keep_the_cards_of_before(hand, monkeypatch):
+    """The overlay is written before the cards in memory change, and the news of it make every page ask at once."""
+    data, record = app_data.AppData(hand.service, SimpleNamespace(stamp=lambda: ())), hand.service._record_overlay
+    archetypes = lambda catalog: json.loads(catalog.cards)["archetypes"]  # noqa: E731
+
+    async def recorded(*args, **kwargs):
+        await record(*args, **kwargs)
+        assert "Mistaken" not in archetypes(await data.catalog())
+
+    async def edit():
+        await data.catalog()
+        monkeypatch.setattr(hand.service, "_record_overlay", recorded)
+        await hand.service.update_card_fields(1, {"archetype": "Mistaken"})
+        return await data.catalog()
+
+    assert "Mistaken" in archetypes(run(edit()))
 
 
 @pytest.mark.parametrize("name", NAMES)
