@@ -2,7 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, test } from "vitest";
 
 import type { components } from "../api/schema";
-import { collectionKey } from "./catalog";
+import { collectionKey } from "./keys";
 import { type CollectionChange, patched, takeCollectionChange } from "./collectionChange";
 
 type Schemas = components["schemas"];

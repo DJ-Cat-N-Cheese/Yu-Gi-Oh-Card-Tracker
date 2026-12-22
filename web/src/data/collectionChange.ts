@@ -1,7 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import type { components } from "../api/schema";
-import { collectionKey } from "./catalog";
+import { collectionKey } from "./keys";
 import { type Once, useChange } from "./change";
 import { reload } from "./refresh";
 import type { NotSaved } from "./tries";

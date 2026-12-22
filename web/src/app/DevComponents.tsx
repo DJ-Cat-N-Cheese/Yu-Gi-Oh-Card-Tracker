@@ -12,7 +12,7 @@ import { type CopyTraits, groupOf, traitsOf } from "../data/library";
 import { useChange } from "../data/change";
 import { takeChange, useCollectionChange } from "../data/collectionChange";
 import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
-import { useOpenLibrary } from "../data/openCollection";
+import { useOpenLibrary } from "../data/openLibrary";
 import { evaluate, rowPrice, sortBy, type View } from "../data/query/evaluate";
 import { EMPTY_FILTER } from "../data/query/filter";
 import { Button, ButtonLink, IconButton } from "../ui/Button";

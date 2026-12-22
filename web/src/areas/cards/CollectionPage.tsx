@@ -6,7 +6,7 @@ import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { type Library, printingName } from "../../data/library";
-import { useOpenLibrary } from "../../data/openCollection";
+import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import { activeFilters, clearFilter, type Filter, FILTER_LABELS, filterOptions, resetFilters } from "../../data/query/filter";
 import { Button, ButtonLink } from "../../ui/Button";

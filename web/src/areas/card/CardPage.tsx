@@ -9,7 +9,7 @@ import { cardPicture, printingParams } from "../../data/addresses";
 import { manifestQuery, textsQuery } from "../../data/catalog";
 import { openPrinting, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { copiesOf, entryOf, groupOf, type Library, printingName, printingPrice } from "../../data/library";
-import { useOpenLibrary } from "../../data/openCollection";
+import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
 import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";

@@ -4,7 +4,7 @@ import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
-import { undoLast } from "../data/undo";
+import { undoLast } from "../data/lastUndo";
 import { Icon } from "../ui/Icon";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";

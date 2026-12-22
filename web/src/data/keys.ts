@@ -12,3 +12,5 @@ declare module "@tanstack/react-query" {
     queryKey: readonly [KeyStart, ...unknown[]];
   }
 }
+
+export const collectionKey = (file: string) => ["collections", file, "compact"] as const;

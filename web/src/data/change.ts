@@ -2,6 +2,7 @@ import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-q
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { ApiError } from "../api/errors";
+import { say } from "../ui/say";
 import type { QueryArea } from "./keys";
 import { refresh } from "./refresh";
 import { type Attempt, hasFile, LEFT, newKey, type NotSaved, Tries } from "./tries";
@@ -10,13 +11,6 @@ import { type Attempt, hasFile, LEFT, newKey, type NotSaved, Tries } from "./tri
 export type Once = {
   "Idempotency-Key": string;
 };
-
-let unseen: ((text: string) => void) | undefined;
-
-/** The frame shows failures whose page has been left. */
-export function onUnseenFailure(show: (text: string) => void): void {
-  unseen = show;
-}
 
 interface Options<Input, Output> {
   send: (input: Input, once: Once) => Promise<Output>;
@@ -62,7 +56,7 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      if (tries.unknown()) unseen?.(LEFT);
+      if (tries.unknown()) say(LEFT, { bad: true });
     };
   }, [tries]);
 
@@ -99,7 +93,7 @@ export function useChange<Input, Output>(options: Options<Input, Output>) {
     onError: (error, attempt) => {
       const problem = tries.failed(attempt, error);
       if (mounted.current) setLast({ input: attempt.input, problem });
-      else unseen?.(problem.saved === "unknown" ? LEFT : problem.text);
+      else say(problem.saved === "unknown" ? LEFT : problem.text, { bad: true }); // the page was left
       latest.current.onNotSaved?.(problem, attempt.input);
       // It may have been saved, or somebody else was faster: show what the server has. Without a connection that happens when it is back.
       if (problem.saved === "unknown" || problem.conflict) void refresh(client, latest.current.refreshes);

@@ -3,6 +3,7 @@ import { useDeferredValue, useEffect, useMemo, useState } from "react";
 
 import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
+import { collectionKey } from "./keys";
 import { buildLibrary, type Library, type Sources } from "./library";
 import type { ServerHits } from "./query/search";
 
@@ -52,8 +53,6 @@ export const textsQuery = (version: string, language = "en") =>
       take(api.GET("/api/v1/app/catalog/{version}/texts", { params: { path: { version }, query: { language } }, signal })),
     ...FOREVER,
   });
-
-export const collectionKey = (file: string) => ["collections", file, "compact"] as const;
 
 /** Every stack of a collection. The browser sends the revision it has, so an unchanged one costs no transfer. */
 export const collectionQuery = (file: string) =>

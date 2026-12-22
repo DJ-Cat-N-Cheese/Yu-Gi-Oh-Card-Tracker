@@ -4,16 +4,9 @@ import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
 import { say } from "../ui/say";
 import type { CollectionChange } from "./collectionChange";
+import { setLastUndo } from "./lastUndo";
 import { refresh } from "./refresh";
 import { Tries } from "./tries";
-
-/** The last change with an Undo, for Ctrl+Z. */
-let last: (() => void) | undefined;
-export function undoLast(): void {
-  const run = last;
-  last = undefined;
-  run?.();
-}
 
 /**
  * Says what was saved and offers to take it back: `sayDone(client, "2 copies added", change)`. This stands in the
@@ -26,13 +19,13 @@ export function sayDone(client: QueryClient, text: string, change: CollectionCha
     return;
   }
   const undo = undoOnce(client, id);
-  last = undo;
+  setLastUndo(undo);
   say(text, { undo });
 }
 
 /** For a change that needs no message, such as a number: only Ctrl+Z takes it back. */
 export function rememberDone(client: QueryClient, change: CollectionChange | undefined): void {
-  if (change?.undo_id) last = undoOnce(client, change.undo_id);
+  if (change?.undo_id) setLastUndo(undoOnce(client, change.undo_id));
 }
 
 function undoOnce(client: QueryClient, id: string): () => void {
