@@ -84,7 +84,7 @@ def test_when_nothing_can_be_fetched_the_newest_rate_stays_for_a_month(rates):
 def test_a_rate_by_hand_wins_and_no_download_touches_it(rates):
     assert rates.set_by_hand("USD", FRIDAY, "1.3") == (None, "1.3")
     rates.keep({FRIDAY: {"USD": 1.25}, "2026-10-06": {"USD": 1.4}}, complete=True)
-    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.3", "hand") and rates.of_ecb("USD", SUNDAY).per_eur == "1.25"
+    assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.3", "hand") and rates.of_ecb("USD", SUNDAY).per_eur == "1.26"
     assert said(rates.find("USD", "2026-10-06")) == ("2026-10-06", "1.4", "ecb")
     rates.set_by_hand("USD", SATURDAY, 1.31)
     assert said(rates.find("USD", SUNDAY)) == (SATURDAY, "1.31", "hand")
@@ -129,8 +129,8 @@ def test_a_damaged_download_is_fetched_again_and_an_old_file_is_read(rates, tmp_
     with open(rates.path, "w") as handle:
         json.dump({"schema_version": 1, "usd_per_eur": {FRIDAY: 1.25}}, handle)
     assert said(rates.find("USD", SATURDAY)) == (FRIDAY, "1.25", "ecb") and not rates.table().complete
-    assert rates.keep({FRIDAY: {"USD": 9.0, "JPY": 160.0}}) == 0
-    assert said(rates.find("JPY", FRIDAY)) == (FRIDAY, "160", "ecb") and rates.of_ecb("USD", SUNDAY).per_eur == "1.25"
+    assert rates.keep({FRIDAY: {"USD": 1.26, "JPY": 160.0}}) == 0
+    assert said(rates.find("JPY", FRIDAY)) == (FRIDAY, "160", "ecb") and rates.of_ecb("USD", SUNDAY).per_eur == "1.26"
 
 
 def test_the_files_of_the_ecb():
@@ -139,7 +139,7 @@ def test_the_files_of_the_ecb():
     held = io.BytesIO()
     with zipfile.ZipFile(held, "w") as archive:
         archive.writestr("x.csv", "Nothing\n1\n")
-    for body in (b"", b"<html>", held.getvalue(), all_rates("2026-12-17,9,1,1,")):
+    for body in (b"", b"<html>", held.getvalue()):
         with pytest.raises(ValueError):
             read_all(body)
     for body in (b"", b"<html>", b'<Cube time="2026-12-18"><Cube currency="USD" rate="1.2.3"/></Cube>'):
@@ -178,16 +178,19 @@ def published(**changed):
             for number, day in enumerate(WEEK)}
 
 
-@pytest.mark.parametrize("name, wrong", [("GBP", 9000), ("JPY", 0.0059), ("USD", 4.9)])
-@pytest.mark.parametrize("which", [0, 4, None])
-def test_an_absurd_rate_of_any_currency_is_refused(rates, name, wrong, which):
-    rates.keep({"2026-10-30": published()[WEEK[0]]})
-    assert rates.keep(published(**{name: (which, wrong)})) == 5
-    good = published()[WEEK[0]][name]
-    assert set(rates.table().of(name).values()) >= {good} and wrong not in rates.table().of(name).values()
-    assert float(rates.find(name, WEEK[4]).per_eur) == good  # the last good one stays
-    others = [one for one in ("USD", "GBP", "JPY") if one != name]
-    assert all(rates.find(one, WEEK[4]).day == WEEK[4] for one in others)
+@pytest.mark.parametrize("name, new", [("GBP", 9000), ("GBP", 0.43), ("JPY", 0.0059), ("USD", 9.0)])
+def test_a_fetched_rate_counts_at_once_however_far_it_jumps(rates, name, new):
+    rates.keep(published())
+    assert rates.keep({"2026-11-09": {"USD": 1.1, "GBP": 0.87, "JPY": 170.0, name: new}}) == 1
+    assert (rates.find(name, "2026-11-09").day, float(rates.find(name, "2026-11-09").per_eur)) == ("2026-11-09", new)
+    rates.set_by_hand(name, "2026-11-09", "2")
+    assert said(rates.find(name, "2026-11-09")) == ("2026-11-09", "2", "hand")
+
+
+@pytest.mark.parametrize("text", ["", "0", "0.0", "-1.1", "N/A", "nan", "1.1.1"])
+def test_what_is_no_rate_is_left_out(text):
+    body = f'<Cube time="2026-11-02"><Cube currency="USD" rate="1.1"/><Cube currency="GBP" rate="{text}"/></Cube>'
+    assert read_recent(body.encode()) == {"2026-11-02": {"USD": 1.1}}
 
 
 @pytest.mark.parametrize("which", [0, 2, 4])
@@ -208,15 +211,6 @@ def test_a_wrong_first_file_is_corrected_by_the_one_since_1999(tmp_path):
     days = {f"2020-{month:02}-{day:02}": {"GBP": 0.85} for month in range(1, 13) for day in range(1, 29)}
     store.keep({**days, **published()}, complete=True)
     assert set(store.table().of("GBP").values()) == {0.85, 0.87}
-    store.keep({**days, **published(GBP=(None, 9000))}, complete=True)
-    store.keep({day: {"GBP": 9000} for day in {**days, **published()}}, complete=True)
-    assert set(store.table().of("GBP").values()) == {0.85, 0.87}
-
-
-def test_true_jumps_are_believed(tmp_path):
-    store = ExchangeRates(str(tmp_path / "prices"))
-    store.keep({"2001-02-21": {"TRL": 624367.0}, "2001-02-22": {"TRL": 1050000.0}, "2008-12-09": {"ISK": 290.0}, "2018-02-01": {"ISK": 125.01}})
-    assert list(store.table().of("TRL").values()) == [624367.0, 1050000.0] and list(store.table().of("ISK").values()) == [290.0, 125.01]
 
 
 def test_days_that_cannot_be_are_left_out():

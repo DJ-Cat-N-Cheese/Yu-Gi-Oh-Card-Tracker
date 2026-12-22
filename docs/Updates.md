@@ -106,8 +106,8 @@ the last rate before counts, and the answer names its day.
 - **A corrected day or currency** takes the rate of the new one, unless a rate was typed for the order. A program that does
   not send `fx_source` and only sends back the rate it was given gets the same: a rate equal to the stored one is not
   taken for a typed one. Left out of a correction, a typed rate stays.
-- **A value that cannot be true** is refused: more than twice or less than half of the rate before. The last good one goes on
-  counting for up to 7 days, and the next good file corrects a wrong one that was stored.
+- **A new rate counts at once**, however far it is from the one before. Only what is no number above 0 is left out; then the
+  last rate goes on counting for up to 7 days. The next file corrects a day that the bank corrected.
 - A saved order keeps its rate. After a change of the list the page offers to use the new rate for the orders of that
   day (`POST /exchange-rates/USD/2026-10-02/entries`), as one step with one undo.
 - Orders without a rate, saved by an earlier version, get that of their day after the next download: one operation, in the
