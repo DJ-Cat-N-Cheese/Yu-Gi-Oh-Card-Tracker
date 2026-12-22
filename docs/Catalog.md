@@ -147,7 +147,8 @@ you entered after the repair is never reset. In the card database what you chang
 uses since, stay and are listed; the undo can be repeated. The list of repairs says only what really happened, also after a failed
 write or a crash; a run that corrected nothing and only took over inner ids is not in it. An undone or refused
 correction is not made again. After a crash or with a full disk every file is whole, old or new, and the next run does the rest.
-The result does not depend on time or device, so two devices with a shared folder write the same.
+The result does not depend on time or device, so two devices with a shared folder write the same (but for
+`overlay.last-good.info.json` and the former copies `overlay.last-good-<time>.json`).
 
 Entries in `overlay.json` that the app made carry their origin: `"origin": "repair"`, or `"origin": "scan"` with
 `"confirmed": false` until a list has the printing. Your own edits have neither.
