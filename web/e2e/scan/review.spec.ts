@@ -5,7 +5,7 @@ import { emptySession, expect, items, scanned, test } from "./session";
 
 const waiting = (page: Page) => page.getByRole("list", { name: "Waiting cards" }).getByRole("listitem");
 const choices = (page: Page) => page.getByRole("list", { name: "What it could be" }).getByRole("listitem");
-const undo = (page: Page) => page.getByRole("button", { name: "Undo", exact: true }).first();
+const undo = (page: Page) => page.getByRole("region", { name: "Messages" }).getByRole("button", { name: "Undo", exact: true }).first();
 
 test("an answer makes the card ready and shows the next question; undo brings it back", async ({ page }) => {
   await emptySession(page, "Review");
@@ -42,7 +42,9 @@ test("a card nobody could name is found by hand; what is still open is asked", a
   await scanned(page, { number: 9, shows: "nothingClear" });
   await page.goto("/review");
   await expect(page.getByRole("heading", { name: "Which card is this?" })).toBeVisible();
-  await page.getByRole("combobox", { name: "Card" }).fill("Gilded Dragon 7");
+  const field = page.getByRole("combobox", { name: "Card", exact: true });
+  await field.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  await field.fill("Gilded Dragon 7");
   await page.getByRole("option", { name: "Gilded Dragon 7", exact: true }).click();
   await page.getByRole("combobox", { name: "Printing" }).click();
   await page.getByRole("option").first().click();
