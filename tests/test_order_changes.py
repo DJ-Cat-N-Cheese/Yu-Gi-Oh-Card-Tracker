@@ -1,15 +1,18 @@
 """What a seller wrote changes the order, the collection and the money together. Every order here is invented."""
 
 import os
+from types import SimpleNamespace
 
 import pytest
 
 from src.core.models import Collection
 from src.api import common
 from src.services.changed_orders import OrderChanges
+from src.services import printing_ids
 from src.services.ledger.service import ORDER_CHANGES
+from src.services.sealed.yugioh import CardInput
 from tests.ledger_helpers import world  # noqa: F401
-from tests.test_import_drafts import api, imports, read  # noqa: F401
+from tests.test_import_drafts import CARDS, api, imports, read  # noqa: F401
 from tests.test_ledger_api import ok
 from tests.test_mcp_evening import evening  # noqa: F401
 from tests.test_old_orders import move, service  # noqa: F401
@@ -366,3 +369,37 @@ def test_an_agent_reads_why_something_was_not_found(evening):  # noqa: F811
             assert why in text
 
     evening.play(story)
+
+
+@pytest.fixture
+def two_ids(monkeypatch):
+    """The order names every printing by another id than the collection does; the catalog knows that they are the same."""
+    cards = {card.id: card for card in CARDS}
+    monkeypatch.setattr(printing_ids.printing_ids, "_catalog", lambda: SimpleNamespace(times_shown={}, get_card=lambda number: cards.get(number)))
+    made = CardInput.item
+
+    def item(self):
+        found = made(self)
+        return found.model_copy(update={"key": f"{found.key}-bought"}) if self.condition else found
+
+    monkeypatch.setattr(CardInput, "item", item)
+
+
+def test_cards_that_the_collection_has_under_another_id_are_found(two_ids, imports, order, api):  # noqa: F811
+    before = stacks(imports)
+    assert [line["item"]["key"].endswith("-bought") for line in detail(api, order)["line_list"]] == [True, True]
+
+    def lines():
+        return [(v.set_code, v.rarity) for c in imports.store.load_collection("main.json").cards for v in c.variants]
+    assert "-bought" not in open(os.path.join(imports.store.data_dir, "main.json")).read()
+    known = lines()
+    _, done = change(api, {"do": "remove", "line": "Lonely Knight", "quantity": 1}, {"do": "change", "line": "Test Dragon", "to": {"condition": "GD"}},
+                     {"do": "change", "line": "Test Dragon", "quantity": 1, "to": {"condition": "EX"}},
+                     {"do": "change", "line": "Lonely Knight", "price": "0.80"})
+    now = stacks(imports)
+    assert now[KNIGHT] == (1, 0.8) and DRAGON not in now
+    assert [now["TDE-EN001", "EN", condition, True, "New"][0] for condition in ("Good", "Excellent")] == [1, 1]
+    assert sum(count for count, _ in now.values()) == sum(count for count, _ in before.values()) - 1
+    assert sorted(lines()) == sorted(known)  # no printing got a second line under the id of the purchase
+    imports.operations.undo(done["operation_id"])
+    assert stacks(imports) == before
