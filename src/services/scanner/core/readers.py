@@ -1,5 +1,7 @@
 """Text readers. The core needs one that returns lines with their position; which one is a detail."""
 import base64
+import ctypes
+import functools
 import hashlib
 import importlib.util
 import json
@@ -7,11 +9,13 @@ import logging
 import os
 import re
 import selectors
+import shutil
 import subprocess
 import sys
 import threading
 import time
 from dataclasses import dataclass
+from difflib import SequenceMatcher
 from itertools import chain, repeat
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
@@ -70,25 +74,68 @@ class ReaderUnavailable(RuntimeError):
 PICTURE, PREPARING, ASK_AGAIN = 45., 300., 20.
 
 
+# What the accurate level of macOS needs. For its preparation, one to two and a half minutes, macOS takes up to 4.7 GB
+# of disk space for a moment, and below about 11.7 GB it throws prepared models away again (measured on macOS 27, see
+# docs/ScannerCore.md). So it is prepared only with ``SPACE_GB`` free. What was prepared before needs no space: with
+# ``KEPT_GB`` it is tried for ``KEPT_SECONDS``. Room is never made by deleting anything.
+SPACE_GB, KEPT_GB, KEPT_SECONDS = 18, 12, 10.
+DOCTR_MEMORY_GB = 6                     # that must be available before docTR is loaded, which takes up to 4.4
+
+
+def stand_back() -> None:
+    """This thread works at low priority from now on, so that the pictures and other programs go first."""
+    try:
+        if sys.platform == "darwin":
+            ctypes.CDLL(None).pthread_set_qos_class_self_np(0x11, 0)            # "utility"
+        elif sys.platform.startswith("linux"):
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 10)
+    except (OSError, AttributeError):
+        logger.debug("Low priority is not available here")
+
+
+def free_space_gb(folder: str) -> float:
+    try:
+        return shutil.disk_usage(folder if folder and os.path.isdir(folder) else os.path.expanduser("~")).free / 1e9
+    except OSError:
+        return 0.
+
+
+def available_memory_gb() -> Optional[float]:
+    """On a Mac: pages that are free, or that macOS counts as not used lately. ``None`` if that is not known."""
+    try:
+        said = subprocess.run(["/usr/bin/vm_stat"], capture_output=True, text=True, timeout=5, stdin=subprocess.DEVNULL).stdout
+        size = int(re.search(r"page size of (\d+) bytes", said)[1])
+        pages = {name: int(count) for name, count in re.findall(r"^Pages ([a-z ]+):\s+(\d+)\.", said, re.MULTILINE)}
+        return size * (pages["free"] + pages["speculative"] + pages["inactive"]) / 1e9
+    except (OSError, subprocess.SubprocessError, TypeError, KeyError):
+        return None
+
+
 def build_helper(folder: str) -> Optional[str]:
     """The text helper as a program of its own in ``folder``, built only when its source is new.
 
-    macOS keeps the prepared models for a program it knows; a script would be a new one at every start.
+    macOS keeps the prepared models by the name of the program and the one it is signed with, which the compiler takes
+    from the file it writes. So both are always the same, and only the folder changes.
     """
     source = Path(__file__).with_name("text_reader.swift")
     try:
-        program = Path(folder) / f"text_reader-{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}"
+        program = Path(folder) / f"text_reader-{hashlib.sha256(source.read_bytes()).hexdigest()[:16]}" / "text_reader"
+        if program.parent.is_file():            # from before, when the program itself had that name
+            program.parent.unlink()
         if not program.is_file():
-            Path(folder).mkdir(parents=True, exist_ok=True)
-            partial = program.with_name(f".{program.name}.{os.getpid()}")
+            program.parent.mkdir(parents=True, exist_ok=True)
+            partial = program.parent / f"building-{os.getpid()}" / program.name
+            partial.parent.mkdir(exist_ok=True)
             try:
                 subprocess.run(["/usr/bin/swiftc", "-O", str(source), "-o", str(partial)], check=True, timeout=180,
                                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 os.replace(partial, program)
             finally:
-                partial.unlink(missing_ok=True)
+                shutil.rmtree(partial.parent, ignore_errors=True)
             for old in Path(folder).glob("text_reader-*"):
-                if old != program:
+                if old.is_dir() and old != program.parent:
+                    shutil.rmtree(old, ignore_errors=True)
+                elif old.is_file():
                     old.unlink(missing_ok=True)
         return str(program)
     except (OSError, subprocess.SubprocessError) as error:
@@ -100,6 +147,49 @@ def _test_picture() -> np.ndarray:
     return cv2.putText(np.full((240, 640), 235, np.uint8), "1st Edition", (40, 140), cv2.FONT_HERSHEY_SIMPLEX, 2., 20, 3)
 
 
+_CHECK_WORDS = ("THIS CARD IS READ BY THE SCANNER ONLY TO SEE WHETHER EVERY LINE COMES BACK COMPLETE AND IN ORDER "
+                "BEFORE USE").split()
+
+
+@functools.lru_cache(maxsize=1)
+def _drawn() -> Tuple[np.ndarray, Tuple[str, ...]]:
+    lines, picture, y = [], np.full((960, 1080), 225, np.uint8), 40
+    number = 0
+    for size in (.5, .6, .7, .85, 1.):
+        for words in (3, 6, 9, 12, 15):
+            text = " ".join((_CHECK_WORDS * 3)[number % 9:number % 9 + words])
+            text = text if number % 2 else text.capitalize()
+            font, thick = (cv2.FONT_HERSHEY_COMPLEX if number % 2 else cv2.FONT_HERSHEY_SIMPLEX), 1 if size < .9 else 2
+            number += 1
+            (width, height), _ = cv2.getTextSize(text, font, size, thick)
+            if width <= picture.shape[1] - 60:
+                y += int(height * 2.1) + 4
+                cv2.putText(picture, text, (30, y), font, size, 20, thick, cv2.LINE_AA)
+                lines.append(text)
+    return picture[:y + 40], tuple(lines)
+
+
+def check_picture() -> np.ndarray:
+    """Lines of many lengths and sizes. A faulty preparation left out only those of some lengths."""
+    return _drawn()[0]
+
+
+def is_sound(lines: Sequence[Line]) -> bool:
+    """Whether every line of the drawn picture was read, each one for itself. Single letters may be wrong, as always."""
+    def plain(text):
+        return re.sub(r"[^A-Z]", "", text.upper())
+
+    def alike(one):
+        return SequenceMatcher(None, drawn, one, autojunk=False).ratio()
+    read = [plain(line.text) for line in lines]
+    for drawn in map(plain, _drawn()[1]):
+        best = max(read, key=alike, default="")
+        if alike(best) < .85:
+            return False
+        read.remove(best)
+    return True
+
+
 class AppleVisionReader:
     """A small helper process around macOS text recognition. It uses the Neural Engine.
 
@@ -109,8 +199,11 @@ class AppleVisionReader:
     """
     name = "apple_vision"
 
-    def __init__(self, folder: str = "", first_timeout: float = PREPARING, timeout: float = 10., simple: bool = False):
-        self._folder, self._first_timeout, self._timeout = folder, first_timeout, timeout
+    def __init__(self, folder: str = "", first_timeout: float = PREPARING, timeout: float = 10., simple: bool = False,
+                 home: str = ""):
+        self.home = home                    # where macOS shall keep the models it prepares for this helper
+        self._folder, self._timeout = folder, timeout
+        self.first_timeout = self.longest = first_timeout
         self._simple = simple               # the "fast" level of macOS: weaker, but it needs no preparation
         self.deadline = float("inf")
         self._process: Optional[subprocess.Popen] = None
@@ -147,17 +240,23 @@ class AppleVisionReader:
             process.stdin.close()
             process.stdout.close()
 
+    def _environment(self) -> Optional[Dict[str, str]]:
+        if not self.home:
+            return None
+        os.makedirs(os.path.join(self.home, "Library", "Caches"), exist_ok=True)
+        return {**os.environ, "CFFIXED_USER_HOME": self.home}
+
     def _exchange(self, payload: bytes) -> list:
         if self._process is None:
             command = self.command(self._folder)
             if not command:
                 raise ReaderUnavailable("reader_missing", "Text recognition of macOS is not available.")
             self._process = subprocess.Popen([*command, *["fast"] * self._simple], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                             stderr=subprocess.DEVNULL, bufsize=0)
+                                             stderr=subprocess.DEVNULL, bufsize=0, env=self._environment())
             self._started = time.monotonic()
             for stream in (self._process.stdin, self._process.stdout):
                 os.set_blocking(stream.fileno(), False)
-        end = time.monotonic() + self._timeout if self._warm else self._started + self._first_timeout
+        end = time.monotonic() + self._timeout if self._warm else self._started + self.first_timeout
         end = min(end, self.deadline)
         if self._owed:
             self._finish(end)               # the answer for a picture nobody waits for any more
@@ -203,7 +302,7 @@ class AppleVisionReader:
                 rows = self._exchange(base64.b64encode(image) + b"\n")
                 return [self._line(*row) for row in rows]
             except TimeoutError:
-                if self._warm or time.monotonic() >= self._started + self._first_timeout:
+                if self._warm or time.monotonic() >= self._started + self.first_timeout:
                     self._first = False
                     self.close()
                 raise
@@ -226,31 +325,61 @@ def _fast(folder: str) -> AppleVisionReader:
 
 
 class MacReader:
-    """Text recognition of macOS, with a weaker reader for the time in which it does not answer.
+    """Text recognition of macOS, with weaker readers for the time in which its accurate level cannot be used.
 
-    The accurate level sometimes fails for minutes: macOS cannot prepare its models, and a helper that was refused once
-    never recovers. So it is prepared in the background, with a new helper for every attempt, and pictures never wait
-    for it longer than a moment. Meanwhile the "fast" level reads, or docTR where it is installed. ``state``: ``cold``,
-    ``preparing``, ``ready``, ``simple`` while a weaker reader helps out, ``failing`` when none of them answers.
+    The accurate level needs disk space to be prepared, and a helper that was refused once never recovers. A finished
+    preparation may also be a faulty one, which then leaves out whole lines every time. So it is prepared in the
+    background, only with enough space, with a new helper for every attempt, and it reads a drawn picture before any
+    card. Pictures never wait for it longer than a moment: meanwhile the "fast" level reads. ``second`` is docTR for what
+    that leaves open, where it is installed and memory allows it.
+
+    ``state``: ``cold``, ``preparing``, ``ready``, ``simple`` while a weaker reader helps out, ``failing`` when none of
+    them answers. ``accurate``: ``ready``, ``preparing``, ``space`` (too little free) or ``faulty``.
     """
     name = "apple_vision"
     WAIT = 3.                           # seconds the first picture waits for the accurate level
     PAUSES = (0., 30., 60., 120., 300., 600.)       # before the attempts; the last one from then on
+    LOOK_AGAIN = 30.                    # seconds until the free space is looked at again
+    MOST_FAULTY, LATER = 3, 3600.       # after so many faulty preparations in a row it rests for an hour each time
+    MEMORY_AGAIN = 30.
 
     def __init__(self, folder: str = "", best: Optional[AppleVisionReader] = None, others: Optional[Sequence] = None):
         self.deadline = float("inf")
-        self._best = best or AppleVisionReader(folder, timeout=6.)
+        self._folder = folder
+        home = os.path.join(folder, "prepared") if folder else ""
+        self._best = best or AppleVisionReader(folder, timeout=6., home=home)
         self._others = others if others is not None else [
             _fast(folder),
-            *([DoctrReader()] if DoctrReader.installed() else [])]
+            *([DoctrReader(background=True)] if DoctrReader.installed() else [])]
         self._ready, self._closed = threading.Event(), threading.Event()
         self._preparing: Optional[threading.Thread] = None
         self._helped: Optional[bool] = None
         self._helping = False               # a weaker reader runs
+        self._why = "preparing"
+        self._memory = (float("-inf"), False)       # when it was looked at, and whether there is enough
 
     @property
     def inner(self) -> Sequence:
         return self._others
+
+    @property
+    def accurate(self) -> str:
+        return "ready" if self._ready.is_set() else self._why
+
+    @property
+    def second(self) -> Optional["DoctrReader"]:
+        """docTR, if it may read now what the "fast" level left open. Loads nothing."""
+        if self._ready.is_set() or not self._helped:
+            return None
+        return next((reader for reader in self._others if isinstance(reader, DoctrReader) and self._fits(reader)), None)
+
+    def _fits(self, reader) -> bool:
+        """docTR that is not loaded yet needs memory that nobody uses. Not known means no."""
+        if not isinstance(reader, DoctrReader) or reader.state in ("ready", "preparing"):
+            return True
+        if time.monotonic() - self._memory[0] >= self.MEMORY_AGAIN:
+            self._memory = time.monotonic(), (available_memory_gb() or 0.) >= DOCTR_MEMORY_GB
+        return self._memory[1]
 
     def read_accurate(self, gray: np.ndarray) -> List[Line]:
         """With the accurate level or not at all. When it stops answering, it is prepared again in the background."""
@@ -279,23 +408,69 @@ class MacReader:
             return "simple" if self._helped else "failing"
         return "preparing" if self._preparing else "cold"
 
+    # What lies in ``home`` was made for our helper alone. The mark says that this preparation passed the check.
+    def _mark(self) -> str:
+        return os.path.join(self._best.home, "checked") if self._best.home else ""
+
+    def _limit(self) -> Optional[float]:
+        """Seconds the next attempt may take, or ``None``: too little space for one."""
+        free = free_space_gb(self._folder)
+        if free >= SPACE_GB:
+            return PREPARING
+        return KEPT_SECONDS if free >= KEPT_GB and self._mark() and os.path.exists(self._mark()) else None
+
     def _prepare_best(self) -> None:
-        for pause in chain(self.PAUSES, repeat(self.PAUSES[-1])):
-            if self._closed.wait(pause):
-                return
+        pauses, faulty, kept_tried = chain(self.PAUSES, repeat(self.PAUSES[-1])), 0, False
+        pause = next(pauses)
+        while not self._closed.wait(pause):
+            limit = self._limit()
+            if limit is None or limit == KEPT_SECONDS and kept_tried:
+                self._why, pause = "space", self.LOOK_AGAIN
+                continue
+            kept_tried = limit == KEPT_SECONDS
+            self._why, pause = "preparing", next(pauses)
             try:
                 self._best.deadline = float("inf")
-                self._best.prepare()
-                self._ready.set()
-                return
+                self._best.first_timeout = min(limit, self._best.longest)
+                sound = is_sound(self._best.read(check_picture()))
             except (OSError, EOFError, ReaderUnavailable) as error:
                 if not self._closed.is_set():
                     logger.warning("Accurate text recognition not ready (%s)", error)
                     self._best.close()
+                continue
+            if self._closed.is_set():
+                return
+            if sound:
+                self._passed()
+                self._ready.set()
+                return
+            faulty += 1
+            logger.warning("Accurate text recognition was prepared with faults (%d)", faulty)
+            self._why = "faulty"
+            self._best.close()
+            if not self._discard():
+                return
+            if faulty >= self.MOST_FAULTY:
+                pause = self.LATER
+
+    def _passed(self) -> None:
+        try:
+            if self._mark():
+                Path(self._mark()).touch()
+        except OSError:
+            pass                                # then it is only not tried with little space
+
+    def _discard(self) -> bool:
+        """Throw away what was prepared for our helper, so that it is prepared anew. Only ever our own folder."""
+        if not self._best.home:
+            return False
+        shutil.rmtree(self._best.home, ignore_errors=True)
+        return not os.path.exists(self._mark())
 
     def _start(self) -> None:
         self._ready.clear()
         self._closed.clear()
+        self._why = "preparing"
         self._preparing = threading.Thread(target=self._prepare_best, name="accurate-reader", daemon=True)
         self._preparing.start()
 
@@ -306,7 +481,9 @@ class MacReader:
         if self._preparing is None:
             self._start()
         if self._helped is None:
-            self._ready.wait(max(0., min(self.WAIT, self.deadline - time.monotonic())))
+            end = min(time.monotonic() + self.WAIT, self.deadline)
+            while time.monotonic() < end and not self._ready.wait(.05) and self._why == "preparing":
+                pass
         if self._ready.is_set():
             try:
                 lines = self.read_accurate(gray)
@@ -316,6 +493,8 @@ class MacReader:
                 pass
         self._helping = True
         for reader in self._others:
+            if not self._fits(reader):
+                continue
             try:
                 reader.deadline = self.deadline
                 lines = reader.read(gray)
@@ -354,9 +533,14 @@ class DoctrReader:
     name = "doctr"
     WAIT, RETRY = 20., 60.               # seconds a picture waits for the models; until a failed start is repeated
 
-    def __init__(self, load: Optional[Callable] = None):
+    def __init__(self, load: Optional[Callable] = None, background: bool = False):
+        """``background``: it only helps out, so it is loaded at low priority and uses one thread. (A second one of torch
+        would keep the usual priority: measured. The matrix library of macOS adds one at the low priority.)"""
         self.deadline = float("inf")
-        self._load, self._model = load or self._models, None
+        self.background = background
+        self.reason: Optional[str] = None               # of the last failed start, for example "download_failed"
+        threads = 1 if background else max(2, min(6, (os.cpu_count() or 4) // 2))
+        self._load, self._model = load or functools.partial(self._models, threads), None
         self._loading: Optional[threading.Thread] = None
         self._failed: Optional[float] = None
         self._slowest = 0.
@@ -373,7 +557,7 @@ class DoctrReader:
         return all(importlib.util.find_spec(name) is not None for name in ("doctr", "torch"))
 
     @staticmethod
-    def _models():
+    def _models(threads: int):
         import torch
         from doctr.models import crnn_vgg16_bn, db_resnet50, ocr_predictor
         from doctr.models.detection.differentiable_binarization.pytorch import default_cfgs as detection
@@ -381,7 +565,7 @@ class DoctrReader:
 
         from .network import weights
 
-        torch.set_num_threads(max(2, min(6, (os.cpu_count() or 4) // 2)))
+        torch.set_num_threads(threads)
         finder = db_resnet50(pretrained=False, pretrained_backbone=False)
         finder.from_pretrained(weights("db_resnet50", detection["db_resnet50"]["url"]))
         letters = crnn_vgg16_bn(pretrained=False, pretrained_backbone=False)
@@ -390,9 +574,14 @@ class DoctrReader:
 
     def _start(self) -> None:
         def work():
+            if self.background:
+                stand_back()
             try:
-                self._model = self._load()
+                model = self._load()
+                if self._loading is threading.current_thread():     # not closed meanwhile
+                    self._model, self.reason = model, None
             except Exception as error:
+                self.reason = getattr(error, "reason", "failed")
                 logger.warning("Text recognition could not be loaded (%s: %s)", type(error).__name__, error)
                 self._failed = time.monotonic()
 
@@ -401,23 +590,29 @@ class DoctrReader:
         self._loading.start()
 
     def close(self) -> None:
-        self._model = None
+        self._model = self._loading = None
 
     def prepare(self) -> None:
         self.read(_test_picture())
 
-    def read(self, gray: np.ndarray) -> List[Line]:
+    def read(self, gray: np.ndarray, deadline: Optional[float] = None) -> List[Line]:
+        """``deadline``: of this picture alone, for a second one who reads with it."""
         with self._lock:
+            deadline = self.deadline if deadline is None else deadline
             if self._model is None:
                 if self._loading is None or self._failed is not None and time.monotonic() - self._failed >= self.RETRY:
                     self._start()
-                self._loading.join(max(0., min(self.WAIT, self.deadline - time.monotonic())))
+                loading = self._loading
+                loading.join(max(0., min(self.WAIT, deadline - time.monotonic())))
                 if self._model is None:
                     raise TimeoutError("text recognition is not ready yet")
             began = time.monotonic()
-            if began + self._slowest > self.deadline:       # it cannot be interrupted, so it is not begun
+            if began + self._slowest > deadline:       # it cannot be interrupted, so it is not begun
                 raise TimeoutError("no time left for this picture")
-            page = self._model([cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)]).pages[0]
+            model = self._model
+            if model is None:
+                raise TimeoutError("text recognition was closed")
+            page = model([cv2.cvtColor(gray, cv2.COLOR_GRAY2RGB)]).pages[0]
             self._slowest = max(self._slowest, time.monotonic() - began)
         height, width = gray.shape[:2]
         lines = []
@@ -455,6 +650,10 @@ class ChosenReader:
     @property
     def state(self) -> str:
         return self._state
+
+    @property
+    def reason(self) -> Optional[str]:
+        return getattr(self._chosen, "reason", None)
 
     @property
     def inner(self) -> Sequence:
@@ -534,8 +733,8 @@ def read_with_each(gray: np.ndarray, current: TextReader, folder: str = "") -> L
             reader.close()
 
     def accurate():
-        if mac is None:
-            return with_own(AppleVisionReader(folder, first_timeout=20.))
+        if mac is None:         # preparing it needs disk space and a check, which only the automatic choice does
+            raise TimeoutError("Not running, because another text reader is chosen. Choose the automatic one first.")
         mac.deadline = current.deadline
         return mac.read_accurate(gray)
 

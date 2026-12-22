@@ -29,6 +29,7 @@ from . import portrait
 from .portrait import CardPicture
 from .rarity import by_likelihood
 from .readers import Line, TextReader, choose_reader, read_with_each
+from .second import SecondLook, Waiting
 from .small_print import GlyphNet, PrintEvidence, PrintLook, code_area, lower_card
 
 logger = logging.getLogger(__name__)
@@ -152,6 +153,7 @@ class _Placed:
     unread: bool = False                # a picture of it could not be read, and none since
     shown: Optional[Item] = None
     other: Optional[PrintEvidence] = None       # of the newest pictures, in which another code was read
+    second: Optional["_Placed"] = None  # the same card as the second reader saw it, with evidence of its own
     unnamed: bool = False               # known from before a restart, but not which card it is
 
     @property
@@ -169,6 +171,16 @@ class _Seen:
     place: Optional[np.ndarray]         # card -> picture, from the artwork or else from printed lines
     lower: Sequence[Line]
     light: Light
+
+
+class _Reading:
+    """The second reader with a time limit of its own: the first one's belongs to another picture."""
+
+    def __init__(self, reader, deadline: float):
+        self._reader, self._deadline = reader, deadline
+
+    def read(self, gray: np.ndarray) -> List[Line]:
+        return self._reader.read(gray, self._deadline)
 
 
 def _thumbnail(gray):
@@ -213,6 +225,7 @@ class ScanSession:
         self._cleared = False
         self._nudges = 0
         self._answered: "OrderedDict[tuple, List[Event]]" = OrderedDict()
+        self._second = SecondLook(self._look_again, lambda: getattr(self.reader, "second", None))
 
     @property
     def _table(self) -> Optional[_Placed]:
@@ -241,6 +254,7 @@ class ScanSession:
             logger.warning("Picture not read (%s)", type(error).__name__)
             return self.unread(meta)
         events = self._answered[key] = self._use(seen, image, meta)
+        self._ask_second(events[0], seen, image, meta)
         while len(self._answered) > self.ANSWERS:
             self._answered.popitem(last=False)
         return events
@@ -273,7 +287,97 @@ class ScanSession:
         gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         meta = FrameMeta("picture")
         alone._use(alone._look(gray, meta), image, meta)
-        return alone._item(alone._table or _Placed("picture", None, pictures=1))
+        placed = alone._table or _Placed("picture", None, pictures=1)
+        second = getattr(self.reader, "second", None)
+        if second is not None and second.state == "ready" and not placed.done:      # loaded already, or not at all
+            try:
+                alone._take_second(placed, self._look_again(second, Waiting("", gray, image, meta, 0.), self.reader.deadline),
+                                   image, meta)
+            except (OSError, EOFError) as error:
+                logger.warning("Second reading failed (%s)", type(error).__name__)
+        return alone._item(placed)
+
+    # -- a second reader --------------------------------------------------
+
+    @property
+    def waiting(self) -> bool:
+        """Whether ``second_opinions`` will have something to tell."""
+        return self._second.busy
+
+    def _ask_second(self, event, seen, image, meta) -> None:
+        """What only a weaker reader read and could not settle is read again in the background, if there is one for it."""
+        placed = self._known.get(event.item_id) if event.accepted else None
+        if (placed is None or placed.done or all(line.proof for line in seen.lines)
+                or getattr(self.reader, "second", None) is None):
+            return
+        self._second.add(Waiting(placed.id, seen.gray, image, meta, seen.light.sharpness))
+
+    def _look_again(self, reader, one, deadline=float("inf")) -> _Seen:
+        """Runs in the thread of the second reader and touches nothing of this session."""
+        alone = ScanSession(self.catalog, _Reading(reader, deadline), self.images_dir)
+        return alone._look(one.gray, one.meta)
+
+    def second_opinions(self) -> List[Item]:
+        """The items that changed by what the second reader saw since the last call."""
+        items = []
+        for one, seen in self._second.collect():
+            placed = self._known.get(one.item_id)
+            if placed is None or placed.done:           # saved, corrected or settled meanwhile
+                continue
+            before = placed.shown
+            self._take_second(placed, seen, one.image, one.meta)
+            if placed.shown != before:
+                items.append(placed.shown)
+        return items
+
+    def _take_second(self, placed, seen, image, meta) -> None:
+        """Its readings are never added to those of the first reader: one picture is one vote. They make evidence of
+        their own, by the same rules, and the item shows whichever says more."""
+        match = seen.match
+        if match is None or placed.other is not None or placed.card not in (None, match.card):
+            return                                      # another name than before is no answer
+        second = placed.second or _Placed(placed.id, placed.key, forced=placed.forced, asked=placed.asked)
+        if second.card not in (None, match.card):
+            return
+        self._touched.add(placed.id)
+        second.pictures += 1
+        self._add_evidence(second, seen)
+        placed.second = second
+        if placed.picture is None:
+            self._photograph(placed, seen, image, meta)
+        placed.shown = self._item(placed)
+        if placed.done and self._rank(self._judge(placed)) < self._rank(placed.shown):
+            for name in ("card", "language", "language_read", "certain", "evidence", "where", "repeats"):
+                setattr(placed, name, getattr(second, name))
+        if placed.done:
+            placed.second = None
+            placed.evidence.release()
+
+    @staticmethod
+    def _rank(item) -> int:
+        if item.card_id is None:
+            return 0
+        return 3 if item.reason in (None, "same_card") else 2 if item.proposal and item.proposal.complete else 1
+
+    def _item(self, placed) -> Item:
+        """What the pictures say, by the first reader or, if that says more, by the second."""
+        item, second = self._judge(placed), placed.second
+        if second is None or second.card is None:
+            return item
+        other = self._judge(second)
+        if self._rank(other) <= self._rank(item) or self._against(placed, second):
+            return item
+        placed.repeats = second.repeats
+        return replace(other, pictures=item.pictures)
+
+    @staticmethod
+    def _against(placed, second) -> bool:
+        """The first reader read another code, or another line than that of a first edition."""
+        if placed.evidence is None:
+            return False
+        code = second.evidence.code()
+        return code is not None and any(fold(read) != fold(code) for read in (*placed.evidence.free, *placed.evidence.reads)) \
+            or placed.evidence.edition_hint() is False and bool(second.evidence.first_edition())
 
     def clear(self) -> None:
         """Forget all cards seen, for example when the collection changes."""
@@ -281,6 +385,7 @@ class ScanSession:
         self._doubts.clear()
         self._known.clear()
         self._touched.clear()
+        self._second.clear()
         self._cleared = True
 
     def forget(self, item_id: str) -> None:
@@ -292,7 +397,8 @@ class ScanSession:
         if placed is not None:
             self._touched.add(item_id)
             placed.asked, placed.repeats = placed.repeats or placed.asked, None
-            placed.closed, placed.picture = True, None
+            placed.closed, placed.picture, placed.second = True, None, None
+            self._second.forget(item_id)
             if placed.evidence is not None:
                 placed.evidence.release()
 
@@ -327,12 +433,18 @@ class ScanSession:
         self._touched.add(item_id)
         placed.asked, placed.repeats = placed.repeats or placed.asked, None
         placed.forced = placed.forced or ("confirmed",)
+        if placed.second is not None:
+            placed.second.asked, placed.second.repeats, placed.second.forced = placed.asked, None, placed.forced
         placed.shown = self._item(placed)
         return placed.shown
 
     def prepare(self) -> None:
         """Get the text reader ready before the first card."""
         getattr(self.reader, "prepare", lambda: None)()
+
+    def close(self) -> None:
+        self._second.close()
+        self.reader.close()
 
     def use_reader(self, name: Optional[str]) -> str:
         """Read with this one from the next picture on, see ``choose_reader``. What was read before stays."""
@@ -349,8 +461,9 @@ class ScanSession:
         """Load the small print network that was prepared meanwhile. Counts from the next picture on."""
         self.net = GlyphNet.load(folder)
         for placed in self._known.values():
-            if placed.evidence is not None:
-                placed.evidence.connect(self.net, placed.evidence.spellings)
+            for one in (placed, placed.second):
+                if one is not None and one.evidence is not None:
+                    one.evidence.connect(self.net, one.evidence.spellings)
         return self.net is not None
 
     def known(self) -> List[Known]:
@@ -380,6 +493,12 @@ class ScanSession:
                 if evidence is not None:
                     evidence.connect(self.net, card.spellings() if card else {})
             placed.card = card or placed.card
+        for placed in self._known.values():
+            second = placed.second
+            if second is not None and second.card is not None:
+                card = next((self.catalog.by_id[i] for i in second.card.ids if i in self.catalog.by_id), None)
+                second.evidence.connect(self.net, card.spellings() if card else {})
+                second.card = card or second.card
 
     @staticmethod
     def _upright(image, rotation):
@@ -710,8 +829,9 @@ class ScanSession:
         old = list(self._known.values())[-self.KEEP - 2:-self.KEEP - 1]
         for one in old:                         # nothing is forgotten, but its pictures are no longer needed
             one.thumbnail = one.other = None
-            if one.evidence is not None:
-                one.evidence.release()
+            for evidence in (one.evidence, one.second and one.second.evidence):
+                if evidence is not None:
+                    evidence.release()
             self._touched.add(one.id)
         return placed
 
@@ -744,7 +864,7 @@ class ScanSession:
         code = placed.evidence.code() if placed.evidence is not None else None
         order = list(self._known)
         for one in reversed(self._known.values()):
-            if one is placed or self._leads_to(one, placed):
+            if one.id == placed.id or self._leads_to(one, placed):
                 continue
             if one.card is not placed.card:
                 if one.unnamed and order[-2:] == [one.id, placed.id]:
@@ -775,7 +895,7 @@ class ScanSession:
     def _printings(self, placed, code) -> List[Printing]:
         return placed.card.printings.get(placed.card.spellings().get(code, code), [])
 
-    def _item(self, placed) -> Item:
+    def _judge(self, placed) -> Item:
         card = placed.card
         if card is None:
             nothing = Value()
