@@ -21,7 +21,7 @@ from src.api.models_session import (
 )
 from src.services.auth_service import auth_service
 from src.web import sessions
-from src.web.session_cookie import clear_session_cookie, set_session_cookie
+from src.web.session_cookie import clear_session_cookie, session_token, set_session_cookie
 
 FAILED_SIGN_IN_DELAY_SECONDS = 1.0  # makes guessing slower without blocking other requests
 
@@ -44,10 +44,15 @@ async def _check_password(request: Request, username: str, password: str, *, fie
         raise ApiError(status.HTTP_403_FORBIDDEN, wrong, "wrong_credentials", field=field)
 
 
+async def _signed_in(username: str) -> SessionState:
+    return SessionState(signed_in=True, username=username,
+                        default_password=await _io_bound(auth_service.uses_default_password))
+
+
 async def _start_session(request: Request, response: Response) -> None:
     token = await _io_bound(sessions.session_store.create,
                             sessions.device_label(request.headers.get("user-agent", "")),
-                            request.cookies.get(sessions.COOKIE_NAME))
+                            session_token(request))
     set_session_cookie(response, request, token)
 
 
@@ -57,7 +62,7 @@ async def get_session(request: Request) -> SessionState:
     principal = getattr(request.state, PRINCIPAL_STATE_ATTR, None)
     if principal is None or principal.kind != "user":
         return SessionState(signed_in=False)
-    return SessionState(signed_in=True, username=principal.name)
+    return await _signed_in(principal.name)
 
 
 @public_router.post("/session", response_model=SessionState)
@@ -65,7 +70,7 @@ async def sign_in(body: SignInRequest, request: Request, response: Response) -> 
     await _check_password(request, body.username, body.password, field="password",
                           wrong="The user name or password is wrong.")
     await _start_session(request, response)
-    return SessionState(signed_in=True, username=auth_service.config_manager.get_auth_username())
+    return await _signed_in(auth_service.config_manager.get_auth_username())
 
 
 @public_router.delete("/session", response_model=SessionState)
@@ -130,4 +135,4 @@ async def change_account(body: AccountChangeRequest, request: Request, response:
     new_password = body.new_password or ""
     await _io_bound(auth_service.update_credentials, body.current_password, body.username, new_password, new_password)
     await _start_session(request, response)  # the old one ended with the old credentials
-    return SessionState(signed_in=True, username=auth_service.config_manager.get_auth_username())
+    return await _signed_in(auth_service.config_manager.get_auth_username())

@@ -26,6 +26,9 @@ def main() -> None:
         from demo import write_demo_data
 
         write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
+        from werkzeug.security import generate_password_hash
+
+        from src.core.config import config_manager
         from src.services.api_key_service import FailedAttemptLimiter
         from src.services.ygo_api import ygo_service
         from src.web import pages, sessions, shutdown
@@ -36,6 +39,7 @@ def main() -> None:
         ygo_service.start_overlay_migration = _offline
         # All tests share one address; the limit itself is tested in tests/test_web_sessions.py.
         sessions.login_limiter = FailedAttemptLimiter(max_failures=1000)
+        config_manager.set_auth_credentials("admin", generate_password_hash("fictional-password", method="scrypt"))
         shutdown.GRACE_SECONDS = 1.0
         GracefulServer(server_config(create_app(), host=HOST, port=PORT, log_level="warning")).run()
         os.chdir("/")

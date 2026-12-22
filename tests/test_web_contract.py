@@ -37,6 +37,17 @@ UNTYPED = {
 FILES = {"GET /api/v1/decks/{filename}/export", "GET /api/v1/images/{filename}"}
 
 
+# Parts of typed answers that the schema leaves open. A page must not build on them; describe them first.
+OPEN_PARTS = {
+    "GET /api/v1/db/sets/{set_code}": {".cards[]", ".set"},
+    "GET /api/v1/history/status": {".storage"},
+    "GET /api/v1/updates": {".jobs[].result"},
+    "PATCH /api/v1/updates": {".jobs[].result"},
+    "POST /api/v1/prices/points": {".rejected[]"},
+    "POST /api/v1/prices/points/batch": {".rejected[]"},
+}
+
+
 @pytest.fixture(scope="module")
 def document():
     return json.loads(json.dumps(openapi_document()))
@@ -47,26 +58,44 @@ def _operations(document):
             for method, operation in item.items()}
 
 
-def _is_open(schema, document):
-    """Whether a schema says nothing about the content: empty, or an object with any keys."""
+def _open_parts(schema, document, path="", above=()):
+    """Where a schema says nothing about the content: empty, or an object with any keys. Every level counts."""
     if "$ref" in schema:
-        schema = document["components"]["schemas"][schema["$ref"].rsplit("/", 1)[1]]
+        name = schema["$ref"].rsplit("/", 1)[1]
+        if name not in above:  # a tree refers to itself
+            yield from _open_parts(document["components"]["schemas"][name], document, path, (*above, name))
+        return
+    branches = [branch for key in ("anyOf", "oneOf", "allOf") for branch in schema.get(key, [])]
+    for branch in branches:
+        yield from _open_parts(branch, document, path, above)
     if schema.get("type") == "array":
-        return _is_open(schema.get("items", {}), document)
-    if schema.get("type") == "object":
+        yield from _open_parts(schema.get("items", {}), document, f"{path}[]", above)
+    elif schema.get("type") == "object":
         extra = schema.get("additionalProperties")
-        return not schema.get("properties") and not (isinstance(extra, dict) and extra)
-    return not any(key in schema for key in ("type", "anyOf", "oneOf", "allOf", "enum", "const"))
+        for name, part in schema.get("properties", {}).items():
+            yield from _open_parts(part, document, f"{path}.{name}", above)
+        if isinstance(extra, dict) and extra:
+            yield from _open_parts(extra, document, f"{path}.*", above)
+        elif not schema.get("properties"):
+            yield path
+    elif not branches and not any(key in schema for key in ("type", "enum", "const")):
+        yield path
 
 
-def _untyped(document):
-    found = set()
+def _open_answers(document):
+    """Route -> the parts of its answer that are open; "" is the whole answer."""
+    found = {}
     for name, operation in _operations(document).items():
         answers = [response["content"][JSON].get("schema", {}) for status, response in operation["responses"].items()
                    if status.startswith("2") and JSON in response.get("content", {})]
-        if any(_is_open(schema, document) for schema in answers):
-            found.add(name)
+        parts = {part for schema in answers for part in _open_parts(schema, document)}
+        if parts:
+            found[name] = parts
     return found
+
+
+def _untyped(document):
+    return {name for name, parts in _open_answers(document).items() if "" in parts or "[]" in parts}
 
 
 def test_the_committed_schema_is_current(document):
@@ -84,6 +113,11 @@ def test_new_routes_describe_their_answer(document):
     untyped = _untyped(document) - FILES
     assert untyped - UNTYPED == set(), "Give these routes a response model"
     assert UNTYPED - untyped == set(), "These routes are typed now: remove them from UNTYPED"
+
+
+def test_the_open_parts_inside_typed_answers_are_known(document):
+    found = {name: parts for name, parts in _open_answers(document).items() if name not in UNTYPED | FILES}
+    assert found == OPEN_PARTS, "Describe new parts; remove from OPEN_PARTS what is described now"
 
 
 def _routes_used_by_the_web_app():

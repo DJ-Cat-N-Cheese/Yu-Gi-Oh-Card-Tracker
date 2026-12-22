@@ -46,7 +46,7 @@ def test_the_server_runs_where_nicegui_is_not_installed(tmp_path):
     result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=120,
                             env={**os.environ, "PYTHONPATH": str(ROOT), "OPENYUGI_OVERLAY_MIGRATION": "defer"})
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines() == ["{'signed_in': False, 'username': None}", "[]"]
+    assert result.stdout.splitlines() == ["{'signed_in': False, 'username': None, 'default_password': False}", "[]"]
 
 
 # --------------------------------------------------------------------------- start, stop, options
@@ -338,3 +338,15 @@ def test_an_object_as_detail_keeps_its_form_and_lifts_the_code():
                                        "problems": ["Pack 1 has no price"]}
     assert error_body(409, {"message": "x"})["code"] == "conflict"
     assert error_body(409, {"code": "inner"}, "own")["code"] == "own"
+
+
+def test_the_api_keeps_the_routers_own_answers(server):  # noqa: F811
+    client = server.browser()
+    slash = client.get("/api/v1/collections/")
+    assert slash.status_code == 307 and slash.headers["location"].endswith("/api/v1/collections")
+    assert client.head("/api/v1/collections").status_code == 405
+    assert client.delete("/media/cards/1", headers=WEB).status_code == 405
+    for path in ("/api", "/api/", "/api/v1/nothing", "/media/nothing"):
+        response = client.get(path)
+        assert response.status_code == 404 and response.json()["code"] == "not_found", path
+    assert client.get("/apixyz").headers["content-type"].startswith("text/html")  # a page address like any other

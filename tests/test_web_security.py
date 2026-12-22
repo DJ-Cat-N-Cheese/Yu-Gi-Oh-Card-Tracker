@@ -13,7 +13,7 @@ from src.core.actor_context import get_current_actor
 from src.services import auth_middleware
 from src.services.auth_middleware import is_public_path
 from src.web.security import origin_allowed
-from src.web.sessions import COOKIE_NAME
+from src.web.session_cookie import COOKIE_NAME
 from tests.web_helpers import ACCOUNT, WEB, server  # noqa: F401  (fixture)
 
 OWN = "http://testserver"
@@ -267,3 +267,30 @@ def test_a_sign_in_that_trickles_in_is_ended(server, monkeypatch):
 
     started = time.monotonic()
     assert asyncio.run(ask()) == 408 and time.monotonic() - started < 3
+
+
+def test_a_refused_page_leads_to_the_setting(server, caplog):  # noqa: F811
+    refused = server.browser(signed_in=False).post("/api/v1/session", json={"username": "admin", "password": "admin"},
+                                                   headers={**WEB, "Origin": "https://cards.example.com\x7f"})
+    assert refused.status_code == 403 and "OPENYUGI_ALLOWED_ORIGINS" in refused.json()["detail"]
+    assert "https://cards.example.com" in caplog.text and "OPENYUGI_ALLOWED_ORIGINS" in caplog.text
+    assert "\x7f" not in caplog.text
+
+
+def test_only_the_allowed_names_work_if_they_are_set(server, monkeypatch):  # noqa: F811
+    def ask(host):
+        return server.browser(signed_in=False).get("/api/v1/session", headers={"Host": host}).status_code
+
+    assert ask("evil.example:8080") == 200  # off by default
+    monkeypatch.setenv("OPENYUGI_ALLOWED_HOSTS", "Cards.example.com, 192.168.1.5,[fd00::5]")
+    for host in ("cards.example.com", "192.168.1.5:8080", "[fd00::5]:8080", "localhost:8080", "127.0.0.1"):
+        assert ask(host) == 200, host
+    for host in ("evil.example:8080", "cards.example.com.evil.example", "", "[", "x:y"):
+        assert ask(host) == 400, host
+    page = server.browser(signed_in=False).get("/", headers={"Host": "evil.example"})
+    assert page.status_code == 400 and page.json()["code"] == "host_not_allowed"
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with server.browser(signed_in=False).websocket_connect(
+                "/api/v1/live", headers={"Host": "evil.example", **server.bearer("admin")}):
+            pass
+    assert closed.value.reason == "Host not allowed"

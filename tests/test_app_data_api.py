@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import requests
 
 from src.api import common, routes_app
 from src.core import persistence as persistence_module
@@ -298,3 +299,14 @@ def test_scopes_and_sign_in(app):
     assert stranger.get("/api/v1/app/manifest", headers=reader).status_code == 200
     assert stranger.patch("/api/v1/preferences", json={}, headers=reader).status_code == 403
     assert app.client.patch("/api/v1/preferences", json={}).status_code == 403  # the cookie alone is not enough
+
+
+@pytest.mark.parametrize("error", [OSError("offline"), requests.ConnectionError("offline")])
+def test_a_new_installation_without_internet_says_what_is_missing(app, monkeypatch, error):
+    async def fails(_language="en"):
+        raise error
+
+    monkeypatch.setattr(app.catalog, "load_card_database", fails)
+    answer = app.client.get("/api/v1/app/manifest")
+    assert answer.status_code == 503 and answer.json()["code"] == "no_catalog"
+    assert "internet" in answer.json()["detail"]

@@ -15,6 +15,7 @@ class SignInRequest(BaseModel):
 class SessionState(BaseModel):
     signed_in: bool
     username: Optional[str] = None
+    default_password: bool = Field(False, description="The password is still the one of a new installation")
 
 
 class DeviceSession(BaseModel):

@@ -1,8 +1,8 @@
 import { AxeBuilder } from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 
-/** The account of a fresh installation; the test server has no other data. */
-export const ACCOUNT = { username: "admin", password: "admin" };
+/** The account of the test server, see e2e/server.py. */
+export const ACCOUNT = { username: "admin", password: "fictional-password" };
 
 /** Sign in without the form, then open `address`. */
 export async function openSignedIn(page: Page, address: string): Promise<void> {

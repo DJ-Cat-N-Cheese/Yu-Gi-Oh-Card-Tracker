@@ -69,8 +69,8 @@ def process(tmp_path):
         server.wait()
 
 
-def _head(request: str, headers: dict) -> bytes:
-    lines = [f"{request} HTTP/1.1", "Host: x", *(f"{name}: {value}" for name, value in headers.items())]
+def _head(process, request: str, headers: dict) -> bytes:
+    lines = [f"{request} HTTP/1.1", f"Host: 127.0.0.1:{process.port}", *(f"{name}: {value}" for name, value in headers.items())]
     return ("\r\n".join(lines) + "\r\n\r\n").encode()
 
 
@@ -118,7 +118,7 @@ def test_a_stranger_cannot_fill_the_memory(process):
     before = _memory_kb(process.server.pid)
     size = 200 * 1024 * 1024
     with socket.create_connection(("127.0.0.1", process.port), timeout=30) as raw:
-        raw.sendall(_head(f"POST {SESSION}", {**WEB, "Content-Length": size}))
+        raw.sendall(_head(process, f"POST {SESSION}", {**WEB, "Content-Length": size}))
         assert raw.recv(100).startswith(b"HTTP/1.1 413")  # before a single byte of the body
         chunk = b"x" * (1024 * 1024)
         try:
@@ -187,7 +187,7 @@ def test_idle_and_live_connections_do_not_hold_up_the_server(process):
 def test_reading_and_silent_clients_are_cut_off_and_named(process):
     thread, answer = _in_background(process.connect(), "GET", "/api/v1/test/read", None, process.user)
     with socket.create_connection(("127.0.0.1", process.port)) as silent:
-        silent.sendall(_head("POST /api/v1/test/body", {**process.user, "Content-Length": "50"}) + b"{")
+        silent.sendall(_head(process, "POST /api/v1/test/body", {**process.user, "Content-Length": "50"}) + b"{")
         process.wait_for("reading.txt")
         time.sleep(0.3)
         process.server.send_signal(signal.SIGTERM)
@@ -200,7 +200,7 @@ def test_reading_and_silent_clients_are_cut_off_and_named(process):
 
 def test_a_visitor_who_keeps_sending_does_not_hold_up_the_server(process):
     with socket.create_connection(("127.0.0.1", process.port)) as visitor:
-        visitor.sendall(_head(f"POST {SESSION}", {**WEB, "Content-Length": "16000"}))
+        visitor.sendall(_head(process, f"POST {SESSION}", {**WEB, "Content-Length": "16000"}))
         process.server.send_signal(signal.SIGTERM)
         for _ in range(200):
             try:

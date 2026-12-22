@@ -25,7 +25,7 @@ from src.core.persistence import PersistenceManager
 from src.services import auth_middleware
 from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter, scope_allows
 from src.services.auth_service import auth_service
-from src.web import sessions
+from src.web import session_cookie, sessions
 from src.web.sessions import SessionStore
 
 
@@ -369,7 +369,7 @@ def session(api, monkeypatch, tmp_path):
     """The client also holds the cookie of a signed-in browser."""
     store = SessionStore(tmp_path / 'sessions.json')
     monkeypatch.setattr(sessions, 'session_store', store)
-    api.client.cookies.set(sessions.COOKIE_NAME, store.create('Test browser'))
+    api.client.cookies.set(session_cookie.COOKIE_NAME, store.create('Test browser'))
     return store
 
 

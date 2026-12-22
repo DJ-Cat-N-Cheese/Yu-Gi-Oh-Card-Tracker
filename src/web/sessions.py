@@ -27,7 +27,6 @@ from src.services.auth_service import auth_service
 
 logger = logging.getLogger(__name__)
 
-COOKIE_NAME = "openyugi_session"
 SESSIONS_PATH = Path("data/sessions.json")
 SCHEMA_VERSION = 1
 LIFETIME = timedelta(days=90)

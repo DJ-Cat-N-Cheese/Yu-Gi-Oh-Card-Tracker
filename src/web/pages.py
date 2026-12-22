@@ -11,6 +11,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from starlette.convertors import Convertor, register_url_convertor
 
 DIST_DIR = Path(__file__).resolve().parent / "dist"
 IMMUTABLE = "public, max-age=31536000, immutable"  # assets/: the name changes with the content
@@ -25,6 +26,21 @@ NOT_BUILT = """<!doctype html><html lang="en"><meta charset="utf-8"><title>OpenY
 reload:</p><pre>npm ci --ignore-scripts
 npm run build</pre></html>"""
 
+
+class _PagePath(Convertor[str]):
+    """Any path outside the API and the pictures. Those keep the router's own answers: the redirect to the
+    address without a slash at the end, and 405 for a method that does not exist."""
+
+    regex = r"(?!(?:api|media)(?:/|$)).*"
+
+    def convert(self, value: str) -> str:
+        return value
+
+    def to_string(self, value: str) -> str:
+        return value
+
+
+register_url_convertor("page", _PagePath())
 router = APIRouter(include_in_schema=False)
 
 
@@ -44,10 +60,8 @@ def _built_file(path: str) -> Path | None:
         return None
 
 
-@router.api_route("/{path:path}", methods=["GET", "HEAD"])
+@router.api_route("/{path:page}", methods=["GET", "HEAD"])
 def app_page(path: str) -> Response:
-    if path.split("/", 1)[0] in {"api", "media"}:
-        raise HTTPException(404)
     built = _built_file(path) if path else None
     if built is not None and built.name != "index.html":
         return FileResponse(built, headers={"Cache-Control": IMMUTABLE if path.startswith("assets/") else REVALIDATE})

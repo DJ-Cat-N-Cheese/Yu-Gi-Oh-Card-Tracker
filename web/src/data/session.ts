@@ -6,8 +6,11 @@ import type { components } from "../api/schema";
 export type Session = components["schemas"]["SessionState"] & {
   /** The session ended while the page was open. `username` is still the one it belonged to. */
   expired?: boolean;
+  /** Somebody has just signed in with the form of this page. */
+  fresh?: boolean;
 };
 
+const NOBODY: Session = { signed_in: false, default_password: false };
 const KEY = ["session"];
 
 /** Loads the page anew. Nothing of the person before stays: no data, no typed text, no change that is still waiting. */
@@ -36,7 +39,7 @@ export function useSession() {
 
 /** The server no longer knows this browser. The open page stays as it is, behind the sign-in window. */
 export function sessionExpired(client: QueryClient): void {
-  client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { ...session, signed_in: false, expired: true }));
+  client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { ...(session ?? NOBODY), signed_in: false, expired: true }));
 }
 
 const refreshData = (client: QueryClient): void =>
@@ -52,11 +55,14 @@ export function useSignIn() {
       tell("signed-in");
       const before = client.getQueryData<Session>(KEY);
       if (isSomebodyElse(before, session)) return startOver(); // until then the window stays in front of the page
-      client.setQueryData<Session>(KEY, session);
+      client.setQueryData<Session>(KEY, { ...session, fresh: true });
       if (before?.expired) refreshData(client);
     },
   });
 }
+
+/** The answer of the server after the account was changed. */
+export const setSession = (client: QueryClient, session: Session): void => void client.setQueryData<Session>(KEY, session);
 
 /** Between the tabs of this browser: a sign-out on purpose counts for all of them, and so does signing in. */
 const tabs = new BroadcastChannel("openyugi-session");
@@ -73,7 +79,7 @@ export function listenToOtherTabs(client: QueryClient): void {
 function leave(client: QueryClient): void {
   const session = client.getQueryData<Session>(KEY);
   if (!session?.signed_in && !session?.expired) return; // the sign-in page is open already
-  client.setQueryData<Session>(KEY, { signed_in: false });
+  client.setQueryData<Session>(KEY, NOBODY);
   startOver();
 }
 

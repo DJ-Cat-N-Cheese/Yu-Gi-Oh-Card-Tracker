@@ -15398,6 +15398,12 @@
               }
             ],
             "title": "Username"
+          },
+          "default_password": {
+            "type": "boolean",
+            "title": "Default Password",
+            "description": "The password is still the one of a new installation",
+            "default": false
           }
         },
         "type": "object",

@@ -1,17 +1,23 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
-import { useSignOut } from "../data/session";
+import { useSession, useSignOut } from "../data/session";
 import { Icon } from "../ui/Icon";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
-import { loadQuickSearch, QuickSearch } from "./QuickSearch";
+import { QuickSearch } from "./QuickSearch";
+
+/** Only for a new installation, so nobody else loads it. */
+const DefaultPassword = lazy(() => import("./DefaultPassword"));
 
 export function Shell() {
+  const { data: session } = useSession();
+  const [asksForPassword, setAsksForPassword] = useState(false);
+  if (session?.default_password && !asksForPassword) setAsksForPassword(true); // stays until its window has closed
   const { pathname } = useLocation();
   const here = whereIs(pathname);
   useFocusOnNewPage(pathname);
@@ -27,6 +33,11 @@ export function Shell() {
         <TopBar here={here} />
         <SubTabs here={here} />
         <HistoryWarning />
+        {asksForPassword && (
+          <Suspense>
+            <DefaultPassword />
+          </Suspense>
+        )}
         <main id="content" tabIndex={-1}>
           <Outlet />
         </main>
@@ -48,15 +59,12 @@ function useFocusOnNewPage(pathname: string): void {
   }, [pathname]);
 }
 
-/** Menus, windows, messages and the quick search, while nothing else is going on. */
+/** Menus, windows and messages, while nothing else is going on. */
 function useLoadAhead(): void {
   const client = useQueryClient();
   useEffect(
     () =>
-      whenQuiet(client, () => {
-        void loadOverlays();
-        void loadQuickSearch();
-      }),
+      whenQuiet(client, () => void loadOverlays()),
     [client],
   );
 }

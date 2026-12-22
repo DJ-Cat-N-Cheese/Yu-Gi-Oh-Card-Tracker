@@ -3945,6 +3945,12 @@ export interface components {
             signed_in: boolean;
             /** Username */
             username?: string | null;
+            /**
+             * Default Password
+             * @description The password is still the one of a new installation
+             * @default false
+             */
+            default_password: boolean;
         };
         /** SessionsEnded */
         SessionsEnded: {

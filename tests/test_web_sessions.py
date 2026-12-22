@@ -10,7 +10,8 @@ import pytest
 from src.services.api_key_service import FailedAttemptLimiter
 from src.services.auth_service import auth_service
 from src.web import sessions
-from src.web.sessions import COOKIE_NAME, LIFETIME, SessionStore, device_label
+from src.web.session_cookie import COOKIE_NAME
+from src.web.sessions import LIFETIME, SessionStore, device_label
 from tests.web_helpers import ACCOUNT, WEB, server  # noqa: F401  (fixture)
 
 SESSION = "/api/v1/session"
@@ -114,11 +115,11 @@ def test_device_label(agent, label):
 
 def test_sign_in_sets_a_strict_cookie_and_opens_the_api(server):
     client = server.browser(signed_in=False)
-    assert client.get(SESSION).json() == {"signed_in": False, "username": None}
+    assert client.get(SESSION).json() == {"signed_in": False, "username": None, "default_password": False}
     assert client.get(DATA).status_code == 401
 
     response = client.post(SESSION, json=ACCOUNT, headers=WEB)
-    assert response.json() == {"signed_in": True, "username": "admin"}
+    assert response.json() == {"signed_in": True, "username": "admin", "default_password": True}
     cookie = response.headers["set-cookie"]
     assert cookie.startswith(f"{COOKIE_NAME}=") and "HttpOnly" in cookie and "samesite=strict" in cookie.lower()
     assert "Path=/" in cookie and f"Max-Age={90 * 24 * 3600}" in cookie
@@ -270,7 +271,7 @@ def test_changing_the_password_signs_out_every_other_device(server):
     old = here.cookies[COOKIE_NAME]
     response = here.put(f"{SESSION}/account", headers=WEB, json={
         "current_password": "admin", "username": "collector", "new_password": "a-new-password"})
-    assert response.json() == {"signed_in": True, "username": "collector"}
+    assert response.json() == {"signed_in": True, "username": "collector", "default_password": False}
     assert here.get(DATA).json()["name"] == "collector" and there.get(DATA).status_code == 401
     assert server.store.verify(old) is None
     client = server.browser(signed_in=False)
@@ -304,3 +305,24 @@ def test_an_account_from_the_environment_cannot_be_changed_here(server, monkeypa
     monkeypatch.setenv("OPENYUGI_ADMIN_USERNAME", "admin")
     response = client.put(f"{SESSION}/account", headers=WEB, json={"current_password": "admin", "username": "x"})
     assert response.status_code == 409 and response.json()["code"] == "account_managed"
+
+
+def test_the_default_password_is_reported_until_it_is_changed(server, monkeypatch):  # noqa: F811
+    client = server.browser(signed_in=False)
+    assert client.get(SESSION).json()["default_password"] is False  # not told to strangers
+    client = server.browser()
+    assert client.get(SESSION).json()["default_password"] is True
+    changed = client.put(f"{SESSION}/account", headers=WEB, json={
+        "current_password": "admin", "username": "admin", "new_password": "a-new-password"})
+    assert changed.json()["default_password"] is False and client.get(SESSION).json()["default_password"] is False
+
+
+def test_two_servers_on_one_machine_keep_their_sessions(server):  # noqa: F811
+    browser = server.browser(signed_in=False, base_url="http://localhost:8080")
+    for port in (8080, 8081):  # browsers send the cookies of all ports of a host
+        assert browser.post(f"http://localhost:{port}{SESSION}", json=ACCOUNT, headers=WEB).status_code == 200
+    assert len(browser.cookies) == 2 and len(server.store.list()) == 2
+    for port in (8080, 8081):
+        assert browser.get(f"http://localhost:{port}{SESSION}").json()["signed_in"] is True
+    browser.delete(f"http://localhost:8080{SESSION}", headers=WEB)
+    assert browser.get(f"http://localhost:8081{SESSION}").json()["signed_in"] is True

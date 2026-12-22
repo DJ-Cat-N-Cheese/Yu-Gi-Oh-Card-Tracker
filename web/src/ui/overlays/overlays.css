@@ -17,6 +17,8 @@
 .dialog-head h2 { flex: 1; min-width: 0; font-size: var(--t-bar); }
 .dialog-head .btn { margin: -6px -8px -6px 0; }
 .dialog-head--bare { position: absolute; right: 20px; top: 22px; z-index: 1; }
+/* A form inside a window goes on with the distances of the window. */
+.dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
 
 /* On a phone: a sheet from below that can be dragged away. */

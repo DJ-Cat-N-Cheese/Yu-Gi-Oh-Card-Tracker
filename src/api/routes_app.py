@@ -6,9 +6,11 @@ reads the manifest again.
 """
 
 import hashlib
+import logging
 import os
 from typing import Any, List, Tuple
 
+import requests
 from fastapi import Header, Path, Query
 from fastapi.responses import Response
 from pydantic import ValidationError
@@ -25,6 +27,7 @@ from src.services.pricing_service import pricing_service
 from src.services.search_service import search_service
 from src.services.ygo_api import ygo_service
 
+logger = logging.getLogger(__name__)
 router = make_router("app")
 data = app_data.AppData(ygo_service, pricing_service)
 
@@ -72,7 +75,12 @@ async def _current_catalog(version: str) -> app_data.CatalogData:
 @router.get("/app/manifest", response_model=Manifest)
 async def get_manifest(response: Response) -> Any:
     response.headers["Cache-Control"] = "no-store"
-    catalog, prices = await data.catalog(), await data.prices()
+    try:
+        catalog, prices = await data.catalog(), await data.prices()
+    except (OSError, requests.RequestException) as error:  # a new installation without internet
+        logger.warning("There is no card catalog, and it could not be loaded: %s", error)
+        raise ApiError(503, "There is no card catalog on this server yet, and it could not be loaded. Connect the "
+                            "server to the internet and try again.", "no_catalog") from error
     return {
         "server_id": app_data.SERVER_ID,
         "catalog": {"version": catalog.version, "cards": len(catalog.card_ids), "printings": len(catalog.variants),

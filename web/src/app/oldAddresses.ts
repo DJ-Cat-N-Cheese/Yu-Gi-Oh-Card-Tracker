@@ -10,7 +10,8 @@ const RENAMED: Record<string, string> = {
 
 /** The new address, or undefined if `address` is still right. */
 export function newAddress(address: string): string | undefined {
-  const url = new URL(address, "http://local");
+  const url = parse(address);
+  if (!url) return "/";
   const query = url.searchParams;
   const path = url.pathname.length > 1 ? url.pathname.replace(/\/+$/, "") : "/";
 
@@ -19,9 +20,9 @@ export function newAddress(address: string): string | undefined {
     query.delete(name);
     return value || undefined;
   };
-  const at = (...parts: string[]): string => {
+  const at = (...parts: (string | undefined)[]): string => {
     const rest = query.toString();
-    return parts.join("/") + (rest ? `?${rest}` : "") + url.hash;
+    return parts.filter(Boolean).join("/") + (rest ? `?${rest}` : "") + url.hash;
   };
 
   if (path === "/login" || path === "/login/callback") {
@@ -31,22 +32,33 @@ export function newAddress(address: string): string | undefined {
   const renamed = RENAMED[path];
   if (renamed) return at(renamed);
   if (path === "/storage" && query.has("location")) {
-    const location = take("location");
-    return location ? at("/storage", encodeURIComponent(location)) : at("/storage");
+    return at("/storage", part(take("location") ?? ""));
   }
   if (path === "/decks" && (query.has("deck") || query.has("group") || query.has("folder"))) {
     const deck = take("deck")?.replace(/\.ydk$/i, "");
     const folder = [take("group"), take("folder")].find(Boolean);
-    if (deck) return at("/decks", ...(folder ? folder.split("/") : []).map(encodeURIComponent), encodeURIComponent(deck));
+    if (deck && part(deck)) return at("/decks", ...(folder?.split("/") ?? []).map(part), part(deck));
     if (folder) query.set("in", folder);
     return at("/decks");
   }
   if (path === "/purchases") {
-    const order = take("order");
-    return order ? at("/money/purchases", encodeURIComponent(order)) : at("/money/purchases");
+    return at("/money/purchases", part(take("order") ?? ""));
   }
   return undefined;
 }
+
+/** Undefined for `//` and the like, which a browser takes for the name of another server. */
+function parse(address: string): URL | undefined {
+  try {
+    const url = new URL(address, "http://local");
+    return url.host === "local" ? url : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A name as a part of a path. `.` and `..` would be steps in it, also when they are encoded, so they stay out. */
+const part = (name: string): string | undefined => (/^\.{0,2}$/.test(name) ? undefined : encodeURIComponent(name));
 
 /** A path on this server, else the start page. Browsers drop tabs and line breaks in addresses, so they go first. */
 export function localPath(next: string | null): string {

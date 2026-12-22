@@ -22,7 +22,7 @@ ACCOUNT = {"username": "admin", "password": "admin"}
 
 @pytest.fixture
 def server(tmp_path, monkeypatch):
-    for name in ("OPENYUGI_ADMIN_USERNAME", "OPENYUGI_ADMIN_PASSWORD_HASH", "OPENYUGI_ALLOWED_ORIGINS",
+    for name in ("OPENYUGI_ADMIN_USERNAME", "OPENYUGI_ADMIN_PASSWORD_HASH", "OPENYUGI_ALLOWED_ORIGINS", "OPENYUGI_ALLOWED_HOSTS",
                  "OPENYUGI_SECURE_COOKIES"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(auth_service, "config_manager", ConfigManager(str(tmp_path / "config.json")))

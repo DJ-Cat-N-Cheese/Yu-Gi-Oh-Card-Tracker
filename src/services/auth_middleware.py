@@ -16,7 +16,7 @@ from src.core.audit import audit
 from src.services.api_key_service import ApiKeyRecord, api_key_auth_limiter, api_key_service, scope_allows
 from src.services.auth_service import auth_service
 from src.web import security, sessions
-from src.web.session_cookie import cookie_header, sets_session_cookie
+from src.web.session_cookie import cookie_header, session_token, sets_session_cookie
 
 
 # Everything that holds data. All other addresses are the web app's own files, which are public.
@@ -103,7 +103,7 @@ def key_principal(record: ApiKeyRecord) -> Principal:
 
 async def session_principal(connection: HTTPConnection) -> tuple[Principal | None, bool]:
     """The signed-in user of the request's cookie, and whether to send the cookie again."""
-    token = connection.cookies.get(sessions.COOKIE_NAME)
+    token = session_token(connection)
     verified = await asyncio.to_thread(sessions.session_store.verify, token) if token else None
     if verified is None:
         return None, False
@@ -124,7 +124,9 @@ class AuthenticationMiddleware:
         self.app = app
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope['type'] == 'websocket':
+        if scope['type'] in {'http', 'websocket'} and not security.host_allowed(HTTPConnection(scope).headers):
+            await security.refuse_host(scope, receive, send)
+        elif scope['type'] == 'websocket':
             await self._websocket(scope, receive, send)
         elif scope['type'] != 'http' or is_public_path(scope['path']):
             await self.app(scope, receive, send)
@@ -144,7 +146,8 @@ class AuthenticationMiddleware:
             await response(scope, receive, send)
             return
         if request.method.upper() not in READ_METHODS and not security.is_same_site_change(request.headers):
-            response = json_error(403, 'This change did not come from the OpenYuGi page', code='cross_site')
+            security.log_refused_origin(request.headers)
+            response = json_error(403, security.CROSS_SITE_MESSAGE, code='cross_site')
             await response(scope, receive, send)
             return
         if public:
@@ -163,9 +166,9 @@ class AuthenticationMiddleware:
             return
 
         async def send_with_cookie(message: Message) -> None:
-            if message['type'] == 'http.response.start' and not sets_session_cookie(message):
-                token = request.cookies[sessions.COOKIE_NAME]
-                MutableHeaders(scope=message).append('Set-Cookie', cookie_header(request, token))
+            if message['type'] == 'http.response.start' and not sets_session_cookie(message, request):
+                cookie = cookie_header(request, session_token(request) or '')
+                MutableHeaders(scope=message).append('Set-Cookie', cookie)
             await send(message)
 
         source = 'ui' if security.is_web_client(request.headers) else 'api'
