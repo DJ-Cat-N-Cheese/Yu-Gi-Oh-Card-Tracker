@@ -38,6 +38,8 @@ export interface CardTileProps {
   select?: { checked: boolean; onChange: (checked: boolean) => void } | undefined;
   /** A press does this instead of opening the card, which a button on the picture does then. `label` says what: "Add ...". */
   press?: { label: string; run: () => void } | undefined;
+  /** A plus on the picture that leads to adding this one. `label` says what: "Add ...". */
+  add?: { label: string; to: string } | undefined;
   onHold?: ((element: HTMLElement) => void) | undefined;
   /** From `useDrag`, where the tile can be put somewhere else. */
   drag?: HTMLAttributes<HTMLElement> & { ref?: RefCallback<HTMLElement> };
@@ -46,7 +48,7 @@ export interface CardTileProps {
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, onHold, drag, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, add, onHold, drag, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
@@ -80,6 +82,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
       ) : (
         <Link className="tile-open" to={to} grows draggable={false}>{inside}</Link>
       )}
+      {add && !select && <Link className="tile-add" to={add.to} aria-label={add.label} data-tip="Add a copy"><Icon name="plus" /></Link>}
       <span className="meta">
         {count === 0 && <span className="sr">Not owned</span>}
         {rarity && <RarityStamp rarity={rarity} />}

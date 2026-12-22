@@ -30078,6 +30078,9 @@
           "decks": {
             "$ref": "#/components/schemas/DeckChoices"
           },
+          "sets": {
+            "$ref": "#/components/schemas/SetListChoices"
+          },
           "recent_storages": {
             "anyOf": [
               {
@@ -34093,6 +34096,43 @@
           "cards"
         ],
         "title": "SetDetailResponse"
+      },
+      "SetListChoices": {
+        "properties": {
+          "size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "large",
+                  "small"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size",
+            "description": "How large the covers are"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "pattern": "^-?[a-z_]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort",
+            "description": "Name of the order, with a minus for descending"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SetListChoices"
       },
       "SettingsResponse": {
         "properties": {

@@ -7888,6 +7888,7 @@ export interface components {
             owned_from?: ("open" | "all" | "none") | null;
             cards?: components["schemas"]["CardListChoices"];
             decks?: components["schemas"]["DeckChoices"];
+            sets?: components["schemas"]["SetListChoices"];
             /**
              * Recent Storages
              * @description Where cards were moved last, the newest first
@@ -9321,6 +9322,19 @@ export interface components {
             };
             /** Cards */
             cards: unknown[];
+        };
+        /** SetListChoices */
+        SetListChoices: {
+            /**
+             * Size
+             * @description How large the covers are
+             */
+            size?: ("large" | "small") | null;
+            /**
+             * Sort
+             * @description Name of the order, with a minus for descending
+             */
+            sort?: string | null;
         };
         /** SettingsResponse */
         SettingsResponse: {
