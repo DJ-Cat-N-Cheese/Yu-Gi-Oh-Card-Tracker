@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "../storage/helpers";
 
 const main = (page: Page) => page.locator("main");
@@ -73,6 +73,16 @@ test("Undo takes back what was added; a refused addition says so and does not st
   await page.unroute("**/batch?*");
   await main(page).getByRole("button", { name: "Try again" }).click();
   await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: - - x2"]);
+});
+
+test("the storage chosen for new copies is deleted on another device: the page says so", async ({ page }) => {
+  const file = await stored(page, "Gone box", [{ name: "Blue" }]);
+  await openSignedIn(page, "/add?q=azure%20wizard%2024&storage=Blue");
+  const place = main(page).locator(".add-new-place");
+  await expect(place).toHaveText("Blue");
+  await change(page, "DELETE", `/collections/${encodeURIComponent(file)}/storage/Blue`, undefined);
+  await expect(page.getByText("'Blue' was deleted. New copies now go to no storage.")).toBeVisible();
+  await expect(place).toHaveText("No storage");
 });
 
 test("new copies: language, condition, 1st edition, storage and another collection", async ({ page }) => {

@@ -7,6 +7,7 @@ import type { components } from "../../api/schema";
 import { collectionQuery } from "../../data/catalog";
 import { takeChange, useCollectionChange } from "../../data/collectionChange";
 import { BEST_KNOWN } from "../../data/copies";
+import { useGoneStorage } from "../../data/goneStorage";
 import { groupOf, idOfPrinting, type Library, printingName, printingWithId } from "../../data/library";
 import { collectionName, useOpenCollection } from "../../data/openCollection";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
@@ -85,6 +86,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
   const collection = useQuery({ ...collectionQuery(into.value), enabled: !into.problem });
   const storages = collection.data?.storages ?? [];
   const storage = storages.some(({ name }) => name === place) ? place : "";
+  const gone = useGoneStorage(into.value, collection.data?.storages, place || null);
   const add = useCollectionChange<Addition>({
     send: ({ file: filename, body }, once) =>
       takeChange(take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename }, query: { response: "summary" } }, body, headers: once }))),
@@ -136,7 +138,7 @@ function AddCopyForm({ library, file, card, printing, id, onBusy, onDone }: AddC
       <Select label="Condition" value={condition} onChange={(event) => setCondition(event.target.value)}>
         {vocabulary.conditions.map((one) => <option key={one.id} value={one.id}>{one.label}</option>)}
       </Select>
-      <Select label="Storage" value={storage} error={collection.error ? `The storages could not be loaded. ${messageOf(collection.error)}` : undefined} onChange={(event) => setPlace(event.target.value)}>
+      <Select label="Storage" value={storage} hint={gone && `'${gone}' was deleted`} error={collection.error ? `The storages could not be loaded. ${messageOf(collection.error)}` : undefined} onChange={(event) => setPlace(event.target.value)}>
         <option value="">No storage</option>
         {storages.map(({ name }) => <option key={name} value={name}>{name}</option>)}
       </Select>

@@ -8,6 +8,7 @@ import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { textsQuery } from "../../data/catalog";
 import { useChoice } from "../../data/choice";
+import { preferencesQuery } from "../../data/preferences";
 import { FILTER_LABELS } from "../../data/query/filter";
 import { cardsOf, type Item, itemsQuery, rarityOf, type ScanSession, sessionQuery, useScanNews } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -52,7 +53,8 @@ export function Component() {
   const session = useQuery(sessionQuery);
   const items = useQuery(itemsQuery);
   const target = useTarget();
-  const arrived = useArrived(!target.arrived);
+  const preferences = useQuery(preferencesQuery); // pictures or a list, chosen last
+  const arrived = useArrived(!target.arrived, preferences.isPending, target.library?.prices === "loading");
   const save = useSave();
   const back = <ButtonLink to="/scan"><Icon name="camera" />Scan more</ButtonLink>;
   if (session.data && items.data && (arrived || items.data.length === 0)) return items.data.length > 0 ? <All save={save} session={session.data} items={items.data} target={target} /> : (

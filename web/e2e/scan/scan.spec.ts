@@ -573,22 +573,41 @@ test("thirty equal cards are a number, in the list and in Review; one step takes
   await expect.poll(async () => (await items(page)).filter(({ state }) => state === "ready").length).toBe(31);
 });
 
-test("a storage the other collection lacks: the message leads to the choice", async ({ page }) => {
+test("a storage the other collection lacks is asked about before the cards are saved", async ({ page }) => {
   const file = await emptySession(page, "Storages", ["Red Box"]);
   await change(page, "PATCH", "/scan/session", { defaults: { storage: "Red Box" } });
   await scanned(page, { number: 60 }, { number: 61 });
   const other = await emptyCollection(page, "No storages");
   await change(page, "PATCH", "/scan/session", { collection: other, defaults: { storage: null } });
   await page.goto("/scan");
-  await page.getByRole("button", { name: "Save 2 cards" }).click();
-  await page.getByRole("button", { name: "Choose a storage" }).click();
-  const dialog = page.getByRole("dialog", { name: "Change 2 cards" });
-  await dialog.getByLabel("Storage").selectOption({ label: "No storage" });
-  await dialog.getByRole("button", { name: "Change", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Choose a storage" })).toBeHidden();
+  const question = page.getByLabel("has no storage 'Red Box'. Put its cards in");
+  await question.selectOption({ label: "No storage" });
+  await expect(question).toBeHidden();
   await page.getByRole("button", { name: "Save 2 cards" }).click();
   await expect.poll(() => copiesIn(page, other)).toBe(2);
   expect(await copiesIn(page, file)).toBe(0);
+});
+
+test("cards that wait follow a storage to its new name, and ask when it was deleted", async ({ page }) => {
+  const file = await emptySession(page, "Moving house", ["Red Box", "Blue Box"]);
+  const storage = (name: string) => `/collections/${encodeURIComponent(file)}/storage/${encodeURIComponent(name)}`;
+  await change(page, "PATCH", "/scan/session", { defaults: { storage: "Red Box" } });
+  await scanned(page, { number: 60 }, { number: 61, shows: "editionUnclear" });
+  await page.goto("/scan/session");
+  await expect(page.getByRole("button", { name: /^Save 1 of 2/ })).toBeVisible();
+  await change(page, "PATCH", storage("Red Box"), { name: "Green Box" });
+  await expect.poll(async () => (await items(page)).map((item) => item.storage)).toEqual(["Green Box", "Green Box"]);
+  const question = page.getByLabel(/has no storage/);
+  await expect(question).toBeHidden();
+  await change(page, "DELETE", storage("Green Box"), undefined);
+  await expect(question).toBeVisible();
+  await question.selectOption("Blue Box");
+  await expect.poll(async () => (await items(page)).map((item) => item.storage)).toEqual(["Blue Box", "Blue Box"]); // also the one with a question
+  await expect(question).toBeHidden();
+  await page.getByRole("button", { name: /^Save 1 of 2/ }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(1);
+  const session = (await (await page.request.get("/api/v1/scan/session")).json()) as { settings: { defaults: { storage: string } } };
+  expect(session.settings.defaults.storage).toBe("Blue Box");
 });
 
 test("One more works again when the unreadable card is taken away", async ({ page }) => {
