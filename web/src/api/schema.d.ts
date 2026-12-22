@@ -10336,6 +10336,13 @@ export interface components {
              * @description Whether the Cardmadillo of the logo comes by now and then; unset counts as yes
              */
             guest?: boolean | null;
+            /**
+             * Choices
+             * @description What the pages remember besides, by page and choice, such as `storages.sort`. Only the page knows what a value means
+             */
+            choices?: {
+                [key: string]: boolean | number | string | string[] | null;
+            };
         };
         /** PrefixRename */
         PrefixRename: {
