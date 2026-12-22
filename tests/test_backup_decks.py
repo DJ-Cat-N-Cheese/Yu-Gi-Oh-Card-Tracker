@@ -75,3 +75,24 @@ def test_a_file_that_vanishes_does_not_end_a_backup(library, tmp_path, monkeypat
     assert gone not in decks and {"decks/A.ydk", "decks/C.ydk"} <= set(decks)
     assert gone not in [entry["path"] for entry in manifest["files"]]
     assert backup_service.verify_bundle(str(tmp_path / "out" / "b.zip"))["files"] == len(manifest["files"])
+
+
+@pytest.mark.skipif(os.sep == "\\", reason="no such name on Windows")
+def test_a_name_that_cannot_be_restored_is_left_out_and_told(library, tmp_path):
+    library.add_deck(Deck(main=[1]), "A")
+    (tmp_path / "data" / "decks" / "odd\\name.ydk").write_text("#main\n1\n")
+    manifest, decks = export(tmp_path)
+    assert [entry["path"] for entry in manifest["left_out"]] == ["decks/odd\\name.ydk"]
+    assert backup_service.left_out_files(str(tmp_path / "data")) == manifest["left_out"]
+    restored = tmp_path / "restored"
+    assert backup_service.restore_bundle(str(tmp_path / "out" / "b.zip"), str(restored))["verified"]
+    assert (restored / "decks" / "A.ydk").exists()
+
+
+def test_two_names_that_are_one_on_a_mac_do_not_spoil_a_backup(library, tmp_path, monkeypatch):
+    library.add_deck(Deck(main=[1]), "A")
+    path = str(tmp_path / "data" / "decks" / "A.ydk")
+    monkeypatch.setattr(backup_service, "iter_data_files", lambda *a, **k: [("decks/A.ydk", path), ("decks/a.ydk", path)])
+    manifest, decks = export(tmp_path)
+    assert [entry["path"] for entry in manifest["left_out"]] == ["decks/a.ydk"]
+    backup_service.verify_bundle(str(tmp_path / "out" / "b.zip"))

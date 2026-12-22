@@ -133,8 +133,9 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
-  Collections, their changelogs, purchases and imports are copied at one moment, so a change is in the
-  bundle completely or not at all; pictures follow afterwards.
+  Collections, their changelogs, purchases, imports and decks are copied at one moment, so a change is in
+  the bundle completely or not at all; pictures follow afterwards. A file whose name no restore would accept
+  (for example with a backslash) is left out; the page, the CLI, the history and `left_out` in the manifest name it.
 - **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,

@@ -385,6 +385,11 @@ def backup_card() -> None:
                     ui.notify('Run the catalog overlay migration first: ' + '; '.join(problems),
                               type='warning', multi_line=True)
                     return
+                left_out = await io_bound(backup_service.left_out_files, 'data', include_images.value)
+                if left_out:
+                    named = ', '.join(entry['path'] for entry in left_out[:5]) + (', …' if len(left_out) > 5 else '')
+                    ui.notify(f'Not in the backup because of their names: {named}. Rename them and download again.',
+                              type='warning', multi_line=True, timeout=0, close_button=True)
                 ui.notify('Preparing the backup; the download starts when it is ready.', type='info')
                 ui.download(f'/api/v1/backup/export?images={"true" if include_images.value else "false"}')
 

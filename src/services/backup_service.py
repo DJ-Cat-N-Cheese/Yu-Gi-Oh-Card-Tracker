@@ -293,6 +293,21 @@ def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
     return copied
 
 
+def _why_not(rel: str, taken: Dict[str, str]) -> Optional[str]:
+    """Why a restore would refuse the whole bundle because of this file name. ``taken``: names by :func:`path_key`."""
+    if not _safe_rel(rel):
+        return "its name has a character that not every system can store"
+    other = taken.setdefault(path_key(rel), rel)
+    return None if other == rel else f"on many systems it has the same name as {other}"
+
+
+def left_out_files(data_dir: str = "data", include_images: bool = True) -> List[Dict[str, str]]:
+    """The files a backup would leave out because of their names: ``path`` and ``reason``."""
+    taken: Dict[str, str] = {}
+    reasons = ((rel, _why_not(rel, taken)) for rel, _path in iter_data_files(data_dir, include_images))
+    return [{"path": rel, "reason": reason} for rel, reason in reasons if reason]
+
+
 def export_bundle(output_path: str, data_dir: str = "data", include_images: bool = True,
                   check_overlay: bool = True, overlay_service: Any = None,
                   allow_pending_migration: bool = False) -> Dict[str, Any]:
@@ -300,7 +315,8 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
 
     Refused while a language's overlay migration is not ``done``, unless
     ``allow_pending_migration``: the bundle then carries the unmigrated ``card_db*.json``
-    as they are, and the instance it is restored on runs the migration (#612)."""
+    as they are, and the instance it is restored on runs the migration (#612).
+    ``left_out`` in the manifest names files whose names no restore would accept."""
     if not os.path.isdir(data_dir):
         raise BackupError(f"No data folder at {data_dir}")
     statuses = overlay_migration_statuses(data_dir, overlay_service) if check_overlay else {}
@@ -314,6 +330,8 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
     tmp = output_path + ".tmp"
     entries: List[Dict[str, Any]] = []
     files: Dict[str, str] = {}
+    left_out: List[Dict[str, str]] = []
+    taken: Dict[str, str] = {}
     staging = tempfile.mkdtemp(prefix=".openyugi-backup-", dir=os.path.dirname(os.path.abspath(output_path)))
     ours = (os.path.abspath(output_path), os.path.abspath(tmp))
     try:
@@ -322,6 +340,11 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
                 and os.path.abspath(path) not in ours and not os.path.abspath(path).startswith(staging + os.sep))
         with zipfile.ZipFile(tmp, "w", allowZip64=True) as bundle:
             for rel, path in chain(together, rest):
+                reason = _why_not(rel, taken)
+                if reason:
+                    logger.warning("%r is not in the backup: %s", rel, reason)
+                    left_out.append({"path": rel, "reason": reason})
+                    continue
                 compress = zipfile.ZIP_STORED if rel.lower().endswith((".jpg", ".jpeg", ".png", ".webp", ".gz", ".zip", ".pt", ".onnx")) \
                     else zipfile.ZIP_DEFLATED
                 try:
@@ -349,6 +372,7 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
                 "counts": entity_counts(files),
                 "total_bytes": sum(e["size"] for e in entries),
                 "files": entries,
+                "left_out": left_out,
                 # Languages not "done" migrate on the instance the bundle is restored on.
                 "overlay_migration": statuses,
                 "excluded": sorted(SECRET_NAMES | LOCAL_ONLY_DIRS | LOCAL_ONLY_FILES)
