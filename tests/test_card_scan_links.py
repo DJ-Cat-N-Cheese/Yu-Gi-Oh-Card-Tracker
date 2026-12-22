@@ -682,7 +682,9 @@ def test_r3_02_without_the_line_of_the_undo_a_link_is_unclear_and_never_sold(sto
 @pytest.mark.parametrize("code, language, right", [
     ("IOC-SE1", "EN", True), ("IOC-SE4", "EN", True), ("TAMA-IN051", "EN", True),
     ("LOB-G001", "EN", False), ("LOB-S001", "EN", False), ("LOB-SP001", "EN", False), ("LOB-DE001", "EN", False),
-    ("LOB-E001", "EN", True), ("LOB-E001", "DE", False), ("LOB-G001", "DE", True), ("LOB-KR001", "KR", True)])
+    ("LOB-E001", "EN", True), ("LOB-E001", "DE", False), ("LOB-G001", "DE", True), ("LOB-KR001", "KR", True),
+    *((code, language, language == "DE") for language in ("DE", "EN") for code in (
+        "LDK2-GJ15", "LDK2-GJ19", "LDK2-GY01", "L5DD-GC23", "L5DD-GC31", "LEDD-GA22", "MVP1-GG09", "DCR-GEN047", "DCR-GEN048"))])
 def test_r2_05_letters_that_are_part_of_the_number_are_no_region(code, language, right):
     assert (module.contradiction(None, {"set_code": code, "language": language}) is None) == right
     if code[4:6] in ("SE", "IN"):
