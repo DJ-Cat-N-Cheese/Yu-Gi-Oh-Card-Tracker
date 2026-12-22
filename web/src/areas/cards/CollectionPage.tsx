@@ -6,7 +6,7 @@ import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
-import { type Library, printingName } from "../../data/library";
+import { idOfPrinting, type Library, printingName } from "../../data/library";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import { activeFilters, clearFilter, type Filter, FILTER_LABELS, filterOptions, resetFilters } from "../../data/query/filter";
@@ -139,7 +139,7 @@ function CardsWall({ library, result, view }: { library: Library; result: Result
         const image = view === "printings" ? (printings.image[printing] ?? images[0]) : images[0];
         return (
           <CardTile
-            key={view === "cards" ? `card ${card}` : printing}
+            key={view === "cards" ? cards.id[card] : `${cards.id[card]} ${idOfPrinting(library, printing)}`}
             name={cards.name[card]!}
             to={cardAddress(cards.id[card]!, printing < 0 ? undefined : printingName(library, printing), view === "cards" ? "card" : "printing")}
             picture={image === undefined ? undefined : cardPicture(image)}

@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownCollection, type TestCopy } from "./helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownCollection, type TestCopy } from "./helpers";
 
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
 const WIZARD: TestCopy = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", language: "EN", condition: "Near Mint", first_edition: false };
@@ -11,11 +11,6 @@ const open = async (page: Page) => {
   await openSignedIn(page, "/cards/1024");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Azure Wizard 24");
 };
-function later(): { promise: Promise<void>; resolve: () => void } {
-  const waiting: { resolve?: () => void } = {};
-  const promise = new Promise<void>((resolve) => (waiting.resolve = resolve));
-  return { promise, resolve: () => waiting.resolve?.() };
-}
 
 test.describe("Collection", () => {
   test("shows what is owned, with marks and both numbers", async ({ page }) => {
@@ -99,7 +94,7 @@ test.describe("Collection", () => {
       await wait;
       await route.continue();
     });
-    await openSignedIn(page, "/cards");
+    await openSignedIn(page, "/cards?owned=all"); // with long figures
     await expect(page.getByRole("status").filter({ hasText: "Loading your cards" })).toBeAttached();
     await page.locator(".loading").evaluate((element) => Promise.all(element.getAnimations().map((one) => one.finished)));
     const place = await page.locator(".bone--card").first().boundingBox();
@@ -148,7 +143,13 @@ test.describe("Card", () => {
     const sent: unknown[] = [];
     page.on("request", (request) => request.method() === "PATCH" && request.url().endsWith("entries?response=summary") && sent.push(request.postDataJSON()));
     const more = copies(page).getByRole("button", { name: "One more" });
-    for (let press = 0; press < 3; press += 1) await more.click();
+    // In the page itself: on a busy machine three clicks from here can be further apart than the page waits.
+    await more.evaluate(async (button: HTMLElement) => {
+      for (let press = 0; press < 3; press += 1) {
+        button.click();
+        await new Promise(requestAnimationFrame);
+      }
+    });
     await expect(page.getByRole("tab", { name: "My copies 4" })).toBeVisible();
     expect(sent).toMatchObject([{ entry: { expected_quantity: 1 }, changes: { quantity: 4 } }]);
   });
@@ -311,7 +312,7 @@ test.describe("Card", () => {
     await page.keyboard.press("F6");
     await page.keyboard.press("Enter");
     await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
-    await expect(page.locator(".toast")).toContainText("Undone");
+    await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
 
     await add();
     await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();

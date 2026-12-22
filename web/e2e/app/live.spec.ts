@@ -10,9 +10,12 @@ const nameOf = (file: string) => file.replace(".json", "");
 
 test("two pages and an agent change the same collection, and everybody sees everything", async ({ page, context }) => {
   const file = await ownCollection(page, "Shared", [COPY]);
-  await openSignedIn(page, "/dev/components?part=library");
   const other = await context.newPage();
-  await other.goto("/dev/components?part=library"); // the same browser, so it is signed in; signing in again would end the session of the first page
+  // Before its channel is open, a page rightly loads again what it may have missed.
+  const hears = [page, other].map(async (each) => (await each.waitForEvent("websocket")).waitForEvent("framereceived"));
+  await openSignedIn(page, "/dev/components?part=library");
+  await other.goto("/dev/components?part=library");
+  await Promise.all(hears);
   for (const each of [page, other]) await expect(figures(each)).toContainText("1 copy");
   let loaded = 0;
   for (const each of [page, other]) each.on("request", (request) => void (loaded += request.url().endsWith("/compact") ? 1 : 0));
