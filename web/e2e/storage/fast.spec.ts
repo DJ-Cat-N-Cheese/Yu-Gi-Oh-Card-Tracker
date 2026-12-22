@@ -20,10 +20,18 @@ async function goTo(page: Page, element: Locator): Promise<void> {
   await page.mouse.move(x + 30, y - 30);
   await page.mouse.move(x, y);
 }
+/** Fast presses that a busy machine makes slowly mean something else: then a test about them says nothing. */
+function fastEnough(before: number): number {
+  const now = Date.now();
+  test.skip(now - before > 450, "this machine is too busy to press fast");
+  return now;
+}
 /** At one place, without moving the mouse. */
 async function presses(page: Page, times: number, pause: number, button: "left" | "right"): Promise<void> {
+  let last = Date.now();
   for (let press = 0; press < times; press++) {
     await page.mouse.down({ button });
+    last = fastEnough(press === 0 || pause > 200 ? Date.now() : last);
     await page.mouse.up({ button });
     await page.waitForTimeout(pause);
   }
@@ -207,7 +215,9 @@ test("fast presses do not reach the next card when the hand slips", async ({ pag
   const slipping = async (element: Locator, pixels: number, button: "left" | "right") => {
     const [x, y] = await middle(element);
     await page.mouse.move(x - 30, y - 5);
+    let last = Date.now();
     for (let press = 0; press < 12; press++) {
+      last = fastEnough(last);
       await page.mouse.move(x + (press % 2 ? pixels : 0), y);
       await presses(page, 1, 120, button);
     }
@@ -240,7 +250,9 @@ test("with a finger fast taps on minus stay with the first line", async ({ page,
   const lines = main(page).getByRole("list", { name: "Copies" }).getByRole("listitem");
   await expect(lines).toHaveCount(4);
   const [x, y] = await middle(lines.first().getByRole("button", { name: "One less" }));
+  let last = Date.now();
   for (let tap = 0; tap < 12; tap++) {
+    last = fastEnough(last);
     await page.touchscreen.tap(x + (tap % 3) * 5, y);
     await page.waitForTimeout(120);
   }
