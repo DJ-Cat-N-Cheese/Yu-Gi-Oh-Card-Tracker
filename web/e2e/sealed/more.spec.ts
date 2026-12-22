@@ -158,7 +158,8 @@ test("the photo of an old storage comes along; a picture is replaced, removed an
   await menu("Change picture");
   await dialog(page).getByRole("button", { name: "Remove picture" }).click();
   await expect(page.locator(`.sealed-tile img[src*="/image?v="]`)).toHaveCount(0);
-  await page.getByRole("button", { name: "Undo" }).last().click();
+  await expect(page.getByRole("region", { name: "Messages" }).getByText("Removed the picture of Old Display")).toBeVisible();
+  await undo(page).click();
   await expect(shown).toHaveAttribute("src", /\/image\?v=/);
   await menu("Change picture");
   await expect(dialog(page).getByRole("img", { name: "The present one" })).toBeVisible();
