@@ -16,11 +16,13 @@ interface PageProps {
   actions?: ReactNode;
   /** A column of its own on the left, e.g. the picture of a card. On a phone it comes first. */
   beside?: ReactNode;
+  /** On a phone the content starts at the top: the title is only read out, and the actions take part in its order. */
+  bare?: boolean;
   children?: ReactNode;
 }
 
 /** The frame of every page: its title in the browser tab, its heading, its main actions. */
-export function Page({ title, intro, actions, beside, children }: PageProps) {
+export function Page({ title, intro, actions, beside, bare = false, children }: PageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (!focusWanted) return;
@@ -40,7 +42,7 @@ export function Page({ title, intro, actions, beside, children }: PageProps) {
       {children}
     </>
   );
-  if (!beside) return <div className="page">{main}</div>;
+  if (!beside) return <div className={bare ? "page page--bare" : "page"}>{main}</div>;
   return (
     <div className="page page--beside">
       <div className="page-beside">{beside}</div>
