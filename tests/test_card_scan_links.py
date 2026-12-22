@@ -740,12 +740,15 @@ def stacks_of(pm):
 
 def test_correcting_the_printing_keeps_scan_cost_and_dates_and_can_be_undone(store, scans, env):  # noqa: F811
     [scan] = scans(entry(2, **BOUGHT))
+    printing = store.get(scan["scan_id"])["printing"]
     change(env.pm, lambda c: edit_entry(c, ref(), {"condition": "Played"}, printing=RIGHT))
     assert list(stacks_of(env.pm)) == [("SDK-001", "Box")]
     right = stacks_of(env.pm)["SDK-001", "Box"]
     assert {name: getattr(right, name) for name in BOUGHT} == BOUGHT and (right.quantity, right.condition) == (2, "Played")
     assert key_of(store, scan) == rows(env.pm)[0]
+    assert store.get(scan["scan_id"])["printing"] == {**printing, "set_code": "SDK-001", "variant_id": key_of(store, scan).split("|")[1]}
     undo(env.pm)
+    assert store.get(scan["scan_id"])["printing"] == printing
     back = stacks_of(env.pm)["LOB-001", "Box"]
     assert {name: getattr(back, name) for name in BOUGHT} == BOUGHT and back.condition == "Near Mint"
     assert key_of(store, scan) == rows(env.pm)[0]
@@ -780,3 +783,12 @@ def test_a_batch_corrects_a_printing(client, store, scans, env):  # noqa: F811
         {"op": "edit", "entry": at("Box"), "changes": {}, "printing": {"set_code": "SDK-001", "rarity": "Ultra Rare", "image_id": 1}}]})
     assert answer.status_code == 200, answer.text
     assert ("SDK-001", "Box") in stacks_of(env.pm) and key_of(store, scan) == rows(env.pm)[0]
+
+
+def test_a_scan_shows_the_language_and_edition_its_copy_was_corrected_to(store, scans, env):  # noqa: F811
+    [scan] = scans(entry(1))
+    change(env.pm, lambda c: edit_entry(c, ref(), {"language": "DE", "first_edition": True}))
+    printing = store.get(scan["scan_id"])["printing"]
+    assert (printing["language"], printing["first_edition"]) == ("DE", True)
+    change(env.pm, lambda c: edit_entry(c, ref(language="DE", first_edition=True), {"storage_location": "Shelf"}))
+    assert store.get(scan["scan_id"])["printing"] == printing
