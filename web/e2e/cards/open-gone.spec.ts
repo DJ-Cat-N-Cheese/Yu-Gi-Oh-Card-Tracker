@@ -55,7 +55,7 @@ test("Undo of a merge goes back to the collection before it, however late the an
   await watch(page);
   await undo(page);
   await expect(toast(page, "Undone")).toContainText(`You are now in '${first}'.`);
-  expect(await seen(page)).toEqual([together, first]);
+  await expect.poll(() => seen(page)).toEqual([together, first]);
   await expect(toast(page, "was deleted")).toBeHidden(); // said once
 });
 
@@ -67,7 +67,7 @@ test("a second device goes on with the same one and says so", async ({ page }) =
   await watch(other);
   await undo(page);
   await expect(toast(other, `'${together}' was deleted. You are now in '${first}'.`)).toBeVisible();
-  expect(await seen(other)).toEqual([together, first]);
+  await expect.poll(() => seen(other)).toEqual([together, first]);
 });
 
 test("after a deletion the one before is open here and on the other device, which was closed meanwhile", async ({ page, context }) => {
@@ -169,6 +169,6 @@ test("a second device never shows another collection while one is renamed", asyn
   await change(page, "POST", `${pathOf(old)}/rename`, { new_name: now });
   await expect(open(page)).toHaveText(now);
   await page.waitForTimeout(500);
-  expect(await seen(page)).toEqual([nameOf(old), now]);
+  await expect.poll(() => seen(page)).toEqual([nameOf(old), now]);
   await expect(toast(page, "You are now in")).toBeHidden();
 });
