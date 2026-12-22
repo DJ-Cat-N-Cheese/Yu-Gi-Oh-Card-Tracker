@@ -54,7 +54,7 @@ export function Component() {
       isOld={isOld}
       band={{
         className: isEmpty ? "home-band home-band--empty" : "home-band",
-        before: isEmpty ? null : <Fan library={library} top={top} />,
+        before: <Fan library={library} top={top} />,
         below: (
           <>
             {!totals ? <Bone className="home-value-bone" /> : isEmpty ? (
@@ -104,7 +104,8 @@ function Fan({ library, top }: { library: Library | undefined; top: Result | und
   useEffect(() => {
     if (known) rememberFan(known);
   }, [known]);
-  const pictures = known ?? (last.length > 0 ? last : NO_PICTURES);
+  const pictures = known ?? last ?? NO_PICTURES;
+  if (pictures.length === 0) return null; // an empty collection
   return (
     <div className="home-fan" aria-hidden="true">
       {pictures.map((image, place) => <span key={place} className={`home-fan-${place}`}>{image !== undefined && <img key={image} src={cardPicture(image)} alt="" decoding="async" />}</span>)}

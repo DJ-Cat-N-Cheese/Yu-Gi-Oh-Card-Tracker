@@ -24,13 +24,14 @@ export function recent(): Recent {
 }
 
 const FAN = "openyugi-fan";
-/** The pictures at the top of Home when it was last open: they are asked for at once, not only when all cards are known. */
-export function lastFan(): number[] {
+/** The pictures at the top of Home when it was last open: they are asked for at once, not only when all cards are known.
+ * None of them: the collection was empty. Null: not known. */
+export function lastFan(): number[] | null {
   try {
-    const images: unknown = JSON.parse(localStorage.getItem(FAN) ?? "[]");
-    return Array.isArray(images) ? images.filter((id) => typeof id === "number").slice(0, 3) : [];
+    const images: unknown = JSON.parse(localStorage.getItem(FAN) ?? "null");
+    return Array.isArray(images) ? images.filter((id) => typeof id === "number").slice(0, 3) : null;
   } catch {
-    return [];
+    return null;
   }
 }
 export function rememberFan(images: readonly number[]): void {
