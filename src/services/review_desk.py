@@ -7,6 +7,7 @@ Rules that must hold whatever a page sends:
 
 * What the scanner did not read for certain has to be said by a person: ``<part>_needed`` names what is missing.
 * The answer must be a printing the catalog knows, or the person says that the catalog lacks it.
+* What the scanner takes for likely is only an order (``likely``). One press is enough only for a complete ``proposal``, and it says all of it.
 * One answer for several cards counts for all or none, and never against something read for certain.
 * "Accept all that are safe" leaves out every card with an open rarity, artwork, printing, language or edition.
 """
@@ -22,7 +23,7 @@ from src.core.utils import language_of_code
 from src.services.review_catalog import recommended_edition, recommended_index, review_options
 from src.services.review_queue import ReviewItem, ReviewQueueService, has_unresolved_rarity_or_printing
 from src.services.scan_printings import Printing, Printings, code_of, printed_code
-from src.services.scan_session import OF_ONE_SAVE, PARTS, ScanItem, ScanSession, SessionError, edition_words, summary_of
+from src.services.scan_session import OF_ONE_SAVE, PARTS, LikelyPrinting, ScanItem, ScanSession, SessionError, edition_words, summary_of
 from src.services.scanner.finish_evidence import concrete_rarity
 
 MAX_CHOICES = 60
@@ -126,10 +127,31 @@ class ReviewDesk:
             return [], None
         codes = list(dict.fromkeys(code_of(code) for code in (item.set_code, item.read_code, *item.codes) if code))
         found = self.printings.choices(item.card_id, codes, item.rarities, item.image_id)
+        first = [p for one in item.likely for p in self._as(item, one)[:1]]
+        proposed = self._proposed(item)
+        found = list({p.id: p for p in [*([proposed] if proposed else []), *first, *found]}.values())
+        if proposed:
+            return found[:MAX_CHOICES], proposed
         # Offered first only if everything the scanner is sure of leaves exactly this one.
         fits = [p for p in found if ("printing" not in item.certain or p.set_code == code_of(item.set_code))
                 and p.rarity == item.rarity]
         return found[:MAX_CHOICES], fits[0] if len(fits) == 1 and "rarity" in item.certain else None
+
+    def _as(self, item: ScanItem, one: LikelyPrinting) -> List[Printing]:
+        """A printing the scanner names, in the words of the catalog."""
+        found = [p for p in self.printings.with_code(item.card_id, one.set_code)
+                 if p.rarity.casefold() == one.rarity.casefold() and (one.image_id is None or p.image_id in (None, one.image_id))]
+        return sorted(found, key=lambda p: (p.source != "catalog", p.variant_id != one.variant_id, p.image_id != one.image_id))
+
+    def _proposed(self, item: ScanItem) -> Optional[Printing]:
+        found = self._as(item, item.proposal) if item.proposal and item.state == "needs_review" else []
+        return found[0] if found and found[0].source == "catalog" and (found[0].image_id is not None or item.image_id is not None) else None
+
+    def likely(self, item: ScanItem) -> List[str]:
+        """The choices the scanner names itself, best first. None if it read no set code: then its order says next to nothing."""
+        if not any(one.read for one in item.likely) or self._old_entry(item) is not None:
+            return []
+        return list(dict.fromkeys(p.id for one in item.likely for p in self._as(item, one)[:1]))
 
     def _old_choices(self, entry: ReviewItem) -> Tuple[List[Printing], Optional[Printing]]:
         rows = [row for row in review_options(entry, self._cards()) if concrete_rarity(row["rarity"])]
@@ -143,16 +165,19 @@ class ReviewDesk:
         return found, found[0] if self.safe(entry) else None
 
     def offered(self, item: ScanItem, best: Optional[Printing]) -> Dict[str, Any]:
-        """Language and edition to show first. Of the edition what the picture shows, or else what was said for all cards; one
-        that is still open has to be confirmed. ``None``: nobody knows, so it is asked."""
+        """Language and edition to show first. ``complete``: the scanner has an answer for everything, so one press on
+        ``best`` says it all. Otherwise an open edition is asked; only what was said for all cards stands there to be
+        checked, if the picture says nothing at all. What only looks like a 1st Edition is never chosen beforehand."""
+        if best and item.proposal and best == self._proposed(item):
+            return {"language": item.proposal.language, "first_edition": item.proposal.first_edition, "complete": True}
         entry = self._old_entry(item)
-        first = True if item.first_edition is None and item.looks_first else item.first_edition
-        if first is None and not item.from_import:
+        first = item.first_edition if "edition" in item.certain or item.from_import or entry is not None else None
+        if item.first_edition is None and not (item.looks_first or item.looks_other or item.from_import):
             first = self.session.state.settings.same_for_all.first_edition
         if entry is not None and entry.raw_metadata.get("hybrid"):
             edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
             first = None if edition is None else edition == "1st Edition"
-        return {"language": language_of_code((best.set_code if best else item.set_code) or "") or item.language, "first_edition": first}
+        return {"language": language_of_code((best.set_code if best else item.set_code) or "") or item.language, "first_edition": first, "complete": False}
 
     def confidence(self, item: ScanItem) -> Optional[float]:
         """Of the older queue only; the scanner of today says what is certain, not how much."""
@@ -290,7 +315,8 @@ class ReviewDesk:
     def _chosen(self, item: ScanItem, answer: Answer) -> Optional[Printing]:
         if answer.choice_id is None:
             return None
-        found = next((p for p in self.choices(item)[0] if p.id == answer.choice_id), None)
+        # Of a group each card has its own choices; an id means the same printing for all of them.
+        found = next((p for p in (*self.choices(item)[0], *self.printings.of(item.card_id)) if p.id == answer.choice_id), None)
         if found is None:
             raise SessionError("choices_changed", "The catalog changed, so this choice is gone. Look at the card again.", current={"item_id": item.id})
         return found
@@ -350,6 +376,23 @@ class ReviewDesk:
         found = next((p for p in self.printings.choices(card_id or item.card_id) if p.id == printing_id), None)
         if found is None:
             raise SessionError("printing_unknown", "The catalog does not have this printing any more.", status=422, field="printing_id")
+        return self._corrected(item, found, image_id, language)
+
+    def corrected_by_code(self, item_id: str, set_code: str, rarity: str, card_id: Optional[int] = None, image_id: Optional[int] = None,
+                          language: Optional[str] = None, not_in_catalog: bool = False) -> Dict[str, Any]:
+        """Any set code and rarity, also those the catalog lacks, if the person says that they exist."""
+        item = self.session.item(item_id)
+        card = card_id or item.card_id
+        if card is None:
+            raise self._needed(item, "card")
+        rarity = rarity.strip()
+        if not concrete_rarity(rarity):
+            raise self._needed(item, "rarity")
+        answer = Answer(not_in_catalog=not_in_catalog)
+        found = self._find(item, answer, {"card": card, "printing": self.printings.understood(card, set_code), "rarity": rarity}, image_id)
+        return self._corrected(item, found, image_id, language)
+
+    def _corrected(self, item: ScanItem, found: Printing, image_id: Optional[int], language: Optional[str]) -> Dict[str, Any]:
         spoken: Dict[str, Any] = {}
         if language is None and code_of(found.set_code) != code_of(item.set_code):
             now, concluded = language_with(item, found.set_code)
@@ -358,9 +401,13 @@ class ReviewDesk:
             spoken = {"language": now, "derived": ("language",) if concluded else ()}
         artwork = found.image_id if found.image_id is not None else self._artwork(item, found.card_id, image_id)
         return dict(card_id=found.card_id, name=found.name, set_code=found.set_code, rarity=found.rarity, image_id=artwork,
-                    variant_id=found.variant_id, new_printing=False, **spoken)
+                    variant_id=found.variant_id, new_printing=found.source in ("region", "said"), **spoken)
 
     # ------------------------------------------------------------------ later, never, again
+    def one_more(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
+        with self.session.lock:
+            return self.session.confirm_copies([item.id for item in self._pending(item_ids, seen)], seen)
+
     def skip(self, item_id: str) -> ScanItem:
         with self.session.lock:
             (item,) = self._pending([item_id])
