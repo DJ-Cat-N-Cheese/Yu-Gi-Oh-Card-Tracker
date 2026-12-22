@@ -113,8 +113,9 @@ def test_one_card_on_two_lines_is_given_out_once(shop):
 
 def test_a_renamed_collection_is_found_and_a_deleted_one_named(shop):
     order = shop.order()
-    shop.change(lambda c: setattr(entry_of(c), "storage_location", "Elsewhere"))  # what happened under the old name counts too
-    shop.store.rename_collection("main.json", "other.json")
+    shop.store.rename_collection("main.json", "between.json")
+    shop.change(lambda c: setattr(entry_of(c), "storage_location", "Elsewhere"), "between.json")  # what happened under an earlier name counts too
+    shop.store.rename_collection("between.json", "other.json")
     gone = shop.delete(order)
     assert gone["cards_removed"] == {"other.json": 6} and shop.copies("other.json") == {("Test Dragon", "Elsewhere"): 4}
     shop.operations.undo(gone["operation_id"])

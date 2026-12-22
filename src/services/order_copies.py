@@ -17,7 +17,7 @@ from src.services.ledger.money import convert
 from src.services.operations import Operations
 from src.services.sealed.yugioh import check_language
 from src.services.stack_history import (
-    Printing, Stack, as_named_now, certain_copies, changes_since, departures, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, row_stack,
+    Printing, Stack, as_named_now, certain_copies, changes_of, departures, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, row_stack,
     without_undone,
 )
 
@@ -27,7 +27,6 @@ PUT_BY = ("receive into collection",)  # operations of a saved order; their resu
 @dataclass(frozen=True)
 class Put:
     file: str  # as it is called today
-    was: str  # and as it was called then
     printing: Printing  # likewise
     stack: Stack
     copies: int
@@ -59,16 +58,24 @@ def placed(operations: Operations, tx: Transaction, entry_id: str) -> List[Put]:
             departures.read()
         full = operations._full(row["id"])
         for part in (full, *full["more"]):
-            was = part["collection"]
-            file = departures.file_now(was, moment_of(row["at"]))  # its old name can be another collection's by now
-            named = renames(rows, {was, file})
+            names = _names(part["collection"], row["at"])  # its old name can be another collection's by now
+            named = renames(rows, set(names))
             for stack in part["stacks"]:
                 copies = ((stack["after"] or {}).get("quantity") or 0) - ((stack["before"] or {}).get("quantity") or 0)
                 if copies > 0:
                     data = stack["card_data"]
-                    out.append(Put(file, was, printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named),
+                    out.append(Put(names[-1], printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named),
                                    row_stack(data), copies, row["at"], row["group"]))
     return out
+
+
+def _names(file: str, at: str) -> List[str]:
+    """What a collection was called since then, today's name last."""
+    names = [file]
+    for moment, old, new, _ in departures.renamed:
+        if moment >= moment_of(at) and old == names[-1]:
+            names.append(new)
+    return names
 
 
 def of_lines(tx: Transaction, lots: Mapping[str, Lot], puts: Iterable[Put]) -> List[Tuple[Line, Put, int]]:
@@ -95,8 +102,9 @@ def take_out(collection: Collection, filename: str, tx: Transaction, shares: Ite
     if not mine:
         return 0, []
     since = min((put.at for _, put, _ in mine), key=moment_of)
-    names = {filename, *(put.was for _, put, _ in mine)}
-    history = only_cards(as_named_now(without_undone(changes_since(names, since), rows), renames(rows, names)), {put.printing[0] for _, put, _ in mine})
+    changes = changes_of(filename, since)
+    named = renames(rows, {filename, *(change["entity_id"] for change in changes)})
+    history = only_cards(as_named_now(without_undone(changes, rows), named), {put.printing[0] for _, put, _ in mine})
     others, sure = own_copies_only(rows), {}  # type: ignore[var-annotated]
     for put in {put for _, put, _ in mine}:
         later = [one for one in history if moment_of(one["timestamp"]) >= moment_of(put.at) and one.get("correlation_id") != put.group]
