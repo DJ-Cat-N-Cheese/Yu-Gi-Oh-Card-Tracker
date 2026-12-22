@@ -7,14 +7,12 @@ import sys
 import threading
 import webbrowser
 
-import uvicorn
-
 # Ensure src is in the python path
 sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 
 from src.core.logging_setup import setup_logging  # noqa: E402
 from src.web.app import create_app  # noqa: E402
-from src.web.shutdown import GracefulServer  # noqa: E402
+from src.web.server import GracefulServer, server_config  # noqa: E402
 
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080
@@ -55,8 +53,7 @@ def parse_options(arguments: list[str] | None = None) -> argparse.Namespace:
 def main(arguments: list[str] | None = None) -> None:
     options = parse_options(arguments)
     setup_logging()
-    server = Server(uvicorn.Config(app, host=options.host, port=options.port, log_config=None, access_log=False,
-                                   server_header=False))
+    server = Server(server_config(app, host=options.host, port=options.port, log_config=None))
     if not options.no_browser and on_a_desktop():
         shown = "localhost" if options.host in {"0.0.0.0", "::"} else options.host
         server.open_url = f"http://{shown}:{options.port}"

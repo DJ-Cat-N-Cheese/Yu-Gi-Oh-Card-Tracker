@@ -31,6 +31,7 @@ STATUS_CODES = {
     403: "forbidden",
     404: "not_found",
     405: "method_not_allowed",
+    408: "too_slow",
     409: "conflict",
     411: "length_required",
     412: "revision_changed",

@@ -1,36 +1,35 @@
 """Stopping the server without losing a change.
 
 :class:`RunningRequests` knows every request that is being answered.
-:class:`GracefulServer` uses it when the server stops:
+:class:`src.web.server.GracefulServer` uses it when the server stops:
 
 * idle connections and live channels are closed at once;
 * a request that changes something is finished, however long it takes. The log
   names it while the server waits;
-* everything else (reading, and clients that have stopped sending or
-  receiving) gets ``GRACE_SECONDS`` and is then cut off. The log names that too.
+* everything else gets ``GRACE_SECONDS`` and is then cut off: reading, clients
+  that have stopped sending or receiving, and whoever is still sending without
+  being signed in. The log names that too.
 
 Only then do the stop steps of the app run (``src.web.app.lifespan``), so they
-see every change. A second Ctrl+C still stops the server at once.
+see every change. A second Ctrl+C or stop signal ends the server at once; the
+log says what is lost.
 """
 
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from dataclasses import dataclass, field
 from typing import List, Optional
 
-import uvicorn
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from src.api.auth import READ_METHODS
-
-logger = logging.getLogger(__name__)
+from src.api.auth import PRINCIPAL_STATE_ATTR, READ_METHODS
 
 GRACE_SECONDS = 5.0
 REPORT_SECONDS = 10.0
 POLL_SECONDS = 0.05
+SECOND_SIGNAL_AFTER_SECONDS = 0.5
 
 
 @dataclass(eq=False)
@@ -38,12 +37,16 @@ class RunningRequest:
     name: str
     changes: bool
     task: Optional["asyncio.Task[object]"]
+    scope: Scope
     started: float = field(default_factory=time.monotonic)
     # Since when it has been waiting for the client to send its request or to take the answer.
     client_since: Optional[float] = None
+    body_complete: bool = False
 
     def must_finish(self) -> bool:
         """Whether it does work that must not be lost, instead of waiting for a client that is gone."""
+        if not self.body_complete and PRINCIPAL_STATE_ATTR not in self.scope.get("state", {}):
+            return False  # nothing has begun, and a visitor could send for hours
         waiting = self.client_since is not None and time.monotonic() - self.client_since >= GRACE_SECONDS
         return self.changes and not waiting
 
@@ -63,20 +66,18 @@ class RunningRequests:
 
     async def follow(self, app: ASGIApp, scope: Scope, receive: Receive, send: Send) -> None:
         method = scope.get("method", "live channel")
-        entry = RunningRequest(name=f"{method} {scope['path']}", task=asyncio.current_task(),
+        entry = RunningRequest(name=f"{method} {scope['path']}", task=asyncio.current_task(), scope=scope,
                                changes=scope["type"] == "http" and method.upper() not in READ_METHODS)
-        body_complete = False
 
         async def receive_noting() -> Message:
-            nonlocal body_complete
-            if body_complete:  # only waits for the client to leave, beside the work
+            if entry.body_complete:  # only waits for the client to leave, beside the work
                 return await receive()
             entry.client_since = time.monotonic()
             try:
                 message = await receive()
             finally:
                 entry.client_since = None
-            body_complete = not message.get("more_body", False)
+            entry.body_complete = not message.get("more_body", False)
             return message
 
         async def send_noting(message: Message) -> None:
@@ -105,38 +106,3 @@ class RunningRequestsMiddleware:
             await running_requests.follow(self.app, scope, receive, send)
         else:
             await self.app(scope, receive, send)
-
-
-class GracefulServer(uvicorn.Server):
-    """A uvicorn server that stops as described above. Its own time limit must stay off."""
-
-    def __init__(self, config: uvicorn.Config) -> None:
-        if config.timeout_graceful_shutdown is not None:
-            raise ValueError("uvicorn's limit would cancel running changes")
-        super().__init__(config)
-
-    async def shutdown(self, sockets=None) -> None:
-        cutting = asyncio.create_task(self._cut_off_the_rest())
-        try:
-            await super().shutdown(sockets=sockets)
-        finally:
-            cutting.cancel()
-            for request in running_requests.must_finish():  # only after a second Ctrl+C
-                logger.error("Stopped at once; this change was cut off: %s", request)
-
-    async def _cut_off_the_rest(self) -> None:
-        await asyncio.sleep(GRACE_SECONDS)
-        reported = None
-        while waiting := running_requests.must_finish():
-            if reported is None or time.monotonic() - reported >= REPORT_SECONDS:
-                reported = time.monotonic()
-                logger.info("Stopping as soon as these changes are finished: %s", ", ".join(map(str, waiting)))
-            await asyncio.sleep(POLL_SECONDS)
-        await asyncio.sleep(POLL_SECONDS * 4)  # the last answer is on its way
-        for request in running_requests.all():
-            logger.warning("Stopping; cut off: %s", request)
-            if request.task is not None:
-                request.task.cancel()
-        for connection in list(self.server_state.connections):
-            if connection.transport is not None:
-                connection.transport.abort()

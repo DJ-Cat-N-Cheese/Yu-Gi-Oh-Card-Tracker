@@ -1,6 +1,7 @@
 """Everything a stranger, another website or a weaker key must not be able to do."""
 
 import asyncio
+import time
 
 import pytest
 from starlette.datastructures import Headers
@@ -9,6 +10,7 @@ from starlette.websockets import WebSocketDisconnect
 
 from src.api.auth import SCOPE_MARKER, declared_scopes, iter_routes, unscoped_api_routes
 from src.core.actor_context import get_current_actor
+from src.services import auth_middleware
 from src.services.auth_middleware import is_public_path
 from src.web.security import origin_allowed
 from src.web.sessions import COOKIE_NAME
@@ -238,3 +240,30 @@ def test_a_sign_in_sent_in_pieces_works(server):
 def test_nothing_else_reads_a_body_without_signing_in(server, path):
     status, taken = asyncio.run(_post_in_pieces(server.app, path, {"Host": "testserver", **WEB}))
     assert status in {401, 404, 405} and taken == 0
+
+
+def test_a_sign_in_that_trickles_in_is_ended(server, monkeypatch):
+    monkeypatch.setattr(auth_middleware, "PUBLIC_BODY_SECONDS", 0.2)
+
+    def slowly():
+        for _ in range(100):
+            time.sleep(0.05)
+            yield b" "
+
+    async def ask():
+        pieces = slowly()
+
+        async def receive():
+            return {"type": "http.request", "body": await asyncio.to_thread(next, pieces), "more_body": True}
+
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        await server.app({"type": "http", "method": "POST", "path": "/api/v1/session", "query_string": b"",
+                          "headers": [(b"x-openyugi-client", b"web")], "client": ("10.0.0.9", 1)}, receive, send)
+        return sent[0]["status"]
+
+    started = time.monotonic()
+    assert asyncio.run(ask()) == 408 and time.monotonic() - started < 3

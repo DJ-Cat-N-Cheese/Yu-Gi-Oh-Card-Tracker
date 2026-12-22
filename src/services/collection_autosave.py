@@ -175,6 +175,11 @@ def decided(collection: Any) -> None:
         autosave.forget_refused(collection)
 
 
+def unsaved_files() -> List[str]:
+    """The files whose edits are not on disk yet, of all pages."""
+    return sorted({filename for autosave in list(_with_unsaved_edits) for _, filename in autosave._pending.values()})
+
+
 async def flush_all() -> None:
     """Save the unsaved edits of all pages, also of closed tabs (app shutdown).
 

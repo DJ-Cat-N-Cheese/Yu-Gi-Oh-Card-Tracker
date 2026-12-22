@@ -16,6 +16,7 @@ browser never sends a key by itself.
 
 from __future__ import annotations
 
+import asyncio
 import os
 from urllib.parse import urlsplit
 
@@ -79,19 +80,21 @@ def is_same_site_change(headers: Headers) -> bool:
     return is_web_client(headers) and ("origin" not in headers or origin_allowed(headers))
 
 
-async def receive_small_body(headers: Headers, receive: Receive, limit: int) -> Receive | None:
+async def receive_small_body(headers: Headers, receive: Receive, limit: int, seconds: float) -> Receive | None:
     """Read the request's body, at most ``limit`` bytes, and return a ``receive`` that replays it.
 
-    ``None`` if it is larger; the rest is then never read into memory.
+    ``None`` if it is larger; the rest is then never read into memory. Raises ``TimeoutError`` if it is
+    not there after ``seconds``, however busily the client sends.
     """
     try:
         if int(headers.get("content-length", "0")) > limit:
             return None
     except ValueError:
         return None
+    deadline = asyncio.get_running_loop().time() + seconds
     body = b""
     while True:
-        message = await receive()
+        message = await asyncio.wait_for(receive(), deadline - asyncio.get_running_loop().time())
         if message["type"] != "http.request":
             break  # the client left; the app gets to know it
         body += message.get("body", b"")

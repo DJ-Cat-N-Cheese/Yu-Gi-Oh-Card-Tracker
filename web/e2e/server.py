@@ -22,14 +22,13 @@ def main() -> None:
     sys.path.insert(0, str(WEB.parent))
     with tempfile.TemporaryDirectory(prefix="openyugi-e2e-") as folder:
         os.chdir(folder)  # data/ and config.json are relative to the working directory
-        import uvicorn
-
         from demo import write_demo_data
 
         write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
         from src.services.api_key_service import FailedAttemptLimiter
         from src.services.ygo_api import ygo_service
         from src.web import pages, sessions, shutdown
+        from src.web.server import GracefulServer, server_config
         from src.web.app import create_app
 
         pages.DIST_DIR = WEB / ".e2e-dist"
@@ -37,7 +36,7 @@ def main() -> None:
         # All tests share one address; the limit itself is tested in tests/test_web_sessions.py.
         sessions.login_limiter = FailedAttemptLimiter(max_failures=1000)
         shutdown.GRACE_SECONDS = 1.0
-        shutdown.GracefulServer(uvicorn.Config(create_app(), host=HOST, port=PORT, log_level="warning")).run()
+        GracefulServer(server_config(create_app(), host=HOST, port=PORT, log_level="warning")).run()
         os.chdir("/")
 
 

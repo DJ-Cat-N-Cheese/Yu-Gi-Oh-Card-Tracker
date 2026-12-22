@@ -25,6 +25,7 @@ PROTECTED_PREFIXES = ('/api', '/media')
 SESSION_PATH = '/api/v1/session'
 # Without a session nobody can send more than a sign-in needs.
 MAX_PUBLIC_BODY_BYTES = 16 * 1024
+PUBLIC_BODY_SECONDS = 15.0
 SOURCE_HEADER = 'x-openyugi-source'
 # A key's mutating request runs in one history batch; its correlation id is returned in this
 # header (a client such as the MCP server may propose one) so the caller can find its entries.
@@ -147,7 +148,12 @@ class AuthenticationMiddleware:
             await response(scope, receive, send)
             return
         if public:
-            small = await security.receive_small_body(request.headers, receive, MAX_PUBLIC_BODY_BYTES)
+            try:
+                small = await security.receive_small_body(request.headers, receive, MAX_PUBLIC_BODY_BYTES,
+                                                          PUBLIC_BODY_SECONDS)
+            except TimeoutError:
+                await json_error(408, 'The request took too long', {'Connection': 'close'})(scope, receive, send)
+                return
             if small is None:
                 await json_error(413, 'The request is too large')(scope, receive, send)
                 return
