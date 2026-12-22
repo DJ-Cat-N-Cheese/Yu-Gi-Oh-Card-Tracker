@@ -26,6 +26,7 @@ from src.services.sources import SourceStore
 from tests.test_catalog_auto import _codes, _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_base import run
 from tests.test_catalog_repair import _add, _lists, _overlay, _printings, _regions, _stack, _update_only, world  # noqa: F401
+from tests.scan_helpers import Scanner
 from tests.test_import_tools_ui_redesign import _StubYgoService
 
 OLD, DOUBLE, RIGHT = "1" * 32, "2" * 32, generate_variant_id(1, "GAM-DE050", "Super Rare", 1)
@@ -501,10 +502,81 @@ def test_two_corrected_printings_with_one_inner_id_part(shop):
 
 
 def test_what_names_the_right_code_always_follows(shop):
+    """Also the stack that has the right code already, but shares the inner id."""
     shop.own(_stack(*REAL, 2, vid=OLD), name="Other.json")
-    deal(shop, quantity=3, code=REAL[0])
+    deal(shop, quantity=3)
+    other = deal(shop, quantity=2, code=REAL[0], amount="7.00")
+    before, figures = booked(shop), money(shop)
     fix(shop)
-    assert booked(shop) == owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {OLD: (*REAL, 2)}
+    assert booked(shop) == {RIGHT: (*REAL, 5)} and owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {RIGHT: (*REAL, 2)}
+    assert money(shop) == figures and other
+    sold = shop.ledger.record(TransactionInput(type="sell", date="2026-12-01", lines=[{"item": card(RIGHT, REAL[0]).item(), "quantity": 1, "amount": "9.00"}]))
+    assert not sold.warnings and booked(shop) == {RIGHT: (*REAL, 4)}
+    shop.ledger.undo(sold.operation_id)
+    assert undo(shop) == [] and owned(shop, "Other.json") == {OLD: (*REAL, 2)} and owned(shop) == {OLD: (*WRONG, 3)}
+    assert money(shop) == figures and set(booked(shop)) == set(before)
+
+
+def test_a_stop_between_two_collections_with_one_inner_id_is_made_good(shop, monkeypatch):
+    shop.own(_stack(*REAL, 2, vid=OLD), name="Other.json")
+    deal(shop, quantity=3)
+    deal(shop, quantity=2, code=REAL[0])
+    real, seen = CatalogRepair._collection, []
+
+    def once(self, filename, *more):
+        if seen:
+            raise Stop()
+        seen.append(filename)
+        return real(self, filename, *more)
+
+    monkeypatch.setattr(CatalogRepair, "_collection", once)
+    with pytest.raises(Stop):
+        fix(shop)
+    assert seen == ["Other.json"]
+    monkeypatch.setattr(CatalogRepair, "_collection", real)
+    start(shop)
+    fix(shop)
+    assert owned(shop) == {RIGHT: (*REAL, 3)} and owned(shop, "Other.json") == {RIGHT: (*REAL, 2)} and booked(shop) == {RIGHT: (*REAL, 5)}
+
+
+@pytest.mark.parametrize("why", ["certain", "answered"])
+@pytest.mark.parametrize("session", ["open", "only its file"])
+def test_scanned_cards_that_wait_follow_a_corrected_printing(shop, session, why):
+    """Also an open session, whose next save would otherwise bring the old names back."""
+    wrong, real = WRONG, REAL
+    if why == "answered":
+        _lists(shop, *_regions((60, 61), ("Short Print",)))
+        shop.own(_stack("GAM-DE060", "Common", 3, vid=OLD))
+        shop.go()
+        wrong, real = ("GAM-DE060", "Common"), ("GAM-DE060", "Short Print")
+    right = generate_variant_id(1, *real, 1)
+    scanner = Scanner(shop.data)
+    with scanner.session.change("Scanned") as draft:
+        card = draft.add("one", state="ready", card_id=1, name="First Dragon", set_code=wrong[0], rarity=wrong[1], variant_id=OLD)
+        other = draft.add("two", state="ready", card_id=1, name="First Dragon", set_code="ABC-EN001", rarity="Rare", variant_id="b" * 32)
+    with scanner.session.change("Changed the condition", undo="scan") as draft:
+        draft.change(card, condition="Played")
+
+    def check(vid, printing):
+        if session == "open":
+            with scanner.session.change() as draft:  # any later save
+                draft.touched = True
+        for _ in range(2):  # the second time after a restart
+            now, same = scanner.items()
+            assert (now.variant_id, now.set_code, now.rarity, now.condition) == (vid, *printing, "Played") and same == other
+            assert scanner.session.state.undo[-1].before["one"].variant_id == vid
+            scanner.start()
+
+    if session != "open":
+        scanner.start()
+    fix(shop)
+    check(right, real)
+    if session == "open":
+        scanner.items()
+    undo(shop)
+    check(OLD, wrong)
+    scanner.session.undo(scope="scan")
+    assert (scanner.items()[0].condition, scanner.items()[0].variant_id) == ("Near Mint", OLD)
 
 
 def test_only_names_change_in_a_record():

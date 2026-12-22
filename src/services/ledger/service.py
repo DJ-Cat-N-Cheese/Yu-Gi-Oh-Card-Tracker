@@ -9,14 +9,16 @@ request again returns the first result and changes nothing.
 from __future__ import annotations
 
 import contextvars
+import copy
 import hashlib
 import json
 import logging
 import os
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Annotated, Any, Callable, Dict, List, Literal, Optional, Tuple, Type, TypeVar, Union
+from typing import Annotated, Any, Callable, Container, ContextManager, Dict, FrozenSet, Iterable, List, Literal, Optional, Tuple, Type, TypeVar, Union
 
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
 
@@ -217,6 +219,10 @@ class LedgerService:
         self._guards: List[Callable[[Draft], None]] = []
         self._clear_cache()
 
+    # ``services/operations.py`` sets these: nothing is corrected meanwhile, and what the catalog repair renamed since a moment.
+    hold_corrections: Callable[[], ContextManager[Any]] = staticmethod(nullcontext)
+    corrections: Optional[Callable[[str, Optional[str]], List[Tuple[str, Any]]]] = None
+
     def _clear_cache(self) -> None:
         self._models: Dict[Key, Tuple[Raw, BaseModel]] = {}
         self._kinds: Dict[str, Tuple[int, Dict[str, Any]]] = {}
@@ -405,8 +411,80 @@ class LedgerService:
                      metadata={"operation_id": op.id, "records_changed": len(op.changes), "ledger": details,
                                **({"undoes": op.undoes} if op.undoes else {})})
 
-    def undo(self, operation_id: Optional[str] = None, *, request_id: Optional[str] = None) -> Outcome:
-        """Take back one operation (default: the latest). Refused if later changes build on it."""
+    def _before(self, op: Operation, stay: Container[Any] = (), leave: Optional[str] = None) -> Tuple[Dict[Key, Optional[Raw]], List[str]]:
+        """The records before ``op``, with their cards named as the catalog repair corrected them since, and the
+        repairs that did it. ``leave``: as if this one had not been."""
+        records, by = copy.deepcopy(op.before), []
+        found = [(repair, moves.without(stay)) for repair, moves in (self.corrections(op.at, _combined(op)) if self.corrections else ())
+                 if repair != leave]
+        undone = [moves for _, moves in found if moves.undoes]
+        for key, record in records.items() if undone else ():
+            if record is not None:
+                self._names_before(undone, key, record)
+        for repair, moves in found:
+            if not moves.undoes and any([moves.apply(record) for record in records.values()]):
+                by.append(repair)
+        return records, by
+
+    def _names_before(self, undone: List[Any], key: Key, record: Raw) -> None:
+        """The names from before the catalog repairs that were undone since."""
+        from src.services.printing_moves import names_before
+
+        def value_at(time: str) -> Optional[Raw]:
+            ran = datetime.fromisoformat(time)
+            return next((value for op in reversed(self.journal.operations) if key in op.changes and datetime.fromisoformat(op.at) < ran
+                         and (value := op.changes[key] or op.before[key]) is not None), None)
+
+        moves = names_before(record, undone, value_at)
+        if moves is None:
+            raise ConflictError("it was entered or changed after a catalog repair that was undone since, or that repair had joined several "
+                                "of its printings, so nobody can say which printing it means. Enter it again with the right printing")
+        moves.apply(record)
+
+    def entered_since(self, at: str, renamed: Container[Tuple[str, str]], repairs: Container[Optional[str]],
+                      count: Callable[[Any], Dict[Tuple[str, str], int]]) -> Optional[Operation]:
+        """The latest entry made after ``at`` that names one of these printings and still counts. A catalog repair (``repairs``)
+        or an undo only renames or brings back. ``count``: the copies per printing in a record."""
+        ran = datetime.fromisoformat(at)
+        with self.journal.lock:
+            self._refresh()
+            for op in reversed(self.journal.operations):
+                if datetime.fromisoformat(op.at) < ran:
+                    break
+                if op.undoes or _combined(op) in repairs:
+                    continue
+                for key, value in op.changes.items():
+                    was, now = count(op.before[key]), count(self.journal.records.get(key))
+                    if any(one in renamed and copies > was.get(one, 0) and one in now for one, copies in count(value).items()):
+                        return op
+        return None
+
+    def names_back(self, repair: str) -> Dict[Key, Raw]:
+        """The records that came back since this repair and got its names (see :meth:`undo`), as they are without it."""
+        out: Dict[Key, Raw] = {}
+        for op in list(self.journal.operations):
+            if repair not in op.result.get("names_from", ()):
+                continue
+            source, stay = self.journal.by_id[op.undoes or ""], {tuple(one) for one in op.result["names_kept"]}
+            with_it, without_it = self._before(source, stay)[0], self._before(source, stay, repair)[0]
+            for key in op.changes:
+                now, mine, without = self.journal.records.get(key), with_it.get(key), without_it.get(key)
+                if now is None or without is None or without == mine:
+                    continue
+                if _content(now) != _content(mine):
+                    later = next(o for o in reversed(self.journal.operations) if key in o.changes)
+                    raise ConflictError(f"{key[0]} {key[1]} was changed again later ({later.summary or later.name}); undo that first", later.id)
+                out[key] = {**without, **({"revision": now["revision"] + 1} if "revision" in now else {})}
+        return out
+
+    def undo(self, operation_id: Optional[str] = None, *, request_id: Optional[str] = None, stay: Iterable[Tuple[Any, Any]] = (),
+             also: Optional[Dict[Key, Raw]] = None) -> Outcome:
+        """Take back one operation (default: the latest). Refused if later changes build on it. What comes back names its
+        cards as the catalog repair corrected them since, but for the printings in ``stay``. ``also``: further records."""
+        with self.hold_corrections():
+            return self._undo(operation_id, request_id, frozenset(stay), also or {})
+
+    def _undo(self, operation_id: Optional[str], request_id: Optional[str], stay: FrozenSet[Tuple[Any, Any]], also: Dict[Key, Raw]) -> Outcome:
         whole = (request_id or "").startswith(COMBINED)
 
         def change(draft: Draft) -> Dict[str, Any]:
@@ -430,28 +508,34 @@ class LedgerService:
                     raise ConflictError(f"{key[0]} {key[1]} was changed again later "
                                         f"({later.summary or later.name}); undo that first", later.id)
             draft.undoes = op.id
-            for key, value in op.before.items():
+            before, repairs = self._before(op, stay)
+            for key, value in before.items():
                 now = journal.records.get(key)
                 if value is not None and now is not None and "revision" in value:
                     # A number seen once never stands for other content, so an old page is always noticed.
                     value = {**value, "revision": now["revision"] + 1}
                 draft.changes[key] = value
-            return {"id": op.id, "undone": op.summary or op.name}
+            draft.changes.update(also)
+            return {"id": op.id, "undone": op.summary or op.name,
+                    **({"names_from": repairs, "names_kept": sorted(map(list, stay))} if repairs else {})}
 
         return self.run("undo", change, summary=lambda r: f"Undo: {r['undone']}", request_id=request_id,
                         payload=operation_id, action="undo")
 
-    def blocks_undo(self, operation_id: str) -> Optional[str]:
-        """Why this operation cannot be undone now, or None. Changes nothing."""
+    def blocks_undo(self, operation_id: str, also: Optional[Dict[Key, Raw]] = None) -> Optional[str]:
+        """Why this operation cannot be undone now, or None. Changes nothing. ``also``: as for :meth:`undo`."""
         with self.journal.lock:
             self._refresh()
             op = self.journal.by_id[operation_id]
+        before = self._before(op)[0]  # not under this lock: it comes after that of the operations
+        with self.journal.lock:
+            self._refresh()
             for key, value in op.changes.items():
                 if _content(self.journal.records.get(key)) != _content(value):
                     later = next(o for o in reversed(self.journal.operations) if key in o.changes)
                     return f"a purchase or sale was changed since ({later.summary or later.name})"
             draft = Draft(self)
-            draft.changes.update(op.before)
+            draft.changes.update({**before, **(also or {})})
             try:
                 draft.book()
             except LedgerError as exc:
@@ -462,8 +546,7 @@ class LedgerService:
         """The operation of ``services/operations.py`` that this entry is a part of."""
         with self.journal.lock:
             op = self.journal.by_id.get(operation_id)
-            key = op.request_id if op else None
-            return key[len(COMBINED):] if key and key.startswith(COMBINED) else None
+            return _combined(op) if op else None
 
     def operations(self, limit: int = 50) -> List[Dict[str, Any]]:
         with self.journal.lock:
@@ -733,6 +816,10 @@ class _Past(LedgerService):
 def _purchase_name(draft: Draft, transaction_id: str) -> str:
     tx = draft.get("tx", transaction_id, Transaction)
     return f"the purchase of {tx.date}" + "".join(f", {part}" for part in (tx.counterparty, tx.reference) if part) + f" ({tx.id})"
+
+
+def _combined(op: Operation) -> Optional[str]:
+    return op.request_id[len(COMBINED):] if op.request_id and op.request_id.startswith(COMBINED) else None
 
 
 def _content(record: Optional[Raw]) -> Optional[Raw]:

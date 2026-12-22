@@ -169,6 +169,11 @@ before and after. Its id starts with `deck-` and contains the correlation id, so
 An event with several changes that were made one after the other (one program, one correlation id) is not undone in part: the
 answer names how many changes it has. A renamed collection keeps its events.
 
+The changelog follows a rename. When a collection is deleted, it is put into `data/changelogs/deleted/`, so a new
+collection of the same name starts without it; it comes back when a collection with the same name and the same cards
+is made again. An undo finds its collection by the changelog that knows the change; the file name counts only if
+none does.
+
 ## Legacy changelogs
 
 Changes made before the audit log exist only in `data/changelogs/*.log` and

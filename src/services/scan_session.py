@@ -27,6 +27,7 @@ import os
 import threading
 import time
 import uuid
+import weakref
 from collections import deque
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -65,6 +66,10 @@ State = Literal["reading", "needs_review", "ready", "saved", "removed"]
 Scope = Literal["scan", "review"]
 # The page that sends the request. "Undo" on a page never takes back what another device did.
 acting_device: ContextVar[Optional[str]] = ContextVar("openyugi_scan_device", default=None)
+
+
+# file: the session that holds its cards in memory, for ``printing_moves.py``
+open_sessions: "weakref.WeakValueDictionary[str, ScanSession]" = weakref.WeakValueDictionary()
 
 
 class SessionError(RuntimeError):
@@ -600,6 +605,7 @@ class ScanSession:
         self.file_cards: Callable[[], bool] = lambda: False
         self.to_be_filed: Callable[[], Set[str]] = set  # ready cards whose product is not decided yet
         self.is_undone: Callable[[str], bool] = lambda _operation_id: False
+        open_sessions[os.path.abspath(self.path)] = self
         # Hears once what became of a picture: its id, the card, and why it was of no use.
         self.was_read: Callable[[str, Optional[CardSeen], Optional[str]], None] = lambda _capture, _card, _failure: None
 
@@ -743,6 +749,27 @@ class ScanSession:
                 self._remove_picture(name)
             self._tell(old, new, ids)
             self._wake.notify_all()
+
+    def rename_printings(self, edit: Callable[[Any], bool], before_write: Callable[[], None]) -> bool:
+        """The catalog repair corrected printings, or took that back (``printing_moves.py``). False: nothing is open yet,
+        only the file has to change."""
+        if self._state is None:
+            return False
+        with self.change(by_person=False) as draft:
+            document = draft.state.model_dump(mode="json")
+            if not edit(document):
+                return True
+            before_write()
+            named = SessionState.model_validate(document)
+            draft.touched = True
+            for name in ("undo", "captures", "results", "last_seen", "new_printings"):
+                setattr(draft.state, name, getattr(named, name))
+            for item in list(draft.state.items.values()):
+                now = named.items[item.id]
+                if now != item:
+                    changed = draft.change(item, set_code=now.set_code, rarity=now.rarity, variant_id=now.variant_id)
+                    draft.state.undo = [_expects(entry, item.id, item.revision, changed.revision) for entry in draft.state.undo]
+        return True
 
     @staticmethod
     def _undo_entry(scope: Scope, summary: str, ids: Sequence[str], old: SessionState, new: SessionState, now: str) -> UndoEntry:

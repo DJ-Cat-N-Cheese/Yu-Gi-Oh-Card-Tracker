@@ -3,12 +3,15 @@ the old list, and the costs per collection. All cards, orders and prices are inv
 
 import json
 import os
+from collections import Counter
 
 import pytest
 
 from src.services import operations as operations_module
+from src.services import printing_moves
 from src.services import purchases_service as purchases_module
 from src.services.ledger.model import Pull
+from src.services.ledger.service import ConflictError, TransactionInput
 from src.services.price_history import PriceHistoryStore
 from src.services.purchase_import import delete_order_with_cards
 from src.services.purchases_service import PurchaseItem, PurchaseOrder, PurchaseOrderInput, PurchasesService, order_fingerprint
@@ -19,7 +22,7 @@ from src.services.sealed.products import ProductInput, ProductService
 from src.services.stack_history import Departures
 from tests.test_catalog_auto import _codes, _restore_rows, env  # noqa: F401 (fixtures)
 from tests.test_catalog_repair import _stack, world  # noqa: F401
-from tests.test_catalog_repair_ledger import OLD, REAL, RIGHT, WRONG, booked, card, fix, money, owned, shop, undo  # noqa: F401
+from tests.test_catalog_repair_ledger import DOUBLE, OLD, REAL, RIGHT, WRONG, booked, card, deal, fix, money, owned, shop, undo  # noqa: F401
 
 
 @pytest.fixture
@@ -175,3 +178,234 @@ def test_copies_moved_by_hand_are_noticed_under_either_name(app, when):
     moved = Departures()
     moved.read()
     assert {(file, printing[1]) for file, printing in moved.by_hand(app.operations.list(limit=1000))} == {("Main.json", RIGHT), ("Other.json", RIGHT)}
+
+
+def every_held_printing_exists(app):
+    """What the ledger holds is in a collection, under the same name and as often."""
+    there = Counter()
+    for name in app.persistence.list_collections():
+        for vid, (code, rarity, count) in owned(app, name).items():
+            there[vid, code, rarity] += count
+    assert there == Counter({(vid, code, rarity): count for vid, (code, rarity, count) in booked(app).items()})
+    assert not app.results.results().totals.unknown.get("copies_held")
+
+
+@pytest.mark.parametrize("repair", ["stands", "undone before", "undone after"])
+@pytest.mark.parametrize("what", ["order", "order in two files", "purchase", "sale"])
+def test_what_comes_back_after_a_repair_has_the_corrected_name(app, what, repair):
+    app.own(_stack(*WRONG, 2, vid=OLD))
+    if what.startswith("order"):
+        items = [item(unit_price=45.0)]
+        if what == "order in two files":
+            app.own(_stack(*WRONG, 2, vid=OLD), name="Other.json")
+            items.append(item(unit_price=9.0, collection="Other.json"))
+        order = app.orders.create_order(PurchaseOrderInput(order_date="2026-11-01", items=items))
+        app.prices.restore_points([{"series": {"subject": {"kind": "variant", "card_id": "1", "variant_id": OLD}, "source": "purchase", "currency": "EUR",
+                                               "price_type": "purchase"}, "point": {"t": "2026-11-01", "v": 45.0, "x": {"order_id": order.id}}}], summary="Bought")
+        before = money(app)
+        gone = delete_order_with_cards(app.orders, order.id, remove_cards=False, history=app.prices)["operation_id"]
+    else:
+        bought = deal(app, quantity=2 if what == "purchase" else 3, amount="90.00")
+        sold = deal(app, "sell", 1, "50.00", "2026-11-05") if what == "sale" else None
+        before = money(app)
+        gone = app.ledger.void(sold or bought).operation_id
+    bring_back = app.operations.undo if gone.startswith("co-") else app.ledger.undo
+    fix(app)
+    assert set(owned(app)) == {RIGHT}
+    if repair == "undone before":
+        assert undo(app) == [] and set(owned(app)) == {OLD}
+    bring_back(gone)
+    if repair == "undone after":
+        every_held_printing_exists(app)
+        assert undo(app) == []
+    every_held_printing_exists(app)
+    assert set(booked(app)) == {RIGHT if repair == "stands" else OLD}
+
+    def same(state):  # a number seen once never stands for other content
+        return json.loads(json.dumps(printing_moves._bare([{"/".join(k): v for k, v in state[0].items()}, state[2]])))
+
+    assert same(money(app)) == same(before)
+    if what.startswith("order") and repair != "undone after":
+        points = app.prices.order_points(order.id)
+        assert len(points) and {p["series"]["subject"]["variant_id"] for p in points} == {RIGHT if repair == "stands" else OLD}
+    if repair == "stands":
+        fix(app)
+        every_held_printing_exists(app)
+
+
+def _joined(app):
+    app.own(_stack(*REAL, 2, vid=DOUBLE, storage_location="Binder"), _stack(*WRONG, 2, vid=OLD))
+    return 4
+
+
+def _one(app):
+    app.own(_stack(*WRONG, 2, vid=OLD))
+    return 2
+
+
+@pytest.mark.parametrize("how", ["order", "purchase", "corrected by hand"])
+@pytest.mark.parametrize("cards", [_one, _joined])
+def test_a_purchase_entered_after_the_repair_keeps_it(app, cards, how):
+    """For cards one had already: the cards themselves do not change."""
+    copies = cards(app)
+    app.no_stack = {"other"}
+    if how == "corrected by hand":
+        bought = deal(app, quantity=copies, vid="other", code="GAM-DE051")
+    fix(app)
+    if how == "order":
+        app.orders.create_order(PurchaseOrderInput(order_date="2026-12-01", items=[item(quantity=copies, variant_id=RIGHT, set_code=REAL[0])]))
+    elif how == "purchase":
+        deal(app, quantity=copies, vid=RIGHT, code=REAL[0])
+    else:
+        [line] = app.ledger.get(bought).lines
+        app.ledger.update(bought, TransactionInput(type="buy", date="2026-11-01", lines=[
+            {"id": line.id, "item": card(vid=RIGHT, code=REAL[0]).item(), "quantity": copies, "amount": "12.00"}]))
+    every_held_printing_exists(app)
+    before = money(app)
+    [kept] = undo(app)
+    assert "was entered since" in kept["reason"] and "undo that first" in kept["reason"]
+    [operation] = [o for o in app.operations.list(limit=100) if (o["result"] or {}).get("repair")]
+    with pytest.raises(ConflictError, match="was entered since"):  # the same from the list of changes
+        app.operations.undo(operation["id"])
+    assert set(owned(app)) == {RIGHT} and money(app) == before
+    every_held_printing_exists(app)
+    app.ledger.undo()
+    assert undo(app) == [] and RIGHT not in owned(app)
+
+
+def _right_there(app):
+    app.own(_stack(*REAL, 2, vid=RIGHT, storage_location="Shelf"), _stack(*WRONG, 2, vid=OLD))
+    return 4
+
+
+def _right_in_another_file(app):
+    app.own(_stack(*REAL, 2, vid=RIGHT), name="Other.json")
+    return _one(app) + 2
+
+
+def _two_doubles(app):
+    app.own(_stack(*REAL, 1, vid=DOUBLE, storage_location="Shelf"), _stack(*REAL, 1, vid="4" * 32, storage_location="Binder"), name="Other.json")
+    return _one(app) - 1
+
+
+def _not_brought_back(app, gone):
+    before = money(app)
+    with pytest.raises(ConflictError, match="entered or changed after a catalog repair.*Enter it again"):
+        app.ledger.undo(gone)
+    assert money(app) == before and not booked(app)
+
+
+@pytest.mark.parametrize("cards", [_one, _joined, _right_there, _right_in_another_file, _two_doubles])
+def test_a_purchase_entered_and_removed_after_the_repair_is_entered_again(app, cards):
+    copies = cards(app)
+    fix(app)
+    gone = app.ledger.void(deal(app, quantity=copies, vid=RIGHT, code=REAL[0])).operation_id
+    assert undo(app) == []
+    _not_brought_back(app, gone)
+
+
+@pytest.mark.parametrize("change", ["line of a joined printing", "another card before", "more copies"])
+def test_a_purchase_whose_cards_were_changed_after_the_repair_is_entered_again(app, change):
+    app.no_stack = {"other"}
+    _joined(app) if change.startswith("line") else _one(app)
+    first = {"line of a joined printing": {"vid": DOUBLE, "code": REAL[0]}, "another card before": {"vid": "other", "code": "GAM-DE051"}}.get(change, {})
+    bought = deal(app, quantity=1 if change == "more copies" else 2, **first)
+    gone = app.ledger.void(bought).operation_id
+    fix(app)
+    app.ledger.undo(gone)
+    right = {"item": card(vid=RIGHT, code=REAL[0]).item(), "quantity": 2, "amount": "12.00"}
+    lines = [{**right, "id": app.ledger.get(bought).lines[0].id}, *([{**right, "amount": "5.00"}] if change.startswith("line") else [])]
+    app.ledger.update(bought, TransactionInput(type="buy", date="2026-11-01", lines=lines))
+    every_held_printing_exists(app)
+    gone = app.ledger.void(bought).operation_id
+    assert undo(app) == []
+    _not_brought_back(app, gone)
+
+
+def test_a_purchase_with_a_new_price_only_still_finds_its_name(app):
+    _joined(app)
+    bought = [deal(app, quantity=2), deal(app, quantity=2, vid=DOUBLE, code=REAL[0])]
+    gone = [app.ledger.void(one).operation_id for one in bought]
+    fix(app)
+    for one in gone:
+        app.ledger.undo(one)
+    for one in bought:
+        [line] = app.ledger.get(one).lines
+        app.ledger.update(one, TransactionInput(type="buy", date="2026-11-01", lines=[
+            {"id": line.id, "item": line.item, "quantity": 2, "amount": "99.00"}]))
+    gone = [app.ledger.void(one).operation_id for one in bought]
+    assert undo(app) == []
+    for one in gone:
+        app.ledger.undo(one)
+    every_held_printing_exists(app)
+    assert set(booked(app)) == {OLD, DOUBLE} and app.ledger.get(bought[0]).lines[0].amount == 9900
+
+
+@pytest.mark.parametrize("names", [(OLD, OLD), (OLD, "5" * 32)])
+def test_an_old_purchase_of_cards_in_two_collections_finds_its_name(app, names):
+    """Each collection is a step of its own in the repair, and the printings may differ there."""
+    for vid, file in zip(names, ("Main.json", "Other.json")):
+        app.own(_stack(*WRONG, 2, vid=vid), name=file)
+    bought = [deal(app, quantity=2, vid=vid) for vid in names]
+    gone = [app.ledger.void(one).operation_id for one in bought]
+    fix(app)
+    for one in gone:
+        app.ledger.undo(one)
+    gone = [app.ledger.void(one).operation_id for one in bought]
+    assert undo(app) == []
+    for one in gone:
+        app.ledger.undo(one)
+    every_held_printing_exists(app)
+    assert set(booked(app)) == set(names)
+
+
+@pytest.mark.parametrize("voided", ["before", "again after"])
+def test_purchases_from_before_the_repair_find_their_own_of_joined_printings(app, voided):
+    app.own(_stack(*REAL, 2, vid=DOUBLE, storage_location="Binder"), _stack(*REAL, 1, vid=RIGHT, storage_location="Shelf"), _stack(*WRONG, 3, vid=OLD))
+    bought = [deal(app, quantity=n, vid=vid, code=code) for n, vid, code in ((2, DOUBLE, REAL[0]), (1, RIGHT, REAL[0]), (3, OLD, WRONG[0]))]
+    before = money(app)[2]
+    gone = [app.ledger.void(one).operation_id for one in bought]
+    fix(app)
+    if voided == "again after":
+        for one in gone:
+            app.ledger.undo(one)
+        every_held_printing_exists(app)
+        gone = [app.ledger.void(one).operation_id for one in bought]
+    assert undo(app) == []
+    for one in gone:
+        app.ledger.undo(one)
+    every_held_printing_exists(app)
+    assert set(booked(app)) == {DOUBLE, RIGHT, OLD} and sorted(money(app)[2]) == sorted(before)
+
+
+def test_a_purchase_of_the_right_printing_from_before_does_not_keep_the_repair(app):
+    app.own(_stack(*REAL, 1, vid=RIGHT, storage_location="Shelf"), _stack(*WRONG, 3, vid=OLD))
+    bought = deal(app, quantity=1, vid=RIGHT, code=REAL[0])
+    fix(app)
+    app.ledger.undo(app.ledger.void(bought).operation_id)
+    assert undo(app) == [] and set(booked(app)) == {RIGHT} and set(owned(app)) == {RIGHT, OLD}
+
+
+def test_what_was_corrected_by_hand_since_keeps_the_whole_repair(app):
+    app.own(_stack(*WRONG, 2, vid=OLD))
+    order = app.orders.create_order(PurchaseOrderInput(order_date="2026-11-01", items=[item()]))
+    gone = delete_order_with_cards(app.orders, order.id, remove_cards=False, history=app.prices)
+    fix(app)
+    app.operations.undo(gone["operation_id"])
+    app.orders.update_order(order.id, PurchaseOrderInput(order_date="2026-11-01", items=[item(unit_price=5.0, variant_id=RIGHT, set_code=REAL[0])]))
+    [kept] = undo(app)
+    assert "undo that first" in kept["reason"]
+    every_held_printing_exists(app)
+
+
+def test_cards_that_stayed_and_cards_that_come_back_get_one_name(app):
+    """One copy left with the order, the other was moved by hand before and stayed."""
+    app.own(_stack(*WRONG, 2, vid=OLD))
+    app.own(_stack(*WRONG, 1, vid=OLD, storage_location="Binder"), name="Other.json")
+    order = app.orders.create_order(PurchaseOrderInput(order_date="2026-11-01", items=[item(), item(quantity=1, collection="Other.json")]))
+    gone = delete(app, order.id)
+    fix(app)
+    app.operations.undo(gone["operation_id"])
+    fix(app)
+    every_held_printing_exists(app)
+    assert set(booked(app)) == {RIGHT}
