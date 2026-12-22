@@ -35,3 +35,15 @@ Status "server": route and test exist, the page is not built yet. S = `tests/tes
 | `_inspect_frame`, `_jump_to_latest_frame` | `GET /review/items/{id}/frame` | server | A private |
 | `_delete_completed_frames` | `DELETE /review/frames?completed=true`; skipped ones keep theirs | server | R |
 | `handle_keydown_event`, `move_focus` | page | open | |
+
+## The 21 concepts (design/ux-rules.md), as far as the server carries them
+The pages add their own rows. All others: open until the pages are built.
+
+| Concept | Where | Test |
+|---|---|---|
+| 5 Optimistic UI | does not apply to saving scans: only the answer of `commit` says "saved"; `operation_pending` is a state of its own | V |
+| 7 Perceived performance | `POST /scan/captures` answers as soon as the picture is stored ("seen"); the name follows as `item.changed` | A |
+| 8 Smart defaults | collection, storage, language, condition stay in the session; rarity and edition are never preselected | S defaults, R never preselected |
+| 10 Forgiving format | set codes in answers: lower case, no hyphen, spaces | R as people type it |
+| 11 Reversibility | undo for each step of list and Review; a save through its operation | S, R, V |
+| 17 Chunking, 21 Scent | counts per question and source, groups, number of cards to save | R, A |

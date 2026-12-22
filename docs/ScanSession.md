@@ -16,7 +16,7 @@ Server side of the new scan and review pages. The older pages are described in `
 ## Life of a card
 `reading` (better pictures may follow) -> `ready` or `needs_review` -> `ready` (answered) -> `saved`, or `removed`.
 
-- A card is `ready` only if card, set code, rarity, artwork, language and edition are all certain. Defaults for language and edition are only shown first in a question.
+- A card is `ready` only if card, set code, rarity, artwork, language and edition are all certain. The default language is only shown first in a question. Rarity and edition have no default and are never preselected.
 - Its `id` stays the same all the way and is the `source_ref` for the ledger. Each physical card has its own.
 - What a person changed, answered or removed is not changed by later pictures.
 - An answer has to say every part in `open`; otherwise `422 <part>_needed`.

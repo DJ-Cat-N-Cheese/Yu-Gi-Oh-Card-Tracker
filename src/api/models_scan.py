@@ -47,7 +47,6 @@ class ScanCameraState(BaseModel):
 
 class ScanDefaults(BaseModel):
     language: str = Field(..., description="Offered first in a question. Never used instead of an answer")
-    first_edition: bool = Field(..., description="Offered first in a question. Never used instead of an answer")
     condition: Condition
     storage: Optional[str]
 
@@ -103,7 +102,6 @@ class ScanSessionOut(BaseModel):
 
 class ScanDefaultsChange(Strict):
     language: Optional[str] = None
-    first_edition: Optional[bool] = None
     condition: Optional[Condition] = None
     storage: Optional[Place] = None
 

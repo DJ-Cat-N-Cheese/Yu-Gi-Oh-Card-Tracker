@@ -138,8 +138,9 @@ class CaptureResult(BaseModel):
 
 
 class Defaults(BaseModel):
+    """The last choices. There is none for edition or rarity: a guess would look like a reading."""
+
     language: str = "EN"  # only offered first in a question; never an answer
-    first_edition: bool = False  # the same
     condition: str = "Near Mint"
     storage: Optional[str] = None
 
@@ -421,7 +422,7 @@ class ScanSession:
             return SessionSettings(
                 collection=old.get("scan_target_collection"),
                 defaults=Defaults(language=old.get("scan_default_lang", "EN"), condition=old.get("scan_default_cond", "Near Mint"),
-                                  first_edition=old.get("scan_default_first", False), storage=old.get("scan_default_storage") or None),
+                                  storage=old.get("scan_default_storage") or None),
                 auto_slot=AutoSlot(enabled=old.get("scan_auto_slot", False), page=old.get("scan_slot_page", 1),
                                    slot=old.get("scan_slot_num", 1), slots_per_page=old.get("scan_slots_per_page", 9)),
                 hands_free=old.get("scan_hands_free", True), sound=old.get("scan_chime_enabled", True), rotation=old.get("rotation", 0),

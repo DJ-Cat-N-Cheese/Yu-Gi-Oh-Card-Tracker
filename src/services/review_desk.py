@@ -103,18 +103,19 @@ class ReviewDesk:
         return queue.get_item(item.review_entry) if queue and item.review_entry else None
 
     def choices(self, item: ScanItem) -> Tuple[List[Printing], Optional[Printing]]:
-        """The printings to choose from, and the one to offer first."""
+        """The printings to choose from, and the one to offer first: never one whose rarity would be a guess."""
         entry = self._old_entry(item)
         if entry is not None:
-            return self._old_choices(entry)
+            found, best = self._old_choices(entry)
+            return found, best if self.safe(entry) else None
         if item.card_id is None:
             return [], None
         codes = list(dict.fromkeys(code_of(code) for code in (item.set_code, item.read_code, *item.codes) if code))
         found = self.printings.choices(item.card_id, codes, item.rarities, item.image_id)
         # Offered first only if everything the scanner is sure of leaves exactly this one.
         fits = [p for p in found if ("printing" not in item.certain or p.set_code == code_of(item.set_code))
-                and ("rarity" not in item.certain or p.rarity == item.rarity)]
-        return found[:MAX_CHOICES], fits[0] if len(fits) == 1 else None
+                and p.rarity == item.rarity]
+        return found[:MAX_CHOICES], fits[0] if len(fits) == 1 and "rarity" in item.certain else None
 
     def _old_choices(self, entry: ReviewItem) -> Tuple[List[Printing], Optional[Printing]]:
         rows = [row for row in review_options(entry, self._cards()) if concrete_rarity(row["rarity"])]
@@ -128,9 +129,9 @@ class ReviewDesk:
         return found, found[0] if self.safe(entry) else None
 
     def offered(self, item: ScanItem, best: Optional[Printing]) -> Dict[str, Any]:
-        """Language and edition to show first. ``None``: nothing was read, so nothing is suggested as if it was."""
+        """Language and edition to show first. ``None``: not read, so it is shown as open."""
         entry = self._old_entry(item)
-        first, spoken = item.first_edition, item.language
+        first, spoken = item.first_edition if "edition" in item.certain else None, item.language
         if entry is not None and entry.raw_metadata.get("hybrid"):
             edition = recommended_edition(entry, {"card_id": best.card_id, "set_code": best.set_code} if best else None)
             first = None if edition is None else edition == "1st Edition"
@@ -205,7 +206,7 @@ class ReviewDesk:
         chosen = self._chosen(item, answer)
         said: Dict[str, Any] = {
             "card": chosen.card_id if chosen else answer.card_id,
-            "printing": code_of(chosen.set_code if chosen else answer.set_code) or None,
+            "printing": (chosen.set_code if chosen else self.printings.understood(answer.card_id or item.card_id, answer.set_code)) or None,
             "rarity": chosen.rarity if chosen else (answer.rarity or "").strip() or None,
             "artwork": chosen.image_id if chosen else answer.image_id,
             "language": answer.language, "edition": answer.first_edition,

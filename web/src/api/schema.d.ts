@@ -5167,11 +5167,6 @@ export interface components {
              */
             language: string;
             /**
-             * First Edition
-             * @description Offered first in a question. Never used instead of an answer
-             */
-            first_edition: boolean;
-            /**
              * Condition
              * @enum {string}
              */
@@ -5183,8 +5178,6 @@ export interface components {
         ScanDefaultsChange: {
             /** Language */
             language?: string | null;
-            /** First Edition */
-            first_edition?: boolean | null;
             /** Condition */
             condition?: ("Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged") | null;
             /** Storage */

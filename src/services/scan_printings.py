@@ -8,6 +8,7 @@ changed between showing and answering.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import asdict, dataclass
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -39,6 +40,10 @@ class Printing:
 
 def code_of(text: Optional[str]) -> str:
     return (text or "").strip().upper()
+
+
+def _letters(text: Optional[str]) -> str:
+    return re.sub(r"[^A-Z0-9]", "", (text or "").upper())
 
 
 def _family(code: str) -> Optional[Tuple[str, str]]:
@@ -73,6 +78,13 @@ class Printings:
         name = records[0].name
         return _unique(Printing(card_id, name, code_of(row.set_code), row.set_rarity, row.image_id, row.variant_id, row.set_name or "")
                        for card in records for row in card.card_sets or () if code_of(row.set_code))
+
+    def understood(self, card_id: Optional[int], typed: Optional[str]) -> str:
+        """A set code as people type it ("lob en001") as the catalog writes it, if that is clear."""
+        code = code_of(typed)
+        known = {p.set_code for p in self.of(card_id)}
+        fits = {known_code for known_code in known if _letters(known_code) == _letters(code)}
+        return code if code in known or len(fits) != 1 else fits.pop()
 
     def with_code(self, card_id: Optional[int], code: str) -> List[Printing]:
         """The printings under ``code``. The catalog often lists fewer rarities for a regional code than for its

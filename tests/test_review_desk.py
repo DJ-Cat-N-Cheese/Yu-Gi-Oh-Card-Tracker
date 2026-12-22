@@ -74,6 +74,20 @@ def test_a_printing_the_catalog_lacks_has_to_be_confirmed(scanner):
     assert scanner.desk.resolve(["a"], Answer(**said, not_in_catalog=True))[0].rarity == "Secret Rare"
 
 
+@pytest.mark.parametrize("typed", ["aaa-en001", "AAA EN001", " aaaen001 "])
+def test_a_set_code_is_understood_as_people_type_it(scanner, typed):
+    ask(scanner)
+    assert scanner.desk.resolve(["a"], Answer(set_code=typed, rarity="Common", image_id=1))[0].set_code == "AAA-EN001"
+
+
+def test_an_open_rarity_or_edition_is_never_preselected(scanner):
+    ask(scanner, "a", card_id=2, name="Test Trap", set_code=value("AAA-EN002"), rarity=value("Common", "suggested"),
+        first_edition=value(True, "suggested"))  # the catalog knows one rarity only, and still it was not read
+    item = scanner.session.item("a")
+    choices, best = scanner.desk.choices(item)
+    assert len(choices) == 1 and best is None and scanner.desk.offered(item, best)["first_edition"] is None
+
+
 def test_a_choice_that_is_gone_is_refused(scanner):
     ask(scanner)
     refused(lambda: scanner.desk.resolve(["a"], Answer(choice_id="0" * 16)), "choices_changed")

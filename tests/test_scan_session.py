@@ -54,7 +54,7 @@ def test_a_doubt_becomes_a_question(scanner, reason, question):
 
 
 def test_defaults_never_answer_for_the_scanner(scanner):
-    scanner.session.update_settings({"defaults": {"language": "DE", "first_edition": True, "condition": "Good", "storage": "Box"}})
+    scanner.session.update_settings({"defaults": {"language": "DE", "condition": "Good", "storage": "Box"}})
     scanner.scan(shows(seen(reason="edition", first_edition=value(None))))
     (item,) = scanner.items()
     assert (item.first_edition, item.language, item.condition, item.storage) == (None, "EN", "Good", "Box")

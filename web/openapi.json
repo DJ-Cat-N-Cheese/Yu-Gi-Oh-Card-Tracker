@@ -19490,11 +19490,6 @@
             "title": "Language",
             "description": "Offered first in a question. Never used instead of an answer"
           },
-          "first_edition": {
-            "type": "boolean",
-            "title": "First Edition",
-            "description": "Offered first in a question. Never used instead of an answer"
-          },
           "condition": {
             "type": "string",
             "enum": [
@@ -19524,7 +19519,6 @@
         "type": "object",
         "required": [
           "language",
-          "first_edition",
           "condition",
           "storage"
         ],
@@ -19542,17 +19536,6 @@
               }
             ],
             "title": "Language"
-          },
-          "first_edition": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "First Edition"
           },
           "condition": {
             "anyOf": [
