@@ -59,7 +59,7 @@ class Value:
     """A field with how sure it is: ``certain``, ``suggested`` or ``unknown``.
 
     ``options`` are for a person to choose from. For the edition, ``(True,)`` means that the word "Edition" was seen
-    but not a readable "1st", and ``(False,)`` that the picture rather speaks against it. Empty: nothing was seen,
+    but not a readable "1st", and ``(False,)`` that another line was read, such as "Limited Edition". Empty: nothing was seen,
     which is no contradiction and no proof either. A choice for the whole session may complete only the first.
     """
     value: Any = None
@@ -69,16 +69,20 @@ class Value:
 
 @dataclass(frozen=True)
 class Proposal:
-    """The most likely answer to every field at once, so that one tap can confirm the whole card. Never saved unasked."""
-    set_code: Optional[str]
-    rarity: Optional[str]
-    language: str
+    """What the pictures say about every field, so that one tap can confirm the whole card. Never saved unasked.
+
+    A field that nothing was read of is ``None``: a guess must not look like an answer. What a person may choose from
+    is in the ``options`` of the item.
+    """
+    set_code: Optional[str]             # None: nothing of any code was read. Then rarity and language are, too.
+    rarity: Optional[str]               # None: several are possible
+    language: Optional[str]
     first_edition: Optional[bool]       # None: nothing is known, a person must say it
     card_id: Optional[int]
     image_id: Optional[int]
     variant_id: Optional[str]
     exists: bool                        # the catalogue has this printing
-    complete: bool                      # it exists and no field is missing: can be confirmed as it is
+    complete: bool                      # every field has evidence of its own: can be confirmed as it is
 
 
 @dataclass(frozen=True)
@@ -469,8 +473,7 @@ class ScanSession:
 
     @staticmethod
     def _print_look(evidence, seen) -> PrintLook:
-        return evidence.look(seen.gray, seen.place, seen.lines, seen.lower, seen.match.card.ids,
-                             exact=seen.where is not None)
+        return evidence.look(seen.gray, seen.place, seen.lines, seen.lower)
 
     def _other_copy(self, placed, seen, look, meta) -> Optional[_Placed]:
         """Another code than before is read on the same card, and the device noticed no change.
@@ -757,13 +760,13 @@ class ScanSession:
             proof.append("artwork")
         if evidence.reads or code:
             proof.append("set_code")
-        return Item(placed.id, "needs_review" if reason else "ready", reason,
+        item = Item(placed.id, "needs_review" if reason else "ready", reason,
                     exact[0].card_id if exact else card.ids[0], card.name,
                     image or (card.images[0] if card.images else None), set_code, rarity, language, edition,
                     exact[0].variant_id if len(exact) == 1 and reason is None
                     and self._is_catalog_code(card, code) else None,
-                    unknown, tuple(proof), placed.pictures, placed.repeats, tuple(missing),
-                    None if unknown or not missing else self._propose(placed, code, suggestions, edition, image))
+                    unknown, tuple(proof), placed.pictures, placed.repeats, tuple(missing))
+        return item if unknown or not missing else replace(item, proposal=self._propose(placed, code, suggestions, item))
 
     @staticmethod
     def _edition_of(evidence, printings) -> Value:
@@ -773,22 +776,26 @@ class ScanSession:
         hint = evidence.edition_hint() if first is None else None
         return Value(first, "unknown" if first is None else "certain", () if hint is None else (hint,))
 
-    def _propose(self, placed, code, suggestions, edition, image) -> Optional[Proposal]:
-        likely = code or (suggestions[0] if suggestions else None)
-        if likely is None:
-            return None
-        card = placed.card
-        rarities = by_likelihood(card.rarities(likely)[0])
-        rarity = rarities[0] if rarities else None
-        found = [p for p in self._printings(placed, likely) if p.rarity == rarity]
+    def _propose(self, placed, code, suggestions, item) -> Optional[Proposal]:
+        """Only what the pictures say something about. The rest stays ``None`` and is asked, however likely an answer is."""
+        card, evidence, image = placed.card, placed.evidence, item.image_id
+        likely = code or next((first for first in suggestions[:1] if evidence.speaks_for(first)), None)
+        rarities, clear = card.rarities(likely) if likely else (set(), False)
+        rarity = next(iter(rarities)) if clear and len(rarities) == 1 else None
+        found = [p for p in (self._printings(placed, likely) if likely else ()) if rarity is None or p.rarity == rarity]
         found = [p for p in found if p.image_id == image] or found
+        edition = item.first_edition
         first = edition.value if edition.value is not None else edition.options[0] if edition.options else None
-        picture = found[0].image_id if found and found[0].image_id else image
-        exists = bool(found)
-        return Proposal(likely, rarity, code_language(likely) or placed.language, first,
-                        found[0].card_id if found else card.ids[0], picture,
-                        found[0].variant_id if len(found) == 1 and self._is_catalog_code(card, likely) else None,
-                        exists, exists and first is not None)
+        spoken, read = code_language(likely) if likely else None, placed.language if placed.language_read else None
+        # A code without region is English on paper. Where code and text disagree, or neither says it, it is asked.
+        if spoken:
+            language = spoken if read in (None, spoken) else None
+        else:
+            language = read if likely is None or read == "EN" else None
+        return Proposal(likely, rarity, language, first, found[0].card_id if found else card.ids[0],
+                        found[0].image_id if found and found[0].image_id else image,
+                        found[0].variant_id if rarity and len(found) == 1 and self._is_catalog_code(card, likely) else None,
+                        bool(found), bool(found) and None not in (rarity, first, language))
 
     @staticmethod
     def _is_catalog_code(card, code) -> bool:
