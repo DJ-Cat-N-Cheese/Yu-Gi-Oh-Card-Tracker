@@ -31,7 +31,7 @@ from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, Iterable, Iterator, List, Literal, Mapping, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -213,6 +213,7 @@ class SessionState(BaseModel):
     undo: List[UndoEntry] = Field(default_factory=list)
     gone: List[str] = Field(default_factory=list)  # cards that left the session; the scanner may still name them
     last_seen: Optional[LastSeen] = None
+    cleared: List[str] = Field(default_factory=list)  # saved cards taken off the list; the last of them keep the straightened picture
     taken_over: List[str] = Field(default_factory=list)
     older_held: bool = False  # after a damaged file: cards of the older pages are taken over only if a person says so
     kept_files: List[str] = Field(default_factory=list)  # pictures of a session that could not be read
@@ -259,6 +260,10 @@ def write_private(path: str, data: bytes) -> None:
     except BaseException:
         remove_file(temporary)
         raise
+
+
+def _card_file(item_id: str, card: bool = False) -> str:
+    return f"{item_id}{'.card' if card else ''}.jpg"
 
 
 def remove_file(path: str) -> bool:
@@ -341,7 +346,7 @@ class _Draft:
         self.state = state.model_copy()
         for name in ("items", "captures", "results"):
             setattr(self.state, name, dict(getattr(state, name)))
-        for name in ("undo", "gone", "taken_over", "kept_files"):
+        for name in ("undo", "gone", "cleared", "taken_over", "kept_files"):
             setattr(self.state, name, list(getattr(state, name)))
         self.state.hide_scans = dict(state.hide_scans)
 
@@ -379,6 +384,7 @@ class _Draft:
         now = self.state.items.get(before.id)
         back = self.change(before.model_copy(update={"revision": max(before.revision, now.revision if now else 0)}), edited=True)
         self.state.gone = [gone for gone in self.state.gone if gone != before.id]
+        self.state.cleared = [cleared for cleared in self.state.cleared if cleared != before.id]
         # The step before this one left the card exactly like that, so it is the next that can be undone.
         self.state.undo = [_expects(entry, before.id, before.revision, back.revision) for entry in self.state.undo]
 
@@ -391,8 +397,11 @@ class _Draft:
 
     def drop(self, item_id: str) -> None:
         self.touched = True
-        if self.state.items.pop(item_id, None):
+        item = self.state.items.pop(item_id, None)
+        if item:
             self.state.gone.append(item_id)
+            if item.state == "saved":  # if the saving is undone, it can be saved with its picture again
+                self.state.cleared.append(item_id)
 
     def put_capture(self, capture: Capture) -> None:
         self.touched = True
@@ -575,6 +584,7 @@ class ScanSession:
         """One change of the session, stored completely or not at all, then told to the open pages."""
         with self.lock:
             old = self.state
+            files = self._files(old)
             draft = _Draft(old, _iso())
             yield draft
             if not draft.touched:
@@ -601,6 +611,8 @@ class ScanSession:
                 audit.record("scan_session", "session", undo or "change", summary=summary, source="scan",
                              before={i: self._short(old.items.get(i)) for i in ids[:50]}, after={i: self._short(new.items.get(i)) for i in ids[:50]},
                              metadata={"cards": len(ids)})
+            for name in files - self._files(new):  # nobody can ask for them any more, and they are private
+                self._remove_picture(name)
             self._tell(old, new, ids)
             self._wake.notify_all()
 
@@ -624,6 +636,7 @@ class ScanSession:
             del state.items[item_id]
             state.gone.append(item_id)
         state.gone = state.gone[-KEPT_GONE:]
+        state.cleared = state.cleared[-KEPT_FINISHED_CARDS:]
         for capture_id in list(state.results)[:-KEPT_RESULTS]:
             del state.results[capture_id]
 
@@ -660,7 +673,7 @@ class ScanSession:
     # ------------------------------------------------------------------ pictures of cards
     def picture_path(self, item_id: str, card: bool = False) -> str:
         """The camera picture, or with ``card`` the straightened card."""
-        return os.path.join(self.frames, f"{item_id}{'.card' if card else ''}.jpg")
+        return os.path.join(self.frames, _card_file(item_id, card))
 
     def frame(self, item_id: str, card: bool = False) -> Optional[bytes]:
         item = self.state.items.get(item_id)
@@ -678,16 +691,25 @@ class ScanSession:
 
     def _sweep(self) -> None:
         """Remove the pictures nobody can ask for any more."""
-        state = self.state
-        cards = {*state.items, *(i for entry in state.undo for i in entry.before)}
-        known = {*state.kept_files, *(capture.file_name for capture in state.captures.values())}
-        known |= {os.path.basename(self.picture_path(item_id, card)) for item_id in cards for card in (False, True)}
+        known = self._files(self.state)
         try:
             for name in self._picture_files():
                 if name not in known:
-                    remove_file(os.path.join(self.frames, name))
+                    self._remove_picture(name)
         except OSError as error:
-            logger.warning("Old scan pictures were not removed: %s", error)
+            logger.warning("Old scan pictures were not looked through: %s", error)
+
+    def _remove_picture(self, name: str) -> None:
+        try:
+            remove_file(os.path.join(self.frames, name))
+        except OSError as error:
+            logger.warning("An old scan picture was not removed (%s)", type(error).__name__)
+
+    def _files(self, state: SessionState) -> Set[str]:
+        """The pictures this state still needs: of cards in the list or in an undo step, and pictures not read yet."""
+        cards = {*state.items, *(i for entry in state.undo for i in entry.before)}
+        return {*state.kept_files, *(capture.file_name for capture in state.captures.values()),
+                *(_card_file(i, card) for i in cards for card in (False, True)), *(_card_file(i, True) for i in state.cleared)}
 
     def delete_finished_pictures(self) -> int:
         """The camera pictures of answered questions. Skipped ones can still be answered and keep theirs."""

@@ -421,6 +421,25 @@ def test_undo_goes_back_step_by_step_and_never_over_a_later_change(scanner):
     assert "saving" in refused(session.undo, "cannot_undo").args[0]
 
 
+def test_no_picture_stays_when_its_card_has_left(scanner, monkeypatch):
+    """Without a restart: a server may run for months."""
+    monkeypatch.setattr(module, "KEPT_FINISHED_CARDS", 3)
+    session = scanner.session
+    for number in range(8):
+        scanner.scan(shows(seen(f"a{number}")))
+    session.mark_saved([i.id for i in session.ready()], "op", "main.json")
+    session.pictures_stored({i.id: None for i in session.pictures_due()}, session.pictures_due())
+    session.clear()
+    monkeypatch.setattr(module, "KEPT_UNDO", 2)
+    for number in range(2):
+        scanner.scan(shows(seen(f"b{number}")))
+    left = ["a5.card.jpg", "a6.card.jpg", "a7.card.jpg", "b0.card.jpg", "b0.jpg", "b1.card.jpg", "b1.jpg"]
+    assert sorted(os.listdir(session.frames)) == left
+    session.remove(["b0"])
+    session.undo()
+    assert os.path.exists(session.picture_path("b0"))  # an undo step needed it
+
+
 @pytest.mark.parametrize("answer, state", [
     ([frame(None, accepted=False, reason="blurry", more=True)], "reading"), ([frame(None, accepted=False, reason="unsure")], "reading"),
     ([frame(None, accepted=False, reason="no_card")], "needs_review"), (shows(seen("b"), more=True), "needs_review")])
