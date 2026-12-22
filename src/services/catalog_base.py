@@ -114,6 +114,15 @@ def _full(model: Any) -> Dict[str, Any]:
     return model.model_dump(mode="json", by_alias=True)
 
 
+def _same(card: ApiCard, other: ApiCard) -> bool:
+    """Equal but for the order of the printings: the overlay's file has them in another order than the app that added them."""
+    def ordered(model: ApiCard) -> Dict[str, Any]:
+        raw = _full(model)
+        return {**raw, "card_sets": sorted(raw["card_sets"], key=lambda s: str(s.get("variant_id")))}
+
+    return _full(card) == _full(other) or ordered(card) == ordered(other)
+
+
 def _touches(raw: Mapping[str, Any], entries: Mapping[str, Any], prefixes: Set[str]) -> bool:
     if str(raw.get("id")) in entries or raw.get("id") in _AFFECTED_IDS:
         return True
@@ -193,7 +202,7 @@ def base_from_view(view: Sequence[ApiCard], base: Sequence[RawCard], lang_doc: O
             continue
         if card.id in local:
             expected = local.pop(card.id)
-            if _full(card) == _full(expected):
+            if _same(card, expected):
                 continue
             appended.append(now)  # a change to a local card that the overlay does not hold: keep it
             continue

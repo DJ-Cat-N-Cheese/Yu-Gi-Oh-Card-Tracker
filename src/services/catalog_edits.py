@@ -13,6 +13,7 @@ import uuid
 from typing import Any, Awaitable, Callable, Dict, List, Mapping, Optional, Set, Tuple, TypeVar
 
 from src.core.file_locks import lock_for
+from src.services.catalog_overlay import EDITABLE_VARIANT_FIELDS, _set_field
 from src.services.offload import io_bound
 from src.services.sources import iso, now, read_original, write_json
 
@@ -106,11 +107,25 @@ class CatalogEdits:
             if await io_bound(self._check, record):
                 await io_bound(lambda: service.overlay.update(language, lambda doc: self._restore(doc, record),
                                                               summary=f"Undo: {record['summary']}"))
-                await service.save_card_database(await service._reload_view(language), language)
+                cards = await service._reload_view(language)
+                self._own_printings_as_noted(cards, record)
+                await service.save_card_database(cards, language)
                 if record["rules"]:
                     await io_bound(service._refresh_set_views)
             await io_bound(self._mark, edit_id)
         return {"id": edit_id, "summary": record["summary"]}
+
+    @staticmethod
+    def _own_printings_as_noted(cards: List[Any], record: Mapping[str, Any]) -> None:
+        """Older versions also wrote own printings into the base file, whose copy would show the undone change."""
+        for card in cards:
+            ops = (record["before"].get(str(card.id)) or {}).get("variants") or {}
+            for printing in card.card_sets:
+                op = ops.get(printing.variant_id) or {}
+                if op.get("op") == "add":
+                    for key in EDITABLE_VARIANT_FIELDS:
+                        if key in op["data"]:
+                            _set_field(printing, key, op["data"][key])
 
     def _find(self, edit_id: str) -> Dict[str, Any]:
         found = next((r for r in self._records() if r["id"] == edit_id), None)

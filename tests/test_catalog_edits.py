@@ -283,3 +283,34 @@ def test_a_new_picture_is_kept_and_then_given_to_a_printing(api, hand, tmp_path,
     assert image_id in {s.get("card_image_id") for s in _view(hand.service)[1]["card_sets"]}
     assert api.post("/api/v1/db/cards/1/pictures", files={"file": ("a.png", b"no picture", "image/png")}).status_code == 422
     assert api.post("/api/v1/db/cards/99/pictures", files={"file": ("a.png", data.getvalue(), "image/png")}).status_code == 404
+
+
+@pytest.mark.parametrize("name", ["fields", "add", "edit", "delete", "artwork", "artwork as new", "rename set", "rarity", "delete set", "delete card"])
+@pytest.mark.parametrize("in_base", [False, True])
+def test_changes_of_a_card_made_by_hand_can_be_taken_back(hand, name, in_base):
+    service = hand.service
+    own = run(service.create_custom_card({"name": "Own Card", "type": "Trap Card"})).id
+    for code in ("OWN-EN001", "OWN-EN002"):
+        run(service.add_card_variant(own, "Own Set", code, "Common"))
+    assert own not in {c["id"] for c in _base(service)}
+    if in_base:  # as older versions left it
+        service._save_db_file([*_base(service), _view(service)[own]], "en")
+        _reloaded(service)
+    ids = [s["variant_id"] for s in _view(service)[own]["card_sets"]]
+    hand.changes.update({
+        "fields": lambda: service.update_card_fields(own, {"desc": "Mine"}),
+        "add": lambda: service.add_card_variant(own, "Own Set", "OWN-EN003", "Common"),
+        "edit": lambda: service.update_card_variant(own, ids[0], "OWN-EN009", "Rare", None),
+        "delete": lambda: service.delete_card_variant(own, ids[0]),
+        "artwork": lambda: service.set_artwork(own, ids, 77),
+        "artwork as new": lambda: service.set_artwork(own, ids, 77, True),
+        "rename set": lambda: service.bulk_update_set_prefix("OWN", "NEW"),
+        "rarity": lambda: service.bulk_add_rarity_to_set("OWN", "Rare"),
+        "delete set": lambda: service.bulk_delete_set("OWN"),
+        "delete card": lambda: service.delete_card(own),
+    })
+    view = _view(service)
+    edit = hand.do(name)
+    assert _view(service) != view
+    run(hand.edits.undo(edit))
+    assert _normal(_view(service)) == _normal(view) == _normal(_reloaded(service))
