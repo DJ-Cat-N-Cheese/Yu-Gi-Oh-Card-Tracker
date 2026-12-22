@@ -15,11 +15,11 @@ nicegui_dir = Path(nicegui.__file__).parent
 
 native = []
 if sys.platform == "darwin":
-    helper = Path("build/vision_reader")
-    helper.parent.mkdir(exist_ok=True)
-    subprocess.run(["xcrun", "swiftc", "-O", "src/services/scanner/vision_reader.swift",
-                    "-o", str(helper)], check=True)
-    native.append(f"--add-binary={helper}{os.pathsep}src/services/scanner")
+    for source, folder in (("vision_reader", "src/services/scanner"), ("text_reader", "src/services/scanner/core")):
+        helper = Path("build") / source
+        helper.parent.mkdir(exist_ok=True)
+        subprocess.run(["xcrun", "swiftc", "-O", f"{folder}/{source}.swift", "-o", str(helper)], check=True)
+        native.append(f"--add-binary={helper}{os.pathsep}{folder}")
 
 logger.info('Starting PyInstaller build for OpenYuGi')
 PyInstaller.__main__.run([

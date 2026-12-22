@@ -1,0 +1,54 @@
+# Scanner core
+
+`src/services/scanner/core/` recognises cards. It knows nothing about pages, routes, files of the collection or threads.
+
+```python
+session = ScanSession(CoreCatalog({"en": cards, "de": german_cards}), create_reader(), "data/images",
+                      net=GlyphNet.load("data/models/glyphs"))
+events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, placement="7", covered=0.8))
+```
+
+`add_frame` takes about half a second and works on the calling thread: run it on a worker, never on the event loop. One session is used by one thread.
+
+## Input
+
+| Field | Meaning |
+|---|---|
+| `capture_id`, `sequence` | Identity of the picture. Sent twice, it gets the first answer again and changes nothing |
+| `rotation` | Clockwise degrees that make the picture upright (0, 90, 180, 270) |
+| `placement` | The device's counter. It changes when something covered the card and the picture became still again |
+| `covered` | Largest share of the card area hidden since the last placement, 0 to 1, if the device knows it |
+| `force` | The user says: this is one more copy |
+
+## Events
+
+| `type` | Meaning |
+|---|---|
+| `frame` | Always sent. `accepted`, `reason` (`blurry`, `no_card`, `same_card`), `more` (another picture of this card would help), `light` |
+| `item` | A new or changed card. The same `item.id` is updated as more is read. An item that was `ready` never changes again |
+| `copy_question` | The card of `item_id` was moved, or a second copy lies on it. A picture cannot tell. Sent once per item; nothing is added |
+
+`light.advice` is `move_lamp`, `tilt_camera`, `more_light`, `hold_still`, `closer` or empty. `light.hidden` names the printed areas nobody could read: `name`, `artwork`, `set_code`, `edition`.
+
+An item is `ready` or `needs_review`. Reasons: `no_card`, `artwork` (name read, but nothing confirms it), `set_code`, `code_not_in_catalog` (see `read_code`), `edition`, `rarity`, `language`. Each field has its own state: `certain`, `suggested` or `unknown`. Only `certain` fields may be saved without a person.
+
+## How a card is decided
+
+1. **Name.** The text reader reads the whole picture. Title and effect text must agree, or the catalogue artwork must be found in the picture. If neither works, a brightened copy is read once more, and a damaged title is checked against the artwork.
+2. **Place.** The artwork gives the exact position of every printed line, whatever the angle.
+3. **Printing.** The lower card is straightened and read again. A small network scores the codes this card can carry. The evidence of all pictures is added. A code needs two independent readings or a clear lead with a good fit; contradicting readings are a question.
+4. **Rarity** follows from the code only if the catalogue has a single rarity for it. Otherwise the item needs review with everything else filled in.
+5. **No edition line** is believed only when the smaller number beside it was readable twice.
+
+Catalogue rules: records with the same name are one card; every artwork is tried; a clear code the catalogue does not have is reported, never replaced.
+
+## Readers and models
+
+| Reader | Where | Licence |
+|---|---|---|
+| Apple Vision (`text_reader.swift`) | macOS, built in | part of macOS |
+| docTR | elsewhere, `python-doctr[torch]` | Apache-2.0 |
+
+Without a reader `create_reader()` raises `ReaderUnavailable` with a message for the user.
+
+The small network is docTR's `crnn_vgg16_bn`. Its weights are not in this repository. `small_print.prepare(folder)` converts the ones docTR downloads itself; run it in a separate process, because it needs torch. The result is checked by checksum on every start. Without the network, scanning works, and more cards end in review.
