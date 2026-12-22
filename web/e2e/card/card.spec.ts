@@ -211,6 +211,21 @@ test("the buttons stay where they are when the scans arrive", async ({ page }) =
   expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
 });
 
+test("the buttons still stand where they were some seconds after everything has arrived", async ({ page }) => {
+  const { first } = await start(page);
+  const button = page.getByRole("button", { name: "Add copy" });
+  for (const scans of [0, 1]) {
+    if (scans) await addScan(page, { card_id: CARD, ...first, colour: RED! });
+    await page.goto(`/cards/${CARD}`);
+    await expect(button).toBeVisible();
+    if (scans) await expect(strip(page, "card").nth(1)).toBeVisible();
+    await page.waitForLoadState("networkidle");
+    const before = (await button.boundingBox())!.y;
+    await page.waitForTimeout(5000); // longer than any page waits for an answer
+    expect(Math.abs((await button.boundingBox())!.y - before), `${scans} scans`).toBeLessThan(2);
+  }
+});
+
 test("no answer for the pictures: the buttons come all the same, and stay where they are when it arrives late", async ({ page }) => {
   const { first } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });

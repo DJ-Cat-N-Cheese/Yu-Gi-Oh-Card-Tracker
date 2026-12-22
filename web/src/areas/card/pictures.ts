@@ -1,4 +1,5 @@
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 
 import { api, take } from "../../api/client";
 import { useChange } from "../../data/change";
@@ -28,7 +29,10 @@ export const cardPicturesQuery = (cardId: number) =>
 export function useCardPictures(cardId: number) {
   const { data, isError, isLoading, failureCount, refetch } = useQuery(cardPicturesQuery(cardId));
   const isWaiting = isLoading && failureCount === 0;
-  const isLate = useArrived(!useLate(isWaiting, LATE_MS));
+  const late = useLate(isWaiting, LATE_MS);
+  const [wasLate, setWasLate] = useState(false); // stays, but only an answer that really was late sets it
+  if (late && !wasLate) setWasLate(true);
+  const isLate = late || wasLate;
   return { data, isError, refetch, isLate, arrived: useArrived(isWaiting && !isLate) };
 }
 
