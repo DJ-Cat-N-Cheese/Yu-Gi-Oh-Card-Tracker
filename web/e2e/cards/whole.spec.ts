@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownCollection, silent } from "../app/helpers";
 
 const CARD = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", storage_location: "Box" };
 const nameOf = (file: string) => file.replace(".json", "");
@@ -17,10 +17,6 @@ const task = async (page: Page, entry: string) => {
 /** Messages fade in; half transparent their colours are others. */
 const still = (page: Page) => page.evaluate(() => Promise.all(document.getAnimations().filter((one) => one.effect?.getComputedTiming().iterations !== Infinity).map((one) => one.finished.catch(() => undefined))).then(() => undefined));
 /** What another device does. This page does not hear of it. */
-const silent = async (page: Page) => {
-  await page.routeWebSocket(/\/api\/v1\/live/, () => undefined);
-  await page.route("**/api/v1/live/poll*", (route) => route.abort());
-};
 
 async function start(page: Page): Promise<string> {
   await page.mouse.move(5, 5); // a message under the pointer stays open

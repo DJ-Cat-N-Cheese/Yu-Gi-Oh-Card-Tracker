@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, type TestCopy } from "../app/helpers";
+import { change, dragAtOnce, expectAccessible, expectNoSidewaysScroll, isPhone, middleOf, openSignedIn, type TestCopy } from "../app/helpers";
 import { demoCopies, places, remembered, stored } from "./helpers";
 
 const BINDER = { name: "Blue", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 };
@@ -152,31 +152,53 @@ test("dragging: into a slot, onto a section, and to the next page", async ({ pag
   test.skip(isPhone(page), "a mouse");
   const file = await stored(page, "Drag", [BINDER, BOX], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[11]!, storage: "Staples" }]);
   await openSignedIn(page, "/storage/Blue");
-  const middle = async (what: ReturnType<typeof slot>) => {
-    const box = (await what.boundingBox())!;
-    return [box.x + box.width / 2, box.y + box.height / 2] as const;
-  };
-  await page.mouse.move(...(await middle(slot(page, "P1-S1"))));
+  await page.mouse.move(...(await middleOf(slot(page, "P1-S1"))));
   await page.mouse.down();
-  await page.mouse.move(...(await middle(slot(page, "P1-S2"))), { steps: 6 });
+  await page.mouse.move(...(await middleOf(slot(page, "P1-S2"))), { steps: 6 });
   await expect(slot(page, "P1-S2")).toHaveAttribute("data-over", "true");
   await page.mouse.up();
   await expect.poll(() => places(page, file)).toContain("Azure Wizard 24: Blue P1-S2 x1");
   await expect(page).toHaveURL(/\/storage\/Blue/); // the drag did not open the card
-  await page.mouse.move(...(await middle(slot(page, "P1-S2"))));
+  await page.mouse.move(...(await middleOf(slot(page, "P1-S2"))));
   await page.mouse.down();
-  await page.mouse.move(...(await middle(button(page, "Next page"))), { steps: 6 });
+  await page.mouse.move(...(await middleOf(button(page, "Next page"))), { steps: 6 });
   await expect(slot(page, "P3-S1").or(slot(page, "P2-S1")).first()).toBeVisible();
   await expect(slot(page, "P1-S1")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await page.goto("/storage/Staples");
-  await page.mouse.move(...(await middle(tiles(page).first().locator(".art"))));
+  await page.mouse.move(...(await middleOf(tiles(page).first().locator(".art"))));
   await page.mouse.down();
-  await page.mouse.move(...(await middle(page.getByRole("tab", { name: /^Spells/ }))), { steps: 6 });
+  await page.mouse.move(...(await middleOf(page.getByRole("tab", { name: /^Spells/ }))), { steps: 6 });
   await page.mouse.up();
   await expect.poll(() => places(page, file)).toContain("Azure Knight 12: Staples Div: Spells x1");
   await expect(page.getByRole("tab", { name: "Spells 1" })).toBeVisible();
+});
+
+test("a card lands where the mouse lets go, also if the page has not drawn the way there yet", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  const file = await stored(page, "Quick", [BINDER], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }]);
+  await openSignedIn(page, "/storage/Blue");
+  await expect(slot(page, "P1-S1").locator("img")).toHaveCount(1);
+  const [one, two, three] = [await middleOf(slot(page, "P1-S1")), await middleOf(slot(page, "P1-S2")), await middleOf(slot(page, "P1-S3"))];
+  // Escape puts it back, however fast.
+  await dragAtOnce(page, one, two, true);
+  await page.waitForTimeout(300);
+  expect(await places(page, file)).toEqual(["Azure Wizard 24: Blue P1-S1 x1"]);
+  await dragAtOnce(page, one, two);
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue P1-S2 x1"]);
+  await expect(page).toHaveURL(/\/storage\/Blue/);
+  // Over one slot first, long enough to be drawn, and let go over the next.
+  await expect(slot(page, "P1-S2").locator("img")).toHaveCount(1);
+  await page.mouse.move(...two);
+  await page.mouse.down();
+  await page.mouse.move(...one, { steps: 6 });
+  await expect(slot(page, "P1-S1")).toHaveAttribute("data-over", "true");
+  await page.evaluate(([x, y]) => {
+    for (const name of ["mousemove", "mouseup"]) document.elementFromPoint(x, y)!.dispatchEvent(new MouseEvent(name, { bubbles: true, cancelable: true, clientX: x, clientY: y }));
+  }, three);
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue P1-S3 x1"]);
+  await page.mouse.up();
 });
 
 test("a box: sections, renaming one, putting cards in from no storage, and taking out", async ({ page }) => {

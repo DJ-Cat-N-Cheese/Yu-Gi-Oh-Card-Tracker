@@ -107,9 +107,12 @@ test("new copies: language, condition, 1st edition, storage and another collecti
 test("all that is found is added in one step; without a filter the number has to be typed", async ({ page }) => {
   const file = await stored(page, "All", []);
   await openSignedIn(page, "/add?q=azure%20wizard%2024");
-  const found = Number((await main(page).getByText(/^\d+ printings$/).textContent())!.split(" ")[0]);
+  await addAll(page, /^Add all \d+$/);
+  // Only the message says how many: what the server finds as well comes after the page's own hits.
+  const said = page.locator(".toast-text", { hasText: /^Added \d+ copies, one of each$/ });
+  await expect(said).toBeVisible();
+  const found = Number((await said.textContent())!.split(" ")[1]);
   expect(found).toBeGreaterThan(1);
-  await addAll(page, `Add all ${found}`);
   await expect.poll(async () => (await places(page, file)).length).toBe(found);
   await undo(page);
   await expect.poll(() => places(page, file)).toEqual([]);
@@ -328,9 +331,8 @@ test("with a mouse: the right button adds one and takes one out, and so does dra
   await expect.poll(() => places(page, file)).toEqual([]);
 });
 
-test("1st edition, the order of both lists and what is changed together are remembered", async ({ page }) => {
-  const copies = await demoCopies(page, 3);
-  await stored(page, "Kept", [{ name: "Blue" }], copies.map((copy) => ({ copy, storage: "Blue" })));
+test("1st edition and the order of the cards are remembered", async ({ page }) => {
+  await stored(page, "Kept", []);
   await openSignedIn(page, "/add");
   await button(page, "Change").click();
   await dialog(page, "New copies").getByText("1st edition").click();
@@ -354,8 +356,12 @@ test("1st edition, the order of both lists and what is changed together are reme
   await expect(page).toHaveURL(/\/add$/);
   await search.fill("crimson");
   await expect(button(page, "Sort: Best match")).toBeVisible();
+});
 
-  await page.goto("/add/collection");
+test("the order of the added copies and what is changed together are remembered", async ({ page }) => {
+  const copies = await demoCopies(page, 3);
+  await stored(page, "Order", [{ name: "Blue" }], copies.map((copy) => ({ copy, storage: "Blue" })));
+  await openSignedIn(page, "/add/collection");
   await expect(button(page, "Sort: Name")).toBeVisible(); // an order of its own
   await button(page, "Sort: Name").click();
   await page.getByRole("menu").getByText("Price", { exact: true }).click();
