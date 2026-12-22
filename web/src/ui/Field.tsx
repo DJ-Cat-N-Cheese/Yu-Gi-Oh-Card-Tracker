@@ -4,7 +4,6 @@ import { IconButton } from "./Button";
 import { Field, type FieldTexts, type InputProps } from "./FieldFrame";
 import { Icon } from "./Icon";
 
-export { readAmount, readDate } from "../data/reading";
 export { AmountField, DateField, SetCodeField } from "./ReadField";
 
 export function TextField({ label, hint, error, ...input }: InputProps) {

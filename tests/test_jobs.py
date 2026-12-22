@@ -154,7 +154,7 @@ STORED = {"schema_version": 1, "id": "group-1", "version": 1, "state": "running"
           "error": None, "started_at": "2026-12-22T00:00:00+00:00", "ended_at": None}
 
 
-@pytest.mark.parametrize("wrong", [{"state": "sleeping"}, {"done": "3"}, {"counts": {"even": "x"}}, {"id": 7}, {"total": "many"}])
+@pytest.mark.parametrize("wrong", [{"state": "sleeping"}, {"done": "3"}, {"counts": {"even": "x"}}, {"counts": [1]}, {"id": 7}, {"total": "many"}])
 def test_a_wrong_value_starts_anew_and_hides_no_other_job(services, tmp_path, wrong):
     (tmp_path / "jobs").mkdir()
     (tmp_path / "jobs" / "count.json").write_text(json.dumps({**STORED, **wrong}))
@@ -194,6 +194,8 @@ def test_after_a_full_disk_it_starts_without_a_restart(services, monkeypatch):
 @pytest.mark.parametrize("text, shown", [
     ("[Errno 13] Permission denied: '/srv/app/data/collections/Main.json'", "[Errno 13] Permission denied: 'Main.json'"),
     ("Cannot read C:\\Users\\someone\\data\\x.json now", "Cannot read x.json now"),
+    ("Cannot read /Volumes/My Disk/data/x.json", "Cannot read x.json"),
+    ("Cannot read \\\\server\\share\\x.json now", "Cannot read x.json now"),
     ("https://example.org/a/b.json answered 404", "https://example.org/a/b.json answered 404"),
     ("3/4 of the cards in data/collections", "3/4 of the cards in data/collections"),
 ])
