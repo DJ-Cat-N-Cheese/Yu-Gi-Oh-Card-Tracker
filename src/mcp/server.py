@@ -936,14 +936,14 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """Confirm that ordered copies arrived. The cards of an imported order go into its collection with that, in one step
-        that can be undone; `collection` in the answer says which, null: only the order changed."""
+        that can be undone; `collection` in the answer says which; without it only the order changed."""
         order = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
         chosen = (line["link"].get("into") for line in order["lines"] if lines is None or lines.get(line["id"]))
         into = collection or next((name for name in chosen if name), None)
         r = await call("POST", f"/money/entries/{seg(transaction_id)}/arrived", request_id=request_id, json={
             "lines": lines, "received_on": received_on or date_type.today().isoformat(), "collection": into})
         now = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
-        return changed(r, f"Copies of {transaction_id} arrived", transaction=now, collection=into)
+        return changed(r, f"Copies of {transaction_id} arrived", transaction=now, collection=into if r.data["added"] else None)
 
     @tool(read_only=True, needs=("GET", "/ledger/results", LEDGER))
     async def ledger_results(

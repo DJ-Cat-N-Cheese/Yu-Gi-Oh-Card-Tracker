@@ -299,6 +299,7 @@ class EntryDetail(EntryRow):
 
 class EntryChange(ChangeOut):
     entry: EntryDetail
+    added: int = Field(0, description="Cards that went into a collection with it")
 
 
 class EntryInput(TransactionInput):

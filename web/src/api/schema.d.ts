@@ -11389,6 +11389,12 @@ export interface components {
              */
             warnings: string[];
             entry: components["schemas"]["EntryDetail"];
+            /**
+             * Added
+             * @description Cards that went into a collection with it
+             * @default 0
+             */
+            added: number;
         };
         /**
          * EntryChanges

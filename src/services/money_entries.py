@@ -512,7 +512,7 @@ class MoneyEntries:
         def prepare(owned: Collection) -> operations.Parts:
             added = _put_into(owned, self.get(entry_id), lines)
             # ``copies`` names the scans of an operation there; this one has none.
-            return operations.Parts({"added": added, "copies": []}, f"{added} ordered cards arrived", book, history=("purchase", "update"))
+            return operations.Parts({"added": added, "copies": []}, f"{added} ordered cards arrived" if added else "Ordered articles arrived", book, history=("purchase", "update"))
 
         done = operations.operations.run("receive into collection", prepare, collection=collection, request_id=request_id, payload=[*payload, collection])
         return Outcome(done.result, done.operation_id, done.replayed)
@@ -595,9 +595,10 @@ def _extras(entry: Entry, tx: Transaction) -> None:
 
 def _put_into(collection: Collection, entry: Entry, lines: Optional[Mapping[str, int]]) -> int:
     """The cards that arrived, with what was paid for them and the storage that the import chose."""
-    added = 0
+    added, arrived = 0, False
     for line in entry.lines:
         count = line.expected if lines is None else lines.get(line.id, 0)
+        arrived = arrived or count > 0
         if count < 1 or line.item is None or line.item.kind != "card":
             continue
         item, tx = line.item, entry.transaction
@@ -614,8 +615,8 @@ def _put_into(collection: Collection, entry: Entry, lines: Optional[Mapping[str,
             item.facets.get("edition") == "1st", image_id=item.info.get("image_id"), variant_id=variant_id, mode="ADD", storage_location=storage,
             purchase_price=None if price is None else round(price / 10_000 / line.quantity, 6), purchase_date=entry.date)
         added += count
-    if not added:
-        raise ValueError("no card of these goes into a collection; send it without one")
+    if not arrived:
+        raise ValueError("nothing of these is on its way")
     return added
 
 

@@ -44302,6 +44302,12 @@
           },
           "entry": {
             "$ref": "#/components/schemas/EntryDetail"
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added",
+            "description": "Cards that went into a collection with it",
+            "default": 0
           }
         },
         "type": "object",
