@@ -218,7 +218,9 @@ def _keep(pipe: Any, command: List[str], environment: Dict[str, str]) -> None:
     """Runs the program as long as the app has the other end of ``pipe``, and with low priority. In a process of its own,
     because nothing else notices on every system that the app was killed."""
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit())  # how Python ends it with the app: the program has to end as well
+    ended = threading.Event()
+    # How Python ends it with the app. Only noted: an exit from here could break off the ``finally`` below before the kill.
+    signal.signal(signal.SIGTERM, lambda *_: ended.set())
     options: Dict[str, Any] = {}
     if sys.platform == "win32":
         options["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS | subprocess.CREATE_NO_WINDOW
@@ -232,7 +234,7 @@ def _keep(pipe: Any, command: List[str], environment: Dict[str, str]) -> None:
         logger.warning("The local model cannot run (%s)", error)
         return
     try:
-        while program.poll() is None and not pipe.poll(0.5):
+        while program.poll() is None and not ended.is_set() and not pipe.poll(0.5):
             pass
     except (EOFError, OSError):
         pass
