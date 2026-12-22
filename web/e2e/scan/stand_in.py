@@ -10,6 +10,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
+import numpy as np
+
 CARD, RARITY, BLURRY, UNREADABLE, EDITION, SAME_CARD, NOTHING_CLEAR, SAME_CARD_EDITION = range(8)
 GUIDE = (16 / 135, 18 / 240, 119 / 135, 168 / 240)  # left, top, right, bottom of the card in the upright 9:16 part
 
@@ -52,7 +54,7 @@ class StandIn:
         self._cards, self._ids, self._pictures, self._seen, self._kinds = cards, {}, {}, {}, {}
 
     def add_frame(self, image: Any, meta: Meta) -> List[Any]:
-        area = _card_area(image)
+        area = _card_area(np.rot90(image, -meta.rotation // 90))  # clockwise
         number, kind = _blocks(area) & 511, _blocks(area) >> 9
         if kind == BLURRY:
             return [self._frame(None, accepted=False, reason="blurry", more=True, after=0.3)]

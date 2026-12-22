@@ -168,6 +168,40 @@ test("a card that changed meanwhile is not saved as something else", async ({ pa
   expect(await copiesIn(page, file)).toBe(1);
 });
 
+for (const rotation of [0, 90, 180, 270] as const) {
+  test(`a camera turned by ${rotation}: its whole picture is seen in a wide and a tall window, with the frame on the card`, async ({ page }) => {
+    await emptySession(page, `Turned ${rotation}`);
+    await change(page, "PATCH", "/scan/session", { rotation });
+    await fakeCamera(page, { rotation });
+    await startScanning(page);
+    await lay(page, 27);
+    await expect(recent(page)).toHaveCount(1);
+    await expect(recent(page).first()).toContainText("EN027");
+    const own = page.viewportSize()!;
+    const places = () => page.locator(".scan-view").evaluate((view) => [view, view.querySelector("video")!, view.querySelector("polygon")!].map((element) => element.getBoundingClientRect().toJSON() as DOMRect));
+    for (const size of [own, { width: own.height, height: own.width }]) {
+      await page.setViewportSize(size);
+      await expect(async () => {
+        const [view, picture, frame] = (await places()) as [DOMRect, DOMRect, DOMRect];
+        expect(picture.left).toBeGreaterThan(view.left - 1);
+        expect(picture.top).toBeGreaterThan(view.top - 1);
+        expect(picture.right).toBeLessThan(view.right + 1);
+        expect(picture.bottom).toBeLessThan(view.bottom + 1);
+        expect(Math.max(picture.width / view.width, picture.height / view.height)).toBeCloseTo(1, 1);
+        // Where `fakeCamera.ts` draws the card.
+        const crop = Math.min(picture.width, (picture.height * 9) / 16);
+        const cropHeight = (crop * 16) / 9;
+        const near = 0.05 * crop;
+        expect(Math.abs(frame.left - (picture.left + (picture.width - crop) / 2 + (16 / 135) * crop))).toBeLessThan(near);
+        expect(Math.abs(frame.width - (103 / 135) * crop)).toBeLessThan(near);
+        expect(Math.abs(frame.top - (picture.top + (picture.height - cropHeight) / 2 + (18 / 240) * cropHeight))).toBeLessThan(near);
+        expect(Math.abs(frame.height - (150 / 240) * cropHeight)).toBeLessThan(near);
+      }).toPass({ timeout: 5000 });
+      await expectNoSidewaysScroll(page);
+    }
+  });
+}
+
 test("a blocked camera says how to allow it", async ({ page }) => {
   await emptySession(page, "Blocked");
   await fakeCamera(page, { refuse: "NotAllowedError" });

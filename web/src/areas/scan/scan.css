@@ -8,6 +8,8 @@
 /* The camera. Its colours stay the same whatever it shows, so text on it stands on a dark ground. */
 .scan-view { position: relative; aspect-ratio: 718/471; max-height: calc(100dvh - 290px); min-height: 300px; width: 100%; overflow: hidden; border-radius: var(--r2); background: var(--up); }
 .scan-view--bone { height: auto; }
+/* A webcam that stands sideways: its picture is taller than wide, so it gets all the height there is. */
+@media (min-width: 900px) { .scan-view--tall { aspect-ratio: auto; height: calc(100dvh - 290px); } }
 .scan-picture { position: absolute; inset: 0; overflow: hidden; }
 .scan-plane { position: absolute; }
 .scan-plane video { position: absolute; left: 50%; top: 50%; object-fit: fill; max-width: none; }
