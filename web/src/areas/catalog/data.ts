@@ -25,6 +25,25 @@ export const ownQuery = queryOptions({
   queryFn: ({ signal }) => take(api.GET("/api/v1/db/edits", { params: { query: { limit: ALL } }, signal })),
 });
 
+/**
+ * When a set was last changed by hand, "" if never. `changes` in the order they were made: a set with a new code or
+ * name is still the same one.
+ */
+export function setTimes(changes: Schemas["OwnSet"][]): (set: { code: string; name: string }) => string {
+  let known: { code: string | null; name?: string | null; at: string }[] = [];
+  for (const { set, renamed_to, name, corrected, at } of changes) {
+    if (corrected) {
+      const now = corrected.name ?? name;
+      known = known.map((one) => (one.code === set && one.name === name ? { ...one, name: now } : one));
+      known.push({ code: set, name: now, at: at ?? "" });
+    } else if (renamed_to) {
+      known = known.map((one) => (one.code === set ? { ...one, code: renamed_to } : one));
+      known.push({ code: renamed_to, at: at ?? "" });
+    }
+  }
+  return ({ code, name }) => known.findLast((one) => one.code === code && (one.name === undefined || one.name === name))?.at ?? "";
+}
+
 /** What was taken over from the old card database. */
 export const keptQuery = queryOptions({
   queryKey: ["app", "kept-edits"],

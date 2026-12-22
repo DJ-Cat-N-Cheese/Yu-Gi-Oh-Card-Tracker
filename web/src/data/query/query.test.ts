@@ -391,6 +391,8 @@ describe("order", () => {
     expect(order("set_code", false)).toEqual(["New", "Old", "Undated"]);
     expect(order("added")).toEqual(["New", "Old", "Undated"]);
     expect(order("name")).toEqual(["Undated", "Old", "New"]);
+    expect(order("printings")).toEqual(["New", "Old", "Undated"]);
+    expect(order("printings", false)).toEqual(["Old", "Undated", "New"]);
     expect(order("relevance")).toEqual(["New", "Old", "Undated"]); // without a search: by name
   });
 

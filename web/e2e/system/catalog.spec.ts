@@ -69,6 +69,22 @@ test("a refused change of a card leads to Updates", async ({ page }) => {
   await expectAccessible(page);
 });
 
+test("cards by most printings, sets by the last change", async ({ page }) => {
+  const { name, code } = await ownCard(page, 9);
+  const sort = async (entry: string) => {
+    await page.getByRole("main").getByRole("button", { name: /^Sort:/ }).click();
+    await page.getByRole("menuitemcheckbox", { name: entry }).click();
+  };
+  await open(page, { view: "cards" });
+  await sort("Most printings");
+  await expect(page).toHaveURL(/sort=-printings/);
+  await expect(rows(page, "Cards").filter({ hasText: name })).toBeVisible();
+  await change(page, "PATCH", `/db/sets/${code}`, { set_name: name.replace("Lantern Keeper", "Test Set"), name: `Changed ${code}` });
+  await open(page, { view: "sets" });
+  await sort("Last changed");
+  await expect(rows(page, "Sets").filter({ hasText: `Changed ${code}` })).toBeVisible();
+});
+
 test("a printing is added, deleted, and comes back", async ({ page }) => {
   const { id, code } = await ownCard(page);
   await open(page, { card: `${id}`, printing: printing(`${code}-EN001`) });

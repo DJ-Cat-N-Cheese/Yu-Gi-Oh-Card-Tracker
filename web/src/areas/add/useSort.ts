@@ -2,10 +2,9 @@ import { useEffect, useEffectEvent, useRef } from "react";
 
 import { useChoice } from "../../data/choice";
 import type { useAddressFilter } from "../../data/useAddressFilter";
-import { type Sort, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
+import { COLLECTION_SORTS as KEYS, type Sort, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import type { MenuEntry } from "../../ui/Menu";
 
-const KEYS = Object.keys(SORT_LABELS) as SortKey[];
 const ORDERS = KEYS.filter((key) => key !== "relevance").flatMap((key) => [key, `-${key}`]);
 
 /**
