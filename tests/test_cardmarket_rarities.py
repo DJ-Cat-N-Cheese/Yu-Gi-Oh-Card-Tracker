@@ -124,3 +124,16 @@ def test_an_ending_of_the_set_names_an_edition_of_its_own():
     assert "TDE-KR, and the catalog does not list" in korean.problem and "shows TDE-KR001" in korean.problem
     assert asked(listed) == "TDE-KR002"
     assert elsewhere.printing is None and elsewhere.problem
+
+
+def test_the_language_of_the_line_settles_which_code():
+    """A catalog can have the code of a third language too. It is not meant if the document names another one."""
+    known = old_set(("EN001", 1), ("G001", 1), ("G002", 2), ("EN003", 3), ("DE003", 3), ("G003", 3))
+    def line(number, language):
+        return rows(f"1 Old Dragon {number} 00{number} {language} NM TDE R", cards=known).rows[0]
+
+    assert asked(line(1, "EN")) == asked(line(1, "FR")) == "TDE-EN001"  # the English code stands for French here
+    assert {code for code, *_ in asked(line(1, "DE"))} == {"TDE-EN001", "TDE-G001"}  # both can be a German card
+    assert {code for code, *_ in asked(line(1, "XX"))} == {"TDE-EN001", "TDE-G001"}  # the language is not clear
+    assert asked(line(3, "EN")) == "TDE-EN003"
+    assert asked(line(2, "EN")) == "TDE-G002"  # as before: the only code there is

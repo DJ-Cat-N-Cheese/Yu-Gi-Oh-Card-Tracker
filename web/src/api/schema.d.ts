@@ -2624,6 +2624,7 @@ export interface paths {
         /**
          * Receive Order
          * @description Confirm that ordered copies arrived. Copies that never come are an ``adjust`` (``missing``, ``not_sent``).
+         *     Cards of an import go into the collection it chose, as with ``POST /money/entries/{id}/arrived`` today; for others ``warnings`` says how.
          */
         post: operations["receive_order_api_v1_ledger_transactions__transaction_id__receive_post"];
         delete?: never;
@@ -2856,6 +2857,7 @@ export interface paths {
         /**
          * Entry Arrived
          * @description Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``.
+         *     Without the field `collection`, `warnings` says how the cards get into one; `null` means that they should not.
          */
         post: operations["entry_arrived_api_v1_money_entries__entry_id__arrived_post"];
         delete?: never;
@@ -14035,6 +14037,11 @@ export interface components {
             collection: string | null;
             /** Added To Collection */
             added_to_collection: boolean;
+            /**
+             * Removable
+             * @description Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold
+             */
+            removable: number;
         };
         /** LineInput */
         LineInput: {

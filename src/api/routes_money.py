@@ -23,7 +23,7 @@ from src.services import purchases_service as purchases
 from src.services import sales
 from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
-from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only
+from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only, only_booked
 from src.services.results_service import find_item
 from src.services.sealed.items import complete
 from src.services.sellers import Sellers
@@ -38,7 +38,7 @@ def _service() -> MoneyEntries:
 
 def _detail(entry_id: str) -> EntryDetail:
     service = _service()
-    entry = service.get(entry_id)
+    entry = service.with_cards(service.get(entry_id))
     out = entry.type in ("sell", "adjust") and entry.transaction is not None
     return EntryDetail.of(entry, service.uses(entry), sales.sale_service.left_behind(entry.id) if out else [])
 
@@ -95,9 +95,15 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
 
 @router.post("/money/entries/{entry_id}/arrived", response_model=EntryChange)
 async def entry_arrived(entry_id: str, data: ArrivedInput, revision: Optional[int] = None, key: Optional[str] = IdempotencyKey) -> EntryChange:
-    """Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``."""
-    return await _changed(await guarded(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key,
-                                          collection=data.collection))
+    """Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``.
+    Without the field `collection`, `warnings` says how the cards get into one; `null` means that they should not."""
+    outcome = await guarded(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key,
+                            collection=data.collection)
+    changed = await _changed(outcome)
+    if "collection" not in data.model_fields_set:
+        entry = await call(_service().get, entry_id)
+        changed.warnings += only_booked(entry.transaction, data.lines, outcome.result["copies"])
+    return changed
 
 
 @router.get("/money/entries/{entry_id}/documents/{number}", response_class=Response,

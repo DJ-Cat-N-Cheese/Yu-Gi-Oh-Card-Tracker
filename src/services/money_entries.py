@@ -60,6 +60,7 @@ class EntryLine:
     unknown_quantity: int = 0
     collection: Optional[str] = None
     added: bool = False  # the order put the copies into that collection
+    removable: int = 0  # copies it put into a collection that are not sold; only :meth:`MoneyEntries.with_cards` knows it for an import
     taken_out: int = 0  # arrived by a scan, and that card was taken out of the collection again
 
 
@@ -320,6 +321,14 @@ class MoneyEntries:
 
     def get(self, entry_id: str) -> Entry:
         return self._find(entry_id)[0]
+
+    def with_cards(self, entry: Entry) -> Entry:
+        """What deleting the purchase could take out of the collection, per line."""
+        if entry.type == "buy":
+            _, shares = self.purchases.brought(entry.id)
+            for line in entry.lines:
+                line.removable = sum(copies for one, _, copies in shares if one.id == line.id) if shares else line.quantity if line.added else 0
+        return entry
 
     def uses(self, entry: Entry) -> List[Use]:
         """What keeps copies of this purchase. Losses reported for the order belong to it, but are named too."""
@@ -589,6 +598,20 @@ def _extras(entry: Entry, tx: Transaction) -> None:
             entry.fees += extra.amount
         else:
             entry.other += extra.amount
+
+
+def arrives_in(tx: Transaction, lines: Optional[Mapping[str, int]]) -> Optional[str]:
+    """The collection an import chose for the cards that are said to arrive, if it still exists."""
+    name = next((line.link["into"] for line in tx.lines if line.link.get("into") and (lines is None or lines.get(line.id))), None)
+    return name if name and os.path.exists(os.path.join(operations.operations.store.data_dir, name)) else None
+
+
+def only_booked(tx: Transaction, lines: Optional[Mapping[str, int]], copies: int) -> List[str]:
+    """What to say if cards arrived and nobody named a collection."""
+    if not copies or not any(line.item is not None and line.item.kind == "card" and (lines is None or lines.get(line.id)) for line in tx.lines):
+        return []
+    return ["The cards count as received, but they were not added to a collection. To add them, take this back (`POST /undo` with its "
+            f"`operation_id`) and send `POST /money/entries/{tx.id}/arrived` with `collection`."]
 
 
 def _put_into(collection: Collection, entry: Entry, lines: Optional[Mapping[str, int]]) -> int:

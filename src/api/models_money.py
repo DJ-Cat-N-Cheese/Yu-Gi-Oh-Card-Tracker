@@ -166,6 +166,7 @@ class LineDetail(BaseModel):
     unknown_quantity: int
     collection: Optional[str]
     added_to_collection: bool
+    removable: int = Field(description="Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold")
 
     @classmethod
     def of(cls, line: EntryLine, currency: str) -> "LineDetail":
@@ -173,7 +174,7 @@ class LineDetail(BaseModel):
         return cls(id=line.id, item=line.item, label=line.label, image_id=_image(line), quantity=line.quantity, amount=format_amount(line.amount, currency),
                    unit_amount=format_amount(line.amount // line.quantity, currency) if even else None, share_of_extras=eur(line.extras),
                    reason=line.reason, expected=line.expected, never_came=line.never_came, taken_out=line.taken_out, link=line.link, sources=[TakenOut.of(s) for s in line.sources],
-                   unknown_quantity=line.unknown_quantity, collection=line.collection, added_to_collection=line.added)
+                   unknown_quantity=line.unknown_quantity, collection=line.collection, added_to_collection=line.added, removable=line.removable)
 
 
 class UseOut(BaseModel):

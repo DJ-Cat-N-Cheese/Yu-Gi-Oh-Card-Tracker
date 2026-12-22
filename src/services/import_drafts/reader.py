@@ -356,7 +356,8 @@ def _order_row(line: OrderLine, number: int, currency: str, resolver: VariantRes
         if card.condition not in CardmarketParser.CONDITION_MAP:
             row.notes.append(f"The condition {card.condition!r} is not known; {row.condition} is assumed.")
         record = ImportRecord(name=card.name, set_prefix=_REGION.sub("", card.set_prefix), card_number=card.number, quantity=card.quantity,
-                              rarity=_CARDMARKET_RARITY.get(card.rarity_abbr.upper(), card.set_rarity), language=row.language)
+                              rarity=_CARDMARKET_RARITY.get(card.rarity_abbr.upper(), card.set_rarity), language=row.language,
+                              language_said=_known_language(line.language) is not None)
         _match(row, record, resolver)
         if row.problem and record.rarity == SECRET:
             _match_prismatic(row, record, resolver)
@@ -384,13 +385,16 @@ def _noted(row: Row, answer: Tuple[Any, str]) -> Any:
     return value
 
 
+def _known_language(said: Optional[str]) -> Optional[str]:
+    try:
+        return check_language(normalize_language(said, default=""))
+    except ValueError:
+        return None
+
+
 def _language(row: Row, said: Optional[str]) -> str:
     """The language in the form used everywhere. An unknown one is not taken over silently."""
-    known = normalize_language(said, default="")
-    try:
-        language = check_language(known)
-    except ValueError:
-        language = None
+    language = _known_language(said)
     if language is None and said and said.strip():
         row.notes.append(f"The language {said.strip()[:40]!r} is not known; EN is assumed.")
     return language or "EN"
