@@ -1,6 +1,7 @@
 import { useDeferredValue, useMemo, useState } from "react";
 
 import { cardAddress, cardPicture } from "../../data/addresses";
+import { type Limits, limitWord } from "../../data/banLists";
 import { useServerHits } from "../../data/catalog";
 import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
@@ -18,7 +19,6 @@ import { Price } from "../../ui/Price";
 import { RangeField } from "../../ui/RangeField";
 import { useHinted } from "./cardFacts";
 import { type Cards, copies, type Look, type Section } from "./deck";
-import { type Limits, limitWord } from "./rules";
 
 const FIRST = 40;
 const SORTED_BY: SortKey[] = ["name", "attack", "defense", "level", "newest", "price", "copies", "set_code"];
