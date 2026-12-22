@@ -1,4 +1,5 @@
 import { cardAddress } from "../../data/addresses";
+import { type Limits, limitWord } from "../../data/banLists";
 import type { Library } from "../../data/library";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -7,7 +8,6 @@ import { Stepper } from "../../ui/Stepper";
 import { CopiesAndPrices, useCardFacts } from "./cardFacts";
 import type { Look, Section } from "./deck";
 import { CardPicture, SECTION_NAMES } from "./DeckBoard";
-import { type Limits, limitWord } from "./rules";
 
 export interface OpenCard {
   section: Section;

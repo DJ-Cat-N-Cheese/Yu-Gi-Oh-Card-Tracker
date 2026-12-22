@@ -64,6 +64,8 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
   );
 }
 
+const PRINT = "M7 8V4h10v4M7 17H4V8h16v9h-3M7 14h10v6H7z";
+
 /** A storage of the collection the list counts from, which need not be the open one. */
 function pullAddress(collection: string, storage: string, position?: string | null): string {
   const [path, query] = storageAddress(storage, position).split("?");
@@ -105,7 +107,10 @@ export function PullListTab({ deck, collection, saving }: { deck: Place; collect
   if (!data) return <LoadingRows label="Loading the pull list" />;
   return (
     <div className="decks-pull">
-      <p>{data.total_cards_owned} of {cardsCounted(data.total_cards_needed)} are yours{data.total_cards_missing > 0 ? `, ${data.total_cards_missing} missing` : ""}.</p>
+      <div className="decks-pull-head">
+        <p>{data.total_cards_owned} of {cardsCounted(data.total_cards_needed)} are yours{data.total_cards_missing > 0 ? `, ${data.total_cards_missing} missing` : ""}.</p>
+        <Button small onClick={() => window.print()}><Icon name={PRINT} />Print</Button>
+      </div>
       {data.groups.map((group) => (
         <section key={group.storage_location ?? ""} aria-label={group.storage_location ?? "No storage"}>
           <h2>

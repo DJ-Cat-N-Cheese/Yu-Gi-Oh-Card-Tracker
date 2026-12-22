@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
 import { messageOf } from "../../api/errors";
+import { banListQuery, banListsQuery, limitsOf, limitWord } from "../../data/banLists";
 import { manifestQuery, textsQuery } from "../../data/catalog";
 import type { Library } from "../../data/library";
 import { LINK_ARROWS } from "../../data/query/filter";
@@ -60,6 +61,8 @@ export function CardTextTab({ library, card }: { library: Library; card: number 
         {isNumber(defense) && <Fact label="DEF">{shown(defense)}</Fact>}
         {cards.archetype[card] && <Fact label="Archetype">{cards.archetype[card]}</Fact>}
         <Fact label="Card number">{String(cards.id[card]).padStart(8, "0")}</Fact>
+        <Fact label="TCG ban list"><OnList library={library} card={card} family="TCG" /></Fact>
+        <Fact label="Genesys"><OnList library={library} card={card} family="Genesys" /></Fact>
       </dl>
     </div>
   );
@@ -67,6 +70,21 @@ export function CardTextTab({ library, card }: { library: Library; card: number 
 
 function Fact({ label, children }: { label: string; children: ReactNode }) {
   return <div><dt>{label}</dt><dd>{children}</dd></div>;
+}
+
+/** What the newest official list says about the card. Each has a line of its own from the start, so nothing moves on a phone either. */
+function OnList({ library, card, family }: { library: Library; card: number; family: "TCG" | "Genesys" }) {
+  const lists = useQuery(banListsQuery);
+  const newest = lists.data?.find((list) => list.family === family && list.newest && !list.own);
+  const list = useQuery({ ...banListQuery(newest?.name ?? ""), enabled: newest !== undefined });
+  const limits = list.data && limitsOf(library, list.data);
+  const id = library.cards.id[card]!;
+  const points = limits?.points?.(id);
+  const word = limits && limitWord(limits.allowed(id));
+  const failed = (lists.isError && !lists.data) || (list.isError && !list.data);
+  if (!limits) return failed ? "Could not be loaded" : lists.data && !newest ? "Not there yet" : "…";
+  if (points !== undefined) return <span className={points > 0 ? "card-limit" : undefined}>{points} {points === 1 ? "point" : "points"}</span>;
+  return word ? <span className="card-limit">{word}</span> : "Not limited";
 }
 
 const ARROW: Record<string, IconShape> = {

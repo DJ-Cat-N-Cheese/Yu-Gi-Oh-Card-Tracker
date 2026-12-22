@@ -1,6 +1,5 @@
 import "./gallery.css";
 
-import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useState } from "react";
 
 import { cardPicture } from "../../data/addresses";
@@ -12,7 +11,7 @@ import { Button, IconButton } from "../../ui/Button";
 import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { BigPicture, PrintingWords, Strip } from "./PictureParts";
-import { cardPicturesQuery, departedOn, pictureId, POOR, scanDate, stackOfScan } from "./pictures";
+import { departedOn, pictureId, POOR, scanDate, stackOfScan, useCardPictures } from "./pictures";
 import { ScanViewer } from "./ScanViewer";
 
 export interface GalleryProps {
@@ -56,7 +55,7 @@ function fromCatalog(library: Library, card: number): CardPictures {
 function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryProps & { chosen: ExactPrinting | undefined }) {
   const { cards } = library;
   const name = cards.name[card]!;
-  const { data, isError, refetch } = useQuery(cardPicturesQuery(cards.id[card]!));
+  const { data, isError, refetch, arrived } = useCardPictures(cards.id[card]!);
   const pictures = data ?? fromCatalog(library, card);
   const shown = gallery(pictures, chosen);
   const [picked, setPicked] = useState<string>();
@@ -86,8 +85,8 @@ function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryPr
         </div>
       </figure>
 
-      {chosen ? <p className="card-gallery-of">Pictures of <PrintingWords library={library} printing={chosen} /></p> : null}
-      <Strip library={library} card={card} pictures={strip} scans={pictures.scans} active={artwork === undefined ? pictureId(active) : undefined} named={!chosen} onPick={pick} />
+      {chosen && strip.length > 1 ? <p className="card-gallery-of">Pictures of <PrintingWords library={library} printing={chosen} /></p> : null}
+      <Strip library={library} pictures={strip} scans={pictures.scans} active={artwork === undefined ? pictureId(active) : undefined} named={!chosen} onPick={pick} />
       {isError && !data && <p className="small card-gallery-failed">Your scans could not be loaded. <Button small onClick={() => void refetch()}>Try again</Button></p>}
       {pictures.open_scans > 0 && (
         <p className="small"><Link to="/review">{pictures.open_scans === 1 ? "1 scan waits" : `${pictures.open_scans} scans wait`} in Review</Link> for its printing.</p>
@@ -96,7 +95,7 @@ function Pictures({ library, card, file, chosen, onPrinting, beside }: GalleryPr
       <Artworks
         library={library}
         card={card}
-        images={pictures.catalog.map(({ picture_id: id }) => id)}
+        images={arrived ? pictures.catalog.map(({ picture_id: id }) => id) : []}
         active={active.kind === "catalog" ? active.picture : opening}
         onPick={(image) => {
           const printing = printingWithArtwork(library, card, image);

@@ -1,6 +1,7 @@
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, type ReactNode, useRef } from "react";
 
 import { cardPicture } from "../../data/addresses";
+import { type Limits, limitWord } from "../../data/banLists";
 import { Button, IconButton } from "../../ui/Button";
 import { BoardArea, BoardCard } from "../../ui/dnd/Board";
 import { Icon } from "../../ui/Icon";
@@ -8,7 +9,6 @@ import { Segmented } from "../../ui/Segmented";
 import { SwipeRow } from "../../ui/SwipeRow";
 import { useHinted } from "./cardFacts";
 import { type Cards, LIMITS, type Look, type Section, SECTIONS, stacks } from "./deck";
-import { type Limits, limitWord } from "./rules";
 
 export const SECTION_NAMES = { main: "Main Deck", extra: "Extra Deck", side: "Side Deck" } as const;
 const SHORT = { main: "Main", extra: "Extra", side: "Side" } as const;

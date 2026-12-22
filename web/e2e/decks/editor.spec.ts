@@ -257,6 +257,23 @@ test("a line of the pull list opens the storage at the slot, in the collection i
   await expect(page).toHaveURL(/\/storage\/Oak%20Box\?at=P2-S7$/);
 });
 
+test("the pull list is printed without the frame and its buttons", async ({ page }) => {
+  await page.addInitScript(() => { window.print = () => void (document.title = "printed"); });
+  await openDeck(page, "Lantern", undefined, "?tab=pull");
+  await page.getByRole("button", { name: "Print", exact: true }).click();
+  expect(await page.title()).toBe("printed");
+  await page.emulateMedia({ media: "print" });
+  const box = page.getByRole("region", { name: "Oak Box" });
+  await expect(page.getByRole("heading", { level: 1, name: "Lantern" })).toBeInViewport();
+  await expect(box).toContainText("2×");
+  await expect(box.getByText("P2-S7")).toBeVisible();
+  await expect(box.locator(".check").first()).toBeVisible();
+  for (const gone of [".side", ".top", ".tabbar", ".tabs", ".page-head .btn", ".decks-pull .thumb"]) await expect(page.locator(gone).filter({ visible: true })).toHaveCount(0);
+  await expect(page.locator("body")).toHaveCSS("background-color", "rgb(255, 255, 255)");
+  await expect(box.getByRole("listitem").first()).toHaveCSS("color", /rgb\((0|34|68), /);
+  await shot(page, "pull-print", true);
+});
+
 test("pull list and stats", async ({ page }) => {
   await openDeck(page, "Lantern", undefined, "?tab=pull");
   await expect(page.getByRole("region", { name: "Oak Box" })).toContainText("2×");

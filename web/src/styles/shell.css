@@ -162,3 +162,12 @@ body:has(.dialog):has(.connection > *) .msgs { top: calc(68px + env(safe-area-in
 }
 .no-sign-in { position: fixed; z-index: var(--z-toast); inset: auto var(--s3) calc(var(--s3) + env(safe-area-inset-bottom)); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); padding: var(--s3); border-radius: var(--r); background: var(--bar); color: var(--ink); }
 .alone-mark { width: 64px; justify-self: start; }
+
+/* On paper: only the page, dark on white. */
+@media print {
+  :root { color-scheme: light; --bg: #fff; --up: #fff; --up2: #f2f2f2; --line: #ccc; --line2: #aaa; --field: #777; --ink: #000; --soft: #222; --mute: #444; --act: #000; }
+  .shell { display: block; }
+  .skip, .side, .top, .subtabs, .tabbar, .shell-notes, .connection, .msgs, .tabs, .page-head > :not(:first-child) { display: none !important; }
+  .page { padding: 0; }
+  .page h1, .page-title { position: static !important; width: auto !important; height: auto !important; clip-path: none !important; white-space: normal !important; }
+}

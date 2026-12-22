@@ -35,16 +35,26 @@ export function Component() {
   const arrived = useArrived(useQuery(overviewQuery).isPending); // "Your card" stands before the answers
   const { change, answer, hidden } = useAnswers();
   const undo = useUndoEntry();
-  const groups = useMemo(() => {
-    if (!updates.data || !repairs.data) return undefined;
-    const open = updates.data.filter(({ id }) => !hidden.has(id));
-    const faults = repairs.data.groups.map((group) => ({ ...group, entries: group.entries.filter(({ id }) => !hidden.has(id)) })).filter(({ entries }) => entries.length > 0);
-    return groupQuestions(open, faults);
-  }, [updates.data, repairs.data, hidden]);
+  // What comes while somebody answers waits behind a button: a new row would push the others away under the finger.
+  const [known, setKnown] = useState<ReadonlySet<string>>(new Set());
+  const { groups, fresh } = useMemo(() => {
+    if (!updates.data || !repairs.data) return { fresh: [] };
+    const open = [...updates.data, ...repairs.data.groups.flatMap(({ entries }) => entries)].map(({ id }) => id).filter((id) => !hidden.has(id));
+    const shown = new Set(open.filter((id) => known.has(id)));
+    const faults = repairs.data.groups.map((group) => ({ ...group, entries: group.entries.filter(({ id }) => shown.has(id)) })).filter(({ entries }) => entries.length > 0);
+    return { groups: groupQuestions(updates.data.filter(({ id }) => shown.has(id)), faults), fresh: open.filter((id) => !known.has(id)) };
+  }, [updates.data, repairs.data, hidden, known]);
+  const takeIn = () => setKnown(new Set([...known, ...fresh]));
+  if (arrived && groups?.length === 0 && fresh.length > 0) takeIn(); // nothing stands there that could move
   const failed = [updates, repairs].find(({ data, error }) => error && !data);
 
   return (
-    <Page title="Questions" actions={<MenuButton label="More" entries={[undo]} />}>
+    <Page title="Questions" actions={
+      <div className="updates-questions-top">
+        <span role="status">{groups && fresh.length > 0 && <Button small onClick={() => { takeIn(); document.querySelector<HTMLElement>("h1")?.focus(); }}>{fresh.length.toLocaleString("en-US")} new {fresh.length === 1 ? "question" : "questions"}</Button>}</span>
+        <MenuButton label="More" entries={[undo]} />
+      </div>
+    }>
       <NotSavedNote change={change} />
       {failed ? <Note kind="bad" action={<Button small onClick={() => void failed.refetch()}>Try again</Button>}>{messageOf(failed.error)}</Note>
         : !groups || !arrived ? <LoadingRows label="Loading the questions" />

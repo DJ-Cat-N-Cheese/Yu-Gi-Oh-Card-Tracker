@@ -6,6 +6,7 @@ import { useNavigate, useParams, useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
+import { limitsOf, NO_LIMITS } from "../../data/banLists";
 import { useChange } from "../../data/change";
 import { stacksOfCard } from "../../data/copies";
 import type { Library } from "../../data/library";
@@ -36,7 +37,7 @@ import { allTags } from "./deckList";
 import { Kinds } from "./DeckRow";
 import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
 import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
-import { limitsOf, missingCost, NO_LIMITS, problemText, verdict, worth } from "./rules";
+import { missingCost, problemText, verdict, worth } from "./rules";
 import type { LastChange } from "./deckSession";
 import { SuggestionsTab } from "./Suggestions";
 import type { TestHand } from "./testHand";

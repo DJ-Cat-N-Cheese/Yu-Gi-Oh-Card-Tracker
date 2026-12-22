@@ -1,8 +1,10 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, later, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
+
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
 
 const [BLUE, GREEN, RED] = ["#33a", "#3a3", "#a33"];
 const strip = (page: Page, of: "card" | "printing") => page.getByRole("group", { name: `Pictures of this ${of}` }).getByRole("button");
@@ -169,6 +171,29 @@ test("a copy that becomes equal to another one is counted together only if that 
   await expect(rows).toHaveCount(2);
 });
 
+test("a single picture stands alone: no row of small ones, and no way to the scanner in it", async ({ page }) => {
+  const { first } = await start(page);
+  await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  const shot = async (name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png` });
+  };
+  const none = { card_id: CARD, catalog: [{ picture_id: CARD, photo: false }], real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [] };
+  await page.route(`**/api/v1/card-pictures/${CARD}`, (route) => route.fulfill({ json: none })); // other tests scan this card too
+  const known = page.waitForResponse(`**/api/v1/card-pictures/${CARD}`);
+  await page.goto(at(first));
+  await known;
+  await expect(page.getByRole("button", { name: "Add to deck" })).toBeVisible();
+  await expect(big(page)).toBeVisible();
+  await expect(page.locator(".card-gallery-strip")).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await shot("one-picture");
+  await page.unroute(`**/api/v1/card-pictures/${CARD}`);
+  await page.reload();
+  await expect(strip(page, "printing").nth(1)).toBeVisible();
+  await expect(page.locator(".card-gallery a[href='/scan']")).toHaveCount(0);
+  await shot("two-pictures");
+});
+
 test("the buttons stay where they are when the scans arrive", async ({ page }) => {
   const { first } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });
@@ -180,7 +205,8 @@ test("the buttons stay where they are when the scans arrive", async ({ page }) =
   const button = page.getByRole("button", { name: "Add to deck" });
   await expect(button).toBeVisible();
   const before = (await button.boundingBox())!.y;
-  await expect(strip(page, "card").nth(1)).toHaveCount(0); // measured before they were there
+  // On a phone they stand below the pictures and come with them.
+  if (!isPhone(page)) await expect(strip(page, "card")).toHaveCount(0);
   await expect(strip(page, "card").nth(1)).toBeVisible();
   expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
 });
@@ -675,4 +701,26 @@ test("a copy can get a set code and a rarity that the catalog does not have", as
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(copies(page)).not.toContainText("ZZZZ-EN999");
   await expect(copies(page)).toContainText(first.set_code);
+});
+
+const banList = (name: string, rest: object) => ({ name, family: name.split("_")[0], kind: "limits", date: "2026-10-19", date_seen: false, own: false, newest: true, cards: 1, max_points: null, unclear: null, ...rest });
+test("the card text says what the newest ban list and the points list say, and nothing moves when they come", async ({ page }) => {
+  await start(page);
+  const lists = [banList("TCG_2026-07-01", { newest: false }), banList("TCG_2026-10-19", {}), banList("Genesys_2026-12-01", { kind: "points", max_points: 100 }), banList("TCG_mine", { own: true })];
+  const gate = later();
+  await page.route("**/api/v1/banlists**", async (route) => {
+    const name = new URL(route.request().url()).pathname.split("/banlists/")[1];
+    if (!name) return route.fulfill({ json: lists });
+    await gate.promise;
+    return route.fulfill({ json: name === "TCG_2026-10-19" ? { type: "classical", cards: { [CARD]: "Limited" } } : name.startsWith("Genesys") ? { type: "genesys", cards: { [CARD]: "15" } } : { type: "classical", cards: { [CARD]: "Forbidden" } } });
+  });
+  await page.goto(`/cards/${CARD}?tab=text`);
+  const facts = page.locator(".card-details");
+  await expect(facts).toContainText("TCG ban list…Genesys…");
+  const { height } = (await facts.boundingBox())!;
+  gate.resolve();
+  await expect(facts).toContainText("TCG ban listLimited to 1Genesys15 points");
+  expect(Math.abs((await facts.boundingBox())!.height - height)).toBeLessThan(2);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
 });
