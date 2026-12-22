@@ -144,6 +144,17 @@ test("a deck starts a game, and coming back finds it again", async ({ page }) =>
   expect(page.url()).not.toBe(address);
 });
 
+test("an address names both decks, also as it did before the web app", async ({ page }) => {
+  const { folder } = await twoDecks(page);
+  const name = (deck: string) => encodeURIComponent(`${folder}/${deck}.ydk`);
+  for (const query of [`deck=${name("Azure Tide")}&against=${name("Lantern")}`, `p1=Azure+Tide&p1_group=${encodeURIComponent(folder)}&p2=Lantern.ydk&p2_group=${encodeURIComponent(folder)}`]) {
+    await openSignedIn(page, `/playtest?${query}`);
+    await expect(page).toHaveURL(/\/playtest\?duel=/);
+    await expect(page.getByRole("heading", { name: /^Azure Tide/ })).toBeVisible();
+    await expect(page.getByRole("heading", { name: /^Lantern/ })).toBeVisible();
+  }
+});
+
 test("a game that has ended says so", async ({ page }) => {
   await twoDecks(page);
   await openSignedIn(page, "/playtest?duel=gone");

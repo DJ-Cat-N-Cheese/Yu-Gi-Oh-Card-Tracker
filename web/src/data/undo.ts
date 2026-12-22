@@ -43,7 +43,7 @@ type Done = { undo_id?: string | null; undo_ids?: readonly string[] };
  *
  * This stands in the place of "Are you sure?". Works after the page was left. Without an answer from the server there
  * is nothing to undo. Ctrl+Z does what the button of the open message does; once the message is closed it takes back
- * one change at a time, and says which.
+ * one change at a time, and says which. What was done to decks can be done again after its Undo ("Redo").
  */
 export function sayDone(client: QueryClient, text: string, change: Done | undefined, same?: SameKind): void {
   const ids = change?.undo_ids ?? (change?.undo_id ? [change.undo_id] : []);
@@ -140,20 +140,21 @@ export function nameNow(id: string): string {
 
 /**
  * What was changed outside the collections, decks and money is taken back at its own address; the name of the change
- * says where. The answer is how many cards stayed as they are, because they were changed since.
+ * says where. `kept`: how many cards stayed as they are, because they were
+ * changed since. `back`: what the server calls the Undo, if it can be undone itself.
  */
-async function takeBack(id: string, headers: Once): Promise<number> {
+async function takeBack(id: string, headers: Once): Promise<{ kept: number; back?: string | undefined }> {
   const [kind, language, merge] = id.split(":");
   if (kind === "merge") {
-    return (await take(api.POST("/api/v1/db/duplicates/undo", { body: { merge_id: merge!, language: language! }, headers }))).kept.length;
+    return { kept: (await take(api.POST("/api/v1/db/duplicates/undo", { body: { merge_id: merge!, language: language! }, headers }))).kept.length };
   }
-  if (id.startsWith("ca-")) return (await take(api.POST("/api/v1/updates/catalog/answers/{answer_id}/undo", { params: { path: { answer_id: id } }, headers }))).kept;
+  if (id.startsWith("ca-")) return { kept: (await take(api.POST("/api/v1/updates/catalog/answers/{answer_id}/undo", { params: { path: { answer_id: id } }, headers }))).kept };
   if (id.startsWith("ce-")) {
     await take(api.POST("/api/v1/db/edits/{edit_id}/undo", { params: { path: { edit_id: id } }, headers }));
-    return 0;
+    return { kept: 0 };
   }
-  await take(api.POST("/api/v1/undo", { body: { operation_id: nameNow(id) }, headers }));
-  return 0;
+  const done = await take(api.POST("/api/v1/undo", { body: { operation_id: nameNow(id) }, headers }));
+  return { kept: 0, back: done?.operation_id ?? undefined };
 }
 const isOfCatalog = (id: string): boolean => /^(ca-|ce-|merge:)/.test(id);
 
@@ -170,6 +171,41 @@ export function sayIfSlow(text: string): () => void {
 
 const CHANGED_SINCE = "the cards were changed since. See History.";
 
+/** Only of these the server can undo the Undo as well. */
+export const isOfDecks = (id: string): boolean => id.startsWith("deck-");
+
+/**
+ * Says what was taken back and offers to do it again. `back` is what the server calls the Undo, `onAgain` tells the
+ * person that it is done again, with its own Undo.
+ */
+export function sayTakenBack(client: QueryClient, text: string, back: string | undefined, onAgain: () => void): void {
+  const said = `Undone: ${text}`;
+  if (!back) return void say(said);
+  const tries = new Tries<string>();
+  let running = false;
+  const again = async () => {
+    if (running) return;
+    running = true;
+    const attempt = tries.attempt(back, undefined);
+    try {
+      await take(api.POST("/api/v1/undo", { body: { operation_id: back }, headers: { "Idempotency-Key": attempt.key } }));
+      onAgain();
+    } catch (error) {
+      const code = error instanceof ApiError ? error.code : undefined;
+      if (code === "already_done" || code === "already_undone") onAgain();
+      else if (code === "conflict") say(`Cannot be done again: ${(error as ApiError).message}`, { bad: true });
+      else {
+        const problem = tries.failed(attempt, error);
+        say(problem.saved === "unknown" ? problem.text : problem.text.replace("Not saved", "Not done again"), { bad: true, ...(!problem.look && { action: { label: "Try again", run: () => void again() } }) });
+      }
+    } finally {
+      running = false;
+      void refresh(client, ["decks"]);
+    }
+  };
+  say(said, { action: { label: "Redo", run: () => void again() } });
+}
+
 /** Undoing goes on in the order in which it was asked for: an older change may only be free after a newer one. */
 let line: Promise<unknown> = Promise.resolve();
 
@@ -179,6 +215,7 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
   const waiting = [...changes];
   let running = false;
   let kept = 0;
+  let back: string | undefined;
   const run = async () => {
     if (running) return;
     running = true;
@@ -190,7 +227,9 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
     try {
       await before;
       while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return;
+      const [only] = changes;
       if (kept > 0) say(`Undone, except ${counted(kept, "card")} changed since`);
+      else if (text && changes.length === 1 && isOfDecks(only!)) sayTakenBack(client, text, back, () => sayDone(client, text, { undo_id: only! }));
       else sayUndone(text, whereOf(client, changes));
     } finally {
       stopSaying();
@@ -202,7 +241,9 @@ function undoOnce(client: QueryClient, changes: readonly string[], text?: string
   const undoOne = async (id: string): Promise<boolean> => {
     const attempt = tries.attempt(id, undefined);
     try {
-      kept += await takeBack(id, { "Idempotency-Key": attempt.key });
+      const done = await takeBack(id, { "Idempotency-Key": attempt.key });
+      kept += done.kept;
+      back = done.back;
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;
       if (code === "conflict") {

@@ -120,7 +120,7 @@ ChangeAction = Literal["ADD", "REMOVE", "SET"]
 
 class ApiKeyCreateRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=64)
-    scope: Literal["read", "write", "admin"]
+    scope: Literal["suggest", "read", "write", "admin"] = Field(..., description="suggest: read decks and cards, send suggestions, nothing else")
     expires_in_days: Optional[int] = Field(None, ge=1, le=3650)
 
 

@@ -2,15 +2,17 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { messageOf } from "../../api/errors";
-import { cardAddress, cardPicture } from "../../data/addresses";
+import { cardAddress, cardPicture, storageAddress } from "../../data/addresses";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CheckBox } from "../../ui/Field";
+import { Icon } from "../../ui/Icon";
 import { LoadingRows } from "../../ui/Loading";
 import { Empty } from "../../ui/Page";
 import { Link } from "../../ui/Link";
 import { List, Row, Thumb } from "../../ui/Row";
 import { cardsCounted, type Place, pullListQuery, type Summary } from "./data";
 import type { Look } from "./deck";
+import { useHinted } from "./cardFacts";
 import { CardPicture } from "./DeckBoard";
 import { Kinds } from "./DeckRow";
 import { eachText } from "./rules";
@@ -19,6 +21,7 @@ import { drawOne, inHand, leftInDeck, mulligan, newHand, type TestHand } from ".
 const percent = (chance: number | null | undefined) => (chance === null || chance === undefined ? "-" : `${(chance * 100).toFixed(1)} %`);
 
 export function TestHandTab({ main, hand, onHand, look, summary }: { main: readonly number[]; hand: TestHand | undefined; onHand: (hand: TestHand) => void; look: Look; summary: Summary | undefined }) {
+  const hinted = useHinted();
   if (main.length === 0) return <Empty icon="cards" title="No cards to draw">Put cards into the Main Deck first.</Empty>;
   const chances = summary?.opening_hand;
   return (
@@ -36,7 +39,7 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
               const name = card?.name ?? `Card ${passcode}`;
               return (
                 <li key={`${hand.seed} ${at}`}>
-                  <Link to={cardAddress(card?.id ?? passcode)} aria-label={name} data-tip={name}><CardPicture passcode={passcode} name={name} /></Link>
+                  <Link to={cardAddress(card?.id ?? passcode)} aria-label={name} {...hinted(passcode, name)}><CardPicture passcode={passcode} name={name} /></Link>
                   <small>{card?.kind ?? "unknown"}</small>
                 </li>
               );
@@ -61,19 +64,45 @@ export function TestHandTab({ main, hand, onHand, look, summary }: { main: reado
   );
 }
 
+/** A storage of the collection the list counts from, which need not be the open one. */
+function pullAddress(collection: string, storage: string, position?: string | null): string {
+  const [path, query] = storageAddress(storage, position).split("?");
+  const params = new URLSearchParams(query);
+  params.set("open", collection);
+  return `${path}?${params}`;
+}
+
+/** What is pulled already. Kept as long as the browser tab is open, also over another tab of the deck and a reload. */
+function usePulled(list: string): [ReadonlySet<string>, (key: string, on: boolean) => void] {
+  const name = `openyugi-pulled ${list}`;
+  const [ticked, setTicked] = useState(() => ({ name, keys: pulledOf(name) }));
+  if (ticked.name !== name) setTicked({ name, keys: pulledOf(name) });
+  const tick = (key: string, on: boolean) => {
+    const keys = new Set(ticked.keys);
+    if (on) keys.add(key);
+    else keys.delete(key);
+    setTicked({ name, keys });
+    try {
+      sessionStorage.setItem(name, JSON.stringify([...keys]));
+    } catch {} // the browser keeps nothing
+  };
+  return [ticked.keys, tick];
+}
+function pulledOf(name: string): ReadonlySet<string> {
+  try {
+    const keys: unknown = JSON.parse(sessionStorage.getItem(name) ?? "[]");
+    return new Set(Array.isArray(keys) ? keys.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
 export function PullListTab({ deck, collection, saving }: { deck: Place; collection: string | undefined; saving: boolean }) {
   const { data, error, refetch } = useQuery({ ...pullListQuery(deck, collection ?? ""), enabled: collection !== undefined && !saving });
-  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  const [ticked, tick] = usePulled(`${deck.folder}/${deck.filename} ${collection ?? ""}`);
   if (!collection) return <Empty icon="storage" title="No collection to pull from">Choose one with “Count cards from”.</Empty>;
   if (error && !data) return <Empty icon="warning" title="The pull list could not be loaded" action={<Button look="main" onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Empty>;
   if (!data) return <LoadingRows label="Loading the pull list" />;
-  const tick = (key: string, on: boolean) =>
-    setTicked((before) => {
-      const next = new Set(before);
-      if (on) next.add(key);
-      else next.delete(key);
-      return next;
-    });
   return (
     <div className="decks-pull">
       <p>{data.total_cards_owned} of {cardsCounted(data.total_cards_needed)} are yours{data.total_cards_missing > 0 ? `, ${data.total_cards_missing} missing` : ""}.</p>
@@ -81,7 +110,7 @@ export function PullListTab({ deck, collection, saving }: { deck: Place; collect
         <section key={group.storage_location ?? ""} aria-label={group.storage_location ?? "No storage"}>
           <h2>
             {group.storage_location ?? "No storage"} <span>{group.total_cards}</span>
-            {group.storage_location && <ButtonLink look="quiet" small to={`/storage/${encodeURIComponent(group.storage_location)}`}>Open</ButtonLink>}
+            {group.storage_location && <ButtonLink look="quiet" small to={pullAddress(collection, group.storage_location)}>Open</ButtonLink>}
           </h2>
           <List label={`From ${group.storage_location ?? "no storage"}`}>
             {group.entries.map((entry) => {
@@ -91,9 +120,18 @@ export function PullListTab({ deck, collection, saving }: { deck: Place; collect
                   key={key}
                   before={<Thumb picture={cardPicture(entry.card_id)} />}
                   title={`${entry.quantity_to_pull}× ${entry.card_name}`}
-                  detail={[entry.storage_position, entry.set_code, entry.rarity, entry.language, entry.condition, entry.first_edition ? "1st edition" : ""].filter(Boolean).join(", ")}
+                  detail={[entry.set_code, entry.rarity, entry.language, entry.condition, entry.first_edition ? "1st edition" : ""].filter(Boolean).join(", ")}
                   state={ticked.has(key) ? "marked" : undefined}
-                  actions={<CheckBox label={<span className="sr">{entry.card_name} pulled</span>} checked={ticked.has(key)} onChange={(event) => tick(key, event.target.checked)} />}
+                  actions={
+                    <>
+                      {group.storage_location && entry.storage_position && (
+                        <span className="decks-spot"><ButtonLink look="quiet" small to={pullAddress(collection, group.storage_location, entry.storage_position)}>
+                          <Icon name="storage" /><span className="sr">{entry.card_name}, at </span><span>{entry.storage_position.replace(/^Div:\s*/i, "")}</span>
+                        </ButtonLink></span>
+                      )}
+                      <CheckBox label={<span className="sr">{entry.card_name} pulled</span>} checked={ticked.has(key)} onChange={(event) => tick(key, event.target.checked)} />
+                    </>
+                  }
                 />
               );
             })}

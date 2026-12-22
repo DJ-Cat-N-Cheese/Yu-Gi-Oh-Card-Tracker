@@ -12,18 +12,21 @@ import { Button, ButtonLink } from "../../ui/Button";
 import { Loading } from "../../ui/Loading";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Empty, Page } from "../../ui/Page";
-import { deckNamesQuery, duelAddress, duelQuery, duelsQuery, setupFor } from "./data";
+import { say } from "../../ui/say";
+import { deckNamesQuery, deckRef, decksAsked, deckTitle, duelAddress, duelQuery, duelsQuery, setupFor } from "./data";
 import type { Setup } from "./duel";
 import { SetupDialog } from "./SetupDialog";
 import { Table } from "./Table";
 
-/** `?duel=`: a running game. `?deck=`: starts one with this deck. Neither: the last one goes on. */
+/** `?duel=`: a running game. `?deck=&against=`: starts one with these decks. None: the last one goes on. */
 export function Component() {
   const client = useQueryClient();
   const go = useNavigate();
   const [params] = useSearchParams();
   const id = params.get("duel");
-  const deck = params.get("deck") ?? undefined;
+  const { deck, against } = decksAsked(params);
+  const asks = deck !== undefined || against !== undefined;
+  const wanted = JSON.stringify([deck, against]);
   const { library } = useOpenLibrary();
   const decks = useQuery(deckNamesQuery);
   const running = useQuery(duelsQuery);
@@ -41,22 +44,24 @@ export function Component() {
       void go(duelAddress(made.id), { replace: id === null });
     },
   });
-  const suggested = decks.data && running.data && setupFor(deck, decks.data, duel.data?.setup ?? running.data[0]?.setup);
+  const suggested = decks.data && running.data && setupFor(deck, decks.data, duel.data?.setup ?? running.data[0]?.setup, against);
   const ready = suggested !== undefined;
 
   const asked = useRef<string>(undefined);
-  const begin = useEffectEvent((wanted: string) => {
-    if (asked.current === wanted) return;
-    asked.current = wanted;
+  const begin = useEffectEvent((decksWanted: string) => {
+    if (asked.current === decksWanted) return;
+    asked.current = decksWanted;
+    const gone = [deck, against].filter((one) => one !== undefined && !decks.data!.some(({ id: there }) => there === one));
+    if (gone.length > 0) say(`Not found: ${gone.map((one) => deckTitle(deckRef(one!))).join(", ")}. The game started without it.`, { bad: true });
     start.run(suggested!);
   });
   useEffect(() => {
-    if (id === null && deck !== undefined && ready) begin(deck);
-  }, [id, deck, ready]);
+    if (id === null && asks && ready) begin(wanted);
+  }, [id, wanted, asks, ready]);
   const latest = running.data?.[0]?.id;
   useEffect(() => {
-    if (id === null && deck === undefined && latest) void go(duelAddress(latest), { replace: true });
-  }, [id, deck, latest, go]);
+    if (id === null && !asks && latest) void go(duelAddress(latest), { replace: true });
+  }, [id, asks, latest, go]);
 
   const failed = duel.error ?? (id === null ? (decks.error ?? running.error) : null);
   const ended = failed instanceof ApiError && failed.status === 404;
@@ -71,7 +76,7 @@ export function Component() {
       return <Empty icon="warning" title="The game could not be loaded" action={<Button onClick={again}>Try again</Button>}>{messageOf(failed)}</Empty>;
     }
     if (start.problem && !setup) return <NotSavedNote change={start} />;
-    if (id !== null || !decks.data || !running.data || running.data.length > 0 || (deck !== undefined && ready)) return <Loading label="Loading the game" lines={6} />;
+    if (id !== null || !decks.data || !running.data || running.data.length > 0 || (asks && ready)) return <Loading label="Loading the game" lines={6} />;
     if (!ready) return <Empty icon="decks" title="There is no deck yet" action={<ButtonLink look="main" to="/decks">Go to the decks</ButtonLink>}>Make or import a deck to try it here.</Empty>;
     return <Empty icon="play" title="Try a deck" action={newGame}>Alone, or against another of your decks. The decks themselves are never changed.</Empty>;
   };

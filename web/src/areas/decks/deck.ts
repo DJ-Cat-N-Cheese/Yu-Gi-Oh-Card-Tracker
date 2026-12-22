@@ -189,11 +189,20 @@ function more(to: readonly number[], from: readonly number[]): { card: number; a
   });
 }
 
+/** Where the card `order[at]` belongs in `cards`: behind its other copies, else behind the nearest card before it. `_place` of the server does the same. */
+function placeOf(cards: readonly number[], order: readonly number[], at: number): number {
+  const isThere = (card: number) => cards.includes(card);
+  const near = [order[at]!, ...order.slice(0, at).toReversed()].find(isThere);
+  if (near !== undefined) return cards.lastIndexOf(near) + 1;
+  return order.slice(at + 1).some(isThere) ? 0 : cards.length;
+}
+
 /**
  * Makes the step from `from` to `to` in another state of the deck: somebody else changed it meanwhile. Undefined: the
  * step does not fit there, as a card is not there to be taken, would be there too often, or only the order changed.
+ * `back`: it is an Undo, so cards come back to where they were. Else what was put at the end goes to the end.
  */
-export function carry(deck: Cards, from: Cards, to: Cards): Cards | undefined {
+export function carry(deck: Cards, from: Cards, to: Cards, back = false): Cards | undefined {
   if (sameCards(deck, from)) return to;
   const next: Record<Section, readonly number[]> = { ...deck };
   let changed = false;
@@ -206,7 +215,10 @@ export function carry(deck: Cards, from: Cards, to: Cards): Cards | undefined {
       if (at < 0) return undefined;
       cards.splice(at, 1);
     }
-    for (const { card, at } of come) cards.splice(at >= from[section].length - gone.length ? cards.length : at, 0, card);
+    for (const { card, at } of come) {
+      const isLast = !back && !cards.includes(card) && at >= to[section].length - come.length;
+      cards.splice(isLast ? cards.length : placeOf(cards, to[section], at), 0, card);
+    }
     changed ||= gone.length > 0 || come.length > 0;
     next[section] = cards;
   }
@@ -214,6 +226,24 @@ export function carry(deck: Cards, from: Cards, to: Cards): Cards | undefined {
   const all = (cards: Cards) => counted(SECTIONS.flatMap((section) => cards[section]));
   const before = all(deck);
   return [...all(next)].some(([card, number]) => number > Math.max(3, before.get(card) ?? 0)) ? undefined : next;
+}
+
+/**
+ * What a step did, in words: `2 Hollow Dragon added`, `Trade-In moved to the Side Deck`.
+ */
+export function stepWords(from: Cards, to: Cards, nameOf: (passcode: number) => string, sectionName: Readonly<Record<Section, string>>): string {
+  const passcodes = [...new Set(SECTIONS.flatMap((section) => [...from[section], ...to[section]]))];
+  const copiesOf = (deck: Cards, passcode: number) => SECTIONS.map((section) => deck[section].filter((card) => card === passcode).length);
+  const several = (number: number, passcode: number) => (number > 1 ? `${number} ${nameOf(passcode)}` : nameOf(passcode));
+  const words = passcodes.flatMap((passcode) => {
+    const [old, now] = [copiesOf(from, passcode), copiesOf(to, passcode)];
+    const change = now.reduce((sum, number, section) => sum + number - old[section]!, 0);
+    if (change !== 0) return [`${several(Math.abs(change), passcode)} ${change > 0 ? "added" : "taken out"}`];
+    const at = now.findIndex((number, section) => number > old[section]!);
+    return at < 0 ? [] : [`${several(now[at]! - old[at]!, passcode)} moved to the ${sectionName[SECTIONS[at]!]}`];
+  });
+  if (words.length === 0) return "another order of the cards";
+  return words.length > 2 ? `changes to ${words.length} cards` : words.join(", ");
 }
 
 export function toYdk(deck: Cards): string {

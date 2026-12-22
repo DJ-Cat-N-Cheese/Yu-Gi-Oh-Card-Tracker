@@ -124,12 +124,13 @@ def _parts_of(event: Event) -> List[EventUndo]:
         for row in _of_ledger(100_000):
             if row.id in names:
                 add(row)
+    return [*parts.values(), *_deck_parts(event)]
+
+
+def _deck_parts(event: Event) -> List[EventUndo]:
     undo = common.deck_library().undo
-    for one in undo.of_event(event.id):
-        if one.id and not undo.is_undone(one):
-            why = undo.problem(one)
-            parts[one.id] = EventUndo(possible=why is None, reason=f"{why}." if why else "", operation_id=one.id)
-    return list(parts.values())
+    problems = {one.id: undo.problem(one) for one in undo.of_event(event.id) if one.id and not undo.is_undone(one)}
+    return [EventUndo(possible=why is None, reason=f"{why}." if why else "", operation_id=name) for name, why in problems.items()]
 
 
 def _why_not(event: Event) -> str:
@@ -152,6 +153,9 @@ def _undo_of(event: Event) -> EventUndo:
     if event.undone:
         return EventUndo(possible=False, reason="It was undone already.")
     if "undo" in event.kinds:
+        parts = _deck_parts(event) if "deck" in event.kinds else []
+        if len(parts) == 1:
+            return parts[0]
         return EventUndo(possible=False, reason="This was an undo. Make the change again if you want it back.")
     parts = _parts_of(event)
     if len(parts) > 1:

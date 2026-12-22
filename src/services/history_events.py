@@ -172,7 +172,7 @@ class HistoryEvents:
         event.entries += 1
         event.operation = event.operation or entry.get("operation")
         summary = entry.get("summary")
-        if summary and str(summary).startswith("Undone: ") and summary not in event.summaries:
+        if summary and str(summary).startswith(("Undone: ", "Done again: ")) and summary not in event.summaries:
             event.summaries.insert(0, str(summary))  # what was undone says more than what that did
         elif summary and len(event.summaries) < 3 and summary not in event.summaries:
             # What was done to a deck or a folder says more than that its notes or its style followed.
@@ -189,7 +189,10 @@ class HistoryEvents:
             event.kinds.add("undo")
             undone = entry.get("before") or {}
             if what != "collection":
-                self._mark_undone(undone.get("operation_id"), undone.get("correlation_id"), *(self._deleted.get(one) for one in undone.get("restore_ids") or ()))
+                for one in undone.get("stand_again") or ():  # an undo was taken back: what that had undone stands again
+                    if one in self._by_id:
+                        self._by_id[one].undone = False
+                self._mark_undone(undone.get("operation_id"), undone.get("correlation_id"), *(undone.get("undone_again") or ()), *(self._deleted.get(one) for one in undone.get("restore_ids") or ()))
             elif not metadata.get("part"):
                 self._mark_undone(undone.get("operation_id"))
                 self._cards_undone(undone.get("correlation_id"), item)

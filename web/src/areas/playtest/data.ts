@@ -42,12 +42,22 @@ export const duelQuery = (id: string) =>
 export const newer = (old: Duel | undefined, next: Duel): Duel => (old && old.version > next.version ? old : next);
 export const duelAddress = (id: string): string => `/playtest?duel=${encodeURIComponent(id)}`;
 
-/** The last setup with this deck, or a sensible first one. What is gone by now is left out. */
-export function setupFor(you: string | undefined, decks: readonly DeckName[], last: Setup | undefined): Setup | undefined {
+/** The two decks an address names, `?deck=&against=`. Links from before the web app say `?p1=&p1_group=&p2=&p2_group=`. */
+export function decksAsked(params: URLSearchParams): { deck: string | undefined; against: string | undefined } {
+  const old = (side: "p1" | "p2") => {
+    const name = params.get(side)?.trim();
+    return name ? deckId({ folder: params.get(`${side}_group`) || NO_FOLDER, filename: /\.ydk$/i.test(name) ? name : `${name}.ydk` }) : undefined;
+  };
+  return { deck: params.get("deck") || old("p1"), against: params.get("against") || old("p2") };
+}
+
+/** The last setup with this deck, or a sensible first one. What is gone by now is left out. `against`: the deck of the other side. */
+export function setupFor(you: string | undefined, decks: readonly DeckName[], last: Setup | undefined, against?: string): Setup | undefined {
   const there = (ref: Ref | null | undefined) => (ref && decks.some(({ id }) => id === deckId(ref)) ? ref : undefined);
   const mine = (you === undefined ? undefined : there(deckRef(you))) ?? there(last?.you) ?? (decks[0] && deckRef(decks[0].id));
   if (!mine) return undefined;
   const another = decks.find(({ id }) => id !== deckId(mine));
-  const other = last?.other === null ? null : there(last?.other) ?? (another ? deckRef(another.id) : null);
+  const wanted = against === undefined ? undefined : there(deckRef(against));
+  const other = wanted ?? (last?.other === null ? null : there(last?.other) ?? (another ? deckRef(another.id) : null));
   return { you: mine, other, first: last?.first ?? "p1", view: last?.view ?? "both" };
 }

@@ -127,10 +127,10 @@ export function titleOf(entry: Entry): string {
   }
 }
 
-/** `Undone: deleted the deck Tide` */
+/** `Undone: deleted the deck Tide`, and `Done again: ...` where that was undone. */
 const undoneWords = (summary: string) => {
-  const [, done] = /^Undone: ([^;]+)/.exec(summary) ?? [];
-  return done ? `Undone: ${plain(done[0]!.toLowerCase() + done.slice(1))}` : "Undone";
+  const [, verb = "Undone", done] = /^(Undone|Done again): ([^;]+)/.exec(summary) ?? [];
+  return done ? `${verb}: ${plain(done[0]!.toLowerCase() + done.slice(1))}` : verb;
 };
 
 const times = (number: number) => (number === 1 ? "" : ` ${number} times`);
@@ -200,7 +200,7 @@ export function detailOf(entry: Entry, open?: string | null): string {
   const elsewhere = event.collections.filter((file) => file !== open).map(collectionName);
   const deal = event.deal && [event.deal.copies > 0 && counted(event.deal.copies, "card"), event.deal.total !== null && money(event.deal.total / 100, event.deal.currency)].filter(Boolean).join(" for ");
   return [
-    event.undone && "Undone",
+    event.undone && (event.kind === "undo" ? "Done again" : "Undone"),
     deal,
     from === until ? from : `${from} to ${until}`,
     storages.length > 0 && event.kind !== "undo" && !title.endsWith(` to ${storages[0]}`) && `into ${list(storages)}`,

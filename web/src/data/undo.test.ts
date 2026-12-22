@@ -32,7 +32,7 @@ beforeEach(() => {
     const no = refused[id];
     if (no) return Response.json({ error: { code: no[1], message: "Something is in the way" }, code: no[1] }, { status: no[0] });
     undone.push(id);
-    return Response.json({});
+    return Response.json({ operation_id: `undo of ${id}` });
   });
 });
 afterEach(() => {
@@ -136,4 +136,15 @@ test("a change can be undone after its collection got another name", async () =>
   rememberDone(client, ["old.json#3"]);
   undoLast();
   await vi.waitFor(() => expect(undone.at(-1)).toBe("old.json#3"));
+});
+
+test("the Undo of a deck says what it took back, and can be undone", async () => {
+  sayDone(client, "Tide renamed", change("deck-1"));
+  undoLast();
+  await vi.waitFor(() => expect(texts()).toContain("Undone: Tide renamed"));
+  messageStore.get().findLast(({ action }) => action?.label === "Redo")!.action!.run();
+  await vi.waitFor(() => expect(undone).toEqual(["deck-1", "undo of deck-1"]));
+  await vi.waitFor(() => expect(texts().at(-1)).toBe("Tide renamed"));
+  undoLast();
+  await vi.waitFor(() => expect(undone).toEqual(["deck-1", "undo of deck-1", "deck-1"]));
 });

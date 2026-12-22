@@ -93,6 +93,8 @@
 /* Dialogs */
 .decks-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .decks-form p { margin: 0; }
+/* The room for what a file holds, and for the question about its name: the buttons below stay where they are. */
+.decks-look { display: grid; align-content: start; gap: var(--s3); min-height: 200px; padding: 14px; border-radius: var(--r2); background: var(--bar); }
 .decks-form .radios small { display: block; color: var(--mute); font-size: var(--t-small); }
 .decks-filter { display: grid; align-content: start; gap: 8px; }
 .decks-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
@@ -196,6 +198,24 @@
 .decks-card-count { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .decks-card-do { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
 .decks-text { color: var(--soft); font-size: var(--t-small); white-space: pre-line; }
+.decks-owned li, .decks-cheapest { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.decks-owned .price, .decks-cheapest .price { flex: none; color: var(--ink); }
+.decks-card .decks-cheapest { margin: 10px 0 0; color: var(--soft); font-size: var(--t-small); }
+.decks-hinted { display: contents; }
+.decks-hint {
+  position: fixed; z-index: var(--z-toast); display: flex; gap: 14px; overflow: hidden;
+  padding: 14px; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--up2); box-shadow: var(--shadow-pop); pointer-events: none; animation: decks-hint var(--d-hover) linear;
+}
+@keyframes decks-hint { from { opacity: 0; } }
+.decks-hint > .decks-picture { flex: none; align-self: start; width: 120px; }
+.decks-hint-words { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.decks-hint-words > * { flex: none; margin: 0 0 6px; }
+.decks-hint-words > .decks-text { flex: 0 1 auto; min-height: 0; overflow: hidden; } /* a small window rather cuts the text than the prices */
+.decks-hint p, .decks-hint h3 { font-size: var(--t-small); }
+.decks-hint .decks-cheapest { color: var(--soft); }
+.decks-last { margin: 0 0 12px; color: var(--mute); font-size: var(--t-small); }
+.decks-spot .btn { max-width: 150px; }
+.decks-spot .btn > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .decks-owned { margin: 0; padding: 0; list-style: none; color: var(--soft); font-size: var(--t-small); }
 .decks-points { min-height: var(--h); padding: 0 10px; border: 1px solid var(--field); border-radius: var(--r); background: var(--bg); color: var(--ink); font: inherit; }
 
@@ -207,7 +227,8 @@
 .decks-hand-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; max-width: 740px; margin: 0; padding: 0; list-style: none; }
 .decks-hand-cards a { display: block; }
 .decks-hand-cards small { display: block; margin-top: 4px; color: var(--mute); text-align: center; text-transform: capitalize; }
-.decks-pull { display: grid; gap: var(--s5); }
+.decks-pull .row .txt small { white-space: normal; }
+.decks-pull { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s5); }
 .decks-pull h2 { display: flex; align-items: center; gap: 10px; }
 .decks-pull > p { margin: 0; }
 .decks-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: var(--s6) var(--s8); }
@@ -238,4 +259,10 @@
   .decks-missing { font-size: 10px; }
   .decks-card { grid-template-columns: 96px minmax(0, 1fr); gap: 14px; }
   .decks-hand-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* Undo, Redo, "Add cards", Playtest and "More" stand in one row, also on a phone. */
+.decks-undo { display: flex; }
+@media (max-width: 1099px) {
+  .decks-play { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }

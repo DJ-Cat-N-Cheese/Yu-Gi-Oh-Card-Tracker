@@ -1,8 +1,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useState } from "react";
 import { useNavigate } from "react-router";
 
 import { api, take } from "../../api/client";
+import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { cardPicture } from "../../data/addresses";
 import { type Once, useChange } from "../../data/change";
@@ -16,8 +17,9 @@ import { List, Row } from "../../ui/Row";
 import { rememberDone, sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
-import { cardsCounted, type CountFrom, type Deck, deckAddress, deckName, decksCounted, folderName, foldersQuery, type Place, rememberPlace } from "./data";
+import { cardsCounted, type CountFrom, type Deck, deckAddress, deckName, decksCounted, type DeckSource, folderName, foldersQuery, importPreviewQuery, otherPlaces, type Place } from "./data";
 import { flatFolders, NO_FOLDER } from "./deckList";
+import { rememberOwn } from "./ownChanges";
 
 type Preview = components["schemas"]["DeckImportPreview"];
 
@@ -76,7 +78,6 @@ export function FolderSelect({ value, onChange, label = "Folder", without }: { v
 
 const LINK = /^https:\/\/(www\.)?ygoprodeck\.com\/deck\//i;
 type From = "empty" | "file" | "link";
-type Source = { ydk: string; name: string } | { url: string };
 
 /** `from`: which of the three ways is open first. */
 export function NewDeckDialog({ from, folder, onClose }: { from: From | undefined; folder: string; onClose: () => void }) {
@@ -96,8 +97,13 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
   const [name, setName] = useState("");
   const [link, setLink] = useState("");
   const [error, setError] = useState<string>();
-  const [found, setFound] = useState<{ source: Source; preview: Preview }>();
+  const [source, setSource] = useState<DeckSource>();
+  const [reading, setReading] = useState(false);
+  /** "Import" was pressed before it was known what is in the file. It is done as soon as that is known. */
+  const [wanted, setWanted] = useState(false);
   const [clash, setClash] = useState<"keep" | "replace">("keep");
+  const preview = useQuery({ ...importPreviewQuery(source ?? { url: "" }, folder), enabled: source !== undefined });
+  const found = source && preview.data;
 
   const opened = (deck: Pick<Deck, "folder" | "filename"> | undefined) => {
     onClose();
@@ -111,45 +117,51 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
       opened(deck);
     },
   });
-  const look = useChange({
-    send: ({ source, folder: into }: { source: Source; folder: string }, once) =>
-      take(api.POST("/api/v1/decks/import", { params: { query: { preview: true } }, body: { ...source, folder: into, keep_both: false, overwrite: false }, headers: once })) as Promise<Preview>,
-    refreshes: [],
-    onSaved: (preview, { source }) => {
-      setError(undefined); // "Choose a file first", pressed while the file was being read
-      if (preview) setFound({ source, preview });
-    },
-  });
   const bring = useChange({
-    send: (body: Source & { folder: string; keep_both: boolean; overwrite: boolean }, once) => take(api.POST("/api/v1/decks/import", { body, headers: once })) as Promise<Deck>,
+    send: (body: DeckSource & { folder: string; keep_both: boolean; overwrite: boolean }, once) => take(api.POST("/api/v1/decks/import", { body, headers: once })) as Promise<Deck>,
     refreshes: ["decks"],
     onSaved: (deck, { overwrite }) => {
+      if (deck?.undo_id) rememberOwn(deck.undo_id);
       if (deck) sayDone(client, `${deckName(deck.filename)} ${overwrite ? "replaced" : "imported"}`, deck);
       opened(deck);
     },
+    onNotSaved: () => setWanted(false),
   });
 
-  const inFolder = (next: string) => {
-    setFolder(next);
-    if (found) look.run({ source: found.source, folder: next }); // the name may be taken there
-  };
   const read = async ([file]: File[]) => {
     if (!file) return;
-    if (file.size > 1_000_000) setError("This file is too large for a deck.");
-    else {
-      setError(undefined);
-      look.run({ source: { ydk: await file.text(), name: deckName(file.name) }, folder });
+    setError(undefined);
+    setSource(undefined);
+    if (file.size > 1_000_000) return setError("This file is too large for a deck.");
+    setReading(true);
+    try {
+      setSource({ ydk: await file.text(), name: deckName(file.name) });
+    } catch {
+      setError("This file cannot be read.");
+      setWanted(false);
     }
+    setReading(false);
   };
+  const bringIt = () => {
+    if (source && found) bring.run({ ...source, folder, keep_both: found.exists && clash === "keep", overwrite: found.exists && clash === "replace" });
+  };
+  if (wanted && (preview.isError || found?.exists)) setWanted(false); // it cannot be read, or there is a question first
+  const goOn = useEffectEvent(bringIt);
+  const isReady = wanted && found !== undefined && !found.exists;
+  useEffect(() => {
+    if (isReady) goOn();
+  }, [isReady]);
   const submit = () => {
     if (from === "empty") {
       if (!name.trim()) setError("Give the deck a name.");
       else create.run({ name: name.trim(), folder });
-    } else if (found) {
-      bring.run({ ...found.source, folder, keep_both: found.preview.exists && clash === "keep", overwrite: found.preview.exists && clash === "replace" });
-    } else if (from === "file") setError("Choose a deck file first.");
-    else if (!LINK.test(link.trim())) setError("Paste a link that starts with https://ygoprodeck.com/deck/");
-    else look.run({ source: { url: link.trim() }, folder });
+    } else if (found) bringIt();
+    else if (preview.isError) void preview.refetch();
+    else if (from === "file") {
+      if (source || reading) setWanted(true);
+      else setError("Choose a deck file first.");
+    } else if (!LINK.test(link.trim())) setError("Paste a link that starts with https://ygoprodeck.com/deck/");
+    else setSource({ url: link.trim() });
   };
   return (
     <FormDialog
@@ -158,7 +170,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
       onClose={onClose}
       onSubmit={submit}
       submit={from === "empty" ? "Create" : found || from === "file" ? "Import" : "Look it up"}
-      busy={create.busy || look.busy || bring.busy}
+      busy={create.busy || bring.busy || wanted || (from === "link" && preview.isFetching && !found)}
     >
       <Segmented label="Start with" value={from} onChange={onFrom} options={[{ value: "empty", label: "Empty" }, { value: "file", label: "File" }, { value: "link", label: "Link" }]} />
       {from === "empty" && (
@@ -174,8 +186,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
           }}
         />
       )}
-      {from === "file" && <FileDrop label={found && "name" in found.source ? `${found.source.name}.ydk` : "Choose a .ydk file"} hint="Or drop it here" accept=".ydk,text/plain" onFiles={(files) => void read(files)} />}
-      {from === "file" && error && <Note kind="bad">{error}</Note>}
+      {from === "file" && <FileDrop label={source && "name" in source ? `${source.name}.ydk` : "Choose a .ydk file"} hint="Or drop it here" accept=".ydk,text/plain" onFiles={(files) => void read(files)} />}
       {from === "link" && (
         <TextField
           label="Link to the deck"
@@ -188,30 +199,39 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
           onChange={(event) => {
             setLink(event.target.value);
             setError(undefined);
-            setFound(undefined);
+            setSource(undefined);
           }}
         />
       )}
-      {found && <Found preview={found.preview} />}
-      <FolderSelect value={folder} onChange={inFolder} />
-      {found?.preview.exists && (
-        <>
-          <Note>A deck named <b>{found.preview.name}</b> exists.</Note>
-          <Segmented label="What to do" value={clash} onChange={setClash} options={[{ value: "keep", label: "Keep both" }, { value: "replace", label: "Replace" }]} />
-          <p className="hint">{clash === "keep" ? `The new one is called ${found.preview.free_name}.` : "Undo brings the old one back, also later from History."}</p>
-        </>
+      <FolderSelect value={folder} onChange={setFolder} />
+      {from !== "empty" && (
+        <div className="decks-look" role="status">
+          {from === "file" && error ? <Note kind="bad">{error}</Note>
+            : preview.isError && source ? <Note kind="bad">{messageOf(preview.error)}</Note>
+              : found ? <Found preview={found} clash={clash} onClash={setClash} />
+                : <p className="hint">{source || reading ? "Looking at the deck" : "You see what is in it before it is saved."}</p>}
+        </div>
       )}
-      <NotSavedNote change={from === "empty" ? create : look.problem ? look : bring} />
+      <NotSavedNote change={from === "empty" ? create : bring} />
     </FormDialog>
   );
 }
 
-function Found({ preview }: { preview: Preview }) {
-  const { main = [], extra = [], side = [], total, known } = preview;
+function Found({ preview, clash, onClash }: { preview: Preview; clash: "keep" | "replace"; onClash: (clash: "keep" | "replace") => void }) {
+  const { main = [], extra = [], side = [], total, known, exists } = preview;
   return (
-    <p className="hint">
-      <b>{preview.name}</b>: {main.length} main, {extra.length} extra, {side.length} side. {known} of {cardsCounted(total)} known.
-    </p>
+    <>
+      <p className="hint">
+        <b>{preview.name}</b>: {main.length} main, {extra.length} extra, {side.length} side. {known} of {cardsCounted(total)} known.
+      </p>
+      {exists && (
+        <>
+          <p>A deck named <b>{preview.name}</b> exists.</p>
+          <Segmented label="What to do" value={clash} onChange={onClash} options={[{ value: "keep", label: "Keep both" }, { value: "replace", label: "Replace" }]} />
+          <p className="hint">{clash === "keep" ? `The new one is called ${preview.free_name}.` : "Undo brings the old one back, also later from History."}</p>
+        </>
+      )}
+    </>
   );
 }
 
@@ -227,7 +247,7 @@ export function RenameDeckDialog({ deck, onClose, onRenamed }: { deck: Place; on
     onSaved: (renamed, to) => {
       onClose();
       const now = renamed ?? { folder: deck.folder, filename: `${to}.ydk` };
-      rememberPlace(deck, now);
+      otherPlaces.remember(deck, now);
       sayDone(client, `Renamed to ${deckName(now.filename)}`, renamed);
       onRenamed?.(now);
     },
@@ -273,7 +293,7 @@ export function MoveDecksDialog({ decks, onClose, onMoved }: { decks: readonly P
       onClose();
       if (result && result.errors.length > 0) say(failedText(result.errors, "moved"), { bad: true });
       if (moved.length > 0) {
-        for (const place of moved) rememberPlace(place, { folder: to, filename: place.filename });
+        for (const place of moved) otherPlaces.remember(place, { folder: to, filename: place.filename });
         sayDone(client, `${moved.length === 1 ? deckName(moved[0]!.filename) : decksCounted(moved.length)} moved to ${folderName(to)}`, result);
         onMoved?.(to);
       }

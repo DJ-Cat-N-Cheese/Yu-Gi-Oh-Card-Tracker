@@ -70,6 +70,9 @@ def test_a_suggestion_changes_nothing_until_it_is_applied(client, deck):
     assert cards(client) == ([1, 1, 2], [], [2]) and back["deck"]["revision"] == deck["revision"]
     assert back["suggestions"][0]["state"] == "open" and not back["suggestions"][0]["deck_changed"]
     undo(client, one, status=409)
+    assert client.post("/api/v1/undo", json={"operation_id": back["undo_id"]}).status_code == 200
+    assert cards(client) == ([1, 2, 2], [], [])
+    assert client.get(f"{DECK}/suggestions").json()["suggestions"][0]["state"] == "applied"
 
 
 def test_suggestions_made_together_can_be_applied_one_after_the_other(client, deck):
@@ -243,3 +246,19 @@ def test_the_history_keeps_the_words_but_not_the_list_again(client, deck):
     assert [entry["summary"] for entry in entries if "suggestion" in entry["summary"]] == ["Added 1 suggestion for deck main/Tide.ydk"]
     assert not [entry for entry in entries if "deck details" in entry["summary"]]
     assert "Better going second" in json.dumps(entries)
+
+
+def test_a_suggestion_is_applied_again_when_its_undo_is_undone(client, deck):
+    first, second = suggest(client, change(2, to="main"), change(1, **{"from": "main"}))["suggestions"]
+    apply(client, first)
+    event = client.get("/api/v1/history/events").json()["events"][0]["id"]
+    way = client.get(f"/api/v1/history/events/{event}").json()["undo"]["operation_id"]
+    undone = client.post("/api/v1/undo", json={"operation_id": way}).json()["operation_id"]
+    assert client.get("/api/v1/decks").json()[0]["open_suggestions"] == 2
+    assert client.post("/api/v1/undo", json={"operation_id": undone}).status_code == 200
+    assert cards(client) == ([1, 1, 2, 2], [], [2]) and client.get("/api/v1/decks").json()[0]["open_suggestions"] == 1
+    rows = {one["id"]: one for one in client.get(f"{DECK}/suggestions").json()["suggestions"]}
+    assert rows[first["id"]]["state"] == "applied" and not rows[second["id"]]["deck_changed"]
+    apply(client, first, status=409)
+    undo(client, first)
+    assert cards(client) == ([1, 1, 2], [], [2])

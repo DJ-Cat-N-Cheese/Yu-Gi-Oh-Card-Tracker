@@ -227,16 +227,94 @@ test("test hand: draw, draw one, mulligan, new hand", async ({ page }) => {
   await expect(hand).toHaveCount(5);
 });
 
+test("a line of the pull list opens the storage at the slot, in the collection it counts from", async ({ page }) => {
+  await openDeck(page, "Lantern", undefined, "?tab=pull");
+  await page.getByRole("region", { name: "Oak Box" }).getByRole("link", { name: /, at P2-S7$/ }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Oak Box" })).toBeVisible();
+  await expect(page.locator('[data-slot="P2-S7"]')).toHaveClass(/storage-here/);
+  await expect(page.locator('[data-slot="P2-S7"]')).toBeInViewport();
+  await expect(page).toHaveURL(/\/storage\/Oak%20Box\?at=P2-S7$/);
+});
+
 test("pull list and stats", async ({ page }) => {
   await openDeck(page, "Lantern", undefined, "?tab=pull");
   await expect(page.getByRole("region", { name: "Oak Box" })).toContainText("2×");
+  await expect(page.getByRole("region", { name: "Oak Box" }).getByRole("link", { name: /, at P2-S7$/ })).toHaveAttribute("href", /^\/storage\/Oak%20Box\?at=P2-S7&open=Decks/);
   await page.getByRole("region", { name: "Oak Box" }).locator(".check").click();
   await expect(page.getByRole("checkbox", { name: /pulled/ })).toBeChecked();
+  await page.getByRole("tab", { name: "Stats" }).click();
+  await page.getByRole("tab", { name: "Pull list" }).click();
+  await expect(page.getByRole("checkbox", { name: /pulled/ })).toBeChecked();
+  await page.reload();
+  await expect(page.getByRole("checkbox", { name: /pulled/ })).toBeChecked();
   await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
   await shot(page, "pull");
   await page.getByRole("tab", { name: "Stats" }).click();
   await expect(page.getByRole("heading", { name: "Levels, ranks and links" })).toBeVisible();
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "stats", true);
+});
+
+test("the mouse resting on a card, or the keyboard, shows its text, the copies and the price", async ({ page }) => {
+  const width = page.viewportSize()!.width;
+  await openDeck(page, "Lantern", [1002, 1003]);
+  const hint = page.locator(".decks-hint");
+  if (width < 1100) { // a finger opens the card instead
+    await card(page, 2).click();
+    await expect(page.getByRole("dialog")).toContainText("Cheapest: ");
+    return shot(page, "card-window");
+  }
+  await card(page, 2).hover();
+  await expect(hint).toContainText("You own 2");
+  await expect(hint).toContainText("Oak Box");
+  await expect(hint).toContainText("Cheapest: ");
+  await expect(hint.locator(".decks-text")).not.toBeEmpty();
+  await expect(hint).toBeInViewport({ ratio: 1 });
+  await shot(page, "hint");
+  await page.keyboard.press("Escape");
+  await expect(hint).toHaveCount(0);
+  await page.mouse.move(2, 2);
+  await card(page, 2).focus();
+  await page.keyboard.press("Shift"); // from here on the keyboard is in use
+  await card(page, 3).focus();
+  await expect(hint).toContainText("You have no copy of this card");
+  await card(page, 3).press("Enter");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(hint).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(card(page, 3)).toBeFocused();
+  await page.getByRole("list", { name: "Cards found" }).getByRole("link").first().hover();
+  await expect(hint).toContainText("Silent Dragon 2");
+  await shot(page, "hint-found");
+});
+
+test("the order and Owned of the card search hold for the next deck, and the list names the last one", async ({ page }) => {
+  const folder = await openDeck(page, "Lantern", [1002]);
+  const adding = async () => {
+    if (page.viewportSize()!.width < 1100) await page.getByRole("button", { name: "Add cards" }).click();
+  };
+  await adding();
+  const owned = page.getByRole("button", { name: "Owned", exact: true });
+  await expect(owned).toHaveAttribute("aria-pressed", "true");
+  const kept = page.waitForResponse((answer) => answer.request().method() === "PATCH" && (answer.request().postData() ?? "").includes("deck_search.sort"));
+  await owned.click();
+  await page.getByRole("button", { name: "Sort: Name" }).click();
+  await page.getByRole("menuitemcheckbox", { name: "Attack (ATK)" }).click();
+  await kept;
+  await page.reload();
+  await adding();
+  await expect(owned).toHaveAttribute("aria-pressed", "false");
+  await expect(page.getByRole("button", { name: "Sort: Attack (ATK)" })).toBeVisible();
+  await page.goto("/decks");
+  await expect(page.getByText("Last open: ").getByRole("link", { name: "Lantern" })).toHaveAttribute("href", `/decks/${encodeURIComponent(folder)}/Lantern`);
+  await shot(page, "list-last");
+});
+
+test("between phone and desktop: a problem of the deck is said once", async ({ page }) => {
+  await openDeck(page, "Lantern", [1002, 1003, 1004]);
+  await page.setViewportSize({ width: 820, height: 1100 });
+  await expect(page.getByText("3 cards in the Main Deck, at least 40").filter({ visible: true })).toHaveCount(1);
+  await shot(page, "problem-820");
 });

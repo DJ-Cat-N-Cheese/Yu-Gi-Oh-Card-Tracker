@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
-import { add, type CardFacts, type Cards, carry, copies, lookIn, missingPerStack, move, reorder, setCopies, sorted, stacks, takeOut, toYdk } from "./deck";
+import { add, type CardFacts, type Cards, carry, copies, lookIn, missingPerStack, move, reorder, setCopies, sorted, stacks, stepWords, takeOut, toYdk } from "./deck";
+import { SECTION } from "./rules";
 
 const facts = (id: number, name: string, kind = "monster", level: number | null = null, extra = false): CardFacts => ({ id, name, kind, level, extra });
 const known = new Map([
@@ -110,4 +111,21 @@ test("a step that does not fit is not made", () => {
   expect(carry(deck([2]), deck([1, 2]), deck([2]))).toBeUndefined(); // the card is gone already
   expect(carry(deck([1, 1, 1]), deck([1, 1]), deck([1, 1, 1]))).toBeUndefined(); // a fourth copy
   expect(carry(deck([1, 2, 5]), deck([1, 2]), deck([2, 1]))).toBeUndefined(); // only another order
+});
+
+test("a card that comes back lies where it was", () => {
+  expect(carry(deck([2, 3, 3, 9]), deck([2, 3, 3]), deck([2, 5, 3, 3]))).toEqual(deck([2, 5, 3, 3, 9]));
+  expect(carry(deck([1, 9]), deck([1]), deck([1, 2, 3]), true)).toEqual(deck([1, 2, 3, 9]));
+  expect(carry(deck([3, 9]), deck([3]), deck([5, 3]))).toEqual(deck([5, 3, 9]));
+  expect(carry(deck([2, 3, 5]), deck([2, 3]), deck([2, 2, 3]))).toEqual(deck([2, 2, 3, 5]));
+});
+
+const words = (from: Cards, to: Cards) => stepWords(from, to, (id) => look(id)!.name, SECTION);
+test("a step is said in words", () => {
+  expect(words(deck([1]), deck([1, 2, 2]))).toBe("2 Trade-In added");
+  expect(words(deck([1, 2]), deck([1]))).toBe("Trade-In taken out");
+  expect(words(deck([1, 2]), deck([1], [], [2]))).toBe("Trade-In moved to the Side Deck");
+  expect(words(deck([1, 2]), deck([1, 3]))).toBe("Trade-In taken out, Mirror Force added");
+  expect(words(deck([1, 2, 3]), deck([]))).toBe("changes to 3 cards");
+  expect(words(deck([1, 2]), deck([2, 1]))).toBe("another order of the cards");
 });

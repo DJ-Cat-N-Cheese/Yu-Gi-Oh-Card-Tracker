@@ -10,12 +10,14 @@ import { type Attempt, LEFT, NO_CONNECTION, type NotSaved, Tries } from "../../d
 import { closeMessage, isOpen, say, sayInstead } from "../../ui/say";
 import { type Deck, deckKey, deckName, type Place } from "./data";
 import { type Cards, carry, sameCards } from "./deck";
+import { isOwn, rememberOwn } from "./ownChanges";
 
 /** Presses on the same card until this long after the last one are one step. */
 const WAIT_MS = 350;
 const KEPT_STEPS = 200;
 const ELSEWHERE = "Also changed on another device";
 const NOT_ANY_MORE = "Cannot be undone, the cards were changed since. See History.";
+const NOT_REPEATED = "This cannot be repeated, the cards were changed since";
 
 /** One thing somebody did to the cards. It is saved by itself, and Undo takes back exactly this. */
 export interface Step {
@@ -31,9 +33,22 @@ interface Own extends Step {
   undoId?: string | null;
   undo: () => void;
 }
-type Job = { save: Own; ready: number } | { undo: Own };
+/** A step that was taken back, for Redo. */
+interface Undone {
+  step: Own;
+  /** What it did, in words. */
+  text: string;
+  /** The Undo itself, as the server calls it: taking that back makes the step again, for suggestions and the history too. */
+  back?: string | undefined;
+}
+type Job = { save: Own; ready: number } | { undo: Undone } | { redo: Undone };
 type Sent = { cards: Cards; revision: string } | { undoId: string };
-type Answer = Deck | undefined;
+interface Answer {
+  deck?: Deck;
+  /** What the server calls the undo that was just done. */
+  operation?: string;
+}
+export type LastChange = NonNullable<Deck["last_change"]>;
 
 export interface View {
   cards: Cards;
@@ -46,6 +61,8 @@ export interface View {
   canRedo: boolean;
   /** Somebody else changed the deck so that a step from here does not fit any more. */
   conflict: boolean;
+  /** Undo was pressed, but the last change came from elsewhere: somebody has to say yes first. */
+  asking: { change: LastChange; text: string } | undefined;
 }
 
 const cardsOf = ({ main = [], extra = [], side = [] }: { [section in keyof Cards]?: Cards[section] | undefined }): Cards => ({ main, extra, side });
@@ -60,9 +77,17 @@ export class DeckSession {
   private revision: string;
   private jobs: Job[] = [];
   private steps: Own[] = [];
-  private undone: Own[] = [];
-  /** The last change of an earlier visit, as long as nothing else came. */
-  private earlier: string | undefined;
+  private undone: Undone[] = [];
+  /** The last change of the cards as the server knows it, whoever made it. */
+  private last: LastChange | undefined;
+  /** Changes from elsewhere that somebody decided to leave. */
+  private readonly left = new Set<string>();
+  private asking: LastChange | undefined;
+  /** Says what a step did. The page knows the names of the cards. */
+  private words: (from: Cards, to: Cards) => string = () => "the last change";
+  readonly sayWith = (words: (from: Cards, to: Cards) => string): void => {
+    this.words = words;
+  };
   private readonly tries = new Tries<Sent, (sent: Sent, once: Once) => Promise<Answer>>();
   private attempt: Attempt<Sent, (sent: Sent, once: Once) => Promise<Answer>> | undefined;
   private problem: NotSaved | undefined;
@@ -87,7 +112,7 @@ export class DeckSession {
     this.place = place;
     this.saved = cardsOf(deck);
     this.revision = deck.revision;
-    this.earlier = earlierOf(deck);
+    this.last = lastOf(deck);
     this.view = this.look();
   }
 
@@ -108,14 +133,25 @@ export class DeckSession {
 
   private look(): View {
     let cards = this.saved;
-    for (const job of this.jobs) cards = "save" in job ? (carry(cards, job.save.from, job.save.to) ?? job.save.to) : (carry(cards, job.undo.to, job.undo.from) ?? cards);
+    for (const job of this.jobs) {
+      if ("save" in job) cards = carry(cards, job.save.from, job.save.to) ?? job.save.to;
+      else if ("undo" in job) cards = carry(cards, job.undo.step.to, job.undo.step.from, true) ?? cards;
+      else cards = carry(cards, job.redo.step.from, job.redo.step.to) ?? cards;
+    }
     const unknown = this.problem?.saved === "unknown";
     return {
       cards, locked: unknown || this.conflict, unsaved: this.jobs.length > 0, busy: this.running, problem: this.problem,
-      canUndo: this.steps.length > 0 || this.earlier !== undefined, canRedo: this.undone.length > 0, conflict: this.conflict,
+      canUndo: this.steps.length > 0 || this.other() !== undefined, canRedo: this.undone.length > 0, conflict: this.conflict,
+      asking: this.asking && { change: this.asking, text: this.words(cardsOf(this.asking.before), this.saved) },
     };
   }
+  /** The last change, if it is none of the steps made here. */
+  private other(): LastChange | undefined {
+    const { last } = this;
+    return !last || this.jobs.length > 0 || this.steps.some(({ undoId }) => undoId === last.undo_id) ? undefined : last;
+  }
   private changed(): void {
+    if (this.asking && this.asking.undo_id !== this.other()?.undo_id) this.asking = undefined;
     this.view = this.look();
     this.listeners.forEach((listener) => listener());
   }
@@ -126,6 +162,7 @@ export class DeckSession {
   step(to: Cards, about: string): Step | undefined {
     const now = this.view.cards;
     if (this.view.locked || sameCards(now, to)) return undefined;
+    for (const { step } of this.undone) this.hush(step);
     this.undone = [];
     this.forgetProblem();
     const last = this.jobs.at(-1);
@@ -167,15 +204,29 @@ export class DeckSession {
   readonly adopt = (deck: Deck, text: string): void => {
     this.held = false;
     const undoId = deck.last_change?.undo_id;
+    if (undoId) rememberOwn(undoId);
     const step: Own = { from: this.saved, to: cardsOf(deck), about: "", undoId: undoId ?? null, undo: () => this.takeBack(step) };
     const isNew = !!undoId && !sameCards(step.from, step.to);
-    [this.saved, this.revision, this.undone, this.earlier] = [step.to, deck.revision, [], undefined];
+    [this.saved, this.revision, this.undone, this.last] = [step.to, deck.revision, [], lastOf(deck)];
     this.client.setQueryData<Deck>(deckKey(this.place), deck);
     if (isNew) {
       this.steps = [...this.steps, step].slice(-KEPT_STEPS);
       setLastUndo(step.undo);
       this.tell(step, text);
     } else say(text);
+    this.changed();
+  };
+
+  /** The server took a step back for somebody on this page. `operation` is what it calls that. */
+  readonly adoptBack = (deck: Deck, operation: string | null | undefined): void => {
+    this.held = false;
+    const newest = this.steps.at(-1);
+    const step: Own = newest && sameCards(newest.to, this.saved) ? newest : { from: cardsOf(deck), to: this.saved, about: "", undo: () => this.takeBack(step) };
+    this.steps = this.steps.filter((one) => one !== step);
+    forgetUndo(step.undo);
+    [this.saved, this.revision, this.last] = [cardsOf(deck), deck.revision, lastOf(deck)];
+    this.client.setQueryData<Deck>(deckKey(this.place), deck);
+    this.isBack({ step, text: this.words(step.from, step.to), back: operation ?? undefined });
     this.changed();
   };
 
@@ -186,6 +237,12 @@ export class DeckSession {
     if (old !== undefined && isOpen(old)) sayInstead(old, text, own.undo);
     this.message = { id: old !== undefined && isOpen(old) ? old : say(text, { undo: own.undo }), step: own };
   };
+  /** From now on it can be made again. */
+  private isBack(undone: Undone): void {
+    this.undone.push(undone);
+    if (this.message) closeMessage(this.message.id);
+    this.message = { id: say(`Undone: ${undone.text}`, { action: { label: "Redo", run: () => this.makeAgain(undone) } }), step: undone.step };
+  }
   private hush(step: Own): void {
     if (this.message?.step !== step) return;
     closeMessage(this.message.id);
@@ -193,36 +250,50 @@ export class DeckSession {
   }
 
   readonly undo = (): void => {
+    if (this.view.locked) return;
+    const other = this.other();
     const step = this.steps.at(-1);
-    if (step) step.undo();
-    else if (this.earlier && !this.view.locked) {
-      const undoId = this.earlier;
-      this.earlier = undefined;
-      this.enqueueUndo({ from: this.saved, to: this.saved, about: "", undoId, undo: () => undefined });
+    if (!other || (step && this.left.has(other.undo_id))) step?.undo();
+    else if (isOwn(other.undo_id)) this.takeOther(other);
+    else {
+      this.asking = other;
+      this.changed();
     }
   };
+  /** The two answers to `asking`. */
+  readonly takeAsked = (): void => {
+    const { asking } = this;
+    this.asking = undefined;
+    if (asking && !this.view.locked) this.takeOther(asking);
+    else this.changed();
+  };
+  readonly leaveAsked = (): void => {
+    if (this.asking) this.left.add(this.asking.undo_id);
+    this.asking = undefined;
+    this.changed();
+  };
+  private takeOther({ undo_id: undoId, before }: LastChange): void {
+    const step: Own = { from: cardsOf(before), to: this.saved, about: "", undoId, undo: () => this.takeBack(step) };
+    this.steps = [...this.steps, step];
+    this.takeBack(step);
+  }
 
   private takeBack(step: Own): void {
     if (this.view.locked) return;
     if (!this.steps.includes(step)) return void say(NOT_ANY_MORE, { bad: true });
     const last = this.jobs.at(-1);
-    const isNewest = this.steps.at(-1) === step;
     this.steps = this.steps.filter((one) => one !== step);
-    if (isNewest) this.undone.push(step);
-    this.hush(step);
     forgetUndo(step.undo);
+    const undone: Undone = { step, text: this.words(step.from, step.to) };
+    this.isBack(undone);
     const before = this.steps.at(-1);
     if (before) setLastUndo(before.undo);
     if (last && "save" in last && last.save === step && !(this.running && this.jobs.length === 1)) {
       this.jobs.pop(); // it was never sent
       this.changed();
-      if (!this.open) say("Undone", { brief: true });
       return;
     }
-    this.enqueueUndo(step);
-  }
-  private enqueueUndo(step: Own): void {
-    this.jobs.push({ undo: step });
+    this.jobs.push({ undo: undone });
     this.changed();
     void this.work();
   }
@@ -234,16 +305,36 @@ export class DeckSession {
   }
 
   readonly redo = (): void => {
-    const step = this.undone.at(-1);
-    if (!step || this.view.locked) return;
-    const now = this.view.cards;
-    const to = carry(now, step.from, step.to);
-    this.undone.pop();
-    if (to && !sameCards(now, to)) this.push(now, to, step.about);
-    else say("This cannot be repeated, the cards were changed since", { bad: true });
+    const undone = this.undone.at(-1);
+    if (undone) this.makeAgain(undone);
+  };
+  private makeAgain(undone: Undone): void {
+    if (this.view.locked) return;
+    if (!this.undone.includes(undone)) return void say(NOT_REPEATED, { bad: true });
+    this.forgetProblem();
+    this.undone = this.undone.filter((one) => one !== undone);
+    this.steps = [...this.steps, undone.step].slice(-KEPT_STEPS);
+    this.jobs.push({ redo: undone });
+    setLastUndo(undone.step.undo);
+    this.tell(undone.step, `Done again: ${undone.text}`);
     this.changed();
     void this.work();
-  };
+  }
+  /** It was not done after all. */
+  private cancel(job: Job): void {
+    if ("save" in job) return this.drop(job.save);
+    const undone = "undo" in job ? job.undo : job.redo;
+    this.hush(undone.step);
+    if ("undo" in job) {
+      this.undone = this.undone.filter((one) => one !== undone);
+      this.steps = [...this.steps, undone.step];
+      setLastUndo(undone.step.undo);
+    } else {
+      this.steps = this.steps.filter((one) => one !== undone.step);
+      forgetUndo(undone.step.undo);
+      this.undone.push(undone);
+    }
+  }
 
   // ------------------------------------------------------------------------------------------------ what the server says
 
@@ -263,7 +354,7 @@ export class DeckSession {
     }
     const isSame = sameCards(incoming, this.saved);
     [this.saved, this.revision] = [incoming, deck.revision];
-    this.earlier = undefined; // Undo takes back what was done here
+    this.last = lastOf(deck);
     if (!isSame) say(this.jobs.length > 0 ? ELSEWHERE : "This deck was changed on another device");
     this.changed();
   }
@@ -299,7 +390,17 @@ export class DeckSession {
 
   /** What to send for a job. Undefined: it does not fit any more. Null: there is nothing to send. */
   private next(job: Job): Sent | undefined | null {
-    if ("undo" in job) return job.undo.undoId ? { undoId: job.undo.undoId } : null;
+    if ("undo" in job) return job.undo.step.undoId ? { undoId: job.undo.step.undoId } : null;
+    if ("redo" in job) {
+      const { step, back } = job.redo;
+      if (back) return { undoId: back };
+      const again = carry(this.saved, step.from, step.to); // it never reached the server, or nobody knows what the undo was called
+      if (again && !sameCards(this.saved, again)) return { cards: again, revision: this.revision };
+      say(NOT_REPEATED, { bad: true });
+      this.cancel(job);
+      this.undone = this.undone.filter((one) => one !== job.redo);
+      return null;
+    }
     const cards = carry(this.saved, job.save.from, job.save.to);
     if (cards === undefined) return undefined;
     [job.save.from, job.save.to] = [this.saved, cards];
@@ -314,9 +415,9 @@ export class DeckSession {
     this.running = true;
     this.attempt = this.tries.attempt(input, (sent, once) => this.request(sent, once));
     this.changed();
-    let answer: Answer;
+    let answer: Answer = {};
     try {
-      answer = await sendAttempt(this.attempt);
+      answer = (await sendAttempt(this.attempt)) ?? {};
     } catch (error) {
       this.running = false;
       if (error instanceof ApiError && error.code === "revision_changed" && "cards" in input) {
@@ -324,16 +425,19 @@ export class DeckSession {
         const current = error.current as Deck | null | undefined;
         if (!current) return this.gone();
         [this.saved, this.revision] = [cardsOf(current), current.revision];
-        this.earlier = undefined;
-        if (this.jobs[0] && this.next(this.jobs[0]) !== undefined) say(ELSEWHERE);
+        this.last = lastOf(current);
+        const [job] = this.jobs;
+        if (job && (!("save" in job) || this.next(job) !== undefined)) say(ELSEWHERE);
         this.changed();
         return this.work();
       }
       if ("undoId" in input && error instanceof ApiError && ["conflict", "not_found"].includes(error.code)) {
         this.tries.settle(input);
-        say(NOT_ANY_MORE, { bad: true });
-        const step = this.jobs.shift();
-        if (step && "undo" in step) this.undone = this.undone.filter((one) => one !== step.undo);
+        const job = this.jobs.shift();
+        if (job) this.cancel(job);
+        if (job && "undo" in job) this.steps = this.steps.filter((one) => one !== job.undo.step); // it never can be
+        if (job && "redo" in job) this.undone = this.undone.filter((one) => one !== job.redo);
+        say(job && "redo" in job ? NOT_REPEATED : NOT_ANY_MORE, { bad: true });
         this.changed();
         return this.work();
       }
@@ -345,7 +449,7 @@ export class DeckSession {
 
   /** Somebody deleted, moved or renamed the deck. There is nothing left to save to. */
   private gone(): void {
-    for (const job of this.jobs) if ("save" in job) this.drop(job.save);
+    for (const job of this.jobs) this.cancel(job);
     this.jobs = [];
     say(`${deckName(this.place.filename)} was deleted, moved or renamed elsewhere. Your last change was not saved.`, { bad: true });
     this.changed();
@@ -355,14 +459,15 @@ export class DeckSession {
   private async request(sent: Sent, once: Once): Promise<Answer> {
     const at = { path: { filename: this.place.filename }, query: { folder: this.place.folder } };
     if ("cards" in sent) {
-      return take(api.PUT("/api/v1/decks/{filename}", {
+      const deck = await take(api.PUT("/api/v1/decks/{filename}", {
         params: at,
         body: { main: [...sent.cards.main], extra: [...sent.cards.extra], side: [...sent.cards.side] },
         headers: { ...once, "If-Match": `"${sent.revision}"` },
       }));
+      return deck ? { deck } : {};
     }
-    await take(api.POST("/api/v1/undo", { body: { operation_id: sent.undoId }, headers: once }));
-    return undefined;
+    const done = await take(api.POST("/api/v1/undo", { body: { operation_id: sent.undoId }, headers: once }));
+    return done?.operation_id ? { operation: done.operation_id } : {};
   }
 
   /** The first job is done. Without an answer the deck is asked for. */
@@ -370,21 +475,26 @@ export class DeckSession {
     this.tries.settle(input);
     this.forgetProblem();
     this.running = true; // until the page has the answer, as an older one must not look like a change of somebody else
-    let deck = answer;
+    let { deck } = answer;
     if (!deck) {
       const at = { path: { filename: this.place.filename }, query: { folder: this.place.folder } };
       deck = await take(api.GET("/api/v1/decks/{filename}", { params: at })).catch(() => undefined); // it may have another name by now
     }
     const job = this.jobs.shift();
-    if (job && "save" in job) {
-      job.save.undoId = deck?.undo_id ?? deck?.last_change?.undo_id ?? null;
-      this.saved = job.save.to;
-      if (!job.save.undoId) this.steps = this.steps.filter((one) => one !== job.save);
-      this.earlier = undefined;
-    } else if (job && !this.open) say("Undone", { brief: true });
+    if (job && "undo" in job) job.undo.back = answer.operation;
+    else if (job) {
+      const step = "save" in job ? job.save : job.redo.step;
+      if ("cards" in input) {
+        if ("redo" in job) [step.from, step.to] = [this.saved, input.cards];
+        this.saved = input.cards;
+        step.undoId = undefined;
+      }
+      step.undoId ??= deck?.undo_id ?? deck?.last_change?.undo_id ?? null;
+      if (step.undoId) rememberOwn(step.undoId);
+      else this.steps = this.steps.filter((one) => one !== step);
+    }
     if (deck) {
-      [this.saved, this.revision] = [cardsOf(deck), deck.revision];
-      if (this.steps.length === 0) this.earlier = earlierOf(deck);
+      [this.saved, this.revision, this.last] = [cardsOf(deck), deck.revision, lastOf(deck)];
       const key = deckKey(this.place);
       await this.client.cancelQueries({ queryKey: key });
       this.client.setQueryData<Deck>(key, deck);
@@ -401,11 +511,7 @@ export class DeckSession {
       // Back to what the server has.
       this.refused = this.jobs;
       this.jobs = [];
-      for (const job of this.refused) {
-        if ("save" in job) this.drop(job.save);
-        else if (job.undo.about) this.steps.push(job.undo); // it is still there to be undone
-      }
-      this.undone = [];
+      for (const job of this.refused.toReversed()) this.cancel(job);
     }
     if (!this.open) say(problem.saved === "unknown" ? LEFT : problem.text, { bad: true }); // the page was left
     this.changed();
@@ -431,7 +537,13 @@ export class DeckSession {
     }
     for (const job of refused) {
       if ("save" in job) this.steps.push(job.save);
-      else this.steps = this.steps.filter((one) => one !== job.undo);
+      else if ("undo" in job) {
+        this.steps = this.steps.filter((one) => one !== job.undo.step);
+        this.undone.push(job.undo);
+      } else {
+        this.undone = this.undone.filter((one) => one !== job.redo);
+        this.steps.push(job.redo.step);
+      }
     }
     this.jobs = [...refused, ...this.jobs];
     this.changed();
@@ -442,7 +554,7 @@ export class DeckSession {
   readonly settle = (deck?: Deck): void => {
     if (this.running || !this.attempt) return;
     this.problem = undefined;
-    void this.done(this.attempt.input, deck).then(() => this.work());
+    void this.done(this.attempt.input, deck ? { deck } : {}).then(() => this.work());
   };
 
   readonly dismiss = (): void => {
@@ -452,14 +564,14 @@ export class DeckSession {
 
   /** The cards of the server stay; what does not fit is given up. */
   readonly takeTheirs = (): void => {
-    for (const job of this.jobs) if ("save" in job) this.drop(job.save);
+    for (const job of this.jobs) this.cancel(job);
     this.jobs = [];
     this.conflict = false;
     this.changed();
   };
   readonly keepMine = (): void => {
     const mine = this.view.cards;
-    for (const job of this.jobs) if ("save" in job) this.drop(job.save);
+    for (const job of this.jobs) this.cancel(job);
     this.jobs = [];
     this.conflict = false;
     if (!sameCards(mine, this.saved)) this.push(this.saved, mine, "keep");
@@ -468,4 +580,4 @@ export class DeckSession {
   };
 }
 
-const earlierOf = ({ last_change: last }: Deck): string | undefined => (last && !last.reason ? last.undo_id : undefined);
+const lastOf = ({ last_change: last }: Deck): LastChange | undefined => (last && !last.reason ? last : undefined);

@@ -55,6 +55,7 @@ Scopes are hierarchical: `admin` ⊃ `write` ⊃ `read`.
 
 | Scope | Allows |
 | --- | --- |
+| `suggest` | Read decks, the card catalog, ban lists, the names of the collections and how many copies are owned and free; send suggestions and proposed decks. Nothing else: the exact list is `_SUGGEST_READS` and `_SUGGEST_SENDS` in `src/api/auth.py` |
 | `read` | All `GET` requests, `/api/docs`, `/api/openapi.json` |
 | `write` | `read` + mutations of user data (create collections, add/change/remove cards) |
 | `admin` | `write` + deleting whole collections, catalog changes (card/set database, imports), backup/restore, settings, API keys |
@@ -138,12 +139,13 @@ A stop of the server in the middle of applying or undoing leaves the deck and th
 A whole new deck is proposed with `POST /deck-proposals` (`write`): `name`, `asked`, `reason`, `main`, `extra`, `side`. It is in no list of
 decks before a person makes a deck of it with `POST /deck-proposals/{id}/apply` (`name`, `folder`; it never replaces a deck), or dismisses it
 (`.../dismiss`). `.../undo` takes either back; the deck is removed only if its cards and details are as they were, otherwise 409 `deck_changed`.
-Undoing the change of the deck itself (`POST /undo`) opens a suggestion or a proposal again too.
+Undoing the change of the deck itself (`POST /undo`) opens a suggestion or a proposal again too, and undoing that undo applies it again.
+Something that was applied or dismissed already answers 409 `already_decided`; trying again cannot help.
 At most 10 may be open. `GET /deck-copies?collection=` lists the cards of a collection with the copies no other deck uses (`free`): every saved
 deck counts as built, except the one named with `deck`.
 
 Every change of a deck or a deck folder answers with `undo_id` (null: nothing changed). `POST /undo` with it as `operation_id`
-takes the whole change back, also much later, or says why not (409); see "Undo of decks" in `docs/History.md`. `last_change` of a
+takes the whole change back, also much later (the answer's own `operation_id` undoes the undo: the change is made again), or says why not (409); see "Undo of decks" in `docs/History.md`. `last_change` of a
 deck is the latest change of its cards, if it still is as that change left it.
 
 Decks have a `revision` in the answer and in `ETag`. `PUT /decks/{name}` with an old one as `If-Match` answers 412 with

@@ -7,6 +7,7 @@ import { forgetUndo, setLastUndo } from "../../data/lastUndo";
 import { dayNumber, shortDate, today } from "../../data/money";
 import { refresh } from "../../data/refresh";
 import { Tries } from "../../data/tries";
+import { sayTakenBack } from "../../data/undo";
 import { say } from "../../ui/say";
 import type { Cards } from "./deck";
 import { type DeckItem, NO_FOLDER } from "./deckList";
@@ -40,35 +41,38 @@ export const folderName = (folder: string): string => (folder === NO_FOLDER ? "N
 export function deckAddress({ folder, filename }: Place): string {
   return ["/decks", ...(folder === NO_FOLDER ? [] : folder.split("/")).map(encodeURIComponent), encodeURIComponent(deckName(filename))].join("/");
 }
-export const playAddress = ({ folder, filename }: Place): string => `/playtest?deck=${encodeURIComponent(folder === NO_FOLDER ? filename : `${folder}/${filename}`)}`;
+/** `Tournament/2026/Blue-Eyes.ydk`, without the folder if it lies in none. */
+export const deckId = ({ folder, filename }: Place): string => (folder === NO_FOLDER ? filename : `${folder}/${filename}`);
+export const playAddress = (place: Place): string => `/playtest?deck=${encodeURIComponent(deckId(place))}`;
 export function placeOf(path: string): Place {
   const parts = path.split("/").filter(Boolean);
   const name = parts.pop() ?? "";
   return { folder: parts.join("/") || NO_FOLDER, filename: /\.ydk$/i.test(name) ? name : `${name}.ydk` };
 }
 
-/** Where the open deck was before it got another name or folder on this device. After an Undo it is there again. */
-const before = new Map<string, Place>();
-export function rememberPlace(from: Place, to: Place): void {
-  before.set(deckAddress(to), from);
+/**
+ * Where a deck or folder was before it got another name on this device. After an Undo it is there again, after a Redo
+ * it is back under the new one. A way leads on only from where it was really seen, as it may be gone altogether.
+ */
+class OtherNames<Name> {
+  private readonly others = new Map<string, Name>();
+  private readonly wasThere = new Set<string>();
+  private readonly keyOf: (name: Name) => string;
+  constructor(keyOf: (name: Name) => string) {
+    this.keyOf = keyOf;
+  }
+  readonly remember = (from: Name, to: Name): void => {
+    if (this.keyOf(from) === this.keyOf(to)) return;
+    this.others.set(this.keyOf(to), from);
+    this.others.set(this.keyOf(from), to);
+    this.seen(to);
+  };
+  readonly seen = (name: Name): void => void this.wasThere.add(this.keyOf(name));
+  /** `name` is not there any more. */
+  readonly insteadOf = (name: Name): Name | undefined => (this.wasThere.delete(this.keyOf(name)) ? this.others.get(this.keyOf(name)) : undefined);
 }
-/** Each time only once, as that deck may be gone as well. */
-export function placeBefore(place: Place): Place | undefined {
-  const from = before.get(deckAddress(place));
-  before.delete(deckAddress(place));
-  return from;
-}
-
-/** The same for folders, by their paths. */
-const foldersBefore = new Map<string, string>();
-export function rememberFolder(from: string, to: string): void {
-  if (from !== to) foldersBefore.set(to, from);
-}
-export function folderBefore(path: string): string | undefined {
-  const from = foldersBefore.get(path);
-  foldersBefore.delete(path);
-  return from;
-}
+export const otherPlaces = new OtherNames<Place>(deckAddress);
+export const otherFolders = new OtherNames<string>((path) => path);
 
 export const decksQuery = (count: CountFrom, banlist: string | undefined) =>
   queryOptions({
@@ -111,6 +115,16 @@ export const proposalsQuery = queryOptions({
   queryKey: ["decks", "proposals"],
   queryFn: ({ signal }) => take(api.GET("/api/v1/deck-proposals", { signal })),
 });
+
+/** What a file or a link would bring, before anything is saved. */
+export const importPreviewQuery = (source: DeckSource, folder: string) =>
+  queryOptions({
+    queryKey: ["decks", "import-preview", source, folder],
+    queryFn: ({ signal }) =>
+      take(api.POST("/api/v1/decks/import", { params: { query: { preview: true } }, body: { ...source, folder, keep_both: false, overwrite: false }, signal })) as Promise<Schemas["DeckImportPreview"]>,
+    gcTime: 0,
+  });
+export type DeckSource = { ydk: string; name: string } | { url: string };
 
 export const pullListQuery = ({ folder, filename }: Place, collection: string) =>
   queryOptions({
@@ -168,8 +182,8 @@ export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Pla
   }
   const tries = new Tries<string>();
   let running = false;
-  const isUndone = () => {
-    say("Undone", { brief: true });
+  const isUndone = (back?: string) => {
+    sayTakenBack(client, text, back, () => sayDeleted(client, text, isGone, undoId));
     void changeLists(client, (decks, key) => {
       const there = new Set(decks.map((deck) => `${deck.folder}/${deck.filename}`));
       return [...decks, ...(gone.get(key) ?? []).filter((deck) => !there.has(`${deck.folder}/${deck.filename}`))];
@@ -181,8 +195,8 @@ export function sayDeleted(client: QueryClient, text: string, isGone: (deck: Pla
     forgetUndo(run);
     const attempt = tries.attempt(undoId, undefined);
     try {
-      await take(api.POST("/api/v1/undo", { body: { operation_id: undoId }, headers: { "Idempotency-Key": attempt.key } }));
-      isUndone();
+      const done = await take(api.POST("/api/v1/undo", { body: { operation_id: undoId }, headers: { "Idempotency-Key": attempt.key } }));
+      isUndone(done?.operation_id ?? undefined);
       return;
     } catch (error) {
       const code = error instanceof ApiError ? error.code : undefined;

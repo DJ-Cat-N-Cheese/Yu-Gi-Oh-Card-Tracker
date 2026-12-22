@@ -23,11 +23,12 @@ import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
 import { Tabs } from "../../ui/Tabs";
 import { useAddressTab } from "../../ui/useAddressTab";
-import { AddCards, type AddSearch, FIRST_SEARCH } from "./AddCards";
+import { AddCards, useAddSearch } from "./AddCards";
 import { CardWindow, type OpenCard } from "./CardWindow";
-import { useDeckChoices } from "./choices";
-import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, oneOf, type Place, placeBefore, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
-import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks } from "./deck";
+import { CardHint } from "./CardHint";
+import { useDeckChoices, useOpenedDeck } from "./choices";
+import { ALL_COLLECTIONS, banListQuery, changedDay, type CountFrom, type Deck, deckAddress, deckName, deckQuery, decksQuery, folderName, NO_STORAGE, oneOf, otherPlaces, type Place, placeOf, playAddress, sayDeleted, type Summary, summaryQuery } from "./data";
+import { add, type Changed, lookIn, missingPerStack, move, reorder, type Section, SECTIONS, setCopies, sorted, stacks, stepWords } from "./deck";
 import { DeckBoard, type Moving, readStack, SECTION_NAMES, type View, VIEWS } from "./DeckBoard";
 import { DetailsDialog, ExportDialog, MoveDecksDialog, RenameDeckDialog } from "./DeckDialogs";
 import { allTags } from "./deckList";
@@ -35,6 +36,7 @@ import { Kinds } from "./DeckRow";
 import { PullListTab, StatsTab, TestHandTab } from "./DeckTabs";
 import { BanListDialog, CountDialog, SaveListDialog } from "./DeckTools";
 import { limitsOf, missingCost, NO_LIMITS, problemText, verdict, worth } from "./rules";
+import type { LastChange } from "./deckSession";
 import { SuggestionsTab } from "./Suggestions";
 import type { TestHand } from "./testHand";
 import { useDeckCards } from "./useDeckCards";
@@ -47,10 +49,12 @@ export function Component() {
   const { library, error: noLibrary, retry } = useOwnedLibrary();
   const name = deckName(place.filename);
   const isGone = error instanceof ApiError && error.status === 404;
+  const isThere = deck !== undefined && !isGone;
   useEffect(() => {
-    const from = isGone && placeBefore(place);
-    if (from) void go(deckAddress(from), { replace: true }); // its new name was undone
-  }, [isGone, place, go]);
+    if (isThere) otherPlaces.seen(place);
+    const other = isGone && otherPlaces.insteadOf(place);
+    if (other) void go(deckAddress(other), { replace: true }); // its new name was undone, or given again
+  }, [isThere, isGone, place, go]);
   if (isGone) {
     return <Page title={name}><Empty icon="decks" title="There is no such deck" action={<ButtonLink look="main" to="/decks">All decks</ButtonLink>}>It was deleted, moved or renamed.</Empty></Page>;
   }
@@ -96,6 +100,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
       return address;
     }, { replace: true, preventScrollReset: true });
   const choices = useDeckChoices();
+  useOpenedDeck(place);
   const { from } = choices;
   const { collection, storage } = from;
   const state = useDeckCards(place, deck);
@@ -103,7 +108,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const [open, setOpen] = useState<Open>();
   const [card, setCard] = useState<OpenCard>();
   const [moving, setMoving] = useState<Moving>();
-  const [search, setSearch] = useState<AddSearch>(FIRST_SEARCH);
+  const [search, setSearch] = useAddSearch();
   const [hand, setHand] = useState<{ main: readonly number[]; hand: TestHand }>();
 
   const look = useMemo(() => lookIn(library), [library]);
@@ -124,6 +129,9 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   }, [moving]);
 
   const nameOf = (passcode: number) => look(passcode)?.name ?? `Card ${passcode}`;
+  useEffect(() => {
+    session.sayWith((before, after) => stepWords(before, after, (passcode) => look(passcode)?.name ?? `Card ${passcode}`, SECTION_NAMES));
+  }, [session, look]);
   /** `kind`: presses with the same one, shortly after each other, are one step. `done`: what happened to how many copies. */
   const apply = (changed: Changed | undefined, passcode: number, kind: string, done?: (copies: string) => string) => {
     if (locked) return;
@@ -188,7 +196,9 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
   const rules = summary && verdict(summary.legality);
   const listChosen = summary?.legality.banlist ?? undefined;
   const close = () => setOpen(undefined);
-  const panel = <AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} counting={from.collection !== undefined} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} />;
+  const counting = from.collection !== undefined;
+  const hinting = { library, counting };
+  const panel = <CardHint {...hinting}><AddCards library={library} cards={cards} look={look} limits={limits} locked={locked} counting={counting} search={search} onSearch={setSearch} onAdd={(passcode, section) => addCard(passcode, section)} drag={wide} /></CardHint>;
   /** Beside the deck there is room to look for cards; the other tabs use the whole width. */
   const beside = wide && tab === "deck";
   const total = cards.main.length + cards.extra.length + cards.side.length;
@@ -205,13 +215,15 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
       }
       actions={
         <>
-          <IconButton icon="undo" label="Undo" disabled={!state.canUndo || locked} onClick={session.undo} />
+          <span className="decks-undo">
+            <IconButton icon="undo" label="Undo" disabled={!state.canUndo || locked} onClick={session.undo} />
+            <IconButton icon={REDO} label="Redo" disabled={!state.canRedo || locked} onClick={session.redo} />
+          </span>
           {!wide && <Button look="main" onClick={() => setOpen("adding")}><Icon name="plus" />Add cards</Button>}
-          <ButtonLink to={playAddress(place)}><Icon name="play" />Playtest</ButtonLink>
+          <ButtonLink to={playAddress(place)}><Icon name="play" /><span className="decks-play">Playtest</span></ButtonLink>
           <MenuButton
             label="More"
             entries={[
-              { label: "Redo", icon: "refresh", disabled: !state.canRedo || locked, onSelect: session.redo },
               { label: "Move cards", icon: "forward", disabled: locked, onSelect: () => { setTab("deck"); setMoving({ picked: undefined }); } },
               ...(["main", "extra", "side"] as const).map((section) => ({
                 label: `Sort ${SECTION_NAMES[section]}`, icon: "sort" as const, disabled: locked || cards[section].length < 2,
@@ -257,14 +269,14 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                 {
                   value: "deck", label: "Deck", content: (
                     <>
-                      <About deck={deck} summary={summary} rules={rules} counting={from.collection !== undefined} onList={() => setOpen("list")} onNote={() => setOpen("details")} onCount={() => setOpen("count")} />
+                      <About deck={deck} summary={summary} rules={rules} counting={counting} onList={() => setOpen("list")} onNote={() => setOpen("details")} onCount={() => setOpen("count")} />
                       {moving && (
                         <div className="decks-moving" role="status">
                           <span>{moving.picked ? `Now the place for ${nameOf(readStack(moving.picked)!.passcode)}` : "Tap the card you want to move"}</span>
                           <Button small onClick={() => setMoving(undefined)}>Done</Button>
                         </div>
                       )}
-                      <DeckBoard
+                      <CardHint {...hinting}><DeckBoard
                         cards={cards}
                         kinds={summary && <Kinds counts={summary.counts} bar={false} />}
                         look={look}
@@ -284,11 +296,11 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
                           if (moving?.picked) placeCard(moving.picked, section);
                           setMoving({ picked: undefined });
                         }}
-                      />
+                      /></CardHint>
                     </>
                   ),
                 },
-                { value: "hand", label: "Test hand", content: <TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /> },
+                { value: "hand", label: "Test hand", content: <CardHint {...hinting}><TestHandTab main={cards.main} hand={hand?.main === cards.main ? hand.hand : undefined} onHand={(next) => setHand({ main: cards.main, hand: next })} look={look} summary={summary} /></CardHint> },
                 { value: "pull", label: "Pull list", content: <PullListTab deck={place} collection={from.collection === ALL_COLLECTIONS ? undefined : from.collection} saving={!settled} /> },
                 { value: "stats", label: "Stats", content: <StatsTab summary={summary} /> },
                 {
@@ -308,7 +320,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         look={look}
         limits={limits}
         locked={locked}
-        counting={from.collection !== undefined}
+        counting={counting}
         onCount={(count) => {
           setCount(card!, count);
           if (count === 0) setCard(undefined);
@@ -319,6 +331,7 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         }}
         onClose={() => setCard(undefined)}
       />
+      <TakeBack asking={state.asking} onLeave={session.leaveAsked} onTake={session.takeAsked} />
       {open === "rename" && <RenameDeckDialog deck={place} onClose={close} onRenamed={(to) => void go(deckAddress(to), { replace: true })} />}
       {open === "move" && <MoveDecksDialog decks={[place]} onClose={close} onMoved={(folder) => void go(deckAddress({ folder, filename: place.filename }), { replace: true })} />}
       {open === "details" && (
@@ -344,6 +357,33 @@ function Editor({ place, deck, library }: { place: Place; deck: Deck; library: L
         />
       )}
     </Page>
+  );
+}
+
+/** The outline of "undo", the other way round. */
+const REDO = "M16 5l4 4-4 4M20 9H10a5 5 0 000 10h3";
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const originOf = ({ by, by_key: isKey, source }: LastChange): string => (isKey ? `by ${by}${source === "mcp" ? ", an assistant" : ", an API key"}` : by ? "on another device" : "It is not known where.");
+
+/** The last change is not from this browser: Undo first says what it would take back. */
+function TakeBack({ asking, onLeave, onTake }: { asking: { change: LastChange; text: string } | undefined; onLeave: () => void; onTake: () => void }) {
+  const [shown, setShown] = useState(asking); // stays while the window closes
+  if (asking && asking !== shown) setShown(asking);
+  const { change, text } = asking ?? shown ?? {};
+  return (
+    <Dialog
+      open={asking !== undefined}
+      onClose={onLeave}
+      title="Take back this change?"
+      actions={<><Button look="quiet" onClick={onLeave}>Leave</Button><Button look="main" onClick={onTake}>Take back</Button></>}
+    >
+      {change && (
+        <>
+          <p><b>{text}</b></p>
+          <p className="small">{changedDay(change.at)}, {clock.format(new Date(change.at * 1000))}, {originOf(change)}</p>
+        </>
+      )}
+    </Dialog>
   );
 }
 
@@ -375,7 +415,7 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
     <div className={open ? "decks-about decks-about--open" : "decks-about"}>
       <button type="button" className="decks-brief" aria-expanded={open} onClick={() => setOpen(!open)}>
         <span>
-          <b>{rules.list}</b> <span className={`decks-deck-verdict--${rules.kind}`}>{rules.text}</span>
+          <b>{rules.list}</b> {!open && <span className={`decks-deck-verdict--${rules.kind}`}>{rules.text}</span>}
           {genesys && `, ${genesys.points}${genesys.limit === null ? "" : ` of ${genesys.limit}`} points`}
         </span>
         <span>
@@ -392,7 +432,7 @@ function About({ deck, summary, rules, counting, onList, onNote, onCount }: { de
       </div>
       <dl className="decks-facts">
         <dt>Rules</dt><dd>{rules.list} <button type="button" className="decks-text-button" onClick={onList}>Change<span className="sr"> the ban list</span></button></dd>
-        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : rules.kind === "warn" && problems.length > 0 ? "No" : rules.text}</dd>
+        <dt>Allowed</dt><dd className={`decks-deck-verdict--${rules.kind}`}>{rules.kind === "good" ? "Yes" : problems.length > 0 ? "No" : rules.text}</dd>
         {genesys && <><dt>Points</dt><dd className={genesys.limit !== null && genesys.points > genesys.limit ? "decks-over" : undefined}>{genesys.points}{genesys.limit !== null && ` of ${genesys.limit}`}</dd></>}
         <dt>Yours</dt><dd>{owned ? `${owned.owned} of ${owned.needed}` : counting ? "-" : "not counted"} <button type="button" className="decks-text-button" onClick={onCount}>Change<span className="sr"> where cards are counted</span></button></dd>
         {owned && owned.missing > 0 && <><dt>Missing</dt><dd>{owned.missing} {owned.missing === 1 ? "card" : "cards"}{cost && `, ${cost}`}</dd></>}
