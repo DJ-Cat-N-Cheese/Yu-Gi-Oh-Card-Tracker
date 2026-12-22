@@ -56,7 +56,7 @@ test("artworks are chosen by their pictures, long texts are compared", async ({ 
   await open(page);
   await expect(row(page, `${name} 1`).getByRole("button", { name: "Add" })).toBeDisabled();
   await row(page, `${name} 1`).getByRole("button", { name: "Artwork 2" }).click();
-  await expect(row(page, `${name} 1`).locator(".now-after")).toContainText("from 1 artwork → to 2 artworks");
+  await expect(row(page, `${name} 1`).locator(".now-after")).toContainText("from 1 artwork → to 1 artwork and 1 more");
   await press(page, "Add", `${name} 1`);
   await expect(page.getByText(`Added: ${name} 1`, { exact: true })).toBeVisible();
   await press(page, "Compare", `${name} 2`);
@@ -287,21 +287,21 @@ test("every kind of question says what is there now and what is there after", as
   // Not from the shared server: other tests count the questions of one kind there.
   const name = "Q news";
   const facts = [
-    { kind: "printing", set_code: "DS12-EN901", set_name: "New Set", rarity: "Rare" },
-    { kind: "artwork", set_code: "DS12-EN900", rarities: ["Rare"], artworks: 3, current_images: [1001], image_ids: [1002, 1003] },
-    { kind: "field", field: "desc", current: "Fictional text of a card.", proposed: "A corrected text. ".repeat(12) },
-    { kind: "unlisted", set_code: "DS10-EN902", set_name: "Demo Set", rarity: "Rare", copies: 0 },
-    { kind: "renumbered", field: "id", current: 1204, proposed: 9999 },
-    { kind: "many_changes", card_id: 0, field: "cards", current: 14178, proposed: 13002, examples: [{ card_id: 1002, name: "Example Owl", field: "level", current: 4, proposed: 7 }, { card_id: 1003, name: "Example Bear", field: "card_sets", current: "DS12-EN003, Rare", proposed: null }] },
+    { kind: "printing", reason: "release date unknown", set_code: "DS12-EN901", set_name: "New Set", rarity: "Rare" },
+    { kind: "artwork", reason: "this code has 3 artworks", set_code: "DS12-EN900", rarities: ["Rare"], artworks: 3, current_images: [1001], image_ids: [1002, 1003] },
+    { kind: "field", reason: "only YGOPRODeck says so", field: "desc", current: "Fictional text of a card.", proposed: "A corrected text. ".repeat(12) },
+    { kind: "unlisted", reason: "YGOPRODeck does not list it any more", set_code: "DS10-EN902", set_name: "Demo Set", rarity: "Rare", copies: 0 },
+    { kind: "renumbered", reason: "YGOPRODeck now has this card as 9999, with the same name and set code (DS12-EN905)", field: "id", current: 1204, proposed: 9999 },
+    { kind: "many_changes", reason: "1240 of 14178 cards have another name, text, value or rarity than in the last download, or are gone. Usually it is a handful. Nothing of this was taken over.", card_id: 0, field: "cards", current: 14178, proposed: 13002, examples: [{ card_id: 1002, name: "Example Owl", field: "level", current: 4, proposed: 7 }, { card_id: 1003, name: "Example Bear", field: "card_sets", current: "DS12-EN003, Rare", proposed: null }] },
   ];
-  const items = facts.map((more, at) => ({ id: `news-${at}`, card_id: 1200 + at, name: `${name} ${at + 1}`, languages: ["en"], reason: "only one source says so", seen: "2026-12-22", examples: [], copies: 0, ...more }));
+  const items = facts.map((more, at) => ({ id: `news-${at}`, card_id: 1200 + at, name: `${name} ${at + 1}`, languages: ["en"], seen: "2026-12-22", examples: [], copies: 0, ...more }));
   await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.fulfill({ json: { total: items.length, kinds: {}, items } }));
   await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [
-    topic("code", "Set code is not on the list of this set", entry(0, "Lantern Oracle", printing("DS12-E002", "Rare"), [printing("DS12-EN002", "Rare")]), entry(1, "Iron Golem", printing("DS12-E003", "Rare"), [printing("DS12-EN003", "Rare")])),
+    topic("code", "Set code is not on the list of this set", entry(0, "Lantern Oracle", printing("DS12-E002", "Rare"), [printing("DS12-EN002", "Rare")], { reason: "the language is not known" }), entry(1, "Iron Golem", printing("DS12-E003", "Rare"), [printing("DS12-EN003", "Rare")], { reason: "the language is not known" })),
     topic("stock", "Common or Short Print", entry(2, "Paper Dragon", printing("DS12-EN004", "Common"), [printing("DS12-EN004", "Short Print"), printing("DS12-EN004", "Super Short Print")])),
-    topic("stacks", "Correcting would join two stacks with different details", entry(3, "Glass Knight", printing("DS12-E005", "Rare"), [printing("DS12-EN005", "Rare")], { copies: 1 })),
-    topic("left", "Could not be corrected automatically", entry(4, "Clay Wizard", printing("DS12-E006", "Rare"), [], { wanted: printing("DS12-EN006", "Rare") })),
-    topic("name", "Card names", entry(5, "Silver Owll", "Silver Owll", [], { field: "name", language: "en", copies: 0, proposed: "Silver Owl" })),
+    topic("stacks", "Correcting would join two stacks with different details", entry(3, "Glass Knight", printing("DS12-E005", "Rare"), [printing("DS12-EN005", "Rare")], { copies: 1, reason: "the right printing is in the same place, with another price or date" })),
+    topic("left", "Could not be corrected automatically", entry(4, "Clay Wizard", printing("DS12-E006", "Rare"), [], { reason: "the correction would also change other printings", wanted: printing("DS12-EN006", "Rare") })),
+    topic("name", "Card names", entry(5, "Silver Owll", "Silver Owll", [], { field: "name", language: "en", copies: 0, proposed: "Silver Owl", reason: "both sources agree on another value" })),
   ] } }));
   await open(page);
   await expect(row(page, "Lantern Oracle").locator(".now-after")).toContainText("Set code");
@@ -323,4 +323,27 @@ test("every kind of question says what is there now and what is there after", as
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await shot(page, "questions-now-after");
+});
+
+test("choosing artworks does not move the buttons under the finger", async ({ page }) => {
+  const images = [1002, 1003, 1004, 1005, 1006, 1007];
+  const question = { kind: "artwork", card_id: 1002, languages: ["en"], reason: "this code has 7 artworks", seen: "2026-12-22", set_code: "DS12-EN900", rarities: ["Rare"], artworks: 7, copies: 0, examples: [], image_ids: images };
+  const items = [{ ...question, id: "one", name: "Card one", current_images: [1001] }, { ...question, id: "old", name: "Card old" }]; // from before the present ones were sent
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [] } }));
+  await page.route("**/api/v1/updates/catalog/questions?*", (route) => route.fulfill({ json: { total: items.length, kinds: {}, items } }));
+  await open(page);
+  await expect(row(page, "Card old").locator(".now-after")).toContainText(/from those it has now → to the same/);
+  for (const name of ["Card one", "Card old"]) {
+    const buttons = row(page, name).getByRole("button", { name: /^Artwork|^Add/ });
+    const places = () => buttons.evaluateAll((all) => all.map((one) => [one.getBoundingClientRect().left, one.getBoundingClientRect().top + scrollY].map(Math.round).join()));
+    await expect(buttons).toHaveCount(7);
+    const before = await places();
+    for (let at = 1; at <= images.length; at++) {
+      await row(page, name).getByRole("button", { name: `Artwork ${at}` }).click();
+      expect(await places()).toEqual(before);
+    }
+  }
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions-artworks");
 });

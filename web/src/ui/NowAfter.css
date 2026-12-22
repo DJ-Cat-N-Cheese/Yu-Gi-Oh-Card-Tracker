@@ -5,4 +5,9 @@
 .now-after-name, .now-after-more, .now-after-wide { color: var(--mute); }
 .now-after mark { border-bottom: 2px solid currentcolor; background: none; color: inherit; }
 .now-after-pictures { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; vertical-align: middle; }
+.now-after-place { width: 30px; aspect-ratio: 59 / 86; }
+/* The words and the pictures share one place, which is as large as the larger of both. */
+.now-after-choice { display: grid; align-items: center; }
+.now-after-choice > * { grid-area: 1 / 1; }
+.now-after-hidden { visibility: hidden; }
 .now-after-pictures img { display: block; width: 30px; aspect-ratio: 59 / 86; border-radius: 3px; object-fit: cover; background: var(--up2); }
