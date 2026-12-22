@@ -27,7 +27,7 @@ class Printing:
     image_id: Optional[int] = None
     variant_id: Optional[str] = None
     set_name: str = ""
-    source: str = "catalog"  # "region": the code of another region of this printing; "saved": from the scan itself
+    source: str = "catalog"  # "region": the code of another region of this printing; "saved": from the scan itself; "said": a person says it exists
 
     @property
     def id(self) -> str:

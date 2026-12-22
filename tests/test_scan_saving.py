@@ -1,10 +1,13 @@
 """Saving scanned cards: into the collection and off the list as one step, whatever fails in between."""
 
+import asyncio
+
 import pytest
 
 from src.core.audit_snapshots import collection_snapshot
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
+from src.services import scanning
 from src.services.review_desk import Answer
 from src.services.scan_saving import ScanSaver, saving_error, stack_key
 from src.services.scan_session import PARTS, SessionError, write_private
@@ -217,6 +220,43 @@ def test_answering_an_opened_card_again_keeps_its_earlier_copies(desk, saved_in_
     if first:
         desk.operations.undo(first.operation_id)
         assert (len(desk.items("saved")), len(desk.items("ready"))) == (2, 2)  # each of the two saves has its own cards
+
+
+def test_a_printing_the_catalog_does_not_have_is_added_once_its_card_is_saved(desk, monkeypatch):
+    monkeypatch.setattr(scanning.app_settings, "get_language", lambda: "de")
+    added, broken = [], [True]
+
+    class Catalog:
+        async def get_set_name_by_code(self, code):
+            return "Alpha"
+
+        async def add_card_variant(self, *printing, **more):
+            if broken:
+                raise OSError("disk")
+            if more["language"] == "de":
+                raise ValueError("Card not found")
+            added.append((*printing, more["image_id"], more["variant_id"], more["origin"]))
+
+    def follow():
+        asyncio.run(scanning.add_new_printings(desk.session, Catalog()))
+
+    for name in "abc":
+        desk.scan(shows(seen(name, reason="rarity", rarity=value(None))))
+    answer = dict(rarity="Rare", image_id=1, set_code="AAA-EN001")
+    desk.desk.resolve(["a", "b"], Answer(**answer, not_in_catalog=True))
+    desk.desk.resolve(["c"], Answer(rarity="Common", image_id=1))  # the catalog has this one
+    assert [i.new_printing for i in desk.items()] == [True, True, False]
+    follow()
+    done = desk.saver.save("main.json")
+    follow()
+    desk.start()  # it is still known after a restart
+    assert not added and len(desk.session.state.new_printings) == 1
+    broken.clear()
+    follow()
+    follow()
+    ids = {v.variant_id for card in desk.store.load_collection("main.json").cards for v in card.variants if v.rarity == "Rare"}
+    assert added == [(1, "Alpha", "AAA-EN001", "Rare", 1, *ids, "scan")] and done
+    assert not desk.session.state.new_printings
 
 
 def test_a_position_and_a_storage_go_along(desk):

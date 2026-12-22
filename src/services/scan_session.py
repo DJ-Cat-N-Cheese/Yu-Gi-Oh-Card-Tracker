@@ -39,7 +39,9 @@ from src.core import live, work_done
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.services.scan_core import CardSeen, CoreUnavailable, Known, PictureFailed, Reading, ScanCore
+from src.services.scan_printings import code_of
 from src.services.scanner.finish_evidence import concrete_rarity
+from src.services.scanner.localized import language as language_of_code
 
 logger = logging.getLogger(__name__)
 
@@ -95,6 +97,7 @@ class ScanItem(BaseModel):
     certain: Tuple[str, ...] = ()  # of PARTS: read without doubt, or said by a person
     question: Optional[str] = None  # one of PARTS, or possible_copy
     note: str = ""
+    derived: Tuple[str, ...] = ()  # of ``certain``: not printed on the card, but it follows from what was read
     codes: Tuple[str, ...] = ()
     rarities: Tuple[str, ...] = ()
     read_code: Optional[str] = None
@@ -107,6 +110,7 @@ class ScanItem(BaseModel):
     from_import: bool = False
     operation_id: Optional[str] = None
     collection: Optional[str] = None  # where it was saved
+    new_printing: bool = False  # a person chose it, the catalog does not have it
     pictures_due: bool = False  # saved, and its pictures still have to be stored
     picture_problem: Optional[str] = None  # the card is saved, its picture is not
 
@@ -195,6 +199,18 @@ class UndoEntry(BaseModel):
     same: Optional[Tuple[SameForAll, SameForAll]] = None
 
 
+class NewPrinting(BaseModel):
+    """Saved, and still to be added to the catalog."""
+
+    model_config = {"frozen": True}
+
+    operation_id: str
+    card_id: int
+    set_code: str
+    rarity: str
+    image_id: Optional[int] = None
+
+
 class LastSeen(BaseModel):
     """The card of the last picture. It may still lie there after a restart, whatever became of it in the list."""
 
@@ -215,6 +231,7 @@ class SessionState(BaseModel):
     undo: List[UndoEntry] = Field(default_factory=list)
     gone: List[str] = Field(default_factory=list)  # cards that left the session; the scanner may still name them
     last_seen: Optional[LastSeen] = None
+    new_printings: List[NewPrinting] = Field(default_factory=list)
     cleared: List[str] = Field(default_factory=list)  # saved cards taken off the list; the last of them keep the straightened picture
     taken_over: List[str] = Field(default_factory=list)
     older_held: bool = False  # after a damaged file: cards of the older pages are taken over only if a person says so
@@ -308,13 +325,18 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
             said.add(part)
         elif wanted is not None:
             against.append(part)
+    language_read = "language" in said or (bool(fields["language"]) and card.language.state == "certain")
+    # A set code without a region is an English one, unless the text says something else.
+    derived = (not language_read and fields["language"] == "EN" and bool(card.set_code.value) and language_of_code(code_of(card.set_code.value)) is None
+               and not any(option != "EN" for option in card.language.options))
+    fields["derived"] = ("language",) if derived else ()
     if against:
         fields["note"] = "The picture shows something else than you chose for all cards."
     there = {
         "card": card.card_id is not None and bool(card.name),
         "printing": bool(card.set_code.value) and card.set_code.state == "certain",
         "rarity": concrete_rarity(card.rarity.value) and card.rarity.state == "certain",
-        "language": bool(fields["language"]),
+        "language": language_read or derived,
         "edition": "edition" in said or card.first_edition.value is not None and card.first_edition.state == "certain",
         "artwork": card.image_id is not None,
     }
@@ -326,7 +348,8 @@ def fields_of(card: CardSeen, same: Optional[SameForAll] = None, one_artwork: bo
     if question != "card" and (card.reason in QUESTIONS or card.ready and card.reason is None and missing in against):
         # The core names one doubt. A guessed artwork or language could hide behind it, so those are not sure.
         nothing_else = card.reason in (None, "same_card")
-        sure = [part for part in PARTS if there[part] and part not in against and (part != question or part in said) and (
+        doubted = {question, QUESTIONS.get(card.reason or "")}
+        sure = [part for part in PARTS if there[part] and part not in against and (part not in doubted or part in said) and (
             part in ("card", "printing", "rarity", "edition") or part in said
             or (part == "language" and (card.language.state == "certain" or nothing_else))
             or (part == "artwork" and (one_artwork or nothing_else)))]
@@ -349,7 +372,7 @@ class _Draft:
         self.state = state.model_copy()
         for name in ("items", "captures", "results"):
             setattr(self.state, name, dict(getattr(state, name)))
-        for name in ("undo", "gone", "cleared", "taken_over", "kept_files"):
+        for name in ("undo", "gone", "cleared", "taken_over", "kept_files", "new_printings"):
             setattr(self.state, name, list(getattr(state, name)))
         self.state.hide_scans = dict(state.hide_scans)
 
@@ -866,6 +889,14 @@ class ScanSession:
             self._worker = threading.Thread(target=self._work, name="scan-session", daemon=True)
             self._worker.start()
 
+    def start(self) -> None:
+        """With the server: go on with what the last run left undone."""
+        with self.lock:
+            self._stopped = False
+            state = self.state
+            if state.captures or state.hide_scans or self.pictures_due():
+                self._ensure_worker()
+
     def stop(self) -> None:
         """Pictures that were not read yet are read after the next start."""
         with self.lock:
@@ -1091,7 +1122,8 @@ class ScanSession:
             with self.change(summary_of("Changed", items), undo="scan") as draft:
                 for item in items:
                     if any(getattr(item, name) != value for name, value in changes.items()):
-                        draft.change(item, **changes, **({"edited": True} if item.state == "ready" else {}))
+                        draft.change(item, **changes, **({"edited": True} if item.state == "ready" else {}),
+                                     **({"derived": ()} if "language" in changes else {}))
             self.done_with(item.id for item in items if item.state == "ready")
             return [self.item(item.id) for item in items]
 
@@ -1200,7 +1232,7 @@ class ScanSession:
                     now = draft.state.items.get(item_id)
                     if before is not None:
                         draft.bring_back(before)
-                    elif now is not None and entry.captures:  # its picture waits again instead
+                    elif now is not None and (entry.captures or now.source == "copy"):  # its picture waits again, or it never was a card
                         draft.never_there(item_id)
                         draft.drop(item_id)
                     elif now is not None:
@@ -1225,6 +1257,11 @@ class ScanSession:
         with self.change(by_person=False) as draft:
             waiting = [item for i in item_ids for item in [draft.state.items.get(i)] if item and item.state not in ("saved",)]
             saved = [draft.change(item, state="saved", operation_id=operation_id, collection=collection, pictures_due=True) for item in waiting]
+            for item in saved:
+                if item.new_printing and item.card_id and item.set_code and item.rarity:
+                    printing = NewPrinting(operation_id=operation_id, card_id=item.card_id, set_code=item.set_code, rarity=item.rarity, image_id=item.image_id)
+                    if printing not in draft.state.new_printings:
+                        draft.state.new_printings.append(printing)
             if saved and not any(item.state in ("ready", "reading") for item in draft.state.items.values()):
                 draft.set_settings(draft.state.settings.model_copy(update={"same_for_all": SameForAll()}))
         self.done_with(item.id for item in saved)
@@ -1245,6 +1282,11 @@ class ScanSession:
                 elif item.operation_id:
                     draft.hide_scans(item.operation_id, [item.id])
 
+    def printing_added(self, printing: NewPrinting) -> None:
+        with self.change(by_person=False) as draft:
+            draft.touched = printing in draft.state.new_printings
+            draft.state.new_printings = [other for other in draft.state.new_printings if other != printing]
+
     def scans_hidden(self, operation_id: str) -> None:
         with self.change(by_person=False) as draft:
             draft.touched = draft.state.hide_scans.pop(operation_id, None) is not None
@@ -1257,6 +1299,7 @@ class ScanSession:
                 if now is None or (now.state == "saved" and now.operation_id == operation_id):
                     draft.bring_back(item)
                     draft.hide_scans(operation_id, [item.id])
+            draft.state.new_printings = [printing for printing in draft.state.new_printings if printing.operation_id != operation_id]
         self._ensure_worker()
 
     # ------------------------------------------------------------------ what the older pages left

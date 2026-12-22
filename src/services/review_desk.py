@@ -213,11 +213,13 @@ class ReviewDesk:
     def _complete(self, item: ScanItem, answer: Answer, *, several: bool) -> Dict[str, Any]:
         """Every part of the card from the answer or from a certain reading, or an error that says what is missing."""
         chosen = self._chosen(item, answer)
+        if chosen and answer.image_id is not None and chosen.image_id not in (None, answer.image_id):
+            raise SessionError("answers_differ", "This printing has another artwork.", status=422, field="image_id", current={"item_id": item.id})
         said: Dict[str, Any] = {
             "card": chosen.card_id if chosen else answer.card_id,
             "printing": (chosen.set_code if chosen else self.printings.understood(answer.card_id or item.card_id, answer.set_code)) or None,
             "rarity": chosen.rarity if chosen else (answer.rarity or "").strip() or None,
-            "artwork": chosen.image_id if chosen else answer.image_id,
+            "artwork": chosen.image_id if chosen and chosen.image_id is not None else answer.image_id,
             "language": answer.language, "edition": answer.first_edition,
         }
         read = {"card": item.card_id, "printing": item.set_code, "rarity": item.rarity, "artwork": item.image_id,
@@ -243,7 +245,8 @@ class ReviewDesk:
         self._check_older_rules(item, full, printing, several)
         fields = dict(card_id=full["card"], name=printing.name, set_code=printing.set_code, rarity=printing.rarity,
                       image_id=printing.image_id if printing.image_id is not None else self._artwork(item, full["card"], artwork),
-                      variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"])
+                      variant_id=printing.variant_id, language=full["language"], first_edition=full["edition"], new_printing=printing.source in ("region", "said"),
+                      derived=() if answer.language is not None else item.derived)
         if answer.condition:
             fields["condition"] = answer.condition
         if answer.storage_given:
@@ -285,7 +288,7 @@ class ReviewDesk:
         if not answer.not_in_catalog:
             raise SessionError("printing_unknown", "The catalog does not have this printing. Choose another one, or say that it is missing there.",
                                status=422, field="printing", current={"item_id": item.id})
-        return Printing(full["card"], name, full["printing"], full["rarity"])
+        return Printing(full["card"], name, full["printing"], full["rarity"], source="said")
 
     def _check_older_rules(self, item: ScanItem, full: Dict[str, Any], printing: Printing, several: bool) -> None:
         """Questions of the older scanner keep its rules (``review_queue``), which know its evidence."""
@@ -313,7 +316,7 @@ class ReviewDesk:
             raise self._needed(item, "language")
         artwork = found.image_id if found.image_id is not None else self._artwork(item, found.card_id, image_id)
         return dict(card_id=found.card_id, name=found.name, set_code=found.set_code, rarity=found.rarity, image_id=artwork,
-                    variant_id=found.variant_id)
+                    variant_id=found.variant_id, new_printing=False)
 
     # ------------------------------------------------------------------ later, never, again
     def skip(self, item_id: str) -> ScanItem:

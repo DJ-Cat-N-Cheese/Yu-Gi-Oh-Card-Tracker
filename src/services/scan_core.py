@@ -93,11 +93,17 @@ def _part(value: Any) -> Part:
     return Part(value.value, value.state, tuple(value.options))
 
 
+def _language(value: Any) -> Part:
+    """The core names Spanish as set codes do, the app as everybody else."""
+    part = _part(value)
+    return Part({"SP": "ES"}.get(part.value, part.value), part.state, tuple({"SP": "ES"}.get(option, option) for option in part.options))
+
+
 def _card(item: Any) -> CardSeen:
     return CardSeen(
         id=item.id, ready=item.state == "ready", reason=item.reason, card_id=item.card_id, name=item.name,
         image_id=item.image_id, variant_id=item.variant_id, set_code=_part(item.set_code), rarity=_part(item.rarity),
-        language=_part(item.language), first_edition=_part(item.first_edition), read_code=item.read_code,
+        language=_language(item.language), first_edition=_part(item.first_edition), read_code=item.read_code,
         evidence=tuple(item.evidence), repeats=getattr(item, "repeats", None))
 
 

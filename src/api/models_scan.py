@@ -234,7 +234,9 @@ class ScanItemOut(BaseModel):
     quantity: int = Field(..., description="1, except for a question of the older review queue")
     question: Optional[QuestionField] = Field(..., description="What is or was unclear first")
     open: List[CardPart] = Field(..., description="Everything that is not certain")
+    derived: List[CardPart] = Field(..., description="Certain, but not read: it follows from the rest, for example English from a set code without a region")
     evidence: List[str] = Field(..., description="What agreed: name, artwork, set_code")
+    new_printing: bool = Field(..., description="A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan")
     copy_of: Optional[str]
     skipped: bool
     frame_url: Optional[str] = Field(..., description="The camera picture; private, not to be stored by the browser")

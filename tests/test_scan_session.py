@@ -54,6 +54,25 @@ def test_a_doubt_becomes_a_question(scanner, reason, question):
         assert len(item.open_parts) == 6
 
 
+@pytest.mark.parametrize("code, spoken, state, derived", [
+    ("AAA-001", value("EN", "suggested"), "ready", ("language",)),  # an English card of the first years
+    ("AAA-001", value("EN", "suggested", ("DE",)), "needs_review", ()), ("AAA-001", value("DE", "suggested"), "needs_review", ()),
+    ("AAA-EN001", value("EN", "suggested"), "needs_review", ()), ("AAA-EN001", value("EN"), "ready", ()), ("AAA-SP001", value("SP"), "ready", ())])
+def test_a_language_that_was_not_read_counts_only_where_the_code_implies_it(scanner, code, spoken, state, derived):
+    scanner.scan(shows(seen(set_code=value(code), language=spoken)))
+    item = one(scanner)
+    assert (item.state, item.question, item.derived) == (state, None if state == "ready" else "language", derived)
+    assert item.language != "SP"  # the app calls Spanish ES
+    if derived:
+        scanner.session.edit(["a"], {"language": "IT"})
+        assert one(scanner).derived == ()
+
+
+def test_a_second_doubt_beside_a_possible_copy_stays_open(scanner):
+    scanner.scan(shows(seen(reason="rarity", repeats="z")))
+    assert (one(scanner).question, one(scanner).open_parts[0]) == ("possible_copy", "rarity")
+
+
 FIRST = {"same_for_all": {"first_edition": True}}
 UNREAD = dict(reason="edition", first_edition=value(None))
 

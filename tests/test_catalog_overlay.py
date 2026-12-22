@@ -196,7 +196,11 @@ def test_a_printing_from_a_scan_stays_marked_until_it_is_edited(svc):
     asyncio.run(svc.update_card_variant(1, new.variant_id, "LOB-DE001", "Super Rare", 1))
     assert mark() == ("add", None, None)
     doc = svc.overlay.load()
-    doc["languages"]["en"]["cards"]["1"]["variants"][new.variant_id]["confirmed"] = "no"
+    marked = doc["languages"]["en"]["cards"]["1"]["variants"][new.variant_id]
+    for marks in ({"origin": "repair"}, {"origin": "scan", "confirmed": True}):  # what the repair of the catalog writes
+        marked.update(marks)
+        assert catalog_overlay.validate_overlay(doc)["languages"]["en"]["cards"]["1"]["variants"][new.variant_id].items() >= marks.items()
+    marked["confirmed"] = "no"
     with pytest.raises(catalog_overlay.OverlayError):
         catalog_overlay.validate_overlay(doc)
 

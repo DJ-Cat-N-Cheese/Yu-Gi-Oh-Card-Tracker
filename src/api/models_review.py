@@ -67,8 +67,8 @@ class ReviewAnswer(Strict):
 
     @model_validator(mode="after")
     def _one_way(self) -> "ReviewAnswer":
-        if self.choice_id and any((self.card_id, self.set_code, self.rarity, self.image_id, self.variant_id, self.not_in_catalog)):
-            raise ValueError("send either choice_id or the parts of a printing")
+        if self.choice_id and any((self.card_id, self.set_code, self.rarity, self.variant_id, self.not_in_catalog)):
+            raise ValueError("send either choice_id, with image_id if the choice names no artwork, or the parts of a printing")
         return self
 
 

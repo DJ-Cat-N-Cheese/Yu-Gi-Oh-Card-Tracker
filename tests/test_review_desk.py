@@ -88,6 +88,28 @@ def test_an_open_rarity_or_edition_is_never_preselected(scanner):
     assert len(choices) == 1 and best is None and scanner.desk.offered(item, best)["first_edition"] is None
 
 
+def test_a_choice_without_an_artwork_takes_the_one_that_is_said(scanner):
+    ask(scanner, **{**UNREAD_EDITION, "card_id": 3, "name": "Test Twins", "set_code": value("CCC-EN003"), "rarity": value("Common"), "image_id": None})
+    choice = scanner.desk.choices(scanner.session.item("a"))[0][0]
+    said = dict(choice_id=choice.id, first_edition=False)
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**said)), "artwork_needed")
+    refused(lambda: scanner.desk.resolve(["a"], Answer(**said, image_id=1)), "artwork_unknown")
+    assert scanner.desk.resolve(["a"], Answer(**said, image_id=33))[0].image_id == 33
+
+
+def test_a_choice_with_another_artwork_than_said_is_refused(scanner):
+    ask(scanner, **UNREAD_EDITION)
+    choice = scanner.desk.choices(scanner.session.item("a"))[0][0]
+    refused(lambda: scanner.desk.resolve(["a"], Answer(choice_id=choice.id, image_id=11, first_edition=False)), "answers_differ")
+
+
+def test_undoing_an_answer_leaves_no_copy_in_review(scanner):
+    ask(scanner, **UNREAD_EDITION)
+    scanner.desk.resolve(["a"], Answer(first_edition=False, image_id=1, quantity=3))
+    scanner.session.undo()
+    assert [(i.id, i.state) for i in scanner.items()] == [("a", "needs_review")] and not scanner.desk.items("discarded")
+
+
 UNREAD_EDITION = dict(reason="edition", first_edition=value(None))
 
 

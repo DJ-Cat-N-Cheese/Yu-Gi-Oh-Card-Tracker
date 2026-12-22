@@ -5,10 +5,11 @@ Reading needs the scope ``read``, everything else ``write`` (the rule of the ``s
 
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 from functools import wraps
-from typing import Any, Awaitable, Callable, List, Literal, Optional, Tuple, TypeVar
+from typing import Any, Awaitable, Callable, List, Literal, Optional, Set, Tuple, TypeVar
 
 from fastapi import APIRouter, Path, Query, Request, Response, status
 from pydantic import ValidationError
@@ -25,6 +26,7 @@ from src.services.scan_session import ScanItem, SessionError
 
 router = APIRouter()
 T = TypeVar("T")
+_follow_ups: Set[Any] = set()  # so that they are not collected before they are done
 MAX_CAPTURE_BODY = MAX_IMAGE_BYTES + 64 * 1024  # with the other part and the form around both
 PICTURE = {200: {"content": {"image/jpeg": {"schema": {"type": "string", "format": "binary"}}}, "description": "JPEG"}}
 CAPTURE_ID = Path(..., pattern=r"^[A-Za-z0-9_.:-]{1,128}$")
@@ -64,8 +66,8 @@ async def one_step(work: Callable[[], T]) -> T:
 def item_out(item: ScanItem) -> m.ScanItemOut:
     session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
     return m.ScanItemOut(
-        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence"}), undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
-        evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence", "derived"}), undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        derived=[part for part in item.derived if part in item.certain], evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
         card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
 
 
@@ -175,7 +177,12 @@ async def save_session(request: m.ScanSaveRequest) -> m.ScanSaved:
         return m.ScanSaved(**done.result, operation_id=done.operation_id, in_review=counts["needs_review"] + counts["skipped"],
                        warnings=list(done.warnings))
 
-    return await _io_bound(work)
+    saved = await _io_bound(work)
+    if session.state.new_printings:  # the save is done; the catalog follows on its own
+        task = asyncio.create_task(scanning.add_new_printings())
+        _follow_ups.add(task)
+        task.add_done_callback(_follow_ups.discard)
+    return saved
 
 
 @router.post("/scan/session/undo", response_model=m.ScanUndone)
