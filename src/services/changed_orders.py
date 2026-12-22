@@ -7,11 +7,13 @@ their own, with their day and the money that came back.
 
 from __future__ import annotations
 
-from typing import Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.services.ledger.model import ItemRef
+from src.services.ledger.model import ItemRef, Line, Source, Transaction
+from src.services.ledger.money import BASE_CURRENCY, format_amount, split
+from src.services.ledger.service import Draft, LedgerService, LineInput
 
 
 class Changed(BaseModel):
@@ -38,3 +40,31 @@ class OrderChanges(BaseModel):
     def replaced(self) -> int:
         """Copies the seller did not have and sent something else for."""
         return sum(one.quantity for one in self.changes if one.kind == "replaced")
+
+
+def money_back(tx: Transaction, line: Line, amount: int) -> LineInput:
+    """Money that came back for copies that were kept: they cost less."""
+    return LineInput(item=line.item, quantity=0, reason="refund", amount=format_amount(amount, tx.currency), sources=[Source(lot=f"{tx.id}:{line.id}", quantity=0)])
+
+
+def money_back_for_all(draft: Draft, tx: Transaction, amount: int) -> List[LineInput]:
+    """Like postage: by what each line cost. A line that got everything back already takes nothing."""
+    lots = {lot.id: lot for lot in draft.book().lots.values() if lot.transaction_id == tx.id and lot.cost}
+    lines = [line for line in tx.lines if f"{tx.id}:{line.id}" in lots]
+    if not lines:
+        raise ValueError("No price of this order is known, so nobody can say whose money came back. Enter the prices first")
+    parts = split(amount, [lots[f"{tx.id}:{line.id}"].cost for line in lines])
+    return [money_back(tx, line, part) for line, part in zip(lines, parts) if part]
+
+
+def later_entry(ledger: LedgerService, tx: Transaction, day: str, note: str) -> Dict[str, Any]:
+    """Day, currency and seller of an entry that belongs to the order ``tx`` but has its own day."""
+    head: Dict[str, Any] = dict(date=day, currency=tx.currency, platform=tx.platform, counterparty=tx.counterparty, note=note)
+    if tx.currency != BASE_CURRENCY and tx.fx_rate and ledger.rates(tx.currency, day) is None:
+        head.update(fx_rate=tx.fx_rate, fx_source="typed")  # no list knows the rate of that day
+    return head
+
+
+def tip_note(kind: str, note: str) -> str:
+    """How another cost of the whole order is called."""
+    return " - ".join(part for part in ("Tip" if kind == "tip" else "", note) if part)[:500]

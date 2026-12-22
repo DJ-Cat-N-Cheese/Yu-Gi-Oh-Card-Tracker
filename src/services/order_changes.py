@@ -26,7 +26,7 @@ from src.core.models import Collection, CollectionEntry, Deck, StorageDefinition
 from src.core.stack_cost import Cost, add_copies, take_copies
 from src.core.vocabulary import LANGUAGES
 from src.services import operations as combined
-from src.services.changed_orders import Changed, OrderChanges
+from src.services.changed_orders import Changed, OrderChanges, later_entry, money_back, money_back_for_all, tip_note
 from src.services.collection_editor import CollectionEditor, remove_entry
 from src.services.deck_summary import Catalog
 from src.services.import_drafts.model import Printing, Row
@@ -531,7 +531,7 @@ class _Work:
             step.words.append(f"The price stays {self._eur(price)}" if price is not None else "The price stays unknown")
         if change.refund is not None and (back := parse_amount(change.refund, self.tx.currency)):
             self.draft.put_transaction(self.tx)
-            self._adjust([self._back(line, back)], day, change.note)
+            self._adjust([money_back(self.tx, line, back)], day, change.note)
             step.words.append(f"{self._eur(back)} came back for it on {day}")
         if count > waiting:
             here, is_card = count - waiting, item.kind == "card"
@@ -570,13 +570,13 @@ class _Work:
         line = self._line(number, change.line) if change.line else None
         name = shown_label(line.item) if line else "the whole order"
         if change.do == "refund":
-            self._adjust([self._back(line, amount)] if line else self._shared(amount), day, change.note)
+            self._adjust([money_back(self.tx, line, amount)] if line else money_back_for_all(self.draft, self.tx, amount), day, change.note)
             step.words.append(f"{self._eur(amount)} came back for {name} on {day}" + ("" if line else ", shared among its lines"))
             return
         what = "Tip" if change.do == "tip" else "Other costs" if amount > 0 else "Price reduced"
         if line is None:
-            note = " - ".join(part for part in ("Tip" if change.do == "tip" else "", change.note) if part) or what
-            self.tx.extras.append(Extra(kind="other", amount=amount, note=note[:500], date=day))
+            note = tip_note(change.do, change.note) or what
+            self.tx.extras.append(Extra(kind="other", amount=amount, note=note, date=day))
             step.words.append(f"{what}: {self._eur(abs(amount))} for the whole order, shared among its lines like postage")
         else:
             if line.amount is None:
@@ -588,22 +588,8 @@ class _Work:
             step.words.append(f"{what}: {self._eur(abs(amount))} for {name}")
         self.delta += amount
 
-    def _back(self, line: Line, amount: int) -> LineInput:
-        return LineInput(item=line.item, quantity=0, reason="refund", amount=self._text(amount), sources=[Source(lot=f"{self.tx.id}:{line.id}", quantity=0)])
-
-    def _shared(self, amount: int) -> List[LineInput]:
-        """Like postage: by what each line cost. A line that got everything back already takes nothing."""
-        lots = {lot.id: lot for lot in self.draft.book().lots.values() if lot.transaction_id == self.tx.id and lot.cost}
-        lines = [line for line in self.tx.lines if f"{self.tx.id}:{line.id}" in lots]
-        if not lines:
-            raise ValueError("No price of this order is known, so nobody can say whose money came back. Enter the prices first")
-        parts = split(amount, [lots[f"{self.tx.id}:{line.id}"].cost for line in lines])
-        return [self._back(line, part) for line, part in zip(lines, parts) if part]
-
     def _adjust(self, lines: List[LineInput], day: str, note: str) -> None:
-        head = dict(date=day, currency=self.tx.currency, platform=self.tx.platform, counterparty=self.tx.counterparty, note=note)
-        if self.tx.currency != BASE_CURRENCY and self.tx.fx_rate and self.ledger.rates(self.tx.currency, day) is None:
-            head.update(fx_rate=self.tx.fx_rate, fx_source="typed")  # no list knows the rate of that day
+        head = later_entry(self.ledger, self.tx, day, note)
         self.draft.put_transaction(self.ledger.prepare(self.draft, TransactionInput(type="adjust", lines=lines, **head)))
         self.draft.book()  # raises if it does not add up
 

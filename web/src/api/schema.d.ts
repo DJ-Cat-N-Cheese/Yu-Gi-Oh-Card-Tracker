@@ -2387,7 +2387,11 @@ export interface paths {
          */
         get: operations["list_rows_api_v1_imports__import_id__rows_get"];
         put?: never;
-        post?: never;
+        /**
+         * Add Row
+         * @description Something came that the document does not name.
+         */
+        post: operations["add_row_api_v1_imports__import_id__rows_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2429,7 +2433,11 @@ export interface paths {
         get: operations["get_row_api_v1_imports__import_id__rows__row_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove Row
+         * @description Take away a row that was added by hand.
+         */
+        delete: operations["remove_row_api_v1_imports__import_id__rows__row_id__delete"];
         options?: never;
         head?: never;
         /**
@@ -6540,6 +6548,46 @@ export interface components {
              * @default 0
              */
             amount: number;
+        };
+        /** AmountInput */
+        AmountInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tip" | "refund" | "other";
+            /**
+             * Amount
+             * @description Only `other` can be negative: the order became cheaper
+             */
+            amount: string | number;
+            /**
+             * Date
+             * @description null: the day of the order
+             */
+            date?: string | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /**
+         * AmountOut
+         * @description A tip, a refund or another amount of the whole order that the document does not name.
+         */
+        AmountOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tip" | "refund" | "other";
+            /** Amount */
+            amount: string;
+            /** Date */
+            date: string | null;
+            /** Note */
+            note: string;
         };
         /** Announced */
         Announced: {
@@ -14491,8 +14539,14 @@ export interface components {
             articles: string;
             /** Extras */
             extras: string;
+            /** Others */
+            others: string;
             /** Total */
             total: string;
+            /** Ordered Total */
+            ordered_total: string | null;
+            /** Paid */
+            paid: string;
             /** Left Out */
             left_out: string;
             /** Not Received */
@@ -15545,6 +15599,11 @@ export interface components {
             shipping?: string | number | null;
             /** Fees */
             fees?: string | number | null;
+            /**
+             * Amounts
+             * @description All tips, refunds and other amounts of the whole order that the document does not name; this list takes the place of the one before. Shared among the rows like postage
+             */
+            amounts?: components["schemas"]["AmountInput"][] | null;
         };
         /** OrderOut */
         OrderOut: {
@@ -15576,6 +15635,8 @@ export interface components {
             shipping: string;
             /** Fees */
             fees: string;
+            /** Amounts */
+            amounts: components["schemas"]["AmountOut"][];
             /** Stated Articles */
             stated_articles: string | null;
             /** Stated Total */
@@ -15667,6 +15728,32 @@ export interface components {
             copies: number;
             /** Likelihood */
             likelihood: number;
+        };
+        /**
+         * OrderedOut
+         * @description What had been ordered, if the seller sent something else.
+         */
+        OrderedOut: {
+            /** Replaced */
+            replaced: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "card" | "sealed" | "accessory" | "storage" | "unread";
+            /** Name */
+            name: string;
+            printing: components["schemas"]["Printing"] | null;
+            /** Language */
+            language: string | null;
+            /** Condition */
+            condition: string | null;
+            /** First Edition */
+            first_edition: boolean;
+            /** Quantity */
+            quantity: number;
+            /** Unit Amount */
+            unit_amount: string | null;
         };
         /**
          * OverlapOut
@@ -18804,6 +18891,21 @@ export interface components {
              */
             refunded?: string | number | null;
             /**
+             * Refunded On
+             * @description The day it came back; null: the day of the order
+             */
+            refunded_on?: string | null;
+            /**
+             * Sent
+             * @description The other values say what the seller sent, and the row was read rightly. changed: the same card, but in German for example; replaced: something else instead. What had been ordered is kept in `was`. With a `quantity` below that of the row it is about so many copies; they become a row of their own
+             */
+            sent?: ("changed" | "replaced") | null;
+            /**
+             * Note
+             * @description Why, in a few words
+             */
+            note?: string | null;
+            /**
              * Reset
              * @description Take back every correction of this row first
              * @default false
@@ -18864,6 +18966,52 @@ export interface components {
                     [key: string]: number;
                 };
             };
+        };
+        /**
+         * RowNew
+         * @description Something that came in addition to what the document names.
+         */
+        RowNew: {
+            /**
+             * Kind
+             * @default card
+             * @enum {string}
+             */
+            kind: "card" | "sealed" | "accessory";
+            /** @description card: any printing of the catalog */
+            printing?: components["schemas"]["src__services__import_drafts__service__PrintingChoice"] | null;
+            /**
+             * Product Id
+             * @description sealed: an existing product
+             */
+            product_id?: string | null;
+            /** @description sealed: create this product when the draft is saved */
+            new_product?: components["schemas"]["ProductInput"] | null;
+            /**
+             * Name
+             * @description accessory: what it is
+             */
+            name?: string | null;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Unit Amount
+             * @description Price per copy; null: not known, 0: it was free
+             */
+            unit_amount?: string | number | null;
+            /** Note */
+            note?: string | null;
         };
         /** RowOut */
         RowOut: {
@@ -18951,6 +19099,13 @@ export interface components {
             before_quantity: number | null;
             /** After Quantity */
             after_quantity: number | null;
+            was: components["schemas"]["OrderedOut"] | null;
+            /** Added */
+            added: boolean;
+            /** Note */
+            note: string;
+            /** Refunded On */
+            refunded_on: string | null;
             /** Saved By */
             saved_by: string | null;
         };
@@ -28879,6 +29034,58 @@ export interface operations {
             };
         };
     };
+    add_row_api_v1_imports__import_id__rows_post: {
+        parameters: {
+            query?: {
+                /** @description The revision you looked at; 409 if the draft changed since */
+                revision?: number | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RowNew"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowChanged"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     open_rows_api_v1_imports__import_id__open_rows_get: {
         parameters: {
             query?: {
@@ -28944,6 +29151,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RowSeen"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_row_api_v1_imports__import_id__rows__row_id__delete: {
+        parameters: {
+            query?: {
+                /** @description The revision you looked at; 409 if the draft changed since */
+                revision?: number | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+                row_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
                 };
             };
             /** @description The request was refused */

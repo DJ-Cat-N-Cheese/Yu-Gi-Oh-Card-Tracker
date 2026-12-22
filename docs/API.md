@@ -391,7 +391,8 @@ Whole tables as columns, for clients that keep a copy:
 - `POST /imports/orders` (an order of any shop, sent by an agent)
 - `POST /imports/{id}/dates` (add what a document newly knows to an order that is recorded)
 - `GET /imports/{id}/rows`
-- `PATCH /imports/{id}/rows/{row}`
+- `POST /imports/{id}/rows` (something that came in addition)
+- `PATCH/DELETE /imports/{id}/rows/{row}`
 - `POST /imports/{id}/rows/batch`
 - `GET /imports/{id}/rows/{row}/printings`
 - `GET /imports/{id}/removals`

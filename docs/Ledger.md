@@ -60,6 +60,8 @@ A seller writes: I do not have this one, that one is German, here is something e
 
 The total before the first change stays readable (`original_total`). For the seller, copies that were not sent or were replaced count as not received. The order number stays, so the same document read again finds the order and brings nothing back.
 
+The same can be said before an order is saved, in the preview of its import (see [Import](ImportTools.md)); it leads to the same records.
+
 Nothing is guessed: a copy is only taken from a stack where the history proves that it lies there. Otherwise the preview asks.
 
 ### Old storages of the type "Sealed Product"

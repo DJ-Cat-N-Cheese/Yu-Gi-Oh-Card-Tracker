@@ -23,7 +23,7 @@ from datetime import date as date_type
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from src.core import live
 from src.core.audit import audit
@@ -34,8 +34,8 @@ from src.core.persistence import PersistenceManager, persistence, sanitize_colle
 from src.services.exchange_rates import exchange_rates, is_close
 from src.services.import_drafts import prices_paid
 from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
-from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, Printing, Row, RowKind
-from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan, only_rates_differ, question_of
+from src.services.import_drafts.model import ORDERS, Draft, Kind, Mode, Options, OrderAmount, Ordered, Printing, Row, RowKind
+from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, card_input, make_plan, only_rates_differ, question_of
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
@@ -50,7 +50,7 @@ from src.services.operations import operations as shared_operations
 from src.services.preferences import where_cards_go
 from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput, ProductService, SealedProduct, product_service
-from src.services.sealed.yugioh import check_language
+from src.services.sealed.yugioh import check_language, in_language
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
@@ -82,6 +82,15 @@ class OrderInput(_Input):
                                                                  "rate; the others keep the rate of their day. fx_rate and rates replace it")
     shipping: Optional[Amount] = None
     fees: Optional[Amount] = None
+    amounts: Optional[List[AmountInput]] = Field(None, max_length=50, description="All tips, refunds and other amounts of the whole order that the document "
+                                                 "does not name; this list takes the place of the one before. Shared among the rows like postage")
+
+
+class AmountInput(_Input):
+    kind: Literal["tip", "refund", "other"]
+    amount: Amount = Field(description="Only `other` can be negative: the order became cheaper")
+    date: Optional[date_type] = Field(None, description="null: the day of the order")
+    note: str = Field("", max_length=500)
 
 
 class OptionsInput(_Input):
@@ -138,7 +147,37 @@ class RowChange(_Input):
     not_sent: Optional[int] = Field(None, ge=0)
     cancelled: Optional[int] = Field(None, ge=0)
     refunded: Optional[Amount] = Field(None, description="Money back for this row; null: none")
+    refunded_on: Optional[date_type] = Field(None, description="The day it came back; null: the day of the order")
+    sent: Optional[Literal["changed", "replaced"]] = Field(None, description="The other values say what the seller sent, and the row was read rightly. changed: the "
+                                                           "same card, but in German for example; replaced: something else instead. What had been ordered is kept "
+                                                           "in `was`. With a `quantity` below that of the row it is about so many copies; they become a row of their own")
+    note: Optional[str] = Field(None, max_length=500, description="Why, in a few words")
     reset: bool = Field(False, description="Take back every correction of this row first")
+
+
+class RowNew(_Input):
+    """Something that came in addition to what the document names."""
+
+    kind: Literal["card", "sealed", "accessory"] = "card"
+    printing: Optional[PrintingChoice] = Field(None, description="card: any printing of the catalog")
+    product_id: Optional[str] = Field(None, description="sealed: an existing product")
+    new_product: Optional[ProductInput] = Field(None, description="sealed: create this product when the draft is saved")
+    name: Optional[str] = Field(None, max_length=300, description="accessory: what it is")
+    quantity: int = Field(1, ge=1, le=100_000)
+    condition: Optional[str] = None
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+    storage: Optional[str] = Field(None, max_length=200)
+    unit_amount: Optional[Amount] = Field(None, description="Price per copy; null: not known, 0: it was free")
+    note: Optional[str] = Field(None, max_length=500)
+
+    @model_validator(mode="after")
+    def _says_what(self) -> "RowNew":
+        if not {"card": self.printing, "sealed": self.product_id or self.new_product, "accessory": (self.name or "").strip()}[self.kind]:
+            raise ValueError(f"{self.kind}: say which one")
+        if (self.printing and self.kind != "card") or ((self.product_id or self.new_product) and self.kind != "sealed"):
+            raise ValueError(f"{self.kind}: this does not fit together")
+        return self
 
 
 class RowFilter(_Input):
@@ -463,7 +502,8 @@ class ImportDraftService:
         # Saved without its number, as the older reader did: the same day, seller, copies and prices.
         days = {order.date, *(moment[:10] for moment in (order.moments.ordered, order.moments.paid) if moment)}
         rows = [row for row in draft.rows if row.kind in ("card", "sealed", "accessory")]
-        copies, amount = sum(row.quantity for row in rows), sum(row.line_amount or 0 for row in rows)
+        # What had been ordered: that is what the document says again.
+        copies, amount = sum(0 if row.added else row.was.quantity if row.was else row.quantity for row in rows), sum(row.ordered_amount or 0 for row in rows)
         for tx in bought:
             if not (reference and tx.reference) and tx.date in days and (not tx.counterparty or not order.seller or same_seller(tx.counterparty, order.seller)) \
                     and (sum(line.quantity for line in tx.lines), sum(line.amount or 0 for line in tx.lines)) == (copies, amount):
@@ -506,7 +546,8 @@ class ImportDraftService:
                     facets[name][value] = facets[name].get(value, 0) + 1
         if sort not in _SORTS:
             raise ValueError(f"sort must be one of {', '.join(_SORTS)}")
-        chosen.sort(key=_SORTS[sort], reverse=descending)
+        places = {plan.row.id: place for place, plan in enumerate(view.plan.rows)}  # a part of a row stands below it
+        chosen.sort(key=lambda p: (places[p.row.id],) if sort == "position" else _SORTS[sort](p), reverse=descending)
         return RowPage(view.draft.revision, view.plan.base, len(chosen), chosen[offset:offset + limit], facets,
                        view.draft.order.currency)
 
@@ -633,6 +674,13 @@ class ImportDraftService:
         for currency, rate in (data.missing_rates or {}).items():
             known = rate_for(currency, rate)
             order.missing_rates = {name: value for name, value in {**order.missing_rates, currency: known}.items() if value is not None}
+        if data.amounts is not None:
+            order.amounts = []
+            for one in data.amounts:
+                minor = parse_amount(one.amount, order.currency, allow_negative=one.kind == "other")
+                if minor == 0 or (minor < 0 and one.kind != "other"):
+                    raise ValueError(f"{one.kind}: enter an amount above 0")
+                order.amounts.append(OrderAmount(kind=one.kind, amount=minor, date=one.date and one.date.isoformat(), note=one.note.strip()))
         for name in ("shipping", "fees"):
             if name in given:
                 setattr(order, name, parse_amount(getattr(data, name) or 0, order.currency))
@@ -660,6 +708,10 @@ class ImportDraftService:
                 setattr(row, name, same(getattr(row, name)))
                 if name in row.original:
                     row.original[name] = same(row.original[name])
+            if row.was is not None:
+                row.was.unit_amount = same(row.was.unit_amount)
+        for one in draft.order.amounts:
+            one.amount = same(one.amount) or 0
         draft.order.currency = currency
 
     def _set_options(self, draft: Draft, data: OptionsInput) -> None:
@@ -695,10 +747,89 @@ class ImportDraftService:
             for row_id in ids:
                 if row_id not in places:
                     raise NotFoundError(f"row {row_id} not found")
-                self._correct(draft, _own(draft, places[row_id]), data)
+                row = _own(draft, places[row_id])
+                if data.sent is None:
+                    self._correct(draft, row, data)
+                else:
+                    self._sent(draft, row, data)
             return f"Corrected {len(ids)} {'row' if len(ids) == 1 else 'rows'} of an import"
 
         return self._change(draft_id, revision, work, "correct", request_id, [data, row_ids, wanted])
+
+    def add_row(self, draft_id: str, data: RowNew, *, revision: Optional[int] = None, request_id: Optional[str] = None) -> DraftView:
+        """Something that came in addition. It is the last row."""
+        def work(draft: Draft) -> str:
+            if draft.state != "ready":
+                raise ConflictError("say first which columns of the file hold what", draft.id)
+            _nothing_saved(draft)
+            row = Row(id=_next_id(draft), kind=data.kind, source_text="", name=(data.name or "").strip(), quantity=data.quantity, added=True)
+            draft.rows.append(row)
+            self._correct(draft, row, RowChange(**{name: getattr(data, name) for name in data.model_fields_set}))
+            if row.kind == "sealed" and not row.name:
+                row.name = row.new_product.name if row.new_product else self.ledger.records("product", SealedProduct)[row.product_id].name
+            row.original = {}  # nothing of it was read from the document
+            return f"Added {row.name or 'a row'} to an import"
+
+        return self._change(draft_id, revision, work, "add_row", request_id, data)
+
+    def remove_row(self, draft_id: str, row_id: int, *, revision: Optional[int] = None, request_id: Optional[str] = None) -> DraftView:
+        """Only a row that was added by hand: what the document names is left out instead, or was not sent."""
+        def work(draft: Draft) -> str:
+            row = next((row for row in draft.rows if row.id == row_id), None)
+            if row is None:
+                raise NotFoundError(f"row {row_id} not found")
+            if not row.added or row.saved:
+                raise ConflictError("only a row that was added by hand can be removed; leave this one out, or say that it was not sent", draft.id)
+            draft.rows.remove(row)
+            return f"Removed {row.name or 'a row'} from an import"
+
+        return self._change(draft_id, revision, work, "remove_row", request_id, [row_id])
+
+    def _sent(self, draft: Draft, row: Row, data: RowChange) -> None:
+        """The seller sent something else: the row says what came, ``was`` what had been ordered."""
+        if row.saved:
+            raise ConflictError(f"row {row.id} is saved already; undo that first", row.saved)
+        if row.kind not in ("card", "sealed", "accessory") or row.excluded:
+            raise ConflictError(f"row {row.id} is not a part of the order")
+        if data.reset:
+            raise ValueError("take the row back first, then say what came")
+        count = data.quantity or row.arrived
+        if count > row.arrived:
+            raise ValueError(f"row {row.id}: only {row.arrived} copies came; add what came in addition as a row of its own")
+        if count < 1:
+            raise ValueError(f"row {row.id}: none of its copies came")
+        if count < row.quantity:  # the others stay as they are, also those that were not sent
+            if row.priced_quantity is not None:
+                raise ConflictError(f"row {row.id}: only some of its copies have a price, so it cannot be divided")
+            if row.refunded and not row.lost:
+                raise ConflictError(f"row {row.id}: money came back for all of its copies; take that off first")
+            part = row.model_copy(deep=True, update={"id": _next_id(draft), "quantity": count, "missing": 0, "not_sent": 0, "cancelled": 0, "refunded": None, "refunded_on": None})
+            part.original.pop("quantity", None)
+            for name in ("missing", "not_sent", "cancelled", "refunded"):
+                part.original.pop(name, None)
+            if row.was is not None:
+                part.was.quantity, row.was.quantity = count, row.was.quantity - count
+            row.quantity -= count
+            row.original.pop("quantity", None)
+            draft.rows.insert(draft.rows.index(row) + 1, part)
+            row = part
+        if row.was is None and not row.added:
+            row.was = Ordered(**{name: getattr(row, name) for name in Ordered.model_fields if name != "replaced"})
+        named, original = data.printing is not None, dict(row.original)
+        self._correct(draft, row, data.model_copy(update={"quantity": None}))
+        if data.kind == "accessory" or data.product_id is not None or data.new_product is not None:
+            row.printing = None
+        if row.kind != "sealed":
+            row.product_id = row.new_product = None
+        if row.kind == "sealed" and data.sent == "replaced":
+            row.name = row.new_product.name if row.new_product else self.ledger.records("product", SealedProduct)[row.product_id].name
+        if row.kind == "card" and data.language is not None and not named and row.printing is not None:
+            row.printing = _printed_in(row, data.language)
+        row.original = original  # those are corrections of what was read
+        if row.was is not None:
+            row.was.replaced = data.sent == "replaced"
+            if all(getattr(row, name) == getattr(row.was, name) for name in Ordered.model_fields if name != "replaced"):
+                row.was, row.note = None, data.note or ""
 
     def _correct(self, draft: Draft, row: Row, data: RowChange) -> None:
         given = data.model_fields_set
@@ -710,6 +841,15 @@ class ImportDraftService:
             for name, value in row.original.items():
                 setattr(row, name, Row.model_validate({**row.model_dump(), name: value}).__dict__[name])
             row.original = {}
+            if row.was is not None:
+                for name in ("kind", "name", "unit_amount", "language", "condition", "first_edition", "printing", "product_id", "new_product"):
+                    setattr(row, name, getattr(row.was, name))
+                row.was = None
+            row.note, row.refunded_on = "", None
+        if data.note is not None:
+            row.note = data.note.strip()
+        if "refunded_on" in given:
+            row.refunded_on = data.refunded_on and data.refunded_on.isoformat()
         values: Dict[str, Any] = {}
         for name in ("kind", "name", "quantity"):
             if getattr(data, name) is not None:
@@ -884,6 +1024,16 @@ def _own(draft: Draft, index: int) -> Row:
     """A copy of the row that belongs to this draft alone and may be changed."""
     draft.rows[index] = draft.rows[index].model_copy(deep=True)
     return draft.rows[index]
+
+
+def _next_id(draft: Draft) -> int:
+    return max((row.id for row in draft.rows), default=0) + 1
+
+
+def _printed_in(row: Row, language: str) -> Printing:
+    """The same printing as a copy in another language has it on the card."""
+    p, card = row.printing, in_language(card_input(row), language)
+    return p if card.variant_id == p.variant_id else p.model_copy(update={"set_code": card.set_code, "variant_id": card.variant_id})
 
 
 def _nothing_saved(draft: Draft) -> None:
