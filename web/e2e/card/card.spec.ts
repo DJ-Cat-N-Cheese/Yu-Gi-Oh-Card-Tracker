@@ -4,6 +4,8 @@ import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection } from "../app/helpers";
 import { addScan, CARD, printingsOf, type TestPrinting } from "./helpers";
 
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
+
 const [BLUE, GREEN, RED] = ["#33a", "#3a3", "#a33"];
 const strip = (page: Page, of: "card" | "printing") => page.getByRole("group", { name: `Pictures of this ${of}` }).getByRole("button");
 const copies = (page: Page) => page.getByRole("list", { name: "My copies" });
@@ -169,6 +171,29 @@ test("a copy that becomes equal to another one is counted together only if that 
   await expect(rows).toHaveCount(2);
 });
 
+test("a single picture stands alone: no row of small ones, and no way to the scanner in it", async ({ page }) => {
+  const { first } = await start(page);
+  await addScan(page, { card_id: CARD, ...first, colour: RED! });
+  const shot = async (name: string) => {
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png` });
+  };
+  const none = { card_id: CARD, catalog: [{ picture_id: CARD, photo: false }], real: [], confirmed: [], scans: [], open_scans: 0, deleted_scans: [] };
+  await page.route(`**/api/v1/card-pictures/${CARD}`, (route) => route.fulfill({ json: none })); // other tests scan this card too
+  const known = page.waitForResponse(`**/api/v1/card-pictures/${CARD}`);
+  await page.goto(at(first));
+  await known;
+  await expect(page.getByRole("button", { name: "Add to deck" })).toBeVisible();
+  await expect(big(page)).toBeVisible();
+  await expect(page.locator(".card-gallery-strip")).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await shot("one-picture");
+  await page.unroute(`**/api/v1/card-pictures/${CARD}`);
+  await page.reload();
+  await expect(strip(page, "printing").nth(1)).toBeVisible();
+  await expect(page.locator(".card-gallery a[href='/scan']")).toHaveCount(0);
+  await shot("two-pictures");
+});
+
 test("the buttons stay where they are when the scans arrive", async ({ page }) => {
   const { first } = await start(page);
   await addScan(page, { card_id: CARD, ...first, colour: RED! });
@@ -180,7 +205,8 @@ test("the buttons stay where they are when the scans arrive", async ({ page }) =
   const button = page.getByRole("button", { name: "Add to deck" });
   await expect(button).toBeVisible();
   const before = (await button.boundingBox())!.y;
-  await expect(strip(page, "card").nth(1)).toHaveCount(0); // measured before they were there
+  // On a phone they stand below the pictures and come with them.
+  if (!isPhone(page)) await expect(strip(page, "card")).toHaveCount(0);
   await expect(strip(page, "card").nth(1)).toBeVisible();
   expect(Math.abs((await button.boundingBox())!.y - before)).toBeLessThan(2);
 });
