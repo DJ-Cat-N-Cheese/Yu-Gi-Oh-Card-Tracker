@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import type { Item } from "../../data/scan";
 import { isSameAgain } from "./line";
-import { ago, byPack, canAgree, chosenItems, grouped, listed, type ListQuestion, optionsOf, packName, rangesIn, rangeText, rangeWords, sessionLines, valueOf } from "./list";
+import { ago, agreed, byPack, canAgree, chosenItems, grouped, listed, type ListQuestion, optionsOf, packName, rangesIn, rangeText, rangeWords, sessionLines, valueOf } from "./list";
 
 const priceOf = ({ card_id: id }: Item) => (id === 3 ? undefined : { amount: id === 1 ? 0.5 : 12 }) as never;
 const from = (pack: number) => ({ product: { opening_id: "o1", name: "Box", pack } }) as unknown as Partial<Item>;
@@ -138,4 +138,15 @@ test("one press is enough for the only fitting printing if nothing else is open"
   expect(canAgree({ state: "needs_review", fits: { ...fits, first_edition: null } })).toBe(false);
   expect(canAgree({ state: "reading", fits })).toBe(false); // the next picture may say it
   expect(canAgree({ state: "needs_review", fits: null })).toBe(false);
+});
+
+test("yes names everything it settles, also what nobody has read for certain", () => {
+  const fits = { set_code: "LOB-EN001", rarity: "Common", image_id: 1, variant_id: null, language: "DE", first_edition: true };
+  const known = { fits, set_code: "LOB-EN001", open: ["rarity" as const], language: "DE", first_edition: true };
+  expect(agreed(known)).toBe("Common");
+  expect(agreed({ ...known, set_code: null })).toBe("LOB-EN001, Common");
+  expect(agreed({ ...known, open: ["rarity", "edition"], first_edition: null })).toBe("Common, 1st Edition");
+  expect(agreed({ ...known, open: ["rarity", "edition"] })).toBe("Common, 1st Edition"); // a guess is not certain
+  expect(agreed({ ...known, open: ["rarity", "language"], language: null }, [{ id: "DE", label: "German" }])).toBe("Common, German");
+  expect(agreed({ ...known, open: ["rarity", "edition"], fits: { ...fits, first_edition: false } })).toBe("Common, Unlimited");
 });

@@ -12,6 +12,7 @@ import { cardsOf, DEVICE, type Item, mine, type ScanSession, sayAnswered, saySte
 import { withoutRegion } from "../../data/setCodes";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
+import { editionWord } from "./list";
 
 type Schemas = components["schemas"];
 export type Settings = ScanSession["settings"];
@@ -89,11 +90,24 @@ export function useItemsChange(onDone?: () => void, onNotSaved?: () => void) {
     send: (body: Schemas["ScanItemsBatch"], once) => take(api.POST("/api/v1/scan/items/batch", { body, headers: mine(once) })),
     refreshes: REFRESHES,
     onSaved: (saved, { action, items }) => {
-      const word = action === "remove" ? "removed from the session" : "changed";
+      const word = action !== "change" ? "removed from the session" : "changed";
       sayStep(client, `${cardsOf(items.length)} ${word}`, saved?.undo_id);
       onDone?.();
     },
     onNotSaved: () => onNotSaved?.(),
+  });
+}
+
+/** The line goes, and only then the card is taken once more: a picture that comes before would still belong to it. */
+export function useTakeAgain(onGone: (item: Item) => void) {
+  const client = useQueryClient();
+  return useChange({
+    send: ({ id, revision }: Item, once) => take(api.POST("/api/v1/scan/items/batch", { body: { action: "take_again", items: [{ id, revision }] }, headers: mine(once) })),
+    refreshes: REFRESHES,
+    onSaved: (saved, item) => {
+      sayStep(client, "1 card removed from the session", saved?.undo_id);
+      onGone(item);
+    },
   });
 }
 
@@ -128,7 +142,7 @@ export function useAgree() {
       }));
     },
     refreshes: REFRESHES,
-    onSaved: (saved, { name, fits }) => sayStep(client, [name, fits?.set_code, fits?.rarity].filter(Boolean).join(", "), saved?.items[0]?.undo_id),
+    onSaved: (saved, { name, fits }) => sayStep(client, [name, fits?.set_code, fits?.rarity, fits && editionWord(fits.first_edition)].filter(Boolean).join(", "), saved?.items[0]?.undo_id),
   });
 }
 

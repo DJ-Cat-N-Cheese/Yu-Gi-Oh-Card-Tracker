@@ -411,7 +411,7 @@ class ScanItemChange(Strict):
 
 
 class ScanItemsBatch(Strict):
-    action: Literal["change", "remove"]
+    action: Literal["change", "remove", "take_again"] = Field(..., description="take_again: removed, and the card may still lie there: the next picture of it is a new card")
     items: List[ItemSeen] = Field(..., min_length=1, max_length=MAX_IDS, description="As you saw them; `409 item_changed` names those that changed since")
     condition: Optional[Condition] = None
     storage: Optional[Place] = None

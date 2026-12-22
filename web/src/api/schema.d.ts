@@ -19151,9 +19151,10 @@ export interface components {
         ScanItemsBatch: {
             /**
              * Action
+             * @description take_again: removed, and the card may still lie there: the next picture of it is a new card
              * @enum {string}
              */
-            action: "change" | "remove";
+            action: "change" | "remove" | "take_again";
             /**
              * Items
              * @description As you saw them; `409 item_changed` names those that changed since

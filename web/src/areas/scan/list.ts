@@ -252,6 +252,17 @@ export const nameOrState = ({ name, state }: Pick<Item, "name" | "state">): stri
 /** Whether yes to the only fitting printing answers everything. */
 export const canAgree = ({ fits, state }: Pick<Item, "fits" | "state">): boolean => state === "needs_review" && !!fits && fits.language !== null && fits.first_edition !== null;
 
+export const editionWord = (first: boolean | null): string | null => (first === null ? null : first ? "1st Edition" : "Unlimited");
+/** Everything yes would settle that the line does not say as certain already, in words. */
+export function agreed({ fits, set_code, open, language, first_edition: first }: Pick<Item, "fits" | "set_code" | "open" | "language" | "first_edition">, languages: readonly { id: string; label: string }[] = []): string {
+  if (!fits) return "";
+  return [
+    set_code === null && fits.set_code, fits.rarity,
+    (open.includes("language") || language !== fits.language) && (languages.find(({ id }) => id === fits.language)?.label ?? fits.language),
+    (open.includes("edition") || first !== fits.first_edition) && editionWord(fits.first_edition),
+  ].filter(Boolean).join(", ");
+}
+
 /** What is unsure, and in one word for a phone. */
 const DOUBTS: Record<NonNullable<Item["question"]>, readonly [string, string]> = {
   card: ["Card unsure", "Card?"], printing: ["Printing unsure", "Printing?"], rarity: ["Rarity unsure", "Rarity?"], artwork: ["Artwork unsure", "Artwork?"],
