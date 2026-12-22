@@ -268,3 +268,14 @@ def test_from_which_product_can_be_said_although_the_card_was_read_again(scanner
     assert scanner.session.item(shown.id).revision > shown.revision
     scanner.session.say_product({shown.id: shown.revision}, "opened-1", 1, None)
     assert scanner.session.item(shown.id).product == "opened-1"
+
+
+def test_pictures_that_wait_for_a_card_that_is_clear_are_left_out_and_the_page_hears_it(scanner, told):
+    for place, auto in (("1", True), ("1", True), ("1", False), ("2", True), ("2", True)):
+        scanner.send(placement=place, card=True, auto=auto)
+    scanner.engine.answers += [reads(1), reads(2, "edition", first_edition=value(None), more=True), reads(2), reads(1)]
+    scanner.work()
+    assert [meta.placement for meta in scanner.engine.metas] == ["1", "2", "2", "1"]  # the one with the button is read all the same
+    assert lines(scanner) == [("Test Dragon", "ready"), ("Test Trap", "ready")]
+    assert {data["capture_id"] for kind, data in told if kind == "capture.done"} == {"c1", "c2", "c3", "c4", "c5"}
+    assert not scanner.session.state.captures

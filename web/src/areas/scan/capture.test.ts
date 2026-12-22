@@ -27,7 +27,6 @@ let place: () => Promise<CaptureMeta["place"]>;
 
 beforeEach(() => {
   [sent, answers, states, later, freed, missed, now, cut] = [[], [], [], [], 0, 0, 0, false];
-  let id = 0;
   place = () => Promise.resolve({ condition: "Near Mint", storage: "Box" });
   outbox = new Outbox({
     send: (_, meta) => {
@@ -38,6 +37,12 @@ beforeEach(() => {
     },
     mayPass, after: (seconds, run) => later.push({ at: now + seconds, run }),
   });
+  // One picture of a card at a time, so that each test sees which one goes out. Several: see "a slow answer".
+  start(1);
+});
+
+function start(unasked?: number): void {
+  let id = 0;
   capturer = new Capturer({
     outbox, mayPass, page: "", onMissed: () => missed++,
     ask: vi.fn((capture_id: string) => Promise.resolve({ capture_id, state: "done" as const })),
@@ -45,9 +50,9 @@ beforeEach(() => {
     newId: () => `c${++id}`,
     device: "d",
     onChange: (state) => states.push(state),
-  });
+  }, unasked);
   capturer.open();
-});
+}
 
 /** The camera shows this card for so many pictures. */
 async function show(card: number, pictures = 6, between = 0.066, all = CARDS): Promise<void> {
@@ -95,11 +100,26 @@ test("the next card does not wait for the answer about the one before", async ()
 });
 
 test("a card that goes before the answer about its only picture gets a later one: the hand was perhaps still there", async () => {
-  await show(0, 25);
-  expect(sent).toHaveLength(1); // nobody has answered, so the card still waits with it
+  start();
+  await show(0, 12);
+  expect(sent).toHaveLength(1);
   await show(1);
   expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1", "1.2"]);
   expect(sent[1]!.at! - sent[0]!.at!).toBeGreaterThan(0.25);
+});
+
+test("a slow answer costs no good picture: up to four go out by themselves, until one is enough", async () => {
+  start();
+  await show(0, 100);
+  expect(sent).toHaveLength(4);
+  const times = sent.map(({ at }) => at!);
+  expect(Math.min(...times.slice(1).map((at, i) => at - times[i]!))).toBeGreaterThanOrEqual(0.8);
+  await show(1, 20);
+  expect(sent).toHaveLength(6);
+  capturer.heard({ capture_id: "c5", state: "done", accepted: true, item_id: "i", more: false }, now); // about the first of the two
+  await show(1, 60);
+  expect(sent).toHaveLength(6);
+  expect(states.at(-1)!.reading).toBe(false);
 });
 
 test("a picture that did not arrive is sent again as the same one", async () => {

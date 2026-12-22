@@ -99,6 +99,8 @@ const LAMP_GONE = 0.03; // of the card is still white: no lamp mirrors on it
 const LAMP_GONE_FOR = 0.3; // seconds, or a hand in front of the lamp would do
 const LAMP_TRIES = 3; // more pictures of one card because its light got better
 const GAP = 0.6; // seconds without a look: a card may have been changed in the meantime
+const UNASKED = 4;
+const APART = 0.8; // seconds between them
 const CLEARLY_LATER = 0.25; // seconds; a picture taken right after another shows the same
 const KEPT = 50; // earlier placements whose pictures may still be read
 
@@ -158,9 +160,12 @@ export class Capturer {
   private handsFree = true;
   private rotation: Rotation = 0;
   private readonly tools: Tools;
+  private readonly unasked: number;
 
-  constructor(tools: Tools) {
+  /** `unasked`: so many pictures of one card go out before the server has answered. */
+  constructor(tools: Tools, unasked = UNASKED) {
     this.tools = tools;
+    this.unasked = unasked;
     this.pictures = this.empty();
   }
 
@@ -241,7 +246,9 @@ export class Capturer {
     if (this.isOfThis(id) && state === "done" && (accepted || reason === "no_card")) {
       this.change({ lamp: accepted && lamp && this.white >= LAMP_GONE ? itemId ?? undefined : undefined });
     }
-    if (this.asked !== id) return;
+    // Pictures of one card go out without waiting for the answers. The first that needs no other one ends it.
+    const isEnough = state === "done" && accepted && !more && itemId !== undefined && itemId !== null && this.laid !== undefined && this.latest.has(id);
+    if (this.asked !== id && !isEnough) return;
     this.asked = undefined;
     this.wanted = state === "done" && more;
     this.notBefore = now + after;
@@ -281,7 +288,7 @@ export class Capturer {
     if (!card) return;
     // Nobody has said yet whether the first picture was enough, and in it the hand was perhaps still over the card. A
     // later one goes too, unless pictures wait here: the first one of each card is worth more.
-    const isSecond = this.asked !== undefined && this.latest.size === 1 && this.tools.outbox.count === 0;
+    const isSecond = this.asked !== undefined && this.latest.size < this.unasked && this.tools.outbox.count === 0;
     if (this.wanted && (!this.asked || isSecond) && !this.tools.outbox.full) {
       const taken = this.pictures.best();
       if (taken && (!this.asked || taken.at - this.postedAt >= CLEARLY_LATER)) this.post(taken, "auto", now);
@@ -334,7 +341,9 @@ export class Capturer {
   }
 
   private next(now: number): void {
-    if (!this.wanted || this.asked || this.tools.outbox.full || now < this.notBefore) return;
+    if (!this.wanted || this.tools.outbox.full || now < this.notBefore) return;
+    // A slow answer must not cost the good picture: the hand is often gone only after the first one.
+    if (this.asked && (this.latest.size >= this.unasked || now - this.postedAt < APART || this.tools.outbox.count > 0)) return;
     const taken = this.pictures.take(now);
     if (taken) this.post(taken, "auto", now);
   }
