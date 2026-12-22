@@ -43,23 +43,40 @@ export function MenuPopup({ anchor, label, entries, onClose }: MenuPopupProps) {
               entry === "line" ? (
                 <Menu.Separator key={`line-${index}`} className="menu-line" />
               ) : (
-                <Menu.Item
+                <Entry
                   key={entry.label}
-                  className={entry.danger ? "menu-item danger" : "menu-item"}
-                  disabled={entry.disabled ?? false}
-                  onClick={() => (chosen.current = entry.to === undefined ? entry.onSelect : () => void navigate(entry.to))}
-                >
-                  {entry.icon && <Icon name={entry.icon} />}
-                  <span>
-                    {entry.label}
-                    {entry.hint && <small>{entry.hint}</small>}
-                  </span>
-                </Menu.Item>
+                  entry={entry}
+                  onChosen={() => (chosen.current = entry.to === undefined ? entry.onSelect : () => void navigate(entry.to))}
+                />
               ),
             )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
     </Menu.Root>
+  );
+}
+
+function Entry({ entry, onChosen }: { entry: Exclude<MenuEntry, "line">; onChosen: () => void }) {
+  const common = { className: entry.danger ? "menu-item danger" : "menu-item", disabled: entry.disabled ?? false, onClick: onChosen };
+  const text = (
+    <span>
+      {entry.label}
+      {entry.hint && <small>{entry.hint}</small>}
+    </span>
+  );
+  if (entry.checked === undefined) {
+    return (
+      <Menu.Item {...common}>
+        {entry.icon && <Icon name={entry.icon} />}
+        {text}
+      </Menu.Item>
+    );
+  }
+  return (
+    <Menu.CheckboxItem {...common} checked={entry.checked} closeOnClick>
+      <span className="menu-check">{entry.checked && <Icon name="check" />}</span>
+      {text}
+    </Menu.CheckboxItem>
   );
 }

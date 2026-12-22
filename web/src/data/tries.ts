@@ -5,6 +5,8 @@ export interface NotSaved {
   saved: "no" | "unknown";
   /** Trying again cannot find out more. Somebody has to look, and then to decide. */
   look: boolean;
+  /** What the page showed was no longer true, so the same request can never succeed. The page shows the present state. */
+  conflict?: boolean;
   text: string;
   error: unknown;
 }
@@ -20,12 +22,18 @@ export function newKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+const CONFLICTS = new Set(["stack_changed", "revision_changed"]);
+
 const blobs = new WeakMap<Blob, number>();
 let blobCount = 0;
 
-/** Two inputs with the same text are the same change. A file counts by what names it; other binary data by itself. */
+/**
+ * Two inputs with the same text are the same change. A file counts by what names it; other binary data by itself.
+ * What the page showed (`expected_quantity`) is no part of the change: it is newer after the first try was saved.
+ */
 export function contentOf(input: unknown): string {
-  return JSON.stringify(input, (_, value: unknown) => {
+  return JSON.stringify(input, (name, value: unknown) => {
+    if (name === "expected_quantity") return undefined;
     if (value instanceof File) return ["file", value.name, value.type, value.size, value.lastModified];
     if (value instanceof Blob) {
       if (!blobs.has(value)) blobs.set(value, ++blobCount);
@@ -35,29 +43,38 @@ export function contentOf(input: unknown): string {
   }) ?? "";
 }
 
-interface OpenTry<Input> {
+export const hasFile = (input: unknown): boolean =>
+  input instanceof Blob || (input instanceof FormData ? [...input.values()].some(hasFile) : typeof input === "object" && input !== null && Object.values(input).some(hasFile));
+
+/** One change as it is sent, the first time and every time again. */
+export interface Attempt<Input, Send> {
   input: Input;
   key: string;
+  send: Send;
+}
+interface OpenTry<Input, Send> {
+  attempt: Attempt<Input, Send>;
   problem: NotSaved;
 }
 
 /**
  * The keys of one form's changes. A key belongs to exactly one content. As long as it is unknown whether a change
  * was saved, its key and its note stay: whatever else is sent, however often it is refused on the way. They go when
- * the server gives the result for this key, or when somebody has looked and decided.
+ * the server gives the result for this key, or when somebody has looked and decided. Until then exactly the first
+ * request is repeated, also if the page has newer data by now.
  */
-export class Tries<Input> {
-  private readonly open = new Map<string, OpenTry<Input>>();
+export class Tries<Input, Send = undefined> {
+  private readonly open = new Map<string, OpenTry<Input, Send>>();
 
-  keyFor(input: Input): string {
-    return this.open.get(contentOf(input))?.key ?? newKey();
+  attempt(input: Input, send: Send): Attempt<Input, Send> {
+    return this.open.get(contentOf(input))?.attempt ?? { input, key: newKey(), send };
   }
 
-  failed(input: Input, key: string, error: unknown): NotSaved {
-    const content = contentOf(input);
+  failed(attempt: Attempt<Input, Send>, error: unknown): NotSaved {
+    const content = contentOf(attempt.input);
     const problem = this.judge(this.open.get(content)?.problem, error);
     this.open.delete(content); // the latest one is the last
-    if (problem.saved === "unknown") this.open.set(content, { input, key, problem });
+    if (problem.saved === "unknown") this.open.set(content, { attempt, problem });
     return problem;
   }
 
@@ -68,16 +85,21 @@ export class Tries<Input> {
 
   /** The latest change whose result is unknown. */
   unknown(): { input: Input; problem: NotSaved } | undefined {
-    return [...this.open.values()].at(-1);
+    const last = [...this.open.values()].at(-1);
+    return last && { input: last.attempt.input, problem: last.problem };
   }
 
   private judge(before: NotSaved | undefined, error: unknown): NotSaved {
     if (error instanceof ConnectionError) return { saved: "unknown", look: false, text: LOST, error };
     if (!(error instanceof ApiError)) return { saved: "unknown", look: false, text: `${OPEN} (${messageOf(error)})`, error };
-    if (error.code === "outcome_unknown") return { saved: "unknown", look: true, text: LOOK, error };
-    if (error.status >= 500) return { saved: "unknown", look: false, text: OPEN, error };
+    if (error.code === "outcome_unknown") return { saved: "unknown", look: true, text: error.reason ? `${LOOK} ${error.message}` : LOOK, error };
+    // The key was used, but not for this: the first one may have been saved.
+    if (error.code === "idempotency_key_reused") return { saved: "unknown", look: true, text: LOOK, error };
+    const refused = error.answersKey && [502, 503].includes(error.status); // on purpose: a source is away
+    if (error.status >= 500 && !refused) return { saved: "unknown", look: false, text: OPEN, error };
     // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
     if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };
+    if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: `Not saved. ${error.message}`, error };
     return { saved: "no", look: false, text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
   }
 }

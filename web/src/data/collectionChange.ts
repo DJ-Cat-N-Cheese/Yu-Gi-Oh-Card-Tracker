@@ -1,0 +1,138 @@
+import type { QueryClient } from "@tanstack/react-query";
+
+import type { components } from "../api/schema";
+import { collectionKey } from "./keys";
+import { type Once, useChange } from "./change";
+import { reload } from "./refresh";
+import type { NotSaved } from "./tries";
+
+type Schemas = components["schemas"];
+export type CollectionChange = Schemas["CollectionChange"];
+type Collection = Schemas["CompactCollection"];
+
+/** What shows something of a collection, besides the collection itself. */
+const DEPENDENT = ["collections", "decks"] as const;
+
+function keyOf({ entries, conditions, languages, storages }: Collection, stack: number): string {
+  const storage = entries.storage[stack] ?? null;
+  return [
+    entries.card_id[stack],
+    entries.variant_id[stack],
+    conditions[entries.condition[stack]!],
+    languages[entries.language[stack]!],
+    entries.first_edition[stack] ? "1st" : "unl",
+    storage === null ? "" : storages[storage]!.name,
+    entries.position[stack] ?? "",
+  ].join("|");
+}
+
+function numberIn(words: string[], word: string): number {
+  const at = words.indexOf(word);
+  return at >= 0 ? at : words.push(word) - 1;
+}
+
+/** The collection after a change, or undefined if the change does not follow directly on what is loaded. */
+export function patched(collection: Collection, change: CollectionChange): Collection | undefined {
+  if (!change.complete || change.previous_revision !== collection.revision) return undefined;
+  const { entries } = collection;
+  const next = new Map(change.changed.map((stack) => [stack.key, stack]));
+  const removed = new Set(change.removed);
+  const rarities = [...collection.rarities];
+  const conditions = [...collection.conditions];
+  const languages = [...collection.languages];
+  const names = { ...collection.names };
+
+  const storages: Collection["storages"] = change.storages
+    ? change.storages.map(({ name, type, set_code }) => ({ name, type, set_code: set_code ?? null }))
+    : [...collection.storages];
+  const storageNumber = (name: string): number => {
+    const at = storages.findIndex((storage) => storage.name === name);
+    return at >= 0 ? at : storages.push({ name, type: "", set_code: null }) - 1;
+  };
+  const row = (stack: Schemas["CollectionStack"]) => ({
+    card_id: stack.card_id,
+    variant_id: stack.variant_id,
+    set_code: stack.set_code,
+    rarity: numberIn(rarities, stack.rarity),
+    image_id: stack.image_id ?? null,
+    quantity: stack.quantity,
+    condition: numberIn(conditions, stack.condition),
+    language: numberIn(languages, stack.language),
+    first_edition: stack.first_edition,
+    storage: stack.storage_location ? storageNumber(stack.storage_location) : null,
+    position: stack.storage_position ?? null,
+    paid_cents: stack.purchase_price ? Math.round(stack.purchase_price * 100) : null,
+    bought: stack.purchase_date ?? null,
+    added: stack.scanned_at ?? null,
+  });
+  type Row = ReturnType<typeof row>;
+  const columns = Object.keys(entries) as (keyof Row)[];
+  const rows: Row[] = [];
+  const seen = new Set<string>();
+  entries.card_id.forEach((_, stack) => {
+    const key = keyOf(collection, stack);
+    if (removed.has(key) || (seen.has(key) && next.has(key))) return; // the change adds up what the file lists twice
+    seen.add(key);
+    const now = next.get(key);
+    if (now) {
+      rows.push(row(now));
+      return;
+    }
+    const kept = Object.fromEntries(columns.map((column) => [column, entries[column][stack]])) as Row;
+    const storage = entries.storage[stack] ?? null;
+    rows.push(change.storages && storage !== null ? { ...kept, storage: storageNumber(collection.storages[storage]!.name) } : kept);
+  });
+  for (const stack of next.values()) if (!seen.has(stack.key)) rows.push(row(stack));
+  for (const stack of change.changed) names[stack.card_id] = stack.name;
+  return {
+    ...collection,
+    name: change.name ?? collection.name,
+    revision: change.revision,
+    rarities,
+    conditions,
+    languages,
+    storages,
+    names,
+    entries: Object.fromEntries(columns.map((column) => [column, rows.map((one) => one[column])])) as unknown as Collection["entries"],
+  };
+}
+
+/** Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice. */
+export function takeCollectionChange(client: QueryClient, change: CollectionChange): void {
+  const queryKey = collectionKey(change.file);
+  const loaded = client.getQueryState<Collection>(queryKey);
+  if (loaded && loaded.data?.revision !== change.revision) {
+    // An answer on its way may be from before the change.
+    const next = loaded.data && loaded.fetchStatus === "idle" ? patched(loaded.data, change) : undefined;
+    if (next) client.setQueryData(queryKey, next);
+    else void reload(client, { queryKey });
+  }
+  void refreshAround(client);
+}
+
+/** Lists and counts that the server makes from collections. The collections themselves are patched. */
+export function refreshAround(client: QueryClient): Promise<void> {
+  const areas = new Set<string>([...DEPENDENT, "history"]);
+  return reload(client, { predicate: ({ queryKey: [area, , part] }) => areas.has(area) && part !== "compact" });
+}
+
+/**
+ * `useChange` for the cards, stacks and storages of a collection. Ask for the short answer:
+ *
+ *     const change = useCollectionChange({
+ *       send: (body: EntryEdit, once) => takeChange(api.PATCH("/api/v1/collections/{filename}/entries",
+ *         { params: { path: { filename }, query: { response: "summary" } }, body, headers: once })),
+ *     });
+ */
+export function useCollectionChange<Input>(options: {
+  send: (input: Input, once: Once) => Promise<CollectionChange>;
+  onSaved?: (change: CollectionChange | undefined, input: Input) => void;
+  onNotSaved?: (problem: NotSaved, input: Input) => void;
+}) {
+  return useChange<Input, CollectionChange>({ ...options, refreshes: DEPENDENT, apply: takeCollectionChange });
+}
+
+/** With `response: "summary"` the server always answers with the change; the schema also knows the long answers. */
+export async function takeChange(answer: Promise<object>): Promise<CollectionChange> {
+  return (await answer) as CollectionChange;
+}

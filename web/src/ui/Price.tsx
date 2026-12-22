@@ -1,6 +1,7 @@
 import "./Price.css";
 
 import { type PriceValue, dayNumber, longDate, money, shortDate, today, type TotalValue } from "../data/money";
+import { valueNotes } from "./Figures";
 
 const OLD_AFTER_DAYS = 2;
 
@@ -53,14 +54,11 @@ function signOf(state: PriceValue["state"]): string {
 }
 
 /** A sum, and what is not sure or not in it. */
-export function PriceTotal({ total: { amount, currency, uncertain, copiesWithoutPrice } }: { total: TotalValue }) {
-  const notes = [
-    uncertain > 0 && `${money(uncertain, currency)} of it uncertain`,
-    copiesWithoutPrice > 0 && `${copiesWithoutPrice === 1 ? "1 copy" : `${copiesWithoutPrice.toLocaleString("en-US")} copies`} without a price`,
-  ].filter(Boolean);
+export function PriceTotal({ total }: { total: TotalValue }) {
+  const notes = valueNotes(total);
   return (
     <span className="price-total">
-      <span className="price">{money(amount, currency)}</span>
+      <span className="price">{money(total.amount, total.currency)}</span>
       {notes.length > 0 && <small>{notes.join(" · ")}</small>}
     </span>
   );

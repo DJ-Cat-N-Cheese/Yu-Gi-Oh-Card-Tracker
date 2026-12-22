@@ -2,8 +2,12 @@ import { Tooltip } from "@base-ui/react/tooltip";
 import { useEffect, useState } from "react";
 
 const WAIT_MS = 400;
+const MOVED_PX = 8;
 
-/** One tooltip for every element with `data-tip`: after 400 ms under the mouse, at once for the keyboard. */
+/**
+ * One tooltip for every element with `data-tip`: after 400 ms under the mouse, at once for the keyboard, and while a
+ * finger is held on it. It then stays until the next touch, and the click that ends the hold does nothing.
+ */
 export function Tips() {
   const [at, setAt] = useState<{ element: HTMLElement; text: string } | null>(null);
 
@@ -11,9 +15,38 @@ export function Tips() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const targetOf = (event: Event) => (event.target instanceof Element ? event.target.closest<HTMLElement>("[data-tip]") : null);
     const show = (element: HTMLElement) => element.isConnected && setAt({ element, text: element.dataset.tip ?? "" });
+    let held = false;
+    let start: { x: number; y: number } | undefined; // of a finger that may be going to hold
     const hide = () => {
       clearTimeout(timer);
       setAt(null);
+    };
+    const down = (event: PointerEvent) => {
+      hide();
+      held = false;
+      start = undefined;
+      const element = targetOf(event);
+      if (event.pointerType === "mouse" || !element || element.closest("[data-holds]")) return;
+      start = { x: event.clientX, y: event.clientY };
+      timer = setTimeout(() => {
+        held = true;
+        show(element);
+      }, WAIT_MS);
+    };
+    const move = (event: PointerEvent) => {
+      if (start && !held && Math.hypot(event.clientX - start.x, event.clientY - start.y) > MOVED_PX) clearTimeout(timer);
+    };
+    const up = (event: PointerEvent) => {
+      if (event.pointerType !== "mouse" && !held) clearTimeout(timer);
+    };
+    const click = (event: MouseEvent) => {
+      if (!held || event.detail === 0) return;
+      held = false;
+      event.preventDefault();
+      event.stopPropagation();
+    };
+    const menu = (event: MouseEvent) => {
+      if (start && targetOf(event)) event.preventDefault(); // the phone's own menu for a held link
     };
     const over = (event: PointerEvent) => {
       const element = targetOf(event);
@@ -23,18 +56,28 @@ export function Tips() {
     };
     const focus = (event: FocusEvent) => {
       const element = targetOf(event);
-      if (element?.matches(":focus-visible")) show(element);
+      if (element && event.target instanceof Element && event.target.matches(":focus-visible")) show(element); // of a tile, the link has the focus
     };
     const key = (event: KeyboardEvent) => event.key === "Escape" && hide();
     document.addEventListener("pointerover", over);
-    document.addEventListener("pointerdown", hide);
+    document.addEventListener("pointerdown", down);
+    document.addEventListener("pointermove", move);
+    document.addEventListener("pointerup", up);
+    document.addEventListener("pointercancel", up);
+    document.addEventListener("click", click, true);
+    document.addEventListener("contextmenu", menu);
     document.addEventListener("focusin", focus);
     document.addEventListener("focusout", hide);
     document.addEventListener("keydown", key);
     return () => {
       hide();
       document.removeEventListener("pointerover", over);
-      document.removeEventListener("pointerdown", hide);
+      document.removeEventListener("pointerdown", down);
+      document.removeEventListener("pointermove", move);
+      document.removeEventListener("pointerup", up);
+      document.removeEventListener("pointercancel", up);
+      document.removeEventListener("click", click, true);
+      document.removeEventListener("contextmenu", menu);
       document.removeEventListener("focusin", focus);
       document.removeEventListener("focusout", hide);
       document.removeEventListener("keydown", key);

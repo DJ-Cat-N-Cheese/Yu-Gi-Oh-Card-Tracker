@@ -156,6 +156,10 @@ class SessionStore:
             live = [s for s in self._sessions.values() if s.revision == revision and not s.expired(now)]
         return sorted(live, key=lambda s: s.last_used_at, reverse=True)
 
+    def is_live(self, session_id: str) -> bool:
+        """Whether the session still counts. Does not extend it."""
+        return any(session.id == session_id for session in self.list())
+
     def end(self, session_id: str) -> bool:
         """End one session; ``False`` if there is none with this id."""
         return self._end(lambda session: session.id == session_id) > 0

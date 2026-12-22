@@ -1,6 +1,7 @@
 """What the web app loads once: catalog, prices, vocabulary, compact collection, last choices."""
 
 import json
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -187,7 +188,9 @@ def test_vocabulary_writes_everything_out(app):
     assert len(shorts) == len(set(shorts))
     assert [entry["id"] for entry in body["conditions"]][:2] == ["Mint", "Near Mint"]
     assert {entry["id"] for entry in body["languages"]} == set(LANGUAGE_COUNTRY_MAP)  # every language is offered (F2)
-    assert all(entry["label"] for name in body if name not in ("version", "regions") for entry in body[name])
+    limited = [re.compile(pattern) for pattern in body["limited_editions"]]
+    assert [any(rule.search(code) for rule in limited) for code in ("LC01-EN001", "ABPF-ENSE1", "LOB-EN001")] == [True, True, False]
+    assert all(entry["label"] for name in body if name not in ("version", "regions", "limited_editions") for entry in body[name])
 
 
 class FakeSearch:

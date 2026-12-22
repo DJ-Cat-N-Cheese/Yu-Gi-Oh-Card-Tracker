@@ -2,7 +2,8 @@ import { MutationCache, QueryCache, QueryClient } from "@tanstack/react-query";
 
 import { onConnectionRestored } from "../api/connection";
 import { ApiError } from "../api/errors";
-import { listenToOtherTabs, sessionExpired } from "./session";
+import { refreshAll } from "./refresh";
+import { listenToOtherTabs, sessionExpired, sessionQuery } from "./session";
 
 function onError(error: unknown): void {
   if (error instanceof ApiError && error.status === 401) sessionExpired(queryClient);
@@ -21,4 +22,7 @@ export const queryClient: QueryClient = new QueryClient({
 });
 
 listenToOtherTabs(queryClient);
-onConnectionRestored(() => void queryClient.invalidateQueries());
+onConnectionRestored(() => {
+  void queryClient.invalidateQueries({ queryKey: sessionQuery.queryKey });
+  void refreshAll(queryClient);
+});

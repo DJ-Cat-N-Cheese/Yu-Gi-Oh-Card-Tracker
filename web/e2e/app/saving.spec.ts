@@ -1,8 +1,12 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, type Route, test } from "@playwright/test";
 
 import { openSignedIn } from "./helpers";
 
 const ADDRESS = "**/api/v1/collections";
+
+/** Catches the change only; the frame reads the list from the same address. */
+const onCreate = (page: Page, handle: (route: Route) => unknown) =>
+  page.route(ADDRESS, async (route) => void (await (route.request().method() === "POST" ? handle(route) : route.fallback())));
 
 async function fillIn(page: Page): Promise<string> {
   await openSignedIn(page, "/dev/components?part=saving");
@@ -18,7 +22,7 @@ async function collections(page: Page): Promise<string> {
 test("pressing Enter several times sends one change", async ({ page }) => {
   const name = await fillIn(page);
   let sent = 0;
-  await page.route(ADDRESS, (route) => {
+  await onCreate(page, (route) => {
     sent += 1;
     return route.continue();
   });
@@ -34,7 +38,7 @@ test("a change whose answer was lost is made once", async ({ page }) => {
   const name = await fillIn(page);
   const keys: (string | undefined)[] = [];
   let loseAnswer = true;
-  await page.route(ADDRESS, async (route) => {
+  await onCreate(page, async (route) => {
     keys.push(route.request().headers()["idempotency-key"]);
     if (!loseAnswer) return route.continue();
     loseAnswer = false;
@@ -57,7 +61,7 @@ for (const [status, detail] of [[401, "Sign in"], [429, "Too many requests"]] as
   test(`after a lost answer, a refusal with ${status} does not end the change`, async ({ page }) => {
     const name = await fillIn(page);
     const keys: (string | undefined)[] = [];
-    await page.route(ADDRESS, async (route) => {
+    await onCreate(page, async (route) => {
       keys.push(route.request().headers()["idempotency-key"]);
       if (keys.length === 1) {
         await route.fetch(); // the server does it
@@ -80,7 +84,7 @@ for (const [status, detail] of [[401, "Sign in"], [429, "Too many requests"]] as
 
 test("another change does not take an unknown one away", async ({ page }) => {
   const name = await fillIn(page);
-  await page.route(ADDRESS, (route) => (route.request().postData()?.includes(`${name} two`) ? route.continue() : route.abort("connectionreset")));
+  await onCreate(page, (route) => (route.request().postData()?.includes(`${name} two`) ? route.continue() : route.abort("connectionreset")));
   const create = page.getByRole("button", { name: "Create" });
   const note = page.getByRole("alert").filter({ hasText: "nothing is done twice" });
   await create.click();
@@ -94,7 +98,7 @@ test("another change does not take an unknown one away", async ({ page }) => {
 test("if the server cannot say, somebody looks and decides", async ({ page }) => {
   const name = await fillIn(page);
   const keys: (string | undefined)[] = [];
-  await page.route(ADDRESS, (route) => {
+  await onCreate(page, (route) => {
     keys.push(route.request().headers()["idempotency-key"]);
     if (keys.length > 2) return route.continue();
     return route.fulfill({ status: 409, json: { detail: "Unknown", code: "outcome_unknown" }, headers: { "Idempotency-Replayed": "true" } });
@@ -104,15 +108,18 @@ test("if the server cannot say, somebody looks and decides", async ({ page }) =>
   await create.click();
   await note.getByRole("button", { name: "It is saved" }).click();
   await expect(note).toBeHidden();
+  const field = page.getByLabel("Name of the collection");
+  await expect(field).toHaveValue(""); // as after every save, so nobody sends it again by accident
+  await field.fill(name);
   await create.click();
   await note.getByRole("button", { name: "Do it again" }).click();
-  await expect(page.getByText(`${name} created`).first()).toBeVisible();
+  await expect.poll(() => collections(page)).toContain(name);
   expect(new Set(keys).size).toBe(3); // each time a person's decision
 });
 
 test("leaving the page with an unknown change says what to do", async ({ page }) => {
   await fillIn(page);
-  await page.route(ADDRESS, (route) => route.abort("connectionreset"));
+  await onCreate(page, (route) => route.abort("connectionreset"));
   await page.getByRole("button", { name: "Create" }).click();
   await expect(page.getByRole("alert").filter({ hasText: "nothing is done twice" })).toBeVisible();
   await page.getByRole("link", { name: "Decks" }).filter({ visible: true }).click();
@@ -124,6 +131,7 @@ test("a refused change says so, and another input is a new change", async ({ pag
   const create = page.getByRole("button", { name: "Create" });
   await create.click();
   await expect(page.getByText(`${name} created`).first()).toBeVisible();
+  await page.getByLabel("Name of the collection").fill(name);
   await create.click();
   const note = page.getByRole("alert").filter({ hasText: "Not saved. Collection already exists" });
   await expect(note).toBeVisible();
@@ -135,7 +143,7 @@ test("a refused change says so, and another input is a new change", async ({ pag
 
 test("a failure is shown even if its page was left", async ({ page }) => {
   await fillIn(page);
-  await page.route(ADDRESS, async (route) => {
+  await onCreate(page, async (route) => {
     await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Decks"); // answered too late
     await route.fulfill({ status: 409, json: { detail: "The name is taken.", code: "conflict" } });
   });

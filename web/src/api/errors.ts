@@ -6,6 +6,8 @@ type ErrorBody = components["schemas"]["ErrorResponse"];
 export class ApiError extends Error {
   readonly status: number;
   readonly code: string;
+  /** What the server said, if it said anything. */
+  readonly reason: string | undefined;
   /** The input that caused the error, e.g. `password`. */
   readonly field: string | undefined;
   /** Each reason as a sentence, if the server names several. */
@@ -27,6 +29,7 @@ export class ApiError extends Error {
     this.current = body?.current ?? undefined;
     const wait = Number(headers.get("Retry-After"));
     this.retryAfter = wait > 0 ? wait : undefined;
+    this.reason = sentence(body?.detail);
     this.answersKey = headers.has("Idempotency-Replayed");
   }
 }

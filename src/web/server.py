@@ -14,18 +14,19 @@ import uvicorn
 from starlette.types import ASGIApp
 
 from src.services import collection_autosave
-from src.web import shutdown
+from src.web import live, shutdown
 from src.web.shutdown import running_requests
 
 logger = logging.getLogger(__name__)
 
 MAX_HEADER_BYTES = 64 * 1024  # address line and headers of a request together
+MAX_LIVE_MESSAGE_BYTES = 64 * 1024  # what a page may send in one piece on the live channel
 
 
 def server_config(app: ASGIApp, **options: Any) -> uvicorn.Config:
     """uvicorn's settings for OpenYuGi. The limit for headers belongs to its parser h11."""
     return uvicorn.Config(app, http="h11", h11_max_incomplete_event_size=MAX_HEADER_BYTES, server_header=False,
-                          access_log=False, **options)
+                          access_log=False, ws_max_size=MAX_LIVE_MESSAGE_BYTES, **options)
 
 
 class GracefulServer(uvicorn.Server):
@@ -57,6 +58,7 @@ class GracefulServer(uvicorn.Server):
         os._exit(1)
 
     async def shutdown(self, sockets=None) -> None:
+        live.channel.stop()  # nobody has to wait for whoever waits for news
         cutting = asyncio.create_task(self._cut_off_the_rest())
         try:
             await super().shutdown(sockets=sockets)

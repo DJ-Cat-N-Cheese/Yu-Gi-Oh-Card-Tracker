@@ -11,6 +11,7 @@ _LIMITED_PREFIXES = re.compile(
     r"DDS|EDS|FMR|PCY|PCJ|PCK|ROD|SDD|TSC|WC\d{2}|YF\d{2}|YG\d{2}|SP\d+)-"
 )
 _LIMITED_SUFFIX = re.compile(r"-(?:EN|DE|FR|IT|SP|PT)(?:SE|SP)\d+$")
+LIMITED_EDITION_CODES = (_LIMITED_PREFIXES.pattern, _LIMITED_SUFFIX.pattern)  # for the web app, in capital letters
 _EN_PREFIX = re.compile(r"([A-Z0-9]{2,6})-EN")
 
 

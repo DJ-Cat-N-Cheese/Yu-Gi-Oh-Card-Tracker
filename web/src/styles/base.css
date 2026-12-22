@@ -37,3 +37,4 @@ small, .small { font-size: var(--t-small); color: var(--mute); }
 @media (forced-colors: active) {
   :focus-visible { outline: 3px solid Highlight !important; }
 }
+@media (pointer: coarse) { [data-tip] { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } } /* held for its bubble */

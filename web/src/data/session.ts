@@ -2,6 +2,7 @@ import { type QueryClient, queryOptions, useMutation, useQuery, useQueryClient }
 
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
+import { refreshAll } from "./refresh";
 
 export type Session = components["schemas"]["SessionState"] & {
   /** The session ended while the page was open. `username` is still the one it belonged to. */
@@ -28,7 +29,7 @@ export const sessionQuery = queryOptions({
       startOver();
       return before;
     }
-    if (before?.expired) refreshData(client);
+    if (before?.expired) void refreshAll(client);
     return session;
   },
 });
@@ -42,9 +43,6 @@ export function sessionExpired(client: QueryClient): void {
   client.setQueryData<Session>(KEY, (session) => (session?.signed_in === false ? session : { ...(session ?? NOBODY), signed_in: false, expired: true }));
 }
 
-const refreshData = (client: QueryClient): void =>
-  void client.invalidateQueries({ predicate: (query) => query.queryKey[0] !== KEY[0] });
-
 export function useSignIn() {
   const client = useQueryClient();
   return useMutation({
@@ -56,7 +54,7 @@ export function useSignIn() {
       const before = client.getQueryData<Session>(KEY);
       if (isSomebodyElse(before, session)) return startOver(); // until then the window stays in front of the page
       client.setQueryData<Session>(KEY, { ...session, fresh: true });
-      if (before?.expired) refreshData(client);
+      if (before?.expired) void refreshAll(client);
     },
   });
 }

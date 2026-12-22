@@ -7,11 +7,12 @@ import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import { messageOf } from "../api/errors";
 import { cardAddress, cardPicture } from "../data/addresses";
+import { type CopySummary, copyWords, stacksOfCard, stacksOfPrinting, summarise } from "../data/copies";
 import { type CopyTraits, groupOf, traitsOf } from "../data/library";
-import { useLibrary } from "../data/catalog";
 import { useChange } from "../data/change";
+import { takeChange, useCollectionChange } from "../data/collectionChange";
 import { dayNumber, dayOf, type PriceValue, today } from "../data/money";
-import { usePreferences } from "../data/preferences";
+import { useOpenLibrary } from "../data/openLibrary";
 import { evaluate, rowPrice, sortBy, type View } from "../data/query/evaluate";
 import { EMPTY_FILTER } from "../data/query/filter";
 import { Button, ButtonLink, IconButton } from "../ui/Button";
@@ -21,13 +22,13 @@ import { SAMPLE_TODAY, SAMPLES } from "../ui/chart/samples";
 import { Chip, Chips, FilterChip } from "../ui/Chip";
 import { Combobox } from "../ui/Combobox";
 import { Dialog } from "../ui/Dialog";
-import { CopyMarks } from "../ui/CopyMarks";
+import { CopyMarks, MarkLegend, StoragePlace } from "../ui/CopyMarks";
 import { SortableList } from "../ui/dnd/Sortable";
 import { AmountField, CheckBox, DateField, PasswordField, RadioList, readAmount, SearchInput, Select, Switch, TextArea, TextField } from "../ui/Field";
 import { Figures } from "../ui/Figures";
 import { FileDrop } from "../ui/FileDrop";
 import { Fold } from "../ui/Fold";
-import { Loading } from "../ui/Loading";
+import { Bone, Loading, LoadingRows, LoadingWall } from "../ui/Loading";
 import { MenuAt, MenuButton, type MenuEntry } from "../ui/Menu";
 import { Note } from "../ui/Note";
 import { NotSavedNote } from "../ui/NotSavedNote";
@@ -43,6 +44,7 @@ import { Segmented } from "../ui/Segmented";
 import { SelectionBar } from "../ui/SelectionBar";
 import { Stepper } from "../ui/Stepper";
 import { type Column, type Sort, Table } from "../ui/Table";
+import { fieldsReady, useField } from "../ui/useField";
 import { Tabs } from "../ui/Tabs";
 import { VirtualList, VirtualWall } from "../ui/Virtual";
 
@@ -58,6 +60,12 @@ const PRICES: [string, PriceValue | undefined][] = [
 ];
 
 const UNUSUAL: CopyTraits = { language: { id: "DE", label: "German" }, condition: { id: "Played", label: "Played", short: "PL" }, firstEdition: true, storage: "Blue Binder", position: "Page 3" };
+const SEVERAL: CopySummary = {
+  copies: 3,
+  languages: [{ id: "EN", label: "English" }, { id: "DE", label: "German" }, { id: "JP", label: "Japanese" }],
+  marks: [{ kind: "Good", sign: "GD", name: "Good", copies: 1, all: false }, { kind: "edition", sign: "1st", name: "1st edition", copies: 3, all: true }],
+  words: ["English, Good, 1st edition", "German, Near Mint, 1st edition", "Japanese, Near Mint, 1st edition"],
+};
 
 /**
  * Every part of src/ui once, with invented content, for builders and for the browser tests. Not in the release
@@ -82,7 +90,10 @@ function Saving() {
   const create = useChange({
     send: (body: { name: string }, once) => take(api.POST("/api/v1/collections", { body, headers: once })),
     refreshes: ["collections"],
-    onSaved: (_, { name: made }) => say(`${made} created`),
+    onSaved: (_, { name: made }) => {
+      say(`${made} created`);
+      setName("");
+    },
   });
   return (
     <Section title="A change that can fail">
@@ -127,10 +138,16 @@ function Basics() {
       </Section>
       <Section title="Loading, progress and empty">
         <Loading lines={3} />
+        <LoadingWall count={4} />
+        <LoadingRows count={2} />
+        <Bone className="input" />
         <Progress label="Demo Set 10" done={34} total={100} />
         <Progress label="Reading the file" done={0} total={undefined} text="Starting" />
         <Empty title="No cards yet" action={<Button look="main">Add cards</Button>}>Scan them, import a list or add them by hand.</Empty>
         <Fold title="Details">Only shown when wanted.</Fold>
+      </Section>
+      <Section title="A form that is checked">
+        <CheckedForm />
       </Section>
       <Section title={`Long names: ${LONG_NAME}`}>
         <TextField label={LONG_NAME} hint={LONG_NAME} error={LONG_NAME} defaultValue={LONG_NAME} />
@@ -241,7 +258,7 @@ function Cards() {
       <Section title="Card tiles">
         <Wall label="Cards">
           <CardTile name="Azure Dragon" to="/cards/1001" picture={picture(1)} count={3} rarity={RARITIES[3]} price={{ ...eur(12345), from: true }} code="DS10-EN001" />
-          <CardTile name={LONG_NAME} to="/cards/1002" picture={picture(2)} count={1} rarity={RARITIES[4]} price={eur(12345, "low")} code="DS10-EN002" traits={UNUSUAL} />
+          <CardTile name={LONG_NAME} to="/cards/1002" picture={picture(2)} count={1} rarity={RARITIES[4]} price={eur(12345, "low")} code="DS10-EN002" copies={SEVERAL} />
           <CardTile name="Without a picture" to="/cards/1003" picture={undefined} count={12} rarity={RARITIES[0]} price={eur(0.02, "medium")} code="DS10-EN003" />
           <CardTile name="Picture that fails" to="/cards/1004" picture="/media/cards/999999" rarity={RARITIES[1]} price={eur(3, "offer_only")} />
           <CardTile name="Not owned" to="/cards/1005" picture={picture(5)} count={0} rarity={RARITIES[2]} price={eur(0, "none")} />
@@ -261,7 +278,7 @@ function Cards() {
       <Section title="Rarities">
         <Chips label="Rarities">{RARITIES.map((rarity) => <RarityStamp key={rarity.label} rarity={rarity} />)}</Chips>
         <p>{RARITIES.map(rarityName).join(", ")}</p>
-        <p><CopyMarks traits={UNUSUAL} /></p>
+        <p><CopyMarks traits={UNUSUAL} /> <StoragePlace traits={UNUSUAL} /></p>
       </Section>
     </>
   );
@@ -346,13 +363,12 @@ function LongLists() {
 
 /** The real way from the server to the list: catalog, prices and collection joined, sorted and drawn. */
 function LibraryWall() {
-  const file = usePreferences()?.collection ?? undefined;
-  const { library, error, pricesError } = useLibrary(file);
+  const { library, error, pricesError, open: { file: filename = null } } = useOpenLibrary();
   const [view, setView] = useState<View>("cards");
   const result = useMemo(() => library && evaluate(library, { filter: EMPTY_FILTER, sort: sortBy("name"), view }), [library, view]);
-  const add = useChange({
-    send: (body: Schemas["CardAddRequest"], once) => take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename: file! } }, headers: once, body })),
-    refreshes: ["collections"],
+  const add = useCollectionChange({
+    send: (body: Schemas["CardAddRequest"], once) =>
+      takeChange(take(api.POST("/api/v1/collections/{filename}/cards", { params: { path: { filename: filename! }, query: { response: "summary" } }, headers: once, body }))),
   });
   if (error) return <Note kind="bad">{messageOf(error)}</Note>;
   if (!library || !result) return <Loading lines={6} label="Loading the cards" />;
@@ -364,6 +380,7 @@ function LibraryWall() {
     <Section title="Cards of the server">
       <Figures totals={totals} />
       {pricesError && <Note kind="warn">{messageOf(pricesError)}</Note>}
+      <Fold title="What the marks mean"><MarkLegend vocabulary={library.vocabulary} /></Fold>
       <Segmented label="A row is" value={view} onChange={setView} options={[{ value: "cards", label: "A card" }, { value: "printings", label: "A printing" }, { value: "stacks", label: "Equal copies" }]} />
       <Button busy={add.busy} onClick={() => add.run(copy)}>Add a copy of the first card</Button>
       <NotSavedNote change={add} />
@@ -377,7 +394,8 @@ function LibraryWall() {
               <Row
                 key={`${stack[row]}-${printing[row]}`}
                 title={cards.name[card[row]!]!}
-                detail={<>{printings.code[printing[row]!]}{stack[row]! >= 0 && <> · <CopyMarks traits={traitsOf(library, stack[row]!)} /></>}</>}
+                detail={<>{printings.code[printing[row]!]} {stack[row]! >= 0 && <><CopyMarks traits={traitsOf(library, stack[row]!)} /> <StoragePlace traits={traitsOf(library, stack[row]!)} /></>}</>}
+                tip={stack[row]! >= 0 ? copyWords(traitsOf(library, stack[row]!)) : undefined}
                 before={copies[row]}
                 figure={<Price price={rowPrice(library, result, row)} />}
                 to={cardAddress(cards.id[card[row]!]!)}
@@ -397,6 +415,7 @@ function LibraryWall() {
                 picture={cardPicture(cards.images[card[row]!]![0]!)}
                 count={copies[row]!}
                 price={rowPrice(library, result, row)}
+                copies={summarise(library, view === "cards" ? stacksOfCard(library, card[row]!) : stacksOfPrinting(library, printing[row]!))}
                 {...(view === "printings" && { code: printings.code[printing[row]!], rarity: rarities[printings.rarity[printing[row]!]!] })}
               />
             )}
@@ -412,4 +431,23 @@ function Charts() {
       <PriceChart history={history} name="Azure Dragon" label={`DS10-EN001 · Ultra Rare · ${title}`} today={SAMPLE_TODAY} why="Only one of the sources lists this printing." onEnterPrice={() => say("Enter a price")} />
     </Section>
   ));
+}
+
+/** Fields are checked when they are left. Save is never grey: it marks what is missing and goes there. */
+function CheckedForm() {
+  const name = useField("", (text) => (text.trim() ? undefined : "Enter a name"));
+  const price = useField("", (text) => (readAmount(text) === null ? "Enter an amount, for example 12.50" : undefined));
+  return (
+    <form
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (fieldsReady(event.currentTarget, [name, price])) say(`${name.value} saved`);
+      }}
+    >
+      <TextField label="Name of the box" {...name.props} />
+      <AmountField label="Paid" {...price.props} />
+      <Button type="submit" look="main">Save the box</Button>
+    </form>
+  );
 }

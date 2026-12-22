@@ -120,6 +120,8 @@ class Vocabulary(BaseModel):
     monster_categories: List[Term]
     attributes: List[Term]
     spell_trap_types: List[Term]
+    limited_editions: List[str] = Field(..., description="Patterns of set codes that were only printed as Limited "
+                                                         "Edition, for the code in capital letters")
     regions: Dict[str, str] = Field(..., description="Language per region letters in a set code: `LOB-DE001`, `LOB-G001`")
 
 
@@ -207,6 +209,7 @@ class CollectionChange(BaseModel):
     name: Optional[str] = Field(None, description="The collection's name, if its details changed")
     storages: Optional[List[StorageDefinition]] = Field(None, description="All storages, if one of them changed")
     correlation_id: Optional[str] = Field(None, description="Finds the change in the history")
+    undo_id: Optional[str] = Field(None, description="`operation_id` for `POST /undo`, in the answer to the change")
 
 
 class CardListChoices(BaseModel):

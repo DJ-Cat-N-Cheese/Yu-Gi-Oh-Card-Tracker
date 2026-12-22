@@ -16,6 +16,7 @@ RARITIES = ("Common", "Rare", "Super Rare", "Ultra Rare", "Secret Rare", "Starli
 SETS = [{"set_name": f"Demo Set {number}", "set_code": f"DS{number:02}", "num_of_cards": 100, "tcg_date": f"20{number:02}-03-0{number % 9 + 1}"}
         for number in range(10, 26)]
 PICTURES = 12
+UNUSUAL = {3: {"language": "DE"}, 5: {"condition": "Good"}, 6: {"first_edition": True}, 8: {"language": "DE", "condition": "Played"}, 9: {"language": "JP"}}
 
 
 def _card(number: int) -> dict:
@@ -63,7 +64,7 @@ def write_demo_data(data: Path, cards: int) -> None:
         "name": "Demo", "storage_definitions": [{"name": "Blue Binder", "type": "Binder"}],
         "cards": [{"card_id": card["id"], "name": card["name"], "variants": [{
             "variant_id": printing["variant_id"], "set_code": printing["set_code"], "rarity": printing["set_rarity"], "image_id": card["id"],
-            "entries": [{"quantity": card["id"] % 3 + 1, "storage_location": "Blue Binder" if card["id"] % 2 else None}]}]}
+            "entries": [{"quantity": card["id"] % 3 + 1, "storage_location": "Blue Binder" if card["id"] % 2 else None, **UNUSUAL.get(card["id"] % 10, {})}]}]}
             for card in catalog[:150] for printing in card["card_sets"][:1]]})
     write("preferences.json", {"collection": "Demo.json"})
     for number in range(1, PICTURES + 1):

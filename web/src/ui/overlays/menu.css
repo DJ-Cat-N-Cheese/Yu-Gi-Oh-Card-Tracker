@@ -18,6 +18,8 @@
 .menu-item[data-highlighted]:focus-visible { outline-color: var(--focus); box-shadow: none; }
 .menu-item[data-disabled] { color: var(--mute); cursor: not-allowed; }
 .menu-item.danger, .menu-item.danger .icon { color: var(--bad); }
+.menu-check { width: 20px; flex: none; }
+.menu-check .icon { color: var(--act); }
 .menu-line { height: 1px; margin: 6px 4px; background: var(--line2); }
 @media (forced-colors: active) {
   .menu { border: 1px solid ButtonText; }

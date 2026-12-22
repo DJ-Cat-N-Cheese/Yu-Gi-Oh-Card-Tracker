@@ -19,7 +19,8 @@
 .dialog-head--bare { position: absolute; right: 20px; top: 22px; z-index: 1; }
 /* A form inside a window goes on with the distances of the window. */
 .dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
-.actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; }
+/* Always in reach, however long the window is. */
+.actions { position: sticky; bottom: calc(-1 * var(--s6)); z-index: 2; display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; margin: 0 -4px calc(-1 * var(--s6)); padding: 10px 4px var(--s6); background: var(--up); }
 
 /* On a phone: a sheet from below that can be dragged away. */
 .sheet-place { position: fixed; inset: 0; z-index: var(--z-dialog); display: flex; align-items: flex-end; }
@@ -34,6 +35,7 @@
 .sheet-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .sheet .grip { position: sticky; top: 0; z-index: 1; display: grid; place-items: center; height: 24px; margin-bottom: -10px; background: var(--up); cursor: grab; }
 .sheet .grip::before { content: ""; width: 38px; height: 4px; border-radius: 2px; background: var(--field); }
+.sheet .actions { bottom: calc(-20px - env(safe-area-inset-bottom)); margin-bottom: calc(-20px - env(safe-area-inset-bottom)); padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
 .sheet .actions .btn { flex: 1; }
 .sheet .dialog-head--bare { right: 16px; top: 30px; }
 
@@ -69,7 +71,7 @@ body:has(.dialog) .msgs { inset: calc(16px + env(safe-area-inset-top)) 0 auto; m
 .tip-place { pointer-events: none; }
 .tip {
   max-width: min(320px, calc(100vw - 16px)); padding: 5px 9px; border-radius: 7px; background: var(--ink); color: var(--on-ink);
-  font-size: var(--t-small); font-weight: 600; box-shadow: var(--shadow-pop); transition: opacity var(--d-hover);
+  font-size: var(--t-small); font-weight: 600; white-space: pre-line; box-shadow: var(--shadow-pop); transition: opacity var(--d-hover);
 }
 .tip[data-starting-style], .tip[data-ending-style] { opacity: 0; }
 
