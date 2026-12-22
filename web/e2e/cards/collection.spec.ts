@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, makeCollection, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
 import { addScan } from "../card/helpers";
 
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
@@ -169,6 +169,19 @@ test("Newest is what was changed last, also by hand", async ({ page }) => {
   await expect(tiles(page).first()).toContainText("Silent Knight 14");
   await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...WIZARD, quantity: 1 });
   await expect(tiles(page).first()).toContainText("Azure Wizard 24");
+});
+
+test("with all collections nothing can be selected, and the list shows the copies of each", async ({ page }) => {
+  await makeCollection(page, "Another", [WIZARD]);
+  await ownCollection(page, "One", [WIZARD]);
+  await openSignedIn(page, "/cards?q=azure%20wizard%2024");
+  await select(page, "list");
+  await page.locator(".chooser").getByRole("button").click();
+  await page.getByRole("menuitemcheckbox", { name: "All collections" }).click();
+  await expect(bar(page)).toBeHidden();
+  await expect.poll(() => lines(page).count()).toBeGreaterThan(1);
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await expect(page.getByRole("menuitem", { name: /Select several/ })).toBeDisabled();
 });
 
 test("the bar for selecting is in view from the start, and the whole line ticks", async ({ page }) => {

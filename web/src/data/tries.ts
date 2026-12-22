@@ -22,6 +22,16 @@ export function newKey(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** Nothing was sent, because it is known that nobody would answer. */
+export const NO_CONNECTION: NotSaved = { saved: "no", look: false, text: "No connection. Nothing was changed.", error: undefined };
+
+/** For a stack the server says how many copies there are now, and for one of many also which card it is. */
+function changedText({ code, current, message, field }: ApiError): string {
+  if (code !== "stack_changed" || field?.startsWith("operations.")) return `Not saved. ${message}`;
+  const copies = (current as { quantity?: number } | undefined)?.quantity ?? 0;
+  return `This changed on another device. ${copies === 0 ? "It is gone" : `Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}`}.`;
+}
+
 const CONFLICTS = new Set(["stack_changed", "revision_changed"]);
 
 const blobs = new WeakMap<Blob, number>();
@@ -78,6 +88,11 @@ export class Tries<Input, Send = undefined> {
     return problem;
   }
 
+  /** Whether the result of this one is unknown. Then only the server can tell, now or later. */
+  isOpen(input: Input): boolean {
+    return this.open.has(contentOf(input));
+  }
+
   /** The result is known, or somebody has looked. */
   settle(input: Input): void {
     this.open.delete(contentOf(input));
@@ -100,7 +115,7 @@ export class Tries<Input, Send = undefined> {
     if (error.status >= 500 && !refused) return { saved: "unknown", look: false, text: OPEN, error };
     // Refused on the way, for example because the session had ended: that says nothing about the earlier try.
     if (before && !error.answersKey) return { ...before, text: before.look ? LOOK : OPEN, error };
-    if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: `Not saved. ${error.message}`, error };
+    if (CONFLICTS.has(error.code)) return { saved: "no", look: false, conflict: true, text: changedText(error), error };
     return { saved: "no", look: false, text: error.status === 401 ? "Not saved, because your session had ended." : `Not saved. ${error.message}`, error };
   }
 }

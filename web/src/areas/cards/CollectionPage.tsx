@@ -12,7 +12,7 @@ import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
 import { copiesIn, MOST_AT_ONCE, useMove } from "../../data/move";
-import { useOpenLibrary } from "../../data/openLibrary";
+import { useOwnedLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
 import { activeFilters, type Filter, resetFilters } from "../../data/query/filter";
@@ -51,11 +51,12 @@ const windows = loadLater(() => import("./windows"));
 
 /** The collection as pictures or lines. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
 export function Component() {
-  const { library, error, pricesError, retry, open, isOld } = useOpenLibrary();
+  const { library, error, pricesError, retry, open, isOld } = useOwnedLibrary(["open", "all"]);
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
   const [window_, setWindow] = useState<"breakdown" | "move">();
-  const [picked, setPicked] = useState<ReadonlySet<string>>(); // undefined: not selecting
+  const [ticked, setPicked] = useState<ReadonlySet<string>>();
+  const picked = open.file ? ticked : undefined; // undefined: not selecting. All collections together are only for looking
   const undo = useUndoEntry();
   const client = useQueryClient();
   const choices = usePreferences()?.cards;
@@ -113,7 +114,7 @@ export function Component() {
     const [card, printing, stack] = [result.card[row]!, result.printing[row]!, result.stack[row]!];
     const isCard = rowView === "cards";
     const stacks = isCard ? stacksOfCard(library, card) : stack >= 0 ? [stack] : [...stacksOfPrinting(library, printing)];
-    const key = rowKey(library, rowView, card, printing, stack);
+    const key = `${rowKey(library, rowView, card, printing, stack)}${file || stack < 0 ? "" : ` ${stack}`}`; // two collections can have the same copies
     return {
       key,
       name: cards.name[card]!,
@@ -147,7 +148,7 @@ export function Component() {
     void import("./exportList").then(
       ({ asCsv, exportLines, saveFile }) => {
         const lines = exportLines(library, stacks);
-        const name = (file ?? "cards.json").replace(/\.json$/, "");
+        const name = (file ?? "All collections").replace(/\.json$/, "");
         saveFile(`${name}.${format}`, format === "csv" ? asCsv(lines) : JSON.stringify(lines, null, 2), format === "csv" ? "text/csv" : "application/json");
       },
       () => say("The export could not be loaded. Reload the page.", { bad: true }),
@@ -185,7 +186,7 @@ export function Component() {
           label={`Sort: ${SORT_LABELS[sort.key]}`}
           entries={[
             ...(Object.keys(SORT_LABELS) as SortKey[])
-              .filter((name) => name !== "relevance" || filter.text.trim())
+              .filter((name) => (name !== "relevance" || filter.text.trim()) && (name !== "changed" || file))
               .map((name) => ({ label: SORT_LABELS[name], checked: name === sort.key, onSelect: () => setSort(sortBy(name)) })),
             "line",
             { label: "Reversed", checked: sort.descending !== sortBy(sort.key).descending, onSelect: () => setSort({ ...sort, descending: !sort.descending }) },
@@ -210,7 +211,7 @@ export function Component() {
           label="More"
           entries={[
             undo,
-            { label: picked ? "Stop selecting" : "Select several", icon: "check", disabled: file === null, onSelect: () => setPicked(picked ? undefined : new Set()) },
+            { label: picked ? "Stop selecting" : "Select several", icon: "check", ...(!file && { hint: "Open one collection for this" }), disabled: !file, onSelect: () => setPicked(picked ? undefined : new Set()) },
             "line",
             { label: "Export as CSV", hint: "What is shown", icon: "download", onSelect: () => save("csv") },
             { label: "Export as JSON", hint: "What is shown", icon: "download", onSelect: () => save("json") },
@@ -219,7 +220,7 @@ export function Component() {
       </div>
       {totals.rows > 0
         ? <LargePicture>{asList ? <CardLines library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</LargePicture>
-        : <NothingThere question={question} hasCollection={open.file !== null} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
+        : <NothingThere question={question} hasCollection={open.file !== null || open.from === "all"} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
       <NotSavedNote change={remove} />
       <NotSavedNote change={move} />
       {picked && (

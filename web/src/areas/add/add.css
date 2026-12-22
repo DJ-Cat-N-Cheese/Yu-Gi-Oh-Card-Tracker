@@ -11,18 +11,20 @@
 .add-beside-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 
 .add-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
-.add-bar > .input { flex: 1 1 260px; min-width: 0; max-width: 460px; }
-.add-bar > .chips { flex: 1 1 auto; }
+.add-bar > .input { flex: 1 1 200px; min-width: 0; max-width: 460px; }
+.add-bar > .chips { flex: none; }
+.add-bar > .input + .chips + * { margin-left: auto; }
 .add-count { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; color: var(--mute); font-size: var(--t-ui); }
 .add-count > :first-child { margin-right: auto; }
 .add-match { margin: 0; color: var(--mute); }
 .add-match b { color: var(--ink); }
 
 .add-line { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 9px; }
-.add-line .place-of { flex-wrap: wrap; row-gap: 0; white-space: normal; }
+.add-line .place-of { display: block; white-space: normal; }
+.add-line .place-of .icon { margin-right: 6px; vertical-align: -2px; }
 .add-line-end { position: relative; z-index: 1; display: flex; flex: none; align-items: center; gap: 8px; }
 .add-problem { list-style: none; }
-.add-beside .add-line-end, .dialog .add-line-end { flex-direction: column-reverse; align-items: flex-end; gap: 4px; }
+.add-now .add-line-end { flex-direction: column-reverse; align-items: flex-end; gap: 4px; }
 
 .add-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .add-deck { padding: 0 12px; border-radius: var(--r); background: var(--bar); }

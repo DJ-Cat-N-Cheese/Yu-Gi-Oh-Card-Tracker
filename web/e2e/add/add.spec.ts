@@ -173,6 +173,7 @@ test("the whole collection: find many, change them together, remove them, each w
   await some.getByLabel("Language").selectOption("DE");
   await some.getByLabel("Condition").selectOption("Good");
   await some.getByRole("button", { name: "Change 14 copies" }).click();
+  await expect(toast(page, "Changed 14 copies")).toBeVisible();
   await expect(main(page).getByText(/-DE001/).first()).toBeVisible();
   await some.getByRole("button", { name: "Remove all 14" }).click();
   await expect.poll(async () => (await places(page, file)).length).toBe(2);

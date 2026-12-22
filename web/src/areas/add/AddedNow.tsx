@@ -39,12 +39,12 @@ export function AddedNow({ library, file, added }: { library: Library; file: str
   const [all, setAll] = useState(false);
   if (lines.length === 0) return <p className="small">Nothing yet. Tap a card to add a copy.</p>;
   return (
-    <LargePicture>
+    <div className="add-now"><LargePicture>
       <List label="Added now">
         {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={key} library={library} overview={overview} file={file} stack={stack} before={before} />)}
       </List>
       {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}
-    </LargePicture>
+    </LargePicture></div>
   );
 }
 

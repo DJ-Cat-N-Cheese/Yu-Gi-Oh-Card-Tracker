@@ -64,6 +64,9 @@ export function oncePerPrinting(result: Result, standsFor: Int32Array): Result {
   };
 }
 
+/** Cards of this result, one row each, that the catalog knows no printing of. They are added on their own page. */
+export const withoutPrinting = (library: Library, { card }: Pick<Result, "card">): number[] => [...card].filter((one) => groupOf(library.printingsOfCard, one).length === 0);
+
 /** One more step for `batch`: copies of a printing as the new ones are. */
 export function addOperation(library: Library, printing: number, copies: NewCopies, quantity: number, rarity?: string) {
   const { cards, printings, vocabulary } = library;

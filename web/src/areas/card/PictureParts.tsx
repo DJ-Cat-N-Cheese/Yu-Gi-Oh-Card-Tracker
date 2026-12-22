@@ -25,7 +25,7 @@ export function BigPicture({ picture, name, onOpen }: { picture: Picture; name: 
     ? <img key={address} src={address} alt={altOf(picture, name)} draggable={false} style={{ backgroundImage: `url("${sourceOf(picture, "small")}")` }} onError={() => setFailed(failed + 1)} />
     : <span className="card-gallery-none">{name}</span>;
   if (!onOpen) return <span className="card-gallery-big">{inside}</span>;
-  return <button type="button" className="card-gallery-big" aria-label={`Enlarge: ${altOf(picture, name)}`} onClick={onOpen}>{inside}</button>;
+  return <button type="button" className="card-gallery-big grown" aria-label={`Enlarge: ${altOf(picture, name)}`} onClick={onOpen}>{inside}</button>;
 }
 
 /** `[flag] LOB-EN001 [UR]`, everything also in words. */

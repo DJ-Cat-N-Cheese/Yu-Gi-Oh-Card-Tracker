@@ -113,3 +113,15 @@ test("keys are long and never the same", () => {
   expect(keys.size).toBe(100);
   for (const key of keys) expect(key).toMatch(/^[0-9a-f]{32}$/);
 });
+
+function textWhenStackIs(current: unknown, field?: string): string {
+  const tries = new Tries();
+  return tries.failed(tries.attempt("a", undefined), new ApiError(409, { detail: "Changed", code: "stack_changed", current, field } as never)).text;
+}
+
+test("a stack that changed elsewhere is said with its copies of now", () => {
+  expect(textWhenStackIs({ quantity: 3 })).toBe("This changed on another device. Now 3 copies.");
+  expect(textWhenStackIs({ quantity: 1 })).toBe("This changed on another device. Now 1 copy.");
+  expect(textWhenStackIs(null)).toBe("This changed on another device. It is gone.");
+  expect(textWhenStackIs({ quantity: 3 }, "operations.4")).toBe("Not saved. Changed"); // one of many: the server names the card
+});

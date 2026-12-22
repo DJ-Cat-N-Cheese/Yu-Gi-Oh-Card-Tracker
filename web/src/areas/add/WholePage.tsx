@@ -74,12 +74,11 @@ export function Component() {
   const isFiltered = filter.text.trim() !== "" || activeFilters(filter).length > 0;
   const shown = beside || all ? rows : Math.min(rows, FEW);
   return (
-    <Page title={title} isOld={isOld} intro={<>Of <b>{collectionName(file)}</b></>} actions={<div className="add-top"><ButtonLink to="/add"><Icon name="plus" />Add by hand</ButtonLink></div>}>
+    <Page title={title} isOld={isOld} intro={<>Of <b>{collectionName(file)}</b></>} actions={<div className="add-top"><ButtonLink to="/add"><Icon name="plus" />Add by hand</ButtonLink><MenuButton label="More" entries={[undo]} /></div>}>
       <div className="add-bar">
         <SearchInput label="Search these cards" value={typed} onChange={search} />
         <Chips label="Filters">{filters.chips}</Chips>
         <MenuButton label={`Sort: ${SORT_LABELS[sort.key]}`} entries={sorts}><Icon name="sort" /><span className="add-sort">{SORT_LABELS[sort.key]}</span></MenuButton>
-        <MenuButton label="More" entries={[undo]} />
       </div>
       <div className={beside ? "add-page add-page--beside" : "add-page"}>
         <div className="add-main">

@@ -78,7 +78,7 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
           <span className="tile-corner"><Link className="tile-look" to={to} aria-label={`Open ${name}`} data-tip="Open the card"><Icon name="expand" /></Link></span>
         </>
       ) : (
-        <Link className="tile-open" to={to} draggable={false}>{inside}</Link>
+        <Link className="tile-open" to={to} grows draggable={false}>{inside}</Link>
       )}
       <span className="meta">
         {count === 0 && <span className="sr">Not owned</span>}

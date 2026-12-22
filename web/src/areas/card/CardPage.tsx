@@ -5,7 +5,7 @@ import { type ReactNode, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
-import { printingId, setAddress } from "../../data/addresses";
+import { cardPicture, printingId, setAddress } from "../../data/addresses";
 import { keyOf } from "../../data/collectionChange";
 import { openPrinting, sharedCode, stacksOfCard, stacksOfPrinting } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
@@ -37,6 +37,11 @@ import { PrintingsTab } from "./PrintingsTab";
 /** Drawing the prices needs code that no other part of the page waits for. */
 const chart = loadLater(() => import("../../ui/chart/PriceChart"));
 const later = loadLater(() => import("./windows"));
+
+/** The large picture is on its way before the page is. */
+export function ahead({ cardId }: { cardId?: string | undefined }, search: URLSearchParams): void {
+  new Image().src = cardPicture(Number(search.get("image") ?? cardId), "large");
+}
 
 export function Component() {
   const { cardId = "" } = useParams();

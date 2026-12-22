@@ -4,7 +4,7 @@ import { entryOf } from "../../data/library";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { evaluate, sortBy } from "../../data/query/evaluate";
 import { testLibrary } from "../../data/testLibrary";
-import { addOperation, changeOperations, deckInCatalog, oncePerPrinting, onePerPrinting, stacksInAllLanguages } from "./copies";
+import { addOperation, changeOperations, deckInCatalog, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { joined } from "./useAddCopies";
 
 const CARDS = [
@@ -21,6 +21,11 @@ test("a printing in several languages is there once, in the wanted one; rarities
   const library = testLibrary(CARDS, []);
   expect(all(library, "EN")).toEqual(["AB-EN001 C", "AB-EN001 C 11", "AB-EN001 R", "AB-EN002 C"]);
   expect(all(library, "DE")).toEqual(["AB-DE001 C", "AB-EN001 C 11", "AB-EN001 R", "AB-EN002 C"]);
+});
+
+test("cards without a known printing are named", () => {
+  const library = testLibrary([...CARDS, { id: 3, name: "Lost", printings: [] }], []);
+  expect(withoutPrinting(library, evaluate(library, { filter: EMPTY_FILTER, sort: sortBy("name"), view: "cards" }))).toEqual([2]);
 });
 
 test("copies in every language count for the printing", () => {

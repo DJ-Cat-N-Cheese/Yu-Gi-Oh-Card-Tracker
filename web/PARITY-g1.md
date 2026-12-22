@@ -12,7 +12,7 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 |---|---|---|
 | By card (Consolidated), by printing (Collectors) | Switch with both numbers | `e2e/app/cards.spec.ts`, `e2e/cards/collection.spec.ts` "own scans are on the tiles" |
 | Choose, create, rename, delete, export, merge a collection | Header and Settings (foundation) | base: routes in `test_api_storage_settings_coverage.py`; merge open |
-| View across all collections, view of no collection | Header (foundation) | open |
+| View across all collections, view of no collection | Chooser at the top; all together is only for looking | done, `e2e/app/wishes.spec.ts` "all collections", `e2e/cards/collection.spec.ts` "with all collections". "No collection" on Sets and Decks only; here "All cards" does the same |
 | Search by name, set, passcode, rarity, storage | Search field | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Sort by name, ATK, DEF, level, newest, price, copies, set code; both directions | Sort menu, "Reversed" | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Owned / all cards; new: not owned | First chip | `e2e/app/cards.spec.ts`, `query.test.ts` |
@@ -27,7 +27,7 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | Reset the filters | Cross on each chip, "Clear filters" | `e2e/cards/collection.spec.ts` "every filter", `e2e/app/cards.spec.ts` |
 | Tile: picture, copies, flag, name, storage and position, condition, edition, set code, rarity, price | Tile, words on hover or hold, list | `e2e/cards/collection.spec.ts` "as a list", `e2e/app/cards.spec.ts`. Level and type: card page |
 | Resting the mouse shows the card large | Same, only with a mouse | `e2e/cards/collection.spec.ts` "the mouse resting" |
-| From a tile to its storage | Filter "Storage", place in the list | open: the link comes with the storage screen |
+| From a tile to its storage | Filter "Storage", place in the list | done, `e2e/storage/storage.spec.ts` "a binder opens" |
 | Number of results, pages | Switch, one long list | `e2e/app/cards.spec.ts` |
 | Export what is shown, CSV and JSON | "More" | `e2e/cards/collection.spec.ts` "what is shown can be saved", `src/areas/cards/cards.test.ts` |
 | New: select several, move, remove | "More", bar below | `e2e/cards/collection.spec.ts` "several are moved", `src/areas/cards/cards.test.ts` |
@@ -84,33 +84,50 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 
 ## Hand-back 2: storage (`/storage`)
 
-| Old function | New place | Status |
-|---|---|---|
-| List with picture, name, type, number of cards, description; sort in both directions | Storages | base: storage routes |
-| New, edit: name, type, description, layout, pages, rows, columns, sections, picture, set | Dialog | base: storage routes |
-| Delete, with the choice what happens to the cards | Dialog | base: storage routes |
-| Sections with their numbers | Tabs | open |
-| Search, sort, filters, in storage or not, undo | Toolbar | base: `query.test.ts` |
-| Binder: pages, slots, slot labels, empty slot, chosen slot; or as a list | Binder | open |
-| Cards in the binder without a slot, give them one | Strip in the binder | open |
-| Move by dragging | Dragging, and a button | base: move route |
-| Position: page and slot or text, clear | Dialog | base: edit and move routes |
-| Remove from the storage (right click) | Selection bar, also by touch | base: move route |
-| Add cards to a storage | "Add cards" | open |
-| Resting the mouse shows the card large | Same | open |
-
-## Hand-back 2: adding by hand (`/add`)
+Compared line by line with `src/ui/storage.py`. Tests: `e2e/storage/storage.spec.ts` unless something else stands there.
 
 | Old function | New place | Status |
 |---|---|---|
-| Target collection, and a new one | Always visible | open |
-| What new copies get: language, condition, edition, storage | "New copies: ..." | base: preferences |
-| Library: search, sort, direction, filters, add one, add all shown | Left side | base: `query.test.ts`, batch route |
-| Collection: search, sort, filters, change or remove all shown | Right side, selection bar with numbers | base: batch route |
-| Warning when no filter is set | Same | open |
-| Add by click, right click or dragging | Tap, info button, dragging | open |
-| Structure deck: choose, contents, note about promo cards | Dialog | open |
-| Undo | Note, toolbar | base: `UndoService` tests |
+| List with picture, name, type, number of cards, description; sort by name or number, both directions | Storages | done, "the storages are found" |
+| Picture: own photo, else the set of a sealed product | Same; without both the three most valuable cards inside | done |
+| New, edit: name, type, description, layout, pages, rows, columns, sections, photo | Window "New storage", "Edit" | done, "a storage is made" |
+| Type "Sealed Product" with its set | Sealed products have pages of their own (another builder); a storage of this type keeps its type and set | not mine |
+| Delete, with the choice what happens to the cards | Window; Undo brings it back | done, "a storage is made" |
+| Sections with their numbers, "No Divider" | Tabs of the box | done, "a box" |
+| Search, also by position; all filters | Search and filters of the storage | done, "a binder opens", `query.test.ts` |
+| Sort with position, quantity, newest and so on, both directions | Menu "Sort" | done, `layout.test.ts` |
+| Order remembered for next time | It stands in the address | decision: a binder starts by position, everything else by name |
+| "In Storage" off: cards in no storage, put them in | Menu "Cards": "In no storage"; tile for them on the list | done, "a box" |
+| Binder: pages, slots, slot labels, empty slot, target slot; or as a list | Binder pages, "List" | done, "a binder opens" |
+| Cards in the binder without a slot | Below the pages; "Fill free slots in order" | done |
+| Click a card to set page and slot, section or free text; clear | "Move" and then the place; free text in "Edit copy" on the page of the card | done, "Move", `e2e/card/card.spec.ts` |
+| Right click takes one copy out or puts one in | Select, then "Move"; also by touch | done, "a box" |
+| Link to a place (`location`, `position`) | `/storage/<name>?at=P3-S5` | done, "a binder opens" |
+| Other collection | Chooser at the top | done |
+| Undo | "More", message | done, "Move" |
+| Resting the mouse shows the card large | Same | done, `e2e/cards/collection.spec.ts` "the mouse resting" |
+
+## Hand-back 2: adding by hand (`/add`, `/add/collection`)
+
+Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. Tests: `e2e/add/add.spec.ts` unless something else stands there.
+
+| Old function | New place | Status |
+|---|---|---|
+| Target collection, and a new one | Line "New in ...", "Change" | done, "new copies" |
+| New copies: language, condition, storage, remembered | Same window; remembered on every device | done, "new copies" |
+| New copies: 1st edition, remembered | Same window, only until the page is left | decision: it is worth money and easily overlooked |
+| All printings, one per language group | Same, in the language of new copies | done, `copies.test.ts` |
+| Search, all filters, sort with direction | Above the cards; the order stands in the address | done, `query.test.ts` |
+| Add one: click, right click or dragging | A tap; the button on the picture opens the card | done, "a tap adds"; decision: dragging only in binders and boxes |
+| Add with quantity and other values from the window of the card | "Add copy" on the page of the card | done, `e2e/app/cards.spec.ts` |
+| A card without a known printing, added as "N/A", Common | Named above the cards; added on its page with the code printed on it | decision: no invented code |
+| Add all shown, with a question; a warning without a filter | "Add all"; no question but one Undo; without a filter the number has to be typed | done, "all that is found" |
+| Collection beside it: search, filters, sort, one less, remove | "Added now" beside the cards; everything on "Whole collection" | done, "the whole collection" |
+| Change all shown: language, condition, 1st edition, storage, each if ticked | "Change all", each with "Keep"; the choice is not kept | done, "the whole collection" |
+| Remove all shown | "Remove all"; one Undo | done, "the whole collection" |
+| Structure deck: choose, contents, how many, missing cards, note about promo cards | Window "Structure deck" | done, "a structure deck", `tests/test_api_add.py` |
+| Undo | "More", message | done |
+| Resting the mouse shows the card large | Same | done |
 
 ## Hand-back 3: sets (`/sets`)
 

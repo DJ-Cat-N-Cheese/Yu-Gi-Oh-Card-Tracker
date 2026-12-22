@@ -277,10 +277,11 @@ def _patch(app, body, status=200):
 def test_last_choices_merge_and_can_be_forgotten(app):
     assert _get(app, "/preferences").json()["collection"] is None
     _patch(app, {"collection": "Mine.json", "cards": {"owned": True, "sort": "-price"}})
+    _patch(app, {"owned_from": "all"})
     _patch(app, {"cards": {"view": "printings"}, "decks": {"banlist": "TCG"}})
     _patch(app, {"cards": {"look": "list", "near_mint": True}, "decks": {"storage": "Box"}, "recent_storages": ["Box", "Binder"]})
     assert _get(app, "/preferences").json() == {
-        "collection": "Mine.json", "cards": {"owned": True, "view": "printings", "sort": "-price", "look": "list",
+        "collection": "Mine.json", "owned_from": "all", "cards": {"owned": True, "view": "printings", "sort": "-price", "look": "list",
                                               "near_mint": True, "scans": None, "prices": None},
         "decks": {"banlist": "TCG", "storage": "Box"}, "recent_storages": ["Box", "Binder"],
         "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None}}
@@ -289,6 +290,7 @@ def test_last_choices_merge_and_can_be_forgotten(app):
 
 def test_last_choices_refuse_what_they_do_not_know(app):
     _patch(app, {"theme": "x"}, 422)
+    _patch(app, {"owned_from": "some"}, 422)
     _patch(app, {"cards": {"sort": "<script>"}}, 422)
     _patch(app, {"recent_storages": ["A", "B", "C", "D"]}, 422)
     _patch(app, {"collection": "../config.json"}, 400)

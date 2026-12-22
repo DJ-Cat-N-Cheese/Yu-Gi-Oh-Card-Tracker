@@ -11,7 +11,7 @@ import { idOfPrinting, type Library, printingName, printingPrice } from "../../d
 import { MOST_AT_ONCE } from "../../data/move";
 import { collectionName } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
-import { evaluate, SORT_LABELS } from "../../data/query/evaluate";
+import { evaluate, SORT_LABELS, sortBy } from "../../data/query/evaluate";
 import { activeFilters, type Filter } from "../../data/query/filter";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { useAddressFilter } from "../../data/useAddressFilter";
@@ -27,6 +27,7 @@ import { useFilters } from "../../ui/filters/useFilters";
 import { Icon } from "../../ui/Icon";
 import { LargePicture } from "../../ui/LargePicture";
 import { LoadingWall } from "../../ui/Loading";
+import { Link } from "../../ui/Link";
 import { loadLater } from "../../ui/loadLater";
 import { MenuButton } from "../../ui/Menu";
 import { NotSavedNote } from "../../ui/NotSavedNote";
@@ -38,13 +39,14 @@ import { useMedia } from "../../ui/useMedia";
 import { VirtualWall } from "../../ui/Virtual";
 import { useAdded } from "./added";
 import { addedLines, AddedMenu, AddedNow } from "./AddedNow";
-import { addOperation, type NewCopies, oncePerPrinting, onePerPrinting, stacksInAllLanguages } from "./copies";
+import { addOperation, type NewCopies, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { type Addition, useAddCopies } from "./useAddCopies";
 import { useNewCopies } from "./useNewCopies";
 import { useSort } from "./useSort";
 
 const windows = loadLater(() => import("./windows"));
 const FIXED: Partial<Filter> = { owned: "all" };
+const MOST_NAMED = 5;
 const CHIPS: ListFilter[] = ["sets", "rarities"];
 
 /** Every printing there is: a tap adds a copy of it. What was just added stands beside it, to put it right. */
@@ -64,6 +66,8 @@ export function Component() {
   const standsFor = useMemo(() => library && onePerPrinting(library, copies.language), [library, copies.language]);
   const result = useMemo(() => library && standsFor && oncePerPrinting(evaluate(library, { filter, sort, view: "printings", serverHits }), standsFor), [library, standsFor, filter, sort, serverHits]);
   const rows = result?.totals.rows ?? 0;
+  const searches = filter.text.trim() !== "";
+  const unlisted = useMemo(() => (library && searches ? withoutPrinting(library, evaluate(library, { filter, sort: sortBy("relevance"), view: "cards", serverHits })) : []), [library, searches, filter, serverHits]);
   const filters = useFilters({ library, filter, onChange: setFilter, own: CHIPS, rows: counted(rows, "printing") });
   const lines = useMemo(() => (library ? addedLines(library, added) : { lines: [], copies: 0 }), [library, added]);
 
@@ -82,7 +86,7 @@ export function Component() {
     else if (!add.addAll(additions, what)) say("The last copies are not saved yet. Try again in a moment.", { bad: true });
   };
   const addAll = () => several(Array.from(result.printing, (printing) => addition(printing)), `Added ${counted(rows, "copy")}, one of each`);
-  const isFiltered = filter.text.trim() !== "" || activeFilters(filter).length > 0;
+  const isFiltered = searches || activeFilters(filter).length > 0;
   const close = () => setWindow(undefined);
   const addedTitle = `Added now, ${counted(lines.copies, "copy")}`;
   return (
@@ -110,6 +114,12 @@ export function Component() {
             {!beside && <Button small onClick={() => setWindow("added")}>{addedTitle}</Button>}
           </div>
           <NotSavedNote change={add} />
+          {unlisted.length > 0 && (
+            <p className="small">
+              No printing is known of {unlisted.slice(0, MOST_NAMED).map((card, index) => <span key={card}>{index > 0 && ", "}<Link to={cardAddress(library.cards.id[card]!)}>{library.cards.name[card]}</Link></span>)}
+              {unlisted.length > MOST_NAMED && ` and ${(unlisted.length - MOST_NAMED).toLocaleString("en-US")} more`}. Add a copy on the page of the card, with the code printed on it.
+            </p>
+          )}
           {rows > 0
             ? (
               <LargePicture>
