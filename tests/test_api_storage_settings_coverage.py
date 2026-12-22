@@ -1,5 +1,6 @@
 """Storage and settings routes, and scope checks for every #571 route on main.app."""
 
+import io
 import json
 import os
 import re
@@ -153,6 +154,40 @@ def test_a_damaged_picture_is_refused_and_every_whole_one_is_taken(client, env, 
         answer = send(data)
         assert answer.status_code == 200, answer.text
         assert (images / answer.json()["image_path"]).read_bytes() == data
+
+
+def test_the_size_in_the_header_counts_before_a_picture_is_reduced(client, env, images, monkeypatch):
+    from src.api import routes_storage
+    from src.services import card_pictures, card_scans, scan_api, set_pictures
+
+    _seed(env)
+    photo = Image.new("RGB", (640, 480), "navy")
+    kinds = {name: io.BytesIO() for name in ("one pass", "progressive", "gray", "png")}
+    photo.save(kinds["one pass"], "JPEG")
+    photo.save(kinds["progressive"], "JPEG", progressive=True)
+    photo.convert("L").save(kinds["gray"], "JPEG")
+    photo.save(kinds["png"], "PNG")
+    kinds = {name: file.getvalue() for name, file in kinds.items()}
+    several_passes = bytearray(kinds["one pass"])  # the first pass has only one of the three colours
+    several_passes[several_passes.index(b"\xff\xda") + 4] = 1
+    send = lambda data: client.post("/api/v1/collections/main.json/storage/Binder A/image", content=data, headers={"Content-Type": "image/png"})  # noqa: E731
+    assert [send(data).status_code for data in kinds.values()] == [200] * 4
+    for module, name in ((routes_storage, "MAX_PIXELS"), (scan_api, "MAX_PIXELS"), (set_pictures, "MAX_PIXELS"),
+                         (card_pictures, "MOST_PIXELS"), (card_scans, "MOST_PIXELS")):
+        monkeypatch.setattr(module, name, 640 * 480 - 1)  # an eighth of each side would be far below
+    assert [send(kinds[name]).status_code for name in ("one pass", "gray")] == [200, 200]
+    monkeypatch.setattr("PIL.ImageFile.ImageFile.load", lambda self: pytest.fail("it was unpacked"))
+    for data in (kinds["progressive"], bytes(several_passes), kinds["png"]):
+        answer = send(data)
+        assert answer.status_code == 400 and "too many pixels" in answer.json()["detail"]
+    for data in kinds.values():
+        with pytest.raises(scan_api.ImageTooLarge):
+            scan_api.check_dimensions(data)
+        with pytest.raises(card_pictures.UnusablePicture, match="million pixels"):  # artworks, and a picture chosen for a set
+            card_pictures.check(data)
+        with pytest.raises(card_scans.ScanError, match="million pixels"):
+            card_scans._webp(data, (100, 100))
+        assert not set_pictures._good(data)
 
 
 def test_a_picture_that_would_fill_the_memory_is_refused_unpacked(client, env, images, monkeypatch):
