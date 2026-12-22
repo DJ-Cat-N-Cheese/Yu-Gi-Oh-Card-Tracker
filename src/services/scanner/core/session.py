@@ -505,13 +505,13 @@ class ScanSession:
             card = next((self.catalog.by_id[i] for i in placed.card.ids if i in self.catalog.by_id), None)
             for evidence in (placed.evidence, placed.other):
                 if evidence is not None:
-                    evidence.connect(self.net, card.spellings() if card else {})
+                    evidence.connect(self.net, card.spellings() if card else {}, self._impossible(card) if card else None)
             placed.card = card or placed.card
         for placed in self._known.values():
             second = placed.second
             if second is not None and second.card is not None:
                 card = next((self.catalog.by_id[i] for i in second.card.ids if i in self.catalog.by_id), None)
-                second.evidence.connect(self.net, card.spellings() if card else {})
+                second.evidence.connect(self.net, card.spellings() if card else {}, self._impossible(card) if card else None)
                 second.card = card or second.card
 
     @staticmethod
@@ -711,7 +711,10 @@ class ScanSession:
             setattr(self, name, value)
 
     def _new_evidence(self, card, spellings) -> PrintEvidence:
-        return PrintEvidence(spellings, card.link, self.net, card.pendulum)
+        return PrintEvidence(spellings, card.link, self.net, card.pendulum, self._impossible(card))
+
+    def _impossible(self, card) -> Callable[[str], bool]:
+        return lambda code: self.catalog.cannot_be_on(code, card)
 
     def _photograph(self, placed, seen, image, meta) -> None:
         if seen.where is not None:
@@ -899,6 +902,7 @@ class ScanSession:
         if match.language_read or not placed.language_read:
             placed.language, placed.language_read = match.language, match.language_read
         placed.evidence.language = placed.language if placed.language_read else None
+        placed.evidence.located = placed.evidence.located or where is not None
         placed.evidence.count(look or self._print_look(placed.evidence, seen))
         if where is not None:
             placed.where, placed.certain = where, True

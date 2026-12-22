@@ -111,6 +111,12 @@ def code_language(code: str) -> Optional[str]:
     return LEGACY_REGIONS.get(match[2]) if match and match[2] else None
 
 
+def _place_in_set(code: str) -> Optional[Tuple[str, str]]:
+    """Set and number of a code, the same in every language."""
+    match = _REGIONAL.fullmatch(code) or _LEGACY.fullmatch(code)
+    return (match[1], match[3]) if match else None
+
+
 @dataclass(frozen=True)
 class NameMatch:
     card: Card
@@ -149,6 +155,8 @@ class CoreCatalog:
         self.by_name: Dict[str, Card] = {}
         self.by_id: Dict[int, Card] = {}
         self.codes: Dict[str, Card] = {}
+        self._places: Dict[Tuple[str, str], List[Card]] = {}      # set and number -> the cards printed there
+        self._sets: Set[str] = set()
         languages = sorted(cards_by_language, key=lambda lang: (lang.lower() != "en", lang))
         titles: Dict[str, List[Tuple[Card, str]]] = defaultdict(list)
         vocabulary: Dict[str, int] = {}
@@ -195,8 +203,24 @@ class CoreCatalog:
             if not any((p.rarity, p.image_id) == (printing.rarity, printing.image_id) for p in known):
                 known.append(printing)
             self.codes.setdefault(code, card)
+            place = _place_in_set(code)
+            if place:
+                self._sets.add(place[0])
+                if not any(one is card for one in self._places.setdefault(place, [])):
+                    self._places[place].append(card)
         if record.id not in card.images and not record.card_images:
             card.images.append(record.id)
+
+    def cannot_be_on(self, code: str, card: Card) -> bool:
+        """Whether this code, in any language, is printed on other cards only, or there is no such set.
+
+        A number that is missing in a known set is a gap in the catalogue: it can stand on any card.
+        """
+        place = _place_in_set(code)
+        if place is None or place[0] not in self._sets:
+            return True
+        cards = self._places.get(place, ())
+        return bool(cards) and not any(one is card for one in cards)
 
     def _index_text(self, vocabulary, pairs_word, pairs_doc) -> None:
         self._vocabulary = vocabulary

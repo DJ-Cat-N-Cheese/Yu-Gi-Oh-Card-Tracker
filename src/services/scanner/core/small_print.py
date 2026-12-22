@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 import cv2
 import numpy as np
@@ -352,12 +352,19 @@ class PrintEvidence:
     # The network alone must also prefer the code to its neighbours, which nobody asked it about before.
     # Without this a code missing in the catalogue is taken for the listed one next to it.
     NEIGHBOUR_LEAD, NEIGHBOUR_LEAD_UNREAD = 2., 3.      # with one reading of the code, and without any
+    # Where the artwork says which card it is, few codes are left. Then this is enough for one that a picture shows
+    # clearly. Chosen on half of 220 cards, with the printed code in the catalogue and without it, checked on the others.
+    CLEAR_FIT, CLEAR_LEAD = -7., 1.
     # Pictures of a card lying still repeat the same error. Beyond this many they refine the
     # average but add no weight, so waiting never turns a doubtful code into a certain one.
     MAX_WEIGHT = 6
 
-    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet], pendulum: bool = False):
+    def __init__(self, spellings: Dict[str, str], link: bool, net: Optional[GlyphNet], pendulum: bool = False,
+                 impossible: Optional[Callable[[str], bool]] = None):
+        """``impossible``: whether a code cannot stand on this card, by the catalogue. It counts once ``located`` is set."""
         self.spellings, self._link, self._pendulum, self._net = spellings, link, pendulum, net
+        self._cannot_be = impossible
+        self.located = False                # the artwork says which card this is, whatever its small print looks like
         self.scores = dict.fromkeys(spellings, 0.)
         self.reads: Counter = Counter()     # pictures in which a code of this card was read at its place
         self._proofs: Counter = Counter()   # those of them that count as proof, see Line.proof
@@ -374,11 +381,12 @@ class PrintEvidence:
         self._final: Optional[tuple] = None
 
     def __getstate__(self):
-        return {**self.__dict__, "_net": None}      # the network is loaded, never sent
+        return {**self.__dict__, "_net": None, "_cannot_be": None}     # network and catalogue are loaded, never sent
 
-    def connect(self, net: Optional[GlyphNet], spellings: Dict[str, str]) -> None:
+    def connect(self, net: Optional[GlyphNet], spellings: Dict[str, str], impossible: Optional[Callable[[str], bool]] = None) -> None:
         """Go on with this evidence after a restart. Codes new in the catalogue start without any."""
-        self._net, self.spellings = net, spellings
+        self._net, self.spellings, self._cannot_be = net, spellings, impossible or self._cannot_be
+        self._leads = {}
         lowest = min(self.scores.values(), default=0.)
         self.scores = {code: self.scores.get(code, lowest) for code in spellings}
 
@@ -470,6 +478,9 @@ class PrintEvidence:
         total = {code: weight * score + self.READ_BONUS * self._proofs[code] for code, score in self.scores.items()}
         return sorted(total.items(), key=lambda item: (-item[1], -self.hints[item[0]], item[0]))
 
+    def _impossible(self, code: str) -> bool:
+        return self.located and self._cannot_be is not None and self._cannot_be(code)
+
     def _by_letters(self) -> List[str]:
         """The codes of the language read whose set letters were read, too."""
         return [code for code in self.spellings if self._in_language(code)
@@ -525,12 +536,13 @@ class PrintEvidence:
     def _lead(self, code: str) -> float:
         """How much better the network finds this code than any code one character away and any other of the card.
 
-        Where the effect text was read, the codes of other languages are no rivals, as in ``code``."""
-        key = code, self.language
+        Where the effect text was read, the codes of other languages are no rivals, as in ``code``. Nor is a code that
+        cannot stand on this card, once the artwork says which one it is."""
+        key = code, self.language, self.located
         if key not in self._leads:
             total = Counter()
             others = {one for one in self.spellings if fold(one) != fold(code) and self._in_language(one)}
-            texts = [code, *sorted(others.union(_neighbours(code)))]
+            texts = [code, *sorted(others.union(one for one in _neighbours(code) if not self._impossible(one)))]
             for views in self._views:
                 found = self._net.explain(views, texts)
                 if max(found.values()) > self.CODE_FIT:     # too blurred for all of them: it says nothing about any
@@ -554,13 +566,15 @@ class PrintEvidence:
             margin = score - rivals[0] if rivals else 99.
         if margin <= self.CODE_MARGIN or any(n and c != code for c, n in self.reads.items()):
             return None
-        if any(fold(read) != fold(code) for read in self.free):
+        if any(fold(read) != fold(code) and not self._impossible(read) for read in self.free):
             return None                             # read differently at the same place, if only once
         if self._proofs[code] >= 2:
             # The reader may repeat an error. Where the network clearly sees another code, it is a question.
             return code if self._net is None or not self._views or self._lead(code) > -self.NEIGHBOUR_LEAD else None
         fits = self._net is not None and self._views and self._best_fit > self.CODE_FIT
         lead = self.NEIGHBOUR_LEAD if self._proofs[code] else self.NEIGHBOUR_LEAD_UNREAD
+        if self.located and self._cannot_be is not None and self._best_fit > self.CLEAR_FIT:
+            lead = self.CLEAR_LEAD
         return code if fits and self._lead(code) > lead else None
 
     def _edition_looks(self) -> List[PrintLook]:

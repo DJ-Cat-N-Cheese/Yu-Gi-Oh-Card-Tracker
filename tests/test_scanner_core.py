@@ -1155,6 +1155,52 @@ def test_a_code_one_digit_off_is_not_taken_for_the_listed_one(tmp_path, neighbou
     assert evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net).code() == accepted
 
 
+def test_a_code_cannot_be_on_a_card_if_only_others_have_it_or_no_set_does():
+    catalog = CoreCatalog({"en": [record(1, "Tin Owl", LANTERN, [("TSTA-EN023", "Common"), ("OLD-012", "Common"), ("TSTB-EN050", "Common")]),
+                                  record(2, "Tin Fox", CLOCK, [("TSTA-EN025", "Common"), ("OLD-013", "Common"), ("TSTB-EN050", "Rare")])]})
+    owl = catalog.by_id[1]
+    assert all(catalog.cannot_be_on(code, owl) for code in ("TSTA-EN025", "TSTA-DE025", "OLD-013", "OLD-G013", "TSTX-EN023"))
+    assert not any(catalog.cannot_be_on(code, owl) for code in ("TSTA-EN023", "TSTA-DE023", "TSTB-EN050", "TSTA-EN026", "OLD-014"))
+
+
+@pytest.mark.parametrize("located, listed, accepted", [(True, True, "TSTA-EN023"), (False, True, None), (True, False, None)])
+def test_a_code_of_another_card_is_no_rival_once_the_artwork_says_which_card_it_is(tmp_path, located, listed, accepted):
+    net = SeesText({"TSTA-EN023": -3., "TSTB-EN044": -19., "TSTA-EN025": -3.5})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: listed and code == "TSTA-EN025")
+    evidence.located = located
+    assert evidence.code() == accepted
+
+
+@pytest.mark.parametrize("own, gap, located, accepted", [
+    (-6.5, -8., True, "TSTA-EN023"), (-6.5, -8., False, None),      # clearly seen, and few codes are left
+    (-7.5, -9., True, None), (-6.5, -7., True, None),               # not clearly seen; a number missing in the catalogue close by
+])
+def test_a_clearly_seen_code_needs_a_smaller_lead_once_the_card_is_located(tmp_path, own, gap, located, accepted):
+    net = SeesText({"TSTA-EN023": own, "TSTB-EN044": -19., "TSTA-EN025": gap})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, impossible=lambda code: code[:4] not in ("TSTA", "TSTB"))
+    evidence.located = located
+    assert evidence.code() == accepted
+
+
+@pytest.mark.parametrize("read, times, accepted", [("TSTA-EN027", 1, "TSTA-EN023"), ("TSTA-EN025", 1, None), ("TSTA-EN027", 2, None)])
+def test_a_misreading_that_cannot_be_on_this_card_is_no_contradiction_unless_repeated(tmp_path, read, times, accepted):
+    net = SeesText({"TSTA-EN023": -1., "TSTB-EN044": -19.})
+    evidence = evidence_of(tmp_path, ["TSTA-EN023", "TSTB-EN044"], net, frames=times, lower=[line(read, 760, 40)],
+                           impossible=lambda code: code == "TSTA-EN027")
+    evidence.located = True
+    assert evidence.code() == accepted
+
+
+def test_what_cannot_be_on_the_card_is_known_again_after_a_restart(table, tmp_path):
+    session, reader, cards = table
+    lay(session, reader, cards, A, "1")
+    _, placed, rest = session.changes()
+    other = ScanSession(session.catalog, reader, str(tmp_path))
+    other.restore(pickle.loads(pickle.dumps(placed)), pickle.loads(pickle.dumps(rest)))
+    (one,) = other._known.values()
+    assert one.evidence.located and one.evidence._impossible("TSTA-EN002") and not one.evidence._impossible("TSTA-EN003")
+
+
 @pytest.mark.parametrize("language, other, accepted", [
     (None, 0., None), ("EN", 0., "TSTA-EN023"), ("FR", 0., None),   # the text says which region it can be
     ("EN", -4.5, None),                                             # but the neighbour one digit away still counts
