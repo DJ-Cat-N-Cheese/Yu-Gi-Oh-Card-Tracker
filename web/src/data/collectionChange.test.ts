@@ -128,3 +128,17 @@ test("the answer to the own change may come after the news of later ones", async
   await new Promise((done) => setTimeout(done));
   expect([client.getQueryData<Compact>(key)?.entries.card_id, client.getQueryState(key)?.isInvalidated]).toEqual([[1, 2, 3], false]);
 });
+
+test.each(["heard before", "loaded before"])("a late answer after a change back does not count twice (%s)", async (order) => {
+  const client = new QueryClient();
+  const key = collectionKey("Test.json");
+  const first = compact([stack(1, { quantity: 2 })], "2");
+  client.setQueryData(key, first);
+  const own = change("2", "3", { changed: [stack(1, { quantity: 3 })] });
+  takeCollectionChange(client, own); // as news
+  if (order === "heard before") takeCollectionChange(client, change("3", "2", { changed: [stack(1, { quantity: 2 })] }));
+  else client.setQueryData(key, first);
+  takeCollectionChange(client, own); // as the answer
+  await new Promise((done) => setTimeout(done));
+  expect([client.getQueryData<Compact>(key)?.entries.quantity, client.getQueryState(key)?.isInvalidated]).toEqual([[2], true]);
+});
