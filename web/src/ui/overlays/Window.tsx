@@ -12,7 +12,7 @@ export interface WindowProps {
   /** Buttons at the end, the most important one last. */
   actions?: ReactNode;
   /** Wider, for lists and previews. */
-  wide?: boolean | undefined;
+  wide?: boolean | "full" | undefined;
   /** No heading to see; it is still read out. For windows that start with a search field. */
   bare?: boolean | undefined;
   opener: HTMLElement | null;
@@ -47,7 +47,7 @@ export function Window(props: WindowProps) {
     initialFocus: (by: string) => (by === "touch" ? popup.current : (firstField(popup) ?? popup.current)),
     finalFocus: () => focusAfter(opener),
   };
-  const className = wide ? "dialog dialog--wide" : "dialog";
+  const className = wide ? `dialog dialog--${wide === "full" ? "full" : "wide"}` : "dialog";
   if (sheet) {
     return (
       <Drawer.Root {...root}>

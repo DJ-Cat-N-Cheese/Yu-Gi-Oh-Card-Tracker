@@ -281,7 +281,7 @@ def test_last_choices_merge_and_can_be_forgotten(app):
     _patch(app, {"cards": {"look": "list", "near_mint": True}, "decks": {"storage": "Box"}, "recent_storages": ["Box", "Binder"]})
     assert _get(app, "/preferences").json() == {
         "collection": "Mine.json", "cards": {"owned": True, "view": "printings", "sort": "-price", "look": "list",
-                                              "near_mint": True, "scans": None},
+                                              "near_mint": True, "scans": None, "prices": None},
         "decks": {"banlist": "TCG", "storage": "Box"}, "recent_storages": ["Box", "Binder"],
         "new_copies": {"language": None, "condition": None, "first_edition": None, "storage": None}}
     assert _patch(app, {"collection": None, "cards": {"owned": None}})["cards"]["owned"] is None

@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useState } from "react";
 
 import { useClosesOnBack } from "./back";
 import { Button } from "./Button";
@@ -12,7 +12,8 @@ export interface DialogProps {
   title: string;
   children: ReactNode;
   actions?: ReactNode;
-  wide?: boolean;
+  /** "full": as wide as the screen has room for, to look at pictures. */
+  wide?: boolean | "full";
   bare?: boolean;
 }
 
@@ -20,20 +21,29 @@ export interface DialogProps {
  * A window over the page; on a phone a sheet from below. The first field gets the focus, and the control that
  * opened the window gets it back. `children` are only there while it is open, so their state starts fresh.
  */
-export function Dialog({ open, onClose, ...rest }: DialogProps) {
+export function Dialog({ open, onClose, children, ...rest }: DialogProps) {
   const [shown, setShown] = useState(open);
   const [opener, setOpener] = useState<HTMLElement | null>(() => (open ? currentOpener() : null));
+  // Opened again while it was still closing, it starts fresh too: nothing may stay from the time before.
+  const [wasOpen, setWasOpen] = useState(open);
+  const [time, setTime] = useState(0);
+  if (open !== wasOpen) {
+    setWasOpen(open);
+    if (open) {
+      setTime(time + 1);
+      setOpener(currentOpener());
+    }
+  }
   if (open && !shown) {
     // It stays in the page until the closing movement is over.
     setShown(true);
-    setOpener(currentOpener());
   }
   useClosesOnBack(open, onClose);
   const { module: parts, failed } = useOverlays(shown);
 
   if (!shown) return null;
   if (!parts) return open ? <Waiting title={rest.title} failed={failed} onClose={onClose} /> : null;
-  return <parts.Window open={open} onClose={onClose} onClosed={() => setShown(false)} opener={opener} {...rest} />;
+  return <parts.Window open={open} onClose={onClose} onClosed={() => setShown(false)} opener={opener} {...rest}><Fragment key={time}>{children}</Fragment></parts.Window>;
 }
 
 /** The shape of the window while its part is on the way. */

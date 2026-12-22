@@ -11,6 +11,7 @@
   outline: none; transition: opacity var(--d-pop) var(--e-out), transform var(--d-pop) var(--e-out);
 }
 .dialog--wide { width: min(960px, calc(100vw - 32px)); }
+.dialog--full { width: min(1400px, calc(100vw - 32px)); }
 .dialog[data-starting-style], .dialog[data-ending-style] { opacity: 0; transform: translate(-50%, calc(-50% + 8px)) scale(.985); }
 .dialog[data-ending-style] { transition-duration: 120ms; }
 .dialog-head { display: flex; align-items: center; gap: var(--s3); min-width: 0; }

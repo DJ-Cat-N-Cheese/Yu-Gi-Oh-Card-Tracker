@@ -1,0 +1,5 @@
+.large-picture {
+  position: fixed; z-index: var(--z-pop); aspect-ratio: 59/86; object-fit: cover; border-radius: var(--r-card); background-size: cover; box-shadow: var(--shadow-card);
+  pointer-events: none; animation: large-picture var(--d-hover) linear;
+}
+@keyframes large-picture { from { opacity: 0; } }
