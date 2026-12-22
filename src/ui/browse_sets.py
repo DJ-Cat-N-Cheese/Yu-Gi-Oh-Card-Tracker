@@ -7,7 +7,11 @@ from src.ui.components.single_card_view import SingleCardView
 from src.ui.theme import page_header, TILE_GRID_COLUMNS
 from src.ui.collection import build_collector_rows, CollectorRow, CardViewModel, CARD_GRID_COLUMNS
 from src.core.persistence import persistence
-from src.ui.save_conflict import save_collection_from_ui
+from src.core.changelog_manager import changelog_manager
+from src.services.collection_editor import CollectionEditor, EditError
+from src.services.pending_changelog import PendingChangelog
+from src.ui.collection_saving import CollectionSaving
+from src.ui.save_conflict import save_collection_from_ui, error_text
 from src.core.utils import transform_set_code, normalize_set_code
 import asyncio
 import logging
@@ -127,7 +131,7 @@ def build_consolidated_rows(api_cards, collection):
         ))
     return rows
 
-class BrowseSetsPage:
+class BrowseSetsPage(CollectionSaving):
     def __init__(self):
         self.state = {
             'view': 'gallery', # gallery, detail
@@ -226,6 +230,38 @@ class BrowseSetsPage:
         self.single_card_view = SingleCardView()
         self.filter_pane = None # For detail view
         self.filter_dialog = None
+        # Undo entries (Collection > Undo Last) are written once a change is saved.
+        self.pending_log = PendingChangelog(changelog_manager)
+
+    # What CollectionSaving needs to know about this page
+    def _selected_file(self): return self.state['selected_collection_file']
+    def _select_file(self, filename): self.state['selected_collection_file'] = filename
+    def _get_collection(self): return self.state['current_collection']
+    def _set_collection(self, collection): self.state['current_collection'] = collection
+
+    async def _write_collection(self, collection, filename):
+        await save_collection_from_ui(collection, filename, self.pending_log)
+
+    async def load_selected_collection(self) -> bool:
+        """Load the selected file (or none); ``False`` if that failed or another one was selected."""
+        if not await self.save_before_load():
+            return False
+        load_id = self.begin_load()
+        filename = self.state['selected_collection_file']
+        self.show_collection(None, None)  # no edits while loading, and none if it fails
+        collection = None
+        if filename:
+            try:
+                collection = await run.io_bound(persistence.load_collection, filename)
+            except Exception as e:
+                logger.error(f"Error loading collection: {e}")
+                if self.load_is_current(load_id):
+                    ui.notify(f"Error loading collection: {error_text(e)}", type='negative')
+                return False
+        if not self.load_is_current(load_id):
+            return False
+        self.show_collection(collection, filename)
+        return True
 
     async def select_collection_dialog(self):
         files = persistence.list_collections()
@@ -264,31 +300,38 @@ class BrowseSetsPage:
     async def handle_card_save(self, c, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, **kwargs):
         # Check if collection is selected
         if not self.state['current_collection']:
+             if self.state['selected_collection_file']:
+                 ui.notify('The selected collection is not loaded (yet); nothing was changed.', type='warning')
+                 return
              # Prompt user
              filename = await self.select_collection_dialog()
              if not filename:
                  return # Cancelled
 
              # Set and Load
-             self.state['selected_collection_file'] = filename
-             try:
-                 persistence.save_ui_state({'last_collection': filename})
-                 self.state['current_collection'] = await run.io_bound(persistence.load_collection, filename)
-                 # Update Header UI (Dropdown)
-                 if hasattr(self, 'render_set_header'):
-                     self.render_set_header.refresh()
-             except Exception as e:
-                 logger.error(f"Error loading selected collection: {e}")
-                 ui.notify(f"Error loading collection: {e}", type='negative')
+             if not await self.switch_collection(filename) or not await self.load_selected_collection():
                  return
+             persistence.save_ui_state({'last_collection': filename})
+             # Update Header UI (Dropdown)
+             if hasattr(self, 'render_set_header'):
+                 self.render_set_header.refresh()
 
-        # Proceed with Save
-        col = self.state['current_collection']
-        from src.services.collection_editor import CollectionEditor
+        # Proceed with Save, into the collection the card view was opened for
+        current = self.editing()
+        if not current:
+            return
+        col, col_file = current
 
         try:
-            CollectionEditor.apply_change(col, c, set_code, rarity, language, quantity, condition, first_edition, image_id, variant_id, mode, **kwargs)
-            await save_collection_from_ui(col, self.state['selected_collection_file'])
+            records = self.record(col, col_file, [c.id], lambda: CollectionEditor.apply_copies(
+                col, c, set_code=set_code, rarity=rarity, language=language, quantity=quantity,
+                condition=condition, first_edition=first_edition, image_id=image_id, variant_id=variant_id,
+                mode=mode, **kwargs), f"Edited {c.name}")
+            if not records:
+                ui.notify('Nothing changed: the collection already has these values.', type='info')
+                return
+            if not await self.save_collection_now(col, col_file):
+                return  # the user was told; the change is kept and saved with the next one
 
             # Refresh Details
             # If we are in detail view, we likely want to reload the set details to update counts
@@ -300,9 +343,11 @@ class BrowseSetsPage:
                     self.render_set_header.refresh()
 
             ui.notify('Collection Updated', type='positive')
+        except EditError as e:
+            ui.notify(str(e), type='warning')
         except Exception as e:
             logger.error(f"Error saving card: {e}")
-            ui.notify(f"Error saving card: {e}", type='negative')
+            ui.notify(f"Error saving card: {error_text(e)}", type='negative')
 
     async def load_data(self):
         # Load Sets
@@ -327,16 +372,7 @@ class BrowseSetsPage:
 
         await self.apply_set_filters()
 
-        # Reset current collection
-        self.state['current_collection'] = None
-
-        # Load Collection
-        self.state['current_collection'] = None
-        if self.state['selected_collection_file']:
-             try:
-                self.state['current_collection'] = await run.io_bound(persistence.load_collection, self.state['selected_collection_file'])
-             except Exception as e:
-                logger.error(f"Error loading collection: {e}")
+        await self.load_selected_collection()
 
     def date_to_int(self, date_str):
         # YYYY-MM-DD -> total_months
@@ -1211,7 +1247,9 @@ class BrowseSetsPage:
                     file_options[f] = (f[:-5] if f.endswith('.json') else f)
 
                 async def change_col(e):
-                    self.state['selected_collection_file'] = e.value
+                    if not await self.switch_collection(e.value):
+                        self.render_set_header.refresh()  # show the collection the page still has
+                        return
                     try:
                        await run.io_bound(persistence.save_ui_state, {'last_collection': e.value})
                     except Exception as exc:

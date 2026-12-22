@@ -195,6 +195,7 @@ def _scenarios(tmp_path, pm: PersistenceManager, monkeypatch) -> Dict[str, Calla
     return {
         # PersistenceManager collection methods
         "save_collection:create": lambda: pm.save_collection(Collection(name="New"), "new.json"),
+        "create_collection": lambda: pm.create_collection(Collection(name="New"), "new.json"),
         "save_collection:card_add": card_add,
         "save_collection:card_remove": card_remove,
         "save_collection:storage_create": storage_create,
@@ -234,6 +235,7 @@ def _scenarios(tmp_path, pm: PersistenceManager, monkeypatch) -> Dict[str, Calla
 
 EXPECTED = {
     "save_collection:create": ("collection", "create"),
+    "create_collection": ("collection", "create"),
     "save_collection:card_add": ("collection", "update"),
     "save_collection:card_remove": ("collection", "update"),
     "save_collection:storage_create": ("storage", "create"),

@@ -186,9 +186,9 @@ async def commit_scan(scan_id: str, request: ScanCommitRequest) -> ScanCommitRes
                                            "to add another copy", "committed": done["request"]})
                 return done["collection"], True
             with audit.batch(f"Scan API: add {chosen['name']} {chosen['set_code']}", source="scan"):
-                collection = routes_collections._locked_update(
+                collection = routes_collections._locked_apply(
                     filename,
-                    lambda col: routes_collections._apply_request(col, api_card, add, mode="ADD", action="ADD"))
+                    lambda col: routes_collections._apply_request(col, api_card, add, mode="ADD"))
             entry["committed"] = {"request": fingerprint, "collection": collection}
             return collection, False
 

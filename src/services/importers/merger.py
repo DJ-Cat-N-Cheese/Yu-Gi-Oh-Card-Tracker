@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict, Optional, Tuple
+from typing import Dict, Optional
 
 from src.core.models import (
     Collection,
@@ -9,7 +9,9 @@ from src.core.models import (
     CollectionVariant,
     StorageDefinition,
 )
+from src.core.stack_cost import Cost, entry_cost, merge_stack, set_cost
 from src.core.utils import generate_variant_id
+from src.services.collection_editor import _normalize_storage_position
 from src.services.importers.models import (
     MergeStorageConflictPolicy,
     PurchasePriceMergePolicy,
@@ -38,7 +40,7 @@ class CollectionMerger:
     """
     Metadata-preserving merger for two Collection objects.
     Preserves storage_definitions (with configurable conflict policy),
-    storage_location, purchase_price (weighted average or keep-existing),
+    storage location and position, known purchase cost (added up, or priced as in A),
     market_value, purchase_date, and variant image_id without mutating inputs.
     """
 
@@ -116,8 +118,9 @@ class CollectionMerger:
             target_card.variants.append(created)
             return created
 
-        def _entry_key(entry: CollectionEntry, storage_loc: Optional[str]) -> Tuple[str, str, bool, Optional[str]]:
-            return (entry.condition, entry.language, entry.first_edition, storage_loc)
+        def _entry_key(entry: CollectionEntry, storage_loc: Optional[str]) -> tuple:
+            return (entry.condition, entry.language, entry.first_edition, storage_loc,
+                    _normalize_storage_position(entry.storage_position))
 
         def _merge_entry(target_variant: CollectionVariant, src_entry: CollectionEntry, mapped_storage: Optional[str]) -> None:
             if src_entry.quantity <= 0:
@@ -133,35 +136,14 @@ class CollectionMerger:
                 target_variant.entries.append(cloned_entry)
                 return
 
-            old_qty = existing.quantity
-            add_qty = src_entry.quantity
-            new_qty = old_qty + add_qty
-
-            # Purchase price merge policy
-            old_price = existing.purchase_price or 0.0
-            add_price = src_entry.purchase_price or 0.0
-            if purchase_price_policy == PurchasePriceMergePolicy.WEIGHTED_AVERAGE:
-                if old_price > 0 and add_price > 0:
-                    existing.purchase_price = round(
-                        (old_qty * old_price + add_qty * add_price) / new_qty,
-                        4,
-                    )
-                elif add_price > 0 and old_price <= 0:
-                    existing.purchase_price = add_price
-            elif purchase_price_policy == PurchasePriceMergePolicy.KEEP_EXISTING:
-                if old_price <= 0 and add_price > 0:
-                    existing.purchase_price = add_price
-
-            # Market value preservation
-            add_market = src_entry.market_value or 0.0
-            if add_market > 0:
-                existing.market_value = add_market
-
-            # Purchase date preservation
-            if not existing.purchase_date and src_entry.purchase_date:
-                existing.purchase_date = src_entry.purchase_date
-
-            existing.quantity = new_qty
+            # Copies without a known price stay without one under both policies.
+            old = entry_cost(existing)
+            merge_stack(existing, src_entry)
+            if purchase_price_policy == PurchasePriceMergePolicy.KEEP_EXISTING and old.priced:
+                priced = entry_cost(existing).priced
+                set_cost(existing, Cost(priced, priced * old.unit))
+            if (src_entry.market_value or 0.0) > 0:
+                existing.market_value = src_entry.market_value
 
         # Copy A
         for card in collection_a.cards:

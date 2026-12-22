@@ -26,6 +26,7 @@ from src.services.storage import (
     parse_binder_position,
 )
 from tests.mock_imports import import_with_module_mocks
+from tests.page_env import make, owned, pages, stacks  # noqa: F401
 
 
 def _build_large_synthetic_catalog(n_extra: int = 13500):
@@ -621,98 +622,25 @@ def test_build_deck_pull_list_grouped_and_missing():
     assert simple_pull.missing_cards[0].card_name == "Card #99999999"
 
 
-def test_storage_page_right_click_and_undo_preserves_storage_position(tmp_path):
+def test_storage_page_right_click_and_undo_preserves_storage_position(pages):
     """R1-01: Right-clicking a specific slotted stack removes that exact stack in UI & backend, and Undo restores its slot."""
-    from src.core.changelog_manager import ChangelogManager
+    slots = [{"quantity": 1, "storage_location": "Trade Binder", "storage_position": p} for p in ("P1-S1", "P2-S4")]
+    pages.pm.save_collection(make("Binder Test", owned(1, *slots), storages=["Trade Binder"]), "binder.json")
 
-    mock_ui = MagicMock()
-    storage_module = import_with_module_mocks(
-        "src.ui.storage",
-        {"nicegui": mock_ui, "nicegui.ui": mock_ui},
-    )
+    def positions(col):
+        return sorted(e.storage_position for e in stacks(col) if e.storage_location == "Trade Binder")
 
-    isolated_changelog = ChangelogManager(str(tmp_path / "changelogs"))
-    bewd = ApiCard(
-        id=89631139,
-        name="Blue-Eyes White Dragon",
-        type="Normal Monster",
-        frameType="normal",
-        desc="...",
-        card_sets=[ApiCardSet(set_name="LOB", set_code="LOB-EN001", set_rarity="Ultra Rare")],
-    )
-    col = Collection(
-        name="Binder Test",
-        storage_definitions=[
-            StorageDefinition(name="Trade Binder", type="Binder", layout_type="binder", pages=10, rows=3, cols=3)
-        ],
-        cards=[],
-    )
-    CollectionEditor.apply_change(
-        col, bewd, "LOB-EN001", "Ultra Rare", "EN", 1, "Near Mint", True,
-        variant_id="v_bewd", mode="ADD", storage_location="Trade Binder", storage_position="P1-S1"
-    )
-    CollectionEditor.apply_change(
-        col, bewd, "LOB-EN001", "Ultra Rare", "EN", 1, "Near Mint", True,
-        variant_id="v_bewd", mode="ADD", storage_location="Trade Binder", storage_position="P2-S4"
-    )
-
-    with patch.object(storage_module, "persistence") as mock_pers, \
-         patch.object(storage_module, "config_manager") as mock_cfg, \
-         patch.object(storage_module, "changelog_manager", isolated_changelog), \
-         patch.object(storage_module, "ygo_service") as mock_ygo:
-        mock_pers.list_collections.return_value = ["binder_test.json"]
-        mock_pers.load_ui_state.return_value = {}
-        mock_cfg.get_language.return_value = "en"
-        mock_ygo._cards_cache = {"en": [bewd]}
-
-        page = storage_module.StoragePage()
-        page.state["current_collection"] = col
-        page.state["selected_collection_file"] = "binder_test.json"
-        page.state["current_storage"] = {"name": "Trade Binder", "layout_type": "binder", "pages": 10, "rows": 3, "cols": 3}
-        page.state["in_storage_only"] = True
-        page.schedule_save = MagicMock()
-        page.render_detail_grid = MagicMock()
-        page.render_detail_grid.refresh = MagicMock()
-        page.render_pagination_controls = MagicMock()
-        page.render_pagination_controls.refresh = MagicMock()
-        page.render_undo_button = MagicMock()
-        page.render_undo_button.refresh = MagicMock()
-
-        row_p1 = storage_module.StorageRow(
-            api_card=bewd, set_code="LOB-EN001", set_name="LOB", rarity="Ultra Rare",
-            image_url="", quantity=1, language="EN", condition="Near Mint", first_edition=True,
-            image_id=None, variant_id="v_bewd", storage_location="Trade Binder", storage_position="P1-S1",
-        )
-        row_p2 = storage_module.StorageRow(
-            api_card=bewd, set_code="LOB-EN001", set_name="LOB", rarity="Ultra Rare",
-            image_url="", quantity=1, language="EN", condition="Near Mint", first_edition=True,
-            image_id=None, variant_id="v_bewd", storage_location="Trade Binder", storage_position="P2-S4",
-        )
-        page.state["rows"] = [row_p1, row_p2]
-
-        # Right-click P2-S4: must remove P2-S4 (not P1-S1) in both backend and UI rows
-        asyncio.run(page.handle_right_click(None, row_p2))
-
-        backend_binder_positions = sorted(
-            e.storage_position
-            for e in col.cards[0].variants[0].entries
-            if e.storage_location == "Trade Binder"
-        )
-        assert backend_binder_positions == ["P1-S1"]
+    async def go():
+        page = (await pages.open("storage", "binder.json")).page
+        page.state.update(view="detail", in_storage_only=True,
+                          current_storage={"name": "Trade Binder", "type": "Box"})
+        await page.load_detail_rows()
+        clicked = next(r for r in page.state["rows"] if r.storage_position == "P2-S4")
+        await page.handle_right_click(None, clicked)
+        assert positions(page.state["current_collection"]) == ["P1-S1"]
         assert [r.storage_position for r in page.state["rows"]] == ["P1-S1"]
-
-        # Undo: must restore P2-S4 in both backend and UI rows. The undo is
-        # saved before it is marked done (#600); the save is mocked here.
-        from src.ui import save_conflict
-        with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-            asyncio.run(page.undo_last_action())
-
-        col = page.state["current_collection"]
-        backend_binder_positions_after_undo = sorted(
-            e.storage_position
-            for e in col.cards[0].variants[0].entries
-            if e.storage_location == "Trade Binder"
-        )
-        assert backend_binder_positions_after_undo == ["P1-S1", "P2-S4"]
+        await page.undo_last_action()
+        assert positions(page.state["current_collection"]) == ["P1-S1", "P2-S4"] == positions(pages.on_disk("binder.json"))
         assert sorted(r.storage_position for r in page.state["rows"]) == ["P1-S1", "P2-S4"]
 
+    asyncio.run(go())

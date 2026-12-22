@@ -28,32 +28,39 @@ class ChangelogManager:
         # Distinct log file for each collection file
         return os.path.join(self.data_dir, f"{safe_name}.log")
 
-    def log_change(self, collection_name: str, action_type: str, card_data: Dict[str, Any], quantity: int):
+    def log_change(self, collection_name: str, action_type: str, card_data: Dict[str, Any], quantity: int,
+                   stacks: Optional[List[Dict[str, Any]]] = None):
         """
         Logs a single change to the collection's changelog.
-        action_type: 'ADD' or 'REMOVE'
+        action_type: 'ADD', 'REMOVE' or 'EDIT' (same copies, other price, date or value)
         card_data: dict containing card identifiers and variant properties
+        stacks: the changed stacks before and after, so undo restores them exactly
+                (see ``src.services.undo_service.change_records``)
         """
-        self._write_entry(collection_name, {
+        entry = {
             "action": action_type,
             "quantity": quantity,
             "card_data": card_data,
             "type": "single"
-        })
+        }
+        if stacks:
+            entry["stacks"] = stacks
+        return self._write_entry(collection_name, entry)
 
     def log_batch_change(self, collection_name: str, description: str, changes: List[Dict[str, Any]]):
         """
         Logs a batch of changes as a single transaction.
         changes: List of dicts, each containing {'action':..., 'quantity':..., 'card_data':...}
         """
-        self._write_entry(collection_name, {
+        return self._write_entry(collection_name, {
             "action": "BATCH",
             "description": description,
             "changes": changes,
             "type": "batch"
         })
 
-    def _write_entry(self, collection_name: str, entry_data: Dict[str, Any], raise_errors: bool = False):
+    def _write_entry(self, collection_name: str, entry_data: Dict[str, Any], raise_errors: bool = False) -> int:
+        """Append one line and return its id."""
         filepath = self._get_filepath(collection_name)
         timestamp_ns = time.time_ns()
         entry_data['id'] = next(self._entry_ids)
@@ -74,6 +81,7 @@ class ChangelogManager:
             logger.error(f"Failed to log change for {collection_name}: {e}")
             if raise_errors:
                 raise
+        return entry_data['id']
 
     def get_last_change(self, collection_name: str) -> Optional[Dict[str, Any]]:
         """Returns the last change that has not been undone, or None."""
@@ -124,8 +132,11 @@ class ChangelogManager:
             effective.append(entry)
         return effective
 
-    def undo_last_change(self, collection_name: str) -> Optional[Dict[str, Any]]:
+    def undo_last_change(self, collection_name: str, expected_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
         """Mark the last effective change as undone and return it.
+
+        With ``expected_id``, only if the last change still is that one; otherwise
+        nothing is written and ``None`` is returned.
 
         Appends a compensating ``undo`` line (the original stays in the file)
         and records an ``undo`` entry in the audit history. The caller applies
@@ -136,6 +147,17 @@ class ChangelogManager:
             return None
 
         last_item = history[-1]
+        if expected_id is not None and last_item.get('id') != expected_id:
+            return None
+        return self._mark_undone(collection_name, last_item)
+
+    def undo_change(self, collection_name: str, change_id: int) -> Optional[Dict[str, Any]]:
+        """Mark one change as undone, wherever it is in the history; ``None`` if it
+        does not exist or was undone before."""
+        change = next((c for c in self.load_history(collection_name) if c.get('id') == change_id), None)
+        return self._mark_undone(collection_name, change) if change else None
+
+    def _mark_undone(self, collection_name: str, last_item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         marker = {
             "action": "UNDO",
             "type": "undo",

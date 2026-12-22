@@ -361,6 +361,7 @@ class VariantResolver:
             first_edition=record.first_edition,
             storage_location=record.storage_location,
             purchase_price=record.purchase_price,
+            priced_quantity=record.priced_quantity,
             market_value=record.market_value,
             purchase_date=record.purchase_date,
             source_line=record.source_line,

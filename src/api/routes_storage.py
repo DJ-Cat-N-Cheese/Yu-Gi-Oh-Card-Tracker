@@ -28,7 +28,7 @@ from src.services import collection_operations as ops
 from src.services import storage as storage_module
 from src.services.collection_editor import CollectionEditor
 
-router = make_router("storage")
+router = make_router("storage", common.revision_guard)
 
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 IMAGE_TYPES = {  # magic bytes -> extension

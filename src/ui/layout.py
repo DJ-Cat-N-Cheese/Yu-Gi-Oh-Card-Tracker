@@ -6,6 +6,7 @@ from nicegui import app, ui
 from src.core.audit import audit
 from src.services.auth_service import AUTH_REVISION_KEY, AUTH_SESSION_KEY
 from src.services.search_service import search_service
+from src.ui.save_conflict import unsaved_edits_banner
 from src.ui.theme import apply_theme
 
 NAV_ITEMS: List[Tuple[str, str]] = [
@@ -270,6 +271,7 @@ def create_layout(content_function):
     # pt-16 on phones keeps page titles clear of the floating menu button.
     with ui.column().classes('w-full items-start px-4 pt-16 pb-5 lg:px-8 lg:py-7'):
         _history_health_banner()
+        unsaved_edits_banner()
         content_function()
 
 

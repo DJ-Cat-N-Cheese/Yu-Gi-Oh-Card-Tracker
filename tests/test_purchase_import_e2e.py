@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from src.core.audit import audit
+from src.core.changelog_manager import ChangelogManager
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager
 from src.services import async_utils
@@ -67,7 +68,7 @@ def env(tmp_path, monkeypatch):
         (import_tools, "persistence", pm), (save_conflict, "persistence", pm),
         (import_tools, "purchases_service", purchases), (import_tools, "pricing_service", SimpleNamespace(history=history)),
         (import_tools, "ui", MagicMock()), (save_conflict, "ui", MagicMock()), (import_tools, "run", fake_run),
-        (async_utils, "run", fake_run), (import_tools, "changelog_manager", MagicMock()),
+        (async_utils, "run", fake_run), (import_tools, "changelog_manager", ChangelogManager(str(tmp_path / "changelogs"))),
     ):
         monkeypatch.setattr(module, name, value)
 
@@ -208,7 +209,7 @@ def test_order_is_recorded_or_undone_only_after_a_successful_save(env, monkeypat
 
     real_save = import_tools.save_collection_from_ui
 
-    async def failing_save(collection, filename):
+    async def failing_save(collection, filename, **kwargs):
         raise ValueError("disk full (test)")
 
     async def flow():
