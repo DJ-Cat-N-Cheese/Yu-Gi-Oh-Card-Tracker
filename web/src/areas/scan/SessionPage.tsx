@@ -258,8 +258,9 @@ function All({ save, session, items, target }: { save: ReturnType<typeof useSave
       {groups.length === 0 ? <Empty icon="search" title="No card matches" action={<Button onClick={clearFilters}>Clear filters</Button>} /> : (
         <>
           <div className="scan-select">
-            {look === "tiles" && <Button look="quiet" small aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>}
+            {/* First, because the other one is only there with pictures: the look may be known late, and then this one would move. */}
             <Button look="quiet" small onClick={() => select(new Set(groups.flatMap((group) => group.items.map(({ id }) => id))))}>Select all {shown}</Button>
+            {look === "tiles" && <Button look="quiet" small aria-pressed={selecting} onClick={() => (selecting ? stopSelecting() : setSelecting(true))}>{selecting ? "Done" : "Select"}</Button>}
             {isFiltered && <span className="small" role="status">{shown} of {cardsOf(items.length)}</span>}
           </div>
           <div className="scan-all">
