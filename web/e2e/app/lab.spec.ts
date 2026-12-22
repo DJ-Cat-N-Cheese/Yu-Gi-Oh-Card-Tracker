@@ -62,6 +62,32 @@ test("a picture, what the scanner makes of it, and keeping it with the right ans
   expect(kept).toBe("?card_id=1200&rotation=90");
 });
 
+test("card pictures are read again, once, with their progress, and damaged ones are named", async ({ page }) => {
+  const run = { id: "r1", kind: "scan_pictures", title: "Reading card pictures", step: null, done: 40, total: 12_000, counts: {}, error: null, can_cancel: true, started_at: null, ended_at: null };
+  let jobs: object[] = [];
+  let asked = 0;
+  await page.route("**/api/v1/jobs", (route) => route.fulfill({ json: { jobs } }));
+  await openLab(page, { unusable_pictures: null, unusable: [] });
+  const state = { available: true, message: "Scanner ready", references: 12_000, building: true, labelled: 2, cards: 0, cards_without_picture: 0, camera: true, benchmark: null };
+  await page.route("**/api/v1/scan/lab/index", (route) => {
+    asked += 1;
+    jobs = [{ ...run, state: "running" }];
+    return route.fulfill({ status: 202, json: state });
+  });
+  const section = page.getByRole("region", { name: "Card pictures to compare with" });
+  await section.getByRole("button", { name: "Read again" }).click();
+  await expect(section.getByText("40 of 12,000")).toBeVisible();
+  await section.locator("button[aria-busy=true]").click();
+  expect(asked).toBe(1);
+  jobs = [{ ...run, state: "done", done: 12_000, can_cancel: false, ended_at: "2026-01-02T10:00:00+00:00" }];
+  await openLab(page, { unusable_pictures: 1, unusable: [{ card_id: 1200, name: "Ashen Guardian", score: null }] });
+  await section.getByText("Damaged or empty (1)").click();
+  await expect(section.getByText("1200.jpg")).toBeVisible();
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  if (process.env["SHOTS"]) await page.screenshot({ path: `${process.env["SHOTS"]}/pictures.png`, fullPage: true });
+});
+
 test("without the scanner it says why, and the benchmark needs pictures", async ({ page }) => {
   await openLab(page, { available: false, message: "Photo scanning needs torch" });
   await expect(page.getByText("Photo scanning needs torch")).toBeVisible();

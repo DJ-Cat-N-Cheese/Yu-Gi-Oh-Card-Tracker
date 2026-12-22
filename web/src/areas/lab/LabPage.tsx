@@ -300,15 +300,24 @@ function LimitField({ limit: { name, label, low, high, step, value, default: usu
   );
 }
 
-function References({ lab: { references, building, cards, cards_without_picture: without } }: { lab: Schemas["LabState"] }) {
-  const again = useChange({ send: (_: null, once) => take(api.POST("/api/v1/scan/lab/index", { headers: once })), refreshes: ["scan"] });
+function References({ lab: { references, building, cards, cards_without_picture: without, unusable = [], unusable_pictures: damaged } }: { lab: Schemas["LabState"] }) {
+  const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === "scan_pictures");
+  const isBusy = job ? isRunning(job) : building;
+  const again = useChange({ send: (_: null, once) => take(api.POST("/api/v1/scan/lab/index", { headers: once })), refreshes: ["scan", "jobs"] });
   return (
     <section aria-labelledby="lab-references">
       <h2 id="lab-references">Card pictures to compare with</h2>
-      <p className="small">{references?.toLocaleString("en-US") ?? "Not loaded yet"}</p>
+      <p className="small">{(references ?? 0).toLocaleString("en-US")}</p>
       {without > 0 && <Note>{without.toLocaleString("en-US")} of {cards.toLocaleString("en-US")} cards have no picture here. The scanner can find them only by their text.</Note>}
       <NotSavedNote change={again} />
-      <div className="lab-line"><Button busy={again.busy || building} onClick={() => again.run(null)}>Read again</Button></div>
+      <div className="lab-line"><Button busy={again.busy || isBusy} disabled={!references} onClick={() => again.run(null)}>Read again</Button></div>
+      {job && <JobStatus job={job} />}
+      {!isBusy && damaged === 0 && <Note kind="good">The scanner can use all of them.</Note>}
+      {!isBusy && !!damaged && (
+        <Fold title={`Damaged or empty (${damaged.toLocaleString("en-US")})`}>
+          <List label="Damaged or empty">{unusable.map(({ card_id, name }) => <Row key={card_id} title={name} detail={`${card_id}.jpg`} />)}</List>
+        </Fold>
+      )}
     </section>
   );
 }
