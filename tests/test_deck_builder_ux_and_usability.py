@@ -668,7 +668,8 @@ def test_r1_03_main_deck_mutations_invalidate_stale_test_hand_state():
         # 5. Creating a new deck clears test_hand_state
         page.new_test_hand(seed=14)
         assert page.state["test_hand_state"] is not None
-        asyncio.run(page.create_new_deck("FreshDeck"))
+        page._add_deck = AsyncMock(return_value="FreshDeck.ydk")
+        assert asyncio.run(page.create_new_deck("FreshDeck"))
         assert page.state["test_hand_state"] is None
 
 
