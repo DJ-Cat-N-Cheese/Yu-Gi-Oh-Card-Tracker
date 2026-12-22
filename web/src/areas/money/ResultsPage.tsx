@@ -126,6 +126,9 @@ function Panels({ results: { totals, lines }, scope }: { results: Results; scope
   const cards = lines.filter(({ key }) => key === "single" || key === "opened").filter(({ copies_held: held }) => held > 0);
   const known = cards.flatMap(({ held_value: value }) => (value === null ? [] : [value]));
   const fees = totals.sale_fees;
+  const unpriced = cards.reduce((all, line) => all + line.unknown.value_held, 0);
+  const cardValue: Figure = { value: cards.length > 0 && known.length === 0 ? null : sum(known), marks: known.length > 0 && unpriced > 0 ? [`${number(unpriced)} without a price today`] : [] };
+  const sealedValue = sealed && figuresOf(sealed, "held")[1];
   return (
     <div className="money-panels">
       <section aria-labelledby="money-flow">
@@ -140,8 +143,8 @@ function Panels({ results: { totals, lines }, scope }: { results: Results; scope
         <h2 id="money-held">Value you still hold</h2>
         <p className={totals.held_value === null ? "money-big money-unknown" : "money-big"}>{amount(totals.held_value)}</p>
         <dl>
-          <div><dt>Cards</dt><dd>{amount(cards.length > 0 && known.length === 0 ? null : sum(known))}</dd></div>
-          {sealed && sealed.copies_held + sealed.packs_left > 0 && <div><dt>Sealed products and closed packs</dt><dd>{amount(sealed.held_value)}</dd></div>}
+          <div><dt>Cards<Marks of={cardValue} /></dt><dd>{amount(cardValue.value)}</dd></div>
+          {sealed && sealedValue && sealed.copies_held + sealed.packs_left > 0 && <div><dt>Sealed products and closed packs<Marks of={sealedValue} /></dt><dd>{amount(sealedValue.value)}</dd></div>}
         </dl>
       </section>
     </div>
@@ -161,8 +164,8 @@ function Sentence({ totals, scope }: { totals: ResultLine; scope: Scope }) {
   const lost = totals.lost_result;
   return (
     <p>
-      {result === undefined ? "Nothing was sold in this time." : result === null ? "What the sales of this time earned is not known: nobody recorded what these cards had cost." : isZero(result) ? "Sales of this time brought in exactly what these cards had cost." : (
-        <>Sales of this time earned <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))} {Number(result) > 0 ? "more" : "less"}</b> than these cards had cost{marks.length > 0 && ", as far as both are known"}.</>
+      {result === undefined ? "Nothing was sold in this time." : result === null ? `What the sales of this time earned is not known: ${totals.unknown.copies_sold >= totals.copies_sold ? "nobody recorded what these cards had cost" : "an exchange rate is missing"}.` : isZero(result) ? "Sales of this time brought in exactly what these cards had cost." : (
+        <>Sales of this time {Number(result) > 0 ? "earned" : "brought in"} <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))} {Number(result) > 0 ? "more" : "less"}</b> than these cards had cost{marks.length > 0 && ", as far as both are known"}.</>
       )}
       {lost === null ? " What was lost or damaged had no known cost." : !isZero(lost) && <> Lost, damaged or never arrived: <b className={lookOf(lost)}>{signed(lost)}</b>.</>}
       {" "}What you still hold belongs to no time.
