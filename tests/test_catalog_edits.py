@@ -134,6 +134,30 @@ def test_a_printing_stays_although_the_collection_has_another_id_for_it(hand):
         run(hand.edits.undo(edit))
 
 
+@pytest.mark.parametrize("variant_id, image, stays", [
+    ("old", None, False), ("old", 1, False),  # the printing that was there before, by its id
+    ("made-by-the-page", None, False), ("made-by-the-page", 1, False),  # and by its artwork, the first one of the card
+    ("new", 77, True), ("made-by-the-page", 77, True),
+])
+def test_a_new_artwork_goes_unless_a_collection_has_it(hand, variant_id, image, stays):
+    from src.core.models import CollectionCard, CollectionEntry, CollectionVariant
+
+    old = next(s for s in _view(hand.service)[1]["card_sets"] if s["set_code"] == "BET-001")
+    before = _view(hand.service)
+    edit = hand.do("artwork as new")
+    new = next(s for s in _view(hand.service)[1]["card_sets"] if s["set_code"] == "BET-001" and s["card_image_id"] == 77)
+    assert (new["set_rarity"], old["variant_id"]) == (old["set_rarity"], hand.printing(1, "BET-001"))
+    hand.env.owned.printings.add(CollectionCard(card_id=1, name="First Dragon", variants=[CollectionVariant(
+        variant_id={"old": old["variant_id"], "new": new["variant_id"]}.get(variant_id, variant_id), set_code="BET-001", rarity=old["set_rarity"],
+        image_id=image, entries=[CollectionEntry(quantity=1)])]))
+    if stays:
+        with pytest.raises(EditRefused, match="a collection has copies"):
+            run(hand.edits.undo(edit))
+    else:
+        run(hand.edits.undo(edit))
+        assert _view(hand.service) == before
+
+
 def test_nothing_changed_is_nothing_to_undo(hand):
     assert run(hand.edits.change("en", "same", lambda: hand.service.update_card_fields(1, {"name": "First Dragon"})))[1] is None
 
