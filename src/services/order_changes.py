@@ -48,7 +48,7 @@ from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import CardInput, check_language, code_language, in_language
 from src.services.sellers import same_seller
 from src.services.stack_history import (
-    Stack, as_named_now, certain_copies, changes_of, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, without_undone,
+    Stack, as_named_now, certain_copies, changes_of, departures, moment_of, only_cards, own_copies_only, printing_now, refilled, renames, without_undone,
 )
 
 NAME = "change order"
@@ -748,8 +748,9 @@ class _Work:
         return out
 
     def _file(self, part: Mapping[str, Any], row: Mapping[str, Any]) -> str:
-        """Its name today."""
-        name = part["collection"]
+        """Its name today. Its old name can be another collection's by now."""
+        departures.read()
+        name = departures.file_now(part["collection"], moment_of(row["at"]))
         if name in self.service.operations.store.list_collections() or part.get("id") != row["id"]:
             return name
         try:

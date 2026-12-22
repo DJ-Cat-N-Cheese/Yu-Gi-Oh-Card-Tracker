@@ -154,21 +154,27 @@ def test_a_copy_that_was_moved_with_others_is_asked_about(imports, order, api): 
     assert stacks(imports) == before
 
 
-def test_what_happened_before_a_collection_was_renamed_counts(imports, order, api, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("others", [False, True])
+def test_what_happened_before_a_collection_was_renamed_counts(imports, order, api, monkeypatch, others):  # noqa: F811
     monkeypatch.setattr("src.core.changelog_manager.changelog_manager", imports.operations.changelog)
     collection = imports.store.load_collection("main.json")
     [knight] = [v.entries for c in collection.cards for v in c.variants if v.set_code == "TLK-EN004"]
     mine = knight[0].model_copy(update={"storage_location": "Box"})  # both were moved
     knight[:] = [mine]
     imports.store.save_collection(collection, "main.json")
-    knight.append(mine.model_copy(update={"storage_location": "New", "quantity": 5}))  # and others took their place
-    imports.store.save_collection(collection, "main.json")
+    if others:  # took their place
+        knight.append(mine.model_copy(update={"storage_location": "New", "quantity": 5}))
+        imports.store.save_collection(collection, "main.json")
     imports.store.rename_collection("main.json", "between.json")
     imports.store.rename_collection("between.json", "other.json")
     imports.store.save_collection(Collection(name="Another"), "main.json")  # not meant
     preview = look(api, {"do": "remove", "line": "Lonely Knight"})
     words = " ".join(preview["steps"][0]["words"])
-    assert preview["questions"] or ("Box in other" in words and "New in other" not in words)
+    if others:
+        assert {c["words"] for c in preview["questions"][0]["choices"]} == {
+            "2 in Box in other (EN, Excellent)", "5 in New in other (EN, Excellent)", "None: leave the collection as it is"}
+    else:
+        assert preview["questions"] == [] and "2 copies come out of Box in other" in words
 
 
 def test_an_order_can_be_changed_after_its_collection_was_deleted(imports, order, api, monkeypatch):  # noqa: F811
