@@ -4,7 +4,7 @@ import { type ReactNode, type RefObject, useCallback, useRef, useState } from "r
 
 import { Icon } from "../Icon";
 import { catchFocus, useKeepFocus, yieldFocus } from "./keepFocus";
-import { focusAfter } from "./opener";
+import { focusAfter, isByTouch } from "./opener";
 
 export interface WindowProps {
   title: string;
@@ -49,8 +49,8 @@ export function Window(props: WindowProps) {
     },
   };
   const focus = {
-    // On touch the window itself takes the focus, so that the keyboard does not jump up.
-    initialFocus: (by: string) => (by === "touch" ? popup.current : (firstField(popup) ?? popup.current)),
+    // On touch the window itself takes the focus, so that the keyboard does not jump up; not where somebody came to type.
+    initialFocus: () => (isByTouch() && !props.bare ? popup.current : (firstField(popup) ?? popup.current)),
     finalFocus: () => focusAfter(opener),
   };
   const className = wide ? `dialog dialog--${wide === "full" ? "full" : "wide"}` : "dialog";

@@ -76,7 +76,7 @@ export function Component() {
   }
   if (!library || !result) return <Page title={title}><Loading lines={8} label="Loading your cards" /></Page>;
   const collection = library.collection;
-  const noCards = <Empty icon="cards" title="No cards yet" action={<ButtonLink look="main" to="/add">Add by hand</ButtonLink>} />;
+  const noCards = <Empty icon="cards" title="No cards yet" action={<ButtonLink look="main" to="/add">Add cards</ButtonLink>} />;
   const hasCards = library.stacks.printing.length > 0;
   if (hasCards && !hadCards) setHadCards(true);
   // The line of the last card of all stays until its change is finished.
@@ -86,7 +86,7 @@ export function Component() {
   const isFiltered = filter.text.trim() !== "" || activeFilters(filter).length > 0;
   const shown = beside || all ? rows : Math.min(rows, FEW);
   return (
-    <Page title={title} isOld={isOld} intro={<>Of <b>{collectionName(file)}</b></>} actions={<div className="add-top"><ButtonLink to="/add"><Icon name="plus" />Add by hand</ButtonLink><MenuButton label="More" entries={[undo]} /></div>}>
+    <Page title={title} isOld={isOld} intro={<>Of <b>{collectionName(file)}</b></>} actions={<div className="add-top"><ButtonLink to="/add"><Icon name="plus" />Add or remove</ButtonLink><MenuButton label="More" entries={[undo]} /></div>}>
       <div className="add-bar">
         <SearchInput label="Search these cards" value={typed} onChange={search} />
         <Chips label="Filters">{filters.chips}</Chips>

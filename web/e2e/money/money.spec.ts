@@ -1,7 +1,7 @@
 import { expect as plain, type Locator, type Page, type Route } from "@playwright/test";
 
 import type { components } from "../../src/api/schema";
-import { expectAccessible, expectNoSidewaysScroll, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, later, makeCollection, openSignedIn, ownPreferences, signIn } from "../app/helpers";
 import { test } from "../quiet";
 import { entriesOf, entryOf, line, list, message, ownName, product, record, row, send } from "./helpers";
 
@@ -49,6 +49,24 @@ async function copiesIn(page: Page, file: string): Promise<number> {
   const { cards } = await send<{ cards: { variants: { entries: { quantity: number }[] }[] }[] }>(page, "GET", `/collections/${encodeURIComponent(file)}`);
   return cards.flatMap(({ variants }) => variants.flatMap(({ entries }) => entries)).reduce((sum, { quantity }) => sum + quantity, 0);
 }
+
+test("the window for a new entry stays in its place when the cards arrive", async ({ page }) => {
+  const arrives = later();
+  await page.route("**/api/v1/app/vocabulary", async (route) => {
+    await arrives.promise;
+    return route.continue();
+  });
+  await open(page, ownName("Nobody"));
+  await button(page, "Add entry").click();
+  const window = dialog(page, "Add entry");
+  await expect(window.getByRole("status")).toContainText("Loading the cards");
+  await page.waitForTimeout(500); // the window has come in
+  const sold = window.getByRole("radio", { name: "Sold", exact: true });
+  const before = await sold.boundingBox();
+  arrives.resolve();
+  await expect(window.getByRole("combobox", { name: "Card", exact: true })).toBeVisible();
+  expect(await sold.boundingBox()).toEqual(before);
+});
 
 test("a purchase is written, opened, and taken back", async ({ page }) => {
   const shop = ownName("Shop");
@@ -332,9 +350,21 @@ for (const next of ["Try again", "Save sale"] as const) {
   test(`a sale whose answer was lost is not taken for one of another device, and ${next} saves it once`, async ({ page }) => {
     const { file, buyer, window } = await onlyCopy(page, CARDS[next]);
     await loseFirstAnswer(page);
+    // What can be sold is just being loaded again when the sale is sent, and the answer already knows of the sale.
+    const isSold = later();
+    const options = "**/api/v1/money/sale-options?*";
+    await page.route(options, async (route) => {
+      await isSold.promise;
+      return route.continue();
+    });
+    const asked = page.waitForRequest(options);
+    await record(page, { type: "expense", date: "2026-02-13", counterparty: ownName("Post"), lines: [{ label: "Sleeves", quantity: 1, amount: "1.00" }] });
+    const loading = await asked;
     await button(window, "Save sale").click();
     await expect(button(window, "Try again")).toBeVisible();
     expect(await copiesIn(page, file)).toBe(0);
+    isSold.resolve();
+    await loading.response();
     await page.waitForTimeout(1000); // what is left is loaded again
     await expect(window).not.toContainText("changed meanwhile");
     await button(window, next).click();
@@ -428,12 +458,18 @@ test("deleting a sale says that its card stays out of the collection", async ({ 
   await expect(row(page, /^Sold/)).toBeVisible();
 });
 
+/** The rarer way: what the seller sent stands under Change order. */
+async function editOrder(page: Page, place: Page | Locator): Promise<void> {
+  await button(place, "More for this entry").click();
+  await page.getByRole("menuitem", { name: /^Edit/ }).click();
+}
+
 test("an order is corrected, and never over a change from another device", async ({ page }) => {
   const shop = ownName("Shop");
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 2, "14.40"), line(4, 1, "28.50")], extras: [{ kind: "fee", amount: "0.40", note: "trustee" }] });
   await open(page, shop);
   await row(page, shop).click();
-  await button(list(page), "Edit").click();
+  await editOrder(page, list(page));
   const window = dialog(page, "Edit order");
   await window.getByRole("button", { name: "Change Hollow Dragon 4" }).click();
   await window.getByLabel("Paid", { exact: true }).fill("20.00");
@@ -466,7 +502,7 @@ test("of two changes to the same order, mine is saved only after both were shown
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(3, 2, "14.40")] });
   await open(page, shop);
   await row(page, shop).click();
-  await button(list(page), "Edit").click();
+  await editOrder(page, list(page));
   const window = dialog(page, "Edit order");
   await window.getByText("More", { exact: true }).click();
   await window.getByLabel("Notes").fill("Mine");
@@ -491,7 +527,7 @@ test("the choice after a change from another device is free of the bar and has t
   const shop = ownName("Shop");
   const id = await record(page, { type: "buy", counterparty: shop, reference: ownName("no"), lines: [line(3, 2, "14.40"), line(4, 1, "28.50")] });
   await page.goto(`/money/purchases/${id}`);
-  await button(page, "Edit").click();
+  await editOrder(page, page);
   const window = dialog(page, "Edit order");
   await window.getByLabel("Seller").fill("My name for it");
   await window.getByLabel("Ordered").fill("30.10.2026");
@@ -536,7 +572,7 @@ for (const place of ["list", "page"] as const) {
       await open(page, shop);
       await row(page, shop).click();
     }
-    await button(page.getByRole("main"), "Edit").click();
+    await editOrder(page, page.getByRole("main"));
     const window = dialog(page, "Edit order");
     await window.getByLabel("Seller").fill("Mine");
     await send(page, "DELETE", `/purchases/${id}?remove_cards=false&release_sales=true`);
@@ -624,7 +660,7 @@ test("deleting an order: its sales stay, and an opened product is in the way", a
   await send(page, "DELETE", `/openings/${opening.id}`); // or the cards of the scan tests go into this product
 });
 
-test("ordered copies arrive, and one that was not sent brings money back", async ({ page }) => {
+test("ordered copies arrive, and one that got lost on the way brings money back", async ({ page }) => {
   const shop = ownName("Shop"); // cards that no scan test shows: Review asks about cards that are on the way
   const id = await record(page, { type: "buy", counterparty: shop, lines: [line(147, 2, "8.00", { expected: 2 }), line(148, 1, "3.00", { expected: 1 })] });
   await open(page, shop);
@@ -649,7 +685,7 @@ test("ordered copies arrive, and one that was not sent brings money back", async
   const wrong = dialog(page, "Something went wrong");
   await wrong.getByLabel("Money back, if any").fill("3");
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Not sent:/)).toBeVisible();
+  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
   await expect.poll(async () => (await entryOf(page, id)).not_received).toBe(0);
   expect((await entryOf(page, id)).on_the_way).toBe(0);
 });
@@ -684,7 +720,7 @@ test("right after an arrival, what went wrong is asked about the item that is st
   const wrong = await somethingWrong(page);
   await expect(chosen(wrong)).toContainText(/8$/);
   await button(wrong, "Save").click();
-  await expect(message(page).getByText(/^Not sent:/)).toBeVisible();
+  await expect(message(page).getByText(/^Did not arrive:/)).toBeVisible();
   expect(await neverCame(page, id)).toEqual([0, 1]);
 });
 

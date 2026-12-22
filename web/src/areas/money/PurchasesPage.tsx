@@ -4,6 +4,7 @@ import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-quer
 import { type FormEvent, useId, useState } from "react";
 import { useNavigate } from "react-router";
 
+import { productsQuery } from "../../data/products";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
 import { Dialog } from "../../ui/Dialog";
@@ -18,7 +19,7 @@ import { useAddressText } from "../../ui/useAddressText";
 import { fieldsReady } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
 import { Banners } from "./Banners";
-import { entriesQuery, type Entry, type Filter, isTold, productsQuery, reasonOf, type Schemas, sellersQuery, type Show, SHOWS } from "./data";
+import { entriesQuery, type Entry, type Filter, isTold, reasonOf, type Schemas, sellersQuery, type Show, SHOWS } from "./data";
 import { EntryForm } from "./EntryForm";
 import { EntryItem } from "./EntryItem";
 import { OldOrdersNote } from "./OldOrders";

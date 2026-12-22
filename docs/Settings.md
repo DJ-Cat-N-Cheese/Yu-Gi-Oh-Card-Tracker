@@ -182,7 +182,7 @@ The old files stay as they are.
 | --- | --- |
 | **`data/ui_state.json`** | |
 | Last collection (`collection_selected_file`, `last_collection`, `bulk_selected_collection`, `storage_selected_file`, `deck_builder_last_collection`, `import_last_collection`) | Taken over. There is one open collection now; the first of these that still exists counts |
-| New cards on Bulk Add: language, condition, 1st edition, storage | Taken over for Add by hand. If no language was chosen, the language of the card database counts, as before |
+| New cards on Bulk Add: language, condition, 1st edition, storage | Taken over for Add or remove. If no language was chosen, the language of the card database counts, as before |
 | Collection: only owned, cards or printings, pictures or list, order | Taken over |
 | Order on Bulk Add (both sides), in a storage, of the storages, in the deck search | Taken over. "Newest" was the newest card, now "Release date" |
 | Card editor: order, pictures or list | Taken over for the printings in the card catalog |

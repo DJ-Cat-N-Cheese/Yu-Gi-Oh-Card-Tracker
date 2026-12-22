@@ -7,6 +7,7 @@
 .money-check { max-width: 720px; }
 .money-form > div[role="alert"]:empty, .money-check > div[role="alert"]:empty, .money-entry > div[role="alert"]:empty { display: none; }
 .money-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.money-waits .loading { flex: 1; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
 .money-three { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr)); gap: 14px; }
 .money-buttons, .money-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .money-actions > .btn { flex: none; }
@@ -56,6 +57,8 @@
 .money-large b { font-size: var(--t-bigp); font-weight: var(--w-title); font-variant-numeric: tabular-nums; }
 
 /* The form */
+.money-answers { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.money-outcome { display: grid; gap: 10px; padding: 14px 16px; border-radius: var(--r2); background: var(--up2); }
 .money-items { display: grid; gap: 10px; }
 .money-editing { display: grid; gap: 14px; }
 .money-editing:not(:only-child):has(+ *, .money-buttons) { padding-bottom: 12px; border-bottom: 1px solid var(--line); }

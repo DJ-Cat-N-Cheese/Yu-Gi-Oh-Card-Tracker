@@ -26,6 +26,9 @@ from src.services.importers.models import (
 )
 
 
+_LETTERS = re.compile(r"[A-Z0-9]+-([A-Z]+)\d+$")
+
+
 def _variant_image_id(card: ApiCard, card_set: ApiCardSet) -> Optional[int]:
     if card_set.image_id is not None:
         return card_set.image_id
@@ -251,11 +254,14 @@ class VariantResolver:
         number: str,
         language: str,
         name_hint: Optional[str] = None,
+        said: bool = False,
     ) -> List[Tuple[ApiCard, ApiCardSet]]:
         """
         Resolve (set_prefix, card_number) when no region prefix was embedded in the input.
         Checks 2-letter, 1-letter legacy, and 0-letter neutral formats cleanly without cross-era collisions.
         Within one format the code of the language counts, the English one only if the catalog does not have it.
+        ``said``: the source names the language. Then a code of a third one (BLCR-G052 for an English card) is not meant, if
+        another code of that card fits. An English code stays, because it also stands for languages the catalog does not list.
         """
         pref = prefix.strip().upper()
         num = number.strip().upper()
@@ -280,6 +286,11 @@ class VariantResolver:
         # The name of one of them exactly: the others only share a word with it (LOB-003 and LOB-E003 can be two cards).
         exact = [hit for hit in all_hits if name_hint and normalize_card_name(hit[0].name) == normalize_card_name(name_hint)]
         all_hits = exact or all_hits
+        if said:
+            meant = [hit for hit in all_hits if (code := _LETTERS.match(hit[1].set_code.strip().upper())) is None
+                     or REGION_TO_LANGUAGE_MAP.get(code[1], lang) in (lang, "EN")]
+            fits = {card.id for card, _ in meant}
+            all_hits = [hit for hit in all_hits if hit in meant or hit[0].id not in fits]
         # Letters that name no language, such as SDK-A034, are a printing of their own as well.
         other = re.compile(rf"{re.escape(pref)}-([A-Z]+){re.escape(num)}")
         for card in {c.id: c for c, _ in all_hits}.values():
@@ -482,6 +493,7 @@ class VariantResolver:
                     record.card_number,
                     record.language,
                     name_hint=record.name,
+                    said=record.language_said,
                 )
             elif record.set_name and record.card_number:
                 inferred_prefix = self.infer_set_prefix(set_name=record.set_name)
@@ -491,6 +503,7 @@ class VariantResolver:
                         record.card_number,
                         record.language,
                         name_hint=record.name,
+                        said=record.language_said,
                     )
 
             # Fallback to multilingual normalized card name lookup

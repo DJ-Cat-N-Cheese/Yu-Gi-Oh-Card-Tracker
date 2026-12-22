@@ -130,7 +130,7 @@ function useClock(messages: readonly Message[], viewport: RefObject<HTMLDivEleme
     let before = Date.now();
     const timer = setInterval(() => {
       const now = Date.now();
-      const passed = now - before;
+      const passed = Math.min(now - before, 2 * TICK_MS); // while the page stood still nobody saw the message
       before = now;
       const list = viewport.current;
       if (document.hidden || now - typedAt.current < TYPING_MS || list?.contains(document.activeElement) || list?.querySelector(".toast:hover")) return;

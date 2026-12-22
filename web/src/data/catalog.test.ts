@@ -1,6 +1,7 @@
 import { expect, test } from "vitest";
 
-import { wholeCatalog } from "./catalog";
+import { ApiError } from "../api/errors";
+import { isReplaced, wholeCatalog } from "./catalog";
 import { idOfPrinting, printingWithId } from "./library";
 import { testLibrary, testSources } from "./testLibrary";
 
@@ -16,6 +17,14 @@ test("the last whole catalog stays until cards, printings and prices of the new 
   }
   expect(wholeCatalog(old, next)).toEqual(next);
   expect(wholeCatalog(old, { ...next, prices: "failed" })).toEqual({ ...next, prices: "failed" });
+});
+
+test("a part whose version ended has not failed until the manifest was read again", () => {
+  const ended = { error: new ApiError(404, { code: "version_changed" }), errorUpdatedAt: 20 };
+  expect(isReplaced(ended, { error: null, dataUpdatedAt: 10 })).toBe(true);
+  expect(isReplaced(ended, { error: null, dataUpdatedAt: 30 })).toBe(false); // the new manifest names it again
+  expect(isReplaced(ended, { error: new Error("no answer"), dataUpdatedAt: 10 })).toBe(false);
+  expect(isReplaced({ ...ended, error: new ApiError(500, undefined) }, { error: null, dataUpdatedAt: 10 })).toBe(false);
 });
 
 test("a printing is found by its id, wherever it stands by then", () => {

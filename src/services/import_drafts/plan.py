@@ -55,8 +55,10 @@ class Money:
     articles: int = 0  # every row with a price, left-out rows included
     unknown_price_rows: int = 0
     other_currency_rows: int = 0  # not in the sums, which are in the currency of the order
-    extras: int = 0
+    extras: int = 0  # shipping and fees
+    others: int = 0  # tips and other amounts
     total: int = 0
+    ordered_total: Optional[int] = None  # before anything was changed; None: a price is missing
     left_out: int = 0
     not_received: int = 0
     refunded: int = 0
@@ -506,17 +508,19 @@ def _share(total: int, plans: List[RowPlan]) -> None:
 def _money(draft: Draft, rows: List[RowPlan]) -> Money:
     """Totals, and each row's share of shipping and fees by the ledger's own rule."""
     order, out = draft.order, Money()
+    rows = [p for p in rows if not (p.row.added and p.row.excluded)]  # taken back: the document does not name it either
     foreign = [p for p in rows if p.row.unit_currency not in (None, order.currency)]
     own = [p for p in rows if p.row.kind != "storage" and p.row.unit_currency in (None, order.currency)]
     priced = [p for p in own if p.row.line_amount is not None]
     out.unknown_price_rows, out.other_currency_rows = len(own) - len(priced), len(foreign)
-    out.extras = order.shipping + order.fees
+    out.extras, out.others = order.shipping + order.fees, order.other_costs
     amounts = [p.row.line_amount for p in priced]
     if priced and not out.unknown_price_rows and not foreign:  # the ledger spreads them only once every price is known
+        # Tips and other amounts are about what is kept. A row left out takes only its part of the postage and fees with it.
         _share(out.extras, priced)
         kept, gone = [p for p in priced if not p.row.excluded], [p for p in priced if p.row.excluded]
-        if kept and gone:  # the ledger will not see the rows left out: spread the rest as it will do
-            _share(out.extras - sum(p.extras for p in gone), kept)
+        if kept and (gone or out.others):  # the ledger will not see the rows left out: spread the rest as it will do
+            _share(out.extras + out.others - sum(p.extras for p in gone), kept)
     for plan in priced:
         row = plan.row
         if row.lost and row.quantity:
@@ -526,12 +530,16 @@ def _money(draft: Draft, rows: List[RowPlan]) -> Money:
         if row.excluded:
             out.left_out += plan.cost
     out.articles = sum(amounts)
-    out.total = out.articles + out.extras
-    out.refunded = sum(p.row.refunded or 0 for p in rows if not p.row.excluded)
+    out.total = out.articles + out.extras + out.others
+    out.refunded = sum(p.row.refunded or 0 for p in rows if not p.row.excluded) + order.came_back
+    # The totals of the document are about what had been ordered, not about what came.
+    ordered = [p.row.ordered_amount for p in own]
+    articles = sum(amount or 0 for amount in ordered)
+    out.ordered_total = None if None in ordered or foreign else articles + out.extras
     if order.stated_articles is not None:
-        out.difference = order.stated_articles - out.articles
+        out.difference = order.stated_articles - articles
     if order.stated_total is not None and not out.difference:
-        out.difference = order.stated_total - out.total
+        out.difference = order.stated_total - articles - out.extras
     out.adds_up = None if out.difference is None else out.difference == 0 and not out.unknown_price_rows and not foreign
     return out
 
@@ -588,7 +596,7 @@ def make_plan(draft: Draft, state: State) -> Plan:
     saves.removed_stacks = len(removals)
     storages = _new_storages(planner, rows)
     saves.new_storages = len(storages)
-    block = _block_reason(draft, state, planner, counts, saves, rows)
+    block = _block_reason(draft, state, planner, counts, saves, rows, money)
     # First what is saved, then the rates it is converted with, so that a refusal can name what changed.
     digest = "".join(hashlib.sha256(json.dumps(part).encode()).hexdigest()[:BASE_PART] for part in (
         [[p.row.id, p.status, p.reason, p.before, p.after, p.storage, p.product.model_dump(mode="json") if p.product else None]
@@ -673,7 +681,7 @@ def _rates_used(draft: Draft, rows: List[RowPlan]) -> List[RateUse]:
 
 
 def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[str, int],
-                  saves: Saves, rows: List[RowPlan]) -> Optional[str]:
+                  saves: Saves, rows: List[RowPlan], money: Money) -> Optional[str]:
     options, order = draft.options, draft.order
     if draft.state == "committed":
         return "This import was already saved."
@@ -708,6 +716,12 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
             return "Enter the date of the purchase."
         if len(draft.rows) - saves.left_out > MAX_PURCHASE_ROWS:
             return f"A purchase can have {MAX_PURCHASE_ROWS} rows at most; leave rows out or split the file."
+        if order.came_back and any(p.row.line_amount is None for p in rows if not p.row.excluded and p.row.kind in ("card", "sealed", "accessory")):
+            return "Enter the missing prices first: nobody can say yet for which cards the money came back."
+        if money.total - money.left_out < money.refunded:
+            return "More money came back than was paid."
+        if any(day and day < order.date for day in (*(one.date for one in order.amounts), *(p.row.refunded_on for p in rows if p.row.refunded))):
+            return "Money came back, or a tip was paid, before the day of the order. Correct one of the dates."
         if order.unclear:
             return f"Enter the {' and the '.join(order.unclear)}: the document cannot be read for certain."
     elif not options.arrived:

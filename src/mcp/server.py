@@ -42,7 +42,8 @@ identify printings by set_code and rarity (or variant_id); ask the user before a
 DESTRUCTIVE and before bulk changes; cite the source of every price you record; after a change,
 report what changed, read the warnings to the user, and use `undo` of the answer to take it back.
 Lists come in pages: `total` counts all, `next_offset` or offset gets more. Bought cards: import_start for
-an order file, import_order for the confirmation of another shop, opening_start and opening_add_card for what comes out of a box, ledger_record for a sale.
+an order file, import_order for the confirmation of another shop, opening_start and opening_add_card for what comes out of a box, ledger_record for a sale,
+purchases_change for what a seller writes about an order later.
 Something has to be decided or confirmed by the user: say what, do not guess. Tools that need a newer OpenYuGi say so clearly.
 request_id: a new id of your own for every change. If the answer got lost, repeat the call with the same id: it is not made twice.
 revision: from what you read; a change is refused if somebody else changed it since. language: of the card database (en, de, ...).
@@ -486,8 +487,8 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         condition: Optional[str] = None,
         first_edition: Optional[bool] = None,
     ) -> Dict[str, Any]:
-        """DESTRUCTIVE: remove copies of a card from a collection (all copies matching the filters; with no
-        filters, every copy of the card). Confirm with the user first."""
+        """DESTRUCTIVE: remove ALL copies of a card that match the filters (none: every copy). For fewer:
+        collection_batch, op remove with quantity. Ask the user first."""
         params = {"variant_id": variant_id, "set_code": set_code, "rarity": rarity, "language": language,
                   "condition": condition, "first_edition": first_edition}
         r = await call("DELETE", f"/collections/{seg(collection)}/cards/{seg(card_id)}", params=params)
@@ -916,14 +917,16 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
     @tool(destructive=True, needs=("DELETE", "/ledger/transactions/{transaction_id}", LEDGER))
     async def ledger_remove(
         transaction_id: str,
-        with_cards: Annotated[bool, Field(description="Of a purchase: also take the cards it added out of the collection, where that is certain")] = False,
+        with_cards: Annotated[bool, Field(description="Of a purchase: also take the cards it brought out of the collection, unless sold or uncertain")] = False,
         request_id: REQUEST_ID = None,
     ) -> Dict[str, Any]:
         """DESTRUCTIVE: remove a transaction. The collection stays as it is, unless with_cards; to take back a sale with its cards,
         use undo_apply. Refused while sales or openings use its copies. Ask the user first."""
         if with_cards:
             r = await call("DELETE", f"/purchases/{seg(transaction_id)}", params={"remove_cards": True}, request_id=request_id)
-            return changed(r, f"Removed {transaction_id} with its cards")
+            removed = sum(r.data["cards_removed"].values())
+            return changed(r, f"Removed {transaction_id} and {removed} of its cards" if removed else f"Removed {transaction_id}; no card left a collection",
+                           cards_removed=r.data["cards_removed"])
         r = await call("DELETE", f"/ledger/transactions/{seg(transaction_id)}", request_id=request_id)
         return changed(r, f"Removed {transaction_id}")
 
@@ -941,7 +944,7 @@ def build_server(api: OpenYuGiApi, *, output_dir: Optional[str] = None) -> MCPSe
         chosen = (line["link"].get("into") for line in order["lines"] if lines is None or lines.get(line["id"]))
         into = collection or next((name for name in chosen if name), None)
         r = await call("POST", f"/money/entries/{seg(transaction_id)}/arrived", request_id=request_id, json={
-            "lines": lines, "received_on": received_on or date_type.today().isoformat(), "collection": into})
+            "lines": lines, "received_on": received_on or date_type.today().isoformat(), **({"collection": into} if into else {})})
         now = (await call("GET", f"/ledger/transactions/{seg(transaction_id)}")).data
         return changed(r, f"Copies of {transaction_id} arrived", transaction=now, collection=into if r.data["added"] else None)
 

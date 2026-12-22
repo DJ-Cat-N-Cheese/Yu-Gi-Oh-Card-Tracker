@@ -105,7 +105,8 @@ function useFocusOnNewPage(): void {
       if (!link && wanted && performance.now() < until) frame = requestAnimationFrame(look);
       else {
         if (link) growFrom(link);
-        (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
+        // A page that was slow to come does not take the focus from the search or menu that was opened meanwhile.
+        if (!isSomethingOpen()) (link || document.querySelector<HTMLElement>("#content h1"))?.focus({ preventScroll: true });
       }
     };
     look();
@@ -225,7 +226,7 @@ function SubTabs({ here, path }: { here: Here; path: string }) {
 
 function BottomBar({ here, path }: { here: Here; path: string }) {
   const [home, cards, , decks] = AREAS;
-  const scan = here.area?.to === "/scan"; // Review, Add by hand and Import belong to it
+  const scan = here.area?.to === "/scan"; // Review, Add or remove and Import belong to it
   const tabs = [home, cards, undefined, decks].map((area) => {
     if (!area) {
       return (

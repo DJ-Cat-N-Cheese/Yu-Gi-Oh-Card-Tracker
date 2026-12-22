@@ -147,6 +147,8 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
   const { files: known, error: noFiles, from, openHere } = useOpenCollection();
   const files = known ?? [];
   const arrived = useArrived(!known && !noFiles); // a line above the copies names one of several
+  const [saysWhere, setSaysWhere] = useState(false); // shown before it was known whether there are several: the line stays
+  if (arrived && !known && !saysWhere) setSaysWhere(true);
   const elsewhere = useCopiesElsewhere(cards.id[card]!, file);
   // From "All collections": the page is about one that has the card. Only at first, not after the last copy is removed.
   const settled = useRef(from !== "all" || copies > 0 || params.has("add"));
@@ -210,7 +212,7 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
                 label: `My copies ${copies.toLocaleString("en-US")}`,
                 content: (
                   <div className="card-copies">
-                    {file && files.length > 1 && (
+                    {file && arrived && (saysWhere || files.length > 1) && (
                       <p className="card-where">In <b>{collectionName(file)}</b></p>
                     )}
                     {!arrived ? <Loading lines={3} label="Loading your copies" /> : copyRows.length === 0 || !file ? <p>You have no copy of this card{file && files.length > 1 && " here"}.</p> : (

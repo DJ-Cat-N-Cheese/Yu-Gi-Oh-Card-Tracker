@@ -24,6 +24,13 @@ EXTRA_KINDS = ("shipping", "fee", "discount", "other")
 DEFAULT_GAME = "yugioh"
 
 
+def _day_of(value: str) -> str:
+    try:
+        return date_type.fromisoformat(value).isoformat()
+    except ValueError:
+        raise ValueError("date must be YYYY-MM-DD") from None
+
+
 class _Record(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -90,6 +97,17 @@ class Extra(_Record):
     kind: Literal["shipping", "fee", "discount", "other"]
     amount: int
     note: str = ""
+    date: Optional[str] = None  # if it was not paid with the rest, such as a tip
+
+    @field_validator("date")
+    @classmethod
+    def _day(cls, value: Optional[str]) -> Optional[str]:
+        return value if value is None else _day_of(value)
+
+    @model_serializer(mode="wrap")
+    def _short(self, write: SerializerFunctionWrapHandler) -> Dict[str, Any]:
+        """One without a day looks as before, for the comparison with what is stored."""
+        return {name: value for name, value in write(self).items() if name != "date" or value is not None}
 
 
 class Line(_Record):
@@ -179,10 +197,7 @@ class Transaction(_Record):
     @field_validator("date")
     @classmethod
     def _date(cls, value: str) -> str:
-        try:
-            return date_type.fromisoformat(value).isoformat()
-        except ValueError:
-            raise ValueError("date must be YYYY-MM-DD") from None
+        return _day_of(value)
 
 
 class Hold(_Record):

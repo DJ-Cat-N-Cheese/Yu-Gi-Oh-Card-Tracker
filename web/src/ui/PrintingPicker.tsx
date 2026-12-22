@@ -19,6 +19,8 @@ interface PrintingPickerProps<P extends CardPrinting> {
   offersLoading?: boolean;
   /** Of the copy: the codes are shown as they are on a card in it. */
   language?: string | null | undefined;
+  /** Another card is chosen elsewhere. */
+  onlyThis?: boolean;
   /** `null` while a card without a printing is chosen. */
   onChoose: (printing: CardPrinting | null) => void;
 }
@@ -26,7 +28,7 @@ interface PrintingPickerProps<P extends CardPrinting> {
 const idOf = (one: CardPrinting) => `${one.card_id}/${one.variant_id}`;
 
 /** A card and its exact printing. A printing is never chosen by itself, not even the only one. */
-export function PrintingPicker<P extends CardPrinting>({ library, start = null, offered = [], offersLoading = false, language, onChoose }: PrintingPickerProps<P>) {
+export function PrintingPicker<P extends CardPrinting>({ library, start = null, offered = [], offersLoading = false, language, onlyThis = false, onChoose }: PrintingPickerProps<P>) {
   const own = start?.card_id ?? offered[0]?.card_id ?? null;
   const [card, setCard] = useState<number | null>(own);
   const [searching, setSearching] = useState(own === null);
@@ -74,7 +76,7 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
           ))}
         </Select>
       )}
-      {!searching && <div><Button look="quiet" small onClick={() => setSearching(true)}>It is another card</Button></div>}
+      {!searching && !onlyThis && <div><Button look="quiet" small onClick={() => setSearching(true)}>It is another card</Button></div>}
     </>
   );
 }

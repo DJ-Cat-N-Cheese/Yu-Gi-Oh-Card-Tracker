@@ -5,10 +5,9 @@ from typing import Any, Dict, List, Literal, Optional
 from pydantic import BaseModel, ConfigDict, Field
 
 EventKind = Literal["undo", "opened", "bought", "sold", "collection", "added", "removed", "moved", "edited",
-                    "storage", "deck", "money", "update", "settings", "other"]
-EventFilter = Literal["added", "removed", "moved", "bought", "sold", "opened", "decks", "updates"]
-
-
+                    "storage", "deck", "money", "banlist", "update", "settings", "other"]
+EventFilter = Literal["added", "removed", "moved", "changed", "bought", "sold", "opened", "banlists", "decks", "updates"]
+EventView = Literal["everything", "cards"]
 
 
 class HistoryStatus(BaseModel):
@@ -73,6 +72,33 @@ class EventCard(BaseModel):
     name: str
     change: int = Field(description="Copies more or less; 0: moved or edited")
     copies: int = Field(description="Copies that were touched")
+    added: int
+    removed: int
+    moved: int
+    changed: int
+
+
+class EventCopy(BaseModel):
+    """How copies are. null: not known, or for a storage none."""
+
+    set_code: Optional[str] = None
+    rarity: Optional[str] = None
+    image_id: Optional[int] = None
+    condition: Optional[str] = None
+    language: Optional[str] = None
+    first_edition: Optional[bool] = None
+    storage: Optional[str] = None
+    position: Optional[str] = None
+
+
+class EventLine(EventCopy):
+    """What happened to copies of one stack."""
+
+    kind: Literal["added", "removed", "moved", "changed"]
+    copies: int
+    card_id: Optional[int] = None
+    name: str
+    before: Optional[EventCopy] = Field(None, description="How moved and changed copies were; null: not known")
 
 
 class EventDeal(BaseModel):
@@ -111,7 +137,9 @@ class HistoryEvent(BaseModel):
     added: int
     removed: int
     moved: int
-    cards: List[EventCard] = Field(description="The first ones; all in GET /history/events/{id}")
+    changed: int = Field(description="Copies with another condition, edition, language or printing")
+    ban_cards: int = Field(description="Cards that changed on ban lists")
+    cards: List[EventCard] = Field(description="The first ones of each kind; all in GET /history/events/{id}")
     card_count: int = Field(description="Different cards")
     summary: str
     operation: Optional[str]
@@ -119,8 +147,18 @@ class HistoryEvent(BaseModel):
     undone: bool
 
 
+class EventsHidden(BaseModel):
+    """Events that ``view=cards`` left out of this page."""
+
+    updates: int = 0
+    decks: int = 0
+    settings: int = 0
+    other: int = 0
+
+
 class HistoryEvents(BaseModel):
     events: List[HistoryEvent]
+    hidden: EventsHidden
     next: Optional[str] = Field(description="``before`` for the next page; null: that was all")
 
 
@@ -139,6 +177,7 @@ class EventUndo(BaseModel):
 
 
 class HistoryEventDetail(HistoryEvent):
+    lines: List[EventLine] = Field(description="Added, removed, moved and changed copies in this order, up to 500 lines of each")
     undo: EventUndo
 
 

@@ -1,0 +1,16 @@
+/* What came instead of what was ordered, and money that came later. */
+.order-form { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: 14px; min-width: 0; }
+.order-form > div[role="alert"]:empty { display: none; }
+.order-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); align-items: start; gap: 14px; }
+.order-when { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); } /* a whole day fits on a phone */
+.order-count { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.order-form .radios { display: grid; gap: 10px; }
+.order-gone { opacity: .45; }
+.order-was { color: var(--mute); font-weight: var(--w-text); }
+.order-why { display: block; color: var(--warn); }
+.order-sums { margin: 0; }
+.order-sums > div { display: flex; justify-content: space-between; gap: 12px; }
+.order-sums dd { margin: 0; color: var(--ink); font-variant-numeric: tabular-nums; }
+.order-sums b { color: var(--ink); }
+.order-more { display: inline-flex; align-items: center; color: var(--mute); font-size: var(--t-small); }
+@media (max-width: 699px) { .order-more span { display: none; } }

@@ -108,19 +108,26 @@ test("an order: what is unclear is decided, missing copies are not counted", asy
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
   await rows(page).filter({ hasText: "Hollow Dragon 4" }).getByRole("button", { name: /DS14-EN004/ }).click();
-  await expect(rows(page).filter({ hasText: "Hollow Dragon 4" }).getByRole("button", { name: "Missing" })).toBeVisible(); // the row gets shorter and those below move
+  await expect(rows(page).filter({ hasText: "Hollow Dragon 4" }).getByText("Which printing?")).toHaveCount(0); // the row gets shorter and those below move
   await rows(page).filter({ hasText: "Booster Box" }).getByRole("button", { name: "New product" }).click();
   await rows(page).filter({ hasText: "Unknown Thing" }).getByRole("button", { name: "Find the card" }).click();
   await page.getByRole("dialog", { name: "Unknown Thing" }).getByRole("button", { name: "Leave out" }).click();
   await expect(rows(page).filter({ hasText: "Unknown Thing" })).toContainText("Left out");
-  await rows(page).filter({ hasText: "Hollow Dragon 4" }).getByRole("button", { name: "Missing" }).click();
+  await rows(page).getByRole("button", { name: "Hollow Dragon 4" }).click();
+  const hollow = page.getByRole("dialog", { name: "Hollow Dragon 4" });
+  await hollow.getByRole("radio", { name: "Not available", exact: true }).check();
+  await hollow.getByRole("checkbox", { name: "Not back yet" }).check();
+  await hollow.getByRole("button", { name: "Done" }).click();
+  await expect(rows(page).filter({ hasText: "Hollow Dragon 4" })).toContainText("Not available");
   await expect(page.getByText(/to claim back/).filter({ visible: true }).first()).toBeVisible();
-  // Of two copies, how many is a question of its own.
-  await rows(page).filter({ hasText: "Crimson Dragon 3" }).getByRole("button", { name: "Not sent" }).click();
+  await rows(page).getByRole("button", { name: "Crimson Dragon 3" }).click();
   const dialog = page.getByRole("dialog", { name: "Crimson Dragon 3" });
-  await dialog.getByRole("button", { name: "One more" }).last().click();
-  await dialog.getByRole("button", { name: "Keep", exact: true }).click();
+  await dialog.getByRole("radio", { name: "Not available", exact: true }).check();
+  await dialog.getByRole("button", { name: "One less" }).click();
+  await expect(dialog.getByLabel("Money back", { exact: true })).toHaveValue("3.00");
+  await dialog.getByRole("button", { name: "Done" }).click();
   await expect(dialog).toBeHidden();
+  await expect(rows(page).filter({ hasText: "Crimson Dragon 3" })).toContainText("1 not available, €3.00 back on 3 November 2026");
   const { saves } = await draftOf(page, id);
   expect(saves).toMatchObject({ cards: 1, sealed: 3 });
   await saveButton(page, "Import 4 copies").click(); // one card and three boxes
@@ -517,7 +524,9 @@ test("a backup brings back prices too, and the page says so", async ({ page }) =
 test("a day that can be read in two ways is entered; the same file again is told; the focus goes to the heading", async ({ page }) => {
   const file = await ownFile(page, "Again");
   const text = `Name;Set code;Rarity;Quantity;Purchase date;Comment\nCrimson Dragon 3;DS13-EN003;Ultra Rare;1;03/11/2026;${reference()}\n`;
+  const known = ["collections", "preferences"].map((part) => page.waitForResponse((answer) => new URL(answer.url()).pathname === `/api/v1/${part}`));
   await page.goto("/import");
+  for (const answer of known) await (await answer).finished(); // only then the page knows which one is open; a file that comes before asks for it
   await page.locator('input[type="file"]').setInputFiles({ name: "again.csv", mimeType: "text/csv", buffer: Buffer.from(text) });
   await expect(page).toHaveURL(/\/import\/imp-/);
   await expect(page.getByLabel("Save to")).toHaveValue(file); // the collection that is open

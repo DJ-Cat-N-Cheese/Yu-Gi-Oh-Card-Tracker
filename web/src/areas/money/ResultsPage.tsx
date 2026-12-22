@@ -33,6 +33,7 @@ const negative = (value: string | null): string | null => (value === null ? null
 export function Component() {
   const [params, setParams] = useAddress();
   const [asks, setAsks] = useState<"add" | "date" | "opening">();
+  const [opening, setOpening] = useState<{ totals: ResultLine; collection: string | null }>(); // what the window was opened for
   const { data: files = [] } = useQuery(collectionsQuery);
   const chosen = params.get("collection");
   const collection = chosen !== null && (files.length === 0 || files.includes(chosen)) ? chosen : null;
@@ -85,16 +86,17 @@ export function Component() {
         <>
           {collection !== null && <Note action={<Button look="quiet" small onClick={() => set({ collection: null })}>All collections</Button>}>Money paid and received, sealed products and openings belong to no collection. They stand under All collections.</Note>}
           <Panels results={data} scope={scope} />
-          <Notes results={data} scope={scope} time={time} onOpening={() => setAsks("opening")} />
+          <Notes results={data} scope={scope} time={time} onOpening={() => { setOpening({ totals: data.totals, collection: filter.collection }); setAsks("opening"); }} />
           <Course results={data} filter={filter} files={files} title={isAll ? "" : `, ${words}`} />
           <div className="money-columns">
             <Lines filter={filter} areas={data} scope={scope} />
             {collection === null && <Openings filter={filter} />}
           </div>
-          {data.totals.unknown.copies_held > 0 && <OpeningAmount open={asks === "opening"} totals={data.totals} collection={filter.collection} onClose={close} />}
         </>
       )}
       {error && data && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {reasonOf(error)}</Note>}
+      {/* Not among the figures: they change or are away for a moment, and the window would begin anew for all collections. */}
+      {opening && <OpeningAmount open={asks === "opening"} {...opening} onClose={close} />}
       <EntryForm open={asks === "add"} onClose={close} />
       <Dates open={asks === "date"} time={time} onClose={close} onChoose={(next) => { set(next); close(); }} />
     </Page>

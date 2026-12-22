@@ -235,7 +235,7 @@ def write(folder, month, *entries, mode="a"):
 def test_only_what_is_new_is_read_and_a_changed_log_is_read_again(tmp_path, monkeypatch):
     folder = tmp_path / "log"
     events = HistoryEvents(AuditLog(str(folder)))
-    assert events.page() == ([], False)
+    assert events.page() == ([], False, {})
     write(folder, "2026-11", entry(1, "2026-11-01T10:00:00.000Z", "a"), entry(2, "2026-11-01T10:00:05.000Z", "a"))
     write(folder, "2026-12", entry(3, "2026-12-01T10:00:00.000Z"))
     assert [(e.id[-1], e.entries) for e in events.page()[0]] == [("x", 1), ("a", 2)]

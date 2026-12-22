@@ -12,19 +12,29 @@ interface StepperProps {
   value: number;
   min?: number;
   max?: number;
+  /** A difference: `+2`, or with `max` 0 `−1`. */
+  isChange?: boolean;
   disabled?: boolean;
   /** How often a change was refused, from `useQuantity`: the number is tinted for a moment. */
   refused?: number;
   onChange: (value: number) => void;
 }
 
+/** `+2`, `−1` */
+export const signed = (value: number): string => `${value > 0 ? "+" : value < 0 ? "−" : ""}${Math.abs(value).toLocaleString("en-US")}`;
+
 /** A quantity: one more, one less, or typed. */
-export function Stepper({ label, value, min = 0, max = 9999, disabled = false, refused = 0, onChange }: StepperProps) {
+export function Stepper({ label, value, min = 0, max = 9999, isChange = false, disabled = false, refused = 0, onChange }: StepperProps) {
   const [typed, setTyped] = useState<string>();
   const commit = () => {
     if (typed === undefined) return;
     setTyped(undefined);
-    if (/^\d+$/.test(typed.trim())) set(Number(typed));
+    const [, sign, digits] = /^([+−-]?)(\d+)$/.exec(typed.trim()) ?? [];
+    if (!digits || (sign && !isChange)) return;
+    // A difference goes one way: whoever types 3 over −1 means three less. The other sign is a slip, and changes nothing.
+    const isLess = isChange && max <= 0;
+    if (sign && (sign !== "+") !== isLess) return;
+    set(isLess ? -Number(digits) : Number(digits));
   };
   const set = (next: number) => {
     const valid = Math.min(max, Math.max(min, next));
@@ -66,7 +76,7 @@ export function Stepper({ label, value, min = 0, max = 9999, disabled = false, r
         autoComplete="off"
         aria-label={label}
         disabled={disabled}
-        value={typed ?? value}
+        value={typed ?? (isChange ? signed(value) : value)}
         onFocus={(event) => event.target.select()}
         onChange={(event) => setTyped(event.target.value)}
         onBlur={commit}

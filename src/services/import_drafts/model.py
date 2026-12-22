@@ -36,6 +36,31 @@ class Printing(_Stored):
     in_catalog: bool = True  # False: the catalog may lack this rarity; a choice, never taken by itself
 
 
+class Ordered(_Stored):
+    """What had been ordered, if the seller sent something else than the document says."""
+
+    kind: RowKind
+    name: str = ""
+    quantity: int
+    unit_amount: Optional[int] = None
+    language: Optional[str] = None
+    condition: Optional[str] = None
+    first_edition: bool = False
+    printing: Optional[Printing] = None
+    product_id: Optional[str] = None
+    new_product: Optional[ProductInput] = None
+    replaced: bool = False  # another card or product came; False: the same one, but in German for example
+
+
+class OrderAmount(_Stored):
+    """A tip, money that came back, or another amount of the whole order that the document does not name."""
+
+    kind: Literal["tip", "refund", "other"]
+    amount: int  # minor units of the order's currency; only ``other`` can be negative: it became cheaper
+    date: Optional[str] = None  # None: the day of the order
+    note: str = ""
+
+
 class Row(_Stored):
     id: int
     kind: RowKind
@@ -74,6 +99,10 @@ class Row(_Stored):
     not_sent: int = 0
     cancelled: int = 0
     refunded: Optional[int] = None  # money back for this row, also for copies that were kept
+    refunded_on: Optional[str] = None  # None: the day of the order
+    was: Optional[Ordered] = None
+    added: bool = False  # by hand, because it came in addition; the document does not name it
+    note: str = ""  # why it is different, was not sent or was added
     saved: Optional[str] = None  # the operation that saved it
     original: Dict[str, Any] = Field(default_factory=dict)  # values before the owner changed them
 
@@ -94,6 +123,15 @@ class Row(_Stored):
     def priced(self) -> int:
         return self.quantity if self.priced_quantity is None else min(self.priced_quantity, self.quantity)
 
+    @property
+    def ordered_amount(self) -> Optional[int]:
+        """What the document says that these copies cost."""
+        if self.added:
+            return 0
+        if self.was is not None:
+            return None if self.was.unit_amount is None else self.was.unit_amount * self.was.quantity
+        return self.line_amount
+
 
 Kind = Literal["cardmarket_order", "shop_order", "card_list", "csv", "collection_backup", "scan_export"]
 
@@ -113,10 +151,19 @@ class Order(_Stored):
     missing_rates: Dict[str, str] = Field(default_factory=dict)  # entered only for prices whose day has no known rate
     shipping: int = 0
     fees: int = 0
+    amounts: List[OrderAmount] = Field(default_factory=list)
     # Printed, but not readable for certain. "currency": of the prices that name none, while others name a foreign one.
     unclear: List[Literal["shipping", "fees", "currency"]] = Field(default_factory=list)
     stated_articles: Optional[int] = None
     stated_total: Optional[int] = None
+
+    @property
+    def other_costs(self) -> int:
+        return sum(one.amount for one in self.amounts if one.kind != "refund")
+
+    @property
+    def came_back(self) -> int:
+        return sum(one.amount for one in self.amounts if one.kind == "refund")
 
     def _for_all(self, currency: str) -> Optional[str]:
         return self.fx_rate if currency == self.currency else self.rates.get(currency)

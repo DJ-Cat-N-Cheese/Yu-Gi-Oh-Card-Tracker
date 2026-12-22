@@ -73,11 +73,14 @@ class Seller:
 
     @property
     def spent(self) -> Dict[str, Tuple[int, int]]:
-        """Per currency: what is known, and how many orders have a price that is not known."""
+        """Per currency: what is known, less what came back, and how many orders have a price that is not known."""
         out: Dict[str, Tuple[int, int]] = {}
         for entry in self.orders:
             known, missing = out.get(entry.currency, (0, 0))
             out[entry.currency] = known + (entry.known if entry.total is None else entry.total), missing + (entry.total is None)
+            for one in (one for line in entry.lines for one in line.gone if one.amount):
+                known, missing = out.get(one.currency, (0, 0))
+                out[one.currency] = known - one.amount, missing
         return out
 
     @property
@@ -86,8 +89,8 @@ class Seller:
 
     @property
     def not_received(self) -> int:
-        """Copies that are missing, were not sent or were cancelled, with or without money back."""
-        return sum(line.never_came for entry in self.orders for line in entry.lines)
+        """Copies that are missing, were not sent or were cancelled, with or without money back, or for which something else came."""
+        return sum(entry.changes.replaced + sum(line.never_came for line in entry.lines) for entry in self.orders)
 
     @property
     def on_the_way(self) -> int:

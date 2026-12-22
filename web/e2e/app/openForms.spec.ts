@@ -25,7 +25,12 @@ async function changedElsewhere(page: Page, path: RegExp, seen: string, act: () 
 
 /** Another device changes something, and the page does not get to know it before `heard()`. */
 async function changedUnheard(page: Page, path: RegExp, act: () => Promise<void>): Promise<() => void> {
-  await page.waitForLoadState("networkidle"); // what it has asked for already would bring the change along
+  // What it has asked for already would bring the change along. "networkidle" is over after the first time, so it is counted here.
+  let last = Date.now();
+  const heardOf = () => { last = Date.now(); };
+  for (const event of ["request", "requestfinished", "requestfailed"] as const) page.on(event as "request", heardOf);
+  await expect.poll(() => Date.now() - last).toBeGreaterThan(500);
+  for (const event of ["request", "requestfinished", "requestfailed"] as const) page.off(event as "request", heardOf);
   const heard = later();
   await page.route((url) => path.test(decodeURIComponent(url.href)), async (route) => {
     if (route.request().method() === "GET") await heard.promise;

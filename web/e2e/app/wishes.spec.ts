@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, isPhone, makeCollection, openSignedIn, ownCollection, ownPreferences } from "./helpers";
+import { expectAccessible, isPhone, later, makeCollection, openSignedIn, ownCollection, ownPreferences } from "./helpers";
 
 const DRAGON = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", quantity: 2 };
 const cards = (page: Page) => page.locator("#content").getByRole("link");
@@ -44,7 +44,10 @@ test("the quick search shows what was searched and opened last, until it is clea
   await openSignedIn(page, "/cards");
   const open = () => page.locator(".top").getByRole("button", { name: isPhone(page) ? "Search" : /Find a card/ }).click();
   await cards(page).first().click();
+  await expect(page).toHaveURL(/\/cards\/1024/); // before, it is the heading of the list
   const name = (await page.locator("#content h1").textContent())!;
+  // What remembers it is loaded once the page is quiet, a moment after the first one of a visit.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("openyugi-recent"))).toContain("1024");
   await open();
   const search = page.getByRole("combobox", { name: /Find a card/ });
   await search.fill("collection");
@@ -59,6 +62,26 @@ test("the quick search shows what was searched and opened last, until it is clea
   await window.getByRole("option", { name: "Clear" }).click();
   await expect(window.getByRole("option")).toHaveCount(0);
   await expect(window.getByText("Type a name, a set code or a page.")).toBeVisible();
+});
+
+test("a page that comes late does not take the focus from the search that was opened meanwhile", async ({ page }) => {
+  const arrives = later();
+  await page.route("**/assets/CardPage*", async (route) => {
+    await arrives.promise;
+    return route.continue();
+  });
+  await ownCollection(page, "Ahead", [DRAGON]);
+  await openSignedIn(page, "/cards");
+  await cards(page).first().click();
+  await page.locator(".top").getByRole("button", { name: isPhone(page) ? "Search" : /Find a card/ }).click();
+  const search = page.getByRole("combobox", { name: /Find a card/ });
+  await search.fill("coll");
+  arrives.resolve();
+  await expect(page).toHaveURL(/\/cards\/1024/);
+  await expect(page.locator("#content h1")).not.toHaveText("Collection");
+  await page.keyboard.type("ection");
+  await expect(search).toHaveValue("collection");
+  await expect(search).toBeFocused();
 });
 
 test("all collections count together, and nothing can be changed there", async ({ page }) => {
