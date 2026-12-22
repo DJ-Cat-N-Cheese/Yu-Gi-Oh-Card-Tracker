@@ -78,3 +78,10 @@ test("a code is never guessed", () => {
   expect(setCodeIn("b001", many)).toMatchObject({ question: "Which printing? These are 8 of 9; type more of the code" });
   expect(setCodeIn("LOB-EN999", codes)).toEqual({ is: "wrong", why: "No printing LOB-EN999. LOB has 3 printings" });
 });
+
+test("a currency of several letters is taken only as a whole", () => {
+  expect(amountIn("CHF 12", "CHF")).toMatchObject({ value: 1200 });
+  expect(amountIn("12.50 chf", "CHF")).toMatchObject({ value: 1250 });
+  expect(amountIn("C12", "CHF").is).toBe("wrong");
+  expect(amountIn("12€50")).toMatchObject({ is: "ask", question: "Did you mean" });
+});

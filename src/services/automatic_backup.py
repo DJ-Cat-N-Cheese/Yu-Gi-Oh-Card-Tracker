@@ -127,6 +127,7 @@ def _tell_started() -> None:
         _untold.clear()
         return
     try:
+        os.makedirs(_folder(), exist_ok=True)
         with open(_sign("started"), "a", encoding="utf-8"):
             _untold.clear()
     except OSError:
@@ -145,10 +146,8 @@ def _remove_old(made: str) -> None:
 
 
 def _remove_unfinished() -> None:
+    backup_service.remove_left_staging(_folder())
     for name in os.listdir(_folder()):
-        if name.startswith(backup_service.STAGING_PREFIX):  # copies of files, left by an app that was killed
-            shutil.rmtree(os.path.join(_folder(), name), ignore_errors=True)
-            continue
         whole = name.removesuffix(".tmp").removesuffix(UNCHECKED)
         if whole != name and OURS.fullmatch(whole):
             _remove(name)

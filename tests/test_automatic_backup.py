@@ -97,6 +97,7 @@ def test_only_the_last_three_of_its_own_stay(data):
     for name in [*old, *others, old[0] + ".tmp"]:
         (folder / name).write_bytes(b"")
     (folder / ".openyugi-backup-killed" / "decks").mkdir(parents=True)  # an app that was killed left its copies
+    (folder / ".openyugi-backup-killed" / ".lock").touch()
     automatic_backup.before_update()
     left = set(os.listdir(folder)) - {"status.json"}
     assert set(others) < left and {*old[2:], automatic_backup.status()["file"]} == left - set(others)
@@ -180,6 +181,72 @@ def test_without_any_file_to_rename_the_sign_follows_as_soon_as_there_is_space(d
     automatic_backup.before_update()
     (file,) = _files(data)
     assert "after-update" in file
+
+
+def test_the_sign_needs_no_folder_from_before(data, monkeypatch):
+    with monkeypatch.context() as full:
+        def makedirs(*_args, **_more):
+            raise OSError(28, "No space left on device")
+        full.setattr(automatic_backup.os, "makedirs", makedirs)
+        with pytest.raises(backup_service.BackupError):
+            automatic_backup.before_update()
+    assert not (data / "backups").exists()
+    assert automatic_backup.problem()  # a page asks, and there is space again
+    automatic_backup.before_update()
+    (file,) = _files(data)
+    assert "after-update" in file
+
+
+def test_a_backup_that_somebody_else_makes_is_left_alone(data, monkeypatch):
+    """The command line packs its copies in the same folder while the app makes its own."""
+    together = backup_service._copy_together
+    started = []
+
+    def copy(*args):
+        copied = together(*args)
+        if not started:
+            started.append(True)
+            automatic_backup.before_update()
+        return copied
+
+    monkeypatch.setattr(backup_service, "_copy_together", copy)
+    export = str(data / "backups" / "by-hand.zip")
+    assert backup_service.export_bundle(export, str(data))["counts"]["collections"] == 1
+    backup_service.verify_bundle(export)
+    assert len([name for name in _files(data) if name != "by-hand.zip"]) == 1
+
+
+def test_only_what_is_surely_left_over_is_removed(data):
+    folder = data / "backups"
+    prefix = backup_service.STAGING_PREFIX
+    for name in ("dead", "held", "new", "old"):
+        (folder / f"{prefix}{name}").mkdir(parents=True)
+    for name in ("dead", "held"):
+        (folder / f"{prefix}{name}" / ".lock").touch()
+    os.utime(folder / f"{prefix}old", (1, 1))
+    with backup_service.process_lock(str(folder / f"{prefix}held" / ".lock")):
+        automatic_backup.before_update()
+    assert {name for name in os.listdir(folder) if name.startswith(prefix)} == {f"{prefix}held", f"{prefix}new"}
+
+
+@pytest.mark.parametrize("when", ["copying", "packing"])
+def test_a_backup_whose_copies_vanish_is_none(data, tmp_path, monkeypatch, when):
+    export = tmp_path / "out" / "backup.zip"
+
+    def lose():
+        for name in os.listdir(export.parent):
+            if name.startswith(backup_service.STAGING_PREFIX):
+                shutil.rmtree(export.parent / name)
+
+    if when == "copying":
+        copy = shutil.copy2
+        monkeypatch.setattr(backup_service.shutil, "copy2", lambda *paths: (lose(), copy(*paths)))
+    else:
+        together = backup_service._copy_together
+        monkeypatch.setattr(backup_service, "_copy_together", lambda *args: (together(*args), lose())[0])
+    with pytest.raises(backup_service.BackupError, match="try again"):
+        backup_service.export_bundle(str(export), str(data))
+    assert os.listdir(export.parent) == []
 
 
 def test_a_start_that_was_stopped_halfway_is_still_the_first(data, monkeypatch):

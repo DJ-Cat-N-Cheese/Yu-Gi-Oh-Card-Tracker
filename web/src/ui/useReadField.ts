@@ -1,10 +1,10 @@
 import { longDate } from "../data/money";
-import { amountIn, dateIn, type Reading } from "../data/reading";
+import { amountIn, dateIn, plain, type Reading } from "../data/reading";
 import { type KnownCodes, setCodeIn } from "../data/setCodes";
 import { useField } from "./useField";
 
 interface Options<Value> {
-  start?: string;
+  start?: Value | undefined;
   /** Empty is right too; the value is null then. */
   optional?: boolean;
   /** Says what is wrong with a value that was read, e.g. a price of 0. */
@@ -17,7 +17,7 @@ export interface ReadProps<Value> {
   value: string;
 }
 
-function useReadField<Value>(readText: (text: string) => Reading<Value>, wrong: string, { start = "", optional = false, check }: Options<Value>) {
+function useReadField<Value>(readText: (text: string) => Reading<Value>, wrong: string, start: string, { optional = false, check }: Options<Value>) {
   const read = (text: string): Reading<Value> => {
     const reading = readText(text);
     const why = reading.is === "read" ? check?.(reading.value) : undefined;
@@ -38,18 +38,18 @@ function useReadField<Value>(readText: (text: string) => Reading<Value>, wrong: 
   };
 }
 
-/** An amount in cents, for `AmountField`. `currency` is the sign that is allowed beside the number. */
-export function useAmount({ currency = "€", ...options }: Options<number> & { currency?: string } = {}) {
-  const field = useReadField((text) => amountIn(text, currency), "Enter an amount, for example 12.50", options);
+/** An amount in cents, for `AmountField`, and so is `start`. `currency` is the sign that is allowed beside the number. */
+export function useAmount({ currency = "€", start, ...options }: Options<number> & { currency?: string } = {}) {
+  const field = useReadField((text) => amountIn(text, currency), "Enter an amount, for example 12.50", start === undefined ? "" : plain(start), options);
   return { ...field, props: { ...field.props, currency } };
 }
 
 /** A day as `2026-12-22`, for `DateField`. `past`: for purchases and sales, which are never in the future. `start` is such a day. */
 export function useDay({ past = false, start, ...options }: Options<string> & { past?: boolean } = {}) {
-  return useReadField((text) => dateIn(text, { past }), "Enter a date, for example 22.12.2026", { ...options, start: start ? longDate(start) : "" });
+  return useReadField((text) => dateIn(text, { past }), "Enter a date, for example 22.12.2026", start ? longDate(start) : "", options);
 }
 
 /** A set code of the catalog, for `SetCodeField`. `known` comes from `knownCodes`. */
-export function useSetCode({ known, ...options }: Options<string> & { known: KnownCodes }) {
-  return useReadField((text) => setCodeIn(text, known), "Enter a set code, for example LOB-EN001", options);
+export function useSetCode({ known, start = "", ...options }: Options<string> & { known: KnownCodes }) {
+  return useReadField((text) => setCodeIn(text, known), "Enter a set code, for example LOB-EN001", start, options);
 }

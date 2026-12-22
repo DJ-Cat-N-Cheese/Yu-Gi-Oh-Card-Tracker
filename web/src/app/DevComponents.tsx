@@ -177,7 +177,7 @@ const KNOWN = knownCodes(["DS10-EN001", "DS10-DE001", "DS10-EN002", "LOB-EN001"]
 function Fields() {
   const [on, setOn] = useState(true);
   const [search, setSearch] = useState("lantern");
-  const amount = useAmount({ start: "3,50" });
+  const amount = useAmount({ start: 350 });
   const dollars = useAmount({ currency: "$", optional: true });
   const day = useDay({ past: true, optional: true });
   const code = useSetCode({ known: KNOWN, optional: true });

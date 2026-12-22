@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import re
 import tempfile
+import time
 import unicodedata
 import zipfile
 from contextlib import ExitStack, contextmanager
@@ -32,7 +33,7 @@ from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tupl
 from src.core import work_done
 from src.core.file_locks import lock_for
 from src.core.persistence import exclusive_files
-from src.core.process_lock import LockTimeout, lock_if_possible
+from src.core.process_lock import LockTimeout, lock_if_possible, process_lock
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +42,8 @@ MANIFEST_NAME = "manifest.json"
 DATA_PREFIX = "data/"
 CHUNK = 1024 * 1024
 STAGING_PREFIX = ".openyugi-backup-"
+STAGING_KEPT_SECONDS = 24 * 3600
+STAGING_GONE = "Files of the backup were removed while it was being made, so there is none; try again"
 BACKUPS_DIR_NAME = "backups"
 
 # Never in a bundle, never overwritten by a restore: secrets and machine-local state.
@@ -277,6 +280,31 @@ def _nothing_saves(data_dir: str) -> Iterator[None]:
         yield
 
 
+def _staging_lock(folder: str) -> str:
+    return os.path.join(folder, ".lock")
+
+
+def remove_left_staging(folder: str) -> None:
+    """Remove what a backup that was killed has left in ``folder``. One that may still be running stays: nobody holds
+    the lock of a dead one, and without a lock (its first moment, a drive that has none) it goes after a day."""
+    for name in os.listdir(folder):
+        staging = os.path.join(folder, name)
+        if not name.startswith(STAGING_PREFIX) or not os.path.isdir(staging):
+            continue
+        try:
+            if os.path.exists(_staging_lock(staging)):
+                with process_lock(_staging_lock(staging), wait=0):
+                    pass
+            elif time.time() - os.path.getmtime(staging) < STAGING_KEPT_SECONDS:
+                continue
+        except LockTimeout:
+            continue
+        except OSError:
+            if not os.path.isdir(staging) or time.time() - os.path.getmtime(staging) < STAGING_KEPT_SECONDS:
+                continue
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
     copied = []
     try:
@@ -288,6 +316,8 @@ def _copy_together(data_dir: str, folder: str) -> List[Tuple[str, str]]:
                     try:
                         shutil.copy2(path, copy)
                     except FileNotFoundError:
+                        if os.path.exists(path):
+                            raise BackupError(STAGING_GONE) from None
                         logger.warning("%s is gone and not in the backup", rel)
                         continue
                     copied.append((rel, copy))
@@ -337,7 +367,9 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
     taken: Dict[str, str] = {}
     staging = tempfile.mkdtemp(prefix=STAGING_PREFIX, dir=os.path.dirname(os.path.abspath(output_path)))
     ours = (os.path.abspath(output_path), os.path.abspath(tmp))
+    held = ExitStack()
     try:
+        held.enter_context(lock_if_possible(_staging_lock(staging)))  # says that this one is not left over
         together = _copy_together(data_dir, staging)
         rest = ((rel, path) for rel, path in iter_data_files(data_dir, include_images) if not _belongs_together(rel)
                 and os.path.abspath(path) not in ours and not os.path.abspath(path).startswith(staging + os.sep))
@@ -354,6 +386,8 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
                     info = zipfile.ZipInfo.from_file(path, DATA_PREFIX + rel)
                     opened = open(path, "rb")
                 except FileNotFoundError:
+                    if path.startswith(staging + os.sep):  # it was there a moment ago, and nobody else may remove it
+                        raise BackupError(STAGING_GONE) from None
                     logger.warning("%s is gone and not in the backup", rel)
                     continue
                 info.compress_type = compress
@@ -389,6 +423,7 @@ def export_bundle(output_path: str, data_dir: str = "data", include_images: bool
             os.remove(tmp)
         raise
     finally:
+        held.close()  # Windows removes no file that is open
         shutil.rmtree(staging, ignore_errors=True)
     return manifest
 

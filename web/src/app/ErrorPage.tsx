@@ -38,13 +38,14 @@ export function ErrorPage() {
 }
 
 const RELOADED = "openyugi-reloaded";
-const AGAIN_AFTER_MS = 60_000;
 
 /** The server is there, so the file is new or the browser wrong about it. If it is missing again, somebody has to look. */
 function reloadOnce(): void {
   try {
-    if (Date.now() - Number(sessionStorage.getItem(RELOADED)) < AGAIN_AFTER_MS) return;
-    sessionStorage.setItem(RELOADED, `${Date.now()}`);
+    // Once for each page of each version, however long the loading takes.
+    const missing = `${document.querySelector<HTMLScriptElement>("script[type=module]")?.src} ${window.location.pathname}`;
+    if (sessionStorage.getItem(RELOADED) === missing) return;
+    sessionStorage.setItem(RELOADED, missing);
   } catch {
     return; // nothing would end it
   }
