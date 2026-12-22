@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 from starlette.requests import Request
@@ -11,7 +12,9 @@ from src.api.errors import ApiError
 from src.api.routes_scan_session import send_capture
 from src.core.models import Collection
 from src.core.persistence import PersistenceManager
+from src.services import operations as operations_module
 from src.services import scanning
+from src.services.card_scans import CardScans
 from src.services.scan_saving import ScanSaver
 from tests.scan_helpers import EngineError, Scanner, catalog, jpeg, seen, shows, value
 from tests.scan_saving_helpers import operations_for
@@ -109,6 +112,30 @@ def test_what_holds_for_all_cards_is_only_what_the_owner_says(app):
     off = app.client.patch(url, json={"same_for_all": {"first_edition": None}}).json()["settings"]["same_for_all"]
     assert off == {"language": "DE", "first_edition": None}
     assert app.client.patch(url, json={"same_for_all": {"rarity": "Common"}}).status_code == 422
+
+
+def test_a_saved_card_corrected_to_another_card_keeps_its_scan(app, monkeypatch):
+    scans = CardScans(app.collections)
+    monkeypatch.setattr(scanning.scan_saver, "_card_scans", scans)
+    monkeypatch.setattr(operations_module, "operations", scanning.scan_saver.operations())
+    app.scanner.engine.picture = lambda _id: SimpleNamespace(jpeg=jpeg(3))
+    app.scanner.scan(shows(seen("a")))
+
+    def save():
+        (item,) = app.client.get(f"{API}/scan/items").json()["items"]
+        done = app.client.post(f"{API}/scan/session/commit", json={"collection": "main.json", "items": [{"id": "a", "revision": item["revision"]}]})
+        app.scanner.work()
+        return done.json()["operation_id"], [scan for scan in scans.all() if not scan["hidden"]]
+
+    operation, (before,) = save()
+    assert app.client.post(f"{API}/undo", json={"operation_id": operation}).status_code == 200
+    app.scanner.work()
+    (item,) = app.client.get(f"{API}/scan/items").json()["items"]
+    other = next(one for one in app.client.get(f"{API}/scan/printings?card_id=2").json()["printings"] if one["set_code"] == "AAA-EN002")
+    assert app.client.patch(f"{API}/scan/items/a", json={"revision": item["revision"], "card_id": 2, "printing_id": other["id"]}).status_code == 200
+    _, (after,) = save()
+    assert (after["scan_id"], after["card_id"], after["printing"]["set_code"], bool(after["link"])) == (before["scan_id"], 2, "AAA-EN002", True)
+    assert app.client.get(f"{API}/scan/session").json()["counts"]["pictures_missing"] == 0
 
 
 def test_correcting_and_removing(app):

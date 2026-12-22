@@ -40,6 +40,10 @@ class Scans:
         place = self.hidden if scan_id in self.hidden else self.kept
         place[scan_id] = (*place[scan_id][:2], {"file": file, "key": key} if file else None)
 
+    def assign(self, scan_id, card_id, printing):
+        place = self.hidden if scan_id in self.hidden else self.kept
+        place[scan_id] = (card_id, printing, None)
+
     def bring_back(self, scan_id):
         self.kept[scan_id] = self.hidden.pop(scan_id)
 
@@ -404,6 +408,30 @@ def test_saving_again_after_an_undo_shows_the_same_scan_also_without_its_file(re
     real.saver.save("main.json")
     real.work()
     assert {scan["scan_id"] for scan in visible(real)} == ids
+
+
+def test_saving_many_cards_again_reads_the_collection_once_per_step(real, monkeypatch):
+    names = [f"c{number}" for number in range(8)]
+    pictured(real, *names)
+    first = real.saver.save("main.json")
+    real.work()
+    real.operations.undo(first.operation_id)
+    real.work()
+    real.saver.save("main.json")
+    steps, reads, load, store = [], [], real.store.load_collection, real.saver.store_pictures
+    monkeypatch.setattr(real.saver, "_place", lambda item, stacks, place=real.saver._place: (steps.append(stacks), _counted(real, reads, load, place, item, stacks))[1])
+    while store():
+        pass
+    assert len(visible(real)) == 8 and len(steps) == 8 and len(reads) == len({id(step) for step in steps}) < 8
+
+
+def _counted(desk, reads, load, place, item, stacks):
+    """Counts only what looking for the stack reads, not the store of the scans."""
+    desk.store.load_collection = lambda name: (reads.append(name), load(name))[1]
+    try:
+        return place(item, stacks)
+    finally:
+        desk.store.load_collection = load
 
 
 def test_a_scan_that_still_has_to_be_hidden_is_not_shown_and_then_hidden(real, monkeypatch):

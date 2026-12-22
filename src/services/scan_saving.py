@@ -162,7 +162,8 @@ class ScanSaver:
         items = [item for item in self.session.pictures_due() if self._again.get(item.id, NEVER)[1] <= now
                  and item.id not in still_to_hide.get(item.saved_as or "", ())][:PICTURES_AT_ONCE]
         if items:
-            self.session.pictures_stored({item.id: self._store_pictures(item) for item in items}, items)
+            stacks: _Stacks = {}
+            self.session.pictures_stored({item.id: self._store_pictures(item, stacks) for item in items}, items)
         return bool(items)
 
     def _hide(self, saved_as: str, item_ids: List[str]) -> None:
@@ -172,7 +173,7 @@ class ScanSaver:
         if scans is not None:
             scans.hide([scan_id_of(item_id, saved_as) for item_id in item_ids])
 
-    def _store_pictures(self, item: ScanItem) -> PictureKept:
+    def _store_pictures(self, item: ScanItem, stacks: "_Stacks") -> PictureKept:
         """The card is saved; whatever happens to its picture must not undo that."""
         settings, scans = self.session.state.settings, self._scans()
         kept = PictureKept()
@@ -180,7 +181,7 @@ class ScanSaver:
             # A scan shows one physical card. One more copy was never in front of the camera.
             if item.source != "copy":
                 if settings.keep_card_pictures and scans is not None:
-                    kept = self._keep_scan(scans, item)
+                    kept = self._keep_scan(scans, item, stacks)
                 if settings.keep_camera_pictures:
                     self._keep_camera_picture(item)
         except FileNotFoundError:
@@ -196,7 +197,7 @@ class ScanSaver:
         self._again.pop(item.id, None)
         return kept
 
-    def _keep_scan(self, scans: Any, item: ScanItem) -> PictureKept:
+    def _keep_scan(self, scans: Any, item: ScanItem, stacks: "_Stacks") -> PictureKept:
         scan_id, filename = scan_id_of(item.id, item.saved_as or ""), item.collection or ""
         printing = {"variant_id": item.variant_id, "set_code": item.set_code, "rarity": item.rarity, "language": item.language,
                     "first_edition": item.first_edition, "image_id": item.image_id}
@@ -216,32 +217,37 @@ class ScanSaver:
         if known["deleted_at"] is not None or known["link"] and not known["hidden"]:  # a person binned it, or all is done
             return PictureKept()
         # Moved since the save, or saved again after an undo and maybe corrected. First what it shows and where that is, then it is visible.
-        key = self._place(item)
+        key = self._place(item, stacks)
+        if known["hidden"]:  # it may be another card now, and then no copy of it fits the old printing
+            scans.assign(scan_id, item.card_id, printing)
         if key:
             scans.link(scan_id, filename, key, other_printing=True)
         elif known["hidden"]:
-            scans.assign(scan_id, item.card_id, printing)
             scans.link(scan_id, None)  # which of several equal copies it is would be a guess
         if known["hidden"]:
             scans.bring_back(scan_id)
         return PictureKept(note=None if key else "Its picture is kept without a link to a copy: the card was moved or sold since.")
 
-    def _place(self, item: ScanItem) -> Optional[str]:
+    def _place(self, item: ScanItem, stacks: "_Stacks") -> Optional[str]:
         """The stack this card is in now, if that can be told: where it was saved to, or the only one of its printing that
-        has a card scanned since and is not the place of another card."""
-        try:
-            rows = entry_rows(self.operations().store.load_collection(item.collection or "").cards)
-        except FileNotFoundError:
-            return None
-        there = {key: row for key, row in rows.items() if row["quantity"] > 0}
+        has a card scanned since and is not the place of another card. ``stacks``: what this step has read already, by
+        file. Reading a large collection takes long, and ``link`` looks again whether the stack is there."""
+        name = item.collection or ""
+        if name not in stacks:
+            try:
+                rows = entry_rows(self.operations().store.load_collection(name).cards)
+            except FileNotFoundError:
+                rows = {}
+            stacks[name] = {key: row for key, row in rows.items() if row["quantity"] > 0}
+        there = stacks[name]
         if stack_key(item) in there:
             return stack_key(item)
-        names = ("card_id", "variant_id", "condition", "language", "first_edition")
-        own = dict(zip(names, (item.card_id, _variant_of(item), item.condition, item.language, bool(item.first_edition))))
+        parts = ("card_id", "variant_id", "condition", "language", "first_edition")
+        own = dict(zip(parts, (item.card_id, _variant_of(item), item.condition, item.language, bool(item.first_edition))))
         others = {stack_key(other) for other in list(self.session.state.items.values())
                   if other.state == "saved" and other.id != item.id and other.collection == item.collection}
         found = [key for key, row in there.items() if (row.get("scanned_at") or "") >= item.created_at
-                 and all(row.get(name) == value for name, value in own.items())]
+                 and all(row.get(part) == value for part, value in own.items())]
         return found[0] if len(found) == 1 and found[0] not in others else None
 
     def _keep_camera_picture(self, item: ScanItem) -> None:
@@ -249,6 +255,9 @@ class ScanSaver:
         if not os.path.exists(path):
             with open(self.session.picture_path(item.id), "rb") as file:
                 write_private(path, file.read())
+
+
+_Stacks = Dict[str, Dict[str, Dict[str, Any]]]  # file -> stack key -> its row
 
 
 class _Unreadable(ValueError):
