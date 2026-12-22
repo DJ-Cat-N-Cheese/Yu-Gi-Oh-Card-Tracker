@@ -39,6 +39,9 @@ test("the storages are found, sorted and lead to their cards; cards without one 
   });
   expect(add.free, "as far from the edge as the rest of the page").toBeGreaterThanOrEqual(16);
   expect(add.height, "in one line").toBe(add.one);
+  // The sums of a large collection. Only the text changes, so the page itself notices nothing.
+  await page.locator(".storage-top .figures b").evaluateAll((all) => all.forEach((one) => (one.lastChild!.nodeValue = "1,234,567.89")));
+  await expectNoSidewaysScroll(page);
   await menu(page, "Sort: Name", "Reversed");
   await expect(names).toHaveText(["Tin 10", "Tin 9", "Staples", "Blue", "No storage yet"]);
   await page.locator("main").getByRole("searchbox").fill("desk");

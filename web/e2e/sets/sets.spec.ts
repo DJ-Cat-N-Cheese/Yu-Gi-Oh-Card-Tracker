@@ -149,7 +149,7 @@ const undoOf = (page: Page, text: string) => page.locator(".toast").filter({ has
 
 test("name, day and picture of a set are corrected on its page, and each step goes back", async ({ page }) => {
   const { other } = await start(page);
-  await page.goto(`/sets/${other}`);
+  await page.goto(`/sets/${other}?q=none`); // without its cards: drawing them can take WebKit longer than a message stays
   const cover = page.locator(".sets-hero .sets-cover");
   const heading = (name: string) => page.locator("main").getByRole("heading", { level: 1, name, exact: true });
   await expect(heading(nameOf(other))).toBeAttached();
@@ -189,27 +189,27 @@ test("name, day and picture of a set are corrected on its page, and each step go
 });
 
 test("a set is checked for updates: what is new is shown first, then added", async ({ page }) => {
-  const { other } = await start(page);
-  const cards = [{ set_code: `${other}-EN998`, name: "Harbor Owl", set_rarity: "Common", is_new_card: true, is_known: false }, { set_code: `${other}-EN001`, name: "Known", set_rarity: "Common", is_new_card: false, is_known: true }];
+  const { code } = await start(page); // the other set has another name for a moment, in the test above
+  const cards = [{ set_code: `${code}-EN998`, name: "Harbor Owl", set_rarity: "Common", is_new_card: true, is_known: false }, { set_code: `${code}-EN001`, name: "Known", set_rarity: "Common", is_new_card: false, is_known: true }];
   let asked: unknown;
   let sent: unknown;
   await page.route("**/api/v1/db/import/set/preview", (route) => {
     asked = route.request().postDataJSON();
-    return route.fulfill({ json: { name: "Another Name", code: other, date: null, cards } });
+    return route.fulfill({ json: { name: "Another Name", code, date: null, cards } });
   });
   await page.route("**/api/v1/db/import/set", (route) => {
     sent = route.request().postDataJSON();
     return route.fulfill({ json: { success: true, message: "", undo_id: null } });
   });
-  await page.goto(`/sets/${other}`);
+  await page.goto(`/sets/${code}?q=none`);
   const window = await task(page, "Check this set for updates");
   await expect(window).toContainText("1 printing to add");
   await expect(window.getByRole("list", { name: "New printings" }).getByRole("listitem")).toHaveCount(1);
   await expectAccessible(page, "[role=dialog]");
   await window.getByRole("button", { name: "Add 1 printing" }).click();
-  await expect(page.locator(".toast").filter({ hasText: `1 printing added to ${nameOf(other)}` })).toBeVisible();
-  const url = `https://yugipedia.com/wiki/${nameOf(other).replaceAll(" ", "_")}`;
-  expect([asked, sent]).toEqual([{ url }, { url, set_name: nameOf(other) }]);
+  await expect(page.locator(".toast").filter({ hasText: `1 printing added to ${nameOf(code)}` })).toBeVisible();
+  const url = `https://yugipedia.com/wiki/${nameOf(code).replaceAll(" ", "_")}`;
+  expect([asked, sent]).toEqual([{ url }, { url, set_name: nameOf(code) }]);
   await page.getByRole("button", { name: "More for this set" }).click();
   await page.getByRole("menuitem", { name: "Add a printing" }).click();
   await expect(page.getByRole("region", { name: "Edit" })).toContainText("Add a printing");
