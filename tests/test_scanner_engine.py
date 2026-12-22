@@ -207,6 +207,15 @@ def test_the_network_is_prepared_beside_scanning_and_then_used(engine, tmp_path)
     assert scanner.details()["network"] == dict(state="ready", reason=None, source="test")
 
 
+def test_the_network_is_prepared_also_if_the_priority_cannot_go_lower(monkeypatch):
+    def refused(_step):
+        raise PermissionError(1, "Operation not permitted")
+    monkeypatch.setattr(network.os, "nice", refused, raising=False)
+    sent, folders = [], []
+    network._run(SimpleNamespace(send=sent.append), "folder", folders.append)
+    assert sent == [None] and folders == ["folder"]
+
+
 @pytest.mark.parametrize("work, reason", [(network_download_fails, "download_failed"), (network_crashes, "failed")])
 def test_without_the_network_scanning_goes_on_and_the_status_says_why(engine, tmp_path, work, reason):
     folder = str(tmp_path / "network")

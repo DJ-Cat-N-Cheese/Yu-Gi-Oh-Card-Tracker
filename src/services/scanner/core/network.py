@@ -4,6 +4,7 @@ The network is optional. It is made here from the recognition weights that
 docTR's makers offer for download. Their project states no licence for these
 weights, so they are neither in this repository nor in any package of it.
 """
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -112,7 +113,8 @@ def convert(folder: str) -> None:
 def _run(pipe, folder, work) -> None:
     try:
         if hasattr(os, "nice"):
-            os.nice(10)
+            with contextlib.suppress(OSError):  # macOS refuses it if the app has the lowest priority already
+                os.nice(10)
         work(folder)
         pipe.send(None)
     except NetworkUnavailable as error:
