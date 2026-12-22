@@ -108,18 +108,27 @@ def _card_image_url(image_id: int, high: bool) -> Optional[str]:
     return None
 
 
+async def _fetch_card_picture(image_id: int, high: bool) -> Optional[str]:
+    async def download() -> Optional[str]:
+        await ygo_service.load_card_database()
+        url = await io_bound(_card_image_url, image_id, high)
+        return await image_manager.ensure_image(image_id, url, high_res=high) if url else None
+
+    return await missing_pictures.fetch(f"card/{image_id}/{'large' if high else 'normal'}", download)
+
+
+async def small_picture(image_id: int) -> Optional[str]:
+    """For work in the background: fetched together with a page that asks for the same one."""
+    return await _fetch_card_picture(image_id, False)
+
+
 @router.get("/cards/{image_id}")
 async def card_picture(request: Request, image_id: int = Path(..., ge=1, lt=10 ** 12), v: Optional[str] = None,
                        size: str = Query("normal", pattern="^(normal|large)$")) -> Response:
     high = size == "large"
     path: Optional[str] = image_manager.get_local_path(image_id, high)
     if not await io_bound(os.path.isfile, path):
-        async def download() -> Optional[str]:
-            await ygo_service.load_card_database()
-            url = await io_bound(_card_image_url, image_id, high)
-            return await image_manager.ensure_image(image_id, url, high_res=high) if url else None
-
-        path = await missing_pictures.fetch(f"card/{image_id}/{size}", download)
+        path = await _fetch_card_picture(image_id, high)
     return await _send(request, path, v, "image/jpeg", KEEP)
 
 

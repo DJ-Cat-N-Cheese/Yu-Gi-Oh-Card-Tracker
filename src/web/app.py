@@ -34,7 +34,7 @@ from src.services.history_events import history_events
 from src.services.scan_timestamp_migration import migrate_all
 from src.services.updates import catalog_updates, update_scheduler
 from src.services.ygo_api import ygo_service
-from src.web import live, media, opening_news, pages  # noqa: F401  (opening_news registers itself)
+from src.web import live, media, opening_news, owned_pictures, pages  # noqa: F401  (opening_news and owned_pictures register themselves)
 from src.web.data_guard import DataGuardMiddleware, data_guard
 from src.web.idempotency import IdempotencyMiddleware
 from src.web.security import SecurityHeadersMiddleware
