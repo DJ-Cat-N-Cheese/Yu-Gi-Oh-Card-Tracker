@@ -73,7 +73,7 @@ class CollectionSaving:
     @property
     def autosave(self) -> CollectionAutosave:
         if self._autosave is None:
-            self._autosave = CollectionAutosave(self._write_in_page, self._save_failed)
+            self._autosave = CollectionAutosave(self._write_in_page, self._save_failed, self._save_recovered)
         return self._autosave
 
     async def _write_in_page(self, collection: Collection, filename: str) -> None:
@@ -85,7 +85,11 @@ class CollectionSaving:
     def _save_failed(self, filename: str, error: Exception) -> None:
         if isinstance(error, SaveConflictError):
             return  # the dialog explains it
-        self.tell(f"Save failed ({filename}): {error_text(error)}", 'negative')
+        self.tell(f"Not saved yet ({filename}): {error_text(error)}. Your change is kept and tried again "
+                  "automatically.", 'negative')
+
+    def _save_recovered(self, filename: str) -> None:
+        self.tell(f"Saved now ({filename}).", 'positive')
 
     def tell(self, message: str, kind: str) -> None:
         """A toast, if the page still exists."""

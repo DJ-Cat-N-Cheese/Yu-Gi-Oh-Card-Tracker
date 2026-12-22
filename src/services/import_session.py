@@ -72,6 +72,7 @@ CSV_MAPPABLE_FIELDS: List[Tuple[str, str]] = [
     ("language", "Language"),
     ("first_edition", "First Edition"),
     ("purchase_price", "Purchase Price"),
+    ("priced_quantity", "Copies the Price Covers"),
     ("storage_location", "Storage"),
     ("set_prefix", "Set Prefix"),
     ("card_number", "Card Number"),
@@ -415,6 +416,7 @@ def _build_staged_collection(
             quantity=item.quantity,
             storage_location=effective_storage,
             purchase_price=item.purchase_price,
+            priced_quantity=item.priced_quantity,
             market_value=item.market_value,
             purchase_date=item.purchase_date,
         )
@@ -645,6 +647,7 @@ class ImportSession:
                     "source_line": amb.source_line or rec.source_line,
                     "row_index": rec.row_index,
                     "purchase_price": rec.purchase_price,
+                    "priced_quantity": rec.priced_quantity,
                     "market_value": rec.market_value,
                     "purchase_date": rec.purchase_date,
                     "comment": rec.comment,
@@ -762,6 +765,7 @@ class ImportSession:
                 first_edition=bool(res.first_edition),
                 storage_location=eff_storage,
                 purchase_price=raw_meta.get("purchase_price"),
+                priced_quantity=raw_meta.get("priced_quantity"),
                 market_value=raw_meta.get("market_value"),
                 purchase_date=raw_meta.get("purchase_date"),
                 source_line=str(raw_meta.get("source_line") or ""),
@@ -936,6 +940,7 @@ class ImportSession:
                 "first_edition": it.first_edition,
                 "storage_location": it.storage_location or "Unassigned",
                 "purchase_price": it.purchase_price,
+                "priced_quantity": it.priced_quantity,
             }
             for it in committable
         ]

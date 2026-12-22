@@ -219,7 +219,7 @@ def test_ui_move_does_not_bring_back_copies_removed_elsewhere(env):
     CollectionEditor.move_card(page, CARD, "LOB-001", "Ultra Rare", "EN", "Near Mint", False, "Box C", "Box A")
     with pytest.raises(SaveConflictError) as info:
         pm.save_collection(page, "main.json")
-    assert "removed elsewhere" in str(info.value)
+    assert "both sides moved, edited or removed copies" in str(info.value)
     assert _qty(pm.load_collection("main.json")) == {}
 
 

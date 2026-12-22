@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import quote
 
-from fastapi import HTTPException, Query, status
+from fastapi import HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
 
 from src.api import common
@@ -339,7 +339,7 @@ async def rename_collection(filename: str, request: CollectionRenameRequest) -> 
 
 
 @router.get("/collections/{filename}/export", response_model=CollectionExport)
-async def export_collection(filename: str, download: bool = False) -> Any:
+async def export_collection(filename: str, response: Response, download: bool = False) -> Any:
     """The complete collection as JSON (``schema_version`` 1); ``download=true`` adds a file name."""
     safe_name = _safe_filename(filename)
     collection = await _load_collection(safe_name)
@@ -351,10 +351,10 @@ async def export_collection(filename: str, download: bool = False) -> Any:
     if not download:
         return export
     stem = display_name_for(safe_name)
-    return JSONResponse(
-        export.model_dump(mode="json"),
-        headers={"Content-Disposition": f'attachment; filename="{quote(stem)}.export.json"'},
-    )
+    headers = {"Content-Disposition": f'attachment; filename="{quote(stem)}.export.json"'}
+    if response.headers.get("etag"):  # a response of our own does not get the headers of the injected one
+        headers["ETag"] = response.headers["etag"]
+    return JSONResponse(export.model_dump(mode="json"), headers=headers)
 
 
 # --------------------------------------------------------------------------- entries, moves, batches

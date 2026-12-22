@@ -83,9 +83,7 @@ def test_save_helper_writes_entries_only_after_a_successful_save(cm, conflict):
         run(save_conflict.save_collection_from_ui(Collection(name="c"), "c.json", pending))
     assert _ids(cm) == [99]  # Undo Last would revert the earlier, saved change
     assert cm.get_last_change("c.json")["card_data"]["card_id"] == 99
-    with patch.object(save_conflict, "io_bound", AsyncMock(return_value=None)):
-        run(save_conflict.save_collection_from_ui(Collection(name="c"), "c.json", pending))
-    assert _ids(cm) == [99, 1]
+    assert pending.has_pending("c.json")  # and are written with the next save that works, see below
 
 
 @pytest.fixture

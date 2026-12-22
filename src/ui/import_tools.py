@@ -14,7 +14,6 @@ from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection
 from src.core.persistence import persistence, sanitize_collection_filename
 from src.core.audit_snapshots import collection_snapshot
-from src.services.undo_service import change_records, stack_rows
 from src.ui.save_conflict import create_collection_from_ui, save_collection_from_ui, error_text
 from src.core.save_merge import SaveConflictError
 from src.services.import_session import (
@@ -618,7 +617,6 @@ class UnifiedImportController:
             ui.notify("Another collection was selected; nothing was imported.", type="warning")
             return
         self.target_collection_obj = target_col
-        before_import = stack_rows(target_col)
 
         # Capture committable items before commit clears staged buckets (R1-01)
         committable_before = list(self.session.get_committable_items())
@@ -640,15 +638,16 @@ class UnifiedImportController:
             self.trigger_refresh()
             return
 
-        # What exactly this import did, without changes others made meanwhile (merged by the save).
-        records = change_records(before_import, stack_rows(target_col))
+        # Without changes others made meanwhile (merged by the save).
         imported_state = collection_snapshot(target_col)
 
         records_order = self.records_order
         operation = "Cardmarket purchase import" if records_order else "Collection import"
         with audit.batch(operation, source="import"):
             try:
-                await save_collection_from_ui(target_col, target_file)
+                change_ids = await save_collection_from_ui(
+                    target_col, target_file,
+                    log_as=(changelog_manager, f"Import ({import_mode}) via {self.session.source_format or 'import'}"))
             except Exception as exc:
                 # Not saved: drop the commit's undo snapshot and put its items back
                 # in the staging area, so "Undo import" never rolls back a change
@@ -674,17 +673,7 @@ class UnifiedImportController:
                     ui.notify(f"Cards added, but the order could not be recorded: {error_text(exc)}",
                               type="warning")
 
-        # Log batch change to ChangelogManager
-        change_id = None
-        try:
-            if records:
-                change_id = changelog_manager.log_batch_change(
-                    target_file,
-                    f"Import ({import_mode}) via {self.session.source_format or 'import'}",
-                    records,
-                )
-        except Exception as exc:
-            logger.warning("Failed to record import changelog entry: %s", exc)
+        change_id = change_ids[0] if change_ids else None
         if commit_res.snapshot_id:
             self._saved_imports()[commit_res.snapshot_id] = (imported_state, change_id)
 

@@ -1,5 +1,5 @@
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
-from src.core.stack_cost import UNKNOWN, Cost, add_copies, merge_stack, set_cost, set_price, take_copies
+from src.core.stack_cost import UNKNOWN, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
 from src.core.utils import generate_variant_id
 from typing import Any, Dict, List, Optional
 
@@ -8,6 +8,12 @@ def _normalize_storage_position(position: Optional[str]) -> Optional[str]:
         return None
     cleaned = position.strip()
     return cleaned if cleaned else None
+
+
+def remove_entry(variant: CollectionVariant, entry: CollectionEntry) -> None:
+    """Take exactly this entry out. ``list.remove`` compares values: of two stacks
+    that just became equal it can drop the other one, and its copies are lost."""
+    variant.entries = [other for other in variant.entries if other is not entry]
 
 
 class EditError(ValueError):
@@ -142,7 +148,8 @@ class CollectionEditor:
         purchase_price: Optional[float] = None,
         market_value: Optional[float] = None,
         purchase_date: Optional[str] = None,
-        storage_position: Optional[str] = None
+        storage_position: Optional[str] = None,
+        priced_quantity: Optional[int] = None
     ) -> bool:
         """
         Applies a change (add, set, remove) to a collection.
@@ -151,6 +158,7 @@ class CollectionEditor:
         Cost (``src.core.stack_cost``): added copies bring ``purchase_price`` or
         stay unpriced; SET with ``purchase_price`` prices every copy, without it
         only the difference in copies is added (unpriced) or removed.
+        ``priced_quantity``: the price covers only that many of the copies.
         """
         modified = False
         norm_pos = _normalize_storage_position(storage_position)
@@ -224,7 +232,7 @@ class CollectionEditor:
                 final_quantity = current_quantity + quantity
 
             # 6. Apply Quantity Change
-            added_cost = Cost(quantity, quantity * purchase_price) if purchase_price and purchase_price > 0 else UNKNOWN
+            added_cost = cost_from(quantity, purchase_price, priced_quantity)
             if final_quantity > 0:
                 if target_entry:
                     before = target_entry.model_dump()
@@ -236,6 +244,8 @@ class CollectionEditor:
                     if mode == 'SET':
                         if purchase_price is not None:
                             set_price(target_entry, purchase_price)
+                            if priced_quantity is not None:
+                                set_cost(target_entry, added_cost)
                         if market_value is not None:
                             target_entry.market_value = market_value
                         if purchase_date is not None:
@@ -248,7 +258,7 @@ class CollectionEditor:
                     if target_entry.model_dump() != before:
                         modified = True
                 else:
-                    target_variant.entries.append(CollectionEntry(
+                    target_entry = CollectionEntry(
                         condition=condition,
                         language=language,
                         first_edition=first_edition,
@@ -258,11 +268,14 @@ class CollectionEditor:
                         purchase_price=purchase_price or None,  # no price is unknown, not 0
                         market_value=market_value if market_value is not None else 0.0,
                         purchase_date=purchase_date,
-                    ))
+                    )
+                    if priced_quantity is not None:
+                        set_cost(target_entry, added_cost)
+                    target_variant.entries.append(target_entry)
                     modified = True
             else:
                 if target_entry:
-                    target_variant.entries.remove(target_entry)
+                    remove_entry(target_variant, target_entry)
                     modified = True
 
             # 7. Cleanup Empty Variant
@@ -325,7 +338,7 @@ class CollectionEditor:
         moved = CollectionEditor.split_entry(source, quantity)
         moved.storage_location, moved.storage_position = to_storage, norm_to_pos
         if source.quantity <= 0:
-            variant.entries.remove(source)
+            remove_entry(variant, source)
         CollectionEditor.place_entry(variant, moved)
         return True
 
@@ -397,7 +410,7 @@ class CollectionEditor:
             new_set_code = None
         if not changes and not new_set_code:
             return 0
-        variant.entries.remove(entry)
+        remove_entry(variant, entry)
         for name, value in changes.items():
             setattr(entry, name, value)
         if 'storage_location' in changes:

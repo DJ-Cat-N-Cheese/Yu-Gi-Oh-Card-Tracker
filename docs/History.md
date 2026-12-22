@@ -73,20 +73,26 @@ not user data, and are not recorded.
 
 ## Concurrent edits
 
-A page keeps the state of the collection or deck file it loaded. If the file changed before the
-page saves (for example a card added through the API while the collection page is open), the
-save applies only the page's own changes on top of the current file instead of overwriting it:
-collection entries merge per field and quantities add up, decks merge per section by card
-counts. If both sides changed the same field, or together removed more copies than exist,
-nothing is saved and the page lists the conflicts and asks what to do. "Overwrite with mine"
-lets the page win on those conflicts only; every other change made elsewhere is kept. "Reload"
-drops the page's unsaved changes. A move on the page while the same copies were removed
-elsewhere is a conflict too, so removed copies do not come back. If the file was renamed or
-deleted meanwhile, the save is refused (the old file is not recreated) and the page offers a
-reload. The history then records just the page's own change.
+**The rule.** For every card, a merge contains the copies both sides started from, plus what was
+really added and minus what was really removed on either side; a side that only moved or edited
+copies does not change that count. If both sides took copies out of the same stack (moved, edited
+or removed them), or one side edited copies the other moved away or removed, it is unclear whether
+they mean the same copies: that is a conflict, never a guess. The one exception is a change made
+twice, when both sides emptied the same stacks and the card looks exactly the same on both: it
+counts once.
 
-The same move made on both sides counts once; moving the same copies to two different places
-is a conflict, so a merge never doubles cards.
+A page keeps the state of the collection or deck file it loaded. If the file changed before the
+page saves (for example a card added through the API while the collection page is open), the save
+applies only the page's own changes on top of the current file instead of overwriting it.
+Collections follow the rule above; two different values for the same field of a stack, a storage
+or the collection are a conflict as well. Decks merge per section by card counts.
+
+On a conflict nothing is saved, and the page lists the cards and details concerned with the number
+of copies on both sides. "Overwrite with mine" saves exactly those as the page shows them, all
+copies of the card included, and keeps the changes to everything else; if the file changed once
+more since the question, the page asks again. "Reload" drops the page's unsaved changes. If the
+file was renamed or deleted meanwhile, the save is refused (the old file is not recreated) and the
+page offers a reload. The history records what the save changed in the file.
 
 A collection belongs to the file it was loaded from. `PersistenceManager.save_collection`
 refuses to write it to another file (`WrongCollectionFileError`, also with `force`); a wanted
@@ -94,6 +100,13 @@ copy needs `save_as=True`, a new collection `create_collection`, which refuses a
 taken. Pages save about two seconds after an edit (`src/services/collection_autosave.py`). The
 collection and its file are fixed when the save is scheduled; waiting edits are saved before the
 page switches to another collection, after its browser tab was closed, and when the app stops.
+If writing fails (for example a full disk), the page says that the change is not saved yet, and the
+save is repeated with a growing pause (5 seconds up to a minute) while the app runs and once more
+when it stops. If that fails too, the edits go to a recovery file next to the collection
+(`<collection file>.<time>.unsaved`, `src/services/unsaved_edits.py`), and every page offers them at
+the next start. This cannot help if that file cannot be written either, or if the app is killed or
+crashes while a change is not saved yet. A save refused because of a conflict waits for the
+user's answer and is not kept when the app stops.
 API clients use `ETag` and `If-Match` instead (see `docs/API.md`).
 
 ## Undo
@@ -108,7 +121,10 @@ always shows the original change, the undo, and the compensating change.
 Changelog entries are written only after the change they describe is saved, and the undo
 marker only after the undo's own save succeeded (#600). A refused save (see "Concurrent
 edits") leaves the changelog as it was, so Undo Last reverts the last change that really was
-saved, and a refused undo can be retried.
+saved, and a refused undo can be retried. The entry of a collection save is built from the file
+before and after it, under the file's lock (`undo_service.save_and_log`, usable without a page):
+after a merge or "Overwrite with mine" it says what really changed in the file, and a save that
+changed no card writes none.
 
 Setting a quantity (API `PATCH .../cards/{id}`, batch `set`, the quantity fields in the UI) is
 written as the `ADD` or `REMOVE` of the difference to the previous quantity, so undoing it
@@ -119,8 +135,11 @@ instead of guessing.
 Each change also carries `stacks`: every stack it touched, before and after, with quantity,
 purchase cost, dates, value and slot. Undo puts exactly that back (#608). An `EDIT` changed a
 stack's price, date or value but not the number of copies. If the stack was changed again since,
-only this change's copies and cost are reverted; if its copies are no longer there, Undo refuses.
-Entries of older versions have no `stacks`: their copies come back with an unknown price. Undo
+only this change's copies and cost are reverted. Undo refuses, and says why, if the change is not in
+the file any more: fewer copies than an addition left there, more than a removal left, or an edited
+value that was changed again.
+Entries of older versions have no `stacks`: their copies come back with an unknown price, and Undo
+can only check that copies it takes out are there. Undo
 works on the current file under its lock (`UndoService.undo_last`), so two pages cannot undo the
 same change twice.
 

@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Optional, Tuple, get_args
 from src.core.models import ApiCard, Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.stack_cost import add_copies, merge_stack, set_price, take_copies
 from src.services.undo_service import record_change
-from src.services.collection_editor import CollectionEditor, _normalize_storage_position
+from src.services.collection_editor import CollectionEditor, _normalize_storage_position, remove_entry
 
 IDENTITY_FIELDS = ("condition", "language", "first_edition", "storage_location", "storage_position")
 VALUE_FIELDS = ("purchase_price", "market_value", "purchase_date")
@@ -126,7 +126,7 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) 
         if quantity is None or int(quantity) < 0:
             raise OperationError("quantity must be 0 or more")
         if int(quantity) == 0:
-            variant.entries.remove(entry)
+            remove_entry(variant, entry)
             _cleanup(collection, card, variant)
             return
         delta = int(quantity) - entry.quantity
@@ -165,7 +165,7 @@ def _edit_entry(collection: Collection, ref: EntryRef, changes: Dict[str, Any]) 
     if identity_changed:
         twin = next((e for e in variant.entries if e is not entry and _same_identity(e, entry)), None)
         if twin is not None:
-            variant.entries.remove(entry)
+            remove_entry(variant, entry)
             merge_stack(twin, entry)
 
 

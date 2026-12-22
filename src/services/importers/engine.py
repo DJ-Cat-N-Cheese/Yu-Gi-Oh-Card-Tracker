@@ -158,6 +158,7 @@ class ImportEngine:
             first_edition=rec.first_edition,
             storage_location=rec.storage_location,
             purchase_price=rec.purchase_price,
+            priced_quantity=rec.priced_quantity,
             market_value=rec.market_value,
             purchase_date=rec.purchase_date,
             source_line=rec.source_line,
@@ -272,6 +273,7 @@ class ImportEngine:
                 mode=editor_mode,
                 storage_location=effective_storage,
                 purchase_price=item.purchase_price,
+                priced_quantity=item.priced_quantity,
                 market_value=item.market_value,
                 purchase_date=item.purchase_date,
             )

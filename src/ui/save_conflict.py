@@ -11,28 +11,36 @@ from __future__ import annotations
 import logging
 import os
 import re
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from nicegui import ui
 
 from src.core.audit import io_bound
 from src.core.audit_snapshots import collection_snapshot
+from src.core.changelog_manager import changelog_manager
 from src.core.models import Collection
 from src.core.persistence import persistence
 from src.core.save_merge import SaveConflictError
+from src.services import unsaved_edits
 from src.services.pending_changelog import PendingChangelog
-from src.services.undo_service import UndoService
+from src.services.undo_service import UndoService, save_and_log
 
 logger = logging.getLogger(__name__)
 
 
 async def save_collection_from_ui(collection: Collection, filename: str,
                                   changelog: Optional[PendingChangelog] = None,
-                                  after_save: Optional[Callable[[], Any]] = None) -> None:
+                                  after_save: Optional[Callable[[], Any]] = None,
+                                  log_as: Optional[Tuple[Any, str]] = None) -> List[int]:
     """Save from a page; on a conflict ask the user (reload or overwrite), then re-raise.
 
     ``changelog`` holds the page's undo entries for changes not saved yet: they
     are written only after the save succeeded and kept back if it fails (#600).
+    ``log_as`` (changelog manager, description) is for a caller that prepared one
+    big change in one go (import, scan) and can simply repeat it: the change is
+    logged as one entry, and a conflict offers no "Overwrite with mine", which
+    would save the cards behind the caller's back. In both cases the entries say
+    what the save did to the file. Returns their ids.
     ``after_save`` runs once the collection is saved (also after "Overwrite with
     mine").
 
@@ -41,13 +49,14 @@ async def save_collection_from_ui(collection: Collection, filename: str,
     """
     entries = changelog.take(filename) if changelog is not None else []
     try:
-        await _save_frozen(collection, filename)
+        ids = await _save_frozen(collection, filename, changelog.manager if changelog is not None else None, entries,
+                                 log_as)
     except SaveConflictError as exc:
         logger.warning(str(exc))
         if changelog is not None:
             changelog.restore(entries)
         try:
-            _ask(collection, filename, exc, changelog, after_save)
+            _ask(collection, filename, exc, changelog, after_save, can_overwrite=log_as is None)
         except Exception:  # no page to show it on (background task, closed tab); the caller reports the error
             logger.info('No page to show the conflict of %s on', filename)
         raise
@@ -55,19 +64,27 @@ async def save_collection_from_ui(collection: Collection, filename: str,
         if changelog is not None:
             changelog.restore(entries)
         raise
-    if changelog is not None:
-        changelog.commit(entries)
     if after_save is not None:
         after_save()
+    return ids
 
 
-async def _save_frozen(collection: Collection, filename: str, **options: Any) -> None:
-    """Save a copy taken now, then tell the live collection what is on disk."""
+async def _save_frozen(collection: Collection, filename: str, manager: Any = None,
+                       entries: Optional[List[Any]] = None, log_as: Optional[Tuple[Any, str]] = None,
+                       **options: Any) -> List[int]:
+    """Save a copy taken now, with its log entries, then tell the live collection what is on disk."""
     content = collection.model_dump()
     copy = collection.working_copy()
-    await io_bound(persistence.save_collection, copy, filename, **options)
+    ids: List[int] = []
+    if log_as is not None:
+        manager, description = log_as
+        ids = await io_bound(save_and_log, persistence, manager, copy, filename, description=description, **options)
+    elif manager is not None:
+        ids = await io_bound(save_and_log, persistence, manager, copy, filename, entries=entries, **options)
+    else:
+        await io_bound(persistence.save_collection, copy, filename, **options)
     if copy._base_path is None:
-        return  # nothing known about the file
+        return ids  # nothing known about the file
     if collection.model_dump() == content:
         if copy.model_dump() != content:  # changes made elsewhere were merged in
             for name in type(collection).model_fields:
@@ -78,6 +95,7 @@ async def _save_frozen(collection: Collection, filename: str, **options: Any) ->
         # exactly these later edits as ours and everything else as made elsewhere.
         collection.adopt_base(copy)
         collection._base_snapshot = collection_snapshot(Collection(**content))
+    return ids
 
 
 async def create_collection_from_ui(collection: Collection, filename: str) -> None:
@@ -97,7 +115,8 @@ async def undo_collection_from_ui(filename: str, manager: Any) -> Optional[Tuple
 
 def _ask(collection: Collection, filename: str, exc: SaveConflictError,
          changelog: Optional[PendingChangelog] = None,
-         after_save: Optional[Callable[[], Any]] = None) -> None:
+         after_save: Optional[Callable[[], Any]] = None, can_overwrite: bool = True) -> None:
+    can_overwrite = can_overwrite and not exc.gone
     with ui.dialog().props('persistent') as dialog, ui.card().classes('w-[540px]'):
         if exc.gone:
             ui.label('Collection renamed or deleted elsewhere').classes('text-h6')
@@ -116,22 +135,30 @@ def _ask(collection: Collection, filename: str, exc: SaveConflictError,
                     ui.label(f'• {line}').classes('text-xs')
                 if len(exc.conflicts) > 8:
                     ui.label(f'… and {len(exc.conflicts) - 8} more').classes('text-xs')
-            ui.label('Overwrite with mine: your version wins on these conflicts only; every other change '
-                     'made elsewhere is kept. Reload: discard your unsaved changes and show the current state.'
-                     ).classes('text-sm q-mt-sm')
+            if can_overwrite:
+                ui.label('Overwrite with mine: the cards and details listed here are saved exactly as this page has '
+                         'them, all copies of the card included; changes to anything else are kept. '
+                         'Reload: discard your unsaved changes and show the current state.'
+                         ).classes('text-sm q-mt-sm')
+            else:
+                ui.label('You can cancel and do it again on the current state.').classes('text-sm q-mt-sm')
 
         async def overwrite() -> None:
             dialog.close()
             entries = changelog.take(filename) if changelog is not None else []
             try:
-                await _save_frozen(collection, filename, force=True)
+                await _save_frozen(collection, filename, changelog.manager if changelog is not None else None, entries,
+                                   force=True, confirmed=exc)
+            except SaveConflictError as again:  # changed once more since the question: ask about that state
+                if changelog is not None:
+                    changelog.restore(entries)
+                _ask(collection, filename, again, changelog, after_save)
+                return
             except Exception as error:  # pragma: no cover - surfaced to the user
                 if changelog is not None:
                     changelog.restore(entries)
                 ui.notify(f'Save failed: {error}', type='negative')
                 return
-            if changelog is not None:
-                changelog.commit(entries)
             if after_save is not None:
                 after_save()
             ui.notify('Saved: your version won on the conflicts, other changes were kept.', type='positive')
@@ -144,10 +171,74 @@ def _ask(collection: Collection, filename: str, exc: SaveConflictError,
 
         with ui.row().classes('w-full justify-end q-mt-md gap-2'):
             ui.button('Cancel', on_click=cancel).props('flat color=white')
-            if not exc.gone:
+            if can_overwrite:
                 ui.button('Overwrite with mine', on_click=overwrite).props('outline color=negative')
             ui.button('Reload', icon='refresh', on_click=ui.navigate.reload).props('color=primary')
     dialog.open()
+
+
+def unsaved_edits_banner() -> None:
+    """On every page: offer edits that could not be saved before the app stopped."""
+    try:
+        kept = unsaved_edits.waiting(persistence)
+    except Exception:  # pragma: no cover - never block a page on this
+        logger.exception('Cannot look for kept edits')
+        return
+    for item in kept:
+        _kept_edits_row(item['name'], item['collection'])
+
+
+def _kept_edits_row(name: str, filename: str) -> None:
+    async def save(**options: Any) -> None:
+        dialog.close()
+        try:
+            await io_bound(unsaved_edits.restore, persistence, changelog_manager, name, **options)
+        except SaveConflictError as exc:
+            question.set_text(f'{exc}. Saving anyway keeps the cards and details listed here exactly as in the '
+                              'kept edits.' if not exc.gone else f'{exc}. The kept edits cannot be saved.')
+            confirm.set_text('Save anyway')
+            confirm.set_visibility(not exc.gone)
+            state['action'] = lambda: save(force=True, confirmed=exc)
+            dialog.open()
+            return
+        except Exception as error:
+            logger.error('Could not save the kept edits of %s: %s', filename, error)
+            ui.notify(f'Not saved: {error_text(error)}', type='negative')
+            return
+        ui.navigate.reload()
+
+    async def discard() -> None:
+        try:
+            await io_bound(unsaved_edits.discard, persistence, name)
+        except OSError as error:
+            ui.notify(f'Not discarded: {error_text(error)}', type='negative')
+            return
+        ui.navigate.reload()
+
+    def ask_discard() -> None:
+        question.set_text(f'Discard the kept edits of {filename}? This cannot be undone.')
+        confirm.set_text('Discard')
+        confirm.set_visibility(True)
+        state['action'] = discard
+        dialog.open()
+
+    async def run_action() -> None:
+        dialog.close()
+        await state['action']()
+
+    state: Dict[str, Any] = {}
+    with ui.dialog() as dialog, ui.card().classes('w-[540px]'):
+        question = ui.label('').classes('text-sm')
+        with ui.row().classes('w-full justify-end gap-2'):
+            ui.button('Cancel', on_click=dialog.close).props('flat color=white')
+            confirm = ui.button('', on_click=run_action).props('outline color=negative')
+    with ui.row().classes('w-full items-center gap-2 q-pa-sm rounded-lg bg-red-10').props(
+        'data-testid="unsaved-edits-banner" role="alert"'
+    ):
+        ui.icon('warning')
+        ui.label(f'Edits of {filename} could not be saved before the app stopped.').classes('text-sm')
+        ui.button('Save them now', on_click=lambda: save()).props('flat dense')
+        ui.button('Discard', on_click=ask_discard).props('flat dense color=negative')
 
 
 def ask_deck_reload(exc: SaveConflictError) -> None:

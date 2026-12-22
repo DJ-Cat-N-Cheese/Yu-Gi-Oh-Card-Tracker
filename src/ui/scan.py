@@ -34,7 +34,7 @@ from src.core.persistence import persistence
 from src.ui.save_conflict import error_text, save_collection_from_ui
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
 from src.services.collection_editor import CollectionEditor, EditError
-from src.services.undo_service import UndoError, UndoService, change_records, log_records, record_change, stack_rows
+from src.services.undo_service import UndoError, UndoService, log_records, record_change
 from src.services.ygo_api import ygo_service
 from src.services.image_manager import image_manager
 from src.services.scanner.previews import CapturePreviews
@@ -2103,12 +2103,17 @@ class ScanPage:
             ui.notify("Cannot undo: Last action mismatch.", type='warning')
             self.check_undo_add_all_availability()
             return
+        if getattr(self, '_undoing_add_all', False):
+            return  # a second click must not put the cards back twice
+        self._undoing_add_all = True
 
         try:
             # Take the cards out of the target and mark the change undone, as one step (#600)
             with audit.batch("Undo add from scan", source="scan"):
-                await audit_io_bound(UndoService.undo_last, persistence, changelog_manager, target_file,
-                                     last_change.get('id'))
+                undone = await audit_io_bound(UndoService.undo_last, persistence, changelog_manager, target_file,
+                                              last_change.get('id'))
+            if undone is None:  # undone on another page meanwhile, which has the cards back
+                raise UndoError("This was already undone; nothing was changed.")
 
             # Add cards back to Recent Scans
             changes = last_change.get('changes', [])
@@ -2150,6 +2155,8 @@ class ScanPage:
         except Exception as e:
             logger.error(f"Undo Add All failed: {e}")
             ui.notify(f"Undo failed: {error_text(e)}", type='negative')
+        finally:
+            self._undoing_add_all = False
 
     def save_settings(self):
         """Saves current settings to config."""
@@ -2731,7 +2738,6 @@ class ScanPage:
 
         try:
             target_collection = await run.io_bound(persistence.load_collection, target_file)
-            before_commit = stack_rows(target_collection)
 
             committed = []  # taken out of Recent Scans once they are saved
 
@@ -2771,16 +2777,9 @@ class ScanPage:
                             storage_position=entry.storage_position))
                         count += entry.quantity
 
-            batch_changes = change_records(before_commit, stack_rows(target_collection))
             with audit.batch("Add scanned cards", source="scan"):
-                await save_collection_from_ui(target_collection, target_file)
-
-            # Log Batch to Target, only once it is saved (#600)
-            changelog_manager.log_batch_change(
-                target_file,
-                "Batch Add from Scan",
-                batch_changes
-            )
+                await save_collection_from_ui(target_collection, target_file,
+                                              log_as=(changelog_manager, "Batch Add from Scan"))
 
             ui.notify(f"Added {count} cards to {target_collection.name}", type='positive')
             if self.pending_review_count > 0:

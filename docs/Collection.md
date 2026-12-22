@@ -26,14 +26,10 @@ Click the **Filter Button** (icon with sliders) on the right to open the Advance
 - **Stats**: Sliders for ATK, DEF, Price, and Owned Quantity.
 - **Condition**: Filter by specific card conditions (Near Mint, Played, etc.).
 
-## 3. Adding & Editing Cards
+## 3. Card Details
 Clicking on any card opens the **Single Card View**.
 
 ![Single Card View](images/single_card_view.png)
 
-This dialog allows precise management of a card's inventory.
-- **Add/Remove**: Adjust quantity for specific sets.
-- **Variant Selection**: Choose Set Code, Rarity, Condition, Language, and Edition.
-- **Storage**: Assign the card to a specific Box or Binder directly from this view.
-- **Save**: Commits changes to your collection.
-- **Remove**: Takes the copies out of the selected storage, whatever slot they are in. If the copies are in several storages, choose the storage first.
+This dialog shows the card's details, the copies you own with their storage, and its printings with prices. It does not
+change your inventory: add, edit and remove copies on the **Bulk Add** page and move them on the **Storage** page.

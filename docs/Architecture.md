@@ -127,4 +127,8 @@ A shortened collection file looks like this:
 are; `null` means all of them. No price (`null`, or the `0.0` older versions wrote) means unknown, never
 free. In the example, one of the two copies cost 12.50 and the price of the other is unknown.
 
+Going back to a version without `priced_quantity`: it reads the file, but its first save drops the field, so a
+partly priced stack then counts as fully priced (4 copies, 2 of them bought at 9.00: cost 36 instead of 18). Keep a
+backup from before going back.
+
 Collection files are loaded into Pydantic models and saved by replacing the full file through the persistence layer. Do not edit a collection while OpenYuGi is running; the next application save may overwrite the external change.

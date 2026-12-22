@@ -100,6 +100,7 @@ def pages(tmp_path, monkeypatch):
         monkeypatch.setattr(bulk_add, name, MagicMock())
     monkeypatch.setattr(collection, "page_header", MagicMock())
     monkeypatch.setattr(collection_autosave, "SAVE_DELAY", 0.05)
+    monkeypatch.setattr(collection_autosave, "persistence", pm)
     collection_autosave._with_unsaved_edits.clear()
 
     env = SimpleNamespace(pm=pm, log=log, ui=ui, cards=cards, tmp=tmp_path, catalog=catalog)

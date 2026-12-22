@@ -211,6 +211,14 @@ def test_rename_moves_every_page_selection_to_the_new_file(client, env):
     assert "storage_selected_file" in UI_STATE_COLLECTION_KEYS
 
 
+def test_a_downloaded_export_names_its_revision(client, env):
+    _seed(env)
+    url = "/api/v1/collections/main.json"
+    download = client.get(f"{url}/export?download=true")
+    assert "attachment" in download.headers["content-disposition"]
+    assert download.headers["etag"] == client.get(f"{url}/export").headers["etag"] == client.get(url).headers["etag"]
+
+
 def test_a_change_based_on_an_outdated_revision_is_refused(client, env):
     """``ETag`` / ``If-Match``: a client can never overwrite what it has not seen."""
     _seed(env)

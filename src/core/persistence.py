@@ -9,7 +9,7 @@ import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, NamedTuple, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots
@@ -80,6 +80,13 @@ class RevisionError(ValueError):
     def __init__(self, filename: str, current: Optional[str]):
         super().__init__(f"{filename} was changed since you loaded it. Reload it and try again.")
         self.current = current
+
+
+class SavedChange(NamedTuple):
+    """The file before (``None``: it was new) and after a save, as ``collection_snapshot``."""
+
+    before: Optional[dict]
+    after: dict
 
 
 class WrongCollectionFileError(ValueError):
@@ -217,7 +224,7 @@ class PersistenceManager:
             raise
 
     def save_collection(self, collection: Collection, filename: str, *, force: bool = False,
-                        save_as: bool = False):
+                        confirmed: Optional[SaveConflictError] = None, save_as: bool = False) -> SavedChange:
         """Saves a collection to a file.
 
         A collection belongs to the file it was loaded from or last saved to.
@@ -232,7 +239,15 @@ class PersistenceManager:
         other changes are merged into it instead of being overwritten, and
         ``collection`` is updated in place to the merged state. Changes that
         cannot be combined raise :class:`SaveConflictError` and nothing is
-        written; ``force=True`` overwrites anyway (after the user confirmed).
+        written; ``force=True`` takes every conflicting card or field from
+        ``collection`` (after the user confirmed). Pass the conflict the user
+        answered as ``confirmed``: if the file changed again since, the answer
+        was about another state and new conflicts are raised again.
+
+        Returns the content of the file before and after this save; a changelog
+        entry must be built from these (``undo_service.save_and_log``), because
+        a merge can do less or more than the caller's own edits. If writing
+        fails, ``collection`` is unchanged and the save can simply be repeated.
         """
         filename = sanitize_collection_filename(filename)
         if not filename.endswith(('.json', '.yaml', '.yml')):
@@ -253,15 +268,18 @@ class PersistenceManager:
             # Only a copy loaded from this very file can be stale; a copy saved
             # under another name (save as) is written as given.
             base = collection._base_snapshot if same_file else None
+            if force and confirmed is not None and before != confirmed.theirs:
+                force = False
             if base is not None and before is None:
                 if not force:
                     raise SaveConflictError(f"Collection {filename}", [], gone=True)
-            elif base is not None and before is not base and before != base:
-                self._merge_into_collection(collection, base, before, filename, prefer_mine=force)
-            data = collection.model_dump(mode='json')
+            saving = collection
+            if base is not None and before is not None and before is not base and before != base:
+                saving = self._merged_copy(collection, base, before, filename, prefer_mine=force)
+            data = saving.model_dump(mode='json')
             # Taken with the data, not after the write: an edit made while the file
             # is written must not count as saved.
-            after = audit_snapshots.collection_snapshot(collection)
+            after = audit_snapshots.collection_snapshot(saving)
 
             def _write(f):
                 if filename.endswith('.json'):
@@ -274,10 +292,14 @@ class PersistenceManager:
             except Exception as e:
                 logger.error(f"Error saving collection {filename}: {e}")
                 raise
+            if saving is not collection:  # only now: a failed write must not leave a merged copy behind
+                for name in type(collection).model_fields:
+                    setattr(collection, name, getattr(saving, name))
             self._remember_collection_snapshot(filepath, after)
             collection._base_snapshot = after
             collection._base_path = self._path_key(filepath)
             audit_snapshots.record_collection_change(filename, before, after)
+            return SavedChange(before, after)
 
     def set_base(self, collection: Collection, filename: str, snapshot: Dict[str, Any]) -> None:
         """Declare which state of ``filename`` ``collection`` was derived from.
@@ -301,9 +323,9 @@ class PersistenceManager:
             self.save_collection(collection, filename, save_as=True)
 
     @staticmethod
-    def _merge_into_collection(collection: Collection, base: dict, theirs: dict, filename: str,
-                               prefer_mine: bool = False) -> None:
-        """Replace ``collection``'s content by base -> theirs plus base -> collection (#585).
+    def _merged_copy(collection: Collection, base: dict, theirs: dict, filename: str,
+                     prefer_mine: bool = False) -> Collection:
+        """A new collection with base -> theirs plus base -> collection (#585).
 
         ``prefer_mine`` resolves conflicts in favour of ``collection`` and still
         keeps every other change made elsewhere ("Overwrite with mine").
@@ -316,11 +338,10 @@ class PersistenceManager:
         rebuilt = audit_snapshots.collection_from_full(
             {"meta": merged["meta"], "cards": merged["entries"], "storage": merged["storage"]}
         )
-        collection.name = merged["meta"].get("name") or collection.name
-        collection.description = merged["meta"].get("description")
-        collection.cards = rebuilt.cards
-        collection.storage_definitions = rebuilt.storage_definitions
         logger.info(f"Merged changes made elsewhere into {filename} before saving")
+        return Collection(name=merged["meta"].get("name") or collection.name,
+                          description=merged["meta"].get("description"),
+                          cards=rebuilt.cards, storage_definitions=rebuilt.storage_definitions)
 
     @contextmanager
     def collection_lock(self, filename: str) -> Iterator[None]:

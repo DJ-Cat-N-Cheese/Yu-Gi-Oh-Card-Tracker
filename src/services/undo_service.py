@@ -18,7 +18,7 @@ from src.core.audit_snapshots import entry_rows, row_cost
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.stack_cost import Cost, entry_cost, set_cost
 from src.core.utils import transform_set_code
-from src.services.collection_editor import CollectionEditor
+from src.services.collection_editor import CollectionEditor, remove_entry
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +100,48 @@ def log_records(log: Any, target: str, records: List[Dict[str, Any]], descriptio
         log.log_change(target, record["action"], record["card_data"], record["quantity"], record["stacks"])
     elif records:
         log.log_batch_change(target, description, records)
+
+
+def _stack_key(data: Mapping[str, Any]) -> Tuple[Any, ...]:
+    return (data["card_id"], data["variant_id"], data["condition"], data["language"], bool(data["first_edition"]),
+            data.get("storage_location") or None, data.get("storage_position") or None)
+
+
+def _net_effect(records: Iterable[Mapping[str, Any]]) -> Dict[Tuple[Any, ...], Tuple[Any, Any]]:
+    """What several changes did together: per stack its values before the first and after the last."""
+    net: Dict[Tuple[Any, ...], Tuple[Any, Any]] = {}
+    for record in records:
+        for stack in record.get("stacks") or ():
+            key = _stack_key(stack["card_data"])
+            net[key] = (net[key][0] if key in net else stack["before"], stack["after"])
+    return {key: change for key, change in net.items() if change[0] != change[1]}
+
+
+def save_and_log(persistence: Any, manager: Any, collection: Collection, filename: str, *,
+                 description: str = "Collection change", entries: Optional[List[Tuple[str, str, tuple]]] = None,
+                 **options: Any) -> List[int]:
+    """Save a collection and write the changelog entry of what the save did to the file.
+
+    Both happen under the file's lock. The entry is built from the file before
+    and after the save, not from what the caller wanted: a merge or "Overwrite
+    with mine" can do less or more, and Undo must revert what really happened.
+    ``entries`` are the caller's own entries (``PendingChangelog.take``); they
+    are kept as separate Undo steps if together they describe exactly the change
+    of the file, else one entry for the whole save replaces them. ``options`` go
+    to ``save_collection``. Returns the ids of the entries written: none if the
+    save changed no card.
+    """
+    with persistence.collection_lock(filename):
+        saved = persistence.save_collection(collection, filename, **options)
+        records = change_records((saved.before or {}).get("entries", {}), saved.after["entries"])
+        own = [record for _target, method, args in entries or ()
+               for record in (args[1] if method == "log_batch_change" else
+                              [{"stacks": args[3] if len(args) > 3 else None}])]
+        if own and _net_effect(own) == _net_effect(records):
+            return [getattr(manager, method)(filename, *args) for _target, method, args in entries]
+        if own:
+            description = "Edits combined with changes made elsewhere"
+        return [manager.log_batch_change(filename, description, records)] if records else []
 
 
 def as_logged_change(mode: str, quantity: int, previous: int) -> Optional[Tuple[str, int]]:
@@ -216,7 +258,7 @@ def _restore_stack(collection: Collection, stack: Mapping[str, Any]) -> None:
     current = _entry_values(entry)
     if current == after:  # nothing happened since: put the old stack back as it was
         if before is None:
-            variant.entries.remove(entry)
+            remove_entry(variant, entry)
         else:
             if entry is None:
                 entry = _new_entry(data)
@@ -227,14 +269,26 @@ def _restore_stack(collection: Collection, stack: Mapping[str, Any]) -> None:
         CollectionEditor.drop_empty(collection, data['card_id'])
         return
 
-    # Changed since: take out, or put back, only what this change did.
+    # Changed since: take out, or put back, only what this change did, and only
+    # if that is still in the file. A stack that has fewer copies than an addition
+    # left there, or more than a removal left, may have lost this change already
+    # (overwritten or reverted elsewhere); undoing it again would lose or double cards.
     old, new = before or {"quantity": 0}, after or {"quantity": 0}
     delta = old['quantity'] - new['quantity']
+    held_now = (current or {"quantity": 0})['quantity']
+    if delta < 0 and held_now < new['quantity']:
+        raise UndoError(f"Copies of {_label(data)} that this change added are no longer there "
+                        f"({held_now} instead of {new['quantity']}), so it cannot be undone. Edit the quantity instead.")
+    if delta > 0 and held_now > new['quantity']:
+        raise UndoError(f"{_label(data)} has more copies than this change left there ({held_now} instead of "
+                        f"{new['quantity']}), so the removed ones may be back already and it cannot be undone. "
+                        "Edit the quantity instead.")
+    if delta == 0 and not any(current is not None and current.get(name) == new.get(name)
+                              for name in _COST + _DETAILS if old.get(name) != new.get(name)):
+        raise UndoError(f"What this change edited on {_label(data)} was changed again or is gone, "
+                        "so it cannot be undone.")
     old_cost, new_cost = row_cost(old), row_cost(new)
     if delta < 0:
-        if entry is None or entry.quantity < -delta:
-            raise UndoError(f"The copies of {_label(data)} are no longer there, so this change cannot be undone. "
-                            "Edit the quantity instead.")
         _take_back(entry, -delta, Cost(new_cost.priced - old_cost.priced, new_cost.total - old_cost.total),
                    # Same copies at another price: someone corrected it. (More copies: a later purchase.)
                    corrected=entry.quantity == new['quantity'] and entry_cost(entry).unit != new_cost.unit)
