@@ -62,8 +62,11 @@ export const valueOf = (pull: Pull): number | null => (pull.estimated ? null : c
 export const bestFirst = (pulls: readonly Pull[]): Pull[] => pulls.toSorted((a, b) => (valueOf(b) ?? -1) - (valueOf(a) ?? -1));
 
 /** Nothing is missing, so the figure is a result and not only a lower limit. */
-export const isWhole = ({ status, cards, cost, result }: Opening): boolean =>
-  status === "finished" && cards.not_recorded === 0 && cards.undecided === 0 && cost.cards_without_price === 0 && centsOf(result.difference) !== null;
+export const isWhole = ({ status, packs, cards, cost, result }: Opening): boolean =>
+  status === "finished" && !packs.unopened && cards.not_recorded === 0 && cards.undecided === 0 && cost.cards_without_price === 0 && centsOf(result.difference) !== null;
+
+/** Packs that nobody scanned although they are open. Their cards are unknown. After finishing no pack is closed any more. */
+export const notScanned = ({ status, packs }: Pick<Opening, "status" | "packs">): number => (status === "finished" ? (packs.unopened ?? 0) : 0);
 
 /** The next step in one word: which pack, or nothing any more. */
 export const packText = ({ packs, fixed }: Opening): string | undefined =>

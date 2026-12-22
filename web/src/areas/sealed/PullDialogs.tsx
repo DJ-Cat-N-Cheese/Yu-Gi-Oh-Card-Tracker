@@ -3,7 +3,7 @@ import { useState } from "react";
 
 import { api, take } from "../../api/client";
 import { useOpenLibrary } from "../../data/openLibrary";
-import { imageOf, isRunning, type OpeningDetail, openingsQuery, type Pull, useAsOpened, useLedgerChange } from "../../data/openings";
+import { imageOf, isRunning, type OpeningDetail, openingsQuery, onceKnown, type Pull, useAsOpened, useLedgerChange } from "../../data/openings";
 import type { CardPrinting } from "../../data/printings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -47,15 +47,10 @@ export function MovePulls({ open, pulls: now, from, onClose, onMoved }: { open: 
 const FORM = "sealed-pull";
 interface Wanted { pull: Pull; card: CardPrinting | null; cents: number | null; market: boolean }
 
-function bodyOf({ pull: { item: { facets = {} } }, card, cents, market }: Wanted) {
-  const edition = facets["edition"];
+/** Only what was changed here. Condition, language and edition stay as the copy has them now, whatever was scanned. */
+function bodyOf({ card, cents, market }: Wanted) {
   return {
-    ...(card && {
-      card: {
-        card_id: card.card_id, variant_id: card.variant_id!, name: card.name, set_code: card.set_code, rarity: card.rarity, image_id: card.image_id ?? null,
-        language: facets["language"] ?? null, condition: facets["condition"] ?? null, first_edition: edition === undefined ? null : edition === "1st",
-      },
-    }),
+    ...(card && { card: { card_id: card.card_id, variant_id: card.variant_id!, name: card.name, set_code: card.set_code, rarity: card.rarity, image_id: card.image_id ?? null } }),
     ...(cents !== null && { value: (cents / 100).toFixed(2) }), market_value: market,
   };
 }
@@ -66,7 +61,7 @@ export function ChangePull({ open, pull: now, onClose }: { open: boolean; pull: 
     (wanted: Wanted, key) => take(api.PATCH("/api/v1/openings/cards/{pull_id}", { params: { path: { pull_id: wanted.pull.id } }, body: bodyOf(wanted), headers: key })),
     ({ pull: one, card }) => `Changed ${card?.name || pullName(one)}`, onClose,
   );
-  const save = (wanted: Wanted) => (wanted.card || wanted.cents !== null || wanted.market ? change.run(wanted) : onClose());
+  const save = (wanted: Wanted) => (wanted.card || wanted.cents !== null || wanted.market ? onceKnown(change)(wanted) : onClose());
   return (
     <Dialog open={open} onClose={onClose} title={pull ? `Change ${pullName(pull)}` : "Change"} actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={FORM} busy={change.busy}>Save</Button></>}>
       <NotSavedNote change={change} />

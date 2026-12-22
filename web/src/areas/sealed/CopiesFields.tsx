@@ -3,6 +3,7 @@ import { useState } from "react";
 import { checkRate, rateOf, signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
 import { today } from "../../data/money";
+import { centsOf } from "../../data/openings";
 import { CurrencySelect, RateField } from "../../ui/CurrencyField";
 import { AmountField, DateField, Select, TextField } from "../../ui/Field";
 import { Stepper } from "../../ui/Stepper";
@@ -10,15 +11,15 @@ import { useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
 import type { Copies } from "./data";
 
-/** How many, when, for how much, in which language, and from whom. An empty price means that nobody knows it. */
-export function useCopies(withSeller: boolean) {
-  const [quantity, setQuantity] = useState(1);
-  const [currency, setCurrency] = useState("EUR");
-  const [language, setLanguage] = useState("");
-  const [seller, setSeller] = useState("");
-  const date = useDay({ past: true, start: today() });
-  const total = useAmount({ currency: signOf(currency), optional: true });
-  const rate = useField("", (text) => (currency === "EUR" || total.value === null ? undefined : checkRate(text)));
+/** How many, when, for how much, in which language, and from whom. An empty price means that nobody knows it. `sent`: filled in like that. */
+export function useCopies(withSeller: boolean, sent?: Copies) {
+  const [quantity, setQuantity] = useState(sent?.quantity ?? 1);
+  const [currency, setCurrency] = useState(sent?.currency ?? "EUR");
+  const [language, setLanguage] = useState(sent?.language ?? "");
+  const [seller, setSeller] = useState(sent?.counterparty ?? "");
+  const date = useDay({ past: true, start: sent?.date ?? today() });
+  const total = useAmount({ currency: signOf(currency), optional: true, start: centsOf(sent?.total?.toString()) ?? undefined });
+  const rate = useField(sent?.fx_rate ? `${sent.fx_rate}` : "", (text) => (currency === "EUR" || total.value === null ? undefined : checkRate(text)));
   return {
     fields: [date, total, rate],
     get value(): Copies {

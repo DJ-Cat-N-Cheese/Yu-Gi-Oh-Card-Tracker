@@ -4,16 +4,17 @@ import { useState } from "react";
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
+import { collectionName } from "../../data/openCollection";
 import { useOpenLibrary } from "../../data/openLibrary";
-import { useLedgerChange } from "../../data/openings";
+import { onceKnown, useHeld, useLedgerChange } from "../../data/openings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { Select } from "../../ui/Field";
+import { Select, TextField } from "../../ui/Field";
 import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
-import { fieldsReady } from "../../ui/useField";
+import { fieldsReady, useField } from "../../ui/useField";
 import { useCopies } from "./CopiesFields";
 import { inputOf, type OldStorage, type ProductChange, proposalQuery, saveProduct, useFresh } from "./data";
 import { useProductForm } from "./ProductDialog";
@@ -24,18 +25,50 @@ type Conversion = components["schemas"]["Conversion"];
 interface Common { open: boolean; onClose: () => void }
 
 const OLD = "sealed-old";
-/** A storage of the old type becomes a product with its copies. One at a time, never by itself. */
-export function OldStorageDialog({ open, storage, products, onClose }: Common & { storage: OldStorage | undefined; products: readonly Product[] }) {
-  const convert = useLedgerChange(
-    (body: Conversion, key) => take(api.POST("/api/v1/sealed/old-storages/convert", { body, headers: key })), ({ storage: name }) => `${name} is a sealed product now`, () => onClose(),
+export const oldKey = ({ collection, storage }: OldStorage): string => `${collection}/${storage}`;
+/** Storages of the old kind, each with its own answer. Nothing is changed by itself. */
+export function OldStorages({ storages, onMove }: { storages: readonly OldStorage[]; onMove: (key: string) => void }) {
+  const keep = useLedgerChange(
+    ({ collection, storage }: Pick<OldStorage, "collection" | "storage">, key) => take(api.POST("/api/v1/sealed/old-storages/keep", { body: { collection, storage }, headers: key })),
+    ({ storage }) => `${storage} stays a storage`, undefined, ["collections"],
   );
+  const several = new Set(storages.map(({ collection }) => collection)).size > 1;
+  return (
+    <section className="sealed-section" aria-label="Storages of the old kind">
+      <NotSavedNote change={keep} />
+      {storages.length > 0 && (
+        <>
+          <p>{storages.length === 1 ? "This storage has" : "These storages have"} the old kind “Sealed product”.</p>
+          <List label="Storages of the old kind">
+            {storages.map((one) => (
+              <Row
+                key={oldKey(one)} title={one.storage} detail={[several && collectionName(one.collection), one.cards > 0 ? `holds ${countOf(one.cards, "card")}` : "holds no cards"].filter(Boolean).join(", ")}
+                actions={<span className="sealed-buttons">
+                  <Button small busy={keep.busy} onClick={() => keep.run({ collection: one.collection, storage: one.storage })}>Keep as storage<span className="sr">: {one.storage}</span></Button>
+                  <Button small onClick={() => onMove(oldKey(one))}>Move to Sealed<span className="sr">: {one.storage}</span></Button>
+                </span>}
+              />
+            ))}
+          </List>
+        </>
+      )}
+    </section>
+  );
+}
+
+/** A storage of the old type becomes a product with its copies. One at a time, never by itself. */
+export function OldStorageDialog({ open, storage: chosen, products, onClose }: Common & { storage: OldStorage | undefined; products: readonly Product[] }) {
+  const convert = useLedgerChange(
+    (body: Conversion, key) => take(api.POST("/api/v1/sealed/old-storages/convert", { body, headers: key })), ({ storage: name }) => `${name} is a sealed product now`, () => onClose(), ["collections"],
+  );
+  const storage = useHeld(chosen, convert);
   return (
     <Dialog
       open={open} onClose={onClose} title={storage?.storage ?? "Old storage"}
-      actions={<><Button onClick={onClose}>Not now</Button><Button look="main" type="submit" form={OLD} busy={convert.busy}>Make it a product</Button></>}
+      actions={<><Button onClick={onClose}>Not now</Button><Button look="main" type="submit" form={OLD} busy={convert.busy}>Move to Sealed</Button></>}
     >
       <NotSavedNote change={convert} />
-      {storage && <OldForm key={`${storage.collection}/${storage.storage}`} storage={storage} products={products} onSave={(body) => convert.run(body)} />}
+      {storage && <OldForm key={oldKey(storage)} storage={storage} products={products} onSave={onceKnown(convert)} />}
     </Dialog>
   );
 }
@@ -65,25 +98,27 @@ function OldForm({ storage, products, onSave }: { storage: OldStorage; products:
 }
 
 /** One case becomes its displays, each with its share of the price. */
-export function UnpackDialog({ open, product, onClose }: Common & { product: Product | undefined }) {
-  const lots = closedLots(product?.stock.lots ?? []);
-  const [chosen, setLot] = useState("");
-  useFresh(open, () => setLot(""));
-  const lot = lots.find(({ id }) => id === chosen) ?? lots[0];
-  const boxes = product?.product.boxes_per_case;
-  const isKnown = product?.missing.length === 0;
+export function UnpackDialog({ open, product: asked, onClose }: Common & { product: Product | undefined }) {
   const unpack = useLedgerChange(
     ({ id, lot: from }: { id: string; name: string; lot: string | undefined }, key) => take(api.POST("/api/v1/sealed/products/{product_id}/unpack", { params: { path: { product_id: id } }, body: { ...(from && { lot_id: from }) }, headers: key })),
     ({ name }) => `Unpacked ${name}`, () => onClose(),
   );
+  const isLocked = unpack.problem?.saved === "unknown";
+  const product = useHeld(asked, unpack);
+  const lots = closedLots(product?.stock.lots ?? []);
+  const [chosen, setLot] = useState("");
+  useFresh(open, () => { if (!isLocked) setLot(""); });
+  const lot = lots.find(({ id }) => id === chosen) ?? lots[0];
+  const boxes = product?.product.boxes_per_case;
+  const isKnown = product?.missing.length === 0;
   return (
     <Dialog
       open={open} onClose={onClose} title={`Unpack ${product?.product.name ?? "it"}?`}
-      actions={<><Button onClick={onClose}>Cancel</Button>{isKnown && <Button look="main" busy={unpack.busy} onClick={() => unpack.run({ id: product.product.id, name: product.product.name, lot: lot?.id })}>Unpack</Button>}</>}
+      actions={<><Button onClick={onClose}>Cancel</Button>{isKnown && <Button look="main" busy={unpack.busy} onClick={() => onceKnown(unpack)({ id: product.product.id, name: product.product.name, lot: lot?.id })}>Unpack</Button>}</>}
     >
       <NotSavedNote change={unpack} />
       <p>{isKnown && boxes ? `It becomes ${countOf(boxes, "closed display")}, each with the same share of the price.` : "First say with Change how many displays are in it, and which."}</p>
-      {lots.length > 1 && <Select label="Which copy" value={lot?.id ?? ""} onChange={({ target }) => setLot(target.value)}>{lots.map((one) => <option key={one.id} value={one.id}>{lotText(one)}</option>)}</Select>}
+      {lots.length > 1 && <Select label="Which copy" disabled={isLocked} value={lot?.id ?? ""} onChange={({ target }) => setLot(target.value)}>{lots.map((one) => <option key={one.id} value={one.id}>{lotText(one)}</option>)}</Select>}
     </Dialog>
   );
 }
@@ -138,6 +173,30 @@ function Listed({ product: { product }, onSave }: { product: Product; onSave: (c
           </List>
         </>
       )}
+    </form>
+  );
+}
+
+const STORED = "sealed-stored";
+/** In the owner's words, because a sealed product lies in no storage of a collection. */
+export function StoredDialog({ open, product, onClose }: Common & { product: Product | undefined }) {
+  const save = useLedgerChange(saveProduct, ({ input }: ProductChange) => (input.stored_in ? `${input.name}: ${input.stored_in}` : `${input.name}: no place`), () => onClose());
+  return (
+    <Dialog
+      open={open} onClose={onClose} title={`Where is ${product?.product.name ?? "it"} stored?`}
+      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={STORED} busy={save.busy}>Save</Button></>}
+    >
+      <NotSavedNote change={save} />
+      {product && <Stored product={product} onSave={(place) => save.run({ id: product.product.id, revision: product.revision, input: { ...inputOf(product.product), stored_in: place } })} />}
+    </Dialog>
+  );
+}
+
+function Stored({ product: { product }, onSave }: { product: Product; onSave: (place: string) => void }) {
+  const place = useField(product.stored_in ?? "", () => undefined);
+  return (
+    <form id={STORED} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); onSave(place.value.trim()); }}>
+      <TextField label="Place" hint="For example: top shelf, left" autoComplete="off" maxLength={200} {...place.props} />
     </form>
   );
 }

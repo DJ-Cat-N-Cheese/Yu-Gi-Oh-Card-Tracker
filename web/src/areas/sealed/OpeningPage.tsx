@@ -26,10 +26,12 @@ import { FinishDialog } from "./FinishDialog";
 import { ChangeOpeningDialog, PacksDialog } from "./OpeningDialogs";
 import { ProductPicture } from "../../ui/ProductPicture";
 import { PullTile } from "./PullTile";
+import { type Into, intoText, TickDialog } from "./TickDialog";
 import { useOpeningAct } from "./useOpening";
-import { bestFirst, closedWorth, countOf, euro, euroOf, isWhole, packName, packsOf, pullName, valueOf } from "./words";
+import { bestFirst, closedWorth, countOf, euro, euroOf, isWhole, notScanned, packName, packsOf, pullName, valueOf } from "./words";
 
 type Window = "finish" | "change" | "take" | "back" | "end";
+interface Tick { slots: Record<string, number> | undefined; say: string }
 const BEST = 6;
 
 export function Component() {
@@ -51,6 +53,10 @@ function Opened({ opening }: { opening: OpeningDetail }) {
   const act = useOpeningAct(opening, ({ do: done }) => {
     if (done === "cancel") void go("/sealed");
   });
+  // Ticked cards go into the collection. Where is asked with the first one.
+  const [into, setInto] = useState<Into>();
+  const [asked, setAsked] = useState<{ tick?: Tick }>();
+  const tick = (slots: Tick["slots"], say: string) => (into ? act.run({ do: "tick", slots, say, into }) : setAsked({ tick: { slots, say } }));
   const running = isRunning(opening);
   const { packs, cards, cost, pulls, name } = opening;
   const close = () => setOpen(undefined);
@@ -90,7 +96,8 @@ function Opened({ opening }: { opening: OpeningDetail }) {
       {cards.undecided > 0 && <Note kind="warn" action={<ButtonLink small to="/review">Review</ButtonLink>}>{countOf(cards.undecided, "card")} of it {cards.undecided === 1 ? "waits" : "wait"} in Review.</Note>}
       {cost.split_rule === "unknown" && <Note kind="warn" action={<Button small onClick={() => setOpen("change")}>Enter it</Button>}>The cost of each card needs the number of cards per pack.</Note>}
       {now && running && <Current opening={opening} pack={now} onEnd={() => setOpen("end")} />}
-      {running && <Contents opening={opening} busy={act.busy} onTick={(slots, say) => act.run({ do: "tick", slots, say })} />}
+      {running && <Contents opening={opening} busy={act.busy} into={into} onChange={() => setAsked({})} onTick={tick} />}
+      <TickDialog open={asked !== undefined} opening={opening} start={into} isFirst={asked?.tick !== undefined} onClose={() => setAsked(undefined)} onChoose={(choice) => { setInto(choice); setAsked(undefined); if (asked?.tick) act.run({ do: "tick", ...asked.tick, into: choice }); }} />
       {best.length > 0 ? (
         <section className="sealed-section" aria-label="Best pulls">
           <div className="sealed-head"><h2>Best pulls</h2><ButtonLink look="quiet" small to={`${openingAddress(opening.id)}/cards`}>All {pulls.length.toLocaleString("en-US")}<span className="sr"> cards</span></ButtonLink></div>
@@ -115,20 +122,23 @@ function Later({ opening }: { opening: OpeningDetail }) {
 }
 
 const MOST_SQUARES = 60;
-function Squares({ opening: { packs } }: { opening: OpeningDetail }) {
+function Squares({ opening: { status, packs } }: { opening: OpeningDetail }) {
   if (typeof packs.total !== "number" || packs.total === 0) return null;
-  const closed = packs.unopened ?? 0;
-  const open = packs.total - closed - packs.taken_out;
+  // `total` is without the packs that were taken out.
+  const blind = notScanned({ status, packs });
+  const closed = (packs.unopened ?? 0) - blind;
+  const open = packs.total - closed;
+  const all = packs.total + packs.taken_out;
   const stateOf = (index: number) => {
-    const status = packs.started.find(({ pack }) => pack === index + 1)?.status;
-    if (status) return status === "in_progress" ? "now" : "done";
-    return index >= packs.total! - packs.taken_out ? "out" : "closed";
+    const started = packs.started.find(({ pack }) => pack === index + 1);
+    if (started) return started.status === "in_progress" ? "now" : "done";
+    return index >= packs.total! ? "out" : blind > 0 ? "unscanned" : "closed";
   };
   return (
     <>
-      <h2>{closed === 0 ? (packs.taken_out > 0 ? `${countOf(open, "pack")} opened` : "All packs are open") : `${countOf(closed, "pack")} still closed`}</h2>
-      {packs.closed_worth && <p className="small">{closedWorth({ packs }) ? <><b>{closedWorth({ packs })}</b> today</> : "Value today not known"}</p>}
-      {packs.total <= MOST_SQUARES ? <div className="sealed-squares" aria-hidden="true">{Array.from({ length: packs.total }, (_, index) => <span key={index} className={`sealed-square--${stateOf(index)}`} />)}</div>
+      <h2>{blind > 0 ? `${countOf(blind, "pack")} opened, not scanned` : closed === 0 ? (packs.taken_out > 0 ? `${countOf(open, "pack")} opened` : "All packs are open") : `${countOf(closed, "pack")} still closed`}</h2>
+      {packs.closed_worth && closed > 0 && <p className="small">{closedWorth({ packs }) ? <><b>{closedWorth({ packs })}</b> today</> : "Value today not known"}</p>}
+      {all <= MOST_SQUARES ? <div className="sealed-squares" aria-hidden="true">{Array.from({ length: all }, (_, index) => <span key={index} className={`sealed-square--${stateOf(index)}`} />)}</div>
         : <Progress label="Packs opened" done={open} total={packs.total} />}
       {packs.taken_out > 0 && <p className="small">{countOf(packs.taken_out, "pack")} taken out</p>}
     </>
@@ -143,11 +153,12 @@ function Result({ opening }: { opening: OpeningDetail }) {
   const cover = centsOf(result.to_cover);
   const isOver = !isRunning(opening);
   const verdict = isWhole(opening) && difference !== null ? difference : null;
-  const missing = cards.not_recorded === null || cards.not_recorded > 0 || cards.undecided > 0;
+  const blind = notScanned(opening);
+  const missing = blind > 0 || cards.not_recorded === null || cards.not_recorded > 0 || cards.undecided > 0;
   return (
     <section className="sealed-result" aria-label="Result">
       {verdict !== null && <h2>{verdict > 0 ? "It was worth opening" : verdict < 0 ? "It was not worth opening" : "It came out even"} <Difference cents={verdict} /></h2>}
-      {isOver && verdict === null && <Note>No verdict: {missing ? "cards are missing. They count as unknown, not as worthless." : total === null ? "nobody knows what it cost." : "some cards have no price."}</Note>}
+      {isOver && verdict === null && <Note>No verdict: {blind > 0 ? `${countOf(blind, "pack")} opened, not scanned. Their cards count as unknown, not as worthless.` : missing ? "cards are missing. They count as unknown, not as worthless." : total === null ? "nobody knows what it cost." : "some cards have no price."}</Note>}
       <dl>
         <div><dt>{isOver ? "Pulled" : "Pulled so far"}</dt><dd>{pulled === null ? "Unknown" : euro(pulled)}</dd>{cost.cards_without_price > 0 && <dd>{countOf(cost.cards_without_price, "card")} without a price</dd>}</div>
         {isOver && total !== null && <div><dt>Paid</dt><dd>{euro(total)}</dd></div>}
@@ -172,13 +183,14 @@ function Current({ opening, pack, onEnd }: { opening: OpeningDetail; pack: Pack;
 }
 
 /** What lies in every copy is ticked off; nobody has to scan it. */
-function Contents({ opening, busy, onTick }: { opening: OpeningDetail; busy: boolean; onTick: (slots: Record<string, number> | undefined, say: string) => void }) {
+function Contents({ opening, busy, into, onChange, onTick }: { opening: OpeningDetail; busy: boolean; into: Into | undefined; onChange: () => void; onTick: (slots: Record<string, number> | undefined, say: string) => void }) {
   const left = opening.contents.filter(({ quantity, recorded }) => recorded < quantity);
   if (left.length === 0) return null;
   const count = left.reduce((sum, { quantity, recorded }) => sum + quantity - recorded, 0);
   return (
     <section className="sealed-section" aria-label="In every copy">
       <div className="sealed-head"><h2>In every copy</h2><span className="small">{countOf(count, "card")} left</span><Button small busy={busy} onClick={() => onTick(undefined, `Added ${countOf(count, "card")} of ${opening.name}`)}>All are there</Button></div>
+      {into && <p className="small">Into {intoText(into)} <Button small look="quiet" onClick={onChange}>Change</Button></p>}
       <List label="In every copy">
         {left.map(({ slot, item, quantity, recorded }) => {
           const label = item.label || item.key;
@@ -200,14 +212,14 @@ function PackByPack({ opening, onReopen }: { opening: OpeningDetail; onReopen: (
             const inIt = opening.pulls.filter(({ pack }) => pack === line.pack);
             const [top] = bestFirst(inIt);
             const worth = packWorth(inIt, line.pack);
-            const missing = line.size === null ? 0 : Math.max(0, line.size - line.recorded);
+            const missing = line.size === null ? 0 : Math.max(0, line.size - line.recorded - line.undecided);
             const image = top ? imageOf(top) : null;
             return (
               <Row
                 key={line.pack} before={<Thumb picture={image === null ? undefined : cardPicture(image)} />} title={packName(line.pack)} to={`${openingAddress(opening.id)}/cards?pack=${line.pack}`}
-                detail={[top && valueOf(top) !== null && pullName(top), line.status === "in_progress" ? `${line.recorded} of ${line.size ?? "?"}` : missing > 0 && `${countOf(missing, "card")} not recorded`].filter(Boolean).join(", ")}
+                detail={[top && valueOf(top) !== null && pullName(top), line.status === "in_progress" ? `${line.recorded} of ${line.size ?? "?"}` : missing > 0 && `${countOf(missing, "card")} not recorded`, line.undecided > 0 && `${line.undecided} in Review`].filter(Boolean).join(", ")}
                 figure={worth.cents === 0 && worth.atLeast ? <small>No price</small> : `${worth.atLeast ? "from " : ""}${euro(worth.cents)}`}
-                {...(line.status === "closed" && missing > 0 && isRunning(opening) && { actions: <Button small look="quiet" onClick={() => onReopen(line.pack)}>Continue<span className="sr"> {packName(line.pack)}</span></Button> })}
+                {...(line.status === "closed" && missing + line.undecided > 0 && isRunning(opening) && { actions: <Button small look="quiet" onClick={() => onReopen(line.pack)}>Continue<span className="sr"> {packName(line.pack)}</span></Button> })}
               />
             );
           })}

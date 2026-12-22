@@ -1,7 +1,7 @@
 import { useState } from "react";
 
 import { useOpenLibrary } from "../../data/openLibrary";
-import { type OpeningDetail, useAsOpened } from "../../data/openings";
+import { onceKnown, type OpeningDetail, useAsOpened, useHeld } from "../../data/openings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, DateField, RadioList, Select, TextField } from "../../ui/Field";
@@ -22,7 +22,7 @@ export function ChangeOpeningDialog({ open, opening, onClose }: Common) {
   return (
     <Dialog open={open} onClose={onClose} title="Change the opening" actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={CHANGE} busy={act.busy}>Save</Button></>}>
       <NotSavedNote change={act} />
-      <ChangeForm opening={opening} onSave={(body) => (Object.keys(body).length === 0 ? onClose() : act.run({ do: "change", body, say: `Changed ${body.name ?? opening.name}` }))} />
+      <ChangeForm opening={opening} onSave={(body) => (Object.keys(body).length === 0 ? onClose() : onceKnown(act)({ do: "change", body, say: `Changed ${body.name ?? opening.name}` }))} />
     </Dialog>
   );
 }
@@ -64,21 +64,22 @@ function ChangeForm({ opening, onSave }: { opening: OpeningDetail; onSave: (body
 }
 
 export function PacksDialog({ open, opening, back, onClose }: Common & { back: boolean }) {
-  const isBack = useAsOpened(open, back) ?? false;
   const act = useOpeningAct(opening, onClose);
-  const { taken_out: out, unopened } = useAsOpened(open, opening.packs) ?? opening.packs;
+  const isLocked = act.problem?.saved === "unknown";
+  const isBack = useHeld(useAsOpened(open, back) ?? false, act);
+  const { taken_out: out, unopened } = useHeld(useAsOpened(open, opening.packs) ?? opening.packs, act);
   const most = Math.max(1, isBack ? out : (unopened ?? 0));
   const [typed, setTyped] = useState(1);
-  useFresh(open, () => setTyped(1));
+  useFresh(open, () => { if (!isLocked) setTyped(1); });
   const packs = Math.min(typed, most);
   const text = countOf(packs, "pack");
   return (
     <Dialog
       open={open} onClose={onClose} title={isBack ? "Put packs back" : "Take packs out"}
-      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" busy={act.busy} onClick={() => act.run(isBack ? { do: "back", packs, say: `Put ${text} back into ${opening.name}` } : { do: "take", packs, say: `Took ${text} out of ${opening.name}` })}>{isBack ? "Put back" : "Take out"} {text}</Button></>}
+      actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" busy={act.busy} onClick={() => onceKnown(act)(isBack ? { do: "back", packs, say: `Put ${text} back into ${opening.name}` } : { do: "take", packs, say: `Took ${text} out of ${opening.name}` })}>{isBack ? "Put back" : "Take out"} {text}</Button></>}
     >
       <NotSavedNote change={act} />
-      <div className="sealed-line"><span>Packs <small>of {most}</small></span><Stepper label="Packs" min={1} max={most} value={packs} onChange={setTyped} /></div>
+      <div className="sealed-line"><span>Packs <small>of {most}</small></span><Stepper label="Packs" disabled={isLocked} min={1} max={most} value={packs} onChange={setTyped} /></div>
       <p className="small">{isBack ? "Only packs that are still closed can go back." : "They become closed packs of their own, with their share of the price."}</p>
     </Dialog>
   );

@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import { packWorth, type Pull } from "../../data/openings";
 import { changedText } from "./data";
-import { bestFirst, closedLots, closedWorth, codeOf, freeName, leftText, type Lot, pullName, signed, worthOf } from "./words";
+import { bestFirst, closedLots, closedWorth, codeOf, freeName, isWhole, leftText, type Lot, notScanned, pullName, signed, worthOf } from "./words";
 
 const pull = (id: string, amount: string | null, more: Partial<Pull> = {}): Pull => ({
   id, pack: 1, estimated: false, value: amount === null ? null : { amount }, item: { label: `Card ${id} DS10-EN001`, info: { set_code: "DS10-EN001" } }, ...more,
@@ -55,3 +55,8 @@ test("what another device changed is said in one line", () => {
   expect(changedText(seen, { ...seen, name: "New", packs_per_box: 36, set_codes: ["DS10"], note: "a" })).toBe("Changed on another device (Name: New, Set, Packs: 36, Note). Close this and look again.");
   expect(changedText(undefined, seen)).toBe("Changed on another device. Close this and look again.");
 });
+
+test("packs that nobody scanned leave no verdict", () => {
+  expect([isWhole(over(0)), isWhole(over(2)), notScanned(over(2)), notScanned(over(2, "running"))]).toEqual([true, false, 2, 0]);
+});
+const over = (unopened: number, status = "finished") => ({ status, packs: { unopened }, cards: { not_recorded: 0, undecided: 0 }, cost: { cards_without_price: 0 }, result: { difference: "1.00" } }) as unknown as Parameters<typeof isWhole>[0];

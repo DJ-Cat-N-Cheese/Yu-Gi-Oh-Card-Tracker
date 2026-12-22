@@ -6,8 +6,10 @@ import { ApiError } from "../api/errors";
 import type { components } from "../api/schema";
 import { say } from "../ui/say";
 import { useChange } from "./change";
+import type { QueryArea } from "./keys";
 import { useLive } from "./live";
 import { cardsOf, type Item, mine, sayStep } from "./scan";
+import type { NotSaved } from "./tries";
 import { sayDone } from "./undo";
 
 /* Sealed products that are being opened: what the pages for them and for scanning both need. */
@@ -105,10 +107,11 @@ export function useSayFrom(onSaved: (ids: string[]) => void) {
 /** Every change to sealed products and openings: says what was done, offers Undo, and passes on what the server warns of. */
 export function useLedgerChange<Input, Output extends { operation_id: string | null; warnings?: string[] }>(
   send: (input: Input, key: { "Idempotency-Key": string }) => Promise<Output>, text: (input: Input, saved: Output | undefined) => string, onSaved?: (saved: Output | undefined, input: Input) => void,
+  also: readonly QueryArea[] = [],
 ) {
   const client: QueryClient = useQueryClient();
   return useChange<Input, Output>({
-    send, refreshes: ["sealed", "purchases", "scan", "review"],
+    send, refreshes: ["sealed", "purchases", "scan", "review", ...also],
     onSaved: (saved, input) => {
       const { operation_ids: several } = (saved ?? {}) as { operation_ids?: string[] };
       sayDone(client, text(input, saved), saved && (several ? { undo_ids: several } : { undo_id: saved.operation_id }));
@@ -116,6 +119,21 @@ export function useLedgerChange<Input, Output extends { operation_id: string | n
       onSaved?.(saved, input);
     },
   });
+}
+
+/**
+ * For a window that does one thing. As long as nobody knows whether it was done, every press repeats exactly that one:
+ * with a changed field it would be another change, and both could be saved.
+ */
+export const onceKnown = <Input>(change: { problem: NotSaved | undefined; again: () => void; run: (input: Input) => void }) =>
+  (input: Input): void => (change.problem?.saved === "unknown" ? change.again() : change.run(input));
+
+/** What a window is about, for as long as nobody knows whether it was done; also if it was closed and opened for something else. */
+export function useHeld<Value>(value: Value, change: { problem: NotSaved | undefined }): Value {
+  const [held, setHeld] = useState(() => value);
+  const isUnknown = change.problem?.saved === "unknown";
+  if (!isUnknown && !Object.is(held, value)) setHeld(() => value);
+  return isUnknown ? held : value;
 }
 
 /** What follows the change that counts. If the server refuses it, the change stays, and `text` says what is missing. */

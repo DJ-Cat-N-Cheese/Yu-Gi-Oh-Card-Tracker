@@ -41,6 +41,7 @@
 .sealed-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s4); align-items: start; }
 .sealed-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
 .sealed-left { display: grid; gap: var(--s2); margin: 0; padding: 0; border: 0; }
+.sealed-lock { display: contents; }
 .sealed-left legend { padding: 0 0 var(--s2); font-weight: 600; }
 .sealed-left output { min-width: 124px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sealed-line small { color: var(--soft); }
@@ -54,6 +55,7 @@
 .sealed-squares span { aspect-ratio: 5 / 6; border-radius: 4px; background: var(--up2); }
 .sealed-squares .sealed-square--done { background: var(--act); }
 .sealed-squares .sealed-square--now { background: linear-gradient(90deg, var(--act) 50%, var(--up2) 50%); box-shadow: inset 0 0 0 1px var(--act); }
+.sealed-squares .sealed-square--unscanned { background: var(--line2); }
 .sealed-squares .sealed-square--out { background: none; box-shadow: inset 0 0 0 1px var(--line2); }
 .sealed-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
 .sealed-head h2 { margin-right: auto; }

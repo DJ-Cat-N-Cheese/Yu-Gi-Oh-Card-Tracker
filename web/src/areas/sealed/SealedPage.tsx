@@ -23,14 +23,14 @@ import { Continue } from "./Continue";
 import { figuresQuery, oldStoragesQuery, productsQuery } from "./data";
 import { Difference } from "./Difference";
 import { OpenDialog } from "./OpenDialog";
-import { ContentsDialog, OldStorageDialog, UnpackDialog, useRemoveProduct } from "./OtherDialogs";
+import { ContentsDialog, oldKey, OldStorageDialog, OldStorages, StoredDialog, UnpackDialog, useRemoveProduct } from "./OtherDialogs";
 import { ProductDetails } from "./ProductDetails";
 import { ProductDialog, StockDialog } from "./ProductDialog";
 import { ProductPicture } from "../../ui/ProductPicture";
 import { Sparkline } from "./Sparkline";
 import { closedLots, countOf, euro, euroOf, isWhole, languageOf, leftText, priceOf, type Product, TYPES, worthOf } from "./words";
 
-type Window = "add" | "edit" | "stock" | "open" | "unpack" | "contents" | "old";
+type Window = "add" | "edit" | "stock" | "open" | "unpack" | "contents" | "stored" | "old";
 const TABS = ["closed", "open", "opened", "sold"] as const;
 
 export function Component() {
@@ -44,9 +44,9 @@ export function Component() {
   const remove = useRemoveProduct();
   useOpeningNews();
   const all = products.data ?? [];
-  const chosen = useAsOpened(open?.id !== undefined, all.find(({ product }) => product.id === open?.id));
+  const chosen = useAsOpened(open?.id !== undefined && open.is !== "old", all.find(({ product }) => product.id === open?.id));
   const known = useAsOpened(open !== undefined, products.data) ?? all;
-  const oldOne = useAsOpened(open?.is === "old", old[0]);
+  const oldOne = useAsOpened(open?.is === "old", old.find((one) => oldKey(one) === open?.id));
   const running = openings.data?.filter(isRunning) ?? [];
   const finished = openings.data?.filter((one) => !isRunning(one)) ?? [];
   const closed = all.filter(({ stock }) => stock.sealed + stock.expected > 0 || stock.opening + stock.opened + stock.sold + stock.gone === 0);
@@ -69,6 +69,7 @@ export function Component() {
       { label: "Add copies", icon: "plus", onSelect: on("stock") },
       { label: "Change", icon: "edit", onSelect: on("edit") },
       ...(product.type === "case" ? [] : [{ label: "Cards in every copy", icon: "list", onSelect: on("contents") } as const]),
+      { label: "Where it is stored", icon: "sealed", onSelect: on("stored") },
       "line", { label: "Delete", icon: "trash", danger: true, onSelect: () => remove.run({ id: product.id, name: product.name }) },
     ];
   };
@@ -83,11 +84,7 @@ export function Component() {
       {error && !isReady && <Note kind="bad" action={<Button small onClick={() => void Promise.all([products.refetch(), openings.refetch()])}>Try again</Button>}>{messageOf(error)}</Note>}
       {!isReady && !error && <LoadingRows count={4} label="Loading the sealed products" />}
       <NotSavedNote change={remove} />
-      {isReady && old[0] && (
-        <Note action={<Button small onClick={() => setOpen({ is: "old" })}>Look at it</Button>}>
-          {old.length === 1 ? `“${old[0].storage}” is a storage for a sealed product. It can become a real one.` : `${old.length} storages are for sealed products. They can become real ones.`}
-        </Note>
-      )}
+      {isReady && <OldStorages storages={old} onMove={(id) => setOpen({ is: "old", id })} />}
       {isReady && all.length === 0 && <Empty icon="sealed" title="No sealed products">Displays, packs and decks, with what they cost and what is inside.</Empty>}
       {isReady && all.length > 0 && (
         <Tabs
@@ -147,6 +144,7 @@ export function Component() {
       <OpenDialog open={is("open") && chosen !== undefined} product={chosen} openings={openings.data ?? []} onClose={close} />
       <UnpackDialog open={is("unpack")} product={chosen} onClose={close} />
       <ContentsDialog open={is("contents")} product={chosen} onClose={close} />
+      <StoredDialog open={is("stored")} product={chosen} onClose={close} />
       <OldStorageDialog open={is("old")} storage={oldOne} products={known} onClose={close} />
     </Page>
   );

@@ -34,6 +34,7 @@ export function ProductDetails({ item: { product, stock } }: { item: Product }) 
           })}
         </List>
       )}
+      {product.stored_in && <p>Stored: {product.stored_in}</p>}
       {product.note && <p>{product.note}</p>}
     </section>
   );

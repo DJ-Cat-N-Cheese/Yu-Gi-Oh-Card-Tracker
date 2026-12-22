@@ -10,7 +10,7 @@ export type Act = { say: string } & (
   | { do: "pack"; pack: number; closed: boolean; cards?: number | undefined }
   | { do: "take" | "back"; packs: number }
   | { do: "prices"; resettle: boolean }
-  | { do: "tick"; slots?: Record<string, number> | undefined }
+  | { do: "tick"; slots?: Record<string, number> | undefined; into: Schemas["NewCopiesInput"] }
   | { do: "finish"; body: Partial<Schemas["FinishOpening"]> }
   | { do: "reopen" | "cancel" }
 );
@@ -23,7 +23,7 @@ function send(id: string, act: Act, headers: Key): Promise<{ operation_id: strin
     case "take": return take(api.POST("/api/v1/openings/{opening_id}/packs/take-out", { params, body: { packs: act.packs }, headers }));
     case "back": return take(api.POST("/api/v1/openings/{opening_id}/packs/put-back", { params, body: { packs: act.packs }, headers }));
     case "prices": return take(api.POST("/api/v1/openings/{opening_id}/prices", { params, body: { resettle: act.resettle }, headers }));
-    case "tick": return take(api.POST("/api/v1/openings/{opening_id}/contents", { params, body: act.slots ? { slots: act.slots } : {}, headers }));
+    case "tick": return take(api.POST("/api/v1/openings/{opening_id}/contents", { params, body: { ...(act.slots && { slots: act.slots }), into: act.into }, headers }));
     case "finish": return take(api.POST("/api/v1/openings/{opening_id}/finish", { params, body: { accept_missing_cards: false, accept_unknown_split: false, ...act.body }, headers }));
     case "reopen": return take(api.POST("/api/v1/openings/{opening_id}/reopen", { params, headers }));
     case "cancel": return take(api.DELETE("/api/v1/openings/{opening_id}", { params, headers }));
@@ -31,7 +31,7 @@ function send(id: string, act: Act, headers: Key): Promise<{ operation_id: strin
 }
 
 export function useOpeningAct({ id }: Pick<OpeningDetail, "id">, onSaved?: (act: Act) => void) {
-  return useLedgerChange((act: Act, key) => send(id, act, key), ({ say }) => say, (_, act) => onSaved?.(act));
+  return useLedgerChange((act: Act, key) => send(id, act, key), ({ say }) => say, (_, act) => onSaved?.(act), ["collections"]);
 }
 
 /** Cards that are recorded already: into another pack or product, or out of all of them. */

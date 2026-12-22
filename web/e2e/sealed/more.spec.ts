@@ -115,16 +115,18 @@ test("the cards in every copy are listed, and ticked off instead of scanned", as
   await dialog(page).getByRole("button", { name: "Open, scan later" }).click();
   await expect(page.getByRole("region", { name: "In every copy" })).toBeVisible();
   await page.getByRole("region", { name: "In every copy" }).getByRole("button").first().click();
+  await dialog(page).getByRole("button", { name: "Add to the collection" }).click();
   await expect.poll(async () => (await openingsNow(page))[0]?.cards.recorded).toBeGreaterThan(0);
 });
 
 test("a storage of the old kind becomes a product only when somebody says so", async ({ page }) => {
   await change(page, "POST", `/collections/${encodeURIComponent(file)}/storage`, { name: "Old Display", type: "Sealed Product", set_code: "DS22" });
   await page.goto("/sealed");
-  await expect(page.getByText(/“Old Display” is a storage for a sealed product/)).toBeVisible();
+  const old = page.getByRole("list", { name: "Storages of the old kind" });
+  await expect(old).toContainText("Old Display");
   expect(await sealed(page)).toEqual([]);
-  await page.getByRole("button", { name: "Look at it" }).click();
-  await dialog(page).getByRole("button", { name: "Make it a product" }).click();
+  await page.getByRole("button", { name: /^Move to Sealed.*Old Display/ }).click();
+  await dialog(page).getByRole("button", { name: "Move to Sealed" }).click();
   await expect.poll(() => sealed(page)).toEqual([1]);
-  await expect(page.getByText(/“Old Display”/)).toHaveCount(0);
+  await expect(old).toHaveCount(0);
 });

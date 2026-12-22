@@ -1,6 +1,6 @@
 import { useState } from "react";
 
-import type { OpeningDetail } from "../../data/openings";
+import { onceKnown, type OpeningDetail } from "../../data/openings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, TextField } from "../../ui/Field";
@@ -18,13 +18,18 @@ type Finish = Extract<Act, { do: "finish" }>["body"];
 /** Settles the cost. Asks only for what is not known: closed packs, and cards that nobody recorded. */
 export function FinishDialog({ open, opening, onClose }: { open: boolean; opening: OpeningDetail; onClose: () => void }) {
   const act = useOpeningAct(opening, onClose);
+  // The window keeps what it showed. Only when that was refused it asks about what is there now.
+  const [shown, setShown] = useState({ open, opening });
+  const isRefused = act.problem?.saved === "no" && !act.busy;
+  if (open !== shown.open || (isRefused && opening !== shown.opening)) setShown({ open, opening });
+  const { packs: { unopened }, cards: { not_recorded: missing } } = shown.opening;
   return (
     <Dialog
       open={open} onClose={onClose} title={`Finish ${opening.name}?`}
       actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={FORM} busy={act.busy}>Finish</Button></>}
     >
       <NotSavedNote change={act} />
-      <Settle opening={opening} onSave={(body) => act.run({ do: "finish", body, say: `Finished ${opening.name}` })} />
+      <Settle key={`${unopened} ${missing}`} opening={shown.opening} isLocked={act.problem?.saved === "unknown"} onSave={(body) => onceKnown(act)({ do: "finish", body, say: `Finished ${opening.name}` })} />
     </Dialog>
   );
 }
@@ -32,8 +37,8 @@ export function FinishDialog({ open, opening, onClose }: { open: boolean; openin
 const REASONS = [["not_scanned", "Opened, not scanned"], ["sold", "Sold"], ["given_away", "Given away"], ["lost", "Lost"]] as const;
 type Reason = (typeof REASONS)[number][0];
 
-function Settle({ opening, onSave }: { opening: OpeningDetail; onSave: (body: Finish) => void }) {
-  const [{ packs, cards, cost }] = useState(opening); // see `useAsOpened`
+function Settle({ opening, isLocked, onSave }: { opening: OpeningDetail; isLocked: boolean; onSave: (body: Finish) => void }) {
+  const { packs, cards, cost } = opening;
   const closed = packs.unopened;
   const [gone, setGone] = useState<Record<Reason, number>>({ not_scanned: 0, sold: 0, given_away: 0, lost: 0 });
   const kept = (closed ?? 0) - Object.values(gone).reduce((sum, count) => sum + count, 0);
@@ -54,7 +59,7 @@ function Settle({ opening, onSave }: { opening: OpeningDetail; onSave: (body: Fi
       {closed === null && <p>Nobody knows how many packs are left. They count as opened, but not scanned.</p>}
       {closed !== null && closed > 0 && (
         // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Enter takes over a typed number; it must not finish while the others are still to be said
-        <fieldset className="sealed-left" onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
+        <fieldset className="sealed-left" disabled={isLocked} onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
           <legend>{closed === 1 ? "The closed pack" : `The ${closed.toLocaleString("en-US")} closed packs`}</legend>
           <div className="sealed-line"><span>Kept closed</span><output>{kept.toLocaleString("en-US")}</output></div>
           {REASONS.map(([reason, label]) => (

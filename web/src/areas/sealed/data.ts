@@ -75,7 +75,7 @@ export async function saveProduct({ id, revision, input }: ProductChange, key: {
   }
 }
 
-const SAID = { name: "Name", type: "Type", set_codes: "Set", packs_per_box: "Packs", cards_per_pack: "Cards per pack", fixed_count: "Cards besides the packs", boxes_per_case: "Displays in it", contains_product_id: "Which display", fixed_cards: "Cards in every copy", note: "Note" } as const satisfies Partial<Record<keyof ProductInput, string>>;
+const SAID = { name: "Name", type: "Type", set_codes: "Set", packs_per_box: "Packs", cards_per_pack: "Cards per pack", fixed_count: "Cards besides the packs", boxes_per_case: "Displays in it", contains_product_id: "Which display", fixed_cards: "Cards in every copy", note: "Note", stored_in: "Where it is stored" } as const satisfies Partial<Record<keyof ProductInput, string>>;
 /** What another device made of it, in one line. */
 export function changedText(seen: ProductInput | undefined, now: ProductInput): string {
   const changed = (Object.keys(SAID) as (keyof typeof SAID)[]).filter((name) => seen && JSON.stringify(seen[name] ?? null) !== JSON.stringify(now[name] ?? null)).map((name) => {

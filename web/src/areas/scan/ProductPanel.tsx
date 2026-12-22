@@ -9,6 +9,7 @@ import { besides, isRunning, openingAddress, type OpeningDetail, openingQuery, o
 import { cardsOf, type Item, mine, type ScanSession } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { EndPackDialog } from "../../ui/EndPack";
+import { Link } from "../../ui/Link";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
@@ -28,7 +29,6 @@ export function ProductPanel({ session, items, onSettings }: { session: ScanSess
   const { data: opening } = useQuery({ ...openingQuery(id ?? ""), enabled: id !== null });
   const into = useScanInto();
   const running = openings?.filter(isRunning) ?? [];
-  const ask = closed[0];
   const choices: MenuEntry[] = [
     ...running.map(({ id: one, name }) => ({ label: name, checked: one === id, onSelect: () => into.run(one) })),
     "line", { label: "No product", hint: "Other cards in between", checked: id === null, onSelect: () => into.run(null) }, { label: "Sealed products", icon: "sealed", to: "/sealed" },
@@ -38,7 +38,7 @@ export function ProductPanel({ session, items, onSettings }: { session: ScanSess
       <NotSavedNote change={into} />
       {id !== null && opening ? <Into key={opening.id} opening={opening} choices={choices} />
         : running.length > 0 && id === null && <div className="scan-into scan-into--none"><p>Not into an opened product</p><MenuButton label="Choose what you scan into" small entries={choices}>Choose</MenuButton></div>}
-      {ask && <DidYouOpen key={ask.lot_id} closed={ask} items={items.filter(({ id: one }) => ask.item_ids.includes(one))} onNo={() => onSettings({ not_from: [...session.settings.not_from, ask.product_id] })} />}
+      <DidYouOpen now={closed[0]} items={items} onNo={({ product_id: product }) => onSettings({ not_from: [...session.settings.not_from, product] })} />
     </>
   );
 }
@@ -56,10 +56,15 @@ function Into({ opening, choices }: { opening: OpeningDetail; choices: MenuEntry
   useEffect(() => {
     const last = before.current;
     before.current = packs.current;
-    if (last === null || last === packs.current || packs.started.find(({ pack }) => pack === last)?.status !== "full") return;
+    const full = packs.started.find(({ pack }) => pack === last);
+    if (last === null || last === packs.current || full?.status !== "full") return;
+    const waiting = full.undecided;
     const { cents, atLeast } = packWorth(opening.pulls, last);
     const worth = atLeast && cents === 0 ? "" : `, ${atLeast ? "at least " : ""}${money(cents / 100)}`;
-    if (packs.current === null) say(`Pack ${last} done${worth}. That was the last one.`, { action: { label: "See the result", run: () => void go(openingAddress(id)) } });
+    if (waiting > 0) {
+      const next = packs.current === null ? "" : ` Pack ${packs.current} starts.`;
+      say(`Pack ${last} done${worth && `${worth} so far`}. ${cardsOf(waiting)} ${waiting === 1 ? "waits" : "wait"} in Review.${next}`, { action: { label: "Review", run: () => void go("/review") } });
+    } else if (packs.current === null) say(`Pack ${last} done${worth}. That was the last one.`, { action: { label: "See the result", run: () => void go(openingAddress(id)) } });
     else say(`Pack ${last} done${worth}. Pack ${packs.current} starts.`, { brief: true });
   }, [go, id, opening.pulls, packs]);
   useKeys({ e: now ? () => setEnding(true) : undefined });
@@ -69,7 +74,7 @@ function Into({ opening, choices }: { opening: OpeningDetail; choices: MenuEntry
       <div>
         <h2>{name}</h2>
         <p>{isDone ? "All packs are recorded" : [`Pack ${packs.current}`, typeof packs.unopened === "number" && `${packsOf(packs.unopened)} closed`].filter(Boolean).join(", ")}</p>
-        {opening.cards.undecided > 0 && <p>{cardsOf(opening.cards.undecided)} in Review</p>}
+        {opening.cards.undecided > 0 && <p><Link to="/review">{cardsOf(opening.cards.undecided)} in Review</Link></p>}
       </div>
       {packs.current !== null && <PackPlaces opening={opening} pack={{ pack: packs.current, size }} />}
       <div className="scan-into-buttons">
@@ -84,8 +89,10 @@ function Into({ opening, choices }: { opening: OpeningDetail; choices: MenuEntry
 
 type Closed = ScanSession["products"]["still_closed"][number];
 /** Cards came that lie in a product which is still marked as closed. Asked once; "No" is remembered for this session. */
-function DidYouOpen({ closed, items, onNo }: { closed: Closed; items: readonly Item[]; onNo: () => void }) {
+function DidYouOpen({ now, items, onNo }: { now: Closed | undefined; items: readonly Item[]; onNo: (closed: Closed) => void }) {
   const go = useNavigate();
+  // While nobody knows whether it was opened, the question stays about this copy. The list has moved on to the next one by then.
+  const [asked, setAsked] = useState<Closed>();
   const open = useLedgerChange(
     async ({ product_id, lot_id, cards }: Closed & { cards: readonly Item[] }, key) => {
       const saved = await take(api.POST("/api/v1/openings", { body: { product_id, lot_id, remember: true, allow_unknown: false, method: "value" }, headers: step(key, "open") }));
@@ -98,12 +105,22 @@ function DidYouOpen({ closed, items, onNo }: { closed: Closed; items: readonly I
     },
     ({ name }) => `Opened ${name}`,
   );
-  const needs = open.problem?.error instanceof ApiError && open.problem.error.code === "missing_values";
+  const isUnknown = open.problem?.saved === "unknown";
+  const isHeld = asked !== undefined && (open.busy || isUnknown);
+  const closed = isHeld ? asked : now;
+  const yes = () => {
+    if (isUnknown) return open.again();
+    if (!closed) return;
+    setAsked(closed);
+    open.run({ ...closed, cards: items.filter(({ id }) => closed.item_ids.includes(id)) });
+  };
+  if (!closed) return <NotSavedNote change={open} />;
+  const needs = asked?.product_id === closed.product_id && open.problem?.error instanceof ApiError && open.problem.error.code === "missing_values";
   if (needs) return <Note kind="warn" action={<Button small onClick={() => void go(`/sealed?open=${encodeURIComponent(closed.product_id)}`)}>Say it</Button>}>First say how many packs and cards are in {closed.name}.</Note>;
   return (
     <>
       <NotSavedNote change={open} />
-      <Note action={<span className="scan-choice"><Button small busy={open.busy} onClick={() => open.run({ ...closed, cards: items })}>Yes</Button><Button small onClick={onNo}>No</Button></span>}>
+      <Note action={<span className="scan-choice"><Button small busy={open.busy} onClick={yes}>Yes</Button><Button small disabled={isHeld} onClick={() => onNo(closed)}>No</Button></span>}>
         <b>Did you open {closed.name}?</b> {cardsOf(closed.item_ids.length)} could be from it.
       </Note>
     </>

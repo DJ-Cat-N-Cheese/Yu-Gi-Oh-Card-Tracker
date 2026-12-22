@@ -32,7 +32,7 @@ function changedText({ code, current, message, field }: ApiError): string {
   return `This changed on another device. ${copies === 0 ? "It is gone" : `Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}`}.`;
 }
 
-const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed"]);
+const CONFLICTS = new Set(["stack_changed", "revision_changed", "session_changed", "item_changed", "state_changed"]);
 
 const blobs = new WeakMap<Blob, number>();
 let blobCount = 0;
