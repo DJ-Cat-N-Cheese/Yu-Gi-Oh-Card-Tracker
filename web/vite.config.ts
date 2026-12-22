@@ -15,6 +15,7 @@ export default defineConfig(({ mode }) => ({
     emptyOutDir: true,
     target: ["chrome111", "firefox115", "safari16.4"],
     assetsInlineLimit: 0,
+    manifest: true, // for scripts/check-size.mjs
   },
   server: {
     // The Host header stays, so the server's check of Origin against Host still holds.
