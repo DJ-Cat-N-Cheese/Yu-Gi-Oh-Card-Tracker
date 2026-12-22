@@ -52,11 +52,12 @@ test("the window says what came, went, moved and changed, copy by copy", async (
     { op: "move", entry: first, to_storage: "Binder", quantity: 1 }, { op: "edit", entry: first, copies: 1, changes: { condition: "Played" } },
   ] });
   await openSignedIn(page, "/history");
-  const entry = days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: "Added 2 cards, removed 1" }) });
-  await expect(entry).toContainText(/\+2 added.*−1 removed.*1 moved.*1 changed/);
+  const entry = days(page).getByRole("listitem").filter({ has: page.getByRole("button", { name: "Added 7 cards, removed 1" }) }); // both steps, done one after the other
+  await expect(entry).toContainText(/\+7 added.*−1 removed.*1 moved.*1 changed/);
   await shot(page, "history-parts", true);
   await entry.getByRole("button").click();
-  const window = page.getByRole("dialog");
+  await page.getByRole("dialog").getByRole("button", { name: "Added 2 cards, removed 1" }).click();
+  const window = page.getByRole("dialog", { name: "Added 2 cards, removed 1" });
   const rows = (name: string) => window.getByRole("region", { name: new RegExp(`^${name} `) }).getByRole("listitem");
   await expect(window.getByRole("heading", { name: "Added +2 cards" })).toBeVisible();
   await expect(window.getByRole("heading", { name: "Removed −1 card" })).toBeAttached();
@@ -219,13 +220,12 @@ test("the full log: search, filters, before and after", async ({ page }) => {
 
 test("older entries follow page by page", async ({ page }) => {
   const file = await ownCollection(page, "Many");
-  for (let number = 0; number < 52; number++) await change(page, "POST", `${path(file)}/storage`, { name: `Box ${number}`, type: "Box" });
+  for (let number = 0; number < 52; number++) await add(page, file, copy(1 + (number % 2)));
   await openSignedIn(page, "/history");
-  await expect(page.getByRole("button", { name: /^Added \d+ storages in Many/ }).first()).toBeVisible();
-  await expect(page.getByRole("button", { name: `Added 52 storages in ${file.replace(".json", "")}` })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Added 40 cards" })).toBeVisible();
   await page.getByRole("button", { name: "Show older" }).click();
-  await expect(page.getByRole("button", { name: `Added 52 storages in ${file.replace(".json", "")}` })).toBeVisible();
-  await page.goto(`/history/log?entity_type=storage&entity_id=${encodeURIComponent(file)}`);
+  await expect(page.getByRole("button", { name: "Added 52 cards" })).toBeVisible();
+  await page.goto(`/history/log?action=update&entity_type=collection&entity_id=${encodeURIComponent(file)}`);
   await expect(page.getByText(/^1 to 50 of 52/)).toBeVisible();
   await page.getByRole("button", { name: "Next page" }).click();
   await expect(page.getByText(/^51 to 52 of 52/)).toBeVisible();
@@ -234,7 +234,7 @@ test("older entries follow page by page", async ({ page }) => {
 });
 
 test("says why when it cannot be loaded", async ({ page }) => {
-  await ownCollection(page, "Broken");
+  await add(page, await ownCollection(page, "Broken"), copy(1));
   await page.route("**/api/v1/history/events?**", (route) => route.fulfill({ status: 503, json: { detail: "The history is busy", code: "busy" } }));
   await openSignedIn(page, "/history");
   await expect(page.getByText("The history could not be loaded")).toBeVisible();

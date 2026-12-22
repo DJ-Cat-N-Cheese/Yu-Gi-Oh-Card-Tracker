@@ -50,9 +50,8 @@
 .history-sums { display: flex; flex-wrap: wrap; gap: 4px var(--s5); margin: 0; }
 .history-group + .history-group { margin-top: var(--s6); }
 .history-group > h3 { position: sticky; top: calc(-1 * var(--s6)); z-index: 2; display: flex; justify-content: space-between; margin: 0; padding: 10px 0 8px; border-bottom: 1px solid var(--line2); background: var(--up); font-size: var(--t-body); }
-.sheet .history-group > h3 { top: 24px; } /* below the grip */
 .history-group .row { align-items: flex-start; padding-block: 10px; content-visibility: auto; contain-intrinsic-block-size: auto 88px; }
-.row b.history-number { display: block; flex: none; min-width: 34px; font-size: var(--t-body); font-variant-numeric: tabular-nums; }
+.history-group .history-number { display: block; flex: none; min-width: 34px; font-size: var(--t-body); font-variant-numeric: tabular-nums; }
 .history-copy { display: grid; justify-items: start; gap: 5px; margin-top: 5px; white-space: normal; overflow-wrap: anywhere; }
 .history-copy .before-after-old :is(.marks, .place-of) { opacity: .65; }
 .history-strip { display: flex; margin-top: 10px; overflow: hidden; }
@@ -106,6 +105,7 @@ ul.history-log small { font-size: var(--t-small); }
   .history-weeks li:last-child small { justify-self: end; }
   .history-filters .chips { flex-wrap: nowrap; margin-inline: calc(-1 * var(--page-x)); padding-inline: var(--page-x); overflow-x: auto; scrollbar-width: none; }
   .history-filters .chips > * { flex: none; }
+  .history-group > h3 { top: 24px; } /* below the grip of the sheet */
   .history-filters { flex-wrap: wrap; }
   .history-filters > .chips { flex-basis: 100%; }
   .history-filters > .switch { justify-content: space-between; width: 100%; }

@@ -6,7 +6,9 @@ same operation. Entries are never edited or deleted. An undo is recorded as a ne
 
 ![History](images/history.jpg)
 
-**History** shows the changes as a readable list with **Undo**. **Full log** has every entry, with filters.
+**History** shows which cards were added, removed, moved and changed, and changes of ban lists, each with **Undo** where
+that is possible. Price updates, new sets, deck changes and settings come with **Show everything**; a line says how many
+are hidden. Decks also have their own filter. **Full log** always has every entry, with search and filters.
 
 ## Where it is stored
 
