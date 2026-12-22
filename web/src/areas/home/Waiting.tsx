@@ -16,11 +16,14 @@ interface Line {
   detail?: string | undefined;
   to: string;
 }
-const NAMES: Record<Status["failed"][number], string> = { scans_to_check: "the scans to check", openings: "the openings", imports: "the imports", failed_updates: "the updates", money: "the purchases" };
+const NAMES: Record<Status["failed"][number], string> = { scans_to_check: "the scans to check", openings: "the openings", imports: "the imports", failed_updates: "the updates", own_changes: "your changes to cards", money: "the purchases" };
 const several = (number: number, one: string, more: string) => `${number.toLocaleString("en-US")} ${number === 1 ? one : more}`;
 
-export function linesOf({ openings, scans_to_check: scans, imports, failed_updates: updates }: Status): Line[] {
+export function linesOf({ openings, scans_to_check: scans, imports, failed_updates: updates, own_changes: own }: Status): Line[] {
   return [
+    // First: no card can be changed until it is decided.
+    ...(own?.missing ? [{ key: "own", icon: "warning", title: `${own.missing.toLocaleString("en-US")} of your changes to cards ${own.missing === 1 ? "is" : "are"} missing`, detail: "Bring back or leave out", to: "/updates" } as const] : []),
+    ...(own?.damaged ? [{ key: "own", icon: "warning", title: "The file with your changes to cards is damaged", to: "/updates" } as const] : []),
     ...(openings ?? []).map(({ id, name, pack, packs_closed: closed }): Line => ({
       key: id,
       icon: "sealed",

@@ -11,7 +11,7 @@ test("a small part never becomes nothing", () => {
 });
 
 test("what waits says what to do; what is not known is not a line", () => {
-  const nothing = { scans_to_check: null, openings: [], imports: [], failed_updates: [], money: null, failed: ["scans_to_check" as const] };
+  const nothing = { scans_to_check: null, openings: [], imports: [], failed_updates: [], own_changes: null, money: null, failed: ["scans_to_check" as const] };
   expect(linesOf(nothing)).toEqual([]);
   const lines = linesOf({
     ...nothing,
@@ -20,9 +20,14 @@ test("what waits says what to do; what is not known is not a line", () => {
     openings: [{ id: "a", name: "Glorious Victors", pack: 10, packs_closed: 14 }, { id: "b", name: "", pack: null, packs_closed: null }],
     imports: [{ id: "c", filename: null, kind: "csv", rows: 1 }],
     failed_updates: ["Prices", "Cards"],
+    own_changes: { missing: 3, damaged: false },
   });
   expect(lines.map(({ title, detail }) => [title, detail])).toEqual([
-    ["Continue pack 10", "Glorious Victors, 14 packs still closed"], ["Continue opening", undefined], ["1 scan to check", undefined],
+    ["3 of your changes to cards are missing", "Bring back or leave out"], ["Continue pack 10", "Glorious Victors, 14 packs still closed"], ["Continue opening", undefined], ["1 scan to check", undefined],
     ["Finish an import", "1 row"], ["2 updates failed", "Prices, Cards"],
   ]);
+  const own = (missing: number, damaged: boolean) => linesOf({ ...nothing, own_changes: { missing, damaged } }).map(({ title, to }) => [title, to]);
+  expect(own(1, false)).toEqual([["1 of your changes to cards is missing", "/updates"]]);
+  expect(own(0, true)).toEqual([["The file with your changes to cards is damaged", "/updates"]]);
+  expect(own(0, false)).toEqual([]);
 });
