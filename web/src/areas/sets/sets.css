@@ -24,6 +24,8 @@
 .sets-cover img { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
 .sets-plain { display: flex; flex-direction: column; justify-content: space-between; position: absolute; inset: 0; padding: 18px 16px; color: var(--soft); font-size: var(--t-body); background: linear-gradient(165deg, var(--up3), var(--bar)); box-shadow: inset 0 0 0 1px var(--line2); border-radius: 14px; overflow-wrap: anywhere; }
 .sets-tile .sets-plain b, .sets-plain b { color: var(--ink); font-size: var(--t-title); line-height: 1.1; }
+.sets-fan { position: absolute; inset: 30% 0 0; }
+.sets-cover .sets-fan img { position: absolute; left: 27%; top: 0; width: 46%; height: auto; aspect-ratio: 59/86; object-fit: cover; border-radius: 4px; box-shadow: var(--shadow-card); transform: translateX(calc(var(--at) * 24%)) rotate(calc(var(--at) * 9deg)); transform-origin: 50% 110%; }
 @media (hover: hover) { .sets-tile > a:hover .sets-cover { transform: translateY(-4px); } }
 .sets-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; }
 .sets-line > span { display: inline-flex; align-items: center; gap: 5px; }

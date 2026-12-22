@@ -10,7 +10,7 @@ import { Fold } from "../../ui/Fold";
 import { useGuestVisit } from "../../ui/guest/useGuest";
 import { Link } from "../../ui/Link";
 import { Segmented } from "../../ui/Segmented";
-import { type Kind, KINDS, kindsOf } from "./data";
+import { type Kind, KINDS, kindsOf, percent } from "./data";
 
 const FIRST = 5;
 type Shown = Exclude<Part, "kinds">;
@@ -30,6 +30,7 @@ export function WhatYouOwn({ library, stacks, file }: { library: Library; stacks
   const kinds = useMemo(() => kindsOf(library), [library]);
   const shown = shares[part];
   const most = shown[0]?.copies ?? 1;
+  const all = shown.reduce((sum, { copies }) => sum + copies, 0);
   const lines = (some: typeof shown) => (
     <ul className="home-shares">
       {some.map(({ value, label, copies }) => (
@@ -37,7 +38,7 @@ export function WhatYouOwn({ library, stacks, file }: { library: Library; stacks
           <Link to={`/cards?${filterToParams({ ...EMPTY_FILTER, owned: "owned", [part]: [value] })}`}>
             <span>{part === "languages" && <Flag language={value} />}{part === "rarities" ? value : label}</span>
             <span className="home-share"><i style={{ width: `${(copies / most) * 100}%` }} /></span>
-            <b>{copies.toLocaleString("en-US")}<span className="sr">{copies === 1 ? " copy" : " copies"}</span></b>
+            <b>{copies.toLocaleString("en-US")}<span className="sr">{copies === 1 ? " copy, " : " copies, "}</span> <small>{percent(copies, all)}</small></b>
           </Link>
         </li>
       ))}

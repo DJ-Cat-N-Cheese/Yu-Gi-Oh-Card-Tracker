@@ -22,6 +22,7 @@
 .row b { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; line-height: 1.3; color: var(--ink); font-weight: var(--w-strong); }
 .row small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row .num { flex: none; text-align: right; color: var(--ink); font-weight: 600; white-space: nowrap; }
+.row--here { background: var(--tint); box-shadow: inset 3px 0 var(--act); }
 .row--marked b, .row--marked .num { text-decoration: line-through; color: var(--mute); }
 .row-new { display: inline-block; margin-top: 3px; padding: 0 7px; border-radius: 6px; background: var(--tint); color: var(--act); font-size: var(--t-tiny); font-weight: 700; }
 .row--new { animation: row-in var(--d-move) var(--e-out), row-tint 900ms var(--e-in); }

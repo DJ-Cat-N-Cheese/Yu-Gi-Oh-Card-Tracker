@@ -40,6 +40,7 @@ export interface TestStack {
   language?: string;
   first?: boolean;
   storage?: string | null;
+  position?: string;
   added?: string;
 }
 
@@ -185,7 +186,7 @@ export function testSources(
         language: stacks.map((stack) => languages.number(stack.language ?? "EN")),
         first_edition: stacks.map((stack) => stack.first ?? false),
         storage: stacks.map((stack) => stored.orNull(stack.storage ?? undefined)),
-        position: stacks.map(() => null),
+        position: stacks.map((stack) => stack.position ?? null),
         paid_cents: stacks.map(() => null),
         bought: stacks.map(() => null),
         added: stacks.map((stack) => stack.added ?? null),

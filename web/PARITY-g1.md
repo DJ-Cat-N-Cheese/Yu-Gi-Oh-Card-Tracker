@@ -12,16 +12,7 @@ Found by comparing the old pages with this app once more. The lines below may sa
 
 | Id | What is missing | Page |
 |---|---|---|
-| C-02 | Share in percent of each rarity, condition, language | Home |
-| C-04, C-05 | Search by the name of a storage, by a part of a rarity | Cards |
-| C-06 | From a tile or line straight to its place in Storage | Cards |
-| C-07 | Level, card type and race in the list, by choice | Cards |
-| C-11 | Right click takes a copy out or puts one in | Storage |
-| C-12, C-13 | The order of the storages and of the cards in one is remembered | Storage |
-| C-14 | Condition, edition, set code, rarity and language on the slot | Storage |
-| C-16, C-17, C-18 | Dragging in and out, right click adds one or takes one out | Add by hand |
-| C-20, C-21, C-22 | "1st edition", the ticked values of "Change all" and both orders are remembered | Add by hand |
-| C-23, C-24 | Import of a set by link reachable from Sets; a set without a picture shows its rarest cards | Sets |
+| - | Nothing | - |
 
 ## Hand-back 1: collection (`/cards`)
 
@@ -31,7 +22,7 @@ Found by comparing the old pages with this app once more. The lines below may sa
 | Choose, create, rename, delete, export a collection | Menu of the collection in the bar at the top, also with only one or none. Everything as JSON (Import reads it again), a table as CSV. New: Undo for renaming and deleting; the last 20 deleted ones come back later too, under a new name if theirs is taken; scans, purchases, value history, undo log and the last choice go along | done, `e2e/cards/whole.spec.ts`, `test_deleted_collections.py`, `test_card_scans.py` |
 | Merge two collections: storages with the same name, two prices | `/collections/merge`, from the menu of the collection and beside "Import"; new: Undo, "Delete the two old ones" (scans and purchases follow the copies) | done, `e2e/cards/merge.spec.ts`, `tests/test_api_merge.py` |
 | View across all collections, view of no collection | Chooser at the top; all together is only for looking | done, `e2e/app/wishes.spec.ts` "all collections", `e2e/cards/collection.spec.ts` "with all collections". "No collection" on Sets and Decks only; here "All cards" does the same |
-| Search by name, set, passcode, rarity, storage | Search field | Name, set, passcode: `e2e/app/cards.spec.ts`, `query.test.ts`. **open**: storage (C-04), a part of a rarity (C-05) |
+| Search by name, set, passcode, rarity, storage | Search field | `e2e/app/cards.spec.ts`, `query.test.ts`; storage, its place and a part of a rarity: `e2e/cards/collection.spec.ts` "the search finds the copies". Found by a storage, only the copies in it count |
 | Sort by name, ATK, DEF, level, newest, price, copies, set code; both directions | Sort menu, "Reversed" | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Owned / all cards; new: not owned | First chip | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Tiles, list | "What is shown" | `e2e/cards/collection.spec.ts` "as a list" |
@@ -44,7 +35,7 @@ Found by comparing the old pages with this app once more. The lines below may sa
 | Filter: card type, attribute, monster type, spell and trap type, archetype, group, ability, level, link number, scale, ATK, DEF | Same, groups for the card | `query.test.ts` (each rule), `e2e/cards/collection.spec.ts` "every filter on the card itself" |
 | New: link arrows, cards without a price | "More filters" | `query.test.ts`, `test_app_data_api.py` |
 | Reset the filters | Cross on each chip, "Clear filters" | `e2e/cards/collection.spec.ts` "every filter", `e2e/app/cards.spec.ts` |
-| Tile: picture, copies, flag, name, storage and position, condition, edition, set code, rarity, price | Tile, words on hover or hold, list | `e2e/cards/collection.spec.ts` "as a list", `e2e/app/cards.spec.ts`. Level and type: card page |
+| Tile: picture, copies, flag, name, storage and position, condition, edition, set code, rarity, price | Tile, words on hover or hold, list | `e2e/cards/collection.spec.ts` "as a list", `e2e/app/cards.spec.ts`. Type, race and level: by choice under "What is shown", for pictures and list apart; in the list on from 1400 px ("type, race and level"). From a line and, with a mouse or the keyboard, from a tile to the place in Storage: "from a line and from a tile" |
 | Resting the mouse shows the card large | Same, only with a mouse | `e2e/cards/collection.spec.ts` "the mouse resting" |
 | From a tile to its storage | Filter "Storage", place in the list | done, `e2e/storage/storage.spec.ts` "a binder opens" |
 | Number of results, pages | Switch, one long list | `e2e/app/cards.spec.ts` |
@@ -118,13 +109,13 @@ Compared line by line with `src/ui/storage.py`. Tests: `e2e/storage/storage.spec
 | Sections with their numbers, "No Divider" | Tabs of the box | done, "a box" |
 | Search, also by position; all filters | Search and filters of the storage | done, "a binder opens", `query.test.ts` |
 | Sort with position, quantity, newest and so on, both directions | Menu "Sort" | done, `layout.test.ts` |
-| Order remembered for next time | It stands in the address | decision: a binder starts by position, everything else by name |
+| Order remembered for next time | Remembered for the storages and for the cards in them, on every device; the address comes first. Until one is chosen a binder starts by position, everything else by name | done, "the order of the storages" |
 | "In Storage" off: cards in no storage, put them in | Menu "Cards": "In no storage"; tile for them on the list | done, "a box" |
-| Binder: pages, slots, slot labels, empty slot, target slot; or as a list | Binder pages, "List" | done, "a binder opens" |
+| Binder: pages, slots, slot labels, empty slot, target slot; or as a list | Binder pages, "List". Language, condition, edition and code on the slot, off with "Signs on the cards" under the eye; the rarity in the bubble | done, "a binder opens", "the slots show" |
 | Cards in the binder without a slot | Below the pages; "Fill free slots in order" | done |
 | Click a card to set page and slot, section or free text; clear | "Move" and then the place; free text in "Edit copy" on the page of the card | done, "Move", `e2e/card/card.spec.ts` |
-| Right click takes one copy out or puts one in | Select, then "Move"; also by touch | done, "a box" |
-| Link to a place (`location`, `position`) | `/storage/<name>?at=P3-S5` | done, "a binder opens" |
+| Right click takes one copy out or puts one in | The same, with one Undo; a slot with several kinds asks which. By button, keyboard and touch: "Move", choose, "Take out" or "Put in here" | done, "the right button" |
+| Link to a place (`location`, `position`) | `/storage/<name>?at=P3-S5`: marked on the page and in the list, also far down a long one; a section opens its tab, and `&card=<passcode>` finds the card in it | done, "a binder opens", "a link to a place", "a link finds its card" |
 | Other collection | Chooser at the top | done |
 | Undo | "More", message | done, "Move" |
 | Resting the mouse shows the card large | Same | done, `e2e/cards/collection.spec.ts` "the mouse resting" |
@@ -137,15 +128,15 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 |---|---|---|
 | Target collection, and a new one | Line "New in ...", "Change" | done, "new copies" |
 | New copies: language, condition, storage, remembered | Same window; remembered on every device | done, "new copies" |
-| New copies: 1st edition, remembered | Same window, only until the page is left | decision: it is worth money and easily overlooked |
+| New copies: 1st edition, remembered | Same window; remembered on every device, and always in words above the cards | done, "1st edition, the order" |
 | All printings, one per language group | Same, in the language of new copies | done, `copies.test.ts` |
-| Search, all filters, sort with direction | Above the cards; the order stands in the address | done, `query.test.ts` |
-| Add one: click, right click or dragging | A tap; the button on the picture opens the card | done, "a tap adds"; decision: dragging only in binders and boxes |
+| Search, all filters, sort with direction | Above the cards; the order is remembered, for all cards and for the whole collection apart | done, `query.test.ts`, "1st edition, the order" |
+| Add one: click, right click or dragging | A tap, a right click, or dragging it to "Added now" (mouse, from 1100 px); the button on the picture opens the card | done, "a tap adds", "with a mouse" |
 | Add with quantity and other values from the window of the card | "Add copy" on the page of the card | done, `e2e/app/cards.spec.ts` |
 | A card without a known printing, added as "N/A", Common | Named above the cards; added on its page with the code printed on it | decision: no invented code |
 | Add all shown, with a question; a warning without a filter | "Add all"; no question but one Undo; without a filter the number has to be typed | done, "all that is found" |
-| Collection beside it: search, filters, sort, one less, remove | "Added now" beside the cards; everything on "Whole collection" | done, "the whole collection" |
-| Change all shown: language, condition, 1st edition, storage, each if ticked | "Change all", each with "Keep"; the choice is not kept | done, "the whole collection" |
+| Collection beside it: search, filters, sort, one less, remove | "Added now" beside the cards; everything on "Whole collection". One less: the stepper, a right click, or dragging the line back to the cards | done, "the whole collection", "with a mouse" |
+| Change all shown: language, condition, 1st edition, storage, each if ticked | "Change all", each with "Keep"; what was chosen is remembered | done, "the whole collection", "1st edition, the order" |
 | Remove all shown | "Remove all"; one Undo | done, "the whole collection" |
 | Structure deck: choose, contents, how many, missing cards, note about promo cards | Window "Structure deck" | done, "a structure deck", `tests/test_api_add.py` |
 | Undo | "More", message | done |
@@ -156,12 +147,12 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 | Old function | New place | Status |
 |---|---|---|
 | Search; sort by day, name, number of cards; ranges of days and cards | Sets, filters | done, `e2e/sets/sets.spec.ts` "search, order and limits" |
-| Tile: picture, code, number of cards, name, day | Tile | done, "the newest set is first" |
+| Tile: picture, code, number of cards, name, day; without a picture its rarest cards | Tile; without a picture the code with a fan of the five rarest cards | done, "the newest set is first", "a set without a picture" |
 | Set: name, code, number, day, how complete, owned of all; which cards count as owned | Set page | done, "a set shows what is there", "without a collection", "all collections count together" |
 | Sort, owned only, by card or printing, filters | Set page | done, "a set shows what is there", "by card" |
 | Add a card, with the choice of the collection | The plus opens "Add copy"; "Add cards" opens Add by hand with this set | done, "the plus on a missing card", "all cards of a set" |
 | Resting the mouse shows the card large | Same | done, `e2e/sets/sets.spec.ts` "the mouse resting" |
-| Import a set by link with a preview | Card catalog, "Add by link" | builder of prices and catalog, `PARITY-g4.md` |
+| Import a set by link with a preview | Card catalog, "Add by link"; from Sets by "Import from a link" | builder of prices and catalog, `PARITY-g4.md` |
 
 ## Hand-back 3: home (`/`)
 
@@ -171,7 +162,7 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 | Cards and printings owned, of how many, in percent; copies; value | Figures | done, "value, what came in" |
 | Purchases: spent, orders, this month, per currency | Money | done, "what waits and what was spent", `tests/test_home_api.py` |
 | Ways to all pages, documentation, GitHub | Menu, System | foundation, `e2e/app/shell.spec.ts` |
-| Rarity, condition, language as charts, small parts folded | "What you own": the first five, the others under "N more", nothing is lumped into "Other" | done, "value, what came in" |
+| Rarity, condition, language as charts, small parts folded | "What you own": the first five with number and percent, the others under "N more", nothing is lumped into "Other" | done, "value, what came in" |
 | New: what came in this week, what waits, value | Home | done, "copies from another device", "on a slow line" |
 | After 60 minutes without input the scan page goes home | Short note on Home, at `/?scan=closed` | Home: done, "what waits". The scan page leads there on feat/web-g2, dd380185: `e2e/scan/scan.spec.ts` "after an hour without input" |
 

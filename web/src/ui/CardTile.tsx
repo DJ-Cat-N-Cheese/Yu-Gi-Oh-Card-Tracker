@@ -40,6 +40,10 @@ export interface CardTileProps {
   press?: { label: string; run: () => void } | undefined;
   /** A plus on the picture that leads to adding this one. `label` says what: "Add ...". */
   add?: { label: string; to: string } | undefined;
+  /** Type, race and level, if that was chosen. */
+  facts?: string | undefined;
+  /** `PlacesOf` these copies, on the picture while the mouse or the keyboard is on the tile. */
+  place?: ReactNode;
   onHold?: ((element: HTMLElement) => void) | undefined;
   /** From `useDrag`, where the tile can be put somewhere else. */
   drag?: HTMLAttributes<HTMLElement> & { ref?: RefCallback<HTMLElement> };
@@ -48,7 +52,7 @@ export interface CardTileProps {
 }
 
 /** A card. The card itself is the tile; there is no box around it. */
-export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, add, onHold, drag, first = false }: CardTileProps) {
+export function CardTile({ name, to, picture, count, rarity, price, showPrice = true, code, copies, scans, select, press, add, facts, place, onHold, drag, first = false }: CardTileProps) {
   const [failed, setFailed] = useState<string>();
   const shown = picture !== undefined && picture !== failed;
   const hold = useHold(onHold);
@@ -83,6 +87,8 @@ export function CardTile({ name, to, picture, count, rarity, price, showPrice = 
         <Link className="tile-open" to={to} grows draggable={false}>{inside}</Link>
       )}
       {add && !select && <Link className="tile-add" to={add.to} aria-label={add.label} data-tip="Add a copy"><Icon name="plus" /></Link>}
+      {place && !select && <span className="tile-corner tile-corner--place">{place}</span>}
+      {facts && <span className="tile-facts">{facts}</span>}
       <span className="meta">
         {count === 0 && <span className="sr">Not owned</span>}
         {rarity && <RarityStamp rarity={rarity} />}

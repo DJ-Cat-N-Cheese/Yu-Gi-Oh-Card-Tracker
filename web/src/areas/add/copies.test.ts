@@ -4,7 +4,7 @@ import { entryOf } from "../../data/library";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import { evaluate, sortBy } from "../../data/query/evaluate";
 import { testLibrary } from "../../data/testLibrary";
-import { addOperation, changeOperations, deckInCatalog, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
+import { addOperation, changeOperations, changeWords, deckInCatalog, oncePerPrinting, onePerPrinting, stacksInAllLanguages, withoutPrinting } from "./copies";
 import { joined } from "./useAddCopies";
 
 const CARDS = [
@@ -62,4 +62,18 @@ test("changing many sends only what becomes different, with the code of the new 
   expect(changeOperations(library, [0, 1], { language: "DE" }, entry)).toMatchObject([{ op: "edit", changes: { language: "DE" }, printing: { set_code: "AB-DE001", rarity: "Common", image_id: 1 } }]);
   expect(changeOperations(library, [0, 1], { storage: null }, entry)).toEqual([{ op: "edit", entry: entry(0), changes: { storage_location: null } }]);
   expect(changeOperations(library, [0, 1], { firstEdition: false }, entry)).toEqual([]);
+});
+
+test("the button says what happens to the copies, not what was chosen", () => {
+  const library = testLibrary(CARDS, [
+    { id: 1, code: "AB-DE001", rarity: "Common", language: "DE", storage: null, quantity: 2 },
+    { id: 2, code: "AB-EN002", rarity: "Common", language: "EN", storage: "Blue", quantity: 3 },
+    { id: 1, code: "AB-EN001", rarity: "Rare", language: "EN", storage: null },
+  ]);
+  const words = (stacks: number[]) => changeWords(changeOperations(library, stacks, { language: "DE", storage: "Blue" }, (stack) => entryOf(library, stack)));
+  expect(words([0])).toEqual({ button: "Move 2 copies", done: "Moved 2 copies" });
+  expect(words([1]).button).toBe("Change 3 copies");
+  expect(words([2]).button).toBe("Change and move 1 copy");
+  expect(words([0, 1])).toEqual({ button: "Change 3, move 2 copies", done: "Changed 3, moved 2 copies" });
+  expect(words([0, 1, 2]).button).toBe("Change 4, move 3 copies");
 });

@@ -1,10 +1,11 @@
 import "./Stepper.css";
 
-import { type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 
 import { Button, IconButton } from "./Button";
 import { Icon } from "./Icon";
 import { lostFocus } from "./lostFocus";
+import { pressedHere } from "./onePlace";
 
 interface StepperProps {
   /** What is counted, e.g. `Copies of Azure Dragon`. */
@@ -18,6 +19,8 @@ interface StepperProps {
   onChange: (value: number) => void;
 }
 
+const stepperOf = (target: Element) => target.closest(".stepper");
+
 /** A quantity: one more, one less, or typed. */
 export function Stepper({ label, value, min = 0, max = 9999, disabled = false, refused = 0, onChange }: StepperProps) {
   const [typed, setTyped] = useState<string>();
@@ -29,6 +32,10 @@ export function Stepper({ label, value, min = 0, max = 9999, disabled = false, r
   const set = (next: number) => {
     const valid = Math.min(max, Math.max(min, next));
     if (valid !== value) onChange(valid);
+  };
+  const press = (event: MouseEvent, next: number) => {
+    pressedHere(event.nativeEvent, stepperOf);
+    set(next);
   };
   // With "back" the page goes before the field is left. A layout effect, so that `useQuantity` still hears of it.
   const leave = useEffectEvent(() => {
@@ -59,7 +66,7 @@ export function Stepper({ label, value, min = 0, max = 9999, disabled = false, r
   }, [disabled]);
   return (
     <span ref={root} className="stepper" role="group" aria-label={label}>
-      <IconButton icon="minus" label="One less" disabled={disabled || value <= min} onClick={() => set(value - 1)} />
+      <IconButton icon="minus" label="One less" disabled={disabled || value <= min} onClick={(event) => press(event, value - 1)} />
       <span ref={box} className="stepper-box"><input
         className="stepper-input"
         inputMode="numeric"
@@ -79,7 +86,7 @@ export function Stepper({ label, value, min = 0, max = 9999, disabled = false, r
           set(value + step);
         }}
       /></span>
-      <IconButton icon="plus" label="One more" disabled={disabled || value >= max} onClick={() => set(value + 1)} />
+      <IconButton icon="plus" label="One more" disabled={disabled || value >= max} onClick={(event) => press(event, value + 1)} />
     </span>
   );
 }

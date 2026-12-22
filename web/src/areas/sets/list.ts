@@ -66,3 +66,35 @@ export function listSets(library: Library, progress: readonly SetProgress[], fil
     return left < right ? -direction : direction;
   });
 }
+
+/** The pictures of the rarest cards of a set, the rarest first. */
+export type Rarest = (setId: string) => readonly number[];
+const IN_FAN = 5;
+let lastRarest: { version: string; rarest: Rarest } | undefined;
+
+/** The same function as long as the catalog is the same, so that the tiles need not be drawn again. It looks only when it is asked. */
+export function rarestOf(library: Library): Rarest {
+  if (lastRarest?.version === library.version) return lastRarest.rarest;
+  const { cards, printings, sets } = library;
+  let bySet: Map<string, Map<number, { image: number; rarity: number }>> | undefined;
+  const read = () => {
+    const found = new Map<string, Map<number, { image: number; rarity: number }>>();
+    for (let printing = 0; printing < printings.listed; printing++) {
+      const card = printings.card[printing]!;
+      const image = printings.image[printing] ?? cards.images[card]?.[0];
+      if (image === undefined) continue;
+      const { id } = sets[printings.set[printing]!]!;
+      const ofSet = found.get(id) ?? new Map<number, { image: number; rarity: number }>();
+      const rarity = printings.rarity[printing]!;
+      if (rarity < (ofSet.get(card)?.rarity ?? Infinity)) ofSet.set(card, { image, rarity });
+      found.set(id, ofSet);
+    }
+    return found;
+  };
+  const rarest: Rarest = (setId) => {
+    bySet ??= read();
+    return [...(bySet.get(setId)?.values() ?? [])].toSorted((a, b) => a.rarity - b.rarity).slice(0, IN_FAN).map(({ image }) => image);
+  };
+  lastRarest = { version: library.version, rarest };
+  return rarest;
+}

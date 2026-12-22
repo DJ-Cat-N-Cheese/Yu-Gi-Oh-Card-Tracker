@@ -42,10 +42,11 @@
 .storage-slot button.tile-open { width: 100%; padding: 0; border: 0; background: none; text-align: inherit; font: inherit; }
 .storage-empty .tile-open { display: grid; place-content: center; justify-items: center; gap: 4px; aspect-ratio: 59/86; border: 1px dashed var(--line2); border-radius: var(--r-card); color: var(--mute); cursor: default; }
 .storage-empty button.tile-open { border: 1px dashed var(--act); color: var(--act); cursor: pointer; }
-.storage-here .art, .storage-picked .art { outline: 3px solid var(--act); outline-offset: 3px; }
+.storage-here .art, .storage-cards [data-here] .art, .storage-picked .art { outline: 3px solid var(--act); outline-offset: 3px; }
 .storage-here.storage-empty .tile-open { border: 2px solid var(--act); }
 .storage-faded .art { opacity: .25; }
-.storage-several { position: absolute; left: 6px; bottom: 6px; padding: 2px 8px; border-radius: var(--r-full); background: var(--ink); color: var(--on-ink); font-size: var(--t-micro); font-weight: 700; }
+.storage-slot .code { gap: 3px; }
+.storage-several { position: absolute; left: 6px; top: 6px; padding: 2px 8px; border-radius: var(--r-full); background: var(--ink); color: var(--on-ink); font-size: var(--t-micro); font-weight: 700; }
 .storage-without { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
 .storage-without-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s3); }
 .storage-without h2 { margin: 0; font-size: var(--t-head); }

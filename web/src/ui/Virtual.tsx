@@ -1,7 +1,7 @@
 import "./Row.css";
 
 import { measureElement, useWindowVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
-import { type ReactNode, useCallback, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** Where a list was, so that going back shows the same place at once. Kept while the page is open. */
 const measured = new Map<string, VirtualItem[]>();
@@ -14,6 +14,8 @@ interface VirtualProps {
   id: string;
   label: string;
   count: number;
+  /** A link led to this one: the page scrolls there, also where it is not drawn yet. */
+  goTo?: number | undefined;
   render: (index: number) => ReactNode;
 }
 
@@ -48,13 +50,20 @@ export function VirtualWall(props: VirtualProps) {
 type InnerProps = VirtualProps & { className: string; columns: number; estimate: number };
 
 function Virtual(props: InnerProps) {
-  if (props.count <= PLAIN_UP_TO) {
-    return <ul className={props.className} aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => props.render(index))}</ul>;
-  }
+  if (props.count <= PLAIN_UP_TO) return <Plain {...props} />;
   return <Windowed {...props} />;
 }
 
-function Windowed({ id, label, count, render, className, columns, estimate }: InnerProps) {
+function Plain(props: InnerProps) {
+  const { goTo } = props;
+  const list = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    if (goTo !== undefined) list.current?.children[goTo]?.scrollIntoView({ block: "center" });
+  }, [goTo]);
+  return <ul ref={list} className={props.className} aria-label={props.label}>{Array.from({ length: props.count }, (_, index) => props.render(index))}</ul>;
+}
+
+function Windowed({ id, label, count, goTo, render, className, columns, estimate }: InnerProps) {
   const place = useRef<HTMLDivElement>(null);
   const [top, setTop] = useState(0);
   const key = `${id}/${columns}`;
@@ -77,6 +86,12 @@ function Windowed({ id, label, count, render, className, columns, estimate }: In
     observer.observe(document.body);
     return () => observer.disconnect();
   }, []);
+  useEffect(() => {
+    if (goTo === undefined) return;
+    // In the next frame, when it is known where the list begins.
+    const frame = requestAnimationFrame(() => virtualizer.scrollToIndex(Math.floor(goTo / columns), { align: "center" }));
+    return () => cancelAnimationFrame(frame);
+  }, [goTo, columns, virtualizer]);
   useLayoutEffect(() => () => void measured.set(key, virtualizer.measurementsCache), [key, virtualizer]);
 
   return (

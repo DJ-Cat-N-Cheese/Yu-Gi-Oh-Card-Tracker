@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 import { change, ownCollection, signIn, type TestCopy } from "../app/helpers";
 
@@ -42,4 +42,9 @@ export async function places(page: Page, file: string): Promise<string[]> {
     storages: { name: string }[];
   };
   return entries.card_id.map((id, stack) => `${names[id]}: ${entries.storage[stack] === null ? "-" : storages[entries.storage[stack]!]!.name} ${entries.position[stack] ?? "-"} x${entries.quantity[stack]}`).toSorted();
+}
+
+/** Waits until a choice is saved; leaving the page before that would lose it. `choice`: as it is stored, `"storages.sort":"-name"`. */
+export async function remembered(page: Page, choice: string): Promise<void> {
+  await expect.poll(() => page.evaluate(() => fetch("/api/v1/preferences").then((answer) => answer.text())), choice).toContain(choice);
 }

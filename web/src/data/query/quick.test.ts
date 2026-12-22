@@ -14,6 +14,11 @@ it("shows few cards, the owned ones first", () => {
   expect(found[0]).toEqual({ card: 10, copies: 3 });
 });
 
+it("does not take the cards of a storage for hits; the storage itself is one", () => {
+  const stored = testLibrary(cards, [{ id: 11, code: "LAN-EN11", rarity: "Common", storage: "Blue Binder" }]);
+  expect(quickResults(stored, "blue binder").cards).toEqual([]);
+});
+
 it("finds a set by code or name, and nothing for nothing", () => {
   expect(quickResults(library, "lan").sets.map((set) => set.name)).toEqual(["Lantern Rising"]);
   expect(quickResults(library, " ")).toEqual({ cards: [], sets: [] });
