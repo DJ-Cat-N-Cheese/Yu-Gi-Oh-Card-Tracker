@@ -3369,6 +3369,73 @@
         }
       }
     },
+    "/api/v1/collections/sample": {
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Create Sample Collection",
+        "description": "A new collection of about 100 random cards, to try things out. It never takes the place of another.",
+        "operationId": "create_sample_collection_api_v1_collections_sample_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SampleCollection"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/collections/{filename}/cards": {
       "get": {
         "tags": [
@@ -7318,6 +7385,63 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Cancel Image Sync Api V1 Images Sync Cancel Post"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/images/sets": {
+      "post": {
+        "tags": [
+          "images"
+        ],
+        "summary": "Load Set Pictures",
+        "description": "Takes minutes; the answer is the job, see `/jobs`. If it runs already, that is the answer.",
+        "operationId": "load_set_pictures_api_v1_images_sets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPicturesRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
                 }
               }
             }
@@ -13095,6 +13219,326 @@
         }
       }
     },
+    "/api/v1/prices/imports": {
+      "get": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "List Price Imports",
+        "description": "The last imports, the newest first. Each can be taken back.",
+        "operationId": "list_price_imports_api_v1_prices_imports_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/PriceImport"
+                  },
+                  "type": "array",
+                  "title": "Response List Price Imports Api V1 Prices Imports Get"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Import Price Files",
+        "description": "Cardmarket price guides (JSON or CSV), with the product list if there is one, and saved product pages (HTML), several\nat once. All prices are saved together, or none.",
+        "operationId": "import_price_files_api_v1_prices_imports_post",
+        "requestBody": {
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "properties": {
+                  "file": {
+                    "items": {
+                      "type": "string",
+                      "format": "binary"
+                    },
+                    "type": "array"
+                  },
+                  "day": {
+                    "type": "string",
+                    "description": "YYYY-MM-DD"
+                  },
+                  "overwrite": {
+                    "type": "string",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "default": "true"
+                  },
+                  "daily": {
+                    "type": "string",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "default": "true"
+                  },
+                  "offers": {
+                    "type": "string",
+                    "enum": [
+                      "true",
+                      "false"
+                    ],
+                    "default": "true"
+                  }
+                },
+                "type": "object",
+                "required": [
+                  "file"
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceImportResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/prices/imports/address": {
+      "post": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Import Prices From Address",
+        "description": "The same from a public web address. A site that refuses programs answers 422 with code `site_refused`.",
+        "operationId": "import_prices_from_address_api_v1_prices_imports_address_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceAddress"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceImportResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/prices/imports/ygoprodeck": {
+      "post": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Import Card Prices",
+        "description": "Record the prices that came with the card database, for a day. Nothing is fetched.",
+        "operationId": "import_card_prices_api_v1_prices_imports_ygoprodeck_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PriceDay",
+                "default": {
+                  "overwrite": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceImportResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/prices/imports/{import_id}/undo": {
+      "post": {
+        "tags": [
+          "prices"
+        ],
+        "summary": "Undo Price Import",
+        "description": "Put back the prices from before. Prices that were changed again since stay.",
+        "operationId": "undo_price_import_api_v1_prices_imports__import_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "import_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Import Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceImportUndone"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/purchases": {
       "get": {
         "tags": [
@@ -14563,6 +15007,323 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/scan/lab": {
+      "get": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Lab State",
+        "operationId": "lab_state_api_v1_scan_lab_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabState"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/lab/analyse": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Analyse Photo",
+        "description": "Everything the scanner makes of one picture. Nothing is stored.",
+        "operationId": "analyse_photo_api_v1_scan_lab_analyse_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rotation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Rotation"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabAnalysis"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/lab/labels": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Label Photo",
+        "description": "Keep the picture with the right answer, for the benchmark (`data/scans/raw_images`).",
+        "operationId": "label_photo_api_v1_scan_lab_labels_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "rotation",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Rotation"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabLabel"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/scan/lab/benchmark": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Run Benchmark",
+        "description": "The scanner on every picture with the right answer. The answer is the job; the result is in `GET /scan/lab`.",
+        "operationId": "run_benchmark_api_v1_scan_lab_benchmark_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LabBenchmarkIn",
+                "default": {
+                  "rotation": 0
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobOut"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/scan/lab/index": {
+      "post": {
+        "tags": [
+          "scan"
+        ],
+        "summary": "Read References Again",
+        "description": "Read all card pictures again, in the background.",
+        "operationId": "read_references_again_api_v1_scan_lab_index_post",
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LabState"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/sealed/products": {
@@ -29400,6 +30161,450 @@
         ],
         "title": "KeyCard"
       },
+      "LabAnalysis": {
+        "properties": {
+          "card_found": {
+            "type": "boolean",
+            "title": "Card Found"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "sure": {
+            "type": "boolean",
+            "title": "Sure"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "Why a person has to look"
+          },
+          "total_ms": {
+            "type": "number",
+            "title": "Total Ms"
+          },
+          "pictures": {
+            "items": {
+              "$ref": "#/components/schemas/LabPicture"
+            },
+            "type": "array",
+            "title": "Pictures"
+          },
+          "text": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Text",
+            "description": "What was read, by field"
+          },
+          "readings": {
+            "items": {
+              "$ref": "#/components/schemas/LabReading"
+            },
+            "type": "array",
+            "title": "Readings",
+            "description": "Codes and numbers that look like others"
+          },
+          "methods": {
+            "items": {
+              "$ref": "#/components/schemas/LabMethod"
+            },
+            "type": "array",
+            "title": "Methods"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_found",
+          "sure",
+          "total_ms",
+          "pictures",
+          "text",
+          "readings",
+          "methods"
+        ],
+        "title": "LabAnalysis"
+      },
+      "LabBenchmark": {
+        "properties": {
+          "frames": {
+            "type": "integer",
+            "title": "Frames"
+          },
+          "rotation": {
+            "type": "integer",
+            "title": "Rotation"
+          },
+          "first": {
+            "type": "number",
+            "title": "First",
+            "description": "Share of pictures with the right card in the first place"
+          },
+          "first_five": {
+            "type": "number",
+            "title": "First Five"
+          },
+          "confident": {
+            "type": "integer",
+            "title": "Confident"
+          },
+          "confident_right": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confident Right"
+          },
+          "median_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median Ms"
+          },
+          "failures": {
+            "items": {
+              "$ref": "#/components/schemas/LabFailure"
+            },
+            "type": "array",
+            "title": "Failures",
+            "description": "The first 200"
+          },
+          "file": {
+            "type": "string",
+            "title": "File",
+            "description": "All of them, in the folder `debug/scan_bench`"
+          }
+        },
+        "type": "object",
+        "required": [
+          "frames",
+          "rotation",
+          "first",
+          "first_five",
+          "confident",
+          "failures",
+          "file"
+        ],
+        "title": "LabBenchmark"
+      },
+      "LabBenchmarkIn": {
+        "properties": {
+          "rotation": {
+            "type": "integer",
+            "title": "Rotation",
+            "description": "0, 90, 180 or 270",
+            "default": 0
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "LabBenchmarkIn"
+      },
+      "LabFailure": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "expected": {
+            "$ref": "#/components/schemas/LabHit"
+          },
+          "found": {
+            "items": {
+              "$ref": "#/components/schemas/LabHit"
+            },
+            "type": "array",
+            "title": "Found"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "expected",
+          "found"
+        ],
+        "title": "LabFailure"
+      },
+      "LabHit": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name"
+        ],
+        "title": "LabHit"
+      },
+      "LabLabel": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "labelled": {
+            "type": "integer",
+            "title": "Labelled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "labelled"
+        ],
+        "title": "LabLabel"
+      },
+      "LabMethod": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "top": {
+            "items": {
+              "$ref": "#/components/schemas/LabHit"
+            },
+            "type": "array",
+            "title": "Top"
+          },
+          "confident": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confident"
+          },
+          "ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ms"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "top"
+        ],
+        "title": "LabMethod"
+      },
+      "LabPicture": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "image": {
+            "type": "string",
+            "title": "Image",
+            "description": "data: URL"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "image"
+        ],
+        "title": "LabPicture"
+      },
+      "LabReading": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "read": {
+            "type": "string",
+            "title": "Read"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Options",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "read",
+          "status"
+        ],
+        "title": "LabReading"
+      },
+      "LabState": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "references": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "References",
+            "description": "Card pictures the scanner compares with"
+          },
+          "building": {
+            "type": "boolean",
+            "title": "Building",
+            "description": "They are being read again",
+            "default": false
+          },
+          "labelled": {
+            "type": "integer",
+            "title": "Labelled",
+            "description": "Pictures with the right answer"
+          },
+          "benchmark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LabBenchmark"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last one since the start of the app"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "message",
+          "labelled"
+        ],
+        "title": "LabState"
+      },
       "LatestPrice": {
         "properties": {
           "key": {
@@ -29691,6 +30896,50 @@
           "transaction_id"
         ],
         "title": "LeftOutOut"
+      },
+      "LeftOutPrice": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "row": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Row"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "name",
+          "set_code",
+          "rarity",
+          "reason"
+        ],
+        "title": "LeftOutPrice"
       },
       "LineInput": {
         "properties": {
@@ -32889,6 +34138,53 @@
         ],
         "title": "PreviewOut"
       },
+      "PriceAddress": {
+        "properties": {
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day",
+            "description": "YYYY-MM-DD. Without it: the day in the file, else today"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "title": "Overwrite",
+            "description": "Replace prices that are already there for this day",
+            "default": true
+          },
+          "address": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 8,
+            "title": "Address",
+            "description": "A price file or a Cardmarket product page. Public addresses only"
+          },
+          "daily": {
+            "type": "boolean",
+            "title": "Daily",
+            "description": "The prices",
+            "default": true
+          },
+          "offers": {
+            "type": "boolean",
+            "title": "Offers",
+            "description": "The offers of a product page",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "address"
+        ],
+        "title": "PriceAddress"
+      },
       "PriceBatchIn": {
         "properties": {
           "points": {
@@ -32986,6 +34282,31 @@
         ],
         "title": "PriceCollectionStatus"
       },
+      "PriceDay": {
+        "properties": {
+          "day": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day",
+            "description": "YYYY-MM-DD. Without it: the day in the file, else today"
+          },
+          "overwrite": {
+            "type": "boolean",
+            "title": "Overwrite",
+            "description": "Replace prices that are already there for this day",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PriceDay"
+      },
       "PriceEvent": {
         "properties": {
           "date": {
@@ -33070,6 +34391,143 @@
           "rule_version"
         ],
         "title": "PriceHistory"
+      },
+      "PriceImport": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "prices": {
+            "type": "integer",
+            "title": "Prices"
+          },
+          "undone_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "at",
+          "prices"
+        ],
+        "title": "PriceImport"
+      },
+      "PriceImportResult": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id",
+            "description": "For `POST /prices/imports/{id}/undo`. Null if nothing changed"
+          },
+          "saved": {
+            "type": "integer",
+            "title": "Saved"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged",
+            "description": "Already there, or kept because of `overwrite: false`"
+          },
+          "left_out": {
+            "type": "integer",
+            "title": "Left Out"
+          },
+          "left_out_rows": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOutPrice"
+            },
+            "type": "array",
+            "title": "Left Out Rows",
+            "description": "The first 200, with the reason"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ReadPriceFile"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "saved",
+          "unchanged",
+          "left_out",
+          "left_out_rows",
+          "files"
+        ],
+        "title": "PriceImportResult"
+      },
+      "PriceImportUndone": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "prices": {
+            "type": "integer",
+            "title": "Prices"
+          },
+          "undone_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undone At"
+          },
+          "kept": {
+            "type": "integer",
+            "title": "Kept",
+            "description": "Prices that were changed again since, so they stay"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "at",
+          "prices",
+          "kept"
+        ],
+        "title": "PriceImportUndone"
       },
       "PriceOut": {
         "properties": {
@@ -34915,6 +36373,42 @@
           "aliases"
         ],
         "title": "RarityTerm"
+      },
+      "ReadPriceFile": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "prices": {
+            "type": "integer",
+            "title": "Prices",
+            "description": "Prices and offers found for known printings"
+          },
+          "left_out": {
+            "type": "integer",
+            "title": "Left Out"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Why nothing of this file was used"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "prices",
+          "left_out"
+        ],
+        "title": "ReadPriceFile"
       },
       "ReceiveInput": {
         "properties": {
@@ -37543,6 +39037,19 @@
         ],
         "title": "RunUpdatesResult"
       },
+      "SampleCollection": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "SampleCollection"
+      },
       "SavesOut": {
         "properties": {
           "copies": {
@@ -38561,6 +40068,25 @@
           "cards"
         ],
         "title": "SetDetailResponse"
+      },
+      "SetPicturesRequest": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "ygoprodeck",
+              "yugipedia"
+            ],
+            "title": "Source",
+            "description": "`ygoprodeck`: the list of sets and the pictures that are missing. `yugipedia`: its pictures in place of the others"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "source"
+        ],
+        "title": "SetPicturesRequest"
       },
       "SettingsResponse": {
         "properties": {

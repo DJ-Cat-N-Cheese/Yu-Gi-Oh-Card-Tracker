@@ -7,6 +7,7 @@ from urllib.parse import quote
 
 from fastapi import HTTPException, Query, Response, status
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from src.api import common
 from src.api.common import (
@@ -47,6 +48,7 @@ from src.core.persistence import RevisionError
 from src.core.utils import generate_variant_id
 from src.services import collection_operations as ops
 from src.services import preferences
+from src.services.sample_generator import generate_sample_collection
 from src.services.undo_service import log_records
 from src.services.ygo_api import ygo_service
 
@@ -99,6 +101,19 @@ async def create_collection(request: CollectionCreateRequest) -> Collection:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Collection already exists") from None
     common.send_revision(filename)
     return collection
+
+
+class SampleCollection(BaseModel):
+    file: str
+
+
+@router.post("/collections/sample", response_model=SampleCollection, status_code=status.HTTP_201_CREATED)
+async def create_sample_collection() -> SampleCollection:
+    """A new collection of about 100 random cards, to try things out. It never takes the place of another."""
+    try:
+        return SampleCollection(file=await generate_sample_collection())
+    except ValueError:
+        raise ApiError(409, "The card database is not loaded yet.", "no_card_database") from None
 
 
 @router.delete("/collections/{filename}", response_model=MessageResponse, dependencies=ADMIN)

@@ -76,6 +76,7 @@ OUTLIER_FACTOR = 5.0
 MARKET_VIEW_SOURCES = (LEGACY_DAILY_SOURCE, "ygoprodeck-cardmarket", "agent:*", "manual", "cardmarket-chart",
                        "cardmarket-priceguide")
 PURCHASE_SOURCES = frozenset({"cardmarket-purchase", "purchase"})
+OfferDay = Tuple[str, str, str, List[Dict[str, Any]]]  # card id, printing id, date, offers
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}")
 
 
@@ -422,18 +423,28 @@ class PriceHistoryStore:
 
     # ------------------------------------------------------------------ writing
     def add_points(self, raw_points: Iterable[Dict[str, Any]], *, summary: Optional[str] = None,
-                   replace_same_day: bool = True) -> Dict[str, Any]:
+                   replace_same_day: bool = True, offers: Iterable[OfferDay] = (),
+                   remember: Optional[Callable[[Dict[str, Any]], None]] = None) -> Dict[str, Any]:
         """Validate and store points. Invalid points are rejected individually.
 
         Returns ``{"accepted": n, "unchanged": n, "rejected": [{"index", "error"}], "outliers": [index]}``.
         A series holds one value per timestamp (like the legacy files): a point for
         an existing ``t`` replaces it when ``replace_same_day``, otherwise it is
-        left alone. Offers use :meth:`set_offers` instead.
+        left alone. ``offers`` are snapshots as :meth:`set_offers` takes them, saved in the same write.
+        ``remember`` gets what :meth:`take_back` needs, before anything is written.
         """
         accepted, unchanged, rejected, outliers = 0, 0, [], []
         changed_subjects: Dict[str, int] = {}
         before_values: Dict[str, Any] = {}
         after_values: Dict[str, Any] = {}
+        changes: Dict[str, Any] = {}
+
+        def note(key: str, series: Dict[str, Any], t: str, before: List[Dict[str, Any]], after: List[Dict[str, Any]]) -> None:
+            if remember is None:
+                return
+            about = changes.setdefault(key, {"series": {k: v for k, v in series.items() if k != "points"}, "times": {}})
+            about["times"].setdefault(t, [before, None])[1] = after  # twice in one import: the first before counts
+
         with self._lock, lock_for(self.path):
             doc = self._load()
             for index, raw in enumerate(raw_points):
@@ -459,8 +470,10 @@ class PriceHistoryStore:
                         continue
                     if len(before_values) < 200:
                         before_values[change_key] = series["points"][existing].get("p")
+                    note(key, series, point["t"], [series["points"][existing]], [point])
                     series["points"][existing] = point
                 else:
+                    note(key, series, point["t"], [], [point])
                     series["points"].append(point)
                     if len(before_values) < 200:
                         before_values[change_key] = None
@@ -469,7 +482,25 @@ class PriceHistoryStore:
                 accepted += 1
                 skey = subject_key(item["subject"])
                 changed_subjects[skey] = changed_subjects.get(skey, 0) + 1
+            for card_id, variant_id, observed, snapshot in offers:
+                key, series, day, old, new = self._offer_day(doc, card_id, variant_id, observed, snapshot)
+                if old == new or (old and not replace_same_day):
+                    unchanged += len(new)
+                    continue
+                note(key, series, day, old, new)
+                series["points"] = [p for p in series["points"] if p.get("t") != day] + new
+                if len(before_values) < 200:
+                    before_values[f"{key}@{day}"], after_values[f"{key}@{day}"] = f"{len(old)} offers", f"{len(new)} offers"
+                accepted += len(new)
+                skey = subject_key(series["subject"])
+                changed_subjects[skey] = changed_subjects.get(skey, 0) + len(new)
             if accepted:
+                if remember is not None:
+                    try:
+                        remember(changes)
+                    except BaseException:
+                        self._doc = None  # ``doc`` was changed already
+                        raise
                 self._write(doc)
                 audit.record(
                     "price", next(iter(changed_subjects)) if len(changed_subjects) == 1 else "price_history",
@@ -483,6 +514,38 @@ class PriceHistoryStore:
         if accepted:
             self._notify()
         return {"accepted": accepted, "unchanged": unchanged, "rejected": rejected, "outliers": outliers}
+
+    def take_back(self, changes: Dict[str, Any], *, summary: str) -> Dict[str, int]:
+        """Undo what ``remember`` of :meth:`add_points` got. A time whose prices were changed again since stays as it is.
+        Safe to repeat. Returns ``{"back": times put back, "kept": times that stay}``."""
+        back = kept = 0
+        changed = False
+        with self._lock, lock_for(self.path):
+            doc = self._load()
+            for key, about in changes.items():
+                series = doc["series"].get(key)
+                for t, (before, after) in about["times"].items():
+                    now = [p for p in series["points"] if p.get("t") == t] if series else None
+                    if now == after:
+                        series["points"] = [p for p in series["points"] if p.get("t") != t] + before
+                        changed = True
+                    if now in (before, after):  # ``before``: an earlier try got this far
+                        back += 1
+                    else:
+                        kept += 1
+            if changed:
+                self._write(doc)
+                audit.record("price", "price_history", "undo", summary=summary, metadata={"put_back": back, "kept": kept})
+        if changed:
+            self._notify()
+        return {"back": back, "kept": kept}
+
+    def holds(self, changes: Dict[str, Any]) -> bool:
+        """Whether the write that ``remember`` was called for has happened."""
+        with self._lock:
+            stored = self._load()["series"]
+            return any([p for p in (stored.get(key) or {"points": []})["points"] if p.get("t") == t] == after
+                       for key, about in changes.items() for t, (_, after) in about["times"].items())
 
     @staticmethod
     def _neighbour_price(points: List[Dict[str, Any]], t: str) -> Optional[float]:
@@ -553,23 +616,28 @@ class PriceHistoryStore:
             self._notify()
         return taken
 
+    @classmethod
+    def _offer_day(cls, doc: Dict[str, Any], card_id: str, variant_id: str, observed: str, offers: List[Dict[str, Any]],
+                   source: str = "cardmarket-offer", currency: str = "EUR") -> Tuple[str, Dict[str, Any], str, List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """The series of a snapshot, its key and day, and the points of that day: those there and those to come."""
+        subject = normalize_subject({"kind": "variant", "card_id": card_id, "variant_id": variant_id})
+        day = _parse_observed(observed)
+        key = series_key(subject, source, currency, "offer")
+        series = cls._ensure_series(doc, key, subject, source, currency, "offer")
+        series.setdefault("legacy_bucket", "cardmarket")
+        return (key, series, day, [p for p in series["points"] if p.get("t") == day],
+                [{"t": day, "p": offer.get("price"), "x": {"offer": offer, "i": index}} for index, offer in enumerate(offers)])
+
     def set_offers(self, card_id: str, variant_id: str, observed: str, offers: List[Dict[str, Any]],
                    *, source: str = "cardmarket-offer", currency: str = "EUR") -> int:
         """Replace the offer snapshot of one variant for one date (legacy behaviour)."""
-        subject = normalize_subject({"kind": "variant", "card_id": card_id, "variant_id": variant_id})
-        day = _parse_observed(observed)
         with self._lock, lock_for(self.path):
             doc = self._load()
-            key = series_key(subject, source, currency, "offer")
-            series = self._ensure_series(doc, key, subject, source, currency, "offer")
-            series.setdefault("legacy_bucket", "cardmarket")
-            previous = sum(1 for p in series["points"] if p.get("t") == day)
-            series["points"] = [p for p in series["points"] if p.get("t") != day]
-            for index, offer in enumerate(offers):
-                series["points"].append({"t": day, "p": offer.get("price"), "x": {"offer": offer, "i": index}})
+            _, series, day, old, new = self._offer_day(doc, card_id, variant_id, observed, offers, source, currency)
+            series["points"] = [p for p in series["points"] if p.get("t") != day] + new
             self._write(doc)
-            audit.record("price", subject_key(subject), "update",
-                         before={"date": day, "offers": previous}, after={"date": day, "offers": len(offers)},
+            audit.record("price", subject_key(series["subject"]), "update",
+                         before={"date": day, "offers": len(old)}, after={"date": day, "offers": len(offers)},
                          summary=f"Recorded {len(offers)} Cardmarket offer(s)")
         self._notify()
         return len(offers)

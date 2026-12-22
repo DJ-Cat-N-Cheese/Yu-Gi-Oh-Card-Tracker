@@ -9,12 +9,16 @@ from __future__ import annotations
 from datetime import date
 from typing import Any, Dict, List, Literal, Optional, Union
 
-from fastapi import HTTPException, Query, status
+from fastapi import HTTPException, Query, Request, status
 from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
 
-from src.api.common import make_router
+from src.api.common import make_router, not_found
+from src.api.errors import ApiError
 from src.api.models_prices import LatestPrice, PriceChart, StoredPriceSeries
 from src.api.routes_values import ITEM_HELP, PriceHistory, chart
+from src.api.uploads import form_text, read_form
+from src.services import price_import, public_file
 from src.services.async_utils import io_bound
 from src.services.price_chart import price_chart, printing_variant
 from src.services.pricing_service import pricing_service
@@ -136,3 +140,129 @@ async def latest_prices(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Give card_id, variant_id, set_code or product")
     args = _query_args(card_id, variant_id, set_code, product, kind, source, currency, price_type, None, None)
     return await io_bound(pricing_service.history.latest, **args)
+
+
+# --------------------------------------------------------------------------- price files and prices by hand
+
+MAX_PRICE_FILES = 120 * 1024 * 1024  # all files of one import; Cardmarket's price guide and product list are 20 MB each
+
+
+class LeftOutPrice(BaseModel):
+    file: str
+    row: Optional[int] = None
+    name: str
+    set_code: str
+    rarity: str
+    reason: str
+
+
+class ReadPriceFile(BaseModel):
+    name: str
+    prices: int = Field(description="Prices and offers found for known printings")
+    left_out: int
+    problem: Optional[str] = Field(None, description="Why nothing of this file was used")
+
+
+class PriceImport(BaseModel):
+    id: str
+    name: str
+    at: str
+    prices: int
+    undone_at: Optional[str] = None
+
+
+class PriceImportResult(BaseModel):
+    id: Optional[str] = Field(None, description="For `POST /prices/imports/{id}/undo`. Null if nothing changed")
+    saved: int
+    unchanged: int = Field(description="Already there, or kept because of `overwrite: false`")
+    left_out: int
+    left_out_rows: List[LeftOutPrice] = Field(description="The first 200, with the reason")
+    files: List[ReadPriceFile]
+
+
+class PriceImportUndone(PriceImport):
+    kept: int = Field(description="Prices that were changed again since, so they stay")
+
+
+class PriceDay(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    day: Optional[str] = Field(None, description="YYYY-MM-DD. Without it: the day in the file, else today")
+    overwrite: bool = Field(True, description="Replace prices that are already there for this day")
+
+
+class PriceAddress(PriceDay):
+    address: str = Field(..., min_length=8, max_length=2000, description="A price file or a Cardmarket product page. Public addresses only")
+    daily: bool = Field(True, description="The prices")
+    offers: bool = Field(True, description="The offers of a product page")
+
+
+async def _import_prices(work: Any, *args: Any, **options: Any) -> PriceImportResult:
+    try:
+        return PriceImportResult(**await io_bound(work, *args, **options))
+    except price_import.Busy as error:
+        raise ApiError(409, str(error), "import_running") from None
+    except price_import.Refused as error:
+        raise ApiError(422, str(error), "nothing_imported") from None
+
+
+@router.get("/prices/imports", response_model=List[PriceImport])
+async def list_price_imports() -> Any:
+    """The last imports, the newest first. Each can be taken back."""
+    return await io_bound(price_import.list_imports)
+
+
+@router.post("/prices/imports", response_model=PriceImportResult, openapi_extra={"requestBody": {"required": True, "content": {
+    "multipart/form-data": {"schema": {"type": "object", "required": ["file"], "properties": {
+        "file": {"type": "array", "items": {"type": "string", "format": "binary"}},
+        "day": {"type": "string", "description": "YYYY-MM-DD"},
+        "overwrite": {"type": "string", "enum": ["true", "false"], "default": "true"},
+        "daily": {"type": "string", "enum": ["true", "false"], "default": "true"},
+        "offers": {"type": "string", "enum": ["true", "false"], "default": "true"}}}}}}})
+async def import_price_files(request: Request) -> PriceImportResult:
+    """Cardmarket price guides (JSON or CSV), with the product list if there is one, and saved product pages (HTML), several
+    at once. All prices are saved together, or none."""
+    form = await read_form(request, MAX_PRICE_FILES, "These files are larger than 120 MB together")
+    files = [price_import.PriceFile(one.filename or "file", await one.read()) for one in form.getlist("file") if isinstance(one, UploadFile)]
+    if len(files) > 200:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="At most 200 files at once")
+
+    def ticked(name: str) -> bool:
+        value = (form_text(form, name) or "true").lower()
+        if value not in ("true", "false"):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"{name} is true or false")
+        return value == "true"
+
+    options = {name: ticked(name) for name in ("overwrite", "daily", "offers")}
+    await ygo_service.load_card_database("en")
+    return await _import_prices(price_import.import_files, files, ygo_service, day=form_text(form, "day"), **options)
+
+
+@router.post("/prices/imports/address", response_model=PriceImportResult)
+async def import_prices_from_address(body: PriceAddress) -> PriceImportResult:
+    """The same from a public web address. A site that refuses programs answers 422 with code `site_refused`."""
+    try:
+        found = await public_file.fetch(body.address)
+    except public_file.NotFetched as error:
+        raise ApiError(422, str(error), "site_refused" if error.refused else "not_fetched", field="address") from None
+    start = found.content.lstrip(b"\xef\xbb\xbf \t\r\n")[:1]
+    file = price_import.PriceFile("page" + {b"{": ".json", b"[": ".json", b"<": ".html"}.get(start, ".csv"), found.content)
+    await ygo_service.load_card_database("en")
+    return await _import_prices(price_import.import_files, [file], ygo_service, day=body.day, overwrite=body.overwrite,
+                                daily=body.daily, offers=body.offers, origin=public_file.site_of(found.url))
+
+
+@router.post("/prices/imports/ygoprodeck", response_model=PriceImportResult)
+async def import_card_prices(body: PriceDay = PriceDay()) -> PriceImportResult:
+    """Record the prices that came with the card database, for a day. Nothing is fetched."""
+    cards = await ygo_service.load_card_database("en")
+    return await _import_prices(price_import.import_card_prices, cards, ygo_service, day=body.day, overwrite=body.overwrite)
+
+
+@router.post("/prices/imports/{import_id}/undo", response_model=PriceImportUndone)
+async def undo_price_import(import_id: str) -> Any:
+    """Put back the prices from before. Prices that were changed again since stay."""
+    undone = await io_bound(price_import.take_back, import_id)
+    if undone is None:
+        raise not_found("This import is not known any more")
+    return undone

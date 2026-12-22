@@ -734,6 +734,26 @@ export interface paths {
         patch: operations["update_collection_details_api_v1_collections__filename__patch"];
         trace?: never;
     };
+    "/api/v1/collections/sample": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create Sample Collection
+         * @description A new collection of about 100 random cards, to try things out. It never takes the place of another.
+         */
+        post: operations["create_sample_collection_api_v1_collections_sample_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}/cards": {
         parameters: {
             query?: never;
@@ -1441,6 +1461,26 @@ export interface paths {
         put?: never;
         /** Stop a running image sync */
         post: operations["cancel_image_sync_api_v1_images_sync_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/images/sets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load Set Pictures
+         * @description Takes minutes; the answer is the job, see `/jobs`. If it runs already, that is the answer.
+         */
+        post: operations["load_set_pictures_api_v1_images_sets_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2490,6 +2530,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/prices/imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Price Imports
+         * @description The last imports, the newest first. Each can be taken back.
+         */
+        get: operations["list_price_imports_api_v1_prices_imports_get"];
+        put?: never;
+        /**
+         * Import Price Files
+         * @description Cardmarket price guides (JSON or CSV), with the product list if there is one, and saved product pages (HTML), several
+         *     at once. All prices are saved together, or none.
+         */
+        post: operations["import_price_files_api_v1_prices_imports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prices/imports/address": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Prices From Address
+         * @description The same from a public web address. A site that refuses programs answers 422 with code `site_refused`.
+         */
+        post: operations["import_prices_from_address_api_v1_prices_imports_address_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prices/imports/ygoprodeck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Card Prices
+         * @description Record the prices that came with the card database, for a day. Nothing is fetched.
+         */
+        post: operations["import_card_prices_api_v1_prices_imports_ygoprodeck_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/prices/imports/{import_id}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Price Import
+         * @description Put back the prices from before. Prices that were changed again since stay.
+         */
+        post: operations["undo_price_import_api_v1_prices_imports__import_id__undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/purchases": {
         parameters: {
             query?: never;
@@ -2778,6 +2903,103 @@ export interface paths {
          *     nothing. A different commit for an already committed scan gets 409.
          */
         post: operations["commit_scan_api_v1_scan__scan_id__commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lab State */
+        get: operations["lab_state_api_v1_scan_lab_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/analyse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Analyse Photo
+         * @description Everything the scanner makes of one picture. Nothing is stored.
+         */
+        post: operations["analyse_photo_api_v1_scan_lab_analyse_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/labels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Label Photo
+         * @description Keep the picture with the right answer, for the benchmark (`data/scans/raw_images`).
+         */
+        post: operations["label_photo_api_v1_scan_lab_labels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/benchmark": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Benchmark
+         * @description The scanner on every picture with the right answer. The answer is the job; the result is in `GET /scan/lab`.
+         */
+        post: operations["run_benchmark_api_v1_scan_lab_benchmark_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/lab/index": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read References Again
+         * @description Read all card pictures again, in the background.
+         */
+        post: operations["read_references_again_api_v1_scan_lab_index_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7551,6 +7773,171 @@ export interface components {
              */
             image_id: number;
         };
+        /** LabAnalysis */
+        LabAnalysis: {
+            /** Card Found */
+            card_found: boolean;
+            /** Name */
+            name?: string | null;
+            /** Card Id */
+            card_id?: number | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Sure */
+            sure: boolean;
+            /**
+             * Reason
+             * @description Why a person has to look
+             */
+            reason?: string | null;
+            /** Total Ms */
+            total_ms: number;
+            /** Pictures */
+            pictures: components["schemas"]["LabPicture"][];
+            /**
+             * Text
+             * @description What was read, by field
+             */
+            text: {
+                [key: string]: string | null;
+            };
+            /**
+             * Readings
+             * @description Codes and numbers that look like others
+             */
+            readings: components["schemas"]["LabReading"][];
+            /** Methods */
+            methods: components["schemas"]["LabMethod"][];
+        };
+        /** LabBenchmark */
+        LabBenchmark: {
+            /** Frames */
+            frames: number;
+            /** Rotation */
+            rotation: number;
+            /**
+             * First
+             * @description Share of pictures with the right card in the first place
+             */
+            first: number;
+            /** First Five */
+            first_five: number;
+            /** Confident */
+            confident: number;
+            /** Confident Right */
+            confident_right?: number | null;
+            /** Median Ms */
+            median_ms?: number | null;
+            /**
+             * Failures
+             * @description The first 200
+             */
+            failures: components["schemas"]["LabFailure"][];
+            /**
+             * File
+             * @description All of them, in the folder `debug/scan_bench`
+             */
+            file: string;
+        };
+        /** LabBenchmarkIn */
+        LabBenchmarkIn: {
+            /**
+             * Rotation
+             * @description 0, 90, 180 or 270
+             * @default 0
+             */
+            rotation: number;
+        };
+        /** LabFailure */
+        LabFailure: {
+            /** File */
+            file: string;
+            expected: components["schemas"]["LabHit"];
+            /** Found */
+            found: components["schemas"]["LabHit"][];
+            /** Reason */
+            reason?: string | null;
+        };
+        /** LabHit */
+        LabHit: {
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Score */
+            score?: number | null;
+        };
+        /** LabLabel */
+        LabLabel: {
+            /** File */
+            file: string;
+            /** Labelled */
+            labelled: number;
+        };
+        /** LabMethod */
+        LabMethod: {
+            /** Method */
+            method: string;
+            /** Top */
+            top: components["schemas"]["LabHit"][];
+            /** Confident */
+            confident?: boolean | null;
+            /** Ms */
+            ms?: number | null;
+            /** Detail */
+            detail?: string | null;
+        };
+        /** LabPicture */
+        LabPicture: {
+            /** Title */
+            title: string;
+            /**
+             * Image
+             * @description data: URL
+             */
+            image: string;
+        };
+        /** LabReading */
+        LabReading: {
+            /** Kind */
+            kind: string;
+            /** Read */
+            read: string;
+            /** Status */
+            status: string;
+            /** Value */
+            value?: string | null;
+            /**
+             * Options
+             * @default []
+             */
+            options: string[];
+        };
+        /** LabState */
+        LabState: {
+            /** Available */
+            available: boolean;
+            /** Message */
+            message: string;
+            /**
+             * References
+             * @description Card pictures the scanner compares with
+             */
+            references?: number | null;
+            /**
+             * Building
+             * @description They are being read again
+             * @default false
+             */
+            building: boolean;
+            /**
+             * Labelled
+             * @description Pictures with the right answer
+             */
+            labelled: number;
+            /** @description The last one since the start of the app */
+            benchmark?: components["schemas"]["LabBenchmark"] | null;
+        };
         /** LatestPrice */
         LatestPrice: {
             /** Key */
@@ -7645,6 +8032,21 @@ export interface components {
             reason: string;
             /** Transaction Id */
             transaction_id: string;
+        };
+        /** LeftOutPrice */
+        LeftOutPrice: {
+            /** File */
+            file: string;
+            /** Row */
+            row?: number | null;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Reason */
+            reason: string;
         };
         /** LineInput */
         LineInput: {
@@ -8754,6 +9156,37 @@ export interface components {
             /** After */
             after: number;
         };
+        /** PriceAddress */
+        PriceAddress: {
+            /**
+             * Day
+             * @description YYYY-MM-DD. Without it: the day in the file, else today
+             */
+            day?: string | null;
+            /**
+             * Overwrite
+             * @description Replace prices that are already there for this day
+             * @default true
+             */
+            overwrite: boolean;
+            /**
+             * Address
+             * @description A price file or a Cardmarket product page. Public addresses only
+             */
+            address: string;
+            /**
+             * Daily
+             * @description The prices
+             * @default true
+             */
+            daily: boolean;
+            /**
+             * Offers
+             * @description The offers of a product page
+             * @default true
+             */
+            offers: boolean;
+        };
         /** PriceBatchIn */
         PriceBatchIn: {
             /** Points */
@@ -8789,6 +9222,20 @@ export interface components {
             /** @description For the age asked for, else the one that is set, else 365 days */
             thinning: components["schemas"]["ThinningPreview"];
         };
+        /** PriceDay */
+        PriceDay: {
+            /**
+             * Day
+             * @description YYYY-MM-DD. Without it: the day in the file, else today
+             */
+            day?: string | null;
+            /**
+             * Overwrite
+             * @description Replace prices that are already there for this day
+             * @default true
+             */
+            overwrite: boolean;
+        };
         /** PriceEvent */
         PriceEvent: {
             /** Date */
@@ -8820,6 +9267,61 @@ export interface components {
             revision: string;
             /** Rule Version */
             rule_version: string;
+        };
+        /** PriceImport */
+        PriceImport: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** At */
+            at: string;
+            /** Prices */
+            prices: number;
+            /** Undone At */
+            undone_at?: string | null;
+        };
+        /** PriceImportResult */
+        PriceImportResult: {
+            /**
+             * Id
+             * @description For `POST /prices/imports/{id}/undo`. Null if nothing changed
+             */
+            id?: string | null;
+            /** Saved */
+            saved: number;
+            /**
+             * Unchanged
+             * @description Already there, or kept because of `overwrite: false`
+             */
+            unchanged: number;
+            /** Left Out */
+            left_out: number;
+            /**
+             * Left Out Rows
+             * @description The first 200, with the reason
+             */
+            left_out_rows: components["schemas"]["LeftOutPrice"][];
+            /** Files */
+            files: components["schemas"]["ReadPriceFile"][];
+        };
+        /** PriceImportUndone */
+        PriceImportUndone: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** At */
+            at: string;
+            /** Prices */
+            prices: number;
+            /** Undone At */
+            undone_at?: string | null;
+            /**
+             * Kept
+             * @description Prices that were changed again since, so they stay
+             */
+            kept: number;
         };
         /**
          * PriceOut
@@ -9471,6 +9973,23 @@ export interface components {
              * @description Other spellings of the same rarity; case never matters
              */
             aliases: string[];
+        };
+        /** ReadPriceFile */
+        ReadPriceFile: {
+            /** Name */
+            name: string;
+            /**
+             * Prices
+             * @description Prices and offers found for known printings
+             */
+            prices: number;
+            /** Left Out */
+            left_out: number;
+            /**
+             * Problem
+             * @description Why nothing of this file was used
+             */
+            problem?: string | null;
         };
         /** ReceiveInput */
         ReceiveInput: {
@@ -10336,6 +10855,11 @@ export interface components {
             /** Queued */
             queued: string[];
         };
+        /** SampleCollection */
+        SampleCollection: {
+            /** File */
+            file: string;
+        };
         /**
          * SavesOut
          * @description What saving would do, exactly. ``copies`` is the number for the button.
@@ -10671,6 +11195,15 @@ export interface components {
             };
             /** Cards */
             cards: unknown[];
+        };
+        /** SetPicturesRequest */
+        SetPicturesRequest: {
+            /**
+             * Source
+             * @description `ygoprodeck`: the list of sets and the pictures that are missing. `yugipedia`: its pictures in place of the others
+             * @enum {string}
+             */
+            source: "ygoprodeck" | "yugipedia";
         };
         /** SettingsResponse */
         SettingsResponse: {
@@ -13953,6 +14486,47 @@ export interface operations {
             };
         };
     };
+    create_sample_collection_api_v1_collections_sample_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SampleCollection"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_collection_cards_api_v1_collections__filename__cards_get: {
         parameters: {
             query?: {
@@ -16026,6 +16600,48 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    load_set_pictures_api_v1_images_sets_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetPicturesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
                 };
             };
             /** @description The request was refused */
@@ -18885,6 +19501,229 @@ export interface operations {
             };
         };
     };
+    list_price_imports_api_v1_prices_imports_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceImport"][];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    import_price_files_api_v1_prices_imports_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    file: string[];
+                    /** @description YYYY-MM-DD */
+                    day?: string;
+                    /**
+                     * @default true
+                     * @enum {string}
+                     */
+                    overwrite?: "true" | "false";
+                    /**
+                     * @default true
+                     * @enum {string}
+                     */
+                    daily?: "true" | "false";
+                    /**
+                     * @default true
+                     * @enum {string}
+                     */
+                    offers?: "true" | "false";
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceImportResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    import_prices_from_address_api_v1_prices_imports_address_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PriceAddress"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceImportResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    import_card_prices_api_v1_prices_imports_ygoprodeck_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PriceDay"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceImportResult"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_price_import_api_v1_prices_imports__import_id__undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PriceImportUndone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     list_purchases_api_v1_purchases_get: {
         parameters: {
             query?: {
@@ -19628,6 +20467,219 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ScanCommitResponse"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    lab_state_api_v1_scan_lab_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabState"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    analyse_photo_api_v1_scan_lab_analyse_post: {
+        parameters: {
+            query?: {
+                rotation?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabAnalysis"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    label_photo_api_v1_scan_lab_labels_post: {
+        parameters: {
+            query: {
+                card_id: number;
+                rotation?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    file: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabLabel"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    run_benchmark_api_v1_scan_lab_benchmark_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["LabBenchmarkIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    read_references_again_api_v1_scan_lab_index_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LabState"];
                 };
             };
             /** @description The request was refused */
