@@ -26,7 +26,7 @@ from .crop import CropMatch, match_crop
 from .network import NetworkSetup
 from .portrait import CardPicture
 from .readers import PICTURE, PREPARING, ReaderUnavailable
-from .session import Event, FrameMeta, Item, Known
+from .session import Event, FrameMeta, Item, Known, ScanSession
 
 logger = logging.getLogger(__name__)
 
@@ -202,6 +202,8 @@ class ScanEngine:
         self._forgotten: "deque[str]" = deque()     # waiting for a free moment of the process
         self._reader_state = "cold"
         self._new_catalog = False
+        self._limits: Dict[str, float] = {}
+        self._new_limits = False
         self._failures, self._paused_until = 0, 0.
         self._used = 0.
         self.status, self.message = "stopped", None
@@ -299,6 +301,15 @@ class ScanEngine:
         """Use the new catalogue from the next picture on. The card on the table is kept. Never waits."""
         self._new_catalog = True
 
+    def set_limits(self, limits: Dict[str, float]) -> None:
+        """Use these from the next picture on, also in every later process, until the app ends. Never waits.
+
+        ``ScanSession.LIMITS`` names them with their bounds; ``ValueError`` for anything else.
+        """
+        ScanSession.check_limits(limits)
+        self._limits = {**self._limits, **limits}
+        self._new_limits = True
+
     # -- process ----------------------------------------------------------
 
     def _tell(self, command, *values):
@@ -352,6 +363,9 @@ class ScanEngine:
             if self._new_network:
                 self._new_network = False
                 self.network.found(bool(self._command("use_network", self._network_dir)))
+            if self._new_limits:
+                self._new_limits = False
+                self._command("set_limits", self._limits)
             if self._remembered:
                 known, self._remembered = self._remembered, []      # once, whatever becomes of it
                 try:
@@ -429,6 +443,7 @@ class ScanEngine:
             self._set_status("unavailable", answer[2])
             raise ReaderUnavailable(answer[1], answer[2])
         self._used = time.monotonic()
+        self._new_limits = bool(self._limits)
         self.reader, self._new_network, self._reader_state = answer[1], False, answer[3]
         if self._network_dir:
             self.network.found(answer[2])

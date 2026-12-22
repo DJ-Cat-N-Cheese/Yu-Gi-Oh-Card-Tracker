@@ -15,7 +15,7 @@ from src.services.scanner.core import network
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import crashing, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
+from tests_support_scanner import crashing, limited, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -104,6 +104,20 @@ def test_a_missing_reader_is_reported_not_retried_in_a_loop(engine):
     with pytest.raises(ReaderUnavailable) as error:
         scanner.add_frame(PICTURE, FrameMeta("a"))
     assert (error.value.code, scanner.status, scanner.message) == ("reader_missing", "unavailable", "No reader here.")
+
+
+def test_changed_limits_reach_every_process_and_have_bounds(engine):
+    scanner = engine(limited)
+    for wrong in ({"SLOW": 0.}, {"NUDGED": .5}, {"SLOW": 3., "MOST_PICTURES": 99}):
+        with pytest.raises(ValueError):
+            scanner.set_limits(wrong)
+    scanner.set_limits({"SLOW": 3.})
+    assert scanner.status == "stopped"
+    assert scanner.add_frame(PICTURE, FrameMeta("a"))[0].item_id == "3.0 6"
+    scanner.set_limits({"ENOUGH_PICTURES": 9})
+    assert scanner.add_frame(PICTURE, FrameMeta("b"))[0].item_id == "3.0 9"
+    scanner.stop()
+    assert scanner.add_frame(PICTURE, FrameMeta("c"))[0].item_id == "3.0 9"
 
 
 def test_nothing_is_started_to_forget_something_unknown(engine):

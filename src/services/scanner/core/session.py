@@ -185,6 +185,9 @@ def _stretch(gray):
 class ScanSession:
     ENOUGH_PICTURES, MOST_PICTURES = 6, 12     # sharp ones at full pace; all of them
     SLOW = 2.                           # seconds between further pictures of a card lying still
+    # May be changed while it runs, within these bounds: they only decide how often a card is looked at, not what is
+    # certain or which card is a new one.
+    LIMITS = {"ENOUGH_PICTURES": (2, 12), "MOST_PICTURES": (4, 24), "SLOW": (.5, 10.)}
     KEEP = 12                           # newest cards that may still get pictures; of older ones the result is kept
     ANSWERS = 128
     DEVICES = 8                         # a page gets a new name whenever it is loaded
@@ -540,6 +543,20 @@ class ScanSession:
         if placed.done and placed.evidence is not None:
             placed.evidence.release()
         return [Event("item", meta.capture_id, item=item, item_id=item.id)]
+
+    @classmethod
+    def check_limits(cls, limits: Dict[str, float]) -> None:
+        for name, value in limits.items():
+            if name not in cls.LIMITS:
+                raise ValueError(f"{name} cannot be changed")
+            low, high = cls.LIMITS[name]
+            if not low <= value <= high:
+                raise ValueError(f"{name} must be between {low} and {high}")
+
+    def set_limits(self, limits: Dict[str, float]) -> None:
+        self.check_limits(limits)
+        for name, value in limits.items():
+            setattr(self, name, value)
 
     def _new_evidence(self, card, spellings) -> PrintEvidence:
         return PrintEvidence(spellings, card.link, self.net, card.pendulum, getattr(self.reader, "independent", False))
