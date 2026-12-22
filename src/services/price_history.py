@@ -529,6 +529,22 @@ class PriceHistoryStore:
                     for series in self._load()["series"].values() if series["price_type"] == "purchase"
                     for point in series["points"] if (point.get("x") or {}).get("order_id") == order_id]
 
+    def points_replaced_by(self, raw_points: Iterable[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        """The points that :meth:`add_points` would overwrite with these, as :meth:`restore_points` takes them."""
+        found: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        with self._lock:
+            series = self._load()["series"]
+            for raw in raw_points:
+                try:
+                    item = normalize_point(raw)
+                except PriceValidationError:
+                    continue
+                key = series_key(*(item[name] for name in ("subject", "source", "currency", "price_type", "condition", "language", "first_edition")))
+                for point in series.get(key, {}).get("points", ()):
+                    if point.get("t") == item["point"]["t"]:
+                        found[key, point["t"]] = {"series": {k: v for k, v in series[key].items() if k != "points"}, "point": dict(point)}
+        return list(found.values())
+
     def restore_points(self, saved: Iterable[Dict[str, Any]], *, summary: str) -> int:
         """Put removed points back as they were; safe to repeat. A series holds one value per time: a point recorded
         there since stays. Returns how many could not come back for that reason."""

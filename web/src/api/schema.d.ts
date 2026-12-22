@@ -12628,6 +12628,16 @@ export interface components {
             expected: number;
             /** Prices */
             prices: number;
+            /**
+             * New Prices
+             * @default 0
+             */
+            new_prices: number;
+            /**
+             * Kept Storages
+             * @default 0
+             */
+            kept_storages: number;
             /** Lost Prices */
             lost_prices: {
                 [key: string]: number;

@@ -155,9 +155,8 @@ def _add(collection: Collection, draft: Draft, rows: List[RowPlan]) -> None:
 # --------------------------------------------------------------------------- ledger
 
 
-def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService,
-                  products: ProductService) -> Optional[Callable[[str], Outcome]]:
-    """The one ledger entry of this import; ``None`` if it has nothing for the ledger."""
+def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService, products: ProductService, purchase_id: str) -> Optional[Callable[[str], Outcome]]:
+    """The one ledger entry of this import; ``None`` if it has nothing for the ledger. A purchase gets the id ``purchase_id``."""
     order, options = draft.order, draft.options
     sealed = [p for p in plan.rows if p.row.kind == "sealed" and p.status in SAVED]
     if not options.record_purchase and not (sealed and options.arrived):
@@ -195,7 +194,7 @@ def ledger_change(draft: Draft, plan: Plan, ledger: LedgerService,
         buy = ledger.prepare(book, TransactionInput(type="buy", reference=order.reference, extras=_extras(draft, plan, amount), lines=[
             LineInput(item=item(p), quantity=p.row.quantity, amount=amount(p.row.line_amount),
                       expected=0 if options.arrived or p.row.kind == "accessory" else p.row.quantity,
-                      link={"import": draft.id, "row": str(p.row.id)}) for p in rows], **head))
+                      link={"import": draft.id, "row": str(p.row.id)}) for p in rows], **head)).model_copy(update={"id": purchase_id})
         book.put_transaction(buy)
         lost = []
         for p, line in zip(rows, buy.lines):

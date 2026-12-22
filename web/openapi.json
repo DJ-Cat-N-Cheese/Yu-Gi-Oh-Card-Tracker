@@ -45308,6 +45308,16 @@
             "type": "integer",
             "title": "Prices"
           },
+          "new_prices": {
+            "type": "integer",
+            "title": "New Prices",
+            "default": 0
+          },
+          "kept_storages": {
+            "type": "integer",
+            "title": "Kept Storages",
+            "default": 0
+          },
           "lost_prices": {
             "additionalProperties": {
               "type": "integer"

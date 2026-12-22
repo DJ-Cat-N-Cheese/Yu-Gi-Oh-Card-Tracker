@@ -68,7 +68,7 @@ Ei = `web/e2e/import/import.spec.ts`, P = `tests/test_import_orders_api.py` (the
 | `undo_last_import` | `POST /undo` | page: Undo in the message, on the import and in the list | O, P, Ei undo, two devices |
 | `download_unparsed_report` | rows of the statuses `unread`, `needs_decision`; `ignored_lines` | page: Open rows as a file (with headings, line and reason, to be imported again), Lines without an article | V, Ei open rows |
 | a backup with prices, `priced_quantity`, dates, slot, time of the scan | `replace` and `add` keep all of it | page: "Stacks with other values" | V, Ei a backup |
-| a purchase price as a point in the price history (`cardmarket-purchase`) | not written by the new import; the ledger has the purchase | open: needs a yes or no | none |
+| a purchase price as a point in the price history (`cardmarket-purchase`) | written with the import and taken back with its undo; marked as a purchase, never a market price | nothing to do on the page | V |
 | `handle_merge` (two collections into a third) | with the collections, see `PARITY-g1.md` | not part of the import page | |
 
 New: prices keep their currency, and a missing exchange rate is asked for before anything is lost; the same file a second time is told; a price that can be read in two ways is left open and asked, in the file and in the field; several rows are changed together; copies that never came; damaged imports can be thrown away.

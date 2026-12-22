@@ -74,14 +74,14 @@ class App:
         self.store = PersistenceManager(data_dir=os.path.join(data, "collections"), decks_dir=os.path.join(data, "decks"))
         self.changelog = ChangelogManager(os.path.join(data, "changelogs"))
         self.operations = Operations(os.path.join(data, "operations"), ledger=self.ledger, store=self.store, changelog=self.changelog)
+        self.points = PriceHistoryStore(*(os.path.join(data, name) for name in ("prices.json", "none1", "none2")))
         self.imports = ImportDraftService(
             os.path.join(data, "imports"), ledger=self.ledger, store=self.store, catalog=StubCatalog(CARDS),
-            operations=self.operations, products=ProductService(self.ledger), duplicate_order=lambda platform, ref: None)
+            operations=self.operations, products=ProductService(self.ledger), duplicate_order=lambda platform, ref: None, history=self.points)
         prices.price_adapter = FakePrices()
         self.openings = OpeningService(self.ledger)
         self.scanner = OpeningScanner(self.operations, self.openings)
         self.purchases = PurchasesService(os.path.join(data, "purchases"), self.ledger)
-        self.points = PriceHistoryStore(*(os.path.join(data, name) for name in ("prices.json", "none1", "none2")))
         self.operations.add_store(purchase_import.ORDER_STORE, lambda given: purchase_import._order_follows(self.purchases, self.points, given))
         operations_module.operations = self.operations
 

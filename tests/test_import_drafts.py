@@ -22,6 +22,7 @@ from src.services.import_drafts import service as drafts
 from src.services.import_drafts.service import DraftChange, ImportDraftService, OptionsInput, RowChange, RowFilter
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.service import ConflictError, NotFoundError
+from src.services.price_history import PriceHistoryStore
 from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput
 from tests.ledger_helpers import tx, world  # noqa: F401
@@ -78,6 +79,11 @@ def make_pdf(lines, pages=1):
         len(places) + 1, table, len(places) + 1, len(out))
 
 
+def no_history(folder):
+    """A price history of its own, empty at first."""
+    return PriceHistoryStore(*(str(folder / name) for name in ("prices.json", "none1", "none2")))
+
+
 @pytest.fixture
 def imports(world, tmp_path, monkeypatch):  # noqa: F811
     store = world.store
@@ -88,7 +94,7 @@ def imports(world, tmp_path, monkeypatch):  # noqa: F811
     older = {}
     service = ImportDraftService(str(tmp_path / "imports"), ledger=world.ledger, store=store, catalog=_StubYgoService(CARDS),
                                  operations=world.operations, products=world.products,
-                                 duplicate_order=lambda platform, ref: older.get((platform, ref)))
+                                 duplicate_order=lambda platform, ref: older.get((platform, ref)), history=no_history(tmp_path))
     service.older, service.world = older, world
     monkeypatch.setattr(drafts, "import_draft_service", service)
 

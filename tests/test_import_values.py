@@ -1,13 +1,20 @@
 """Prices, days and slots of an import: none disappears, none is invented, and no copy is paid for twice. All data is invented."""
 
 import json
+from datetime import date
 
 import pytest
 
 from src.core.models import Collection, CollectionEntry, StorageDefinition
 from src.services.import_drafts.service import DraftChange, RowFilter
 from src.services.ledger.service import ConflictError
+from src.services.market_values import CardRef, PriceBook
+from src.services.price_collection import PriceArchive
+from src.services import purchase_import
+from src.services.purchase_import import delete_order_with_cards
+from src.services.purchases_service import PurchasesService
 from src.services.results_service import ResultsService
+from src.services.sources import SourceStore
 from tests.ledger_helpers import tx, world  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 from tests.test_import_drafts import ORDER, change_stack, fix, imports, read  # noqa: F401
@@ -141,6 +148,83 @@ def test_an_order_of_more_copies_than_there_are_says_so(imports):
     assert lot.quantity == 5 and sum(e.quantity for e in there(imports)) == 4
 
 
+def test_a_new_price_for_the_whole_stack_is_said_before_saving(imports):
+    with_entries(imports, {"quantity": 3, "storage_location": "Box", "purchase_price": 1.0}, {"quantity": 1}, {"quantity": 2, "storage_location": "Binder", "purchase_price": 3.0})
+    view = read(imports, SMALL_ORDER.format(n=1), mode="prices_only")
+    assert view.plan.saves.new_prices == 1  # only the copy without a price
+    view = change(imports, view, options={"overwrite_prices": True})
+    assert view.plan.saves.new_prices == 4  # the two at 3.00 cost that already
+    save(imports, view)
+    assert [e.purchase_price for e in there(imports)] == [3.0, 3.0, 3.0]
+
+
+# --------------------------------------------------------------------------- the price history
+
+
+def paid(service):
+    return sorted((s["source"], s["price_type"], p["t"], p["p"], p["x"]["quantity"]) for s in service._history().series().values()
+                  if s["price_type"] == "purchase" for p in s["points"])
+
+
+@pytest.mark.parametrize("mode", ["add", "prices_only"])
+def test_what_was_paid_is_in_the_price_history_and_is_no_market_price(imports, mode):
+    history, item = imports._history(), CardRef(1001, "TDE-EN001", "Ultra Rare", 1001, "v1001-0")
+    history.add_points([{"subject": {"kind": "variant", "card_id": 1001, "variant_id": "v1001-0"}, "source": "manual", "price_type": "market",
+                         "currency": "EUR", "price": 8, "observed_at": "2026-11-01"}])
+    market = PriceBook(PriceArchive(imports.directory + "-archive"), SourceStore(imports.directory + "-sources"), lambda: history,
+                          today=lambda: date(2026, 11, 20), sealed_number=lambda name: 0)
+
+    def worth():
+        return market.values([item])[0].raw, history.market_view(), history.card_market_view(), [e.market_value or None for e in there(imports)][:1]
+
+    before = worth()
+    assert before[0] == 8
+    done = save(imports, read(imports, SMALL_ORDER.format(n=2), mode=mode))
+    assert paid(imports) == [("cardmarket-purchase", "purchase", "2026-11-03", 3.0, 2)]
+    assert worth() == before
+    [purchase] = imports.ledger.list()
+    assert [one["point"]["x"]["order_id"] for one in history.order_points(purchase.id)] == [purchase.id]
+    imports.world.operations.undo(done.operation_id)
+    assert paid(imports) == [] and worth() == before
+
+
+def test_undo_brings_back_the_price_of_an_earlier_purchase_of_that_day(imports):
+    def bought(number, price, **options):
+        return save(imports, read(imports, SMALL_ORDER.format(n=1).replace("9200001", number).replace("3,00", price), **options)).operation_id
+
+    first, second = bought("9200001", "3,00"), bought("9200002", "5,00")
+    assert [p[3] for p in paid(imports)] == [5.0]
+    imports.world.operations.undo(second)
+    assert [p[3] for p in paid(imports)] == [3.0]
+    second = bought("9200003", "6,00", default_storage="Box")  # another stack, so either can be undone first
+    imports.world.operations.undo(first)  # its price is not there any more; the newer one stays
+    assert [p[3] for p in paid(imports)] == [6.0]
+    imports.world.operations.undo(second)
+    assert paid(imports) == []  # the first one is undone, so its price does not come back
+
+
+def test_deleting_the_purchase_alone_takes_its_prices_along(imports, tmp_path, monkeypatch):
+    save(imports, read(imports, SMALL_ORDER.format(n=1)))
+    [purchase] = imports.ledger.list()
+    monkeypatch.setattr(purchase_import.operations, "operations", imports.world.operations)
+    delete_order_with_cards(PurchasesService(str(tmp_path / "purchases"), imports.ledger), purchase.id, remove_cards=False, history=imports._history())
+    assert paid(imports) == [] and sum(e.quantity for e in there(imports)) == 5
+
+
+def test_a_table_without_a_purchase_leaves_the_price_history_alone(imports):
+    save(imports, read(imports, HEAD + "Test Dragon,TDE-EN001,1,1st,,2.00\n"))
+    assert paid(imports) == []
+
+
+def test_storages_the_file_does_not_name_are_counted_and_stay(imports):
+    with_entries(imports, {"quantity": 2, "storage_location": "Binder"}, {"quantity": 1, "storage_location": "Box"})
+    view = read(imports, HEAD + "Test Dragon,TDE-EN001,1,1st,Box,2.00\n", mode="replace")
+    assert view.plan.saves.kept_storages == 1
+    save(imports, view)
+    assert [s.name for s in imports.store.load_collection("main.json").storage_definitions] == ["Box", "Binder"]
+    assert [e.storage_location for e in there(imports)] == ["Box"]
+
+
 # --------------------------------------------------------------------------- a backup is complete
 
 
@@ -235,6 +319,12 @@ def test_the_same_file_again_is_named_while_it_is_saved(imports):
     assert (second.earlier.id, bool(second.earlier.operation_id)) == (first.draft.id, True)
     imports.world.operations.undo(done.operation_id)
     assert not imports.get(second.draft.id).earlier.operation_id
+
+
+def test_a_list_made_meanwhile_does_not_lose_a_new_import(imports):
+    view = read(imports, HEAD + "Test Dragon,TDE-EN001,1,1st,Box,1.50\n")
+    imports._heads = {}  # what another request leaves behind that began its list before this import was there
+    assert [head.id for head in imports.list()] == [view.draft.id] and imports.get(view.draft.id).earlier is None
 
 
 def test_what_was_entered_is_no_open_question_any_more(imports):

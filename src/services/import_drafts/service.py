@@ -31,7 +31,8 @@ from src.core.constants import CARD_CONDITIONS
 from src.core.file_locks import lock_for
 from src.core.models import Collection
 from src.core.persistence import PersistenceManager, persistence, sanitize_collection_filename
-from src.services.import_drafts.commit import change_collection, ledger_change, saved_rows, summary
+from src.services.import_drafts import prices_paid
+from src.services.import_drafts.commit import change_collection, included, ledger_change, saved_rows, summary
 from src.services.import_drafts.model import Draft, Mode, Options, Printing, Row, RowKind
 from src.services.import_drafts.plan import STATUSES, UNRESOLVED, Plan, RowPlan, State, make_plan
 from src.services.import_drafts.reader import UnreadableSource, printings, read_source, table_lines
@@ -39,7 +40,7 @@ from src.services.importers.resolver import VariantResolver
 from src.services.ledger.model import Transaction
 from src.services.ledger.money import MoneyError, exponent, parse_amount, parse_rate
 from src.core.process_lock import process_lock
-from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service
+from src.services.ledger.service import Amount, ConflictError, LedgerService, NotFoundError, fingerprint, ledger_service, new_id
 from src.services.operations import Done, Operations, Parts
 from src.services.operations import operations as shared_operations
 from src.services.results_service import ResultsService
@@ -183,10 +184,12 @@ class ImportDraftService:
                  duplicate_order: Optional[Callable[[str, str], Optional[str]]] = None,
                  operations: Operations = shared_operations, products: ProductService = product_service,
                  doubts: Optional[Callable[[], Dict[str, Dict[str, Any]]]] = None,
-                 owned_copies: Optional[Callable[[], Any]] = None) -> None:
+                 owned_copies: Optional[Callable[[], Any]] = None, history: Optional[Any] = None) -> None:
         self.directory = directory
         self.ledger, self.store, self.products, self.operations = ledger, store, products, operations
         operations.add_store("import_draft", self._mark, self._writing)
+        operations.add_store(prices_paid.STORE, lambda data: prices_paid.follow(self._history(), self._still_bought, data))
+        self._given_history = history
         self.resolver = VariantResolver(catalog, doubts=doubts or _known_doubts)
         self._duplicate_order = duplicate_order or _older_order
         self._owned_copies = owned_copies or ResultsService(ledger, store).owned_copies
@@ -322,9 +325,10 @@ class ImportDraftService:
                 continue
             try:
                 signature = _signature(os.path.join(self.directory, name, "draft.json"))
-                if name not in self._heads or self._heads[name][0] != signature:
-                    self._load(name)
-                found[name] = self._heads[name]
+                head = self._heads.get(name)
+                if head is None or head[0] != signature:  # another request may have replaced ``_heads`` meanwhile
+                    head = signature, self._load(name).model_copy(update={"rows": []})
+                found[name] = head
             except (FileNotFoundError, NotFoundError):  # a folder without a draft: a create that failed
                 continue
             except UnreadableDraft:  # see ``unreadable``
@@ -712,15 +716,36 @@ class ImportDraftService:
             if plan.saves.open_rows and unresolved == "stop":
                 raise ConflictError(f"{plan.saves.open_rows} rows are still open; decide them, or keep them in the draft", draft.id)
             change_collection(collection, draft, plan)
+            purchase_id = new_id("tx-")
+            paid = prices_paid.points(draft, included(plan), purchase_id) if draft.options.record_purchase else []
+            replaced = self._history().points_replaced_by(paid) if paid else []
             return Parts({"import_id": draft.id, "saves": asdict(plan.saves)}, summary(draft, plan),
-                         ledger_change(draft, plan, self.ledger, self.products),
+                         ledger_change(draft, plan, self.ledger, self.products, purchase_id),
                          follow=[{"store": "import_draft", "data": {
-                             "id": draft.id, "rows": saved_rows(plan), "state": "ready" if plan.saves.open_rows else "committed"}}],
-                         undo_follow=[{"store": "import_draft", "data": {"id": draft.id, "rows": [], "state": "ready"}}])
+                             "id": draft.id, "rows": saved_rows(plan), "state": "ready" if plan.saves.open_rows else "committed"}},
+                                 *([{"store": prices_paid.STORE, "data": {"add": paid}}] if paid else [])],
+                         undo_follow=[{"store": "import_draft", "data": {"id": draft.id, "rows": [], "state": "ready"}},
+                                      *([{"store": prices_paid.STORE, "data": {"purchase_id": purchase_id, "replaced": replaced}}] if paid else [])])
 
         done = self.operations.run("import", prepare, collection=seen.options.collection, subject=f"import:{draft_id}#{revision}",
                                    request_id=request_id, payload=[draft_id, revision, base, unresolved], locks=[self._writing])
         return self._view(self._load(draft_id)), done
+
+    def _history(self) -> Any:
+        if self._given_history is not None:
+            return self._given_history
+        from src.services.pricing_service import pricing_service
+
+        return pricing_service.history
+
+    def _still_bought(self, order_id: str) -> bool:
+        """Whether the purchase a price belongs to is there. Older orders have ids of their own and count as there."""
+        if order_id.startswith("tx-"):
+            try:
+                self.ledger.get(order_id)
+            except NotFoundError:
+                return False
+        return True
 
     def _mark(self, data: Dict[str, Any]) -> None:
         """The draft follows the operation that saved it, or its undo. Safe to repeat."""
