@@ -134,6 +134,10 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.
+- **Automatic backup**: the first start of a version that changes how data is stored makes a backup before anything
+  is changed: `data/backups/openyugi-before-update-<time>.zip`, without card images. The last three stay; other files
+  in that folder are never touched. If it fails (for example a full disk), OpenYuGi starts all the same and Home says
+  so, with "Try again". API (admin): `GET` and `POST /api/v1/backup/automatic`.
 - **Restore**: choose a bundle; it is fully verified (manifest, sizes, checksums, no unsafe or
   secret paths) and a preview compares counts before anything changes. *Replace everything* swaps
   in the bundle and keeps the old data as `data.pre-restore-<time>/` (local secrets, sessions and,

@@ -1,0 +1,136 @@
+"""The backup the app makes by itself before a new version changes the data."""
+
+import json
+import os
+import shutil
+import zipfile
+
+import pytest
+from fastapi.testclient import TestClient
+
+from src.core import persistence as persistence_module
+from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
+from src.core.persistence import PersistenceManager
+from src.services import automatic_backup, backup_service
+from src.services.jobs import JobRun, JobService
+from tests.web_helpers import WEB, server  # noqa: F401
+
+
+@pytest.fixture
+def data(tmp_path, monkeypatch):
+    """A folder as the version before left it."""
+    folder = tmp_path / "data"
+    monkeypatch.setattr(persistence_module, "DATA_DIR", str(folder))
+    monkeypatch.setattr(automatic_backup.audit, "record", lambda *_args, **_more: None)
+    monkeypatch.setattr(automatic_backup, "jobs", JobService())
+    store = PersistenceManager(str(folder / "collections"), str(folder / "decks"))
+    store.save_collection(Collection(name="Main", cards=[CollectionCard(card_id=1, name="Test Dragon", variants=[
+        CollectionVariant(variant_id="v", set_code="AAA-EN001", rarity="Common", entries=[CollectionEntry(quantity=2)])])]), "Main.json")
+    (folder / "decks" / "First.ydk").write_text("#main\n1\n")
+    (folder / "images").mkdir()
+    (folder / "images" / "1.jpg").write_bytes(b"picture")
+    (folder / "api_keys.json").write_text("{}")
+    return folder
+
+
+def _files(data):
+    return sorted(name for name in os.listdir(data / "backups") if name.endswith(".zip"))
+
+
+def test_the_first_start_of_a_version_makes_one_backup(data):
+    before = {path: path.read_bytes() for path in data.rglob("*") if path.is_file()}
+    automatic_backup.before_update()
+    (name,) = _files(data)
+    with zipfile.ZipFile(data / "backups" / name) as bundle:
+        assert {"data/collections/Main.json", "data/decks/First.ydk"} <= set(bundle.namelist())
+        assert not any("images/" in one or "api_keys" in one for one in bundle.namelist())
+    assert {path: path.read_bytes() for path in before} == before
+    status = automatic_backup.status()
+    assert (status["file"], status["problem"], automatic_backup.problem()) == (name, None, None)
+    (run,) = automatic_backup.jobs.list()
+    assert (run.state, run.counts["collections"], run.counts["decks"]) == ("done", 1, 1)
+    automatic_backup.before_update()
+    assert _files(data) == [name]
+
+
+def test_it_can_be_restored(data, tmp_path):
+    automatic_backup.before_update()
+    copy = tmp_path / "copy"
+    backup_service.restore_bundle(str(data / "backups" / _files(data)[0]), str(copy), convert_legacy=False)
+    assert (copy / "collections" / "Main.json").read_bytes() == (data / "collections" / "Main.json").read_bytes()
+
+
+def test_a_new_installation_has_nothing_to_save(tmp_path, monkeypatch):
+    monkeypatch.setattr(persistence_module, "DATA_DIR", str(tmp_path / "data"))
+    os.makedirs(tmp_path / "data" / "collections")
+    automatic_backup.before_update()
+    assert automatic_backup.needed() is False and automatic_backup.status() == {"data_version": automatic_backup.DATA_VERSION}
+
+
+def test_a_failure_is_told_and_tried_again_at_the_next_start(data, monkeypatch):
+    usage = shutil.disk_usage(data)
+    with monkeypatch.context() as full:
+        full.setattr(automatic_backup.shutil, "disk_usage", lambda _path: usage._replace(free=10))
+        with pytest.raises(backup_service.BackupError):
+            automatic_backup.before_update()
+    assert "not enough free space" in automatic_backup.problem() and _files(data) == []
+    assert automatic_backup.jobs.list()[0].state == "failed"
+    automatic_backup.before_update()
+    assert automatic_backup.problem() is None and len(_files(data)) == 1
+
+
+def test_the_reason_names_no_folder_of_the_server(data, monkeypatch):
+    def refuse(*_args, **_more):
+        raise PermissionError(13, "Permission denied", str(data / "backups"))
+
+    monkeypatch.setattr(backup_service, "export_bundle", refuse)
+    with pytest.raises(backup_service.BackupError):
+        automatic_backup.before_update()
+    assert automatic_backup.problem() == "Permission denied"
+
+
+def test_only_the_last_three_of_its_own_stay(data):
+    folder = data / "backups"
+    folder.mkdir()
+    old = [f"openyugi-before-update-2025010{day}-120000-000000.zip" for day in range(1, 5)]
+    others = ["openyugi-backup-20250101-120000.zip", "my openyugi-before-update-20250101-120000-000000.zip"]
+    for name in [*old, *others, old[0] + ".tmp"]:
+        (folder / name).write_bytes(b"")
+    automatic_backup.make(JobRun("backup", "Backup"))
+    left = set(os.listdir(folder)) - {"status.json"}
+    assert set(others) < left and {*old[2:], automatic_backup.status()["file"]} == left - set(others)
+
+
+def test_a_damaged_note_means_another_backup(data):
+    automatic_backup.before_update()
+    (data / "backups" / "status.json").write_text("{")
+    automatic_backup.before_update()
+    assert len(_files(data)) == 2 and json.loads((data / "backups" / "status.json").read_text())["problem"] is None
+
+
+def test_the_server_makes_it_before_it_answers(data, server, monkeypatch):  # noqa: F811
+    seen = []
+    monkeypatch.chdir(data.parent)
+    from src.web import app as web_app
+
+    monkeypatch.setattr(web_app.audit, "recover", lambda: seen.append(len(_files(data))))
+    monkeypatch.setattr(web_app.ygo_service, "start_overlay_migration", lambda: None)
+    monkeypatch.setenv("OPENYUGI_AUTO_UPDATES", "off")
+    with TestClient(server.app):
+        assert len(_files(data)) == 1
+    assert seen == [1]  # before the first step that may write
+
+
+def test_the_routes_need_admin(data, server, monkeypatch):  # noqa: F811
+    from src.api import backup_routes
+
+    started = []
+    monkeypatch.setattr(backup_routes.jobs, "run_now", lambda kind: started.append(kind) or JobRun(kind, "Backup"))
+    automatic_backup._note(problem="The disk is full")
+    client, stranger = server.browser(), server.browser(signed_in=False)
+    assert client.get("/api/v1/backup/automatic").json()["problem"] == "The disk is full"
+    assert client.post("/api/v1/backup/automatic", headers=WEB).status_code == 202 and started == ["backup"]
+    for scope in ("read", "write"):
+        assert stranger.get("/api/v1/backup/automatic", headers=server.bearer(scope)).status_code == 403
+        assert stranger.post("/api/v1/backup/automatic", headers=server.bearer(scope)).status_code == 403
+    assert started == ["backup"]

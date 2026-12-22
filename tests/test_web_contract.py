@@ -34,7 +34,7 @@ UNTYPED = {
     "GET /api/v1/scan/status", "POST /api/v1/scan", "POST /api/v1/backup/restore",
 }
 # These answer with a file, declared with other content types next to FastAPI's empty JSON entry.
-FILES = {"GET /api/v1/decks/{filename}/export", "GET /api/v1/images/{filename}"}
+FILES = {"GET /api/v1/decks/{filename}/export", "GET /api/v1/images/{filename}", "GET /api/v1/recovery/{name}/file"}
 
 
 # Parts of typed answers that the schema leaves open. A page must not build on them; describe them first.

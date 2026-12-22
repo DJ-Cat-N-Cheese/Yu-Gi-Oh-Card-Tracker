@@ -98,29 +98,39 @@ export function patched(collection: Collection, change: CollectionChange): Colle
   };
 }
 
-/** The steps each collection has taken since it was loaded, as "from>to", and where the last one led. */
-const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: string }>>();
+/**
+ * Of each collection: the steps it has taken since it was loaded, as "from>to", where the last one led, and all that
+ * were ever heard of.
+ */
+const taken = new WeakMap<QueryClient, Map<string, { steps: Set<string>; at: string; heard: Set<string> }>>();
 
 /**
  * Brings what is loaded to the state after `change`, whoever made it. The same change may arrive twice, as the answer
  * and as news, and the second time others may already have come after it.
+ *
+ * A revision stands for the content. After a change back, a late answer therefore seems to follow on what is loaded
+ * once more. Only the server knows whether it is that or the same change made again, so the collection is loaded.
  */
 export function takeCollectionChange(client: QueryClient, change: CollectionChange): void {
   const queryKey = collectionKey(change.file);
   const loaded = client.getQueryState<Collection>(queryKey);
+  const files = taken.get(client) ?? new Map<string, { steps: Set<string>; at: string; heard: Set<string> }>();
+  taken.set(client, files);
+  const known = files.get(change.file) ?? { steps: new Set<string>(), at: "", heard: new Set<string>() };
+  files.set(change.file, known);
+  const step = `${change.previous_revision}>${change.revision}`;
+  const again = known.heard.has(step);
+  known.heard.add(step);
   if (loaded && loaded.data?.revision !== change.revision) {
+    if (known.at !== loaded.data?.revision) known.steps.clear(); // it was loaded anew
+    const follows = loaded.data?.revision === change.previous_revision;
     // An answer on its way may be from before the change.
-    const next = loaded.data && loaded.fetchStatus === "idle" ? patched(loaded.data, change) : undefined;
-    const files = taken.get(client) ?? new Map<string, { steps: Set<string>; at: string }>();
-    taken.set(client, files);
-    const known = files.get(change.file);
-    const path = known && known.at === loaded.data?.revision ? known : { steps: new Set<string>(), at: "" };
-    const step = `${change.previous_revision}>${change.revision}`;
+    const next = loaded.data && loaded.fetchStatus === "idle" && !(follows && again) ? patched(loaded.data, change) : undefined;
     if (next) {
       client.setQueryData(queryKey, next);
-      path.steps.add(step);
-      files.set(change.file, { steps: path.steps, at: change.revision });
-    } else if (!path.steps.has(step)) void reload(client, { queryKey });
+      known.steps.add(step);
+      known.at = change.revision;
+    } else if (follows || !known.steps.has(step)) void reload(client, { queryKey });
   }
   void refreshAround(client);
 }

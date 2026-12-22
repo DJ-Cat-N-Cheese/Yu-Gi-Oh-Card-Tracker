@@ -1298,6 +1298,7 @@ class SyncJob:
         self.status: Dict[str, Any] = {"state": "idle"}
         self.last_report: Optional[Dict[str, Any]] = None
         self._sync: Optional[ImageSync] = None
+        self._cancel_asked = False  # before there was a sync to cancel
         self._task: Optional[asyncio.Task] = None
 
     async def load_inputs(self) -> Tuple[Dict[str, Any], Dict[str, Any]]:
@@ -1336,16 +1337,35 @@ class SyncJob:
         if options.max_lookups is None:
             options.max_lookups = configured_max_lookups()
         self.status = {"state": "running", "dry_run": options.dry_run, "done": 0, "total": None}
+        from src.services.jobs import jobs
+
+        with jobs.follow("image_sync", "Looking for missing card pictures" if options.dry_run else "Fetching card pictures",
+                         cancel=self.cancel) as job:
+            def tell(info: Dict[str, Any]) -> None:
+                job.done, job.total = info.get("done") or 0, info.get("total")
+                jobs.tell(job)
+                if progress:
+                    progress(info)
+
+            report = await self._work(options, client, tell)
+            job.counts.update({name: value for name, value in report["download"].items()
+                               if isinstance(value, int) and not isinstance(value, bool)})
+            if report.get("cancelled"):
+                job.state = "cancelled"
+            return report
+
+    async def _work(self, options: SyncOptions, client: Optional[HttpClient],
+                    progress: Callable[[Dict[str, Any]], None]) -> Dict[str, Any]:
         owned = None
         try:
             catalog, collections = await self.load_inputs()
             plan = build_plan(catalog, collections)
             self._sync, owned = self._make(options, client)
+            self._sync.cancelled = self._cancel_asked
 
             def on_progress(info: Dict[str, Any]) -> None:
                 self.status.update(info)
-                if progress:
-                    progress(info)
+                progress(info)
 
             report = await self._sync.run(plan, options, on_progress)
             self.last_report = report
@@ -1362,7 +1382,7 @@ class SyncJob:
             self.status = {"state": "failed", "error": str(exc)[:300]}
             raise
         finally:
-            self.running = False
+            self.running = self._cancel_asked = False
             self._sync = None
             if owned is not None:
                 await owned.close()
@@ -1382,10 +1402,12 @@ class SyncJob:
         self._task = asyncio.get_running_loop().create_task(runner())
 
     def cancel(self) -> bool:
+        if not self.running:
+            return False
+        self._cancel_asked = True
         if self._sync is not None:
             self._sync.cancelled = True
-            return True
-        return False
+        return True
 
 
 sync_job = SyncJob()
