@@ -54,8 +54,7 @@ FULL_SIZE = (600, 875)
 SMALL_SIZE = (180, 263)
 MEDIA_TYPES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
 PRINTING = ("variant_id", "set_code", "rarity", "language", "first_edition", "image_id")
-KEEP_DELETED = timedelta(days=30)
-WAIT_BEFORE_REMOVING = 24 * 3600.0  # seconds the app has to run after a scan was found due
+KEEP_DELETED = timedelta(days=30)  # by the calendar and, as clocks can be wrong, also in time the app has run
 TRAIL_LENGTH = 20
 
 # What a change can alter, and what undoing it puts back.
@@ -339,15 +338,18 @@ class CardScans:
     def all(self, deleted: bool = False) -> List[Record]:
         """Every scan, newest first; with ``deleted`` those that can still be brought back instead."""
         self._catch_up_for_reading()
+        ran = self._state()["ran"] if deleted else 0.0
         found = [record for record in list(self._load().values())
-                 if not record["superseded"] and not record["hidden"]
-                 and (self._in_bin(record) if deleted else record["deleted_at"] is None)]
+                 if not record["superseded"] and not record["hidden"] and (record["deleted_at"] is not None) == deleted
+                 and not (deleted and self._is_over(record, ran))]
         return sorted(found, key=lambda record: (record["captured_at"] or "", record["scan_id"]), reverse=True)
 
     @staticmethod
-    def _in_bin(record: Record) -> bool:
-        return (record["deleted_at"] is not None
-                and datetime.now(timezone.utc) - _moment(record["deleted_at"]) <= KEEP_DELETED)
+    def _is_over(record: Record, ran: float) -> bool:
+        """Deleted more than 30 days ago, by the calendar and by the time the app has run since (``due``)."""
+        return (record["deleted_at"] is not None and record["due"] is not None
+                and datetime.now(timezone.utc) - _moment(record["deleted_at"]) > KEEP_DELETED
+                and ran - record["due"] >= KEEP_DELETED.total_seconds())
 
     def _record(self, scan_id: str) -> Record:
         try:
@@ -674,10 +676,12 @@ class CardScans:
         return self._edit(scan_id, lambda record: None if record["deleted_at"] else record.update(
             deleted_at=_now(), due=None), "delete")
 
-    def bring_back(self, scan_id: str) -> Record:
+    def bring_back(self, scan_id: str, *, only_hidden: bool = False) -> Record:
+        """Show a deleted or hidden scan again, as long as its files exist. ``only_hidden``: for a program, such as a
+        scan session that is done again; it never brings back what a person deleted."""
         def change(record: Record) -> None:
-            if record["deleted_at"] and not self._in_bin(record):
-                raise ScanError("This scan was deleted more than 30 days ago.")
+            if only_hidden and record["deleted_at"]:
+                raise ScanError("A person deleted this scan.")
             record.update(deleted_at=None, hidden=False, due=None)
 
         return self._edit(scan_id, change, "restore")
@@ -878,8 +882,8 @@ class CardScans:
 
     def _empty_bin(self) -> None:
         """Remove what a person deleted (never what an undo hid) more than 30 days ago. Pictures of the old scan page
-        always stay. The clock of a computer can be wrong, so a scan is only noted the first time, and removed when
-        the app has run for another day and it still is due."""
+        always stay. The clock of a computer can be wrong, at the deletion or now, so the app also has to have run for
+        30 days since it first saw the scan in the bin."""
         now = time.monotonic()
         last = _last_purge.get(self.records)
         if last is not None and now - last < 3600 or not os.path.isdir(self.records):
@@ -890,19 +894,20 @@ class CardScans:
                 state["ran"] += now - last
                 self._write_state(state)
             for record in list(self._load().values()):
-                if record["source_file"] is None and (record["due"] is not None or record["deleted_at"] is not None):
+                if record["due"] is not None or record["deleted_at"] is not None:
                     self._bin_step(record, state["ran"])
             _last_purge[self.records] = now
 
     def _bin_step(self, record: Record, ran: float) -> None:
-        is_due = record["deleted_at"] is not None and not record["hidden"] and not self._in_bin(record)
         since = record["due"]
-        if not is_due or since is None or since > ran:
-            since = ran if is_due else None
-            if since != record["due"]:
-                self._store(record, {**record, "due": since}, None, "", trail=False)
+        if record["deleted_at"] is None or record["hidden"]:
+            since = None
+        elif since is None or since > ran:
+            since = ran
+        if since != record["due"]:
+            self._store(record, {**record, "due": since}, None, "", trail=False)
             return
-        if ran - since < WAIT_BEFORE_REMOVING:
+        if record["source_file"] is not None or record["hidden"] or not self._is_over(record, ran):
             return
         path = self._path(record["scan_id"])
         try:
@@ -1041,6 +1046,8 @@ def _moved(old: Record, event: Mapping[str, Any]) -> Record:
         if key in event["unclear"]:
             return None
         new = None if gone else event["moved"].get(key, key)
+        if new is None and event["undoes"] is not None:
+            return None  # an undo sells nothing: nobody knows where the copy is
         return link if new == key else {**link, "key": new} if new else {**link, "gone_at": now}
 
     record = _with_links(old, where)

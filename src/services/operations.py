@@ -29,7 +29,7 @@ import re
 import threading
 import time
 import uuid
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Callable, ContextManager, Dict, Iterator, List, Optional, Sequence, Tuple
@@ -406,7 +406,7 @@ class Operations:
 
     def _undoing(self, record: Record) -> ContextManager[None]:
         """Tells the scans which change a save takes back, so that they return to their copies."""
-        return scan_journal.undoing(self._full(record["undoes"]).get("group") if record["undoes"] else None)
+        return scan_journal.undoing(self._full(record["undoes"]).get("group")) if record["undoes"] else nullcontext()
 
     def _finish(self, record: Record, recovering: bool = False) -> None:
         if record["collection"]:
