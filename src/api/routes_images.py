@@ -20,6 +20,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from src.api.common import ADMIN, bad_request, conflict, make_router, not_found
+from src.api.models_catalog import ImageSyncCancelled, ImageSyncStatus
 from src.services import image_sync
 
 router = make_router("images")
@@ -45,12 +46,12 @@ def _status() -> Dict[str, Any]:
     return {"running": job.running, "status": job.status, "report": job.last_report}
 
 
-@router.get("/images/sync", dependencies=ADMIN, summary="Image sync status and last report")
+@router.get("/images/sync", response_model=ImageSyncStatus, response_model_exclude_unset=True, dependencies=ADMIN, summary="Image sync status and last report")
 async def get_image_sync() -> Dict[str, Any]:
     return _status()
 
 
-@router.post("/images/sync", dependencies=ADMIN, summary="Run the card image sync (dry run by default)",
+@router.post("/images/sync", response_model=ImageSyncStatus, response_model_exclude_unset=True, dependencies=ADMIN, summary="Run the card image sync (dry run by default)",
              responses={202: {"description": "Started in the background"}, 409: {"description": "Already running"}})
 async def post_image_sync(body: ImageSyncRequest = ImageSyncRequest()) -> Any:
     options = image_sync.SyncOptions(dry_run=body.dry_run, high_res=body.high_res,
@@ -72,7 +73,7 @@ async def post_image_sync(body: ImageSyncRequest = ImageSyncRequest()) -> Any:
     return JSONResponse(status_code=status.HTTP_202_ACCEPTED, content=_status())
 
 
-@router.post("/images/sync/cancel", dependencies=ADMIN, summary="Stop a running image sync")
+@router.post("/images/sync/cancel", response_model=ImageSyncCancelled, response_model_exclude_unset=True, dependencies=ADMIN, summary="Stop a running image sync")
 async def cancel_image_sync() -> Dict[str, Any]:
     return {"cancelled": image_sync.sync_job.cancel(), **_status()}
 

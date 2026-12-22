@@ -145,14 +145,17 @@ export function nameNow(id: string): string {
 async function takeBack(id: string, headers: Once): Promise<number> {
   const [kind, language, merge] = id.split(":");
   if (kind === "merge") {
-    const { kept } = (await take(api.POST("/api/v1/db/duplicates/undo", { body: { merge_id: merge!, language: language! }, headers }))) as { kept: unknown[] };
-    return kept.length;
+    return (await take(api.POST("/api/v1/db/duplicates/undo", { body: { merge_id: merge!, language: language! }, headers }))).kept.length;
   }
   if (id.startsWith("ca-")) return (await take(api.POST("/api/v1/updates/catalog/answers/{answer_id}/undo", { params: { path: { answer_id: id } }, headers }))).kept;
+  if (id.startsWith("ce-")) {
+    await take(api.POST("/api/v1/db/edits/{edit_id}/undo", { params: { path: { edit_id: id } }, headers }));
+    return 0;
+  }
   await take(api.POST("/api/v1/undo", { body: { operation_id: nameNow(id) }, headers }));
   return 0;
 }
-const isOfCatalog = (id: string): boolean => id.startsWith("ca-") || id.startsWith("merge:");
+const isOfCatalog = (id: string): boolean => /^(ca-|ce-|merge:)/.test(id);
 
 const CHANGED_SINCE = "the cards were changed since. See History.";
 

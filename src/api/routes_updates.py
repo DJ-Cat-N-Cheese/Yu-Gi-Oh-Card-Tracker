@@ -424,7 +424,7 @@ async def _catalog(work: Any, *args: Any) -> Any:
     except LookupError as exc:
         raise not_found(str(exc.args[0]) if exc.args else "Not found") from exc
     except AlreadyTakenBack as exc:
-        raise ApiError(409, "already_undone", str(exc)) from exc
+        raise ApiError(409, str(exc), "already_undone") from exc
     except (UpdateRefused, RepairRefused, CatalogGuardError, OverlayError) as exc:
         raise conflict(str(exc)) from exc
 

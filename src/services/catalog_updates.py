@@ -36,6 +36,7 @@ from src.services.catalog_overlay import OverlayError
 from src.services.offload import Check, heavy, io_bound, stoppable, turn
 from src.services.catalog_printings import Known, PrintingStore
 from src.services.catalog_answers import CatalogAnswers
+from src.services.catalog_edits import CatalogEdits
 from src.services.catalog_repair import CatalogRepair
 from src.services.sources import Checked, SourceClient, SourceError, iso, now, read_json, read_original, write_atomic, write_json
 from src.services.update_scheduler import Job
@@ -149,6 +150,7 @@ class CatalogUpdates:
         self.confirmed: Dict[int, Dict[str, Any]] = {}  # Yugipedia's word on changed cards, during one run
         self.repair = CatalogRepair(self)
         self.answers = CatalogAnswers(self)
+        self.edits = CatalogEdits(self)
         self.today = today or (lambda: client.clock().date().isoformat())
 
     @property

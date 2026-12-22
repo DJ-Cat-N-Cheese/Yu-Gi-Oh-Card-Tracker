@@ -16,7 +16,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { catalogQuery } from "./data";
-import { missingPictures, type PictureReport, sourceLines } from "./pictures";
+import { missingPictures, sourceLines } from "./pictures";
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 
@@ -37,7 +37,7 @@ function Pictures() {
   const isBusy = job !== undefined && isRunning(job);
   const { data } = useQuery({
     queryKey: ["images", "sync", job?.ended_at ?? null],
-    queryFn: async ({ signal }) => (await take(api.GET("/api/v1/images/sync", { signal }))) as { report: PictureReport | null },
+    queryFn: ({ signal }) => take(api.GET("/api/v1/images/sync", { signal })),
   });
   const start = useChange({
     send: (body: { dry_run: boolean; high_res: boolean }, once) => take(api.POST("/api/v1/images/sync", { body: { ...body, yugipedia: true, konami: true, wait: false }, headers: once })),
@@ -107,22 +107,18 @@ function DownloadAgain({ languages }: { languages: readonly string[] }) {
   );
 }
 
-interface Doubled {
-  items: { card_id: number; copies: unknown[]; merged: { shown_name: string }; printings_kept: number }[];
-}
-
 function DoubledCards({ languages }: { languages: readonly string[] }) {
   const client = useQueryClient();
   const [language, setLanguage] = useState("en");
   const { data } = useQuery({
     queryKey: ["app", "doubled", language],
-    queryFn: async ({ signal }) => ((await take(api.GET("/api/v1/db/duplicates", { params: { query: { language } }, signal }))) as unknown as Doubled).items,
+    queryFn: async ({ signal }) => (await take(api.GET("/api/v1/db/duplicates", { params: { query: { language } }, signal }))).items,
   });
   const merge = useChange({
     send: (body: { language: string }, once) => take(api.POST("/api/v1/db/duplicates/merge", { body: { ...body, dry_run: false }, headers: once })),
     refreshes: ["app"],
     onSaved: (output, input) => {
-      const { merged = 0, merge_id: id } = (output ?? {}) as { merged?: number; merge_id?: string | null };
+      const { merged, merge_id: id } = output ?? {};
       sayDone(client, merged ? `${counted(merged, "card")} merged` : "Merged", { undo_id: id ? `merge:${input.language}:${id}` : null });
     },
   });
@@ -134,7 +130,7 @@ function DoubledCards({ languages }: { languages: readonly string[] }) {
         {languages.length > 1 && <LanguageSelect languages={languages} value={language} onChange={setLanguage} />}
         {data && (data.length === 0 ? <span className="small">None</span> : <Button small busy={merge.busy} onClick={() => merge.run({ language })}>Merge {counted(data.length, "card")}</Button>)}
       </div>
-      {data && data.length > 0 && <List label="Cards listed twice">{data.map(({ card_id: id, copies, merged, printings_kept }) => <Row key={id} title={merged.shown_name} detail={`${copies.length} times, together ${counted(printings_kept, "printing")}`} />)}</List>}
+      {data && data.length > 0 && <List label="Cards listed twice">{data.map(({ card_id: id, copies, merged, printings_kept }) => <Row key={id} title={merged.shown_name ?? merged.name ?? `Card ${id}`} detail={`${copies.length} times, together ${counted(printings_kept, "printing")}`} />)}</List>}
     </section>
   );
 }

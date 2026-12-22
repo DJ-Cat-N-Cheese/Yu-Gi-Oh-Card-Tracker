@@ -1,28 +1,8 @@
-/** The report of the search for card pictures, as `/images/sync` gives it. */
-export interface PictureReport {
-  dry_run: boolean;
-  images: { by_source: Record<string, number>; files_to_fetch: number; present_files: number } & Record<Counted, number>;
-  printings: { by_source: Record<string, number>; art_mismatch?: number; unverified?: number; unmatched?: number; missing_reasons?: Record<string, number> } & Partial<Record<Counted, number>>;
-  missing?: Entry[];
-  ambiguous?: Entry[];
-  pending?: Entry[];
-  local_only?: Entry[];
-  printings_art_mismatch?: Entry[];
-  printings_unmatched?: Entry[];
-  failed?: { file: string; error: string }[];
-}
-type Counted = "ambiguous" | "pending" | "replace" | "local_only" | "missing";
+import type { components } from "../../api/schema";
 
-interface Entry {
-  image_id?: number;
-  name?: string | null;
-  files?: string[];
-  reason?: string | null;
-  set_code?: string;
-  rarity?: string;
-  printings?: { set_code?: string; rarity?: string }[];
-  konami_rarities?: string[];
-}
+/** The report of the search for card pictures, as `/images/sync` gives it. */
+export type PictureReport = components["schemas"]["SyncReport"];
+type Entry = components["schemas"]["SyncEntry"];
 
 const SOURCES: Record<string, string> = { ygoprodeck: "YGOPRODeck", ygoresources: "YGOResources", yugipedia: "Yugipedia" };
 

@@ -216,6 +216,7 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
     ("DELETE", "/api/v1/collections/{filename}/cards/{card_id}"),
     ("GET", "/api/v1/db/cards"), ("GET", "/api/v1/db/cards/{card_id}"), ("GET", "/api/v1/db/sets"),
     ("GET", "/api/v1/db/sets/{set_code}"), ("POST", "/api/v1/db/import/set"), ("POST", "/api/v1/db/import/card"),
+    ("POST", "/api/v1/db/import/card/preview"), ("POST", "/api/v1/db/import/set/preview"),
     ("GET", "/api/v1/collections/{filename}/changelog"), ("GET", "/api/v1/history"),
     ("GET", "/api/v1/history/status"), ("GET", "/api/v1/history/{entry_id}/full"),
     ("GET", "/api/v1/history/{entry_id}"),
