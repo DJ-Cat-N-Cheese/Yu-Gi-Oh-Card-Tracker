@@ -794,6 +794,26 @@ export interface paths {
         patch: operations["update_collection_details_api_v1_collections__filename__patch"];
         trace?: never;
     };
+    "/api/v1/collections/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Merge Collections
+         * @description Make a new collection from two others. Both stay as they are.
+         */
+        post: operations["merge_collections_api_v1_collections_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/collections/{filename}/cards": {
         parameters: {
             query?: never;
@@ -9272,6 +9292,42 @@ export interface components {
             vocabulary: string;
             features: components["schemas"]["Features"];
         };
+        /** MergeRequest */
+        MergeRequest: {
+            /**
+             * First
+             * @description File name of a collection
+             */
+            first: string;
+            /** Second */
+            second: string;
+            /**
+             * Name
+             * @description Of the new collection
+             */
+            name: string;
+            /**
+             * Same Storage
+             * @description Storages with the same name: as in the first or second collection, or both, the second under a new name
+             * @default rename
+             * @enum {string}
+             */
+            same_storage: "first" | "second" | "rename";
+            /**
+             * Same Copies
+             * @description Equal copies that cost differently: what all of them cost, shared, or the price of the first collection
+             * @default average
+             * @enum {string}
+             */
+            same_copies: "average" | "first";
+        };
+        /** MergedCollection */
+        MergedCollection: {
+            /** File */
+            file: string;
+            /** Copies */
+            copies: number;
+        };
         /** MessageResponse */
         MessageResponse: {
             /** Message */
@@ -16972,6 +17028,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Collection"] | components["schemas"]["CollectionChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    merge_collections_api_v1_collections_merge_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since. */
+                "if-match"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MergeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MergedCollection"];
                 };
             };
             /** @description The request was refused */

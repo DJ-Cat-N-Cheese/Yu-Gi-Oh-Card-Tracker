@@ -11,7 +11,8 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | Old function | New place | Status |
 |---|---|---|
 | By card (Consolidated), by printing (Collectors) | Switch with both numbers | `e2e/app/cards.spec.ts`, `e2e/cards/collection.spec.ts` "own scans are on the tiles" |
-| Choose, create, rename, delete, export, merge a collection | Header and Settings (foundation) | base: routes in `test_api_storage_settings_coverage.py`; merge open |
+| Choose, create, rename, delete, export, merge a collection | Header and Settings (foundation) | base: routes in `test_api_storage_settings_coverage.py`; merge: next line |
+| Merge two collections: storages with the same name, two prices | `/collections/merge`; new: Undo | done, `e2e/cards/merge.spec.ts`, `tests/test_api_merge.py` |
 | View across all collections, view of no collection | Chooser at the top; all together is only for looking | done, `e2e/app/wishes.spec.ts` "all collections", `e2e/cards/collection.spec.ts` "with all collections". "No collection" on Sets and Decks only; here "All cards" does the same |
 | Search by name, set, passcode, rarity, storage | Search field | `e2e/app/cards.spec.ts`, `query.test.ts` |
 | Sort by name, ATK, DEF, level, newest, price, copies, set code; both directions | Sort menu, "Reversed" | `e2e/app/cards.spec.ts`, `query.test.ts` |
@@ -48,7 +49,7 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | Add, take out, remove copies; language, set, rarity, condition, storage, position, edition, artwork, number | Plus and minus, "Add copy", "Edit copy" | `e2e/card/card.spec.ts` "copies are edited", `e2e/app/cards.spec.ts` |
 | A copy like this exists already: merge or cancel | "Edit copy": "Count together" | `e2e/card/card.spec.ts` "a copy that becomes equal" |
 | Add to a deck: number, Main, Extra, Side | "Add to deck" | `e2e/card/card.spec.ts` "copies go into the chosen part" |
-| Add artwork: link, file, pasted; normal and large | "More" | `e2e/card/card.spec.ts` "back closes" (window), `test_pictures_api.py`, `test_remote_picture.py` |
+| Add artwork: link, file, pasted, or one that the card has already; normal and large | "More" | `e2e/card/card.spec.ts` "back closes" (window), `test_pictures_api.py`, `test_remote_picture.py` |
 | Correct the card, also ATK, DEF and level | "More" | `e2e/card/card.spec.ts` "an own price" |
 | New: enter a price of one's own | "More" | `e2e/card/card.spec.ts` "an own price" |
 | New: own scans, compare, move to a copy, delete, bring back | Gallery, "Deleted scans" | `e2e/card/card.spec.ts` "a scan can be compared" |

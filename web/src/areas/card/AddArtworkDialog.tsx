@@ -3,6 +3,7 @@ import { type ClipboardEvent, type FormEvent, useEffect, useMemo, useState } fro
 
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
+import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import { groupOf, type Library } from "../../data/library";
 import { Button } from "../../ui/Button";
@@ -16,10 +17,10 @@ import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { fullCardQuery, printingWords, type Schemas, variantOf } from "./queries";
 
-const KINDS = "image/jpeg,image/png,image/webp,image/gif";
-type From = "file" | "link" | "paste";
+const KINDS = ".jpg,.jpeg,.png,.webp,.gif";
+type From = "file" | "link" | "paste" | "card";
 
-/** A picture the catalog does not have, for a printing of this card. */
+/** Another artwork for a printing of this card: a picture the catalog does not have, or one of another printing. */
 export function AddArtworkDialog({ open, onClose, ...rest }: { open: boolean; onClose: () => void; library: Library; card: number; printing: number }) {
   return (
     <Dialog open={open} onClose={onClose} title="Add artwork">
@@ -29,6 +30,8 @@ export function AddArtworkDialog({ open, onClose, ...rest }: { open: boolean; on
 }
 
 interface Artwork {
+  /** One that the card has already, for this printing. */
+  known: Schemas["VariantCreate"] | undefined;
   variant: string;
   file: File | undefined;
   link: string;
@@ -49,8 +52,10 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
   const [chosen, setChosen] = useState(printing);
   const [replace, setReplace] = useState(false);
   const [missing, setMissing] = useState(false);
-  const change = useChange<Artwork, Schemas["ArtworkAdded"]>({
+  const [picked, setPicked] = useState<number>();
+  const change = useChange<Artwork, unknown>({
     send: (artwork, once) => {
+      if (artwork.known) return take(api.POST("/api/v1/db/cards/{card_id}/variants", { params: { path: { card_id: id } }, body: artwork.known, headers: once }));
       const body = new FormData();
       body.set("variant_id", artwork.variant);
       if (artwork.file) body.set("file", artwork.file);
@@ -72,11 +77,20 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
   if (variant === undefined) return <p>The catalog has no printing of this card that an artwork could belong to.</p>;
   const { error } = change.problem ?? {};
   const field = error instanceof ApiError ? error.field : undefined;
-  const has = from === "link" ? /^https?:\/\/\S+$/i.test(link.trim()) : file !== undefined;
+  const { printings, rarities } = library;
+  const main = library.cards.images[card]![0];
+  // Those that this code and rarity have already are no choice.
+  const taken = new Set(known.filter((one) => printings.code[one] === printings.code[chosen] && printings.rarity[one] === printings.rarity[chosen]).map((one) => printings.image[one] ?? main));
+  const others = library.cards.images[card]!.filter((image) => !taken.has(image));
+  const other = others.find((image) => image === picked);
+  const has = from === "card" ? other !== undefined : from === "link" ? /^https?:\/\/\S+$/i.test(link.trim()) : file !== undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!has) return setMissing(true);
-    change.run({ variant, file: from === "link" ? undefined : file, link: link.trim(), largeFile, largeLink: largeLink.trim(), replace });
+    const kept = from === "card" && other !== undefined
+      ? { set_code: printings.code[chosen]!, set_rarity: rarities[printings.rarity[chosen]!]!.label, set_name: library.sets[printings.set[chosen]!]?.name ?? null, image_id: other }
+      : undefined;
+    change.run({ known: kept, variant, file: from === "link" ? undefined : file, link: link.trim(), largeFile, largeLink: largeLink.trim(), replace });
   };
   const take1 = (files: File[]) => {
     setFile(files[0]);
@@ -84,24 +98,35 @@ function ArtworkForm({ card, onClose, ...now }: { library: Library; card: number
   };
   return (
     <form onSubmit={submit}>
-      <Segmented label="Where the picture comes from" value={from} onChange={(next) => { setFrom(next); setMissing(false); }} options={[{ value: "file", label: "File" }, { value: "link", label: "Link" }, { value: "paste", label: "Paste" }]} />
+      <Segmented label="Where the picture comes from" value={from} onChange={(next) => { setFrom(next); setMissing(false); }} options={[{ value: "file", label: "File" }, { value: "link", label: "Link" }, { value: "paste", label: "Paste" }, ...(library.cards.images[card]!.length > 1 ? [{ value: "card" as const, label: "This card" }] : [])]} />
       {from === "file" && <FileDrop label="Choose a picture or drop it here" hint="JPEG, PNG, WebP or GIF, at most 15 MB" accept={KINDS} onFiles={take1} />}
       {from === "link" && (
         <TextField label="Link to the picture" type="url" inputMode="url" placeholder="https://" value={link} error={missing && !has ? "Enter a link that starts with https://" : field === "link" ? (error as ApiError).message : undefined} onChange={(event) => setLink(event.target.value)} />
       )}
       {from === "paste" && <PasteArea onFile={(pasted) => take1([pasted])} />}
+      {from === "card" && (others.length === 0 ? <p>This printing has every artwork of the card.</p> : (
+        <fieldset className="card-artworks">
+          <legend className="sr">Artwork</legend>
+          {others.map((image) => (
+            <label key={image}>
+              <input type="radio" name="artwork" value={image} checked={image === other} onChange={() => { setPicked(image); setMissing(false); }} />
+              <img src={cardPicture(image)} alt={`Artwork ${library.cards.images[card]!.indexOf(image) + 1}`} loading="lazy" />
+            </label>
+          ))}
+        </fieldset>
+      ))}
       {missing && !has && from !== "link" && <p className="card-missing" role="alert">Choose a picture first.</p>}
-      {from !== "link" && file && <Preview file={file} name={library.cards.name[card]!} />}
+      {(from === "file" || from === "paste") && file && <Preview file={file} name={library.cards.name[card]!} />}
       <Select label="Belongs to printing" value={chosen} onChange={(event) => setChosen(Number(event.target.value))}>
         {known.map((one) => <option key={one} value={one}>{printingWords(library, one)}</option>)}
       </Select>
-      <CheckBox label="Use it instead of the present picture of this printing" checked={replace} onChange={(event) => setReplace(event.target.checked)} />
-      <Fold title="Another file for the large view">
+      {from !== "card" && <CheckBox label="Use it instead of the present picture of this printing" checked={replace} onChange={(event) => setReplace(event.target.checked)} />}
+      {from !== "card" && <Fold title="Another file for the large view">
         <div className="card-part">
           <FileDrop label={largeFile?.name ?? "Choose a picture or drop it here"} accept={KINDS} onFiles={(files) => setLargeFile(files[0])} />
           <TextField label="Or a link" type="url" value={largeLink} onChange={(event) => setLargeLink(event.target.value)} error={field === "large_link" ? (error as ApiError).message : undefined} />
         </div>
-      </Fold>
+      </Fold>}
       <NotSavedNote change={change} />
       <div className="actions">
         <Button onClick={onClose}>Cancel</Button>

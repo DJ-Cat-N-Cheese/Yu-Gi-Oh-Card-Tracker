@@ -9,7 +9,7 @@ import { rememberCard } from "../data/recent";
 import { closeNewest, isSomethingOpen } from "../ui/back";
 import { IconButton } from "../ui/Button";
 import { growFrom } from "../ui/grow";
-import { useGuestAtLogo } from "../ui/guest/useGuest";
+import { loadLater } from "../ui/loadLater";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { Logo } from "../ui/Logo";
@@ -25,6 +25,7 @@ import { loadSignIn } from "./signIn";
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
 const StartNotes = lazy(() => import("./StartNotes"));
+const guestLater = loadLater(() => import("../ui/guest/GuestAtLogo"));
 
 export function Shell() {
   const { data: session } = useSession();
@@ -34,15 +35,15 @@ export function Shell() {
   const here = whereIs(pathname);
   useFocusOnNewPage();
   useBackCloses();
-  useLoadAhead();
+  const isQuiet = useLoadAhead();
   useUndoKey();
   useEffect(() => {
     const card = /^\/cards\/(\d+)$/.exec(pathname);
     if (card) rememberCard(Number(card[1]));
   }, [pathname]);
   useLiveChannel(useQueryClient());
-  useGuestAtLogo();
   const { module: parts } = useOverlays(false);
+  const { module: guest } = guestLater.useLater(isQuiet);
   return (
     <div className="shell">
       <a className="skip btn btn--main" href="#content">
@@ -70,6 +71,7 @@ export function Shell() {
       <BottomBar here={here} path={pathname} />
       <ScrollRestoration />
       {parts && <parts.Tips />}
+      {guest && <guest.GuestAtLogo />}
     </div>
   );
 }
@@ -141,18 +143,21 @@ function useBackCloses(): void {
   }, [blocker]);
 }
 
-/** Menus, windows, messages, the search and the sign-in window, while nothing else is going on. */
-function useLoadAhead(): void {
+/** Menus, windows, messages, the search and the sign-in window, while nothing else is going on. True from then on. */
+function useLoadAhead(): boolean {
   const client = useQueryClient();
+  const [isQuiet, setIsQuiet] = useState(false);
   useEffect(
     () =>
       whenQuiet(client, () => {
         void loadOverlays();
         void loadSignIn();
         void loadQuickSearch();
+        setIsQuiet(true);
       }),
     [client],
   );
+  return isQuiet;
 }
 
 function SideMenu({ here }: { here: Here }) {

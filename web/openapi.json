@@ -3557,6 +3557,83 @@
         }
       }
     },
+    "/api/v1/collections/merge": {
+      "post": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Merge Collections",
+        "description": "Make a new collection from two others. Both stay as they are.",
+        "operationId": "merge_collections_api_v1_collections_merge_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MergeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MergedCollection"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/collections/{filename}/cards": {
       "get": {
         "tags": [
@@ -35547,6 +35624,73 @@
           "features"
         ],
         "title": "Manifest"
+      },
+      "MergeRequest": {
+        "properties": {
+          "first": {
+            "type": "string",
+            "title": "First",
+            "description": "File name of a collection"
+          },
+          "second": {
+            "type": "string",
+            "title": "Second"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Name",
+            "description": "Of the new collection"
+          },
+          "same_storage": {
+            "type": "string",
+            "enum": [
+              "first",
+              "second",
+              "rename"
+            ],
+            "title": "Same Storage",
+            "description": "Storages with the same name: as in the first or second collection, or both, the second under a new name",
+            "default": "rename"
+          },
+          "same_copies": {
+            "type": "string",
+            "enum": [
+              "average",
+              "first"
+            ],
+            "title": "Same Copies",
+            "description": "Equal copies that cost differently: what all of them cost, shared, or the price of the first collection",
+            "default": "average"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "first",
+          "second",
+          "name"
+        ],
+        "title": "MergeRequest"
+      },
+      "MergedCollection": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "copies"
+        ],
+        "title": "MergedCollection"
       },
       "MessageResponse": {
         "properties": {
