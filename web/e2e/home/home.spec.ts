@@ -12,8 +12,16 @@ const WAITING = {
   money: { orders: 3, total: { EUR: 811.8, USD: 4 }, this_month: { EUR: 189.47 } },
 };
 
+/** Imports, scans and orders of the other tests on this server are not of this one. The rest of the answer is the real one. */
+const nothingWaits = (page: Page) => page.route("**/api/v1/home", async (route) => {
+  const answer = await route.fetch();
+  const real = (await answer.json()) as typeof WAITING;
+  await route.fulfill({ response: answer, json: { ...real, scans_to_check: 0, openings: [], imports: [], failed_updates: [], money: { orders: 0, total: {}, this_month: {} } } });
+});
+
 test("value, what came in, what there is; the lines lead to their cards", async ({ page }) => {
   await ownCollection(page, "Home", [DRAGON, RARE, KNIGHT]);
+  await nothingWaits(page);
   await openSignedIn(page, "/");
   await expect(page.locator(".home-value")).toContainText("€");
   await expect(page.locator(".home-fan img")).toHaveCount(2);
@@ -231,6 +239,7 @@ test("on another page the logo leads to Home and calls nobody by that; with less
 
 test("on a quiet day it walks over the bar, takes no room and leaves with the page", async ({ page }) => {
   await ownCollection(page, "Walk", [DRAGON, KNIGHT]);
+  await nothingWaits(page);
   await page.addInitScript(() => {
     localStorage.setItem("openyugi-guest", JSON.stringify({ since: "2026-01-01", marks: {} }));
     Math.random = () => 0.1;
@@ -249,7 +258,7 @@ test("on a quiet day it walks over the bar, takes no room and leaves with the pa
   await logoOf(page).click(); // it runs now, and there is only one
   await expect(runner(page)).toHaveCount(1, { timeout: 500 });
   await expect(page.locator(".cm.on")).toHaveCount(0);
-  await page.locator("main").getByRole("link", { name: "Import" }).click();
+  await page.locator("main").getByRole("link", { name: "Import", exact: true }).click();
   await expect(page.locator(".cm, .cm-run")).toHaveCount(0);
 });
 
