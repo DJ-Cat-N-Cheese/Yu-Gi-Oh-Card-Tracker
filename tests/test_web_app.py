@@ -142,6 +142,17 @@ def test_built_files_are_cached_by_their_name(server, dist):
     assert client.get("/icon.svg").headers["cache-control"] == "no-cache"
 
 
+def test_pages_and_json_are_compressed_and_pictures_are_not(server, dist, pictures):
+    (dist / "assets" / "big-abc.js").write_text("const x = 1;" * 1000)
+    (pictures / "images_dir" / "7.jpg").write_bytes(b"x" * 5000)
+    client = server.browser()
+    script = client.get("/assets/big-abc.js")
+    assert script.headers["content-encoding"] == "gzip" and script.text == "const x = 1;" * 1000
+    assert client.get("/api/openapi.json").headers["content-encoding"] == "gzip"
+    assert "content-encoding" not in client.get("/assets/big-abc.js", headers={"Accept-Encoding": "identity"}).headers
+    assert "content-encoding" not in client.get("/media/cards/7").headers
+
+
 def test_missing_files_are_not_answered_with_the_app(server, dist):
     client = server.browser(signed_in=False)
     for path in ("/assets/old-version.js", "/assets/x", "/images/1.jpg", "/favicon.ico", "/.well-known/x", "/a.map"):

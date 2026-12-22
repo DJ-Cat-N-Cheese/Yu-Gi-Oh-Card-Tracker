@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict
 
 from fastapi import FastAPI
+from starlette.middleware.gzip import GZipMiddleware
 
 from src.api.auth_routes import router as auth_router
 from src.api.backup_routes import router as backup_router
@@ -91,5 +92,6 @@ def create_app() -> FastAPI:
     app.include_router(pages.router)  # last: it answers every other address
     install_error_handlers(app)
     app.add_middleware(AuthenticationMiddleware)
+    app.add_middleware(GZipMiddleware, minimum_size=1000, compresslevel=5)  # leaves pictures and zip files alone
     app.add_middleware(SecurityHeadersMiddleware)  # outermost, so refusals carry the headers too
     return app
