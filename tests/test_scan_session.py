@@ -877,7 +877,8 @@ def test_after_a_restart_the_scanner_knows_the_card_on_the_table(scanner, then):
     scanner.scan([frame("b")], placement="p3")
     (told,) = [what[1] for what in scanner.engine.told if what[0] == "remember"]
     assert told[-1] == Known("b", 2, "phone", "p3")
-    assert told[:-1] == ([] if then == "cleared" else [Known("a", 1)])
+    # and the names under which more pictures of the cards may still come
+    assert told[:-1] == ([] if then == "cleared" else [Known("a", 1, "phone", "p1")]) + [Known("b", 2, "phone", "p2")]
 
 
 def test_undo_in_a_message_means_its_own_change(scanner):

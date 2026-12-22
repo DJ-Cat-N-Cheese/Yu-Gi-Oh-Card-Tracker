@@ -321,10 +321,16 @@ def test_an_answer_never_counts_for_a_card_that_was_not_seen(app):
     for route, body in (("resolve", {"rarity": "Common"}), ("discard", {})):
         url = f"{API}/review/items/b/{route}"
         assert app.client.post(url, json=body).status_code == 422  # the revision is not optional
-        assert app.client.post(url, json={**body, "revision": 1}).status_code == 409
+        assert app.client.post(url, json={**body, "revision": 99}).status_code == 409
     for body in ({"action": "remove"}, {"action": "change", "storage": "Box"}):
         assert app.client.post(f"{API}/scan/items/batch", json={**body, "items": group["items"]}).status_code == 409
     assert app.scanner.items() == cards
+    # A single card was looked at: the answer counts for the one that was on the page, not for what was read since.
+    late = app.client.get(f"{API}/scan/items").json()["items"][1]
+    assert late["revision"] > 1 > late["person_revision"]
+    answer = app.client.post(f"{API}/review/items/b/resolve", json={"rarity": "Common", "image_id": 1, "revision": 1})
+    assert answer.status_code == 200, answer.json()
+    assert app.scanner.session.item("b").model_dump(include={"name", "set_code", "state"}) == {"name": "Test Dragon", "set_code": "AAA-EN001", "state": "ready"}
 
 
 def test_a_full_disk_says_so(app, monkeypatch):

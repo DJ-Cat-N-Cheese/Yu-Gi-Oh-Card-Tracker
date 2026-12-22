@@ -237,7 +237,13 @@ class CaptureMeta(Strict):
                                                                          "Either way the picture is taken, also after a pause or when another device "
                                                                          "has the camera since. Left out: refused then")
     placement: Optional[Annotated[str, StringConstraints(max_length=64)]] = Field(None, description="Changes when a card was put down")
+    card: bool = Field(False, description="A card can be seen in the picture. It gets its entry at once, as being read, and keeps it if nothing "
+                                          "can be read. Left out: the entry comes with the reading")
     covered: Optional[float] = Field(None, ge=0, le=1, description="Largest share of the card area hidden since the last placement")
+    began: Optional[Literal["moved", "laid"]] = Field(None, description="How this placement began, if the page is sure. moved: a hand only pushed or "
+                                                                        "covered the card. laid: one more card was put on it, also if it is the same. "
+                                                                        "Left out: if it is the same card again, that is asked")
+    watched: bool = Field(False, description="The page saw the card without a gap since it was put down, and it did not change: whatever is read, it is one card")
     at: Optional[float] = Field(None, ge=0, description="The device's running clock in seconds")
     rotation: Optional[Literal[0, 90, 180, 270]] = Field(None, description="Default: that of the session")
     place: Optional[CapturePlace] = Field(None, description="What the page showed for new cards when the picture was taken. The card gets "
@@ -284,7 +290,9 @@ class ScanItemOut(BaseModel):
 
     id: str
     revision: int
-    order: int = Field(..., description="Scan order")
+    person_revision: int = Field(0, description="The last revision that a person made. Above it, a reading came later: an answer about the card "
+                                                "as it was before is still taken")
+    order: int = Field(..., description="In the order the cards were put down")
     created_at: str
     changed_at: str
     state: ItemState

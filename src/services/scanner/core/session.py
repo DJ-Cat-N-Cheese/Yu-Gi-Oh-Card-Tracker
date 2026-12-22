@@ -45,6 +45,10 @@ class FrameMeta:
     covered: Optional[float] = None     # largest share of the card area hidden since the last placement
     force: bool = False                 # the user says: this is one more copy
     at: Optional[float] = None          # device clock in seconds; tells a card still arriving from the next one
+    item: Optional[str] = None          # the id the app gave this placement already; a new card gets it if it is free
+    began: Optional[str] = None         # how this placement began, if the device is sure: "moved" is the same card as
+    #                                     before, only pushed or covered for a moment, "laid" is one more card
+    watched: bool = False               # the device saw the card all the time and it did not change
 
 
 @dataclass(frozen=True)
@@ -135,6 +139,8 @@ class _Placed:
     """Working state of one card that was put down."""
     id: str
     key: Optional[Tuple[Optional[str], str]]    # device and its placement
+    earlier: Tuple[tuple, ...] = field(default=(), kw_only=True)  # placements of the same card, before a hand moved it
+    laid: bool = field(default=False, kw_only=True)     # the device saw it being put on the card before
     forced: Optional[tuple] = None      # capture with which the user added this copy
     repeats: Optional[str] = None
     asked: Optional[str] = None         # whom it asked about when a person answered. Kept, see ``_leads_to``.
@@ -277,7 +283,7 @@ class ScanSession:
         if placed is None:
             here = table is not None and (
                 table.forced == self._capture(meta) if meta.force
-                else self._same_placement(table, meta) or meta.covered is not None and meta.covered < self.NUDGED)
+                else self._same_placement(table, meta) or meta.began == "moved" or meta.covered is not None and meta.covered < self.NUDGED)
             placed = table if here else self._start(meta, forced=self._capture(meta) if meta.force else None)
         self._touched.add(placed.id)
         events = [Event("frame", meta.capture_id, item_id=placed.id, accepted=False, reason="not_read",
@@ -427,9 +433,13 @@ class ScanSession:
                 card = self.catalog.by_id.get(int(item.card_id))
             except (TypeError, ValueError):
                 card = None
-            if not isinstance(item.item_id, str) or item.item_id in self._known:
+            if not isinstance(item.item_id, str):
                 continue
             key = (item.device, item.placement) if item.placement is not None else None
+            if item.item_id in self._known:
+                if key and self._find(FrameMeta("", device=item.device, placement=item.placement)) is None:
+                    self._rename(self._known[item.item_id], FrameMeta("", device=item.device, placement=item.placement))
+                continue
             placed = self._known[item.item_id] = _Placed(item.item_id, key, closed=True, card=card,
                                                          unnamed=card is None)
             self._touched.add(placed.id)
@@ -677,6 +687,8 @@ class ScanSession:
         if placed.other is None or not now & (set(placed.other.free) | set(placed.other.reads) | {placed.other.code()}):
             placed.other = one
             return None
+        if meta.watched:                        # one card, and nobody knows which code is right: that is asked
+            return None
         other, placed.other = placed.other, None
         other.count(look)
         new = self._start(meta)
@@ -777,7 +789,11 @@ class ScanSession:
         return (meta.device, meta.placement) if meta.placement is not None else None
 
     def _same_placement(self, placed, meta) -> bool:
-        return meta.placement is None or placed.key == self._key(meta)
+        return meta.placement is None or self._is_at(placed, self._key(meta))
+
+    @staticmethod
+    def _is_at(placed, key) -> bool:
+        return placed.key == key or key in placed.earlier
 
     def _find(self, meta) -> Optional[_Placed]:
         """An earlier card to which this picture says it belongs.
@@ -787,9 +803,9 @@ class ScanSession:
         if meta.device is None or meta.placement is None or meta.force:
             return None
         key = self._key(meta)
-        if self._table is not None and self._table.key == key:
+        if self._table is not None and self._is_at(self._table, key):
             return None
-        return next((p for p in reversed(self._known.values()) if p.key == key), None)
+        return next((p for p in reversed(self._known.values()) if self._is_at(p, key)), None)
 
     def _belongs(self, seen, meta) -> Tuple[_Placed, Optional[str]]:
         """The card this picture belongs to, or the reason why it is not used."""
@@ -800,6 +816,8 @@ class ScanSession:
             return (table if tapped else self._start(meta, forced=self._capture(meta))), None
         if table is None:
             return self._start(meta), None
+        if meta.began == "moved" and not self._same_placement(table, meta) and self._find(meta) is None:
+            self._rename(table, meta)
         if not self._same_placement(table, meta):
             late = self._find(meta)
             if late is None:
@@ -807,7 +825,8 @@ class ScanSession:
             if card is None or card is late.card or late.card is None and card is not table.card:
                 return late, None               # taken before the next card came, read when there was time
             if card is table.card:
-                return table, "late"            # the next card, just before the device noticed it. It has its item.
+                # The next card, just before the device noticed it: a picture of that one.
+                return table, "late" if table.closed else None
             return self._start(meta), None
         if card is None or table.card is None or card is table.card:
             return table, None
@@ -815,7 +834,14 @@ class ScanSession:
         if seen.where is None and doubt != card.ids[0]:
             self._doubts[self._device] = card.ids[0]
             return table, "unsure"
-        return self._start(meta), None
+        if not meta.watched:
+            return self._start(meta), None
+        # The device knows better: nothing was put down, so one of the two names was misread.
+        if table.closed or table.certain and seen.where is None:
+            return table, "unsure"
+        table.card = table.evidence = table.where = table.other = table.second = table.repeats = table.shown = table.picture = None
+        table.certain = table.language_read = False
+        return table, None
 
     def _put_down(self, seen, meta) -> _Placed:
         """The device saw something change. Is it still the card on the table, or a new one?"""
@@ -830,14 +856,22 @@ class ScanSession:
             # Hardly covered: a nudge or a shadow. Covered or unknown: a hand moved the card or put a second
             # copy on it, perhaps exactly on top. A picture cannot tell, so that is a card of its own at first.
             still = meta.covered is not None and meta.covered < self.NUDGED
-        if same and (arriving or still):
-            table.key = self._key(meta)
+        if same and (arriving or still and meta.began != "laid"):
+            self._rename(table, meta)
             self._nudges += 1
             return table
-        return self._start(meta)
+        placed = self._start(meta)
+        placed.laid = same and card is not None and meta.began == "laid"
+        return placed
+
+    def _rename(self, table, meta) -> None:
+        """The device counts one more placement, and it is the same card. Pictures under the old name may still come."""
+        table.earlier = (*table.earlier, table.key)[-20:] if table.key else table.earlier
+        table.key = self._key(meta)
 
     def _start(self, meta, forced=None) -> _Placed:
-        placed = self._table = _Placed(self._new_id(), self._key(meta), forced=forced, since=meta.at)
+        own = meta.item if meta.item and meta.item not in self._known and not meta.force else self._new_id()
+        placed = self._table = _Placed(own, self._key(meta), forced=forced, since=meta.at)
         self._known[placed.id] = placed
         self._touched.add(placed.id)
         old = list(self._known.values())[-self.KEEP - 2:-self.KEEP - 1]
@@ -873,7 +907,7 @@ class ScanSession:
         Only another printing, certainly read on both, is another card. That holds for every one of them, saved
         or not: between two copies of one printing no picture can tell.
         """
-        if placed.forced:
+        if placed.forced or placed.laid:
             return None
         code = placed.evidence.code() if placed.evidence is not None else None
         order = list(self._known)
