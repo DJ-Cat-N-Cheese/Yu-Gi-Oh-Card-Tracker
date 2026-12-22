@@ -1,0 +1,116 @@
+# Scanner core
+
+`src/services/scanner/core/` recognises cards. It knows nothing about pages, routes, files of the collection or threads.
+
+```python
+session = ScanSession(CoreCatalog({"en": cards, "de": german_cards}), create_reader(), "data/images",
+                      net=GlyphNet.load("data/models/glyphs"))
+events = session.add_frame(image, FrameMeta(capture_id="c1", rotation=90, device="k3f9", placement="7",
+                                            covered=0.8))
+```
+
+`add_frame` takes about half a second and works on the calling thread: run it on a worker, never on the event loop, or use `ScanEngine` below. One session is used by one thread. Pictures of an earlier card (same `device` and `placement`) may follow later, when nothing else waits: they improve that card.
+
+`read_picture(image)` answers for one finished picture of one card, such as an upload: an item that is named, ready or open. It leaves the card on the table alone.
+
+## One item for each card put down
+
+The core, not the page, makes sure that no card is doubled or lost:
+
+* Every card put down is an item with evidence of its own. Pictures of one never change another.
+* The same card again, whenever it was seen before in this scan session and also when it was saved since, may be one more copy or the same one: lifted, moved, uncovered. A picture cannot tell. It becomes an item in review with `repeats` = the other item's ID ("Another copy, or the same card again?"). Only a certain, different printing needs no question.
+* Evidence never moves from one card to the next. If the name or the printed code changes although the device noticed nothing, the first such picture only makes a question and the second starts an item of its own. The one before keeps what was read of it.
+* If something was put down but looks like the card before, only nudged, the frame event says `again`: the page then offers "one more copy" for a moment (`force`). So no copy disappears without a trace.
+* The page asks once per such item. Yes: `confirm_copy(item_id)`; nothing has to be read again. No: `forget(item_id)`.
+* Call `forget(item_id)` after a person saved, corrected or removed an item. The card may go on lying there; it is not reported again.
+* One picture with another name in the middle of a placement is `unsure`, not an entry. The next picture decides.
+* A picture the reader could not read is tried again. If that fails too, the card stays open with the reason `not_read`. Send the same capture again or take another; nothing is counted twice.
+
+## Input
+
+| Field | Meaning |
+|---|---|
+| `capture_id`, `sequence` | Identity of the picture. Sent twice by the same `device`, it gets the first answer again and changes nothing |
+| `rotation` | Clockwise degrees that make the picture upright (0, 90, 180, 270) |
+| `device` | Random name the page makes up each time it loads. Without it a counter that starts again cannot be told from a late picture, and late pictures become a question instead of improving their card |
+| `placement` | The device's counter. It changes when something covered the card and the picture became still again |
+| `covered` | Largest share of the card area hidden since the last placement, 0 to 1, if the device knows it. Unknown counts as covered |
+| `at` | Device clock in seconds, if known. Less than a second after its first picture it is the same card, still arriving |
+| `force` | The user says: this is one more copy. Several pictures of one tap share the `capture_id` and differ in `sequence` |
+
+## Events
+
+| `type` | Meaning |
+|---|---|
+| `frame` | Always sent. `accepted`, `reason` (`blurry`, `no_card`, `unsure`, `late`, `not_read`), `more` (another picture of this card would help) and `after` (seconds to wait for it), `again` (see above), `code_area`, `light` |
+| `item` | A new or changed card. The same `item.id` is updated as more is read. An item that was `ready` never changes again |
+
+`light.problems` is what was measured: `reflection`, `dark`, `dark_edge` (lower edge of the card), `blur`, `far`. Show these. `light.advice` is a guess at what helps, not yet proven with recordings in other light: `move_lamp`, `tilt_camera`, `more_light`, `hold_still`, `closer` or empty. `light.hidden` names the printed areas nobody could read: `name`, `artwork`, `set_code`, `edition`.
+
+An item is `ready` or `needs_review`. Reasons: `no_card`, `not_read`, `unconfirmed` (name read, but neither artwork nor code confirms it), `set_code`, `code_not_in_catalog` (see `read_code`), `edition`, `rarity`, `language` (code and text disagree, or neither says it), `artwork` (several artworks fit, or the catalogue lists another one for this code), `same_card` (all is clear except whether it is one more copy; `repeats` is set earlier). Each field has its own state: `certain`, `suggested` or `unknown`. Only `certain` fields may be saved without a person.
+
+## How a card is decided
+
+1. **Name.** The text reader reads the whole picture. A strong title at the top is enough to show the name; so are title and effect text that agree. Accepting the card also needs the catalogue artwork in the picture or its printed code. If neither works, a brightened copy is read once more, and a damaged title is checked against the artwork.
+2. **Place.** The artwork gives the exact position of every printed line, whatever the angle.
+3. **Printing.** The lower card is straightened and read again. A small network scores the codes this card can carry. The evidence of all pictures is added, with a limit, because pictures of a card lying still repeat the same error. Only what stands at the place of the code on this card counts, and one picture is one vote. A code needs two pictures in which it was read, or a clear lead with a good fit that also beats every code one digit or one set letter away: otherwise a code missing in the catalogue would be taken for its listed neighbour. A single contradicting reading makes it a question, and so does a network that clearly sees another code than the one read twice. If the effect text was read, the same code of another region is no rival.
+4. **Rarity** follows from the code only if the catalogue has a single rarity for it, and for a regional code only if its English sibling has no others. `New`, `Reprint` and numbers in the catalogue are no rarities. Otherwise the item needs review with everything else filled in.
+5. **First edition** is looked for at both places: at the bottom left, and on older cards under the picture on the left. It needs the whole "1st" (or its translation) once, the word after it, in pictures that show the same code, and no picture that says something else, such as "Limited Edition" or "Duel Terminal". If the catalogue knows the printing as Limited or Duel Terminal, it is a question. If only the word was readable, `first_edition.options` is `(True,)`: show "Looks like 1st Edition" with that part of the picture (`portrait.EDITION_PLACE`), but do not choose it beforehand. `(False,)` means the picture rather speaks against it, and empty that nothing was seen. If the user chooses "1st Edition" for a whole session, that may complete only cards with `(True,)`: nothing seen is no proof, the card may have no such line.
+6. **"Not a first edition" is never certain by itself.** A place that looks empty may be covered by a sleeve, or the line may stand elsewhere. The core says it only as a hint, `(False,)`; the choice for the whole session or a person decides.
+
+Catalogue rules: records with the same name are one card; every artwork is tried; a clear code the catalogue does not have is reported, never replaced.
+
+## The picture of the user's own card
+
+`session.picture(item_id)` (or `engine.picture`) gives the best straightened colour picture of the item: 750 x 1095 JPEG without metadata, plus `quality`, `complete` (share of the card that was in view, the rest is black), `image_id` and `capture_id`. It is `None` when the artwork could not be located.
+
+* Ask when saving, before `forget(item_id)`. The core keeps the items of the scan session in memory and writes nothing.
+* It belongs to the item, not to the card name. A corrected card keeps its picture.
+* It never comes from a possible second copy: that one has an item and a picture of its own.
+* For a frame kept in review, `portrait.from_frame(image, image_ids, images_dir)` straightens it once a person has said which card it is.
+
+Storing, showing and deleting it is the server's job.
+
+## Questions
+
+An item in review names everything that is not certain in `open`; `reason` is the first of it. `proposal` is the most likely answer to every field at once. When it is `complete`, one tap can confirm the whole card; it is never saved without one. Codes in the language that was read come first, then those whose set letters were readable, then the order of the network. Of several rarities the usual one comes first (`rarity.py`).
+
+Readable set letters only change the order. They would settle more codes, but a code missing in the catalogue would then be taken for its neighbour.
+
+## Own process
+
+`ScanEngine(load_cards, images_dir, network_dir, on_status=...)` runs a session in a child process: `add_frame`, `read_picture`, `match_crop`, `picture`, `confirm_copy`, `forget`, `clear`, `catalog_changed`, `stop`. It starts with the first picture and stops after five idle minutes. All cards seen survive a stop, a crash and a hang. The picture that caused it is answered with `not_read`; `EngineError` only comes when the process does not start again. After a restart of the server call `engine.remember([Known(item_id, card_id, device, placement), ...])` once with the items of the open scan session that were not removed (`card_id` may be `None` if it is not known): the card still on the table is then a question, or nothing when `device` and `placement` are unchanged, but never a second ready card. Without a reader it raises `ReaderUnavailable`, and `status` is `unavailable` with a message for the user.
+
+`forget` and `catalog_changed` never wait for a picture that is being read. Engine and reader share one time limit per picture (45 s). There is one text helper at a time, and it ends with its engine, whatever ends that.
+
+* **First start:** macOS prepares its models for a new helper, which can take minutes on a busy computer and begins again if it is interrupted. So the helper is built once per version of its source (beside `network_dir`, in `text_reader`) and is not ended while it gets ready, for up to five minutes; if it refuses pictures in that time it is asked again after 20 seconds. Call `engine.prepare()` when the app starts: it returns at once and gets everything ready in the background, before the first card. `status` stays `starting` with a message; pictures of that time leave their card open, and `read_picture` and `match_crop` raise `EngineError("reader_preparing")`.
+* **Outage:** after three unread pictures in a row `status` is `paused` with a message, and one picture a minute is tried. The others are answered with `not_read` at once, or `EngineError("reader_paused")`.
+
+## When to send a picture
+
+`follow.py` is the reference for the page. On 135 x 240 gray cells, about 15 times a second, it finds the remembered content of the card area again after shift, turn and change of size. So a moving hand-held camera does not look like a new card. `Step.new` starts a `placement`; `Step.covered` is the value for `meta.covered`. After the first card the server's outline (`located`) replaces the guide frame. `SharpestPicture` chooses which picture to send: the first one soon, later ones once the focus has settled, always the sharpest not sent yet. Once an answer has a `code_area`, measure the sharpness there (`sharpness(gray, area)`, `measure_again`): the artwork can be sharp while the code is not. A hand resting still on the card also starts a placement; the server finds no new card there.
+
+## Accuracy
+
+`src/services/scanner/accuracy.py` counts automatic accepts and later corrections in `data/scan_accuracy.json`: numbers and scan IDs only, sent nowhere. `summary()` gives the counts and the 95 % upper bound.
+
+## Readers and models
+
+| Reader | Where | Licence |
+|---|---|---|
+| Apple Vision (`text_reader.swift`) | macOS, built in | part of macOS |
+| docTR | only when asked for by name | code Apache-2.0; **licence of the weights not stated by the project** |
+
+docTR is therefore never started by itself, and Linux and Windows report a missing reader for now. `create_reader()` then raises `ReaderUnavailable` with a message for the user.
+
+The small print network is optional; without it more cards end in review. It is made on the user's computer: the first scan starts a separate low-priority process that downloads docTR's `crnn_vgg16_bn` weights from their makers, compares the full checksum before opening the file, converts them and stores the result in `network_dir`. Scanning goes on meanwhile. The converted file is compared with its checksum at every start.
+
+**Licence:** docTR's code is Apache-2.0. For these weights and the data they were trained on, the project states no licence. That is why neither the weights nor anything made from them is in this repository or its packages.
+
+`engine.details()` gives the status for the page: `reader`, and `network` with `state` (`unknown`, `preparing`, `ready`, `missing`), `source` and `reason` (`not_installed`, `download_failed`, `checksum`, `failed`). After a failure it tries again after six hours or the next start of the app.
+
+## Old saved scans
+
+`engine.match_crop(picture, card_id, owned)` finds the exact printing of one finished card picture. Only printings of that card are candidates, and the rules for "certain" are those of a live scan. Cards the user owns come first among the suggestions; owning a printing never makes it certain. A picture that shows another card than its file name says gives `other_card` and is not assigned. A missing first edition line is never proven, so scans without a readable one stay open.
+
+`src/services/scanner/old_scans.py` is the job around it: one picture per step, stoppable, safe to repeat, and it never changes a file. The server supplies the store that keeps assignments and writes the history. A picture the reader did not answer has no result: it is tried again, and if the outage lasts the job ends and a later start goes on there. Raise `MATCHER_VERSION` when recognition improves: open scans are then tried again, settled ones are not.

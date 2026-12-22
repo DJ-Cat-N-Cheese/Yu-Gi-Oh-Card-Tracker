@@ -1,0 +1,425 @@
+"""The recognition process: start, crash, idle stop, and what survives it. No models involved."""
+import multiprocessing
+import os
+import threading
+import time
+
+import numpy as np
+import pytest
+
+pytest.importorskip("cv2")
+
+from src.services.scanner.core.engine import EngineError, ScanEngine, _Memory, _serve, slim
+from src.services.scanner.core import network
+from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
+from src.services.scanner.core.readers import ReaderUnavailable
+from src.services.scanner.core.session import FrameMeta
+from tests_support_scanner import crashing, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
+
+PICTURE = np.zeros((300, 300), np.uint8)
+
+
+@pytest.fixture
+def engine(tmp_path):
+    made = []
+
+    def make(factory=crashing, cards=lambda: {"en": []}, **options):
+        made.append(ScanEngine(cards, str(tmp_path), make_session=factory, **options))
+        return made[-1]
+    yield make
+    for one in made:
+        one.stop()
+
+
+def pid(events):
+    return int(events[0].item_id)
+
+
+def alive(number):
+    try:
+        os.kill(number, 0)
+        return True
+    except ProcessLookupError:
+        return False
+
+
+def test_it_runs_elsewhere_starts_on_demand_and_reports_its_status(engine):
+    seen = []
+    scanner = engine(on_status=lambda status, message: seen.append(status))
+    assert scanner.status == "stopped"
+    child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
+    assert child != os.getpid() and pid(scanner.add_frame(PICTURE, FrameMeta("b"))) == child
+    scanner.stop()
+    assert seen == ["starting", "ready", "stopped"] and not alive(child)
+
+
+def test_a_crash_or_a_hang_costs_one_picture_and_no_memory(engine):
+    scanner = engine(timeout=2.)
+    first = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
+    for name in ("crash", "hang", "fail"):
+        event = scanner.add_frame(PICTURE, FrameMeta(name))[0]
+        assert (event.accepted, event.reason) == (False, "not_read")
+    after = scanner.add_frame(PICTURE, FrameMeta("b"))
+    assert pid(after) != first and not alive(first)
+    assert after[0].reason == "2"                       # it still knows the picture from before
+
+
+def test_an_engine_that_does_not_start_again_is_an_error(engine):
+    calls = []
+
+    def cards():
+        calls.append(1)
+        if len(calls) > 1:
+            raise EngineError("engine_stopped", "no")
+        return {"en": []}
+    scanner = engine(cards=cards)
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    with pytest.raises(EngineError):
+        scanner.add_frame(PICTURE, FrameMeta("crash"))
+
+
+def test_a_failed_or_invalid_picture_keeps_the_process(engine):
+    scanner = engine()
+    child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
+    assert scanner.add_frame(PICTURE, FrameMeta("fail"))[0].reason == "not_read"
+    with pytest.raises(ValueError):
+        scanner.add_frame(PICTURE, FrameMeta("invalid"))
+    assert pid(scanner.add_frame(PICTURE, FrameMeta("b"))) == child
+
+
+def test_it_stops_when_idle_and_goes_on_where_it_was(engine):
+    scanner = engine(idle_seconds=.4)
+    child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
+    end = time.monotonic() + 10
+    while scanner.status != "stopped" and time.monotonic() < end:
+        time.sleep(.05)
+    assert scanner.status == "stopped" and not alive(child)
+    events = scanner.add_frame(PICTURE, FrameMeta("b"))
+    assert events[0].reason == "2"                      # the counter kept in the session's memory
+
+
+def test_a_missing_reader_is_reported_not_retried_in_a_loop(engine):
+    scanner = engine(unavailable)
+    with pytest.raises(ReaderUnavailable) as error:
+        scanner.add_frame(PICTURE, FrameMeta("a"))
+    assert (error.value.code, scanner.status, scanner.message) == ("reader_missing", "unavailable", "No reader here.")
+
+
+def test_nothing_is_started_to_forget_something_unknown(engine):
+    scanner = engine()
+    scanner.forget("x")
+    scanner.clear()
+    assert scanner.status == "stopped"
+
+
+def test_the_thread_limit_does_not_leak_into_the_server(engine, monkeypatch):
+    monkeypatch.delenv("OMP_NUM_THREADS", raising=False)
+    scanner = engine()
+    assert scanner.add_frame(PICTURE, FrameMeta("threads"))[0].reason == "2"
+    assert "OMP_NUM_THREADS" not in os.environ
+
+
+def test_a_real_session_keeps_the_card_on_the_table_across_a_stop(engine, tmp_path):
+    from test_scanner_core import LANTERN, photo, picture_of, record
+
+    card = photo(picture_of(10000001, tmp_path))
+    scanner = engine(real, cards=lambda: {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN,
+                                                         [("TSTA-EN001", "Super Rare")])]})
+    scanner.add_frame(card, FrameMeta("a", placement="1"))
+    first = [e.item for e in scanner.add_frame(card, FrameMeta("b", placement="1")) if e.type == "item"][-1]
+    assert first.state == "ready"
+    picture = scanner.picture(first.id)
+    scanner.catalog_changed()
+    again = scanner.add_frame(card, FrameMeta("c", placement="2", covered=.1))
+    assert [(e.type, e.item_id) for e in again] == [("frame", first.id)]
+    assert picture and scanner.picture(first.id) is not None
+    assert scanner.add_frame(card, FrameMeta("b", placement="1"))[-1].item == first      # still answered only once
+
+
+def test_after_a_restart_of_the_server_the_card_on_the_table_is_a_question(engine, tmp_path):
+    from src.services.scanner.core.session import Known
+    from test_scanner_core import LANTERN, photo, picture_of, record
+
+    card = photo(picture_of(10000001, tmp_path))
+    fresh = engine(real, cards=lambda: {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN,
+                                                       [("TSTA-EN001", "Super Rare")])]})
+    fresh.remember([Known("before-the-restart", 10000001)])
+    assert fresh.status == "stopped"
+    shown = [e.item for name in "abc" for e in fresh.add_frame(card, FrameMeta(name, placement="1")) if e.item]
+    assert shown and all(item.state != "ready" for item in shown)
+    assert shown[-1].repeats == "before-the-restart"
+
+
+def test_a_crash_while_a_card_lies_there_makes_no_second_card(engine, tmp_path):
+    from test_scanner_core import LANTERN, photo, picture_of, record
+
+    card = photo(picture_of(10000001, tmp_path))
+    scanner = engine(real, cards=lambda: {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN,
+                                                         [("TSTA-EN001", "Super Rare")])]})
+    first = [e.item for name in "ab" for e in scanner.add_frame(card, FrameMeta(name, placement="1")) if e.item][-1]
+    os.kill(scanner._process.pid, 9)
+    after = [e for name in "cd" for e in scanner.add_frame(card, FrameMeta(name, placement="1"))]
+    assert first.state == "ready" and {e.type for e in after} == {"frame"} and {e.item_id for e in after} == {first.id}
+
+
+def test_only_the_needed_catalogue_fields_are_sent():
+    from test_scanner_core import record
+
+    card = slim({"en": [record(1, "Lantern Keeper Ondra", "text", [("TSTA-EN001", "Common")])]})["en"][0]
+    assert (card.card_sets[0].set_code, card.card_images[0].id) == ("TSTA-EN001", 1)
+    assert not hasattr(card, "atk")
+
+
+def wait_for(condition):
+    end = time.monotonic() + 60         # a new process starts slowly on a busy computer
+    while not condition() and time.monotonic() < end:
+        time.sleep(.02)
+    assert condition()
+
+
+def test_the_network_is_prepared_beside_scanning_and_then_used(engine, tmp_path):
+    folder, seen = str(tmp_path / "network"), []
+    scanner = engine(network_dir=folder, network=NetworkSetup(folder, work=network_works),
+                     on_status=lambda status, message: seen.append(scanner.details()["network"]["state"]))
+    child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))            # not held up
+    assert scanner.reader == "stand-in"
+    wait_for(lambda: scanner.network.state == "ready" and "ready" in seen)
+    assert pid(scanner.add_frame(PICTURE, FrameMeta("b"))) == child
+    assert scanner.details()["network"] == dict(state="ready", reason=None, source="test")
+
+
+@pytest.mark.parametrize("work, reason", [(network_download_fails, "download_failed"), (network_crashes, "failed")])
+def test_without_the_network_scanning_goes_on_and_the_status_says_why(engine, tmp_path, work, reason):
+    folder = str(tmp_path / "network")
+    scanner = engine(network_dir=folder, network=NetworkSetup(folder, work=work))
+    child = pid(scanner.add_frame(PICTURE, FrameMeta("a")))
+    wait_for(lambda: scanner.network.state == "missing")
+    assert scanner.details()["network"]["reason"] == reason
+    assert pid(scanner.add_frame(PICTURE, FrameMeta("b"))) == child
+    scanner.network.found(False)
+    assert scanner.network.state == "missing"                         # not again and again
+
+
+def test_a_download_with_another_checksum_is_never_opened(tmp_path, monkeypatch):
+    torch = pytest.importorskip("torch")
+    data = pytest.importorskip("doctr.utils.data")
+    wrong = tmp_path / "weights.pt"
+    wrong.write_bytes(b"something else")
+    monkeypatch.setattr(data, "download_from_url", lambda *a, **k: wrong)
+    monkeypatch.setattr(torch, "load", lambda *a, **k: pytest.fail("opened"))
+    with pytest.raises(NetworkUnavailable) as error:
+        convert(str(tmp_path / "out"))
+    assert error.value.reason == "checksum" and not (tmp_path / "out").exists()
+
+
+def test_nothing_is_tried_without_the_packages(tmp_path, monkeypatch):
+    monkeypatch.setattr(network.importlib.util, "find_spec", lambda name: None)
+    with pytest.raises(NetworkUnavailable) as error:
+        convert(str(tmp_path))
+    assert error.value.reason == "not_installed"
+
+
+# -- the text helper: one at a time, ends with its engine, gets a rest -----------------------
+
+def helpers(tmp_path):
+    return [int(number) for number in (tmp_path / "started").read_text().split()]
+
+
+def gone(number):
+    wait_for(lambda: not alive(number))
+    return True
+
+
+@pytest.mark.parametrize("end", ["stop", "engine stuck"])
+def test_the_text_helper_ends_with_its_engine(engine, tmp_path, end):
+    scanner = engine(reading, timeout=1.)
+    scanner.GRACE = .5
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    helper, = helpers(tmp_path)
+    assert alive(helper)
+    if end == "stop":
+        scanner.stop()
+    else:
+        (tmp_path / "hang").touch()                     # it does not even notice that nobody listens any more
+        assert scanner.add_frame(PICTURE, FrameMeta("stuck"))[0].reason == "not_read"
+    assert gone(helper)
+
+
+def test_the_text_helper_ends_when_the_server_ends(tmp_path):
+    """Nobody is left then to clean up after the process: Python only sends it a signal."""
+    pipe, theirs = multiprocessing.Pipe()
+    child = multiprocessing.get_context("spawn").Process(
+        target=_serve, args=(theirs, reading, {"en": []}, str(tmp_path), "", _Memory()), daemon=True)
+    child.start()
+    theirs.close()
+    assert pipe.poll(60.) and pipe.recv()[0] == "ready"
+    pipe.send((30., "add_frame", PICTURE, FrameMeta("a")))
+    assert pipe.poll(60.) and pipe.recv()[0] == "ok"
+    helper, = helpers(tmp_path)
+    (tmp_path / "hang").touch()
+    pipe.send((30., "add_frame", PICTURE, FrameMeta("stuck")))
+    time.sleep(.5)
+    child.terminate()
+    child.join(20.)
+    assert gone(helper)
+
+
+def test_the_first_start_of_the_helper_is_never_interrupted(engine, tmp_path):
+    """macOS prepares its models for every new helper from the beginning."""
+    seen = []
+    scanner = engine(reading, timeout=.5, on_status=lambda status, message: seen.append((status, message)))
+    (tmp_path / "hang").touch()
+    for name in "abcd":                                 # more than the failures that lead to a pause
+        assert scanner.add_frame(PICTURE, FrameMeta(name))[0].reason == "not_read"
+    assert (scanner.status, scanner.message) == ("starting", scanner.GETTING_READY)
+    with pytest.raises(EngineError) as error:
+        scanner.match_crop(PICTURE, 1)
+    assert error.value.code == "reader_preparing"
+    (tmp_path / "hang").unlink()
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("e"))[0].reason is None)
+    assert len(helpers(tmp_path)) == 1 and seen[-1] == ("ready", None)
+    assert "paused" not in [status for status, _ in seen]
+
+
+def test_a_start_that_never_ends_is_an_outage_in_the_end(engine, tmp_path):
+    scanner = engine(reading, timeout=1.5)              # the helper gets 4 seconds in this test
+    (tmp_path / "hang").touch()
+    for name in "abc":
+        scanner.add_frame(PICTURE, FrameMeta(name))
+    assert gone(helpers(tmp_path)[0])
+
+
+def test_a_slow_picture_costs_the_helper_and_not_the_engine(engine, tmp_path):
+    """Both sides wait equally long. Otherwise the engine is killed while its helper still works."""
+    scanner = engine(reading, timeout=1.)
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    child = pid_of(scanner)
+    (tmp_path / "hang").touch()
+    assert scanner.add_frame(PICTURE, FrameMeta("b"))[0].reason == "not_read"
+    assert pid_of(scanner) == child and gone(helpers(tmp_path)[0])
+
+
+def test_the_helper_is_built_once_and_again_only_for_a_new_source(tmp_path, monkeypatch):
+    from src.services.scanner.core import readers
+    built = []
+
+    def compiler(command, **options):
+        built.append(command)
+        with open(command[-1], "w") as file:
+            file.write("program")
+    monkeypatch.setattr(readers.subprocess, "run", compiler)
+    first = readers.build_helper(str(tmp_path / "text_reader"))
+    assert readers.build_helper(str(tmp_path / "text_reader")) == first and len(built) == 1
+    monkeypatch.setattr(readers, "__file__", str(tmp_path / "readers.py"))
+    (tmp_path / "text_reader.swift").write_text("// another version")
+    second = readers.build_helper(str(tmp_path / "text_reader"))
+    assert second != first and [str(p) for p in (tmp_path / "text_reader").iterdir()] == [second]
+
+    def broken(command, **options):
+        raise readers.subprocess.CalledProcessError(1, command)
+    monkeypatch.setattr(readers.subprocess, "run", broken)
+    assert readers.build_helper(str(tmp_path / "other")) is None        # then the script is used
+
+
+def pid_of(scanner):
+    scanner._start()
+    return scanner._process.pid
+
+
+def test_after_three_failures_there_is_a_pause_that_is_said(engine, tmp_path):
+    scanner = engine(reading, timeout=.5)
+    scanner.PAUSE = 2.
+    scanner.add_frame(PICTURE, FrameMeta("warm"))
+    (tmp_path / "hang").touch()
+    for name in "abc":
+        assert scanner.add_frame(PICTURE, FrameMeta(name))[0].reason == "not_read"
+    assert scanner.status == "paused" and "every minute" in scanner.message
+    count = len(helpers(tmp_path))
+    began = time.monotonic()
+    assert [scanner.add_frame(PICTURE, FrameMeta(name))[0].reason for name in "defg"] == ["not_read"] * 4
+    with pytest.raises(EngineError) as error:
+        scanner.match_crop(PICTURE, 1)
+    assert error.value.code == "reader_paused" and time.monotonic() - began < 1.
+    assert len(helpers(tmp_path)) == count              # nothing was started for them
+    (tmp_path / "hang").unlink()
+    time.sleep(2.)
+    assert scanner.add_frame(PICTURE, FrameMeta("h"))[0].reason is None
+    assert (scanner.status, scanner.message) == ("ready", None)
+
+
+def test_forgetting_never_waits_for_a_picture(engine, tmp_path):
+    scanner = engine(reading, timeout=20.)
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    (tmp_path / "hang").touch()
+    reading_one = threading.Thread(target=scanner.add_frame, args=(PICTURE, FrameMeta("b")))
+    reading_one.start()
+    time.sleep(.3)
+    began = time.monotonic()
+    scanner.forget("item-7")
+    assert time.monotonic() - began < .1
+    (tmp_path / "hang").unlink()
+    reading_one.join(20.)
+    assert scanner.add_frame(PICTURE, FrameMeta("c"))[0].item_id == "item-7"
+
+
+@pytest.mark.parametrize("known", [("before", [1]), ("before", None), ("before", 99999999)])
+def test_a_useless_id_in_the_memory_stops_nothing(engine, tmp_path, known):
+    from src.services.scanner.core.session import Known
+    from test_scanner_core import LANTERN, photo, picture_of, record
+
+    card = photo(picture_of(10000001, tmp_path))
+    scanner = engine(real, cards=lambda: {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN,
+                                                         [("TSTA-EN001", "Super Rare")])]})
+    scanner.remember([Known(*known)])
+    shown = [e.item for name in "ab" for e in scanner.add_frame(card, FrameMeta(name, placement="1")) if e.item]
+    assert shown[-1].repeats == "before" and shown[-1].state == "needs_review"
+
+
+def test_a_memory_that_cannot_be_opened_still_knows_the_cards(engine, tmp_path):
+    from test_scanner_core import LANTERN, photo, picture_of, record
+
+    card = photo(picture_of(10000001, tmp_path))
+    scanner = engine(memory_breaks, cards=lambda: {"en": [record(10000001, "Lantern Keeper Ondra", LANTERN,
+                                                                  [("TSTA-EN001", "Super Rare")])]})
+    first = [e.item for n in "ab" for e in scanner.add_frame(card, FrameMeta(n, device="p", placement="1")) if e.item][-1]
+    scanner.stop()
+    after = scanner.add_frame(card, FrameMeta("c", device="p", placement="1"))
+    assert first.state == "ready" and [(e.type, e.item_id) for e in after] == [("frame", first.id)]
+
+
+def test_a_helper_that_refuses_pictures_at_first_is_kept_and_asked_again_later(engine, tmp_path):
+    scanner = engine(reading_soon, timeout=2.)
+    (tmp_path / "refuse").touch()
+    began = time.monotonic()
+    assert [scanner.add_frame(PICTURE, FrameMeta(name))[0].reason for name in "abcd"] == ["not_read"] * 4
+    assert (scanner.status, scanner.message) == ("starting", scanner.GETTING_READY)
+    (tmp_path / "refuse").unlink()
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("e"))[0].reason is None)
+    assert time.monotonic() - began > .8 and len(helpers(tmp_path)) == 1 and scanner.status == "ready"
+
+
+def test_a_helper_that_goes_on_refusing_is_an_outage(engine, tmp_path):
+    scanner = engine(reading_soon, timeout=2.)
+    (tmp_path / "refuse").touch()
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("a")) and scanner.status == "paused")
+
+
+def test_text_recognition_gets_ready_before_the_first_card(engine, tmp_path):
+    scanner = engine(reading_soon, timeout=.5)
+    scanner.PREPARE_AGAIN = .1
+    (tmp_path / "hang").touch()
+    began = time.monotonic()
+    scanner.prepare()
+    assert time.monotonic() - began < .1
+    wait_for(lambda: (tmp_path / "started").exists())
+    assert scanner.message == scanner.GETTING_READY
+    (tmp_path / "hang").unlink()
+    wait_for(lambda: scanner.status == "ready")
+    assert len(helpers(tmp_path)) == 1
+
+
+def test_preparing_without_a_reader_says_so_and_does_no_harm(engine):
+    scanner = engine(unavailable)
+    scanner.prepare()
+    wait_for(lambda: scanner.status == "unavailable")
+    assert scanner.message == "No reader here."
