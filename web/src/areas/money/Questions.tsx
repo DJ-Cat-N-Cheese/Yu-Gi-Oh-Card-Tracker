@@ -7,11 +7,11 @@ import { Dialog } from "../../ui/Dialog";
 import { AmountField, DateField, RadioList, Select, TextField } from "../../ui/Field";
 import { Link } from "../../ui/Link";
 import { Note } from "../../ui/Note";
-import { NotSavedNote } from "../../ui/NotSavedNote";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
 import { signOf } from "../../data/currency";
 import { type EntryDetail, useArrived, useReport } from "./data";
+import { MoneyNotSaved } from "./MoneyNotSaved";
 import { copies, lineWords, number, REASONS, textOf } from "./words";
 
 type Asked = { open: boolean; entry: EntryDetail; onClose: () => void };
@@ -50,7 +50,7 @@ export function Remove({ open, entry, change, onClose }: Asked & { change: Remov
           ]}
         /></div>
       )}
-      <NotSavedNote change={change} />
+      <MoneyNotSaved change={change} onClose={onClose} />
     </Dialog>
   );
 }
@@ -63,12 +63,12 @@ export function Arrived({ open, entry, onClose }: Asked) {
       open={open} onClose={onClose} title="What arrived?"
       actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Save</Button></>}
     >
-      <ArrivedForm id={form} entry={entry} change={change} />
+      <ArrivedForm id={form} entry={entry} change={change} onClose={onClose} />
     </Dialog>
   );
 }
 
-function ArrivedForm({ id, entry, change }: { id: string; entry: EntryDetail; change: ReturnType<typeof useArrived> }) {
+function ArrivedForm({ id, entry, change, onClose }: { onClose: () => void; id: string; entry: EntryDetail; change: ReturnType<typeof useArrived> }) {
   const waiting = entry.line_list.filter(({ expected }) => expected > 0);
   // Everything, until somebody says otherwise.
   const [counts, setCounts] = useState<Record<string, string>>({});
@@ -95,7 +95,7 @@ function ArrivedForm({ id, entry, change }: { id: string; entry: EntryDetail; ch
         ))}
       </fieldset>
       {none && <Note kind="bad">Enter how many arrived.</Note>}
-      <NotSavedNote change={change} />
+      <MoneyNotSaved change={change} onClose={onClose} />
     </form>
   );
 }
@@ -111,12 +111,12 @@ export function Report({ open, entry, onClose }: Asked) {
       open={open} onClose={onClose} title="Something went wrong"
       actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={form} busy={change.busy}>Save</Button></>}
     >
-      <ReportForm id={form} entry={entry} change={change} />
+      <ReportForm id={form} entry={entry} change={change} onClose={onClose} />
     </Dialog>
   );
 }
 
-function ReportForm({ id, entry, change }: { id: string; entry: EntryDetail; change: ReturnType<typeof useReport> }) {
+function ReportForm({ id, entry, change, onClose }: { onClose: () => void; id: string; entry: EntryDetail; change: ReturnType<typeof useReport> }) {
   const [reason, setReason] = useState<(typeof WRONG)[number]>("not_sent");
   const lines = entry.line_list.filter(({ item, quantity }) => item !== null && quantity > 0);
   const [at, setAt] = useState((lines.find(({ expected }) => expected > 0) ?? lines[0])?.id);
@@ -152,7 +152,7 @@ function ReportForm({ id, entry, change }: { id: string; entry: EntryDetail; cha
         <div className="money-day"><DateField label="Date" {...day.props} /></div>
       </div>
       {!isMoney && ["lost", "damaged", "given_away"].includes(reason) && <p className="small">Your collection stays as it is. Take the copies out on the card page.</p>}
-      <NotSavedNote change={change} />
+      <MoneyNotSaved change={change} onClose={onClose} />
     </form>
   );
 }

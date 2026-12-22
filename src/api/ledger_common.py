@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Callable, TypeVar
+import logging
+import os
+from typing import Any, Callable, Optional, TypeVar
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response
 
@@ -15,6 +17,9 @@ from src.services.ledger.journal import JournalError, JournalFault
 from src.services.ledger.repair import RepairRefused
 from src.services.ledger.service import ConflictError, LedgerService, NotFoundError, Outcome
 from src.services.sealed.openings import IncompleteOpening, MissingValues
+from src.services.ygo_api import ygo_service
+
+logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 
@@ -82,6 +87,30 @@ async def answer(outcome: Outcome, look: Callable[[LedgerService], T]) -> T:
         if exc.status_code != 404 or not outcome.replayed:
             raise
     return await call(lambda: look(ledger.ledger_service.at(outcome.operation_id)))
+
+
+_loading: Optional["asyncio.Task[None]"] = None
+
+
+async def _load() -> None:
+    await ygo_service.load_card_database()
+
+
+async def card_names() -> None:
+    """Router dependency: loads the card database, so that cards are written and shown with their names. Without the
+    database, everything works with the names that are there."""
+    global _loading
+    if ygo_service.get_card_index() or not os.path.exists(ygo_service._get_db_file()):
+        return
+    if _loading is None or _loading.done() or _loading.get_loop() is not asyncio.get_running_loop():
+        _loading = asyncio.create_task(_load())  # one for all requests that wait
+    try:
+        await asyncio.shield(_loading)
+    except Exception as exc:
+        logger.warning("Ledger: the card database cannot be loaded: %s", exc)
+
+
+NAMES = [Depends(card_names)]
 
 
 def ledger_router(tag: str) -> APIRouter:

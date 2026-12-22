@@ -13,7 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from src.api.ledger_views import ChangeOut, eur
 from src.services.ledger.model import ItemRef
 from src.services.ledger.money import convert, format_amount
-from src.services.ledger.service import Amount, TransactionInput
+from src.services.ledger.service import Amount, LineInput, TransactionInput
 from src.services.money_entries import Entry, EntryLine, EntryList, EntryType, SaleOptions, State, Taken, Totals, Use, mark_of, shown_name
 
 DESCRIBE_STATE = ("`counted`; `not_moved`: still in the old list, counted here but not in the results yet; `no_date`: only a note, its date or "
@@ -240,6 +240,8 @@ class EntryChange(ChangeOut):
 class EntryInput(TransactionInput):
     """The whole entry, as the page shows it."""
 
+    lines: List[LineInput] = Field(max_length=5000, description="At least one. Only an old order that never had items may stay without; "
+                                                                "it then stays a note that counts nowhere")
     received_on: Optional[date_type] = Field(None, description="Purchases: when it arrived")
     stated_total: Optional[Amount] = Field(None, description="Purchases: a total that is not the sum of the parts. Leave the field out if nobody "
                                                              "touched it; null takes it away")

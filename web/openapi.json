@@ -35498,8 +35498,8 @@
             },
             "type": "array",
             "maxItems": 5000,
-            "minItems": 1,
-            "title": "Lines"
+            "title": "Lines",
+            "description": "At least one. Only an old order that never had items may stay without; it then stays a note that counts nowhere"
           },
           "extras": {
             "items": {

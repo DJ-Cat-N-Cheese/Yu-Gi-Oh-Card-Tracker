@@ -8944,7 +8944,10 @@ export interface components {
              * @description EUR for one unit of the currency on that day
              */
             fx_rate?: string | number | null;
-            /** Lines */
+            /**
+             * Lines
+             * @description At least one. Only an old order that never had items may stay without; it then stays a note that counts nowhere
+             */
             lines: components["schemas"]["LineInput"][];
             /** Extras */
             extras?: components["schemas"]["ExtraInput"][];

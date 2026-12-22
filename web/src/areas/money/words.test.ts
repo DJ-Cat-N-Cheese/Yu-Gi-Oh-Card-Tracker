@@ -105,6 +105,14 @@ test("paid, now and result add up with what is named beside them, or nothing is 
   expect(besides({ ...line, result: "16.70" })).toEqual([]);
 });
 
+test("the difference in one collection names what makes it another one than worth less cost", () => {
+  const line = lineOf({ held_cost: "46.50", held_value: "54.00", held_value_unknown_cost: "5.00", unrealized: "2.50", copies_held: 9, unknown: { copies_held: 1 } });
+  expect(figuresOf(line, "held")[2]).toEqual({ value: "2.50", marks: ["not complete", "−€5.00 without a known cost"] });
+  const unpriced = lineOf({ held_cost: "10.00", held_cost_unpriced: "4.00", held_value: "7.00", unrealized: "1.00", copies_held: 3, unknown: { value_held: 1 } });
+  expect(figuresOf(unpriced, "held")[2].marks).toEqual(["not complete", "+€4.00 paid for what has no price today"]);
+  expect(figuresOf({ ...line, unrealized: "2.49" }, "held")[2].marks).toEqual(["not complete"]);
+});
+
 test("the time in an address is put the right way round", () => {
   expect(timeIn("2026-12-31", "2026-01-01")).toEqual({ from: "2026-01-01", to: "2026-12-31" });
 });

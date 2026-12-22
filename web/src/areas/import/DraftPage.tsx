@@ -20,7 +20,7 @@ import { OrderDetails, OrderKind, orderKey, SaveTo, Target } from "./Options";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
 import { WithDraft } from "./useDraft";
-import { amount, isOrder, KINDS, number, readWords, SEPARATORS, some, titleOf } from "./words";
+import { amount, isOrder, KINDS, number, readWords, SEPARATORS, some, titleOf, viewRows } from "./words";
 
 /** One import before it is saved, and what became of it afterwards. */
 export function Component() {
@@ -82,7 +82,7 @@ function FilePage({ draft, library }: Props) {
           <SaveNotes draft={draft} save={save} />
           <div className="import-buttons">
             <SaveButton draft={draft} save={save} />
-            {draft.state === "ready" && <ButtonLink to={`/import/${draft.id}/rows`}>View all {number(draft.rows)} rows</ButtonLink>}
+            {draft.state === "ready" && <ButtonLink to={`/import/${draft.id}/rows`}>{viewRows(draft.rows)}</ButtonLink>}
             <Discard draft={draft} />
           </div>
         </section>
@@ -203,7 +203,7 @@ function Done({ draft }: Props) {
         <NotSavedNote change={undo} />
         <div className="import-buttons">
           <ButtonLink look="main" to="/cards">Show the cards</ButtonLink>
-          <ButtonLink to={`/import/${draft.id}/rows`}>View all {number(draft.rows)} rows</ButtonLink>
+          <ButtonLink to={`/import/${draft.id}/rows`}>{viewRows(draft.rows)}</ButtonLink>
           <Button busy={undo.busy} onClick={() => undo.run({ id: draft.id, revision: draft.revision, operation: draft.operation_id })}>Undo import</Button>
           <ButtonLink look="quiet" to="/import">Import another</ButtonLink>
         </div>

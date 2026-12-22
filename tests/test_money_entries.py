@@ -1,5 +1,7 @@
 """The list of purchases, sales, expenses and losses: ``/api/v1/money``. All orders and prices are invented."""
 
+import asyncio
+import json
 import os
 import threading
 
@@ -8,6 +10,7 @@ import pytest
 from src.api import routes_money
 from src.api.auth import iter_routes
 from src.services import operations, sales
+from src.services.ledger.model import Transaction
 from tests.ledger_helpers import card, world  # noqa: F401
 from tests.test_ledger_api import api, ok  # noqa: F401
 from tests.test_scan_into_opening import scan  # noqa: F401
@@ -343,6 +346,7 @@ def test_the_same_key_changes_an_entry_once(world, service, api, server, what, h
         send()
     assert [a.status_code for a in answers] == [200] * len(answers), answers[-1].text
     found = [a.json() for a in answers]
+    assert all(a.headers["Idempotency-Replayed"] == str(a.json()["replayed"]).lower() for a in answers)
     assert sorted(one.pop("replayed") for one in found) == [False] + [True] * (len(found) - 1)
     assert all(one == found[0] for one in found)
     assert len(world.ledger.journal.by_request) == entries + 1 and not (server.tmp / "idempotency").exists()
@@ -394,12 +398,111 @@ def test_a_card_recorded_by_number_shows_the_name_of_the_catalog(service, api, m
     assert "Crimson Dragon" in {one["label"] for one in ok(api("GET", "/ledger/results?group_by=item"))["lines"]}
 
 
+@pytest.fixture
+def catalog(tmp_path, monkeypatch):
+    """A card database on the disk that nobody has opened yet."""
+    from src.core.models import ApiCard
+    from src.services.ygo_api import ygo_service
+
+    cards = [ApiCard(id=1000 + n, name=f"Azure Knight {n}", type="Normal Monster", frameType="normal", desc="") for n in range(1, 20)]
+    file = tmp_path / "card_db.json"
+    file.write_text(json.dumps([one.model_dump(mode="json") for one in cards]), encoding="utf-8")
+    monkeypatch.setattr(ygo_service, "_get_db_file", lambda language="en": str(file))
+    for name in ("_cards_cache", "_cards_by_id"):
+        monkeypatch.setattr(ygo_service, name, {})
+    return ygo_service
+
+
+def by_number(number, label):
+    return {"item": {"kind": "card", "key": f"{1000 + number}/x{number}", "game": "yugioh", "label": label, "facets": {},
+                     "info": {"set_code": f"TS-{number}", "rarity": "Rare"}}, "quantity": 1, "amount": "3.00"}
+
+
+def numbered(world):
+    """An entry from before: written while no catalog was there, so that the number stands for the name everywhere."""
+    from src.services.ledger.service import TransactionInput
+
+    return world.ledger.record(TransactionInput(type="buy", date="2026-11-01", counterparty="Old", lines=[
+        {**by_number(4, "1004/x4"), "label": "1004"}])).result["id"]
+
+
+@pytest.mark.parametrize("path", ["/money/entries", "/ledger/results?group_by=item", "/ledger/items/card:1004/x4", "/ledger/transactions",
+                                  "/ledger/lots", "/ledger/operations", "/undo?scope=ledger"])
+def test_the_first_answer_after_a_start_has_the_names(world, service, api, catalog, path):  # noqa: F811
+    old = numbered(world)
+    text = api("GET", path, scope="read").text
+    assert "Azure Knight 4" in text and '"1004' not in text.replace('"key":"1004', "").replace('card:1004', "") and "1x 1004" not in text
+    if path == "/money/entries":
+        assert entry(api, old)["line_list"][0]["label"] == "Azure Knight 4 TS-4"
+
+
+def test_a_new_entry_never_keeps_a_number_as_its_name(world, service, api, catalog):  # noqa: F811
+    made = record(api, "buy", {**by_number(5, ""), "label": "1005/x5"})
+    [saved] = [tx for tx in world.ledger.records("tx", Transaction).values() if tx.id == made["id"]]
+    assert (saved.lines[0].item.label, saved.lines[0].label) == ("Azure Knight 5 TS-5", "")
+    assert world.ledger.operations()[0]["summary"] == "Bought 1x Azure Knight 5 TS-5"
+    old = numbered(world)
+    ok(api("PUT", f"/money/entries/{old}", sent(entry(api, old), note="seen")))
+    assert world.ledger.get(old).lines[0].item.label == "Azure Knight 4 TS-4" and world.ledger.get(old).lines[0].label != "1004"
+
+
+def test_an_interrupted_sale_is_called_by_its_card(world, service, api, catalog, monkeypatch):  # noqa: F811
+    note = {"id": "co-1", "at": "2026-11-01T10:00:00Z", "summary": "Sold 1x 1002/v2-0 and 1 more", "collection": "main.json", "problem": "changed"}
+    monkeypatch.setattr(operations.operations, "pending", lambda: [])
+    assert ok(api("GET", "/operations/pending"))["operations"] == [] and not catalog._cards_cache  # nothing to name, nothing to load
+    monkeypatch.setattr(operations.operations, "pending", lambda: [note])
+    assert ok(api("GET", "/operations/pending"))["operations"][0]["summary"] == "Sold 1x Azure Knight 2 and 1 more"
+
+
+@pytest.mark.parametrize("said, shown", [("Bought 2x 1003 TS-3", "Bought 2x Azure Knight 3 TS-3"), ("Undo: Sold 1x 1002/v2-0", "Undo: Sold 1x Azure Knight 2"),
+                                         ("Corrected: Bought 3x 7 Colored Fish", "Corrected: Bought 3x 7 Colored Fish"), ("Added product 2026/10 Box", "Added product 2026/10 Box"),
+                                         ("Bought 1x 9999/v1", "Bought 1x 9999/v1")])
+def test_a_summary_names_its_cards(catalog, said, shown):
+    from src.services.sealed.items import named_text
+
+    asyncio.run(catalog.load_card_database())
+    assert named_text(said) == shown
+
+
+def test_without_a_catalog_the_entries_are_there_all_the_same(world, service, api, catalog, monkeypatch):  # noqa: F811
+    numbered(world)
+    monkeypatch.setattr(catalog, "load_card_database", lambda *_: 1 / 0)
+    assert listed(api)["entries"][0]["first"]["label"].startswith("1004")
+
+
+def test_an_old_order_without_items_is_corrected_without_any(service, api):  # noqa: F811
+    seen = entry(api, "empty")
+    changed = ok(api("PUT", "/money/entries/empty", sent(seen, counterparty="Corner Shop", note="Paid in cash", received_on="2026-10-09"), revision=seen["revision"]))
+    after = entry(api, "empty")
+    assert changed["entry"] == after and after["state"] == "no_date" and after["transaction_id"] is None and after["revision"] != seen["revision"]
+    assert (after["counterparty"], after["note"], after["received_on"], after["total"]) == ("Corner Shop", "Paid in cash", "2026-10-09", "7.50")
+    assert (after["platform"], after["reference"], after["date"]) == (seen["platform"], seen["reference"], seen["date"])
+    late = api("PUT", "/money/entries/empty", sent(seen, note="late"), revision=seen["revision"])
+    assert late.status_code == 409 and late.json()["detail"]["code"] == "revision_changed"
+    costs = ok(api("PUT", "/money/entries/empty", sent(after, extras=[{"kind": "shipping", "amount": "1.20", "note": ""}], stated_total="8.00", platform="eBay")))
+    assert (costs["entry"]["postage"], costs["entry"]["total"], costs["entry"]["platform"]) == ("1.20", "8.00", "other") and "eBay" in costs["warnings"][0]
+    refused = api("PUT", "/money/entries/empty", sent(after, extras=[{"kind": "discount", "amount": "1.00", "note": ""}]))
+    assert refused.status_code == 422 and "Add an item" in str(refused.json()["detail"])
+    for _ in range(2):
+        ok(api("POST", "/ledger/undo", {}))
+    assert entry(api, "empty") == seen
+    # With an item it counts, as before.
+    assert ok(api("PUT", "/money/entries/empty", sent(seen, lines=[line(1, 1, "7.50")])))["entry"]["state"] == "counted"
+
+
+def test_everything_else_needs_an_item(service, api):  # noqa: F811
+    bought = record(api, "buy", line(1, 1, "3.00"))
+    for entry_id in (bought["id"], "nodate", "plain"):
+        refused = api("PUT", f"/money/entries/{entry_id}", sent(entry(api, entry_id), lines=[], date="2026-11-01", received_on=None))
+        assert refused.status_code == 422 and refused.json()["detail"]["message"] == "Enter at least one item", entry_id
+    assert api("POST", "/ledger/transactions", {"type": "buy", "date": "2026-11-01", "lines": []}).status_code == 422
+
+
 def test_entries_follow_every_change_though_unchanged_orders_are_kept(service, api):  # noqa: F811
     """The list keeps what it made of an order until a record of it changes."""
     move(api)
     from src.services.purchase_orders import read
     from src.services.purchases_service import KIND, OrderRecord
-    from src.services.ledger.model import Transaction
 
     def fresh():
         ledger = service.ledger

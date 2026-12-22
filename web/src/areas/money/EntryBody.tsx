@@ -11,11 +11,11 @@ import { Loading } from "../../ui/Loading";
 import { Link } from "../../ui/Link";
 import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
-import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
-import { documentAddress, type EntryDetail, type EntryLine, entryQuery, reasonOf, useRemove } from "./data";
+import { documentAddress, type EntryDetail, type EntryLine, entryQuery, GONE, isGone, reasonOf, useRemove } from "./data";
 import { EntryForm } from "./EntryForm";
+import { MoneyNotSaved } from "./MoneyNotSaved";
 import { Arrived, Remove, Report } from "./Questions";
 import { useEntryPicture } from "./useEntryPicture";
 import { amount, copies, dayWords, isZero, lineWords, lookOf, number, REASONS, signed, some } from "./words";
@@ -25,16 +25,18 @@ const FIRST = 4;
 /** Everything about one entry: in the list, and on its own page. */
 export function EntryBody({ id, onGone }: { id: string; onGone: () => void }) {
   const { data, error, refetch } = useQuery(entryQuery(id));
-  if (data) return <Shown entry={data} onGone={onGone} />;
+  if (data) return <Shown entry={data} gone={isGone(error)} onGone={onGone} />;
   if (error) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This entry could not be loaded. {reasonOf(error)}</Note>;
   return <Loading lines={3} label="Loading the entry" />;
 }
 
-function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
+/** `gone`: deleted meanwhile. An open form stays until somebody has read that, with everything typed into it. */
+function Shown({ entry, gone, onGone }: { entry: EntryDetail; gone: boolean; onGone: () => void }) {
   const [all, setAll] = useState(false);
   const [asks, setAsks] = useState<"edit" | "remove" | "arrived" | "report">();
   const remove = useRemove(entry, onGone);
   const close = () => setAsks(undefined);
+  if (gone && asks === undefined) return <Note kind="warn" action={<Button small onClick={onGone}>OK</Button>}>{GONE}</Note>;
   const lines = entry.line_list;
   const shown = all || lines.length <= FIRST + 1 ? lines : lines.slice(0, FIRST);
   const isBuy = entry.type === "buy";
@@ -61,7 +63,7 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
           <Button small look="danger" busy={remove.busy} onClick={() => (isBuy ? setAsks("remove") : remove.run({ cards: false }))}>Delete</Button>
         </div>
       </div>
-      {!isBuy && <NotSavedNote change={remove} />}
+      {!isBuy && <MoneyNotSaved change={remove} onClose={onGone} />}
       {entry.note && <p className="money-note">{entry.note}</p>}
       {entry.used_by.length > 0 && (
         <Fold title={`Where these cards went (${number(entry.used_by.length)})`}>

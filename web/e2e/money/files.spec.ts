@@ -151,6 +151,22 @@ test("orders of the older list: shown, moved, taken back", async ({ page }) => {
   await expect(page.getByText(/older orders are not in Profit and loss yet/)).toBeVisible();
 });
 
+test("an older order without items is corrected without any; a new entry needs one", async ({ page }) => {
+  await signIn(page);
+  await scene(page, "old-orders");
+  await openSignedIn(page, "/money/purchases");
+  await row(page, "Fictional empty").click();
+  await button(page, "Edit").click();
+  const window = page.getByRole("dialog", { name: /Edit/ });
+  await window.getByLabel("Seller").fill("Fictional corner shop");
+  await window.getByRole("button", { name: "Add another item" }).click(); // tried, and taken away again
+  await window.getByRole("button", { name: "Remove", exact: true }).click();
+  await window.getByRole("button", { name: /^Save/ }).click();
+  await expect(message(page).getByText("Changes saved")).toBeVisible();
+  await expect(item(page, "Fictional corner shop")).toContainText("not counted");
+  await expect(item(page, "Fictional corner shop")).toContainText("7.50");
+});
+
 test("an order of the older list: its day, note, sealed line and document; it is changed and gets a date", async ({ page }) => {
   await signIn(page);
   await scene(page, "old-orders");

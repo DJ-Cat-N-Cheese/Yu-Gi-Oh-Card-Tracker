@@ -131,6 +131,18 @@ export const repairQuery = (choice: RepairChoice) => queryOptions({
   placeholderData: keepPreviousData,
 });
 
+/** The entry was deleted elsewhere: trying again cannot help, and what the page shows is loaded anew. */
+export const isGone = (error: unknown): boolean => error instanceof ApiError && error.status === 404;
+async function ofEntry<T>(answer: Promise<T>): Promise<T> {
+  try {
+    return await answer;
+  } catch (error) {
+    if (!(error instanceof ApiError) || !isGone(error)) throw error;
+    throw new ApiError(404, { code: "item_changed", detail: GONE }, error.answersKey ? new Headers({ "Idempotency-Replayed": "true" }) : undefined);
+  }
+}
+export const GONE = "This entry was deleted on another device.";
+
 const MONEY = ["purchases", "sealed", "collections"] as const;
 
 type Done = { operation_id?: string | null; warnings?: string[] };
@@ -157,7 +169,7 @@ export function useCorrect(id: string, onDone: () => void) {
   const client = useQueryClient();
   return useChange({
     send: ({ body, revision, again }: { body: EntryInput; revision: number | null; again: boolean }, once) =>
-      take(api.PUT("/api/v1/money/entries/{entry_id}", { params: { path: { entry_id: id }, query: { revision, allow_duplicate: again } }, body, headers: once })),
+      ofEntry(take(api.PUT("/api/v1/money/entries/{entry_id}", { params: { path: { entry_id: id }, query: { revision, allow_duplicate: again } }, body, headers: once }))),
     refreshes: MONEY,
     onSaved: (done) => {
       if (done) client.setQueryData(entryKey(id), done.entry);
@@ -171,7 +183,7 @@ export function useArrived(entry: Entry, onDone: () => void) {
   const client = useQueryClient();
   return useChange({
     send: (body: { received_on: string; lines: Record<string, number> }, once) =>
-      take(api.POST("/api/v1/money/entries/{entry_id}/arrived", { params: { path: { entry_id: entry.id } }, body, headers: once })),
+      ofEntry(take(api.POST("/api/v1/money/entries/{entry_id}/arrived", { params: { path: { entry_id: entry.id } }, body, headers: once }))),
     refreshes: MONEY,
     onSaved: (done, { lines }) => {
       sayMoney(client, `${copies(Object.values(lines).reduce((sum, one) => sum + one, 0))} arrived`, done);
@@ -184,7 +196,7 @@ export function useArrived(entry: Entry, onDone: () => void) {
 export function useReport(onDone: () => void) {
   const client = useQueryClient();
   return useChange({
-    send: ({ body }: { body: RecordInput; words: string }, once) => take(api.POST("/api/v1/ledger/transactions", { body, headers: once })),
+    send: ({ body }: { body: RecordInput; words: string }, once) => ofEntry(take(api.POST("/api/v1/ledger/transactions", { body, headers: once }))),
     refreshes: MONEY,
     onSaved: (done, { words }) => {
       sayMoney(client, words, done);
@@ -197,9 +209,9 @@ export function useRemove(entry: Entry, onDone: () => void) {
   const client = useQueryClient();
   const isOrder = entry.type === "buy";
   return useChange({
-    send: async ({ cards }: { cards: boolean }, once): Promise<Done> => isOrder
+    send: async ({ cards }: { cards: boolean }, once): Promise<Done> => ofEntry<Done>(isOrder
       ? take(api.DELETE("/api/v1/purchases/{order_id}", { params: { path: { order_id: entry.id }, query: { remove_cards: cards, release_sales: true } }, headers: once }))
-      : take(api.DELETE("/api/v1/ledger/transactions/{transaction_id}", { params: { path: { transaction_id: entry.id } }, headers: once })),
+      : take(api.DELETE("/api/v1/ledger/transactions/{transaction_id}", { params: { path: { transaction_id: entry.id } }, headers: once }))),
     refreshes: MONEY,
     onSaved: (done) => {
       sayMoney(client, `Deleted: ${titleOf(entry)}`, done);

@@ -179,7 +179,8 @@ export interface Figure { value: string | null | undefined; marks: string[] }
  * what is on the way or waits for a price, and what has no known cost and so earned nothing yet. With these every line
  * adds up. Empty if a figure is not known.
  */
-export function besides(line: Result): { cents: number; words: string }[] {
+interface Part { cents: number; words: string }
+export function besides(line: Result): Part[] {
   const names = ["cost", "money_in", "of_which_refunds", "lost_result", "lost_cost", "sold_cost", "realized", "held_value", "held_cost_unpriced", "held_value_unknown_cost", "on_the_way_cost", "unassigned_cost"] as const;
   const cents = Object.fromEntries(names.map((name) => [name, centsOf(line[name]) ?? 0])) as Record<(typeof names)[number], number>;
   const result = centsOf(line.result);
@@ -195,6 +196,18 @@ export function besides(line: Result): { cents: number; words: string }[] {
   const whole = sold + cents.held_value - cents.cost + parts.reduce((all, part) => all + part.cents, 0);
   return whole === result ? parts : []; // never an addition that is wrong
 }
+
+/** The same for the cards of one collection: what makes the difference another one than "worth today, less cost". */
+export function besidesHeld(line: Result): Part[] {
+  const [cost, value, difference] = [line.held_cost, line.held_value, line.unrealized].map((one) => centsOf(one));
+  if (cost === undefined || value === undefined || difference === undefined) return [];
+  const parts = [
+    { cents: centsOf(line.held_cost_unpriced) ?? 0, words: "paid for what has no price today" },
+    { cents: -(centsOf(line.held_value_unknown_cost) ?? 0), words: "without a known cost" },
+  ].filter((part) => part.cents !== 0);
+  return value - cost + parts.reduce((all, part) => all + part.cents, 0) === difference ? parts : [];
+}
+export const partWords = (part: Part): string => `${signed(textOf(part.cents))} ${part.words}`;
 
 const mark = (count: number, words: string) => (count > 0 ? [`${number(count)} ${words}`] : []);
 const figure = (value: string | null | undefined, marks: string[]): Figure => ({ value, marks: value === null ? [] : marks });
@@ -219,10 +232,11 @@ export function figuresOf(line: Result, scope: Scope): [Figure, Figure, Figure] 
   const estimated = line.estimated ? ["estimated"] : [];
   if (scope === "held") {
     const cost = known(line.held_cost, unknown.copies_held);
+    const beside = isUnpriced ? [] : besidesHeld(line);
     return [
       figure(cost, mark(unknown.copies_held, "without a cost")),
       figure(held, mark(unknown.value_held, "without a price today")),
-      figure(cost === null || isUnpriced ? null : line.unrealized, [...(unknown.copies_held + unknown.value_held > 0 ? ["not complete"] : []), ...estimated]),
+      figure(cost === null || isUnpriced ? null : line.unrealized, [...(unknown.copies_held + unknown.value_held > 0 ? ["not complete"] : []), ...estimated, ...beside.map(partWords)]),
     ];
   }
   const costless = Math.max(unknown.money_out, unknown.copies_held + unknown.copies_sold + unknown.copies_gone);
@@ -234,6 +248,6 @@ export function figuresOf(line: Result, scope: Scope): [Figure, Figure, Figure] 
   return [
     figure(paid, mark(costless, "without a cost")),
     figure(now, [...mark(unknown.value_held, "without a price today"), ...rate]),
-    figure(isUnpriced || paid === null || now === null ? null : line.result, [...(line.provisional ? ["so far"] : []), ...(isPartial ? ["not complete"] : []), ...estimated, ...besides(line).map((part) => `${signed(textOf(part.cents))} ${part.words}`)]),
+    figure(isUnpriced || paid === null || now === null ? null : line.result, [...(line.provisional ? ["so far"] : []), ...(isPartial ? ["not complete"] : []), ...estimated, ...besides(line).map(partWords)]),
   ];
 }

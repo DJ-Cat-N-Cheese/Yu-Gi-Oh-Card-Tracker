@@ -137,6 +137,7 @@ def _old_orders() -> None:
         order("sealed", {"kind": "sealed", "product_name": "Fictional Booster Box", "quantity": 2, "unit_price": 45.0, "language": "EN"}, one(3, 1, 2.0), total=None),
         order("unknown", one(4, 2, 0.0), one(5, 1, 1.0), shipping=1.0, total=5.0),
         order("nodate", one(8, 1, 4.0), order_date=None, total=4.0),
+        order("empty", total=7.5),
         order("undone", one(9, 2, 1.0, added_to_collection=False), status="undone", total=2.0),
         order("dollar", one(10, 1, 6.0), currency="USD"),
         order("elsewhere", one(299, 1, 3.0), total=3.0),

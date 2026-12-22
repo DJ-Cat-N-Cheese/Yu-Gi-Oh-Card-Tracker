@@ -8,7 +8,7 @@ from typing import List, Literal, Optional, Union
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api.ledger_common import IdempotencyKey, _error, call, change_fields, ledger_router
+from src.api.ledger_common import NAMES, IdempotencyKey, _error, call, change_fields, ledger_router
 from src.api.ledger_views import ItemResultsOut, MonthOut, OpeningAmountOut, OpeningAmountSaved, OverlapOut, ResultLineOut, ResultsOut, eur
 from src.core.persistence import CollectionFile
 from src.services import results_service as results
@@ -16,6 +16,7 @@ from src.services.ledger.results import GroupBy, ResultLine
 from src.services.ledger.service import Amount
 
 router = ledger_router("ledger")
+router.dependencies.extend(NAMES)
 Collections = Query(None, alias="collection", max_length=200, description="Collection file to count; can be given several times. Default: all")
 
 
