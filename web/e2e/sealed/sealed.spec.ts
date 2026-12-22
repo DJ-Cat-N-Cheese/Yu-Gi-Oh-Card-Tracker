@@ -35,6 +35,7 @@ test("from a new product to the result: added, opened, scanned, finished", async
   await expectAccessible(page, "[role=dialog]");
   await expectNoSidewaysScroll(page);
   await dialog(page).getByRole("button", { name: "Add", exact: true }).click();
+  await expect(dialog(page)).toHaveCount(0); // half faded out, its texts have too little contrast
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   await expectAccessible(page);
 
