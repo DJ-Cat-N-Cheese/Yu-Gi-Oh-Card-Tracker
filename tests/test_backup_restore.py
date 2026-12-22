@@ -6,6 +6,7 @@ import zipfile
 
 import pytest
 
+from src.core import work_done
 from src.services import backup_service as bs
 
 
@@ -151,6 +152,23 @@ def test_merge_adds_missing_files_and_reports_conflicts(instance, tmp_path):
     assert report["plan"]["conflicts"] == ["collections/Main.json"]
     assert json.load(open(target / "collections" / "Main.json"))["cards"][0]["card_id"] == 5
     assert (target / "decks" / "Folder" / "Blue.ydk").exists()
+
+
+def test_a_merge_that_fails_in_the_middle_is_known_as_partly_saved(instance, tmp_path, monkeypatch):
+    bundle = tmp_path / "b.zip"
+    bs.export_bundle(str(bundle), str(instance))
+    extract, done = bs._extract_verified, []
+
+    def fail_at_the_second(archive, item, target):
+        if done:
+            raise bs.BackupError("damaged")
+        done.append(item)
+        extract(archive, item, target)
+
+    monkeypatch.setattr(bs, "_extract_verified", fail_at_the_second)
+    with work_done.watch() as work, pytest.raises(bs.BackupError):
+        bs.restore_bundle(str(bundle), str(tmp_path / "t" / "data"), mode="merge", convert_legacy=False)
+    assert work.saved
 
 
 def _rewrite(bundle, out, change):

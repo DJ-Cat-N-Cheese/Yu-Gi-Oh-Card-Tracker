@@ -27,6 +27,8 @@ import zipfile
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
+from src.core import work_done
+
 logger = logging.getLogger(__name__)
 
 FORMAT_VERSION = 1
@@ -527,6 +529,7 @@ def restore_bundle(bundle_path: str, data_dir: str = "data", mode: str = "replac
                 if path_key(item["path"]) in local_keys:
                     continue
                 _extract_verified(bundle, item, os.path.join(data_dir, *item["path"].split("/")))
+                work_done.note_saved()  # a later file can still fail
                 report["restored_files"] += 1
                 report["restored_bytes"] += item["size"]
         else:
