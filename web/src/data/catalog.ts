@@ -121,10 +121,30 @@ function join(sources: Sources): Library {
   return last.library;
 }
 
+type CatalogParts = Pick<Sources, "cards" | "printings" | "prices">;
+
+/**
+ * The parts of a new catalog come one after the other. Until all are there, the last whole one stays with its prices:
+ * a page that went away for that time would lose what is typed on it. Prices that failed are not waited for.
+ */
+export function wholeCatalog(before: CatalogParts | undefined, { cards, printings, prices }: Partial<CatalogParts>): CatalogParts | undefined {
+  const fits = (catalog: Sources["printings"]) => prices === "failed" || prices?.catalog === catalog.version;
+  if (cards && printings && cards.version === printings.version) {
+    const same = before?.cards === cards && before.printings === printings;
+    if (fits(printings)) return same && before.prices === prices ? before : { cards, printings, prices };
+    if (!before) return { cards, printings, prices: undefined };
+  }
+  return before;
+}
+
+let whole: CatalogParts | undefined;
+const nowWhole = (parts: Partial<CatalogParts>) => (whole = wholeCatalog(whole, parts));
+
 function useJoined({ cards, printings, vocabulary, prices, collection, complete }: Parts): Library | undefined {
   return useMemo(() => {
-    if (!cards || !printings || !vocabulary || !complete || cards.version !== printings.version) return undefined;
-    return join({ cards, printings, vocabulary, prices, collection });
+    const catalog = nowWhole({ cards, printings, prices });
+    if (!catalog || !vocabulary || !complete) return undefined;
+    return join({ ...catalog, vocabulary, collection });
   }, [cards, printings, vocabulary, prices, collection, complete]);
 }
 

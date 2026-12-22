@@ -1,14 +1,14 @@
 import "./card.css";
 
-import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useState } from "react";
 import { useParams, useSearchParams } from "react-router";
 
-import { messageOf } from "../../api/errors";
-import { cardPicture, printingParams } from "../../data/addresses";
-import { manifestQuery, textsQuery } from "../../data/catalog";
+import { ApiError, messageOf } from "../../api/errors";
+import { cardPicture, printingId } from "../../data/addresses";
+import { refreshAfterVersionChange, textsQuery } from "../../data/catalog";
 import { openPrinting, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
-import { copiesOf, entryOf, groupOf, type Library, printingName, printingPrice } from "../../data/library";
+import { copiesOf, entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice } from "../../data/library";
 import { useUndoEntry } from "../../data/lastUndo";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { Button, ButtonLink } from "../../ui/Button";
@@ -23,6 +23,7 @@ import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { List, Row, Thumb } from "../../ui/Row";
 import { Tabs } from "../../ui/Tabs";
+import { useAddressTab } from "../../ui/useAddressTab";
 import { VirtualList } from "../../ui/Virtual";
 import { AddCopyDialog } from "./AddCopyDialog";
 import { CopyRow } from "./CopyRow";
@@ -58,7 +59,7 @@ export function Component() {
   }
   return (
     <CardView
-      key={card}
+      key={library.cards.id[card]}
       library={library}
       card={card}
       file={open.file ?? undefined}
@@ -67,7 +68,7 @@ export function Component() {
   );
 }
 
-type Tab = "copies" | "printings" | "text";
+const TABS = ["copies", "printings", "text"] as const;
 
 function CardView({ library, card, file, problem }: { library: Library; card: number; file: string | undefined; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
@@ -76,19 +77,27 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const undo = useUndoEntry();
   const code = params.get("code");
   const image = params.get("image");
-  const printing = openPrinting(library, card, code ? { code, rarity: params.get("rarity") ?? "", image: image ? Number(image) : null } : undefined);
-  const isChosen = printing >= 0 && params.get("by") !== "card" && `${printingParams(printingName(library, printing))}` === `${params}`;
-  const show = (next: number) => setParams(printingParams(printingName(library, next)), { replace: true, preventScrollReset: true });
+  const wanted = code ? { code, rarity: params.get("rarity") ?? "", image: image ? Number(image) : null } : undefined;
+  const printing = openPrinting(library, card, wanted);
+  const id = printing < 0 ? "" : idOfPrinting(library, printing);
+  const isChosen = wanted !== undefined && params.get("by") !== "card" && id === printingId(wanted);
+  const show = (next: number) =>
+    setParams((before) => {
+      const address = new URLSearchParams(idOfPrinting(library, next));
+      const open = before.get("tab");
+      if (open) address.set("tab", open);
+      return address;
+    }, { replace: true, preventScrollReset: true });
 
   const name = cards.name[card]!;
   const stacks = stacksOfCard(library, card).filter((stack) => library.stacks.quantity[stack]! > 0);
   const copies = stacks.reduce((sum, stack) => sum + library.stacks.quantity[stack]!, 0);
   const all = groupOf(library.printingsOfCard, card);
-  const [tab, setTab] = useState<Tab>(copies > 0 ? "copies" : "printings");
+  const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
   return (
     <Page
       title={name}
-      beside={<CardPicture key={printing} library={library} card={card} printing={printing} />}
+      beside={<CardPicture key={id} library={library} card={card} printing={printing} />}
       intro={<Facts library={library} card={card} />}
     >
       {printing >= 0 && (
@@ -123,11 +132,11 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
             ),
           },
           { value: "printings", label: `Printings ${all.length.toLocaleString("en-US")}`, content: <Printings library={library} card={card} all={all} onOpen={show} /> },
-          { value: "text", label: "Card text", content: <CardText card={card} /> },
+          { value: "text", label: "Card text", content: <CardText library={library} card={card} /> },
         ]}
       />
-      {printing >= 0 && <Prices key={printing} library={library} card={card} printing={printing} />}
-      {file && printing >= 0 && <AddCopyDialog open={adding} onClose={() => setAdding(false)} library={library} file={file} card={card} printing={isChosen ? printing : undefined} />}
+      {printing >= 0 && <Prices key={id} library={library} card={card} printing={printing} />}
+      {file && printing >= 0 && <AddCopyDialog open={adding} onClose={() => setAdding(false)} library={library} file={file} card={card} printing={isChosen ? id : undefined} />}
     </Page>
   );
 }
@@ -197,7 +206,7 @@ function Printings({ library, card, all, onOpen }: { library: Library; card: num
         const copies = copiesOf(library, printing);
         return (
           <Row
-            key={printing}
+            key={`${row} ${idOfPrinting(library, printing)}`}
             title={<>{printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
             detail={[sets[printings.set[printing]!]!.name, copies > 0 && counted(copies, "copy")].filter(Boolean).join(" · ")}
             before={<Thumb picture={image === undefined ? undefined : cardPicture(image)} />}
@@ -210,10 +219,13 @@ function Printings({ library, card, all, onOpen }: { library: Library; card: num
   );
 }
 
-function CardText({ card }: { card: number }) {
-  const version = useQuery(manifestQuery).data?.catalog.version;
-  const { data, error, refetch } = useQuery({ ...textsQuery(version ?? ""), enabled: version !== undefined });
-  if (error && !data) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
+/** Texts stand in the order of the cards, so they have to be of the same catalog as `library`. */
+function CardText({ library, card }: { library: Library; card: number }) {
+  const client = useQueryClient();
+  const { data, error, refetch } = useQuery(textsQuery(library.version));
+  useEffect(() => refreshAfterVersionChange(client, error), [client, error]);
+  const isOld = error instanceof ApiError && error.code === "version_changed"; // the new catalog is on its way
+  if (error && !data && !isOld) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>{messageOf(error)}</Note>;
   if (!data) return <Loading lines={4} label="Loading the text" />;
   return <p className="card-text">{data.text[card] || "There is no text for this card."}</p>;
 }

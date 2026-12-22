@@ -1,12 +1,13 @@
 import { type ReactNode, useState } from "react";
 
+import { useClosesOnBack } from "./back";
 import { Button } from "./Button";
 import { useOverlays } from "./overlays/load";
 import { currentOpener } from "./overlays/opener";
 
 export interface DialogProps {
   open: boolean;
-  /** Called by the close button, Esc, a press outside, and dragging the sheet down. */
+  /** Called by the close button, Esc, the back button, a press outside, and dragging the sheet down. */
   onClose: () => void;
   title: string;
   children: ReactNode;
@@ -27,6 +28,7 @@ export function Dialog({ open, onClose, ...rest }: DialogProps) {
     setShown(true);
     setOpener(currentOpener());
   }
+  useClosesOnBack(open, onClose);
   const { module: parts, failed } = useOverlays(shown);
 
   if (!shown) return null;

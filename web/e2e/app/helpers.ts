@@ -94,3 +94,10 @@ export async function expectAccessible(page: Page, part = "html"): Promise<void>
 }
 
 export const isPhone = (page: Page): boolean => (page.viewportSize()?.width ?? 0) < 700;
+
+/** For an answer that comes when the test says so. */
+export function later(): { promise: Promise<void>; resolve: () => void } {
+  const waiting: { resolve?: () => void } = {};
+  const promise = new Promise<void>((resolve) => (waiting.resolve = resolve));
+  return { promise, resolve: () => waiting.resolve?.() };
+}

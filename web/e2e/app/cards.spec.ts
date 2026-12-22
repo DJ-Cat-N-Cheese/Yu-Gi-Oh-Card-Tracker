@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { change, expectAccessible, expectNoSidewaysScroll, openSignedIn, ownCollection, type TestCopy } from "./helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, later, openSignedIn, ownCollection, type TestCopy } from "./helpers";
 
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
 const WIZARD: TestCopy = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", language: "EN", condition: "Near Mint", first_edition: false };
@@ -11,11 +11,6 @@ const open = async (page: Page) => {
   await openSignedIn(page, "/cards/1024");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Azure Wizard 24");
 };
-function later(): { promise: Promise<void>; resolve: () => void } {
-  const waiting: { resolve?: () => void } = {};
-  const promise = new Promise<void>((resolve) => (waiting.resolve = resolve));
-  return { promise, resolve: () => waiting.resolve?.() };
-}
 
 test.describe("Collection", () => {
   test("shows what is owned, with marks and both numbers", async ({ page }) => {
