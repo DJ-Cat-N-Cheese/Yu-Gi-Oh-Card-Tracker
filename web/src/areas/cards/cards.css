@@ -4,6 +4,13 @@
 .cards-bar > .chips { flex: 1 1 300px; }
 .cards-top-bone { width: 435px; max-width: 100%; height: calc(var(--h-s) + 6px); border-radius: 23px; }
 .cards-bar-bone { height: var(--h-field); border-radius: 23px; }
+/* A wide font takes from the search field, so the filters stay on one line and nothing moves when the cards are there. */
+@media (min-width: 1300px) {
+  .cards-bar { flex-wrap: nowrap; }
+  .cards-bar > * { flex: none; }
+  .cards-bar > .input { flex: 0 1000 230px; min-width: 120px; }
+  .cards-bar > .chips { flex: 1 1 auto; }
+}
 /* The figures get a line of their own there, however long they are. */
 @media (max-width: 1199px) { .cards-top, .cards-top-bone { width: 100%; } }
 /* The filters get a line of their own, which scrolls if it has to, so the page keeps its height while it loads. */

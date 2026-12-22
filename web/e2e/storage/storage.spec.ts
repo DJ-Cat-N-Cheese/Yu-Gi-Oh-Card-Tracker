@@ -303,6 +303,23 @@ test("a refused move goes back, says so, and the next ones are saved all the sam
   await expect(slot(page, "P1-S5").locator("img")).toHaveCount(0);
 });
 
+test("that a move was refused is still said after the next one", async ({ page }) => {
+  const file = await stored(page, "Said", [BINDER], [{ copy: copies[23]!, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }]);
+  await openSignedIn(page, "/storage/Blue");
+  await page.route("**/batch?*", (route) => route.fulfill({ status: 409, json: { detail: "Somebody else has this card", code: "conflict" } }), { times: 1 });
+  await button(page, "Move").click();
+  await slot(page, "P1-S1").getByRole("button").click();
+  await slot(page, "P1-S5").getByRole("button").click();
+  const note = page.locator("main").getByText("Not saved. Somebody else has this card");
+  await expect(note).toBeVisible();
+  await expect(toast(page, "Not saved. Somebody else has this card")).toHaveCount(0); // not twice
+  await slot(page, "P1-S2").getByRole("button").click();
+  await slot(page, "P1-S6").getByRole("button").click();
+  await expect(toast(page, "Not saved. Somebody else has this card")).toBeVisible();
+  await expect(note).toHaveCount(0);
+  await expect.poll(async () => (await places(page, file)).map((line) => line.split(" ").at(-2)).toSorted()).toEqual(["P1-S1", "P1-S6"]);
+});
+
 test("a copy in another condition is not put into the slot without a question; a full binder offers no free slots", async ({ page }) => {
   const played = { ...copies[1]!, condition: "Played" };
   const file = await stored(page, "Kinds", [{ ...BINDER, pages: 1, rows: 1, cols: 2 }], [
