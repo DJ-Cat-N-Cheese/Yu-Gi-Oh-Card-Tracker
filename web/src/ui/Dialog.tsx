@@ -4,6 +4,7 @@ import { useClosesOnBack } from "./back";
 import { Button } from "./Button";
 import { useOverlays } from "./overlays/load";
 import { currentOpener } from "./overlays/opener";
+import { reloadPage } from "./reloadPage";
 
 export interface DialogProps {
   open: boolean;
@@ -56,7 +57,7 @@ export function Waiting({ title, failed, onClose }: { title: string; failed: boo
             <b>This part could not be loaded</b>
             <p>OpenYuGi was updated, or the connection was lost.</p>
             <Button onClick={onClose}>Close</Button>
-            <Button look="main" onClick={() => window.location.reload()}>
+            <Button look="main" onClick={() => void reloadPage()}>
               Reload the page
             </Button>
           </>
