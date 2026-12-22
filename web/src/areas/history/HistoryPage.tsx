@@ -6,9 +6,11 @@ import { Navigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
+import { useChoice } from "../../data/choice";
 import { useOpenCollection } from "../../data/openCollection";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips } from "../../ui/Chip";
+import { Switch } from "../../ui/Field";
 import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
 import { Bone, LoadingRows } from "../../ui/Loading";
@@ -17,21 +19,25 @@ import { Empty, Page } from "../../ui/Page";
 import { useAddress } from "../../ui/useAddress";
 import { type EventFilter, eventsQuery, FILTERS, LOG_FILTERS, weeksQuery } from "./data";
 import { EventWindow } from "./EventWindow";
-import { byDay, cardsOf, dayWords, detailOf, type Entry, figuresOf, folded, iconOf, picturesOf, titleOf } from "./words";
+import { Sum } from "./Sum";
+import { byDay, dayWords, detailOf, type Entry, folded, hiddenWords, iconOf, partsOf, picturesOf, titleOf } from "./words";
 
 const NAMES: Record<EventFilter, string> = {
-  added: "Added", removed: "Removed", moved: "Moved", bought: "Bought", sold: "Sold", opened: "Opened", decks: "Decks", updates: "Updates",
+  added: "Added", removed: "Removed", moved: "Moved", changed: "Changed", bought: "Bought", sold: "Sold", opened: "Opened", banlists: "Ban lists", decks: "Decks", updates: "Updates",
 };
 const PICTURES = 8;
 
-/** What happened when, shown with the cards. */
+/** Which cards came, went and moved, and when. The rest only with the switch. */
 export function Component() {
   const [params, setParams] = useAddress();
   const { file, error: noCollection } = useOpenCollection();
   const kind = FILTERS.find((one) => one === params.get("show"));
-  const events = useInfiniteQuery(eventsQuery(noCollection ? null : file, kind));
+  const [everything, setEverything] = useChoice("history.everything", false);
+  const events = useInfiniteQuery(eventsQuery(noCollection ? null : file, kind, everything));
   const [open, setOpen] = useState<Entry>();
   const days = useMemo(() => byDay(folded(events.data?.pages.flatMap((page) => page.events) ?? [])), [events.data]);
+
+  const hidden = kind || everything ? "" : hiddenWords(events.data?.pages.map((page) => page.hidden) ?? []);
 
   // An address of the old page: its filters are those of the full log.
   if ([...LOG_FILTERS, "q"].some((name) => params.has(name))) return <Navigate to={`/history/log?${params}`} replace />;
@@ -42,10 +48,12 @@ export function Component() {
       <Weeks file={noCollection ? null : file} />
       <div className="history-filters">
         <Chips label="Show">
-          <Chip on={kind === undefined} onChange={() => show(undefined)}>Everything</Chip>
-          {FILTERS.map((one) => <Chip key={one} on={kind === one} onChange={(on) => show(on ? one : undefined)}>{NAMES[one]}</Chip>)}
+          <Chip on={kind === undefined} onChange={() => show(undefined)}>All</Chip>
+          {FILTERS.filter((one) => one !== "updates" || everything || kind === one).map((one) => <Chip key={one} on={kind === one} onChange={(on) => show(on ? one : undefined)}>{NAMES[one]}</Chip>)}
         </Chips>
+        <Switch label="Show everything" checked={everything} onChange={({ target }) => setEverything(target.checked)} />
       </div>
+      {hidden && days.length > 0 && <p className="small history-hidden">{hidden}</p>}
       {events.data
         ? days.length > 0
           ? (
@@ -62,8 +70,10 @@ export function Component() {
             </div>
           )
           : kind
-            ? <Empty icon="history" title={`Nothing under ${NAMES[kind]} yet`} action={<Button look="main" onClick={() => show(undefined)}>Show everything</Button>} />
-            : <Empty icon="history" title="Nothing has happened yet" action={<ButtonLink look="main" to="/scan">Add cards</ButtonLink>}>Every card you add, move or sell stands here, and can be undone.</Empty>
+            ? <Empty icon="history" title={`Nothing under ${NAMES[kind]} yet`} action={<Button look="main" onClick={() => show(undefined)}>Show all</Button>} />
+            : hidden
+              ? <Empty icon="history" title="No card was added, removed or moved yet" action={<ButtonLink look="main" to="/scan">Add cards</ButtonLink>}>{hidden}</Empty>
+              : <Empty icon="history" title="Nothing has happened yet" action={<ButtonLink look="main" to="/scan">Add cards</ButtonLink>}>Every card you add, move or sell stands here, and can be undone.</Empty>
         : events.error
           ? <Empty icon="warning" title="The history could not be loaded" action={<Button look="main" onClick={() => void events.refetch()}>Try again</Button>}>Nothing is lost. {messageOf(events.error)}</Empty>
           : <LoadingRows label="Loading the history" />}
@@ -110,29 +120,32 @@ function Weeks({ file }: { file: string | null | undefined }) {
 }
 
 function EntryRow({ entry, file, onOpen }: { entry: Entry; file: string | null | undefined; onOpen: () => void }) {
-  const { added, removed } = figuresOf(entry);
-  const pictures = picturesOf(entry);
-  const more = cardsOf(entry).length > 0 ? Math.max(entry.length === 1 ? entry[0].card_count : 0, pictures.length) - PICTURES : 0;
+  const parts = partsOf(entry, PICTURES);
+  const decks = parts.length === 0 ? picturesOf(entry) : [];
   return (
     <li className={entry[0].undone ? "history-entry history-entry--undone" : "history-entry"}>
       <span className="history-icon"><Icon name={iconOf(entry)} /></span>
       <div>
         <h3><button type="button" aria-haspopup="dialog" onClick={onOpen}>{titleOf(entry)}</button></h3>
         <p className="small">{detailOf(entry, file)}</p>
-        {pictures.length > 0 && (
-          <div className="history-strip" aria-hidden="true">
-            {pictures.slice(0, PICTURES).map(({ key, picture, name }) => <Picture key={key} picture={picture} name={name} />)}
-            {more > 0 && <span>+{more}</span>}
+        {parts.map(({ change, copies, pictures, more }) => (
+          <div key={change} className={`history-part history-part--${change}`}>
+            <Sum change={change} copies={copies} />
+            {pictures.length > 0 && <Strip pictures={pictures} more={more} />}
           </div>
-        )}
+        ))}
+        {decks.length > 0 && <Strip pictures={decks.slice(0, PICTURES)} more={0} />}
       </div>
-      {(added > 0 || removed > 0) && (
-        <b className="history-figure">
-          {added > 0 && <span>+{added.toLocaleString("en-US")}</span>}
-          {removed > 0 && <span className="history-less">−{removed.toLocaleString("en-US")}</span>}
-        </b>
-      )}
     </li>
+  );
+}
+
+function Strip({ pictures, more }: { pictures: { key: string; picture: number; name: string }[]; more: number }) {
+  return (
+    <div className="history-strip" aria-hidden="true">
+      {pictures.map(({ key, picture, name }) => <Picture key={key} picture={picture} name={name} />)}
+      {more > 0 && <span>+{more.toLocaleString("en-US")}</span>}
+    </div>
   );
 }
 

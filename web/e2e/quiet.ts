@@ -20,7 +20,8 @@ async function quiet(context: BrowserContext): Promise<BrowserContext> {
 export const test = base.extend<object, { browser: Browser }>({
   page: async ({ page }, run) => {
     await run(page);
-    await page.unrouteAll({ behavior: "ignoreErrors" }); // an answer still on its way would count as an error of no test
+    // An answer still on its way would count as an error of no test. A page that its test closed has none.
+    if (!page.isClosed()) await page.unrouteAll({ behavior: "ignoreErrors" });
   },
   browser: [
     async ({ browser }, use) => {

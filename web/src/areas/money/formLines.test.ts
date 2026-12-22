@@ -2,7 +2,7 @@ import { expect, test } from "vitest";
 
 import type { EntryDetail, EntryInput } from "./data";
 
-import { differences, inputOf, newLine, sourcesFor, type Stack, takeFrom, totalOf } from "./formLines";
+import { differences, inputOf, momentsOf, newLine, sourcesFor, standsForPaid, type Stack, takeFrom, totalOf } from "./formLines";
 
 const stack = (quantity: number, storage: string | null): Stack => ({ quantity, storage, condition: "Near Mint", language: "EN", first_edition: false, position: null });
 
@@ -35,4 +35,24 @@ test("two states of an entry: only what differs, in words", () => {
     { label: "Date", now: "2 Nov 2026", mine: "1 Nov 2026" }, { label: "Items", now: "1 copy, Sleeves, $5.00", mine: "1 copy, Sleeves, price not known" },
     { label: "Postage", now: "", mine: "$1.80" }, { label: "Notes", now: "", mine: "Mine" },
   ]);
+});
+
+test("the days of the way are sent only if one of them changed, and a day that stays keeps the time of the document", () => {
+  const before = { ordered: "2026-11-03T14:02", paid: "2026-11-04T09:15", sent: null, arrived: null, tracking: null, days_until_sent: null, days_in_transit: null };
+  const same = { own: "2026-11-03", beside: "2026-11-04", sent: null, received: null, tracking: "" };
+  expect(momentsOf(before, "2026-11-03", same)).toEqual({});
+  expect(momentsOf(before, "2026-11-03", { ...same, sent: "2026-11-05", tracking: "RX1" })).toEqual({ moments: { ordered: "2026-11-03T14:02", paid: "2026-11-04T09:15", sent: "2026-11-05", arrived: null, tracking: "RX1" } });
+  expect(momentsOf(before, "2026-11-03", { ...same, beside: null })).toEqual({ moments: { ordered: "2026-11-03T14:02", paid: null, sent: null, arrived: null, tracking: null } });
+  expect(momentsOf(before, "2026-11-03", { ...same, own: "2026-11-02", beside: "2026-11-06" }).moments).toMatchObject({ ordered: "2026-11-02", paid: "2026-11-06" });
+});
+
+test("where the day of the entry is the one of the payment, the other field is the day of the order", () => {
+  const before = { ordered: "2026-11-02", paid: "2026-11-03T09:15", sent: null, arrived: null, tracking: null, days_until_sent: null, days_in_transit: null };
+  expect(standsForPaid(before, "2026-11-03")).toBe(true);
+  expect(momentsOf(before, "2026-11-03", { own: "2026-11-03", beside: "2026-11-01", sent: null, received: null, tracking: "" }).moments).toMatchObject({ ordered: "2026-11-01", paid: "2026-11-03T09:15" });
+  const unknown = { ...before, ordered: null, paid: null };
+  expect(standsForPaid(unknown, "2026-11-03")).toBe(false);
+  const only = { own: "2026-11-03", beside: null, sent: "2026-11-05", received: null, tracking: "" };
+  expect(momentsOf(unknown, "2026-11-03", only).moments).toMatchObject({ ordered: null, sent: "2026-11-05" });
+  expect(momentsOf(unknown, "2026-11-03", { ...only, beside: "2026-11-04" }).moments).toMatchObject({ ordered: "2026-11-03", paid: "2026-11-04" });
 });

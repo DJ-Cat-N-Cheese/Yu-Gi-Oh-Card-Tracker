@@ -87,6 +87,7 @@ class CombinedOperation(ConflictError):
 
 
 ORDER_TIMES = "order_times"  # ``src/services/order_times.py``
+ORDER_CHANGES = "order_changes"  # ``src/services/changed_orders.py``
 COMBINED = "operation:"  # request ids of entries written as part of a combined operation
 
 
@@ -114,6 +115,7 @@ class ExtraInput(_Input):
                                        "buyer paid. A discount always lowers the price and a fee always costs you, "
                                        "whatever sign you send; the answer shows what was stored")
     note: str = ""
+    date: Optional[str] = Field(None, description="YYYY-MM-DD, if it was not paid with the rest. It is only shown: the money counts on the day of the entry")
 
 
 class TransactionInput(_Input):
@@ -655,6 +657,7 @@ class LedgerService:
                 raise ConflictError("cancel the opening instead, so that its cards are released")
             draft.remove("tx", transaction_id)
             draft.remove(ORDER_TIMES, transaction_id)
+            draft.remove(ORDER_CHANGES, transaction_id)
             return {"id": transaction_id}
 
         return self.run("void", change, summary=f"Removed transaction {transaction_id}", request_id=request_id,
@@ -719,7 +722,7 @@ class LedgerService:
             **self._rate(data, old, draft),
             lines=lines, platform=platform, reference=reference, counterparty=data.counterparty.strip(),
             note=data.note, next_line=next_line, created_at=old.created_at if old else "",
-            extras=[Extra(kind=e.kind, note=e.note, amount=self._extra_amount(e, data)) for e in data.extras])
+            extras=[Extra(kind=e.kind, note=e.note, date=e.date or None, amount=self._extra_amount(e, data)) for e in data.extras])
         missing = sum(1 for line in lines if line.amount is None)
         if data.type == "buy" and missing and any(e.amount for e in tx.extras):
             draft.warnings.append(f"The price of {missing} {'line is' if missing == 1 else 'lines are'} missing, so shipping, "

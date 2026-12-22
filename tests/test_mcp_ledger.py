@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from src.api import routes_purchases
 from src.services.sealed import events, openings, products
 from src.services import purchases_service as purchases_module
 from src.services import results_service, scan_into_opening
@@ -27,6 +28,7 @@ def agent(app_env, world, monkeypatch):  # noqa: F811
     monkeypatch.setattr(openings, "opening_service", world.openings)
     monkeypatch.setattr(events, "opening_events", events.OpeningEvents(world.ledger))
     monkeypatch.setattr(purchases_module, "purchases_service", PurchasesService(str(Path(world.path).parent.parent / "purchases"), world.ledger))
+    monkeypatch.setattr(routes_purchases, "purchases_service", purchases_module.purchases_service)
     monkeypatch.setattr(results_service, "results_service", results_service.ResultsService(world.ledger, world.store))
     monkeypatch.setattr(scan_into_opening, "opening_scanner", scan_into_opening.OpeningScanner(world.operations, world.openings))
     collection_with(world, {})
@@ -165,3 +167,14 @@ def test_the_box_of_a_parcel_can_arrive_after_its_cards(world, agent):  # noqa: 
     _data(agent("undo_apply", operation_id=rest["operation_id"]))
     lines = _data(agent("ledger_list", type="buy"))["transactions"][0]["lines"]
     assert {line["id"]: line["expected"] for line in lines} == {first: 0, second: 1} and copies(world) == before + 2
+
+
+def test_an_assistant_deletes_an_imported_order_with_its_cards(world, agent):  # noqa: F811
+    line = {"item": card(1).item().model_dump(), "quantity": 2, "amount": "1.00", "expected": 2, "link": {"into": "main.json", "import": "d-1"}}
+    order = _data(agent("ledger_record", transaction={"type": "buy", "date": "2026-12-01", "lines": [line]}, request_id="mine"))["transaction"]
+    before = copies(world)
+    _data(agent("ledger_receive", transaction_id=order["id"], received_on="2026-12-04", request_id="came"))
+    gone = _data(agent("ledger_remove", transaction_id=order["id"], with_cards=True, request_id="gone"))
+    assert gone["cards_removed"] == {"main.json": 2} and "2 of its cards" in gone["changed"] and copies(world) == before
+    _data(agent("undo_apply", operation_id=gone["operation_id"]))
+    assert copies(world) == before + 2

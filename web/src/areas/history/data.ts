@@ -4,15 +4,16 @@ import { api, take } from "../../api/client";
 import type { components } from "../../api/schema";
 import { weekStarts } from "./words";
 
-export const FILTERS = ["added", "removed", "moved", "bought", "sold", "opened", "decks", "updates"] as const;
+export const FILTERS = ["added", "removed", "moved", "changed", "bought", "sold", "opened", "banlists", "decks", "updates"] as const;
 export type EventFilter = (typeof FILTERS)[number];
 export type EventDetail = components["schemas"]["HistoryEventDetail"];
 
-export const eventsQuery = (collection: string | null | undefined, kind: EventFilter | undefined) =>
+/** Without a filter only what is about cards, unless `everything`; a filter always has all that it names. */
+export const eventsQuery = (collection: string | null | undefined, kind: EventFilter | undefined, everything: boolean) =>
   infiniteQueryOptions({
-    queryKey: ["history", "events", collection, kind],
+    queryKey: ["history", "events", collection, kind ?? (everything ? "everything" : "cards")],
     queryFn: ({ signal, pageParam }) =>
-      take(api.GET("/api/v1/history/events", { params: { query: { ...(collection && { collection }), ...(kind && { kind }), ...(pageParam && { before: pageParam }) } }, signal })),
+      take(api.GET("/api/v1/history/events", { params: { query: { ...(collection && { collection }), ...(kind ? { kind } : !everything && { view: "cards" as const }), ...(pageParam && { before: pageParam }) } }, signal })),
     initialPageParam: "",
     getNextPageParam: ({ next }) => next ?? undefined,
     enabled: collection !== undefined,

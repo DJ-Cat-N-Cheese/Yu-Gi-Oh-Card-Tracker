@@ -253,6 +253,7 @@ class ImportRecord(BaseModel):
     quantity: int = 1
     condition: str = "Near Mint"
     language: str = "EN"
+    language_said: bool = False  # the source names it; else it is only assumed and decides nothing
     first_edition: bool = False
     storage_location: Optional[str] = None
     purchase_price: Optional[float] = None

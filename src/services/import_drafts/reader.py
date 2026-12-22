@@ -314,6 +314,13 @@ def _read_shop_order(draft: Draft, given: ShopOrder, resolver: VariantResolver) 
         draft.rows.append(row)
 
 
+def match_card(row: Row, line: ShopLine, language: str, resolver: VariantResolver) -> None:
+    """The printing of a card that somebody describes, or the choices and why there are several."""
+    _match(row, record_of(line, language), resolver)
+    if row.printing is not None and line.code:
+        ask_again([row], resolver)
+
+
 def _warned(draft: Draft, what: str, answer: Tuple[Any, str]) -> Any:
     value, note = answer
     if note:
@@ -356,7 +363,8 @@ def _order_row(line: OrderLine, number: int, currency: str, resolver: VariantRes
         if card.condition not in CardmarketParser.CONDITION_MAP:
             row.notes.append(f"The condition {card.condition!r} is not known; {row.condition} is assumed.")
         record = ImportRecord(name=card.name, set_prefix=_REGION.sub("", card.set_prefix), card_number=card.number, quantity=card.quantity,
-                              rarity=_CARDMARKET_RARITY.get(card.rarity_abbr.upper(), card.set_rarity), language=row.language)
+                              rarity=_CARDMARKET_RARITY.get(card.rarity_abbr.upper(), card.set_rarity), language=row.language,
+                              language_said=_known_language(line.language) is not None)
         _match(row, record, resolver)
         if row.problem and record.rarity == SECRET:
             _match_prismatic(row, record, resolver)
@@ -384,13 +392,16 @@ def _noted(row: Row, answer: Tuple[Any, str]) -> Any:
     return value
 
 
+def _known_language(said: Optional[str]) -> Optional[str]:
+    try:
+        return check_language(normalize_language(said, default=""))
+    except ValueError:
+        return None
+
+
 def _language(row: Row, said: Optional[str]) -> str:
     """The language in the form used everywhere. An unknown one is not taken over silently."""
-    known = normalize_language(said, default="")
-    try:
-        language = check_language(known)
-    except ValueError:
-        language = None
+    language = _known_language(said)
     if language is None and said and said.strip():
         row.notes.append(f"The language {said.strip()[:40]!r} is not known; EN is assumed.")
     return language or "EN"

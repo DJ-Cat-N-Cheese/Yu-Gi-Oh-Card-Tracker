@@ -7,26 +7,32 @@ other entry through ``DELETE /ledger/transactions/{id}``. Here an entry is read 
 from __future__ import annotations
 
 from datetime import date as date_type
-from typing import Any, List, Literal, Optional
+from typing import Any, List, Literal, Optional, Tuple
 from urllib.parse import quote
 
 from fastapi import Query, Response
 
+from src.api import common
 from src.api.common import load_collection
 from src.api.ledger_common import NAMES, IdempotencyKey, _error, call, change_fields, ledger_router
 from src.api.models_money import (
-    ArrivedInput, EntriesOut, EntryChange, EntryDetail, EntryInput, SaleOptionsOut, SellerChange, SellerGroup, SellerJoin, SellerOut, SellersOut,
+    ArrivedInput, EntriesOut, EntryChange, EntryDetail, EntryInput, OrderChangeInput, OrderChangeOut, OrderPreview, SaleOptionsOut, SellerChange, SellerGroup, SellerJoin, SellerOut, SellersOut,
 )
 from src.api.routes_undo import guarded
+from src.core.models import Deck
 from src.core.persistence import CollectionFile
+from src.services import deck_summary
 from src.services import purchases_service as purchases
 from src.services import sales
+from src.services.import_drafts import service as drafts
 from src.services.ledger.model import ItemRef
 from src.services.ledger.service import Outcome, TransactionInput
-from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only
+from src.services.money_entries import EntryChanged, EntryType, MoneyEntries, Only, only_booked
+from src.services.order_changes import OrderChanger
 from src.services.results_service import find_item
 from src.services.sealed.items import complete
 from src.services.sellers import Sellers
+from src.services.ygo_api import ygo_service
 
 router = ledger_router("money")
 router.dependencies.extend(NAMES)
@@ -38,7 +44,7 @@ def _service() -> MoneyEntries:
 
 def _detail(entry_id: str) -> EntryDetail:
     service = _service()
-    entry = service.get(entry_id)
+    entry = service.with_cards(service.get(entry_id))
     out = entry.type in ("sell", "adjust") and entry.transaction is not None
     return EntryDetail.of(entry, service.uses(entry), sales.sale_service.left_behind(entry.id) if out else [])
 
@@ -93,11 +99,43 @@ async def correct_entry(entry_id: str, data: EntryInput, revision: Optional[int]
     return await _changed(outcome)
 
 
+def _decks() -> Tuple[List[Tuple[str, Deck]], deck_summary.Catalog]:
+    """Every deck with its name. One that cannot be read says nothing."""
+    decks = []
+    for one in common.deck_library().list_deck_entries():
+        try:
+            decks.append((one.display_name, common.persistence_manager().load_deck(one.filename, one.folder)))
+        except (OSError, ValueError):
+            continue
+    return decks, deck_summary.catalog_of((ygo_service.get_card_index() or {}).values())
+
+
+def _changer() -> OrderChanger:
+    return OrderChanger(_service(), drafts.import_draft_service.resolver, purchases.purchases_service.products, _decks)
+
+
+@router.post("/money/orders/change", response_model=OrderChangeOut)
+async def change_order(data: OrderChangeInput, key: Optional[str] = IdempotencyKey) -> OrderChangeOut:
+    """Change a purchase after it was placed: copies that were not sent, another card or language, something added, a tip or
+    money back. Without `token` only a preview in words, with questions where nobody can know; with the `token` of that
+    preview exactly this is saved, in the order, the collection and the money, as one operation with one undo."""
+    if data.token is None:
+        return OrderChangeOut(saved=False, preview=OrderPreview.of(await guarded(_changer().preview, data.order, data.changes, data.answers)), result=None)
+    done = await guarded(_changer().apply, data.order, data.changes, data.answers, data.token, request_id=key)
+    return OrderChangeOut(saved=True, preview=None, result=await _changed(Outcome(done.result, done.operation_id, done.replayed)))
+
+
 @router.post("/money/entries/{entry_id}/arrived", response_model=EntryChange)
 async def entry_arrived(entry_id: str, data: ArrivedInput, revision: Optional[int] = None, key: Optional[str] = IdempotencyKey) -> EntryChange:
-    """Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``."""
-    return await _changed(await guarded(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key,
-                                          collection=data.collection))
+    """Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``.
+    Without the field `collection`, `warnings` says how the cards get into one; `null` means that they should not."""
+    outcome = await guarded(_service().receive, entry_id, data.lines, data.received_on.isoformat(), revision=revision, request_id=key,
+                            collection=data.collection)
+    changed = await _changed(outcome)
+    if "collection" not in data.model_fields_set:
+        entry = await call(_service().get, entry_id)
+        changed.warnings += only_booked(entry.transaction, data.lines, outcome.result["copies"])
+    return changed
 
 
 @router.get("/money/entries/{entry_id}/documents/{number}", response_class=Response,

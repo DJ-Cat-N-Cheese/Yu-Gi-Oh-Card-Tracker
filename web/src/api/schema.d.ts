@@ -2066,7 +2066,7 @@ export interface paths {
         };
         /**
          * Get Event
-         * @description One event with up to 500 of its cards, and whether it can be undone.
+         * @description One event with its cards, what happened to each of their copies, and whether it can be undone.
          */
         get: operations["get_event_api_v1_history_events__event_id__get"];
         put?: never;
@@ -2414,7 +2414,11 @@ export interface paths {
          */
         get: operations["list_rows_api_v1_imports__import_id__rows_get"];
         put?: never;
-        post?: never;
+        /**
+         * Add Row
+         * @description Something came that the document does not name.
+         */
+        post: operations["add_row_api_v1_imports__import_id__rows_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2456,7 +2460,11 @@ export interface paths {
         get: operations["get_row_api_v1_imports__import_id__rows__row_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Remove Row
+         * @description Take away a row that was added by hand.
+         */
+        delete: operations["remove_row_api_v1_imports__import_id__rows__row_id__delete"];
         options?: never;
         head?: never;
         /**
@@ -2624,6 +2632,7 @@ export interface paths {
         /**
          * Receive Order
          * @description Confirm that ordered copies arrived. Copies that never come are an ``adjust`` (``missing``, ``not_sent``).
+         *     Cards of an import go into the collection it chose, as with ``POST /money/entries/{id}/arrived`` today; for others ``warnings`` says how.
          */
         post: operations["receive_order_api_v1_ledger_transactions__transaction_id__receive_post"];
         delete?: never;
@@ -2844,6 +2853,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/money/orders/change": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Order
+         * @description Change a purchase after it was placed: copies that were not sent, another card or language, something added, a tip or
+         *     money back. Without `token` only a preview in words, with questions where nobody can know; with the `token` of that
+         *     preview exactly this is saved, in the order, the collection and the money, as one operation with one undo.
+         */
+        post: operations["change_order_api_v1_money_orders_change_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/money/entries/{entry_id}/arrived": {
         parameters: {
             query?: never;
@@ -2856,6 +2887,7 @@ export interface paths {
         /**
          * Entry Arrived
          * @description Ordered copies arrived on this day, with `collection` also in there. 409 if the entry was changed since ``revision``.
+         *     Without the field `collection`, `warnings` says how the cards get into one; `null` means that they should not.
          */
         post: operations["entry_arrived_api_v1_money_entries__entry_id__arrived_post"];
         delete?: never;
@@ -6546,6 +6578,46 @@ export interface components {
              */
             amount: number;
         };
+        /** AmountInput */
+        AmountInput: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tip" | "refund" | "other";
+            /**
+             * Amount
+             * @description Only `other` can be negative: the order became cheaper
+             */
+            amount: string | number;
+            /**
+             * Date
+             * @description null: the day of the order
+             */
+            date?: string | null;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /**
+         * AmountOut
+         * @description A tip, a refund or another amount of the whole order that the document does not name.
+         */
+        AmountOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "tip" | "refund" | "other";
+            /** Amount */
+            amount: string;
+            /** Date */
+            date: string | null;
+            /** Note */
+            note: string;
+        };
         /** Announced */
         Announced: {
             /** Name */
@@ -8873,6 +8945,42 @@ export interface components {
              * @default []
              */
             warnings: string[];
+        };
+        /** ChangeStep */
+        ChangeStep: {
+            /** Change */
+            change: number;
+            /**
+             * Words
+             * @description What it does to the order, the collection and the money
+             */
+            words: string[];
+        };
+        /**
+         * ChangedOut
+         * @description What a line was before the order was changed.
+         */
+        ChangedOut: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "changed" | "replaced" | "added" | "amount";
+            /** Date */
+            date: string;
+            /** Quantity */
+            quantity: number;
+            /** @description What had been ordered */
+            was: components["schemas"]["ItemRef"] | null;
+            /** Was Amount */
+            was_amount: string | null;
+            /**
+             * Amount
+             * @description Of `amount`: by how much the line became dearer, or cheaper
+             */
+            amount: string | null;
+            /** Note */
+            note: string;
         };
         /** ChartEvent */
         ChartEvent: {
@@ -11496,6 +11604,16 @@ export interface components {
              */
             total: string | null;
             /**
+             * Paid
+             * @description `total` less what came back for a purchase, on whatever day. null: one of the two is not known
+             */
+            paid: string | null;
+            /**
+             * Original Total
+             * @description Purchases that were changed: the total before, as the document says it. null: not changed, or not known
+             */
+            original_total: string | null;
+            /**
              * Known
              * @description Sum of the parts whose amount is known
              */
@@ -11614,6 +11732,11 @@ export interface components {
              * @description stated_total less `known`: in no line, so the results do not have it
              */
             stated_difference: string | null;
+            /**
+             * Refunded
+             * @description Purchases: what came back for it, on whatever day. null: some of it in another currency
+             */
+            refunded: string | null;
             /** Line List */
             line_list: components["schemas"]["LineDetail"][];
             /** Collections */
@@ -11816,6 +11939,16 @@ export interface components {
              */
             total: string | null;
             /**
+             * Paid
+             * @description `total` less what came back for a purchase, on whatever day. null: one of the two is not known
+             */
+            paid: string | null;
+            /**
+             * Original Total
+             * @description Purchases that were changed: the total before, as the document says it. null: not changed, or not known
+             */
+            original_total: string | null;
+            /**
              * Known
              * @description Sum of the parts whose amount is known
              */
@@ -11921,6 +12054,36 @@ export interface components {
              * @description Copies that were touched
              */
             copies: number;
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+            /** Moved */
+            moved: number;
+            /** Changed */
+            changed: number;
+        };
+        /**
+         * EventCopy
+         * @description How copies are. null: not known, or for a storage none.
+         */
+        EventCopy: {
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
+            /** Position */
+            position?: string | null;
         };
         /**
          * EventDeal
@@ -11948,6 +12111,41 @@ export interface components {
              * @description The cards that stand for it as it was then, its cover first
              */
             pictures: number[];
+        };
+        /**
+         * EventLine
+         * @description What happened to copies of one stack.
+         */
+        EventLine: {
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
+            /** Position */
+            position?: string | null;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "added" | "removed" | "moved" | "changed";
+            /** Copies */
+            copies: number;
+            /** Card Id */
+            card_id?: number | null;
+            /** Name */
+            name: string;
+            /** @description How moved and changed copies were; null: not known */
+            before?: components["schemas"]["EventCopy"] | null;
         };
         /** EventOperation */
         EventOperation: {
@@ -11998,6 +12196,32 @@ export interface components {
             decks?: string[];
             /** @description For POST /decks/{filename}/suggestions/{id}/undo */
             suggestion?: components["schemas"]["EventSuggestion"] | null;
+        };
+        /**
+         * EventsHidden
+         * @description Events that ``view=cards`` left out of this page.
+         */
+        EventsHidden: {
+            /**
+             * Updates
+             * @default 0
+             */
+            updates: number;
+            /**
+             * Decks
+             * @default 0
+             */
+            decks: number;
+            /**
+             * Settings
+             * @default 0
+             */
+            settings: number;
+            /**
+             * Other
+             * @default 0
+             */
+            other: number;
         };
         /**
          * ExactPrinting
@@ -12053,6 +12277,11 @@ export interface components {
             amount: string;
             /** Note */
             note: string;
+            /**
+             * Date
+             * @description If it was not paid with the rest
+             */
+            date?: string | null;
         };
         /** ExtraInput */
         ExtraInput: {
@@ -12071,6 +12300,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Date
+             * @description YYYY-MM-DD, if it was not paid with the rest. It is only shown: the money counts on the day of the entry
+             */
+            date?: string | null;
         };
         /** ExtraOut */
         ExtraOut: {
@@ -12255,6 +12489,35 @@ export interface components {
             folder: string;
         };
         /**
+         * GoneOut
+         * @description What became of ordered copies that did not come, and money that came back for them.
+         */
+        GoneOut: {
+            /** Entry Id */
+            entry_id: string;
+            /**
+             * Reason
+             * @enum {string}
+             */
+            reason: "not_sent" | "missing" | "cancelled" | "refund";
+            /** Date */
+            date: string;
+            /**
+             * Copies
+             * @description 0: only money
+             */
+            copies: number;
+            /**
+             * Amount
+             * @description That came back. null: nothing is recorded
+             */
+            amount: string | null;
+            /** Currency */
+            currency: string;
+            /** Note */
+            note: string;
+        };
+        /**
          * GoodCopy
          * @description The last good copy of the own changes, for a damaged ``overlay.json``.
          */
@@ -12394,7 +12657,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "banlist" | "update" | "settings" | "other";
             /** Source */
             source: string;
             /** Via */
@@ -12443,8 +12706,18 @@ export interface components {
             /** Moved */
             moved: number;
             /**
+             * Changed
+             * @description Copies with another condition, edition, language or printing
+             */
+            changed: number;
+            /**
+             * Ban Cards
+             * @description Cards that changed on ban lists
+             */
+            ban_cards: number;
+            /**
              * Cards
-             * @description The first ones; all in GET /history/events/{id}
+             * @description The first ones of each kind; all in GET /history/events/{id}
              */
             cards: components["schemas"]["EventCard"][];
             /**
@@ -12479,7 +12752,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "update" | "settings" | "other";
+            kind: "undo" | "opened" | "bought" | "sold" | "collection" | "added" | "removed" | "moved" | "edited" | "storage" | "deck" | "money" | "banlist" | "update" | "settings" | "other";
             /** Source */
             source: string;
             /** Via */
@@ -12528,8 +12801,18 @@ export interface components {
             /** Moved */
             moved: number;
             /**
+             * Changed
+             * @description Copies with another condition, edition, language or printing
+             */
+            changed: number;
+            /**
+             * Ban Cards
+             * @description Cards that changed on ban lists
+             */
+            ban_cards: number;
+            /**
              * Cards
-             * @description The first ones; all in GET /history/events/{id}
+             * @description The first ones of each kind; all in GET /history/events/{id}
              */
             cards: components["schemas"]["EventCard"][];
             /**
@@ -12548,12 +12831,18 @@ export interface components {
             entries: number;
             /** Undone */
             undone: boolean;
+            /**
+             * Lines
+             * @description Added, removed, moved and changed copies in this order, up to 500 lines of each
+             */
+            lines: components["schemas"]["EventLine"][];
             undo: components["schemas"]["EventUndo"];
         };
         /** HistoryEvents */
         HistoryEvents: {
             /** Events */
             events: components["schemas"]["HistoryEvent"][];
+            hidden: components["schemas"]["EventsHidden"];
             /**
              * Next
              * @description ``before`` for the next page; null: that was all
@@ -13068,6 +13357,45 @@ export interface components {
             id: string;
             /** Revision */
             revision: number;
+        };
+        /**
+         * ItemWanted
+         * @description What a line is from now on. For `change` only what is different; for `replace` and `add` also what it is.
+         */
+        ItemWanted: {
+            /**
+             * Item
+             * @description Exactly: card:<card_id>/<variant_id> or sealed:<product id>
+             */
+            item?: string | null;
+            /**
+             * Kind
+             * @description With `name`. sealed: a closed product; accessory: sleeves and the like
+             * @default card
+             * @enum {string}
+             */
+            kind: "card" | "sealed" | "accessory";
+            /** Name */
+            name?: string | null;
+            /**
+             * Code
+             * @description Set code such as TDE-EN001
+             */
+            code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /**
+             * Language
+             * @description DE, German, ...
+             */
+            language?: string | null;
+            /**
+             * Condition
+             * @description Near Mint, NM, EX, ...
+             */
+            condition?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
         };
         /**
          * ItemsProduct
@@ -14035,6 +14363,21 @@ export interface components {
             collection: string | null;
             /** Added To Collection */
             added_to_collection: boolean;
+            /**
+             * Gone
+             * @description Purchases: by day
+             */
+            gone: components["schemas"]["GoneOut"][];
+            /**
+             * Changes
+             * @description Purchases: what somebody changed about this line since it was ordered
+             */
+            changes: components["schemas"]["ChangedOut"][];
+            /**
+             * Removable
+             * @description Copies that `DELETE /purchases/{id}?remove_cards=true` looks for in the collection: put there by this order, not sold
+             */
+            removable: number;
         };
         /** LineInput */
         LineInput: {
@@ -14477,8 +14820,14 @@ export interface components {
             articles: string;
             /** Extras */
             extras: string;
+            /** Others */
+            others: string;
             /** Total */
             total: string;
+            /** Ordered Total */
+            ordered_total: string | null;
+            /** Paid */
+            paid: string;
             /** Left Out */
             left_out: string;
             /** Not Received */
@@ -15378,6 +15727,102 @@ export interface components {
              */
             arrived?: boolean | null;
         };
+        /**
+         * OrderChange
+         * @description One thing the seller wrote, or that you want to be different.
+         */
+        OrderChange: {
+            /**
+             * Do
+             * @description remove: was not sent. change: another language, condition, edition, printing or price. replace: something else came instead. add: came in addition. tip, refund, other: only money, of the order or of `line`
+             * @enum {string}
+             */
+            do: "remove" | "change" | "replace" | "add" | "tip" | "refund" | "other";
+            /**
+             * Line
+             * @description Id of the line, or the name or set code on it
+             */
+            line?: string | null;
+            /**
+             * Quantity
+             * @description How many of its copies; default: all that are still there. add: 1
+             */
+            quantity?: number | null;
+            /** @description change, replace, add */
+            to?: components["schemas"]["ItemWanted"] | null;
+            /**
+             * Price
+             * @description The new price of one copy, such as '3.50'. Without it a change or replacement keeps the price, and the price of something added is not known; '0': it was free
+             */
+            price?: string | null;
+            /**
+             * Refund
+             * @description remove, change, replace: what came back for these copies together
+             */
+            refund?: string | null;
+            /**
+             * Amount
+             * @description tip, refund, other: such as '2.00'. Only `other` can be negative: then it became cheaper
+             */
+            amount?: string | null;
+            /**
+             * Date
+             * @description Of the money, or when it was noticed; default: today
+             */
+            date?: string | null;
+            /**
+             * Note
+             * @description Short, such as 'Seller sent German instead of English'
+             * @default
+             */
+            note: string;
+            /**
+             * Collection
+             * @description add: file the card goes into; default: where the rest of the order is
+             */
+            collection?: string | null;
+            /**
+             * Storage
+             * @description add: the storage there
+             */
+            storage?: string | null;
+            /**
+             * Arrived
+             * @description add: false while it is on its way; default: like the rest of the order
+             */
+            arrived?: boolean | null;
+        };
+        /** OrderChangeInput */
+        OrderChangeInput: {
+            order: components["schemas"]["OrderWanted"];
+            /**
+             * Changes
+             * @description In this order; each sees what the ones before it did
+             */
+            changes: components["schemas"]["OrderChange"][];
+            /**
+             * Answers
+             * @description To the `questions` of the answer before: {question id: choice id}
+             */
+            answers?: {
+                [key: string]: string;
+            };
+            /**
+             * Token
+             * @description Of the preview the person agreed to. Without it nothing is saved
+             */
+            token?: string | null;
+        };
+        /**
+         * OrderChangeOut
+         * @description `saved` false: only looked at, see `preview`.
+         */
+        OrderChangeOut: {
+            /** Saved */
+            saved: boolean;
+            preview: components["schemas"]["OrderPreview"] | null;
+            result: components["schemas"]["EntryChange"] | null;
+        };
         /** OrderChoice */
         OrderChoice: {
             /** Lot Id */
@@ -15435,6 +15880,11 @@ export interface components {
             shipping?: string | number | null;
             /** Fees */
             fees?: string | number | null;
+            /**
+             * Amounts
+             * @description All tips, refunds and other amounts of the whole order that the document does not name; this list takes the place of the one before. Shared among the rows like postage
+             */
+            amounts?: components["schemas"]["AmountInput"][] | null;
         };
         /** OrderOut */
         OrderOut: {
@@ -15466,6 +15916,8 @@ export interface components {
             shipping: string;
             /** Fees */
             fees: string;
+            /** Amounts */
+            amounts: components["schemas"]["AmountOut"][];
             /** Stated Articles */
             stated_articles: string | null;
             /** Stated Total */
@@ -15484,6 +15936,65 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * OrderPreview
+         * @description What the changes do, in words. `token` null: answer the questions first.
+         */
+        OrderPreview: {
+            /** Entry Id */
+            entry_id: string | null;
+            /** Title */
+            title: string;
+            /** Steps */
+            steps: components["schemas"]["ChangeStep"][];
+            /** Questions */
+            questions: components["schemas"]["QuestionOut"][];
+            /** Warnings */
+            warnings: string[];
+            /** Currency */
+            currency: string;
+            /**
+             * Original Total
+             * @description As the document says it
+             */
+            original_total: string | null;
+            /** Total Before */
+            total_before: string | null;
+            /** Total */
+            total: string | null;
+            /**
+             * Refunded
+             * @description What came back, also before
+             */
+            refunded: string | null;
+            /**
+             * Paid
+             * @description `total` less `refunded`
+             */
+            paid: string | null;
+            /** Token */
+            token: string | null;
+        };
+        /**
+         * OrderWanted
+         * @description Which order: its id, its number, or the seller and the day.
+         */
+        OrderWanted: {
+            /** Id */
+            id?: string | null;
+            /**
+             * Number
+             * @description The order number, on Cardmarket the purchase number
+             */
+            number?: string | null;
+            /** Seller */
+            seller?: string | null;
+            /**
+             * Date
+             * @description The day it was ordered or paid
+             */
+            date?: string | null;
+        };
         /** OrderedCopyOut */
         OrderedCopyOut: {
             /** Lot Id */
@@ -15498,6 +16009,32 @@ export interface components {
             copies: number;
             /** Likelihood */
             likelihood: number;
+        };
+        /**
+         * OrderedOut
+         * @description What had been ordered, if the seller sent something else.
+         */
+        OrderedOut: {
+            /** Replaced */
+            replaced: boolean;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "card" | "sealed" | "accessory" | "storage" | "unread";
+            /** Name */
+            name: string;
+            printing: components["schemas"]["Printing"] | null;
+            /** Language */
+            language: string | null;
+            /** Condition */
+            condition: string | null;
+            /** First Edition */
+            first_edition: boolean;
+            /** Quantity */
+            quantity: number;
+            /** Unit Amount */
+            unit_amount: string | null;
         };
         /**
          * OverlapOut
@@ -16889,6 +17426,27 @@ export interface components {
         PutBackInput: {
             /** Packs */
             packs: number;
+        };
+        /** QuestionChoice */
+        QuestionChoice: {
+            /** Id */
+            id: string;
+            /** Words */
+            words: string;
+        };
+        /** QuestionOut */
+        QuestionOut: {
+            /** Id */
+            id: string;
+            /**
+             * Change
+             * @description Which of `changes`, counted from 0. null: the order, or all of them
+             */
+            change: number | null;
+            /** Words */
+            words: string;
+            /** Choices */
+            choices: components["schemas"]["QuestionChoice"][];
         };
         /** RarityAdd */
         RarityAdd: {
@@ -18642,6 +19200,21 @@ export interface components {
              */
             refunded?: string | number | null;
             /**
+             * Refunded On
+             * @description The day it came back; null: the day of the order
+             */
+            refunded_on?: string | null;
+            /**
+             * Sent
+             * @description The other values say what the seller sent, and the row was read rightly. changed: the same card, but in German for example; replaced: something else instead. What had been ordered is kept in `was`. With a `quantity` below that of the row it is about so many copies; they become a row of their own
+             */
+            sent?: ("changed" | "replaced") | null;
+            /**
+             * Note
+             * @description Why, in a few words
+             */
+            note?: string | null;
+            /**
              * Reset
              * @description Take back every correction of this row first
              * @default false
@@ -18702,6 +19275,52 @@ export interface components {
                     [key: string]: number;
                 };
             };
+        };
+        /**
+         * RowNew
+         * @description Something that came in addition to what the document names.
+         */
+        RowNew: {
+            /**
+             * Kind
+             * @default card
+             * @enum {string}
+             */
+            kind: "card" | "sealed" | "accessory";
+            /** @description card: any printing of the catalog */
+            printing?: components["schemas"]["src__services__import_drafts__service__PrintingChoice"] | null;
+            /**
+             * Product Id
+             * @description sealed: an existing product
+             */
+            product_id?: string | null;
+            /** @description sealed: create this product when the draft is saved */
+            new_product?: components["schemas"]["ProductInput"] | null;
+            /**
+             * Name
+             * @description accessory: what it is
+             */
+            name?: string | null;
+            /**
+             * Quantity
+             * @default 1
+             */
+            quantity: number;
+            /** Condition */
+            condition?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Unit Amount
+             * @description Price per copy; null: not known, 0: it was free
+             */
+            unit_amount?: string | number | null;
+            /** Note */
+            note?: string | null;
         };
         /** RowOut */
         RowOut: {
@@ -18789,6 +19408,13 @@ export interface components {
             before_quantity: number | null;
             /** After Quantity */
             after_quantity: number | null;
+            was: components["schemas"]["OrderedOut"] | null;
+            /** Added */
+            added: boolean;
+            /** Note */
+            note: string;
+            /** Refunded On */
+            refunded_on: string | null;
             /** Saved By */
             saved_by: string | null;
         };
@@ -20201,7 +20827,7 @@ export interface components {
             days_in_transit_of: number;
             /**
              * Not Received
-             * @description Copies that are missing, were not sent or were cancelled
+             * @description Copies that are missing, were not sent or were cancelled, or for which something else was sent
              */
             not_received: number;
             /** On The Way */
@@ -20216,7 +20842,7 @@ export interface components {
             currency: string;
             /**
              * Amount
-             * @description Sum of what is known
+             * @description Sum of what is known, less what came back
              */
             amount: string;
             /**
@@ -27859,12 +28485,14 @@ export interface operations {
     list_events_api_v1_history_events_get: {
         parameters: {
             query?: {
-                kind?: ("added" | "removed" | "moved" | "bought" | "sold" | "opened" | "decks" | "updates") | null;
+                kind?: ("added" | "removed" | "moved" | "changed" | "bought" | "sold" | "opened" | "banlists" | "decks" | "updates") | null;
                 /** @description Leaves out what only concerns other collections */
                 collection?: string | null;
                 /** @description ``next`` of the page before */
                 before?: string | null;
                 limit?: number;
+                /** @description cards: only what is about cards and ban lists, if no ``kind`` is given; ``hidden`` counts the rest */
+                view?: "everything" | "cards";
             };
             header?: never;
             path?: never;
@@ -28886,6 +29514,58 @@ export interface operations {
             };
         };
     };
+    add_row_api_v1_imports__import_id__rows_post: {
+        parameters: {
+            query?: {
+                /** @description The revision you looked at; 409 if the draft changed since */
+                revision?: number | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RowNew"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RowChanged"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     open_rows_api_v1_imports__import_id__open_rows_get: {
         parameters: {
             query?: {
@@ -28951,6 +29631,55 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RowSeen"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    remove_row_api_v1_imports__import_id__rows__row_id__delete: {
+        parameters: {
+            query?: {
+                /** @description The revision you looked at; 409 if the draft changed since */
+                revision?: number | null;
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path: {
+                import_id: string;
+                row_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportOut"];
                 };
             };
             /** @description The request was refused */
@@ -30049,6 +30778,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EntryChange"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_order_api_v1_money_orders_change_post: {
+        parameters: {
+            query?: {
+                /** @description If the ledger is damaged: answer with what comes before the damaged line. The header X-Ledger-Incomplete then names that line; figures are incomplete. */
+                allow_incomplete?: boolean;
+            };
+            header?: {
+                /** @description Send the same key again to repeat a request safely */
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OrderChangeInput"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OrderChangeOut"];
                 };
             };
             /** @description The request was refused */

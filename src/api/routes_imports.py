@@ -19,7 +19,7 @@ from src.api.routes_undo import guarded
 from src.services.import_drafts import service as drafts
 from src.services.import_drafts.model import Csv, Draft, Kind, Options, Printing, RowKind
 from src.services.import_drafts.plan import RowPlan, Status, proposed_product
-from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter
+from src.services.import_drafts.service import DraftChange, DraftView, OptionsInput, RowChange, RowFilter, RowNew
 from src.services.import_drafts.stacks import RateBasis
 from src.services.ledger.model import ItemRef
 from src.services.import_drafts.shop_order import ShopOrder
@@ -90,6 +90,15 @@ class SourceOut(BaseModel):
     size: int
 
 
+class AmountOut(BaseModel):
+    """A tip, a refund or another amount of the whole order that the document does not name."""
+
+    kind: Literal["tip", "refund", "other"]
+    amount: str
+    date: Optional[str]
+    note: str
+
+
 class OrderOut(BaseModel):
     platform: str
     reference: Optional[str]
@@ -103,6 +112,7 @@ class OrderOut(BaseModel):
     missing_rates: Dict[str, str]  # typed for the prices of a currency whose day has no known rate; the others keep that of their day
     shipping: str
     fees: str
+    amounts: List[AmountOut]
     stated_articles: Optional[str]  # as printed on the document
     stated_total: Optional[str]
     adds_up: Optional[bool]  # null: the document states no totals
@@ -161,10 +171,13 @@ class MoneyOut(BaseModel):
     currency: str
     articles: str
     extras: str  # shipping and fees
+    others: str  # tips and other amounts, see ``amounts`` of the order
     total: str
+    ordered_total: Optional[str]  # what the document's own rows and costs come to, before anything was changed; null: a price is missing
+    paid: str  # total less refunded
     left_out: str  # rows you left out, with their share of the extras
     not_received: str  # articles that did not arrive: the refund to expect, only a suggestion
-    refunded: str  # what you entered
+    refunded: str  # what you entered, for rows and for the whole order
     rows_without_price: int
     rows_in_other_currencies: int  # not in these sums
 
@@ -232,10 +245,12 @@ class ImportOut(ImportHead):
                 platform=order.platform, reference=order.reference, seller=order.seller, date=order.date, currency=order.currency,
                 fx_rate=None if order.currency == "EUR" else order.rate(order.currency), fx_source=listed.source if listed else "typed" if order.typed(order.currency) else None,
                 fx_day=listed and listed.day, rates=order.rates, missing_rates=order.missing_rates, shipping=text(order.shipping), fees=text(order.fees),
+                amounts=[AmountOut(kind=one.kind, amount=text(one.amount), date=one.date, note=one.note) for one in order.amounts],
                 stated_articles=text(order.stated_articles), stated_total=text(order.stated_total), adds_up=money.adds_up,
                 difference=text(money.difference), unclear=order.unclear, duplicate_of=plan.duplicate_of, moments=order.moments, new_dates=plan.new_dates),
             saves=SavesOut.model_validate(plan.saves),
-            money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), total=text(money.total),
+            money=MoneyOut(currency=order.currency, articles=text(money.articles), extras=text(money.extras), others=text(money.others), total=text(money.total),
+                           ordered_total=text(money.ordered_total), paid=text(money.total - money.refunded),
                            left_out=text(money.left_out), not_received=text(money.not_received), refunded=text(money.refunded),
                            rows_without_price=money.unknown_price_rows, rows_in_other_currencies=money.other_currency_rows),
             earlier=EarlierOut(id=view.earlier.id, saved=view.earlier.operation_id is not None, at=view.earlier.updated_at) if view.earlier else None,
@@ -264,6 +279,20 @@ class PrintingOut(Printing):
             shown = prices.of(CardRef(p.card_id, p.set_code, p.rarity, p.image_id, p.variant_id))
             out.append(cls(**p.model_dump(), value=None if shown.cents is None or shown.of_card else format_amount(shown.cents, "EUR")))
         return out
+
+
+class OrderedOut(BaseModel):
+    """What had been ordered, if the seller sent something else."""
+
+    replaced: bool  # something else came; false: the same, but in another language for example
+    kind: RowKind
+    name: str
+    printing: Optional[Printing]
+    language: Optional[str]
+    condition: Optional[str]
+    first_edition: bool
+    quantity: int
+    unit_amount: Optional[str]
 
 
 class RowOut(BaseModel):
@@ -310,6 +339,10 @@ class RowOut(BaseModel):
     comment: Optional[str]
     before_quantity: Optional[int]
     after_quantity: Optional[int]
+    was: Optional[OrderedOut]
+    added: bool  # by hand: the document does not name it; DELETE takes it away again
+    note: str
+    refunded_on: Optional[str]
     saved_by: Optional[str]  # the operation that saved this row, for ``POST /undo``
 
     @classmethod
@@ -333,7 +366,10 @@ class RowOut(BaseModel):
             target_storage=plan.storage, unit_amount=text(row.unit_amount), line_amount=text(row.line_amount),
             extras=text(plan.extras), cost=text(plan.cost), market_amount=text(row.market_amount, market_currency), currency=currency, market_currency=market_currency,
             priced_copies=row.priced, unit_rate=plan.rates.get("unit"), market_rate=plan.rates.get("market"),
-            before_quantity=plan.before, after_quantity=plan.after, saved_by=row.saved)
+            before_quantity=plan.before, after_quantity=plan.after,
+            was=row.was and OrderedOut(**row.was.model_dump(include={"replaced", "kind", "name", "language", "condition", "first_edition", "quantity"}),
+                                       printing=row.was.printing, unit_amount=text(row.was.unit_amount)),
+            added=row.added, note=row.note, refunded_on=row.refunded_on, saved_by=row.saved)
 
 
 class ImportList(BaseModel):
@@ -629,6 +665,20 @@ async def change_row(import_id: str, row_id: int, data: RowChange, revision: Opt
     view = await _do(drafts.import_draft_service.change_rows, import_id, data, row_ids=[row_id], revision=revision, request_id=key)
     row = next(plan for plan in view.plan.rows if plan.row.id == row_id)
     return RowChanged(draft=ImportOut.of(view), row=await _do(RowOut.of, row, view.draft.order.currency))
+
+
+@router.post("/imports/{import_id}/rows", response_model=RowChanged, status_code=201)
+async def add_row(import_id: str, data: RowNew, revision: Optional[int] = Revision, key: Optional[str] = IdempotencyKey) -> RowChanged:
+    """Something came that the document does not name."""
+    await common.card_database()
+    view = await _do(drafts.import_draft_service.add_row, import_id, data, revision=revision, request_id=key)
+    return RowChanged(draft=ImportOut.of(view), row=await _do(RowOut.of, view.plan.rows[-1], view.draft.order.currency))
+
+
+@router.delete("/imports/{import_id}/rows/{row_id}", response_model=ImportOut)
+async def remove_row(import_id: str, row_id: int, revision: Optional[int] = Revision, key: Optional[str] = IdempotencyKey) -> ImportOut:
+    """Take away a row that was added by hand."""
+    return ImportOut.of(await _do(drafts.import_draft_service.remove_row, import_id, row_id, revision=revision, request_id=key))
 
 
 @router.post("/imports/{import_id}/rows/batch", response_model=ImportOut)

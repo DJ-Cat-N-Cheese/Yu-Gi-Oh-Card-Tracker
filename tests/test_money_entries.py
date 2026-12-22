@@ -25,6 +25,7 @@ SCOPES = {
     ("POST", "/api/v1/money/entries/{entry_id}/arrived"): "write",
     ("GET", "/api/v1/money/entries/{entry_id}/documents/{number}"): "read",
     ("GET", "/api/v1/money/sale-options"): "read",
+    ("POST", "/api/v1/money/orders/change"): "write",
     ("GET", "/api/v1/money/sellers"): "read",
     ("GET", "/api/v1/money/sellers/{seller_id}"): "read",
     ("POST", "/api/v1/money/sellers/join"): "write",

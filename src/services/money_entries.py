@@ -14,17 +14,18 @@ import re
 import zlib
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any, Container, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from src.core.models import Collection, StorageDefinition
 from src.services import operations
+from src.services.changed_orders import OrderChanges
 from src.services.collection_editor import CollectionEditor
 from src.services.ledger.book import Book, Lot, Movement
 from src.services.ledger.model import NEVER_ARRIVED, ItemRef, Line, Transaction
 from src.services.ledger.money import BASE_CURRENCY, convert, parse_amount, parse_rate, portion
 from src.services.ledger.results import extra_shares
-from src.services.ledger.service import ORDER_TIMES, Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
+from src.services.ledger.service import ORDER_CHANGES, ORDER_TIMES, Amount, Complete, ConflictError, Draft, LedgerService, NotFoundError, Outcome, TransactionInput, _describe, check_revision, with_revision
 from src.services.order_times import Moments, OrderTimes, corrected, moments_of
 from src.services.sellers import Sellers
 from src.services.purchase_models import PurchaseItem, PurchaseOrder
@@ -60,7 +61,9 @@ class EntryLine:
     unknown_quantity: int = 0
     collection: Optional[str] = None
     added: bool = False  # the order put the copies into that collection
+    removable: int = 0  # copies it put into a collection that are not sold; only :meth:`MoneyEntries.with_cards` knows it for an import
     taken_out: int = 0  # arrived by a scan, and that card was taken out of the collection again
+    gone: List["Gone"] = field(default_factory=list)  # purchases: what did not come and what was paid back, by day
 
 
 class EntryChanged(ConflictError):
@@ -74,6 +77,18 @@ class Claim(NamedTuple):
     shops: List[str]
     amounts: Dict[str, int]
     without_price: int
+
+
+class Gone(NamedTuple):
+    """Copies of a purchase that were reported as not sent, missing, cancelled, or money that came back for them."""
+
+    entry_id: str
+    reason: str
+    date: str
+    copies: int  # 0: only money
+    amount: Optional[int]  # that came back, minor units of ``currency``; None: nothing is recorded
+    currency: str
+    note: str
 
 
 class Taken(NamedTuple):
@@ -113,6 +128,13 @@ class Entry:
     moments: Moments = field(default_factory=Moments)  # purchases: ordered, paid, sent, arrived
     cost: Optional[int] = None  # sales and losses, base cents; None: not known for every copy
     result: Optional[int] = None
+    changes: OrderChanges = field(default_factory=OrderChanges)  # purchases: what it was before somebody changed it
+
+    @property
+    def refunded(self) -> Optional[int]:
+        """Money that came back for this purchase; ``None``: some of it in another currency."""
+        back = [one for line in self.lines for one in line.gone if one.amount]
+        return None if any(one.currency != self.currency for one in back) else sum(one.amount for one in back)
 
     @property
     def counted(self) -> bool:
@@ -138,6 +160,11 @@ class Entry:
         if self.stated is not None:
             return self.stated
         return None if self.without_price else self.known
+
+    @property
+    def paid(self) -> Optional[int]:
+        """``total`` less what came back for a purchase. ``None``: one of the two is not known in this currency."""
+        return None if self.total is None or self.refunded is None else self.total - self.refunded
 
     @property
     def copies(self) -> int:
@@ -242,6 +269,7 @@ class MoneyEntries:
         with self.ledger.journal.lock:  # all from one moment
             book, orders = self.ledger.book(), self.purchases._all(to_look=True)
             times = self.ledger.records(ORDER_TIMES, OrderTimes)
+            changed = self.ledger.records(ORDER_CHANGES, OrderChanges)
         moves: Dict[str, List[Movement]] = defaultdict(list)
         for move in book.movements:
             moves[move.transaction_id].append(move)
@@ -249,11 +277,11 @@ class MoneyEntries:
         for move in book.movements:
             if move.reason in NEVER_ARRIVED and move.lot:
                 lost[move.lot].append(move)
-        entries, seen, gone = [], set(), self._taken_out(orders)
+        entries, seen, gone, back = [], set(), self._taken_out(orders), gone_of(orders.transactions.values())
         for order in orders.shown.values():
             record, tx = orders.parts(order.id)
             seen.add(tx.id if tx else None)
-            entries.append(_purchase(order, record, tx, book, lost, gone, times.get(order.id)))
+            entries.append(_purchase(order, record, tx, book, lost, gone, times.get(order.id), changed.get(order.id), back))
         entries += [_other(tx, book, moves[tx.id]) for tx in orders.transactions.values()
                     if tx.id not in seen and tx.type in ("sell", "expense", "adjust")]
         entries.sort(key=lambda e: (e.date or "", e.transaction.seq if e.transaction else 0, e.order.created_at if e.order else ""), reverse=True)
@@ -282,6 +310,7 @@ class MoneyEntries:
         shown = [e for e in dated if type in (None, e.type)
                  and (only is None or (e.not_received > 0 if only == "not_received" else e.unknown))]
         totals: Dict[str, Totals] = defaultdict(Totals)
+        ids = {entry.id for entry in shown}
         for entry in shown:
             if entry.counted:  # an undone import and an order without a date are no spending
                 of = totals[entry.currency]
@@ -289,6 +318,10 @@ class MoneyEntries:
                 kind = "opening_amount" if entry.type == "adjust" and any(line.reason in ("opening_balance", "found") for line in entry.lines) else entry.type
                 of.money[kind] += entry.known if entry.total is None else entry.total
                 of.without_price[entry.type] += entry.total is None
+                for line in entry.lines:  # money that came back for it, if its own entry is not among these
+                    for one in line.gone:
+                        if one.amount and one.entry_id not in ids:
+                            totals[one.currency].money["adjust"] += one.amount
                 if entry.total is not None and entry.stated is not None:
                     of.money["stated_difference"] += entry.stated - entry.known
                 if entry.type == "sell":
@@ -320,6 +353,14 @@ class MoneyEntries:
 
     def get(self, entry_id: str) -> Entry:
         return self._find(entry_id)[0]
+
+    def with_cards(self, entry: Entry) -> Entry:
+        """What deleting the purchase could take out of the collection, per line."""
+        if entry.type == "buy":
+            _, shares = self.purchases.brought(entry.id)
+            for line in entry.lines:
+                line.removable = sum(copies for one, _, copies in shares if one.id == line.id) if shares else line.quantity - line.never_came if line.added else 0
+        return entry
 
     def uses(self, entry: Entry) -> List[Use]:
         """What keeps copies of this purchase. Losses reported for the order belong to it, but are named too."""
@@ -591,6 +632,20 @@ def _extras(entry: Entry, tx: Transaction) -> None:
             entry.other += extra.amount
 
 
+def arrives_in(tx: Transaction, lines: Optional[Mapping[str, int]]) -> Optional[str]:
+    """The collection an import chose for the cards that are said to arrive, if it still exists."""
+    name = next((line.link["into"] for line in tx.lines if line.link.get("into") and (lines is None or lines.get(line.id))), None)
+    return name if name and os.path.exists(os.path.join(operations.operations.store.data_dir, name)) else None
+
+
+def only_booked(tx: Transaction, lines: Optional[Mapping[str, int]], copies: int) -> List[str]:
+    """What to say if cards arrived and nobody named a collection."""
+    if not copies or not any(line.item is not None and line.item.kind == "card" and (lines is None or lines.get(line.id)) for line in tx.lines):
+        return []
+    return ["The cards count as received, but they were not added to a collection. To add them, take this back (`POST /undo` with its "
+            f"`operation_id`) and send `POST /money/entries/{tx.id}/arrived` with `collection`."]
+
+
 def _put_into(collection: Collection, entry: Entry, lines: Optional[Mapping[str, int]]) -> int:
     """The cards that arrived, with what was paid for them and the storage that the import chose."""
     added, arrived = 0, False
@@ -630,8 +685,24 @@ def _imported(tx: Optional[Transaction], record: Optional[OrderRecord]) -> bool:
     return any("import" in line.link for line in tx.lines) if tx else bool(record and record.import_fingerprint)
 
 
+def gone_of(transactions: Iterable[Transaction]) -> Dict[str, List[Gone]]:
+    """What did not come and what was paid back, by lot, oldest first."""
+    out: Dict[str, List[Gone]] = defaultdict(list)
+    for tx in sorted((tx for tx in transactions if tx.type == "adjust"), key=lambda tx: (tx.date, tx.seq)):
+        for line in tx.lines:
+            if line.reason not in NEVER_ARRIVED and line.reason != "refund":
+                continue
+            taken, place = sum(source.quantity for source in line.sources), 0
+            for source in line.sources:
+                amount = line.amount if line.amount is None or not taken else portion(line.amount, taken, place, place + source.quantity)
+                place += source.quantity
+                out[source.lot].append(Gone(tx.id, line.reason, tx.date, source.quantity, amount, tx.currency, tx.note))
+    return out
+
+
 def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[Transaction], book: Book,
-              lost: Mapping[str, Sequence[Movement]], gone: Container[str] = (), times: Optional[OrderTimes] = None) -> Entry:
+              lost: Mapping[str, Sequence[Movement]], gone: Container[str] = (), times: Optional[OrderTimes] = None,
+              changed: Optional[OrderChanges] = None, back: Mapping[str, List[Gone]] = MappingProxyType({})) -> Entry:
     moments = moments_of(times, tx.date if tx else order.order_date, order.received_date, imported=_imported(tx, record))
     if tx is None:
         waiting = record is None and order.status == "active" and bool(order.order_date and order.items)
@@ -642,7 +713,8 @@ def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[
         if order.total is not None and to_minor(order.total, order.currency) != entry.known:
             entry.stated = to_minor(order.total, order.currency)
         return entry
-    entry = Entry(order.id, "buy", "counted", tx, order, record, tx.date, tx.currency, [_line(line) for line in tx.lines], moments=moments)
+    entry = Entry(order.id, "buy", "counted", tx, order, record, tx.date, tx.currency, [_line(line) for line in tx.lines], moments=moments,
+                  changes=changed or OrderChanges())
     _extras(entry, tx)
     shares = extra_shares(tx) if tx.extras else {}
     links: Dict[str, PurchaseItem] = {}
@@ -654,15 +726,16 @@ def _purchase(order: PurchaseOrder, record: Optional[OrderRecord], tx: Optional[
     for line in entry.lines:
         line.taken_out = sum(ref in gone for ref in scans[line.id])
         lot = book.lots.get(f"{tx.id}:{line.id}")
+        line.gone = list(back.get(f"{tx.id}:{line.id}", ()))
         if lot is not None:
             line.expected, line.never_came = lot.expected, lot.never_came
-            line.not_refunded = sum(move.quantity for move in lost.get(lot.id, ()) if not move.proceeds)
+            line.not_refunded = 0 if lot.refunded else sum(move.quantity for move in lost.get(lot.id, ()) if not move.proceeds)
         share = shares.get(line.id)
         line.extras = 0 if share is None else None if None in share else share.fees - share.discounts
         if line.id in links:
             line.collection, line.added = links[line.id].collection, bool(links[line.id].added_to_collection)
     said = stated(record, tx)
-    if said is not None and to_minor(said, tx.currency) != entry.known:
+    if said is not None and (entry.without_price or to_minor(said, tx.currency) != entry.known):
         entry.stated = to_minor(said, tx.currency)
     return entry
 

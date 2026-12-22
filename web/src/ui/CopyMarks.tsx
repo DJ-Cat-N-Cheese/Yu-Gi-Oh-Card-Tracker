@@ -15,15 +15,15 @@ import { Link } from "./Link";
 
 const look = (kind: string): string => `mark mark--${kind.toLowerCase().replaceAll(" ", "-")}`;
 
-function LanguageMark({ language: { id, label } }: { language: CopyTraits["language"] }) {
+export function LanguageMark({ language: { id, label } }: { language: CopyTraits["language"] }) {
   return <span data-tip={label}><Flag language={id} /><span className="sr">{label}</span></span>;
 }
 
-function ConditionMark({ condition: { id, label, short } }: { condition: CopyTraits["condition"] }) {
+export function ConditionMark({ condition: { id, label, short } }: { condition: CopyTraits["condition"] }) {
   return <span data-tip={label}><span className={look(id)} aria-hidden="true">{short}</span><span className="sr">{label}</span></span>;
 }
 
-function EditionMark({ traits }: { traits: CopyTraits }) {
+export function EditionMark({ traits }: { traits: Pick<CopyTraits, "firstEdition" | "limited"> }) {
   const edition = editionOf(traits);
   return edition && <span data-tip={edition.name}><span className={look("edition")} aria-hidden="true">{edition.sign}</span><span className="sr">{edition.name}</span></span>;
 }
@@ -41,7 +41,7 @@ export function CopyMarks({ traits, always = false, scans }: { traits: CopyTrait
 }
 
 /** Where copies are kept. `link`: the name leads there. */
-export function StoragePlace({ traits: { storage, position }, link = false }: { traits: CopyTraits; link?: boolean }) {
+export function StoragePlace({ traits: { storage, position }, link = false }: { traits: Pick<CopyTraits, "storage" | "position">; link?: boolean }) {
   return (
     <span className="place-of">
       <Icon name="storage" />
