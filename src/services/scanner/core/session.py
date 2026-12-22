@@ -187,6 +187,7 @@ class ScanSession:
     SLOW = 2.                           # seconds between further pictures of a card lying still
     KEEP = 12                           # newest cards that may still get pictures; of older ones the result is kept
     ANSWERS = 128
+    DEVICES = 8                         # a page gets a new name whenever it is loaded
     MIN_LINES = 2                       # fewer lines and no name: hand, table or blur, not a card
     NUDGED = .35
     SAME_VIEW = .8
@@ -196,13 +197,27 @@ class ScanSession:
                  net: Optional[GlyphNet] = None, new_id: Callable[[], str] = lambda: uuid.uuid4().hex):
         self.catalog, self.reader, self.images_dir, self.net = catalog, reader, images_dir, net
         self._new_id = new_id
-        self._table: Optional[_Placed] = None
+        # Pictures of several devices may arrive in turns: each has a table of its own.
+        self._device: Optional[str] = None      # the one whose picture is looked at now
+        self._tables: "OrderedDict[Optional[str], _Placed]" = OrderedDict()     # what lies there
+        self._doubts: Dict[Optional[str], int] = {}     # another card, named by one picture in the middle of a placement
         self._known: "OrderedDict[str, _Placed]" = OrderedDict()     # all of the scan session, by item
         self._touched: set = set()              # items changed since the last ``changes``
         self._cleared = False
         self._nudges = 0
-        self._doubt: Optional[int] = None       # another card, named by one picture in the middle of a placement
         self._answered: "OrderedDict[tuple, List[Event]]" = OrderedDict()
+
+    @property
+    def _table(self) -> Optional[_Placed]:
+        return self._tables.get(self._device)
+
+    @_table.setter
+    def _table(self, placed: _Placed) -> None:
+        self._tables[self._device] = placed
+        self._tables.move_to_end(self._device)
+        while len(self._tables) > self.DEVICES:
+            self._doubts.pop(self._tables.popitem(last=False)[0], None)
+
     # -- pictures ---------------------------------------------------------
 
     def add_frame(self, image: np.ndarray, meta: FrameMeta) -> List[Event]:
@@ -210,6 +225,7 @@ class ScanSession:
         key = meta.device, meta.capture_id, meta.sequence
         if key in self._answered:
             return self._answered[key]
+        self._device = meta.device
         image = self._upright(image, meta.rotation)
         gray = image if image.ndim == 2 else cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
         try:
@@ -224,6 +240,7 @@ class ScanSession:
 
     def unread(self, meta: FrameMeta) -> List[Event]:
         """This picture could not be read. The card stays open and visible; the same capture may be sent again."""
+        self._device = meta.device
         placed, table = self._find(meta), self._table
         if placed is None:
             here = table is not None and (
@@ -253,7 +270,8 @@ class ScanSession:
 
     def clear(self) -> None:
         """Forget all cards seen, for example when the collection changes."""
-        self._table = self._doubt = None
+        self._tables.clear()
+        self._doubts.clear()
         self._known.clear()
         self._touched.clear()
         self._cleared = True
@@ -287,7 +305,11 @@ class ScanSession:
             placed = self._known[item.item_id] = _Placed(item.item_id, key, closed=True, card=card,
                                                          unnamed=card is None)
             self._touched.add(placed.id)
-            self._table = placed if key else None
+            if key:
+                self._device = item.device
+                self._table = placed
+            else:
+                self._tables.clear()
 
     def confirm_copy(self, item_id: str) -> Optional[Item]:
         """The user says this repeated card is one more copy. What was read of it so far counts."""
@@ -321,13 +343,15 @@ class ScanSession:
         cleared, self._cleared = self._cleared, False
         items = {i: placed for i, placed in self._known.items() if i in self._touched}
         self._touched = set()
-        return cleared, items, dict(table=self._table and self._table.id, answered=self._answered, doubt=self._doubt)
+        return cleared, items, dict(tables={device: placed.id for device, placed in self._tables.items()}, device=self._device,
+                                    answered=self._answered, doubts=self._doubts)
 
     def restore(self, items: Dict[str, _Placed], rest: Dict[str, Any]) -> None:
         """Go on after ``changes``. The catalogue may be newer: cards are looked up again."""
-        self._known, self._answered, self._doubt = OrderedDict(items), rest["answered"], rest["doubt"]
+        self._known, self._answered, self._doubts = OrderedDict(items), rest["answered"], rest["doubts"]
         self._touched, self._cleared = set(), False
-        self._table = self._known.get(rest["table"])
+        self._device = rest["device"]
+        self._tables = OrderedDict((device, self._known[i]) for device, i in rest["tables"].items() if i in self._known)
         for placed in self._known.values():
             if placed.card is None:
                 continue
@@ -597,8 +621,7 @@ class ScanSession:
 
     def _belongs(self, seen, meta) -> Tuple[_Placed, Optional[str]]:
         """The card this picture belongs to, or the reason why it is not used."""
-        table, doubt = self._table, self._doubt
-        self._doubt = None
+        table, doubt = self._table, self._doubts.pop(self._device, None)
         card = seen.match.card if seen.match is not None else None
         if meta.force:
             tapped = table is not None and table.forced == self._capture(meta)
@@ -618,7 +641,7 @@ class ScanSession:
             return table, None
         # Another card, and the device noticed no hand. One misread title must not make an entry.
         if seen.where is None and doubt != card.ids[0]:
-            self._doubt = card.ids[0]
+            self._doubts[self._device] = card.ids[0]
             return table, "unsure"
         return self._start(meta), None
 
