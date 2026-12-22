@@ -16,6 +16,7 @@ from src.services.importers.models import (
     ImportRecord,
     ResolvedImportItem,
     VariantCandidate,
+    matching_rarities,
     normalize_condition,
     normalize_language,
     normalize_rarity,
@@ -48,14 +49,6 @@ def _variant_id_for(
     ):
         return card_set.variant_id
     return generate_variant_id(card.id, effective_set_code, effective_rarity, resolved_img)
-
-
-def _same_rarity(said: str, known: str) -> bool:
-    """The same after known abbreviations. "Rare" is part of "Ultra Rare", but it is another card."""
-    def plain(rarity: str) -> str:
-        return " ".join(normalize_rarity(rarity).lower().replace("\u2019", "'").split())
-
-    return plain(said) == plain(known)
 
 
 def _names_compatible(name_a: str, name_b: str) -> bool:
@@ -269,7 +262,8 @@ class VariantResolver:
     ) -> List[Tuple[ApiCard, ApiCardSet]]:
         if not rarity:
             return candidates
-        return [(c, s) for c, s in candidates if _same_rarity(rarity, s.set_rarity)]
+        meant = matching_rarities(rarity, [s.set_rarity for _, s in candidates])
+        return [(c, s) for c, s in candidates if s.set_rarity in meant]
 
     def _filter_by_image_id(
         self,
@@ -613,6 +607,9 @@ class VariantResolver:
             if len(parts) >= 2:
                 url_slug = parts[-2].replace("-", " ").lower()
 
+        def is_meant(v: ApiCardSet) -> bool:
+            return v.set_rarity in matching_rarities(rarity, [s.set_rarity for s in api_card.card_sets if s.set_code == v.set_code])
+
         for v in api_card.card_sets:
             score = 0.0
 
@@ -636,7 +633,7 @@ class VariantResolver:
                 set_name_score = max(set_name_score, _name_similarity(url_slug, v.set_name))
             score += set_name_score * 40.0
 
-            if rarity and _same_rarity(rarity, v.set_rarity):
+            if rarity and is_meant(v):
                 score += 30.0
 
             if score > 0:
@@ -649,7 +646,7 @@ class VariantResolver:
         top_score = scored_variants[0][0]
         top_candidates = [v for s, v in scored_variants if s == top_score]
 
-        if rarity and not any(_same_rarity(rarity, v.set_rarity) for v in top_candidates):
+        if rarity and not any(map(is_meant, top_candidates)):
             return card_id, None, top_candidates  # its price belongs to a printing the catalog does not know
 
         if len(top_candidates) == 1 and top_score >= 40.0:
