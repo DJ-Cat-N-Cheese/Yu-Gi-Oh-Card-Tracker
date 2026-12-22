@@ -119,7 +119,10 @@ test("a menu works with the keyboard", async ({ page }) => {
   const menu = page.getByRole("menu", { name: "More actions" });
   await expect(menu).toBeVisible();
   await expect(button).toHaveAttribute("aria-expanded", "true");
+  const inside = () => menu.evaluate((element) => element.contains(document.activeElement));
+  await expect.poll(inside).toBe(true); // else the arrow keys would scroll the page
   await expectAccessible(page, ".menu");
+  expect(await inside()).toBe(true);
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("e"); // jumps to Edit
   await expect(menu.getByRole("menuitem", { name: "Edit" })).toBeFocused();

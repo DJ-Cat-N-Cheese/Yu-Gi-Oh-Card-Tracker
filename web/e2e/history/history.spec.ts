@@ -46,9 +46,10 @@ test("filters stand in the address, and what follows each other is one entry", a
   const file = await ownCollection(page, "Fold");
   for (const number of [1, 2, 3]) await add(page, file, copy(number));
   await openSignedIn(page, "/history");
-  await page.getByRole("button", { name: "Opened", exact: true }).click();
-  await expect(page).toHaveURL(/show=opened/);
-  await expect(page.getByText("Nothing under Opened yet")).toBeVisible();
+  // Not Opened, Bought or Sold: those belong to every collection, and other tests make some.
+  await page.getByRole("button", { name: "Moved", exact: true }).click();
+  await expect(page).toHaveURL(/show=moved/);
+  await expect(page.getByText("Nothing under Moved yet")).toBeVisible();
   await page.reload();
   await page.getByRole("button", { name: "Show everything" }).click();
   await days(page).getByRole("button", { name: "Added 3 cards" }).click();
