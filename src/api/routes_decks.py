@@ -28,7 +28,6 @@ from src.api.models import (
     DeckMoveRequest,
     DeckRenameRequest,
     FolderCreateRequest,
-    FolderDeleteResponse,
     FolderNodeModel,
     FolderRenameRequest,
     FolderStyleRequest,
@@ -40,6 +39,7 @@ from src.api.models_decks import (
     DeckBulkRequest,
     DeckBulkResult,
     DeckDeleted,
+    DeckFolderDeleted,
     DeckDetailsRequest,
     DeckImportOptions,
     DeckImportPreview,
@@ -425,7 +425,7 @@ async def delete_decks(request: DeckBulkRequest) -> DeckBulkResult:
 
 @router.post("/decks/restore", response_model=DeckBulkResult)
 async def restore_decks(request: DeckRestoreRequest) -> DeckBulkResult:
-    """Bring deleted decks back, with folder, tags, notes, cover, favorite and ban list.
+    """Bring deleted decks back exactly as they were, with folder, tags, notes, cover, favorite and ban list.
 
     A deck whose name is taken by now is not brought back and is named in ``errors``.
     """
@@ -637,17 +637,18 @@ async def rename_deck_folder(request: FolderRenameRequest) -> FolderNodeModel:
     return _find_node(await _io_bound(library.get_folder_tree), renamed)
 
 
-@router.delete("/deck-folders", response_model=FolderDeleteResponse, dependencies=ADMIN)
+@router.delete("/deck-folders", response_model=DeckFolderDeleted, dependencies=ADMIN)
 async def delete_deck_folder(
     path: str,
     mode: Literal["move_to_main", "delete_contents"] = Query(
         "move_to_main", description="`move_to_main` keeps the decks in the root; `delete_contents` deletes them"),
-) -> FolderDeleteResponse:
-    """Delete a folder (admin). The history keeps every deleted deck."""
+) -> DeckFolderDeleted:
+    """Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays."""
     clean = _folder(path)
     moved = await _call(common.deck_library().delete_folder, clean, mode)
-    return FolderDeleteResponse(
-        deleted=clean, mode=mode,
+    left = await _io_bound(common.deck_library().files_left, clean)
+    return DeckFolderDeleted(
+        deleted=clean, mode=mode, folder_stays=left is not None, left=left or [],
         moved=[{"from": f"{old_folder}/{old_name}", "to": f"main/{new_name}"} for old_folder, old_name, new_name in moved],
     )
 

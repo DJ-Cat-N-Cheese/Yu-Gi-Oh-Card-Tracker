@@ -1107,7 +1107,7 @@ export interface paths {
         put?: never;
         /**
          * Restore Decks
-         * @description Bring deleted decks back, with folder, tags, notes, cover, favorite and ban list.
+         * @description Bring deleted decks back exactly as they were, with folder, tags, notes, cover, favorite and ban list.
          *
          *     A deck whose name is taken by now is not brought back and is named in ``errors``.
          */
@@ -1276,7 +1276,7 @@ export interface paths {
         post: operations["create_deck_folder_api_v1_deck_folders_post"];
         /**
          * Delete Deck Folder
-         * @description Delete a folder (admin). The history keeps every deleted deck.
+         * @description Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays.
          */
         delete: operations["delete_deck_folder_api_v1_deck_folders_delete"];
         options?: never;
@@ -3441,7 +3441,7 @@ export interface components {
             message: string;
             /**
              * Undo
-             * @description What `POST /decks/restore` takes to bring the deck back; empty: the history could not be written, so it cannot
+             * @description What `POST /decks/restore` takes to bring the deck back
              */
             undo: string[];
         };
@@ -3472,6 +3472,27 @@ export interface components {
             new_name?: string | null;
             /** Target Folder */
             target_folder?: string | null;
+        };
+        /** DeckFolderDeleted */
+        DeckFolderDeleted: {
+            /** Deleted */
+            deleted: string;
+            /** Mode */
+            mode: string;
+            /** Moved */
+            moved: {
+                [key: string]: string;
+            }[];
+            /**
+             * Folder Stays
+             * @description Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted
+             */
+            folder_stays: boolean;
+            /**
+             * Left
+             * @description What is still in the folder, as paths inside it
+             */
+            left: string[];
         };
         /** DeckImportOptions */
         DeckImportOptions: {
@@ -4080,17 +4101,6 @@ export interface components {
              * @default
              */
             description: string;
-        };
-        /** FolderDeleteResponse */
-        FolderDeleteResponse: {
-            /** Deleted */
-            deleted: string;
-            /** Mode */
-            mode: string;
-            /** Moved */
-            moved: {
-                [key: string]: string;
-            }[];
         };
         /** FolderNodeModel */
         FolderNodeModel: {
@@ -9020,7 +9030,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["FolderDeleteResponse"];
+                    "application/json": components["schemas"]["DeckFolderDeleted"];
                 };
             };
             /** @description The request was refused */

@@ -6,7 +6,8 @@ from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel)
+from src.api.models import (DeckContent, DeckDetail, DeckImportRequest, DeckMetadataRequest, DeckSummaryModel,
+                            FolderDeleteResponse)
 
 Section = Literal["main", "extra", "side"]
 
@@ -223,8 +224,13 @@ class DeckBulkResult(BaseModel):
 
 class DeckDeleted(BaseModel):
     message: str
-    undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deck back; "
-                                             "empty: the history could not be written, so it cannot")
+    undo: List[str] = Field(..., description="What `POST /decks/restore` takes to bring the deck back")
+
+
+class DeckFolderDeleted(FolderDeleteResponse):
+    folder_stays: bool = Field(..., description="Something else than decks is in it, or a deck could not be moved. "
+                                                "Nothing of that was deleted")
+    left: List[str] = Field(..., description="What is still in the folder, as paths inside it")
 
 
 class DeckRestoreRequest(BaseModel):

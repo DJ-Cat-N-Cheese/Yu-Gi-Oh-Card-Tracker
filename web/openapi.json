@@ -5571,7 +5571,7 @@
           "decks"
         ],
         "summary": "Restore Decks",
-        "description": "Bring deleted decks back, with folder, tags, notes, cover, favorite and ban list.\n\nA deck whose name is taken by now is not brought back and is named in ``errors``.",
+        "description": "Bring deleted decks back exactly as they were, with folder, tags, notes, cover, favorite and ban list.\n\nA deck whose name is taken by now is not brought back and is named in ``errors``.",
         "operationId": "restore_decks_api_v1_decks_restore_post",
         "requestBody": {
           "content": {
@@ -6568,7 +6568,7 @@
           "decks"
         ],
         "summary": "Delete Deck Folder",
-        "description": "Delete a folder (admin). The history keeps every deleted deck.",
+        "description": "Delete a folder (admin). Only decks are moved or deleted; with other files in it the folder stays.",
         "operationId": "delete_deck_folder_api_v1_deck_folders_delete",
         "security": [
           {
@@ -6608,7 +6608,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FolderDeleteResponse"
+                  "$ref": "#/components/schemas/DeckFolderDeleted"
                 }
               }
             }
@@ -14584,7 +14584,7 @@
             },
             "type": "array",
             "title": "Undo",
-            "description": "What `POST /decks/restore` takes to bring the deck back; empty: the history could not be written, so it cannot"
+            "description": "What `POST /decks/restore` takes to bring the deck back"
           }
         },
         "type": "object",
@@ -14703,6 +14703,50 @@
         },
         "type": "object",
         "title": "DeckDuplicateRequest"
+      },
+      "DeckFolderDeleted": {
+        "properties": {
+          "deleted": {
+            "type": "string",
+            "title": "Deleted"
+          },
+          "mode": {
+            "type": "string",
+            "title": "Mode"
+          },
+          "moved": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Moved"
+          },
+          "folder_stays": {
+            "type": "boolean",
+            "title": "Folder Stays",
+            "description": "Something else than decks is in it, or a deck could not be moved. Nothing of that was deleted"
+          },
+          "left": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Left",
+            "description": "What is still in the folder, as paths inside it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted",
+          "mode",
+          "moved",
+          "folder_stays",
+          "left"
+        ],
+        "title": "DeckFolderDeleted"
       },
       "DeckImportOptions": {
         "properties": {
@@ -16215,35 +16259,6 @@
           "path"
         ],
         "title": "FolderCreateRequest"
-      },
-      "FolderDeleteResponse": {
-        "properties": {
-          "deleted": {
-            "type": "string",
-            "title": "Deleted"
-          },
-          "mode": {
-            "type": "string",
-            "title": "Mode"
-          },
-          "moved": {
-            "items": {
-              "additionalProperties": {
-                "type": "string"
-              },
-              "type": "object"
-            },
-            "type": "array",
-            "title": "Moved"
-          }
-        },
-        "type": "object",
-        "required": [
-          "deleted",
-          "mode",
-          "moved"
-        ],
-        "title": "FolderDeleteResponse"
       },
       "FolderNodeModel": {
         "properties": {

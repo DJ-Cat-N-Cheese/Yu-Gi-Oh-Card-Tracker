@@ -1,15 +1,17 @@
+import base64
 import hashlib
 import json
 import yaml
 import os
-import shutil
+import re
 import tempfile
 import time
+import uuid
 import logging
 import unicodedata
 from urllib.parse import unquote
 from contextlib import contextmanager
-from typing import Any, Callable, Dict, Iterable, Iterator, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
 from src.core import audit_snapshots, collection_change, live
@@ -21,6 +23,8 @@ DATA_DIR = "data"
 COLLECTIONS_DIR = os.path.join(DATA_DIR, "collections")
 DECKS_DIR = os.path.join(DATA_DIR, "decks")
 MAX_DECK_FOLDER_DEPTH = 5
+# Exact copies of deleted decks, below the decks folder; hidden, so no list shows it.
+DELETED_DECKS_DIR = ".deleted"
 logger = logging.getLogger(__name__)
 
 
@@ -693,13 +697,17 @@ class PersistenceManager:
         else:
             os.rename(old_dir, new_dir)
 
-    def delete_deck_group(self, group: str, mode: str = "move_to_main") -> List[Tuple[str, str, str]]:
+    def delete_deck_group(self, group: str, mode: str = "move_to_main",
+                          details: Optional[Mapping[str, Mapping[str, Any]]] = None) -> List[Tuple[str, str, str]]:
         """Delete a deck group folder.
 
         Modes:
           - ``move_to_main``: moves all ``.ydk`` files in the subtree to ``main`` (with collision suffixing)
-            and removes the folder subtree. Returns ``[(old_group, old_filename, new_filename), ...]``.
-          - ``delete_contents``: deletes the folder subtree safely inside ``self.decks_dir``.
+            and removes the folders. Returns ``[(old_group, old_filename, new_filename), ...]``.
+          - ``delete_contents``: deletes the decks (an exact copy of each is kept) and the folders.
+
+        Other files are never deleted: their folder stays, see :meth:`files_in_deck_group`.
+        ``details`` maps ``folder/name.ydk`` to the tags, notes, ... kept with a deleted deck.
         """
         clean_group = self.normalize_deck_group(group)
         if clean_group == 'main':
@@ -725,62 +733,84 @@ class PersistenceManager:
             affected += [os.path.join(self.decks_dir, f) for f in os.listdir(self.decks_dir)
                          if f.lower().endswith('.ydk')]
         with locks_for(affected):
-            return self._delete_deck_group_locked(clean_group, mode, group_dir, target_real)
+            return self._delete_deck_group_locked(clean_group, mode, group_dir, details or {})
 
     def _delete_deck_group_locked(self, clean_group: str, mode: str, group_dir: str,
-                                  target_real: str) -> List[Tuple[str, str, str]]:
-        deleted_decks: dict = {}
-        if mode == "delete_contents":
-            for dirpath, dirnames, filenames in os.walk(group_dir):
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
-                rel_dir = os.path.relpath(dirpath, self.decks_dir).replace(os.sep, '/')
-                for fname in sorted(filenames):
-                    if fname.lower().endswith('.ydk') and not fname.startswith('.'):
-                        deleted_decks[f"{rel_dir}/{fname}"] = audit_snapshots.read_ydk_sections(
-                            os.path.join(dirpath, fname)
-                        )
+                                  details: Mapping[str, Mapping[str, Any]]) -> List[Tuple[str, str, str]]:
+        """Move or delete the decks one by one, then remove the folders that are empty.
 
+        Only decks the app lists are touched. A folder with anything else in it stays.
+        """
         moved: List[Tuple[str, str, str]] = []
-        if mode == "move_to_main":
-            os.makedirs(self.decks_dir, exist_ok=True)
-            existing_main_lower = {
-                f.lower() for f in os.listdir(self.decks_dir)
-                if f.lower().endswith('.ydk')
-            }
-            for dirpath, dirnames, filenames in os.walk(group_dir):
-                dirnames[:] = sorted(d for d in dirnames if not d.startswith('.'))
-                rel_dir = os.path.relpath(dirpath, self.decks_dir).replace(os.sep, '/')
-                for fname in sorted(filenames):
-                    if not fname.lower().endswith('.ydk') or fname.startswith('.'):
-                        continue
-                    src_file = os.path.join(dirpath, fname)
-                    if os.path.islink(src_file):
-                        continue
-                    dest_fname = fname
-                    if dest_fname.lower() in existing_main_lower:
-                        stem = fname[:-4]
-                        suffix = 2
-                        while f"{stem} ({suffix}).ydk".lower() in existing_main_lower:
-                            suffix += 1
-                        dest_fname = f"{stem} ({suffix}).ydk"
-                    dest_file = self._resolve_safe_deck_path(dest_fname)
-                    os.replace(src_file, dest_file)
-                    existing_main_lower.add(dest_fname.lower())
-                    moved.append((rel_dir, fname, dest_fname))
-
-        shutil.rmtree(target_real)
+        deleted = 0
+        taken = {f.lower() for f in os.listdir(self.decks_dir) if f.lower().endswith('.ydk')}
         with audit.batch():
-            for old_dir, old_name, new_name in moved:
-                audit.record("deck", f"{old_dir}/{old_name}", "move", before={"deck": f"{old_dir}/{old_name}"},
-                             after={"deck": f"main/{new_name}"},
-                             summary=f"Moved deck {old_name} from {old_dir} to main (folder deleted)")
-            for deck_id, sections in deleted_decks.items():
-                audit.record("deck", deck_id, "delete", before=sections, after=None,
-                             summary=f"Deleted deck {deck_id} with its folder")
-            audit.record("deck_folder", clean_group, "delete", before={"folder": clean_group, "mode": mode},
-                         after=None, summary=f"Deleted deck folder {clean_group} ({mode})",
-                         metadata={"moved": len(moved), "deleted_decks": len(deleted_decks)})
+            for old_dir, name, path in self._decks_below(group_dir):
+                deck_id = f"{old_dir}/{name}"
+                try:
+                    if mode == "delete_contents":
+                        self._remove_deck_file(old_dir, name, path, details.get(deck_id),
+                                               f"Deleted deck {deck_id} with its folder")
+                        deleted += 1
+                        continue
+                    new_name, suffix = name, 2
+                    while new_name.lower() in taken:
+                        new_name = f"{name[:-4]} ({suffix}).ydk"
+                        suffix += 1
+                    os.replace(path, self._resolve_safe_deck_path(new_name))
+                except OSError as exc:
+                    logger.error(f"Deck {deck_id} stays in its folder: {exc}")
+                    continue
+                taken.add(new_name.lower())
+                moved.append((old_dir, name, new_name))
+                audit.record("deck", deck_id, "move", before={"deck": deck_id}, after={"deck": f"main/{new_name}"},
+                             summary=f"Moved deck {name} from {old_dir} to main (folder deleted)")
+
+            self._remove_empty_folders(group_dir)
+            left = self.files_in_deck_group(clean_group)
+            stays = os.path.isdir(group_dir)
+            audit.record("deck_folder", clean_group, "update" if stays else "delete",
+                         before={"folder": clean_group, "mode": mode},
+                         after={"folder": clean_group, "other_files": len(left)} if stays else None,
+                         summary=(f"Took the decks out of folder {clean_group} ({mode}); it stays, it has other files"
+                                  if stays else f"Deleted deck folder {clean_group} ({mode})"),
+                         metadata={"moved": len(moved), "deleted_decks": deleted})
         return moved
+
+    def _decks_below(self, group_dir: str) -> List[Tuple[str, str, str]]:
+        """``(folder, filename, path)`` of the decks the app lists in a folder and its subfolders."""
+        found: List[Tuple[str, str, str]] = []
+        for dirpath, dirnames, filenames in os.walk(group_dir):
+            folder = os.path.relpath(dirpath, self.decks_dir).replace(os.sep, '/')
+            too_deep = folder.count('/') + 1 >= MAX_DECK_FOLDER_DEPTH
+            dirnames[:] = [] if too_deep else sorted(d for d in dirnames if not d.startswith('.'))
+            for name in sorted(filenames):
+                path = os.path.join(dirpath, name)
+                if name.lower().endswith('.ydk') and not name.startswith('.') and not os.path.islink(path):
+                    found.append((folder, name, path))
+        return found
+
+    @staticmethod
+    def _remove_empty_folders(group_dir: str) -> None:
+        """Remove folders without content, deepest first. Never removes a file, except the
+        ``.DS_Store`` macOS puts into every opened folder, and only where nothing else is."""
+        for dirpath, _dirnames, _filenames in os.walk(group_dir, topdown=False):
+            try:
+                if os.listdir(dirpath) == [".DS_Store"]:
+                    os.remove(os.path.join(dirpath, ".DS_Store"))
+                os.rmdir(dirpath)
+            except OSError:  # something is in it: it stays
+                continue
+
+    def files_in_deck_group(self, group: str) -> List[str]:
+        """Everything that is in a folder and its subfolders, as paths inside it."""
+        group_dir = self._get_group_dir(group, create=False)
+        found: List[str] = []
+        for dirpath, dirnames, filenames in os.walk(group_dir):
+            links = [d for d in dirnames if os.path.islink(os.path.join(dirpath, d))]
+            found += [os.path.relpath(os.path.join(dirpath, name), group_dir).replace(os.sep, '/')
+                      for name in filenames + links if name != ".DS_Store"]
+        return sorted(found)
 
     def list_decks(self, group: str = 'main') -> List[str]:
         """Returns a list of available deck filenames in a specific group."""
@@ -912,27 +942,71 @@ class PersistenceManager:
             )
 
     def delete_deck(self, filename: str, group: str = 'main',
-                    details: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
-        """Deletes a deck file in a specific group and returns the history entry.
+                    details: Optional[Mapping[str, Any]] = None) -> Optional[str]:
+        """Delete a deck and return the id :meth:`restore_deck` brings it back with (``None``: no such deck).
 
-        ``details`` (tags, notes, ...) go into that entry, so the deck can be brought back whole.
+        ``details`` (tags, notes, ...) are kept with it.
         """
         clean_group, filename, filepath = self._resolve_safe_deck_file(group, filename, create_dir=False)
         logger.info(f"Deleting deck: {filename} from group {clean_group}")
-        if os.path.exists(filepath):
-            with lock_for(filepath):
-                before = audit_snapshots.read_ydk_sections(filepath)
-                try:
-                    os.remove(filepath)
-                except Exception as e:
-                    logger.error(f"Error deleting deck {filename}: {e}")
-                    raise
-                deck_id = audit_snapshots.deck_entity_id(clean_group, filename)
-                return audit.record("deck", deck_id, "delete", before=before, after=None,
-                                    summary=f"Deleted deck {deck_id}",
-                                    metadata={"folder": clean_group, "filename": filename, "details": details or {}})
+        with lock_for(filepath):
+            if os.path.exists(filepath):
+                return self._remove_deck_file(clean_group, filename, filepath, details,
+                                              f"Deleted deck {audit_snapshots.deck_entity_id(clean_group, filename)}")
         logger.warning(f"Deck file {filename} not found for deletion.")
         return None
+
+    def _remove_deck_file(self, group: str, filename: str, filepath: str,
+                          details: Optional[Mapping[str, Any]], summary: str) -> str:
+        """Remove a deck file under its lock. First an exact copy is kept in ``.deleted``: the
+        history hides key-shaped text and knows no comment lines. No copy, no deletion."""
+        with open(filepath, 'rb') as f:
+            content = f.read()
+        copy_id = uuid.uuid4().hex
+        kept = {"folder": group, "filename": filename, "details": dict(details or {}),
+                "mtime_ns": os.stat(filepath).st_mtime_ns, "content": base64.b64encode(content).decode("ascii")}
+        self._atomic_write_text(self._deleted_deck_path(copy_id), lambda f: json.dump(kept, f, ensure_ascii=False))
+        before = audit_snapshots.read_ydk_sections(filepath)
+        os.remove(filepath)
+        audit.record("deck", audit_snapshots.deck_entity_id(group, filename), "delete", before=before, after=None,
+                     summary=summary, metadata={"restore_id": copy_id})
+        return copy_id
+
+    def _deleted_deck_path(self, copy_id: str) -> str:
+        if not re.fullmatch(r"[0-9a-f]{32}", copy_id):
+            raise FileNotFoundError("Not a deck that can be brought back")
+        return os.path.join(self.decks_dir, DELETED_DECKS_DIR, f"{copy_id}.json")
+
+    def restore_deck(self, copy_id: str) -> Tuple[str, str, Dict[str, Any]]:
+        """Bring a deleted deck back byte for byte: ``(folder, filename, details)``.
+
+        Raises ``FileExistsError`` if a deck has that name by now; nothing is overwritten.
+        """
+        try:
+            with open(self._deleted_deck_path(copy_id), encoding="utf-8") as f:
+                kept = json.load(f)
+        except FileNotFoundError:
+            raise FileNotFoundError("Not a deck that can be brought back") from None
+        group, filename, filepath = self._resolve_safe_deck_file(kept["folder"], kept["filename"], create_dir=True)
+        with lock_for(filepath):
+            if filename.lower() in {name.lower() for name in os.listdir(os.path.dirname(filepath))}:
+                raise FileExistsError(f"{group}/{filename}")
+            fd, temp = tempfile.mkstemp(prefix=".openyugi-", suffix=".tmp", dir=os.path.dirname(filepath))
+            try:
+                with os.fdopen(fd, 'wb') as f:
+                    f.write(base64.b64decode(kept["content"]))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.utime(temp, ns=(kept["mtime_ns"], kept["mtime_ns"]))
+                os.replace(temp, filepath)
+            except BaseException:
+                if os.path.exists(temp):
+                    os.remove(temp)
+                raise
+            deck_id = audit_snapshots.deck_entity_id(group, filename)
+            audit.record("deck", deck_id, "create", before=None, after=audit_snapshots.read_ydk_sections(filepath),
+                         summary=f"Brought back deck {deck_id}")
+        return group, filename, kept["details"]
 
     def rename_deck(self, old_filename: str, new_filename: str, group: str = 'main') -> str:
         """Atomically rename a deck inside a group with case-insensitive collision checks."""

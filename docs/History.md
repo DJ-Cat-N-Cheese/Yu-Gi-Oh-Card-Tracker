@@ -53,7 +53,7 @@ redacted anywhere, including summaries, reasons and ids.
 |---|---|---|
 | `collection` | `main.json` | Collection create/delete, details, card add/remove/edit (`update`), storage moves (`move`) |
 | `storage` | `main.json/Binder A` | Storage definitions added, edited, removed |
-| `deck` | `folder/name.ydk` | Save, import, rename, duplicate, move, delete (with the deck's details in `metadata`, so `POST /decks/restore` brings it back whole; text in the notes that looks like a password or key is masked here and comes back masked); deck details (favorite, tags, notes, cover, format) |
+| `deck` | `folder/name.ydk` | Save, import, rename, duplicate, move, delete (`metadata.restore_id` names the exact copy in `data/decks/.deleted/`, with which `POST /decks/restore` brings the deck back unchanged); deck details (favorite, tags, notes, cover, format) |
 | `deck_folder` | `Tournament/2026` | Create, rename, delete (with moved or deleted decks), folder style |
 | `card` | card id | Card database edits of up to 20 cards (one entry per card, field-level before/after) |
 | `catalog` | `card_db/en` | `refresh_failed` when a refresh is refused (damaged overlay). Bulk catalog changes such as a database refresh: counts, ids, first diffs; the blob holds a compact diff (changed fields, added/removed/changed variants, removed cards in full). Price-only changes are counted (`stats.price_only`, `price_changed_ids`), not stored |

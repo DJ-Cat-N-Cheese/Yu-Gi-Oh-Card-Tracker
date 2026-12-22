@@ -1272,7 +1272,7 @@ class DeckLibraryView:
             mode_radio = ui.radio(
                 {
                     "move_to_main": "Move decks to Main (safe — keeps all decks)",
-                    "delete_contents": "Delete folder and all decks inside permanently",
+                    "delete_contents": "Delete the folder and all decks inside",
                 },
                 value="move_to_main",
             ).props("dark")
@@ -1292,7 +1292,13 @@ class DeckLibraryView:
                     )
                     await self.refresh_data()
                     d.close()
-                    ui.notify(f"Deleted folder '{node.path}'.", type="positive")
+                    left = await run.io_bound(self.controller.service.files_left, node.path)
+                    if left is None:
+                        ui.notify(f"Deleted folder '{node.path}'.", type="positive")
+                    else:
+                        ui.notify(f"Folder '{node.path}' stays: {len(left)} other file{'s are' if len(left) != 1 else ' is'} "
+                                  f"in it. Only its decks were {'moved' if mode == 'move_to_main' else 'deleted'}.",
+                                  type="warning")
                 except Exception as exc:
                     ui.notify(f"Failed to delete folder: {exc}", type="negative")
 

@@ -13,7 +13,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Include subfolders | Find decks | `inside` L |
 | New folder: name, parent, description, colour; new subfolder | Folder dialog | `POST /deck-folders` C; `folderPath` L |
 | Rename a folder, change its colour | Folder menu | `POST /deck-folders/rename`, `PATCH /deck-folders` C; `renamedPath`, `folderColor` L |
-| Delete a folder, keep the decks or delete them | Folder dialog | `DELETE /deck-folders?mode=` C |
+| Delete a folder, keep the decks or delete them | Folder dialog; a folder with other files stays and the message says so | `DELETE /deck-folders?mode=` C, `test_a_folder_with_other_files_stays_and_says_so` |
 | Search in name, folder, notes, format, tags | Decks, search | `selectDecks` L; new: also card names |
 | Filter by tag, clear it | Find decks, tag on the deck | L |
 | Sort: favourites and recent, name, changed, most owned, Main Deck size | Decks, sort | `SORTS` L |
@@ -77,7 +77,7 @@ What applies on the deck screens. Shared behaviour (undo note, placeholders, sav
 | 8 | Smart defaults | Last collection, storage, ban list, sort and view; the open folder for a new deck | second visit; ban list and storage need a place in `Preferences` |
 | 9 | Inline validation | Deck and folder names: taken, or a character that is not allowed | screen |
 | 10 | Forgiving format | Deck link with or without `https://` and `www`; deck text pasted with empty lines and comments | text ready: `parse_ydk`; link open |
-| 11 | Reversibility | Undo for every deck change. Deleting a deck asks nothing: "Blue-Eyes deleted" with Undo for 8 s (several deletions: one message, one Undo), which brings it back with folder, tags, notes, cover, favourite and ban list. A question only for a folder with decks in it (keep or delete them) | server ready: `test_a_deleted_deck_comes_back_whole`; cards: `undo`; message: screen |
+| 11 | Reversibility | Undo for every deck change. Deleting a deck asks nothing: "Blue-Eyes deleted" with Undo for 8 s (several deletions: one message, one Undo), which brings it back with folder, tags, notes, cover, favourite and ban list, byte for byte. A question only for a folder with decks in it (keep or delete them) | server ready: `test_a_deleted_deck_comes_back_whole`; cards: `undo`; message: screen |
 | 12 | Direct manipulation | Drag from the search, between and inside the areas, out of the deck; the same with buttons and by keyboard. By finger: hold a card 250 ms to lift it. A tap always opens the card; "Move" starts selecting (card, then place). In the list view swipe left removes, with Undo | ready: `add`, `move`, `takeOut` |
 | 13 | Spatial continuity | Back from a deck: same place, search and filters. The phone's back button closes an open card or dialog first | back button |
 | 14 | Haptic feedback | Dropping a card | real phone |

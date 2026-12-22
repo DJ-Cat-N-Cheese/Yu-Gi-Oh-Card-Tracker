@@ -1,6 +1,7 @@
 """What the deck pages say about a deck: rules, counting, owning and prices."""
 
 import json
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -335,18 +336,53 @@ def test_several_decks_at_once(decks):
     assert decks.post("/api/v1/decks/bulk-delete", json={"decks": [{"filename": "../x"}]}).status_code == 400
 
 
-def test_a_deleted_deck_comes_back_whole(decks):
+def test_a_deleted_deck_comes_back_whole(decks, env):
     details = {"tags": ["Control"], "notes": "Side in against Spells", "favorite": True, "cover_card_id": 2, "banlist": ""}
     assert decks.patch("/api/v1/decks/Magic/metadata", params={"folder": "Casual"}, json=details).status_code == 200
     before = decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).json()
+    path = os.path.join(env.pm.decks_dir, "Casual", "Magic.ydk")
     undo = decks.delete("/api/v1/decks/Magic", params={"folder": "Casual"}).json()["undo"]
     assert decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).status_code == 404
     assert decks.post("/api/v1/decks/restore", json={"undo": undo}).json() == {
         "done": [{"folder": "Casual", "filename": "Magic.ydk"}], "errors": [], "undo": []}
     after = decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).json()
-    for page in (before, after):
-        page["metadata"].pop("updated_at")  # the file is written again
     assert after == before
+    # and byte for byte, with comments, line ends and notes the history hides
+    content = b"#created by me\r\n# my comment \xc3\xa9\r\n#main\r\n2\r\n!side\r\n"
+    with open(path, "wb") as f:
+        f.write(content)
+    notes = "Bearer abcdef oyk_abc_def"
+    decks.patch("/api/v1/decks/Magic/metadata", params={"folder": "Casual"}, json={"notes": notes})
+    undo = decks.delete("/api/v1/decks/Magic", params={"folder": "Casual"}).json()["undo"]
+    assert "oyk_abc" not in str(history("deck"))
+    decks.post("/api/v1/decks/restore", json={"undo": undo})
+    with open(path, "rb") as f:
+        assert f.read() == content
+    assert decks.get("/api/v1/decks/Magic", params={"folder": "Casual"}).json()["metadata"]["notes"] == notes
+
+
+@pytest.mark.parametrize("mode", ["move_to_main", "delete_contents"])
+def test_a_folder_with_other_files_stays_and_says_so(decks, env, mode):
+    folder = os.path.join(env.pm.decks_dir, "Casual")
+    os.makedirs(os.path.join(folder, "Empty"))
+    for name in ("my scan.jpg", ".DS_Store"):
+        with open(os.path.join(folder, name), "wb") as f:
+            f.write(b"picture")
+    answer = decks.delete("/api/v1/deck-folders", params={"path": "Casual", "mode": mode}).json()
+    assert answer["folder_stays"] is True and answer["left"] == ["my scan.jpg"]
+    assert sorted(os.listdir(folder)) == [".DS_Store", "my scan.jpg"]
+    assert ("Magic.ydk" in env.pm.list_decks("main")) is (mode == "move_to_main")
+    os.remove(os.path.join(folder, "my scan.jpg"))
+    answer = decks.delete("/api/v1/deck-folders", params={"path": "Casual", "mode": mode}).json()
+    assert answer["folder_stays"] is False and answer["left"] == [] and not os.path.exists(folder)
+
+
+def test_a_deck_is_not_deleted_without_a_copy(decks, env, monkeypatch):
+    def full(*_):
+        raise OSError("disk full")
+    monkeypatch.setattr(env.pm, "_atomic_write_text", full)
+    assert decks.delete("/api/v1/decks/Dragons").status_code == 400
+    assert "Dragons.ydk" in env.pm.list_decks("main")
 
 
 def test_bringing_back_never_overwrites_and_takes_only_deleted_decks(decks):
