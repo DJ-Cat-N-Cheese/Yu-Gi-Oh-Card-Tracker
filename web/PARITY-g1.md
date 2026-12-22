@@ -20,6 +20,7 @@ Nothing may be lost. A line is done when its last column names a test of the **s
 | Tiles, list | "What is shown" | `e2e/cards/collection.spec.ts` "as a list" |
 | Undo the last change | Note after a change, "More" | `e2e/cards/collection.spec.ts` "several are moved" |
 | Value, cards, printings, copies; the value and prices can be hidden | Figures, "What is shown" | `e2e/cards/collection.spec.ts` "as a list". The numbers of cards, printings and copies cannot be hidden: they are the labels of the switch |
+| Old settings `collection_show_*` and "Show Price Preview" (what the header and the tiles show) | "Prices and value" in the menu "More" of Collection switches the total value and the price on tiles together, and is remembered. Breakdowns by rarity and language: behind the arrow beside the figures, so nothing needs hiding | `e2e/cards/collection.spec.ts` "as a list", "the figures open". Different: value and tile prices no longer apart; the numbers of cards, printings and copies always show; the old stored choices are not taken over |
 | Rarities, languages and conditions as a breakdown | Arrow beside the figures | `e2e/cards/collection.spec.ts` "the figures open", `src/areas/cards/cards.test.ts` |
 | Filter: set, rarity, price | Chips, "More filters" | `e2e/cards/collection.spec.ts` "every filter", `query.test.ts` |
 | Filter: copies owned, storage, language, condition, edition | Same, group "My copies" | `e2e/cards/collection.spec.ts` "every filter", `query.test.ts` |
