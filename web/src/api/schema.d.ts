@@ -5956,6 +5956,13 @@ export interface components {
             modified: boolean;
             collection: components["schemas"]["Collection"];
         };
+        /** NeutralPicture */
+        NeutralPicture: {
+            /** Card Id */
+            card_id: number;
+            /** Picture Id */
+            picture_id: number;
+        };
         /** NotReceivedOut */
         NotReceivedOut: {
             /** Missing */
@@ -6489,6 +6496,11 @@ export interface components {
              * @description Pictures of the catalog that show one printed card. They stand for no other printing, also where the catalog names them as artwork
              */
             photos: number[];
+            /**
+             * Neutral
+             * @description Cards whose main picture is such a photo: the picture to show instead for the card and its other printings
+             */
+            neutral: components["schemas"]["NeutralPicture"][];
             /** Scans */
             scans: components["schemas"]["ScanCount"][];
             /**

@@ -34,8 +34,9 @@ _unwritten: Dict[str, List[str]] = {}  # lines a journal could not take, for the
 @contextmanager
 def undoing(change: Optional[str]) -> Iterator[None]:
     """Saves in the block take back the change with this history group (``correlation_id``). Links that this change
-    moved go back, if they are still where it left them. ``None``: not known, then none goes back."""
-    token = _undoing.set(change)
+    moved go back, if they are still where it left them. ``None``: not known, then none goes back. A scan whose copy
+    disappears without that is unclear and not sold."""
+    token = _undoing.set(change or "")
     try:
         yield
     finally:
@@ -47,12 +48,11 @@ def collection_changed(collections: str, filename: str, collection: Any, base: O
         return
     before, after = (saved.before or {}).get("entries", {}), saved.after["entries"]
     moved, unclear = stack_origin.moves(collection, base and base["entries"], before, after)
-    if saved.revision == saved.previous_revision and not moved and not unclear:
-        return
     undoes = _undoing.get()
-    back = [key for key, row in after.items() if key not in before or row["quantity"] > before[key]["quantity"]]
+    if saved.revision == saved.previous_revision and not moved and not unclear and undoes is None:
+        return
     _note(collections, filename, saved.previous_revision, saved.revision, saved.correlation_id, moved=moved, unclear=unclear,
-          undoes=undoes, back=back if undoes else [])
+          undoes=undoes, back=list(after) if undoes else [])  # where a link can go back to
 
 
 def collection_deleted(collections: str, filename: str, change: Optional[str]) -> None:

@@ -19,13 +19,15 @@ from src.services.collection_editor import CollectionEditor
 from src.services.collection_operations import edit_entry, move_entry
 from src.services.undo_service import UndoService
 from tests.api_coverage_helpers import CARDS, client, env, history  # noqa: F401
+from tests.web_helpers import WEB, server  # noqa: F401
 from tests.test_card_scans import (FILE, age, change, entry, key_of, later, match, move, old, picture, ref, rows, start,  # noqa: F401
                                    store, undo)
 
 PRINTING = {"variant_id": "v", "set_code": "LOB-001", "rarity": "Ultra Rare", "language": "EN", "first_edition": False,
             "image_id": 1}
 OTHER = {**PRINTING, "variant_id": "w", "set_code": "SDK-001", "rarity": "Common"}
-BATCH = f"/api/v1/collections/{FILE}"
+API = "/api/v1"
+BATCH = f"{API}/collections/{FILE}"
 
 
 def at(place, **fields):
@@ -223,8 +225,33 @@ def test_06_a_wrong_clock_removes_nothing(store, env, monkeypatch):  # noqa: F81
     monkeypatch.undo()
     later(store, 2)
     assert [one["scan_id"] for one in store.all(deleted=True)] == [scan["scan_id"]]
-    later(store, 30)  # and the first sight is forgotten
-    assert len(store.all(deleted=True)) == 1 and store.get(scan["scan_id"])["due"] is None
+    later(store, 31 * 24)  # the app has run for 30 days, but the calendar does not say so
+    assert len(store.all(deleted=True)) == 1
+
+
+def test_06_a_scan_deleted_while_the_clock_was_wrong_stays_for_30_days(store, env, monkeypatch):  # noqa: F811
+    """G1-R2-03: the clock says 1970 at the deletion and is set right afterwards."""
+    scan = store.add(picture(), 1)
+    real = module.datetime
+
+    class Early(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real(1970, 1, 2, tzinfo=tz)
+    with monkeypatch.context() as patch:
+        patch.setattr(module, "datetime", Early)
+        store.delete(scan["scan_id"])
+    store.all()
+    later(store, 30)
+    assert [one["scan_id"] for one in store.all(deleted=True)] == [scan["scan_id"]]
+    assert store.bring_back(scan["scan_id"])["deleted_at"] is None and len(store.all()) == 1
+    store.delete(scan["scan_id"])
+    age(env, scan, 20000)
+    store.all()
+    later(store, 31 * 24)
+    assert store.all(deleted=True) == []
+    with pytest.raises(module.UnknownScan):
+        store.get(scan["scan_id"])
 
 
 def test_06_a_record_that_changed_on_the_disk_is_not_removed(store, env):  # noqa: F811
@@ -234,23 +261,23 @@ def test_06_a_record_that_changed_on_the_disk_is_not_removed(store, env):  # noq
     store.all()
     record = json.loads(path.read_text())
     path.write_text(json.dumps({**record, "deleted_at": None, "due": None}))  # the folder looks the same
-    later(store, 25)
+    later(store, 31 * 24)
     store.all()
     assert path.exists()
 
 
-def test_06_a_day_of_running_counts_over_restarts(store, env):  # noqa: F811
+def test_06_the_running_time_counts_over_restarts(store, env):  # noqa: F811
     scan = store.add(picture(), 1)
     store.delete(scan["scan_id"])
     path = age(env, scan, 31)
     store.all()
-    for hours in (10, 10):
+    for hours in (15 * 24, 14 * 24):
         later(store, hours)
         store.all()
         module._last_purge.clear()  # the app starts again
         store.all()
         assert path.exists()
-    later(store, 5)
+    later(store, 25)
     store.all()
     assert not path.exists()
 
@@ -489,11 +516,154 @@ def test_every_change_of_a_page_is_told_from_its_marks():
     assert len(merged._marks) == 2 and merged.quantity == 4
 
 
+# --------------------------------------------------------------------------- operations that also change the ledger
+
+
+@pytest.fixture
+def combined(env, monkeypatch):  # noqa: F811
+    from src.services import operations
+    from src.services.ledger.service import LedgerService
+    service = operations.Operations(str(env.tmp / "operations"), ledger=LedgerService(str(env.tmp / "ledger" / "journal.jsonl")),
+                                    store=env.pm, changelog=common.changelog_manager)
+    monkeypatch.setattr(operations, "operations", service)
+    return service
+
+
+def run(service, work):
+    from src.services.operations import Parts
+
+    def prepare(collection):
+        work(collection)
+        return Parts({}, "Something fictional")
+    return service.run("test", prepare, collection=FILE, uses_ledger=False).operation_id
+
+
+@pytest.mark.parametrize("by", ["operation", "change"])
+def test_undoing_an_operation_brings_back_its_scans_and_no_others(store, scans, env, combined, by):  # noqa: F811
+    box, played = scans(entry(1), entry(1, "Binder", condition="Played"))
+    done = run(combined, lambda c: edit_entry(c, ref(), {"quantity": 0}))
+    assert key_of(store, box) is None
+    change(env.pm, lambda c: move_entry(c, CARDS[0], ref("Binder", condition="Played"), "Shelf", 1))
+    if by == "operation":
+        combined.undo(done)
+    else:
+        number = next(one["id"] for one in common.changelog_manager.load_history(FILE) if one.get("operation_id") == done)
+        UndoService.undo_change(env.pm, common.changelog_manager, FILE, number)
+    assert "|Box|" in key_of(store, box) and "|Shelf|" in key_of(store, played)
+
+
+def test_undoing_an_operation_leaves_what_a_person_linked_since(store, scans, env, combined):  # noqa: F811
+    box, _ = scans(entry(1), entry(1, "Binder", condition="Played"))
+    done = run(combined, move(1))
+    assert "|Shelf|" in key_of(store, box)
+    change(env.pm, buy(1, "Binder"))
+    store.link(box["scan_id"], FILE, next(key for key in rows(env.pm) if "|Near Mint|" in key and "|Binder|" in key))
+    combined.undo(done)
+    assert "|Binder|" in key_of(store, box)
+
+
 def test_undoing_an_older_change_puts_back_only_its_own_scans(store, scans, env):  # noqa: F811
     box, played = scans(entry(1), entry(1, "Binder", condition="Played"))
     change(env.pm, move(1))
     first = common.changelog_manager.get_last_change(FILE)["id"]
     change(env.pm, lambda c: move_entry(c, CARDS[0], ref("Binder", condition="Played"), "Shelf", 1))
-    assert "|Shelf|" in key_of(store, played)
     assert UndoService.undo_change(env.pm, common.changelog_manager, FILE, first)
     assert "|Box|" in key_of(store, box) and "|Shelf|" in key_of(store, played)
+
+
+# --------------------------------------------------------------------------- review round 2
+
+
+def test_r2_01_a_signed_in_person_undoes_a_change_and_the_scan_goes_back(store, scans, env, combined, server):  # noqa: F811
+    """Through the whole app with a session: the sign-in of an API key opens a history group, a session does not."""
+    box, shelf = scans(entry(1), entry(1, "Shelf", condition="Played"))
+    browser = server.browser()
+    at_box = {"card_id": 1, "variant_id": "v", "condition": "Near Mint", "language": "EN", "first_edition": False,
+              "storage_location": "Box"}
+    for path, body in (("entries/move", {"entry": at_box, "to_storage": "Binder", "quantity": 1}),
+                       ("batch", {"operations": [{"op": "move", "entry": at_box, "to_storage": "Binder", "quantity": 1}]})):
+        sent = browser.post(f"{API}/collections/{FILE}/{path}", json=body, headers=WEB)
+        assert sent.status_code == 200, sent.text
+        assert "|Binder|" in key_of(store, box)
+        undone = browser.post(f"{API}/undo", json={"scope": f"collection:{FILE}"}, headers=WEB)
+        assert undone.status_code == 200, undone.text
+        assert "|Box|" in key_of(store, box) and "|Shelf|" in key_of(store, shelf)
+
+
+@pytest.mark.parametrize("more", [(), (entry(1, "Binder"),)])
+def test_r2_02_undoing_several_moves_of_one_save(store, scans, env, more):  # noqa: F811
+    """The stack a scan left is filled by another one: it has as many copies as before, but is another."""
+    box, shelf, *_ = scans(entry(1), entry(1, "Shelf"), *more)
+
+    def both(collection):
+        move(1, "Shelf", "Binder")(collection)
+        move(1, "Box", "Shelf")(collection)
+    change(env.pm, both)
+    assert "|Binder|" in key_of(store, shelf) and "|Shelf|" in key_of(store, box)
+    undo(env.pm)
+    assert "|Shelf|" in key_of(store, shelf) and "|Box|" in key_of(store, box)
+
+
+@pytest.mark.parametrize("group", ["known", "unknown"])
+def test_r2_04_an_undo_makes_a_link_unclear_and_never_sold(client, store, scans, env, group):  # noqa: F811
+    scans(entry(1))
+    change(env.pm, move(1))
+    if group == "unknown":  # a line written before the undo log named the group
+        path = common.changelog_manager._get_filepath(FILE)
+        with open(path, encoding="utf-8") as file:
+            text = file.read()
+        with open(path, "w", encoding="utf-8") as file:
+            file.write(text.replace('"correlation_id"', '"was"'))
+    scan = store.add(picture(), 1, link={"file": FILE, "key": rows(env.pm)[0]})
+    undo(env.pm)
+    record = store.get(scan["scan_id"])
+    assert record["link"] is None and record["link_unclear"]
+    assert scan["scan_id"] in [one["scan_id"] for one in client.get(f"{API}/card-scans?unclear=true").json()["items"]]
+    assert sum(one["scans"] for one in client.get(f"{API}/card-pictures").json()["scans"]) == 2  # nobody sold it
+
+
+@pytest.mark.parametrize("code, language, right", [
+    ("IOC-SE1", "EN", True), ("IOC-SE4", "EN", True), ("TAMA-IN051", "EN", True),
+    ("LOB-G001", "EN", False), ("LOB-S001", "EN", False), ("LOB-SP001", "EN", False), ("LOB-DE001", "EN", False),
+    ("LOB-E001", "EN", True), ("LOB-E001", "DE", False), ("LOB-G001", "DE", True), ("LOB-KR001", "KR", True)])
+def test_r2_05_letters_that_are_part_of_the_number_are_no_region(code, language, right):
+    assert (module.contradiction(None, {"set_code": code, "language": language}) is None) == right
+    if code[4:6] in ("SE", "IN"):
+        assert module.printing_of({"set_code": code, "language": "EN", "rarity": "Common"})["set_code"] == code
+
+
+def test_bringing_back_for_a_session_leaves_what_a_person_deleted(store):  # noqa: F811
+    hidden, deleted = store.add(picture(), 1)["scan_id"], store.add(picture(), 1)["scan_id"]
+    store.hide([hidden])
+    store.delete(deleted)
+    assert store.bring_back(hidden, only_hidden=True)["hidden"] is False
+    with pytest.raises(ScanError):
+        store.bring_back(deleted, only_hidden=True)
+    assert [one["scan_id"] for one in store.all(deleted=True)] == [deleted]
+    assert store.bring_back(deleted)["deleted_at"] is None
+
+
+def test_r2_01_a_saved_session_some_moves_and_both_undone(store, env, combined):  # noqa: F811
+    """A session of several cards is saved as one operation, some are moved by another one, then both are taken back."""
+    env.pm.save_collection(Collection(name="m", storage_definitions=[
+        StorageDefinition(name=name) for name in ("Box", "Shelf", "Binder")], cards=[]), FILE)
+    places = [("Box", "Near Mint"), ("Shelf", "Near Mint"), ("Box", "Played"), ("Binder", "Played")]
+    session = run(combined, lambda c: [buy(2, place, condition)(c) for place, condition in places])
+    keys = {place: f"1|v|{place[1]}|EN|unl|{place[0]}|" for place in places}
+    linked = {place: store.add(picture(), 1, link={"file": FILE, "key": key}) for place, key in keys.items()}
+
+    def some_moves(collection):  # the first fills the place the second has left
+        move_entry(collection, CARDS[0], ref("Shelf"), "Binder", 2)
+        move_entry(collection, CARDS[0], ref("Box"), "Shelf", 2)
+        move_entry(collection, CARDS[0], ref("Binder", condition="Played"), "Box", 2)
+    moves = run(combined, some_moves)
+    went = {**keys, places[0]: keys[places[1]], places[1]: "1|v|Near Mint|EN|unl|Binder|", places[3]: keys[places[2]]}
+    assert {place: key_of(store, scan) for place, scan in linked.items()} == went
+    with pytest.raises(ValueError):
+        combined.undo(session)  # its copies are elsewhere by now
+    assert {place: key_of(store, scan) for place, scan in linked.items()} == went
+    combined.undo(moves)
+    assert {place: key_of(store, scan) for place, scan in linked.items()} == keys
+    combined.undo(session)
+    assert rows(env.pm) == [] and all(
+        store.get(scan["scan_id"])["link"] is None and store.get(scan["scan_id"])["link_unclear"] for scan in linked.values())

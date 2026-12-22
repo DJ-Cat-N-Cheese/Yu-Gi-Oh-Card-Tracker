@@ -392,9 +392,9 @@ def test_deleted_scans_wait_30_days_and_are_then_removed(store, env):  # noqa: F
     assert store.bring_back(scan["scan_id"])["deleted_at"] is None
     store.delete(scan["scan_id"])
     path = age(env, scan, 31)
-    with pytest.raises(ScanError):
-        store.bring_back(scan["scan_id"])
-    assert store.all(deleted=True) == [] and path.exists()
+    assert len(store.all(deleted=True)) == 1  # the calendar says 30 days, the app has not run for so long yet
+    later(store, 29 * 24)
+    assert len(store.all(deleted=True)) == 1 and path.exists()
     later(store, 25)
     assert store.all(deleted=True) == [] and list(path.parent.glob(f"{scan['scan_id']}*")) == []
     assert store.picture(other["scan_id"])
@@ -496,6 +496,8 @@ def test_a_deleted_old_scan_is_only_hidden_forever(store, old, env):  # noqa: F8
     record = store.all()[0]
     store.delete(record["scan_id"])
     path = age(env, record, 400)
+    assert len(store.all(deleted=True)) == 1
+    later(store, 30 * 24)
     assert store.all() == store.all(deleted=True) == []
     assert path.exists() and (env.tmp / "scans" / "card_images" / scan.name).exists() and store.settled(scan, 1)
 

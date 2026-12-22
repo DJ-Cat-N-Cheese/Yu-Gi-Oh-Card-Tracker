@@ -32,6 +32,11 @@ class ConfirmedArtwork(BaseModel):
     picture_id: int = Field(..., description="The picture to show instead of `image_id`")
 
 
+class NeutralPicture(BaseModel):
+    card_id: int
+    picture_id: int
+
+
 class ScanCount(ExactPrinting):
     card_id: int
     scans: int
@@ -46,6 +51,8 @@ class PictureOverview(BaseModel):
     confirmed: List[ConfirmedArtwork]
     photos: List[int] = Field(..., description="Pictures of the catalog that show one printed card. They stand for no "
                                                "other printing, also where the catalog names them as artwork")
+    neutral: List[NeutralPicture] = Field(..., description="Cards whose main picture is such a photo: the picture to "
+                                                           "show instead for the card and its other printings")
     scans: List[ScanCount]
     open_scans: int = Field(..., description="Own scans whose printing is not certain")
     damaged_scans: int = Field(0, description="Own scans whose record cannot be read. They are kept, but not shown")

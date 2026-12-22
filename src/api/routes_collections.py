@@ -41,6 +41,7 @@ from src.api.models import (
     MessageResponse,
     MutationResponse,
 )
+from src.core.audit import audit
 from src.core.changelog_manager import changelog_manager
 from src.core.models import ApiCard, Collection, CollectionCard
 from src.core.persistence import RevisionError
@@ -241,7 +242,8 @@ def _locked_apply(
     """
     safe_name = _safe_filename(filename)
     pm = common.persistence_manager()
-    with pm.collection_lock(safe_name):
+    # One history group for both: the undo line then names the save it belongs to.
+    with pm.collection_lock(safe_name), audit.batch():
         try:
             collection = pm.load_collection(safe_name)
         except FileNotFoundError:
