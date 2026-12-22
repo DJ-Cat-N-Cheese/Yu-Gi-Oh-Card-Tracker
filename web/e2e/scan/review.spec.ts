@@ -390,3 +390,19 @@ test("a card nobody could name is scanned again: the bad picture goes, Undo brin
   await undo(page).click();
   await expect.poll(async () => (await items(page)).length).toBe(1);
 });
+
+test("Home names the cards that wait, and hears of each answer given elsewhere", async ({ page }) => {
+  await emptySession(page, "Home waits");
+  await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 8, shows: "editionUnclear" });
+  await page.goto("/");
+  const waits = page.locator("main").getByRole("region", { name: "Waiting for you" });
+  await expect(waits.getByRole("link", { name: "2 scans to check" })).toBeVisible();
+  const remove = async () => {
+    const [{ id, revision } = { id: "", revision: 0 }] = await items(page);
+    await change(page, "POST", "/scan/items/batch", { action: "remove", items: [{ id, revision }] });
+  };
+  await remove();
+  await expect(waits.getByRole("link", { name: "1 scan to check" })).toBeVisible();
+  await remove();
+  await expect(waits.getByRole("link", { name: /to check/ })).toHaveCount(0);
+});

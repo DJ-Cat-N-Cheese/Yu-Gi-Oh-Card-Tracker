@@ -1,7 +1,6 @@
 """What the start page shows besides the cards (``/api/v1/home``)."""
 
 import asyncio
-import json
 import logging
 import time
 from datetime import date
@@ -12,7 +11,7 @@ from fastapi import Query
 from src.api import common
 from src.api.common import _io_bound, make_router
 from src.api.models_home import AddedCopies, HomeMoney, HomeStatus, OwnChangesOpen, RunningOpening, WaitingImport
-from src.services import updates
+from src.services import scanning, updates
 from src.services.catalog_overlay import OverlayDamaged, OverlayLost
 from src.services.import_drafts import service as drafts
 from src.services.purchases_service import purchases_service
@@ -21,16 +20,10 @@ from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
 router = make_router("home")
-REVIEW_FILE = "data/review_queue.json"
 
 
 def _scans_to_check() -> int:
-    """Read directly: the service would set a damaged file aside, and this only looks."""
-    try:
-        with open(REVIEW_FILE, encoding="utf-8") as handle:
-            return sum(item.get("status", "pending") == "pending" for item in json.load(handle)["items"])
-    except FileNotFoundError:
-        return 0
+    return scanning.scan_session.counts()["needs_review"]
 
 
 def _openings() -> List[RunningOpening]:

@@ -268,7 +268,7 @@ test.describe("before the part has arrived", () => {
     await page.locator(".top").getByRole("button", { name: /^(Search|Find a card)/ }).filter({ visible: true }).click();
     await expect(page.locator(".waiting")).toContainText("Search", { timeout: 300 });
     release();
-    await expect(page.getByRole("combobox", { name: "Find a card, set or page" })).toBeFocused();
+    await expect(page.getByRole("combobox", { name: "Find a card, set, deck or page" })).toBeFocused();
     await expect(page.locator(".toast--bad")).toBeVisible();
   });
 
