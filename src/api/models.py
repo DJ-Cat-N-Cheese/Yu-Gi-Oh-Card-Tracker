@@ -141,6 +141,7 @@ class ImportResponse(BaseModel):
     success: bool
     message: str
     undo_id: Optional[str] = Field(None, description="For ``POST /db/edits/{edit_id}/undo``")
+    warnings: List[str] = Field(default_factory=list)
 
 
 ChangeAction = Literal["ADD", "REMOVE", "SET"]

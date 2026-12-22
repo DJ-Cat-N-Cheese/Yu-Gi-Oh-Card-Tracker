@@ -6466,6 +6466,7 @@
           "catalog"
         ],
         "summary": "Import Set From Yugipedia",
+        "description": "Adds the set also before its release, with a warning: its list may still change.",
         "operationId": "import_set_from_yugipedia_api_v1_db_import_set_post",
         "requestBody": {
           "content": {
@@ -46646,6 +46647,13 @@
             ],
             "title": "Undo Id",
             "description": "For ``POST /db/edits/{edit_id}/undo``"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
           }
         },
         "type": "object",
@@ -66508,6 +66516,15 @@
             ],
             "title": "Date"
           },
+          "released": {
+            "type": "string",
+            "enum": [
+              "yes",
+              "announced",
+              "unknown"
+            ],
+            "title": "Released"
+          },
           "cards": {
             "items": {
               "$ref": "#/components/schemas/SetPreviewCard"
@@ -66521,6 +66538,7 @@
           "name",
           "code",
           "date",
+          "released",
           "cards"
         ],
         "title": "SetPreview"

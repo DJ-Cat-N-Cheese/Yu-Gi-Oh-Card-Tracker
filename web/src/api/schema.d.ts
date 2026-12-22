@@ -1405,7 +1405,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Import Set From Yugipedia */
+        /**
+         * Import Set From Yugipedia
+         * @description Adds the set also before its release, with a warning: its list may still change.
+         */
         post: operations["import_set_from_yugipedia_api_v1_db_import_set_post"];
         delete?: never;
         options?: never;
@@ -12571,6 +12574,8 @@ export interface components {
              * @description For ``POST /db/edits/{edit_id}/undo``
              */
             undo_id?: string | null;
+            /** Warnings */
+            warnings?: string[];
         };
         /** ImportUrlRequest */
         ImportUrlRequest: {
@@ -19792,6 +19797,11 @@ export interface components {
             code: string | null;
             /** Date */
             date: string | null;
+            /**
+             * Released
+             * @enum {string}
+             */
+            released: "yes" | "announced" | "unknown";
             /** Cards */
             cards: components["schemas"]["SetPreviewCard"][];
         };

@@ -67,11 +67,15 @@ class SetListEntry(BaseModel):
     picture: Optional[str] = Field(description="Address on this server; null if no source has one")
 
 
+def _released(day: Optional[str], today: str) -> Literal["yes", "announced", "unknown"]:
+    return "unknown" if not day or day[:4] == "0000" else "yes" if day <= today else "announced"
+
+
 def _set_entry(entry: Dict[str, Any], prefix: str, today: str) -> SetListEntry:
     day, count = str(entry.get("date") or "") or None, str(entry.get("count") or "")
     code = str(entry.get("code") or prefix)
     return SetListEntry(**{**entry, "code": code, "name": str(entry.get("name") or code), "date": day, "count": int(count) if count.isdigit() else None,
-                           "released": "unknown" if not day or day[:4] == "0000" else "yes" if day <= today else "announced",
+                           "released": _released(day, today),
                            "kind": kind_of(entry.get("name")), "picture": f"/media/sets/{code}" if entry.get("image") else None})
 
 
@@ -151,7 +155,8 @@ async def preview_set_from_yugipedia(request: ImportUrlRequest) -> Any:
             rows.append({**row, "set_rarity": row.get("set_rarity") or "Common", "is_new_card": card is None,
                          "is_known": card is not None and _key(row["set_code"], row.get("set_rarity") or "Common")
                          in {_key(s.set_code, s.set_rarity) for s in card.card_sets}})
-    return {"name": page["name"], "code": page.get("code"), "date": page.get("date"), "cards": rows}
+    return {"name": page["name"], "code": page.get("code"), "date": page.get("date"),
+            "released": _released(page.get("date"), date.today().isoformat()), "cards": rows}
 
 
 async def _imported(language: str, summary: str, work: Any) -> ImportResponse:
@@ -163,8 +168,12 @@ async def _imported(language: str, summary: str, work: Any) -> ImportResponse:
 
 @router.post("/db/import/set", response_model=ImportResponse, dependencies=ADMIN)
 async def import_set_from_yugipedia(request: ImportUrlRequest) -> ImportResponse:
+    """Adds the set also before its release, with a warning: its list may still change."""
     page = await _page_of_set(request.url)
-    return await _imported("en", f"{page.get('name') or 'Set'} added", lambda: ygo_service.import_set_from_yugipedia(page))
+    done = await _imported("en", f"{page.get('name') or 'Set'} added", lambda: ygo_service.import_set_from_yugipedia(page))
+    if _released(page.get("date"), date.today().isoformat()) == "announced":
+        done.warnings.append(f"This set is not released yet ({page['date']}). Its cards and rarities may still change and are then to be corrected by hand.")
+    return done
 
 
 @router.post("/db/import/card", response_model=ImportResponse, dependencies=ADMIN)

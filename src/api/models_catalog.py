@@ -186,6 +186,7 @@ class SetPreview(BaseModel):
     name: str
     code: Optional[str]
     date: Optional[str]
+    released: Literal["yes", "announced", "unknown"]
     cards: List[SetPreviewCard]
 
 

@@ -645,7 +645,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `POST /api/v1/db/sets/{prefix}/rename` | Rename a set prefix (`{"new_prefix": "LOB2"}`); `409` if it would duplicate printings |
 | `POST /api/v1/db/sets/{prefix}/rarities` | Add a rarity to every card of a set (`{"rarity": "Starlight Rare"}`) |
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
-| `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`) |
+| `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`). `warnings` says so if a set is not released yet; its `preview` has `released` |
 | `GET /api/v1/banlists`, `GET /api/v1/banlists/{name}` | Banlist names (`?details=true`: with date, kind and size) and one banlist |
 | `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`). Unknown values and the names of the official lists are refused |
 | `POST /api/v1/banlists/refresh` | Download the TCG, OCG, Goat and Genesys banlists again |
