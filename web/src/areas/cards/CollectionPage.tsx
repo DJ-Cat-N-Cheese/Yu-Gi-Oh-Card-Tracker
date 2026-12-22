@@ -31,7 +31,7 @@ const OWNED: Record<Filter["owned"], string> = { owned: "Owned", all: "All cards
 
 /** The collection as pictures. The pattern for a page with cards: see docs/Architecture.md, "A page with data". */
 export function Component() {
-  const { library, error, pricesError, retry, open } = useOpenLibrary();
+  const { library, error, pricesError, retry, open, isOld } = useOpenLibrary();
   const { question, search, setFilter, setView, setSort } = useCardsQuestion();
   const { filter, view, sort, serverHits, typed } = question;
   const [choosing, setChoosing] = useState<ListFilter>();
@@ -61,6 +61,7 @@ export function Component() {
   ];
   return (
     <Page
+      isOld={isOld}
       title="Collection"
       actions={
         <div className="cards-top">

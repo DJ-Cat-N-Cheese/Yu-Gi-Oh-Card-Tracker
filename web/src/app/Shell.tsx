@@ -223,11 +223,11 @@ function SubTabs({ here, path }: { here: Here; path: string }) {
 
 function BottomBar({ here, path }: { here: Here; path: string }) {
   const [home, cards, , decks] = AREAS;
-  const scan = here.page?.to === "/scan";
+  const scan = here.area?.to === "/scan"; // Review, Add by hand and Import belong to it
   const tabs = [home, cards, undefined, decks].map((area) => {
     if (!area) {
       return (
-        <Link key="scan" to="/scan" className="scan" aria-label="Scan" aria-current={scan ? "page" : undefined}>
+        <Link key="scan" to="/scan" className="scan" aria-label="Scan" aria-current={scan ? (here.page?.to === "/scan" ? "page" : true) : undefined}>
           <Icon name="camera" />
         </Link>
       );

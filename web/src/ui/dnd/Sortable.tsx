@@ -10,6 +10,7 @@ import { createPortal } from "react-dom";
 
 import { IconButton } from "../Button";
 import { Icon } from "../Icon";
+import { signals } from "../signals";
 
 export interface SortableItem {
   id: string;
@@ -51,7 +52,9 @@ export function SortableList<Item extends SortableItem>({ label, items, render, 
       onDragCancel={() => setLifted(undefined)}
       onDragEnd={({ active, over }: DragEndEvent) => {
         setLifted(undefined);
-        if (over) move(place(active.id), place(over.id));
+        if (!over) return;
+        signals.give("dropped");
+        move(place(active.id), place(over.id));
       }}
       accessibility={{
         screenReaderInstructions: { draggable: "Press space to lift, the arrow keys to move, space again to put down, escape to cancel." },

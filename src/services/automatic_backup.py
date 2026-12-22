@@ -1,9 +1,15 @@
 """The backup the app makes by itself before a new version changes the data for the first time.
 
 It is an ordinary backup (``src/services/backup_service.py``) without the card pictures, which can be loaded again, in
-``data/backups/``. The last three stay; files with other names there are never touched. ``status.json`` beside them
-says which version of the data they were made for. If the backup fails, the app starts all the same: the pages show the
-reason with "Try again", and the next start tries again too.
+``data/backups/``. It gets its name only after it was checked, so a file with one of these names can be restored:
+
+* ``openyugi-before-update-...`` is made at the first start of a version, before anything else touches the data.
+* ``openyugi-after-update-...`` is made when somebody asks, or at a later start after the first one failed. The data
+  was changed by the new version already.
+
+The last three stay, and always the newest from before an update, whoever asks for a new one. Files with other names
+there are never touched. ``status.json`` beside them says which version of the data they were made for. If the backup
+fails, the app starts all the same: the pages show the reason with "Try again", and the next start tries again too.
 """
 
 from __future__ import annotations
@@ -15,13 +21,13 @@ import re
 import shutil
 import threading
 from datetime import datetime, timezone
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, Optional
 
 from src.core import persistence as persistence_module
 from src.core.audit import audit
 from src.core.persistence import persistence
 from src.services import backup_service
-from src.services.jobs import JobKind, JobRun, jobs
+from src.services.jobs import JobKind, JobRun, jobs, plain_reason
 
 logger = logging.getLogger(__name__)
 
@@ -29,7 +35,8 @@ logger = logging.getLogger(__name__)
 # a backup. 2: the web app without NiceGUI, with the ledger and the revisions.
 DATA_VERSION = 2
 KEEP = 3
-OURS = re.compile(r"openyugi-before-update-\d{8}-\d{6}-\d{6}\.zip")
+OURS = re.compile(r"openyugi-(before|after)-update-(\d{8}-\d{6}-\d{6})\.zip")
+UNCHECKED = ".unchecked"
 
 _one_at_a_time = threading.Lock()
 
@@ -43,16 +50,18 @@ def _status_path() -> str:
 
 
 def status() -> Dict[str, Any]:
-    """``{data_version, file, created_at, bytes, problem}``; empty before the first one."""
+    """``{data_version, file, created_at, bytes, after_update, problem, tried}``; empty before the first one."""
     try:
         with open(_status_path(), encoding="utf-8") as file:
             stored = json.load(file)
-        return stored if isinstance(stored, dict) else {}
+        if isinstance(stored, dict):
+            return stored
+        raise ValueError("not an object")
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:
         logger.warning("The note about the last automatic backup cannot be read, so another one is made: %s", error)
-        return {}
+        return {"tried": DATA_VERSION}  # this version may have changed the data already
 
 
 def _note(**values: Any) -> None:
@@ -61,50 +70,76 @@ def _note(**values: Any) -> None:
     persistence._atomic_write_text(_status_path(), lambda file: json.dump(content, file, indent=2))
 
 
-def _require_space(data_dir: str) -> None:
+def _require_space(needed: int) -> None:
     """Never fill the disk: the files must fit even if nothing gets smaller."""
-    needed = sum(os.path.getsize(path) for _rel, path in backup_service.iter_data_files(data_dir, include_images=False))
-    free = shutil.disk_usage(data_dir).free
+    free = shutil.disk_usage(persistence_module.DATA_DIR).free
     if free < needed:
         raise backup_service.BackupError(f"There is not enough free space: {needed // 1_000_000 + 1} MB are needed, {free // 1_000_000} MB are free")
 
 
+def _size() -> int:
+    return sum(os.path.getsize(path) for _rel, path in backup_service.iter_data_files(persistence_module.DATA_DIR, include_images=False))
+
+
+def _remove(name: str) -> None:
+    try:
+        os.remove(os.path.join(_folder(), name))
+    except FileNotFoundError:
+        pass
+    except OSError as error:
+        logger.warning("The old backup %s could not be removed: %s", name, error)
+
+
 def _remove_old() -> None:
-    """The names begin with the time, so the order of the names is that of the files."""
-    names = sorted(os.listdir(_folder()))
-    ours: List[str] = [name for name in names if OURS.fullmatch(name)]
-    unfinished = [name for name in names if OURS.fullmatch(name.removesuffix(".tmp")) and name.endswith(".tmp")]
-    for name in ours[:-KEEP] + unfinished:
-        try:
-            os.remove(os.path.join(_folder(), name))
-        except OSError as error:
-            logger.warning("The old backup %s could not be removed: %s", name, error)
+    found = {name: match for name in os.listdir(_folder()) if (match := OURS.fullmatch(name))}
+    by_time = sorted(found, key=lambda name: found[name][2])
+    stay = {*by_time[-KEEP:], *[name for name in by_time if found[name][1] == "before"][-1:]}
+    for name in by_time:
+        if name not in stay:
+            _remove(name)
+
+
+def _remove_unfinished() -> None:
+    for name in os.listdir(_folder()):
+        whole = name.removesuffix(".tmp").removesuffix(UNCHECKED)
+        if whole != name and OURS.fullmatch(whole):
+            _remove(name)
 
 
 def make(run: JobRun) -> None:
     """Make the backup and note it. If it fails, the reason is noted and raised."""
     data_dir = persistence_module.DATA_DIR
     with _one_at_a_time:
+        wanted = needed()  # otherwise somebody asked for one more, and what is noted about the update stays
+        is_late = status().get("tried") == DATA_VERSION or not wanted
+        name = f"openyugi-{'after' if is_late else 'before'}-update-{backup_service._precise_stamp()}.zip"
+        path = os.path.join(_folder(), name)
         try:
-            _require_space(data_dir)
-            path = os.path.join(_folder(), f"openyugi-before-update-{backup_service._precise_stamp()}.zip")
-            manifest = backup_service.export_bundle(path, data_dir, include_images=False, allow_pending_migration=True)
-            backup_service.verify_bundle(path)
-            _note(data_version=DATA_VERSION, file=os.path.basename(path), bytes=os.path.getsize(path), problem=None,
-                  created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+            os.makedirs(_folder(), exist_ok=True)
+            _remove_unfinished()
+            _require_space(_size())
+            manifest = backup_service.export_bundle(path + UNCHECKED, data_dir, include_images=False, allow_pending_migration=True)
+            backup_service.verify_bundle(path + UNCHECKED)
+            os.replace(path + UNCHECKED, path)
+            if wanted:
+                _note(data_version=DATA_VERSION, file=name, bytes=os.path.getsize(path), problem=None, after_update=is_late,
+                      created_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
         except Exception as error:
-            reason = getattr(error, "strerror", None) or str(error) or type(error).__name__  # no paths
-            try:
-                _note(problem=reason[:500])
-            except OSError:
-                logger.exception("The failed backup could not be noted")
-            raise backup_service.BackupError(reason[:500]) from error
+            _remove(name + UNCHECKED)
+            reason = plain_reason(error)
+            if wanted:
+                try:
+                    _note(problem=reason, tried=DATA_VERSION)
+                except OSError:
+                    logger.exception("The failed backup could not be noted")
+            raise backup_service.BackupError(reason) from error
         counts = {name: manifest["counts"][name] for name in ("files", "collections", "decks", "ledger_operations")}
         run.done = run.total = counts["files"]
         run.counts.update(counts)
         _remove_old()
-    audit.record("backup", os.path.basename(path), "export", after=manifest["counts"], source="system",
-                 summary=f"Automatic backup before the update ({counts['files']} files, without card images)",
+    when = "after" if is_late else "before"
+    audit.record("backup", name, "export", after=manifest["counts"], source="system",
+                 summary=f"Automatic backup {when} the update ({counts['files']} files, without card images)",
                  metadata={"bytes": manifest["total_bytes"], "left_out": (manifest.get("left_out") or [])[:50]})
 
 
@@ -116,12 +151,20 @@ def before_update() -> None:
     """At the start, before anything else touches the data. A new installation has nothing to save."""
     if not needed():
         return
+    size = _size()
     if next(iter(backup_service.iter_data_files(persistence_module.DATA_DIR, include_images=False)), None) is None:
         _note(data_version=DATA_VERSION)
         return
-    logger.info("Making a backup before the new version changes anything; this can take a minute")
-    with jobs.follow("backup_before_update", "Backup before the update") as run:
-        make(run)
+    # On the console, because the browser gets no answer until it is done.
+    print(f"Making a backup of {max(1, size // 1_000_000):,} MB before the new version changes anything. "
+          "This can take some minutes; please do not stop OpenYuGi.", flush=True)
+    try:
+        with jobs.follow("backup_before_update", "Backup before the update") as run:
+            make(run)
+    except backup_service.BackupError as error:
+        print(f"The backup failed: {error}. OpenYuGi starts without it.", flush=True)
+        raise
+    print("The backup is finished.", flush=True)
 
 
 def _again(run: JobRun) -> Iterator[None]:
@@ -133,5 +176,5 @@ jobs.register(JobKind("backup", "Backup", _again))
 
 
 def problem() -> Optional[str]:
-    """Why there is no backup from before the update, for the pages."""
+    """Why there is no backup of this update, for the pages."""
     return (status().get("problem") or "It was not finished") if needed() else None

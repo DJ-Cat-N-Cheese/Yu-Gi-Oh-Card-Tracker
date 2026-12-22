@@ -3093,7 +3093,8 @@ export interface paths {
         put?: never;
         /**
          * Make Automatic Backup
-         * @description Make it now, for example after the one before the update failed. The answer is the job; see `/jobs`.
+         * @description Make one now, for example after the one before the update failed. It never takes the place of the last one from
+         *     before an update. The answer is the job; see `/jobs`.
          */
         post: operations["make_automatic_backup_api_v1_backup_automatic_post"];
         delete?: never;
@@ -3689,8 +3690,14 @@ export interface components {
             /** Bytes */
             bytes?: number | null;
             /**
+             * After Update
+             * @description The first try failed, so it was made after the new version had started
+             * @default false
+             */
+            after_update: boolean;
+            /**
              * Problem
-             * @description Why there is none from before this update
+             * @description Why there is none of this update
              */
             problem?: string | null;
         };
@@ -6984,6 +6991,11 @@ export interface components {
              * @description Copies in the collection now
              */
             now: number;
+            /**
+             * After
+             * @description Copies after saving them; null if a question comes first
+             */
+            after?: number | null;
         };
         /** KeyCard */
         KeyCard: {
@@ -8786,6 +8798,11 @@ export interface components {
              * @description The edits are saved, but their recovery file could not be removed: do not save it again
              */
             left_over: boolean;
+            /**
+             * Undo Id
+             * @description For `POST /undo`. Null if they also changed something that is no copy
+             */
+            undo_id?: string | null;
         };
         /** Revealed */
         Revealed: {

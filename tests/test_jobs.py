@@ -80,7 +80,7 @@ def test_a_version_runs_once_and_tells_its_progress(services):
     work = Counting()
     try:
         service = services(JobKind("count", "Counting", work, version=1))
-        until(lambda: service.list()[0].state == "done")
+        until(lambda: heard and heard[-1][2] == "done")  # told after it is saved
     finally:
         live.disconnect(receiver)
     [run] = service.list()
@@ -148,6 +148,57 @@ def test_a_damaged_state_starts_anew(services, tmp_path, content):
     service = services(JobKind("count", "Counting", work, version=1))
     until(lambda: service.list() and service.list()[0].state == "done")
     assert work.starts == [None]
+
+
+STORED = {"schema_version": 1, "id": "group-1", "version": 1, "state": "running", "total": 5, "done": 3, "counts": {"even": 2}, "position": 3,
+          "error": None, "started_at": "2026-12-22T00:00:00+00:00", "ended_at": None}
+
+
+@pytest.mark.parametrize("wrong", [{"state": "sleeping"}, {"done": "3"}, {"counts": {"even": "x"}}, {"id": 7}, {"total": "many"}])
+def test_a_wrong_value_starts_anew_and_hides_no_other_job(services, tmp_path, wrong):
+    (tmp_path / "jobs").mkdir()
+    (tmp_path / "jobs" / "count.json").write_text(json.dumps({**STORED, **wrong}))
+    service = services(JobKind("count", "Counting", Counting()), JobKind("other", "Other", Counting(), version=1))
+    until(lambda: service.list() and service.list()[0].state == "done")
+    assert [routes_jobs.JobOut(**run.public()).kind for run in service.list()] == ["other"]
+
+
+def test_a_cancelled_job_does_not_come_back_after_a_crash(services, tmp_path):
+    work = Counting(stop_at=1)
+    kind = JobKind("count", "Counting", work, version=1)
+    service = services(kind)
+    assert work.reached.wait(10)
+    service.cancel(service.list()[0].id)
+    crashed = (tmp_path / "jobs" / "count.json").read_text()  # the file as the app would leave it if it were killed now
+    work.gate.set()
+    until(lambda: service.list()[0].state == "cancelled")
+    (tmp_path / "jobs" / "count.json").write_text(crashed)
+    work.seen.clear()
+    after = services(kind)
+    assert after.list()[0].state == "cancelled" and work.seen == []
+    assert json.loads((tmp_path / "jobs" / "count.json").read_text())["state"] == "cancelled"
+
+
+def test_after_a_full_disk_it_starts_without_a_restart(services, monkeypatch):
+    work = Counting()
+    service = services(JobKind("count", "Counting", work))
+    with monkeypatch.context() as full:
+        full.setattr(jobs_module.persistence, "_atomic_write_text", lambda *_: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+        with pytest.raises(OSError):
+            service.run_now("count")
+        assert service.list() == []
+    service.run_now("count")
+    until(lambda: work.seen == [0, 1, 2, 3, 4])
+
+
+@pytest.mark.parametrize("text, shown", [
+    ("[Errno 13] Permission denied: '/srv/app/data/collections/Main.json'", "[Errno 13] Permission denied: 'Main.json'"),
+    ("Cannot read C:\\Users\\someone\\data\\x.json now", "Cannot read x.json now"),
+    ("https://example.org/a/b.json answered 404", "https://example.org/a/b.json answered 404"),
+    ("3/4 of the cards in data/collections", "3/4 of the cards in data/collections"),
+])
+def test_an_error_names_no_folder_of_the_server(text, shown):
+    assert jobs_module.plain_reason(RuntimeError(text)) == shown
 
 
 def test_what_a_person_cancelled_stays_cancelled(services):
@@ -275,3 +326,22 @@ def test_the_routes_show_and_cancel_jobs(server, monkeypatch):  # noqa: F811
     assert cancel(pictures, headers=WEB).status_code == 200 and asked == [True]
     refused = cancel(check, headers=WEB)
     assert (refused.status_code, refused.json()["code"]) == (409, "not_cancellable")
+
+
+def test_without_the_right_no_job_is_shown_or_cancelled(server, monkeypatch):  # noqa: F811
+    service = JobService()
+    monkeypatch.setattr(routes_jobs, "jobs", service)
+    asked = []
+    run = service.begin("pictures", "Card pictures", cancel=lambda: asked.append(True))
+    stranger = server.browser(signed_in=False)
+    reader, writer, admin = (server.bearer(scope) for scope in ("read", "write", "admin"))
+    for headers in ({}, {"Authorization": "Bearer oyk_wrong"}):
+        for method, path in (("GET", ""), ("GET", f"/{run.id}"), ("POST", f"/{run.id}/cancel")):
+            answer = stranger.request(method, f"/api/v1/jobs{path}", headers=headers)
+            assert answer.status_code == 401 and "pictures" not in answer.text.lower()
+    # A key that may not start a picture run or an update may not end one either.
+    for headers in (reader, writer):
+        assert stranger.post(f"/api/v1/jobs/{run.id}/cancel", headers=headers).status_code == 403
+        assert stranger.get("/api/v1/jobs", headers=headers).status_code == 200
+    assert asked == [] and service.get(run.id).state == "running"
+    assert stranger.post(f"/api/v1/jobs/{run.id}/cancel", headers=admin).status_code == 200 and asked == [True]

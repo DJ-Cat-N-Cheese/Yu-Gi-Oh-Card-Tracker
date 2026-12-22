@@ -6,11 +6,11 @@ import { closeMessage, type Message } from "../say";
 
 const SHOWN_MS = 5000;
 const BRIEF_MS = 3000;
-const WITH_UNDO_MS = 8000; // time to read, decide and get there. The library waits while the pointer or the focus is on a message
+const WITH_UNDO_MS = 8000; // time to read, decide and get there
 
 export function Toasts({ messages }: { messages: readonly Message[] }) {
   return (
-    <Toast.Provider timeout={SHOWN_MS} limit={3}>
+    <Toast.Provider timeout={0} limit={3}>
       <List messages={messages} />
     </Toast.Provider>
   );
@@ -24,6 +24,7 @@ function List({ messages }: { messages: readonly Message[] }) {
   const shown = useRef(new Map<number, Message>());
   const endedAt = useRef(-Infinity);
   useFocusByKey(viewport, endedAt);
+  useClock(messages, viewport);
   useEffect(() => {
     const now = new Map(messages.map((message) => [message.id, message]));
     for (const id of shown.current.keys()) {
@@ -35,14 +36,13 @@ function List({ messages }: { messages: readonly Message[] }) {
       const before = shown.current.get(message.id);
       if (before === message) continue;
       if (before) {
-        update(String(message.id), { title: message.text, data: message, timeout: timeOf(message) });
+        update(String(message.id), { title: message.text, data: message });
         continue;
       }
       add({
         id: String(message.id),
         title: message.text,
         data: message,
-        timeout: timeOf(message),
         onClose: () => closeMessage(message.id),
       });
     }
@@ -77,6 +77,42 @@ function List({ messages }: { messages: readonly Message[] }) {
       </Toast.Viewport>
     </Toast.Portal>
   );
+}
+
+const TICK_MS = 250;
+const TYPING_MS = 3000;
+
+/**
+ * Closes each message after its time. The time stands still while the pointer or the focus is on a message, while
+ * somebody types, and while the tab is hidden.
+ */
+function useClock(messages: readonly Message[], viewport: RefObject<HTMLDivElement | null>): void {
+  const left = useRef(new Map<Message, number>());
+  const typedAt = useRef(-Infinity);
+  useEffect(() => {
+    const onInput = () => (typedAt.current = Date.now());
+    document.addEventListener("input", onInput, { capture: true });
+    return () => document.removeEventListener("input", onInput, { capture: true });
+  }, []);
+  useEffect(() => {
+    left.current = new Map(messages.map((message) => [message, left.current.get(message) ?? timeOf(message)]));
+    const ending = messages.filter((message) => timeOf(message) > 0);
+    if (ending.length === 0) return;
+    let before = Date.now();
+    const timer = setInterval(() => {
+      const now = Date.now();
+      const passed = now - before;
+      before = now;
+      const list = viewport.current;
+      if (document.hidden || now - typedAt.current < TYPING_MS || list?.contains(document.activeElement) || list?.querySelector(".toast:hover")) return;
+      for (const message of ending) {
+        const time = left.current.get(message)! - passed;
+        left.current.set(message, time);
+        if (time <= 0) closeMessage(message.id);
+      }
+    }, TICK_MS);
+    return () => clearInterval(timer);
+  }, [messages, viewport]);
 }
 
 const JUST_ENDED_MS = 2000;

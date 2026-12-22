@@ -1,14 +1,39 @@
 import "./Loading.css";
 
-import type { ReactNode } from "react";
+import { type Query, useQueryClient } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useState } from "react";
+
+import { Button } from "./Button";
+import { Note } from "./Note";
 
 /*
  * Grey shapes in the size of what is coming, so nothing moves when it is there. They show after 150 ms: a fast answer
- * does not flash. Only where there is nothing to show yet; old content stays while newer loads. The words are for
+ * does not flash. After 15 s somebody can ask again. Only where there is nothing to show yet; old content stays while newer loads. The words are for
  * screen readers.
  */
 
+const TOO_LONG_MS = 15_000;
+
 function Waiting({ label, children }: { label: string; children: ReactNode }) {
+  const client = useQueryClient();
+  const [isLong, setIsLong] = useState(false);
+  useEffect(() => {
+    if (isLong) return;
+    const timer = setTimeout(() => setIsLong(true), TOO_LONG_MS);
+    return () => clearTimeout(timer);
+  }, [isLong]);
+  if (isLong) {
+    const again = () => {
+      setIsLong(false);
+      const missing = { type: "active", predicate: ({ state }: Query) => state.data === undefined } as const;
+      void client.cancelQueries(missing).then(() => client.refetchQueries(missing)); // the first request may hang
+    };
+    return (
+      <div role="status">
+        <Note kind="warn" action={<Button small onClick={again}>Try again</Button>}>This could not be loaded yet. Nothing is lost.</Note>
+      </div>
+    );
+  }
   return (
     <div className="loading" role="status">
       <span className="sr">{label}</span>

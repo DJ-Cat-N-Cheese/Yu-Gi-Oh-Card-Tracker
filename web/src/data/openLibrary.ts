@@ -8,6 +8,8 @@ import { collectionsQuery, type OpenCollection, useOpenCollection } from "./open
 
 export interface OpenLibrary extends LibraryState {
   open: OpenCollection;
+  /** Another collection was opened, and `library` still is the one before; for `Page`. */
+  isOld: boolean;
 }
 
 /**
@@ -36,5 +38,6 @@ export function useOpenLibrary(): OpenLibrary {
       if (open.error) void client.invalidateQueries({ queryKey: collectionsQuery.queryKey });
     },
     open: shown ? { ...open, file: shown.file } : open,
+    isOld: shown !== undefined,
   };
 }

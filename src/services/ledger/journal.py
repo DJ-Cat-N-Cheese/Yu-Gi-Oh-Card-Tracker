@@ -46,6 +46,14 @@ _VERSION = re.compile(rb'^\{"v":\d+')
 class JournalError(RuntimeError):
     """The journal cannot be read or written."""
 
+    untouched = False
+
+
+class JournalUntouched(JournalError):
+    """It failed before anything was written, so nothing is saved."""
+
+    untouched = True
+
 
 @dataclass
 class Fault:
@@ -215,7 +223,7 @@ class Journal:
             try:
                 held.__enter__()
             except (LockTimeout, OSError) as exc:
-                raise JournalError(f"the ledger could not be locked for writing: {exc}") from exc
+                raise JournalUntouched(f"the ledger could not be locked for writing: {exc}") from exc
             self._depth = 1
             try:
                 yield
@@ -249,7 +257,7 @@ class Journal:
                     handle.seek(start)
                     data = handle.read()
         except OSError as exc:
-            raise JournalError(f"the ledger could not be read: {exc}") from exc
+            raise JournalUntouched(f"the ledger could not be read: {exc}") from exc
         if start:
             self.fault = None
         else:
@@ -321,7 +329,7 @@ class Journal:
             os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0), 0o644)
         except OSError as exc:
-            raise JournalError(f"the ledger could not be saved: {exc}") from exc
+            raise JournalUntouched(f"the ledger could not be saved: {exc}") from exc
         restore_to = None  # nothing to take back yet
         try:
             size = os.fstat(fd).st_size

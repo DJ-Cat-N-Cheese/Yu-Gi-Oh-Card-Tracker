@@ -123,7 +123,7 @@ Everything that changes something on the server goes through `useChange` (`data/
 - **Waiting for the server** (`busy`) for everything else: adding, scans, imports, purchases, sales, deleting for good.
 - **Undo instead of "Are you sure?"** `sayDone(client, "2 copies added", change)` offers it for 8 seconds; Ctrl+Z and "Undo last" (`useUndoEntry()`, in the menu "More" of every page that changes something) work after that too. Changes of the same kind (`SameKind`) share one message and one Undo while it is open. The server takes back exactly this change (`POST /undo`, `undo_id` of the change) or refuses. Ask before only what cannot be taken back.
 - **Changed elsewhere.** A change of a copy names the quantity that was seen (`entryOf`). If it is another one by now, nothing is changed and the page shows the new state.
-- **Fields** are checked when they are left (`useField`). Save is never silently grey: `fieldsReady` marks what is missing and goes there. Printing, rarity, edition and price are never filled in by a guess: "Add copy" takes over a printing only if somebody chose exactly that one (`cardAddress(..., "card")` marks the others).
+- **Fields** are checked when they are left (`useField`). Save is never silently grey: `fieldsReady` marks what is missing, names it and goes there. Amounts, days and set codes are typed as people write them (`AmountField`, `DateField`, `SetCodeField`): the value stays the text, `readAmount`, `readDate` and `setCodeIn` read it, and what can mean two things is asked below the field, never guessed. Printing, rarity, edition and price are never filled in by a guess: "Add copy" takes over a printing only if somebody chose exactly that one (`cardAddress(..., "card")` marks the others).
 
 ### Data in the browser
 

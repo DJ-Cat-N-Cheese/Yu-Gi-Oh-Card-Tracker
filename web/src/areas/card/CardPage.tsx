@@ -35,7 +35,7 @@ const chart = loadLater(() => import("../../ui/chart/PriceChart"));
 
 export function Component() {
   const { cardId = "" } = useParams();
-  const { library, error, pricesError, retry, open } = useOpenLibrary();
+  const { library, error, pricesError, retry, open, isOld } = useOpenLibrary();
   if (error) {
     return (
       <Page title="Card">
@@ -64,6 +64,7 @@ export function Component() {
       library={library}
       card={card}
       file={open.file ?? undefined}
+      isOld={isOld}
       problem={pricesError && <Note kind="warn" action={<Button small onClick={retry}>Try again</Button>}>The prices could not be loaded. {messageOf(pricesError)}</Note>}
     />
   );
@@ -71,7 +72,7 @@ export function Component() {
 
 const TABS = ["copies", "printings", "text"] as const;
 
-function CardView({ library, card, file, problem }: { library: Library; card: number; file: string | undefined; problem: ReactNode }) {
+function CardView({ library, card, file, isOld, problem }: { library: Library; card: number; file: string | undefined; isOld: boolean; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
   const [params, setParams] = useSearchParams();
   const [adding, setAdding] = useState(false);
@@ -102,6 +103,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const [tab, setTab] = useAddressTab(TABS, copies > 0 ? "copies" : "printings");
   return (
     <Page
+      isOld={isOld}
       title={name}
       beside={<CardPicture key={id} library={library} card={card} printing={printing} />}
       intro={<Facts library={library} card={card} />}
