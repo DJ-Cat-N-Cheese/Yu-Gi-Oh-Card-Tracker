@@ -4,6 +4,46 @@
  */
 
 export interface paths {
+    "/api/v1/add/decks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Preconstructed Decks
+         * @description The structure and starter decks that Yugipedia has a list of.
+         */
+        get: operations["list_preconstructed_decks_api_v1_add_decks_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/add/decks/cards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Preconstructed Cards
+         * @description What is in one of them, without its promo and bonus cards.
+         */
+        get: operations["list_preconstructed_cards_api_v1_add_decks_cards_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/app/manifest": {
         parameters: {
             query?: never;
@@ -7798,6 +7838,39 @@ export interface components {
              */
             ids?: string[] | null;
         };
+        /** PreconstructedCard */
+        PreconstructedCard: {
+            /** Set Code */
+            set_code: string;
+            /** Name */
+            name: string;
+            /** Rarity */
+            rarity: string;
+            /** Quantity */
+            quantity: number;
+        };
+        /** PreconstructedDeck */
+        PreconstructedDeck: {
+            /** Title */
+            title: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "structure" | "starter" | "other";
+        };
+        /** PreconstructedDecks */
+        PreconstructedDecks: {
+            /** Decks */
+            decks: components["schemas"]["PreconstructedDeck"][];
+        };
+        /** PreconstructedList */
+        PreconstructedList: {
+            /** Title */
+            title: string;
+            /** Cards */
+            cards: components["schemas"]["PreconstructedCard"][];
+        };
         /**
          * Preferences
          * @description The last choices, the same on every device. Unknown or never chosen: null.
@@ -10171,6 +10244,84 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    list_preconstructed_decks_api_v1_add_decks_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconstructedDecks"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_preconstructed_cards_api_v1_add_decks_cards_get: {
+        parameters: {
+            query: {
+                title: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreconstructedList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     get_manifest_api_v1_app_manifest_get: {
         parameters: {
             query?: never;

@@ -6,6 +6,113 @@
     "version": "1"
   },
   "paths": {
+    "/api/v1/add/decks": {
+      "get": {
+        "tags": [
+          "add"
+        ],
+        "summary": "List Preconstructed Decks",
+        "description": "The structure and starter decks that Yugipedia has a list of.",
+        "operationId": "list_preconstructed_decks_api_v1_add_decks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreconstructedDecks"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/add/decks/cards": {
+      "get": {
+        "tags": [
+          "add"
+        ],
+        "summary": "List Preconstructed Cards",
+        "description": "What is in one of them, without its promo and bonus cards.",
+        "operationId": "list_preconstructed_cards_api_v1_add_decks_cards_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "title",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "title": "Title"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreconstructedList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/app/manifest": {
       "get": {
         "tags": [
@@ -19302,7 +19409,7 @@
               }
             },
             "type": "array",
-            "maxItems": 1000,
+            "maxItems": 10000,
             "minItems": 1,
             "title": "Operations"
           },
@@ -29844,6 +29951,94 @@
           "action"
         ],
         "title": "PossibleDeletionsAction"
+      },
+      "PreconstructedCard": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "name",
+          "rarity",
+          "quantity"
+        ],
+        "title": "PreconstructedCard"
+      },
+      "PreconstructedDeck": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "structure",
+              "starter",
+              "other"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "kind"
+        ],
+        "title": "PreconstructedDeck"
+      },
+      "PreconstructedDecks": {
+        "properties": {
+          "decks": {
+            "items": {
+              "$ref": "#/components/schemas/PreconstructedDeck"
+            },
+            "type": "array",
+            "title": "Decks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decks"
+        ],
+        "title": "PreconstructedDecks"
+      },
+      "PreconstructedList": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/PreconstructedCard"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "cards"
+        ],
+        "title": "PreconstructedList"
       },
       "Preferences": {
         "properties": {

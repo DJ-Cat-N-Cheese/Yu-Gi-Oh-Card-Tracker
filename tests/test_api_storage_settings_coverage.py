@@ -223,6 +223,8 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
 
 SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
+    ("GET", "/api/v1/add/decks", "read"),
+    ("GET", "/api/v1/add/decks/cards", "read"),
     ("GET", "/api/v1/collections/main.json/export", "read"),
     ("GET", "/api/v1/collections/main.json/last-changes", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
