@@ -13,6 +13,7 @@ import { SearchList, type SearchGroup } from "../ui/SearchList";
 import { findPlaces } from "./findPlaces";
 
 const CLEAR = "clear";
+const ALL_DECKS = "all-decks";
 const MOST_DECKS = 4;
 
 /** The results of the quick search. Loaded ahead when the browser is idle, together with the menus. */
@@ -25,8 +26,12 @@ export function QuickSearchList({ label, text, onText, onDone }: { label: string
   const found = useMemo((): SearchGroup[] => {
     const pages = findPlaces(text).slice(0, 4);
     const { cards, sets } = library ? quickResults(library, text, serverHits) : { cards: [], sets: [] };
-    const ownDecks = findDecks(decks.data ?? [], text).slice(0, MOST_DECKS);
-    const deckGroup: SearchGroup = { label: "Decks", items: ownDecks.map(({ id, name, folder }) => ({ key: `deck-${id}`, label: name, detail: folder, icon: "decks" as const, to: deckAddress(deckPlace(id)) })) };
+    const allDecks = findDecks(decks.data ?? [], text);
+    const ownDecks = allDecks.slice(0, MOST_DECKS);
+    const deckGroup: SearchGroup = { label: "Decks", items: [
+      ...ownDecks.map(({ id, name, folder }) => ({ key: `deck-${id}`, label: name, detail: folder, icon: "decks" as const, to: deckAddress(deckPlace(id)) })),
+      ...(allDecks.length > MOST_DECKS ? [{ key: ALL_DECKS, label: `All ${allDecks.length} decks`, icon: "decks" as const, to: `/decks?${new URLSearchParams({ q: text.trim() })}` }] : []),
+    ] };
     // Whoever types the whole name of a deck wants that deck: Enter opens the first line.
     const isDeck = ownDecks[0] !== undefined && isNamed(ownDecks[0], text);
     return [
