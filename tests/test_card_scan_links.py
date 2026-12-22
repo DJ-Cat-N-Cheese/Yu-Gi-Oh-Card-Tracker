@@ -641,6 +641,44 @@ def test_r2_04_an_undo_makes_a_link_unclear_and_never_sold(client, store, scans,
     assert sum(one["scans"] for one in client.get(f"{API}/card-pictures").json()["scans"]) == 2  # nobody sold it
 
 
+def fail_to_record(env, monkeypatch, meanwhile=lambda: None):  # noqa: F811
+    """The last change is undone, but the undo cannot be recorded."""
+    with monkeypatch.context() as patch:
+        patch.setattr(common.changelog_manager, "undo_change", lambda *args, **kwargs: meanwhile())
+        with pytest.raises(ValueError, match="could not be recorded"):
+            UndoService.undo_last(env.pm, common.changelog_manager, FILE)
+
+
+@pytest.mark.parametrize("look", [False, True], ids=["at once", "the scans were read in between"])
+@pytest.mark.parametrize("what", ["move", "sale", "merge", "part"])
+def test_r3_02_an_undo_that_cannot_be_recorded_leaves_the_links_as_they_were(store, scans, env, monkeypatch, what, look):  # noqa: F811
+    [box, *others] = scans(entry(2), entry(1, "Shelf"), entry(1, "Shelf", condition="Played"))
+    change(env.pm, {"move": move(2, to="Binder"), "sale": lambda c: edit_entry(c, ref(), {"quantity": 0}),
+                    "merge": move(2), "part": move(1)}[what])
+    before = {one["scan_id"]: store.get(one["scan_id"]) for one in (box, *others)}
+    stacks = rows(env.pm)
+    fail_to_record(env, monkeypatch, lambda: store.all() and None if look else None)
+    assert rows(env.pm) == stacks
+    same = ("link", "link_unclear", "trail", "printing", "hidden")
+    for scan_id, old in before.items():  # noqa: F402
+        assert {name: store.get(scan_id)[name] for name in same} == {name: old[name] for name in same}
+    undo(env.pm)  # the next try works, and brings back the links of before the change
+    assert "|Box|" in key_of(store, box) and not store.get(box["scan_id"])["link"]["gone_at"]
+    assert all("|Shelf|" in key_of(store, other) for other in others)
+
+
+def test_r3_02_without_the_line_of_the_undo_a_link_is_unclear_and_never_sold(store, scans, env, monkeypatch):  # noqa: F811
+    [box] = scans(entry(1))
+    change(env.pm, move(1))
+
+    def lose():
+        state = json.loads((env.tmp / "scans" / module.STATE).read_text()) if store.all() else {}
+        (env.tmp / "scans" / module.STATE).write_text(json.dumps({**state, "undone": None}))
+    fail_to_record(env, monkeypatch, lose)
+    record = store.get(box["scan_id"])
+    assert record["link"] is None and record["link_unclear"]
+
+
 @pytest.mark.parametrize("code, language, right", [
     ("IOC-SE1", "EN", True), ("IOC-SE4", "EN", True), ("TAMA-IN051", "EN", True),
     ("LOB-G001", "EN", False), ("LOB-S001", "EN", False), ("LOB-SP001", "EN", False), ("LOB-DE001", "EN", False),
