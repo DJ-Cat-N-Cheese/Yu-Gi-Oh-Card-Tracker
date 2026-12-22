@@ -3410,6 +3410,11 @@ export interface components {
             cards: number;
             /** Max Points */
             max_points: number | null;
+            /**
+             * Unclear
+             * @description Why no deck can be called allowed under this list
+             */
+            unclear?: string | null;
         };
         /** BanlistSave */
         BanlistSave: {
@@ -5067,10 +5072,15 @@ export interface components {
             date: string | null;
             /**
              * State
-             * @description `not_checked`: no list was chosen, or the deck holds cards the catalog does not know
+             * @description `legal`: everything was checked. `within_limits`: the list allows the deck, but whether all its cards belong to the format was not checked. `not_checked`: no list was chosen, or `reason`
              * @enum {string}
              */
-            state: "legal" | "not_legal" | "not_checked";
+            state: "legal" | "not_legal" | "within_limits" | "not_checked";
+            /**
+             * Reason
+             * @description What was not checked, as a sentence
+             */
+            reason?: string | null;
             /**
              * Problems
              * @description Wrong sections, sizes and copies are named without a list too

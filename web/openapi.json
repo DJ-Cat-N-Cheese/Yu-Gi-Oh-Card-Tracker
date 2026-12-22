@@ -17222,6 +17222,18 @@
               }
             ],
             "title": "Max Points"
+          },
+          "unclear": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unclear",
+            "description": "Why no deck can be called allowed under this list"
           }
         },
         "type": "object",
@@ -21771,10 +21783,23 @@
             "enum": [
               "legal",
               "not_legal",
+              "within_limits",
               "not_checked"
             ],
             "title": "State",
-            "description": "`not_checked`: no list was chosen, or the deck holds cards the catalog does not know"
+            "description": "`legal`: everything was checked. `within_limits`: the list allows the deck, but whether all its cards belong to the format was not checked. `not_checked`: no list was chosen, or `reason`"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason",
+            "description": "What was not checked, as a sentence"
           },
           "problems": {
             "items": {

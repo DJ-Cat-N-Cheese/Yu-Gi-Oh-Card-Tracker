@@ -188,6 +188,7 @@ def _legality(deck: Deck, ban_list: Optional[BanList], catalog: Catalog) -> Dict
     return {
         "banlist": ban_list.name if ban_list else None, "family": ban_list.family if ban_list else None,
         "date": ban_list.date if ban_list else None, "state": result.state, "genesys": genesys,
+        "reason": result.reason,
         "problems": [{"code": problem.code, "card_id": problem.card_id, "found": problem.found,
                       "name": catalog.name(problem.card_id) if problem.card_id is not None else None,
                       "allowed": problem.allowed, "section": problem.section} for problem in result.problems],

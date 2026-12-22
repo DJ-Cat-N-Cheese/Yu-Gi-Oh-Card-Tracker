@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api.common import ADMIN, _io_bound, make_router
 from src.api.models_decks import BanListContent, BanListInfo
+from src.core import ydk
 from src.core.models import ApiCard, ApiCardImage, ApiCardSet
 from src.services.catalog_duplicates import DuplicatePasscodeError
 from src.services import catalog_overlay, deck_rules
@@ -608,6 +609,9 @@ async def list_banlists(
 
 async def _banlist(name: str) -> BanListContent:
     content = await banlist_service.load_banlist(name)
+    if not isinstance(content, dict) or not isinstance(content["cards"], dict):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                            detail="The file of this ban list has another form than the app knows")
     cards = {str(card): str(value) for card, value in content["cards"].items()}
     return BanListContent(**{key: content[key] for key in BanListContent.model_fields if key in content} | {"cards": cards})
 
@@ -623,6 +627,17 @@ async def get_banlist(name: str) -> BanListContent:
 async def save_banlist(name: str, request: BanlistSave) -> BanListContent:
     """Create or replace a banlist (file name ``<name>`` or ``<name>_<date>``)."""
     name = _banlist_name(name)
+    if deck_rules.is_official(name):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=(
+            f"{deck_rules.split_name(name)[0]} is the name of an official list. Choose another name for your own"))
+    by_points = request.type == "genesys" or (request.type is None and "genesys" in name.lower())
+    read = deck_rules.points_of if by_points else deck_rules.limit_of
+    wrong = [f"{card}: {value}" for card, value in request.cards.items()
+             if ydk.card_id(card) is None or read(value.strip()) is None]
+    if wrong:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=(
+            f"Not understood: {', '.join(wrong[:3])}. "
+            + ("Points are whole numbers" if by_points else "Use Forbidden, Limited, Semi-Limited or Unlimited")))
     await banlist_service.save_banlist(name, request.cards, date=request.date,
                                        banlist_type=request.type, max_points=request.max_points)
     return await _banlist(f"{name}_{request.date}" if request.date else name)

@@ -16,6 +16,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Dict, List, Mapping, Optional, Tuple
 
+from src.core import ydk
 from src.core.models import ApiCard, Deck
 from src.services import banlist_service as banlists
 
@@ -26,7 +27,7 @@ MAX_COPIES = 3
 MIN_MAIN = 40
 MAX_CARDS = {"main": 60, "extra": 15, "side": 15}
 OFFICIAL = ("TCG", "OCG", "Goat", "Genesys")
-LIMITS = {"forbidden": 0, "banned": 0, "limited": 1, "semi-limited": 2}
+LIMITS = {"forbidden": 0, "banned": 0, "limited": 1, "semi-limited": 2, "unlimited": MAX_COPIES}
 _DATED = re.compile(r"^(?P<family>.+)_(?P<date>\d{4}-\d{2}-\d{2})$")
 
 
@@ -41,6 +42,7 @@ class BanList:
     max_points: Optional[int] = None
     limits: Mapping[int, int] = field(default_factory=dict)  # passcode as in the file -> copies
     points: Mapping[int, int] = field(default_factory=dict)
+    unclear: Optional[str] = None  # why the app cannot call a deck allowed under it
 
     @property
     def cards(self) -> int:
@@ -58,14 +60,29 @@ class Problem:
 
 @dataclass(frozen=True)
 class Legality:
-    state: str  # legal, not_legal, not_checked
+    state: str  # legal, not_legal, within_limits, not_checked
     problems: Tuple[Problem, ...] = ()
     points: Optional[int] = None
+    reason: Optional[str] = None  # what was not checked, if the state is not a clear yes or no
 
 
 def split_name(name: str) -> Tuple[str, Optional[str]]:
     match = _DATED.match(name)
     return (match["family"], match["date"]) if match else (name, None)
+
+
+def is_official(name: str) -> bool:
+    """Whether a list of this name, with or without a date, would pass for an official one."""
+    return split_name(name)[0].strip().lower() in {family.lower() for family in OFFICIAL}
+
+
+def limit_of(value: str) -> Optional[int]:
+    """Copies for ``Forbidden``, ``Semi Limited`` and so on; ``None``: not understood."""
+    return LIMITS.get("-".join(value.lower().replace("-", " ").split()))
+
+
+def points_of(value: str) -> Optional[int]:
+    return int(value) if value.isascii() and value.isdigit() and len(value) < 6 else None
 
 
 def _read(path: str, name: str) -> BanList:
@@ -75,14 +92,28 @@ def _read(path: str, name: str) -> BanList:
         raise ValueError("not a ban list")
     family, date = split_name(name)
     stored = content.get("cards")
-    cards = {int(key): str(value).strip() for key, value in (stored if isinstance(stored, dict) else {}).items()
-             if str(key).isdigit()}
+    by_points = content.get("type") == "genesys"
+    values: Dict[int, int] = {}
+    unknown: List[str] = []
+    for key, entry in (stored if isinstance(stored, dict) else {}).items():
+        text = str(entry).strip()
+        value = points_of(text) if by_points else limit_of(text)
+        card = ydk.card_id(str(key))
+        if card is None or value is None:
+            unknown.append(f"{key}: {text}"[:60])
+        else:
+            values[card] = value
+    unclear = None
+    if unknown:
+        unclear = f"{len(unknown)} of {len(stored)} entries of the list are not understood, for example \"{unknown[0]}\""
+    elif not values:
+        unclear = "The list has no cards"
+    most = content.get("max_points", 100) if by_points else None
+    if by_points and (isinstance(most, bool) or not isinstance(most, int)):
+        most, unclear = None, unclear or "The list does not say how many points a deck may have"
     own = date is None or family not in OFFICIAL
-    if content.get("type") == "genesys":
-        return BanList(name, family, "points", date, own, max_points=int(content.get("max_points", 100)),
-                       points={card: int(value) for card, value in cards.items() if value.isdigit()})
-    return BanList(name, family, "limits", date, own,
-                   limits={card: LIMITS[value.lower()] for card, value in cards.items() if value.lower() in LIMITS})
+    return BanList(name, family, "points" if by_points else "limits", date, own, max_points=most, unclear=unclear,
+                   **{"points" if by_points else "limits": values})
 
 
 class BanLists:
@@ -121,7 +152,12 @@ ban_lists = BanLists()
 
 
 def find(choice: str, lists: List[BanList]) -> Optional[BanList]:
-    """The list with this file name, or else the newest of this family."""
+    """The list with this file name, or else the newest of this family.
+
+    ``TCG`` always is the official one, also if somebody saved a list of their own under that name.
+    """
+    if choice in OFFICIAL:
+        lists = [entry for entry in lists if not entry.own] or lists
     exact = next((entry for entry in lists if entry.name == choice), None)
     return exact or next((entry for entry in lists if entry.family == choice and entry.newest), None)
 
@@ -157,7 +193,7 @@ def check(deck: Deck, ban_list: Optional[BanList], cards: Mapping[int, ApiCard],
     """What is wrong with ``deck``.
 
     Wrong sections, sizes and more than three copies are named without a list too, but only a list makes a deck
-    "legal". A card the catalog does not know cannot be checked, so with one the deck is never called legal.
+    "legal", and only if everything it asks for was checked. Otherwise ``reason`` says what was not.
     """
     sections = {name: [alt_art.get(card, card) for card in getattr(deck, name)] for name in SECTIONS}
     copies = Counter(card for ids in sections.values() for card in ids)
@@ -186,10 +222,30 @@ def check(deck: Deck, ban_list: Optional[BanList], cards: Mapping[int, ApiCard],
     if len(sections["main"]) < MIN_MAIN:
         problems.append(Problem("too_few_cards", len(sections["main"]), MIN_MAIN, section="main"))
 
+    state, reason = "legal", None
     if ban_list is None:
         state = "not_checked"
     elif any(problem.code != "unknown_card" for problem in problems):
         state = "not_legal"
+    elif unknown:
+        state, reason = "not_checked", "The deck has cards the catalog does not know"
+    elif ban_list.unclear:
+        state, reason = "not_checked", ban_list.unclear
     else:
-        state = "not_checked" if unknown else "legal"
-    return Legality(state, tuple(problems), total_points)
+        reason = _pool_not_checked(ban_list, [cards[card] for card in copies])
+        state = "within_limits" if reason else "legal"
+    return Legality(state, tuple(problems), total_points, reason)
+
+
+def _pool_not_checked(ban_list: BanList, cards: List[ApiCard]) -> Optional[str]:
+    """Which cards a format has at all is known only as far as the catalog knows printings, which are those of
+    the TCG. A list of the owner's own sets its own rules, so there is nothing more to check."""
+    if ban_list.own:
+        return None
+    if ban_list.family in ("Goat", "OCG"):
+        return f"The app does not know which cards belong to {ban_list.family}"
+    unprinted = [card.name for card in cards if not card.card_sets]
+    if unprinted:
+        more = f" and {len(unprinted) - 1} more" if len(unprinted) > 1 else ""
+        return f"No printing in the TCG is known for {unprinted[0]}{more}"
+    return None

@@ -144,10 +144,53 @@ def test_lists_newest_first_and_broken_ones_left_out(lists):
     assert [(entry.name, entry.newest, entry.own) for entry in found] == [
         ("Genesys_2026-12-01", True, False), ("Goat, our house rules", True, True),
         ("TCG_2026-10-19", True, False), ("TCG_2026-07-01", False, False)]
-    assert dict(found[2].limits) == {1: 0, 2: 2} and dict(found[0].points) == {1: 30}
+    assert dict(found[2].limits) == {1: 0, 2: 2, 3: 3} and dict(found[0].points) == {1: 30}
     assert deck_rules.find("TCG", found).name == "TCG_2026-10-19"
     assert deck_rules.find("TCG_2026-07-01", found).name == "TCG_2026-07-01"
     assert deck_rules.find("OCG", found) is None
+
+
+@pytest.mark.parametrize("content, reason", [
+    ({"cards": {"1": "verboten", "2": "Limited"}}, "1 of 2 entries"),
+    ({"cards": {"1": 0}}, "not understood"),
+    ({"cards": {"x": "Limited"}}, "not understood"),
+    ({"name": "x"}, "no cards"),
+    ({"cards": ["1"]}, "no cards"),
+    ({"type": "genesys", "max_points": 100, "cards": {"1": "33.5"}}, "not understood"),
+    ({"type": "genesys", "max_points": 100, "cards": {"1": "-5"}}, "not understood"),
+    ({"type": "genesys", "max_points": None, "cards": {"1": "5"}}, "how many points"),
+])
+def test_a_list_that_is_not_understood_allows_nothing(lists, content, reason):
+    (lists.folder / "Odd.json").write_text(json.dumps(content))
+    odd = deck_rules.find("Odd", deck_rules.BanLists().all())
+    deck, cards = legal_deck()
+    result = deck_rules.check(deck, odd, cards, {})
+    assert result.state == "not_checked" and reason in result.reason
+    deck.main[:4] = [100] * 4  # what is understood still counts
+    assert deck_rules.check(deck, odd, cards, {}).state == "not_legal"
+
+
+def test_limits_are_understood_in_other_spellings():
+    assert [deck_rules.limit_of(text) for text in ("Semi Limited", "semi-limited", "LIMITED", "Banned", "Unlimited", "")] == [
+        2, 2, 1, 0, 3, None]
+
+
+def test_allowed_is_said_only_for_what_was_checked():
+    deck, cards = legal_deck(extra=[5])
+    goat = deck_rules.BanList("Goat_2005-04-01", "Goat", "limits", "2005-04-01", limits={1: 1})
+    result = deck_rules.check(deck, goat, cards, {})
+    assert result.state == "within_limits" and "Goat" in result.reason
+    house = deck_rules.BanList("Goat, our rules", "Goat, our rules", "limits", own=True, limits={1: 1})
+    assert deck_rules.check(deck, house, cards, {}).state == "legal"
+    cards[105] = cards[105].model_copy(update={"card_sets": []})
+    result = deck_rules.check(deck, limits(_1=1), cards, {})
+    assert result.state == "within_limits" and cards[105].name in result.reason
+
+
+def test_an_own_list_never_passes_for_the_official_one(lists):
+    lists.save("TCG", {"1": "Unlimited"})
+    found = deck_rules.BanLists().all()
+    assert deck_rules.find("TCG", found).name == "TCG_2026-10-19"
 
 
 def test_a_changed_list_is_read_again(lists):
@@ -490,6 +533,13 @@ def test_ban_lists_with_details_and_a_name_with_a_comma(decks, lists):
     copy = decks.put("/api/v1/banlists/Goat, for friends", json={"cards": {"1": "Limited"}, "type": "classical"})
     assert copy.status_code == 200
     assert copy.json() == {"name": "Goat, for friends", "type": "classical", "cards": {"1": "Limited"}}
+    for name in ("TCG", "tcg", "Goat", "TCG_2099-01-01"):
+        assert decks.put(f"/api/v1/banlists/{name}", json={"cards": {"1": "Limited"}}).status_code == 400
+    assert decks.put("/api/v1/banlists/Goat", json={"cards": {"1": "Limited"}, "date": "2099-01-01"}).status_code == 400
+    for body in ({"cards": {"1": "verboten"}}, {"cards": {"x": "Limited"}}, {"cards": {"1": "2.5"}, "type": "genesys"}):
+        assert decks.put("/api/v1/banlists/Mine", json=body).status_code == 400
+    (lists.folder / "array.json").write_text('{"cards": ["1"]}')
+    assert decks.get("/api/v1/banlists/array").status_code == 409
     # the old page took any name, so a list with such a one can still be opened
     lists.save("old $ name", {"1": "Limited"})
     assert decks.get("/api/v1/banlists/old $ name").json()["cards"] == {"1": "Limited"}

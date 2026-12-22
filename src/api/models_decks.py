@@ -92,8 +92,10 @@ class DeckLegality(BaseModel):
     banlist: Optional[str] = Field(..., description="The list that was used; null: none was chosen")
     family: Optional[str] = Field(..., description="For example `TCG`")
     date: Optional[str] = Field(..., description="Date of the list")
-    state: Literal["legal", "not_legal", "not_checked"] = Field(..., description=(
-        "`not_checked`: no list was chosen, or the deck holds cards the catalog does not know"))
+    state: Literal["legal", "not_legal", "within_limits", "not_checked"] = Field(..., description=(
+        "`legal`: everything was checked. `within_limits`: the list allows the deck, but whether all its cards belong "
+        "to the format was not checked. `not_checked`: no list was chosen, or `reason`"))
+    reason: Optional[str] = Field(None, description="What was not checked, as a sentence")
     problems: List[DeckProblem] = Field(..., description="Wrong sections, sizes and copies are named without a list too")
     genesys: Optional[GenesysPoints] = None
     unavailable: Optional[str] = Field(None, description="The deck asks for this list, but the server does not have it")
@@ -287,6 +289,7 @@ class BanListInfo(BaseModel):
     newest: bool = Field(..., description="The newest list of its family")
     cards: int
     max_points: Optional[int]
+    unclear: Optional[str] = Field(None, description="Why no deck can be called allowed under this list")
 
 
 class BanListContent(BaseModel):
