@@ -61,6 +61,8 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
   const { printing, not_received: lost } = row;
   const traits = row.kind === "card" ? traitsOf(row, library) : undefined;
   const rarity = rarityOf(library, printing?.rarity ?? null);
+  const pictures = new Set((printing ? [printing] : row.alternatives).map((one) => cardPicture(one.image_id ?? one.card_id)));
+  const picture = pictures.size === 1 ? [...pictures][0] : undefined; // several stand beside the choices
   const name = printing?.name || row.name || row.source_text;
   const title = order && row.quantity > 1 ? `${name} ×${row.quantity}` : name;
   const price = row.unit_amount === null ? null : amount(order ? (row.line_amount ?? row.unit_amount) : row.unit_amount, row.currency);
@@ -73,7 +75,7 @@ export function RowLine({ row, draft, library, heading, onOpen }: { row: ImportR
       {heading && <li className="import-set"><h3>{heading}</h3></li>}
       <Row
         title={title}
-        before={<Thumb picture={printing ? cardPicture(printing.image_id ?? printing.card_id) : undefined} icon={row.kind === "sealed" ? "sealed" : row.kind === "storage" ? "storage" : row.kind === "unread" ? "file" : "cards"} />}
+        before={<Thumb picture={picture} icon={row.kind === "sealed" ? "sealed" : row.kind === "storage" ? "storage" : row.kind === "unread" ? "file" : "cards"} />}
         {...(row.kind !== "storage" && ready && { onOpen })}
         select={ready && !order ? { name, checked: !out, onChange: (take) => send({ exclude: !take }) } : undefined}
         state={out || (order && gone > 0 && row.arrived === 0) ? "marked" : undefined}

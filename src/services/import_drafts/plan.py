@@ -715,7 +715,8 @@ def _block_reason(draft: Draft, state: State, planner: _Planner, counts: Dict[st
     if (state.duplicate_of or state.saved_before) and draft.kind in ORDERS and options.mode == "add" and not options.again:
         return "This order was saved before. Its cards would be added a second time."
     if saves.open_rows and (options.record_purchase or draft.kind in ORDERS):
-        return f"Decide the {saves.open_rows} open {'row' if saves.open_rows == 1 else 'rows'} first: match them or leave them out."
+        return "Decide the open row first: match it or leave it out." if saves.open_rows == 1 else \
+            f"Decide the {saves.open_rows} open rows first: match them or leave them out."
     if not any(counts[s] for s in SAVED) and not saves.removed \
             and not (options.record_purchase and counts["skipped"]):
         return "There is nothing to save."
