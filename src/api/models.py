@@ -387,6 +387,7 @@ class FolderNodeModel(BaseModel):
     color: str = ""
     icon: str = "folder"
     description: str = ""
+    problem: Optional[str] = Field(None, description="Only on `main`: why notes, tags and folder colours are missing right now")
     children: List["FolderNodeModel"] = Field(default_factory=list)
 
 

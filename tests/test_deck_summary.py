@@ -107,7 +107,7 @@ def test_points_count_alternate_artworks_and_links_are_not_allowed():
     assert result.points == 80 and ("too_many_points", None) not in codes(result)
     assert ("too_many_points", None) in codes(legality(Deck(main=[1, 1001], side=[1002, 2]), points(99, _1=30, _2=10)))
     result = legality(Deck(main=[8], extra=[5, 6]), points(100))
-    assert {("not_allowed", 5), ("not_allowed", 8)} <= codes(result) and ("not_allowed", 6) not in codes(result)
+    assert {("not_in_format", 5), ("not_in_format", 8)} <= codes(result) and ("not_in_format", 6) not in codes(result)
 
 
 def test_wrong_sections_and_sizes_without_a_list():
@@ -319,6 +319,13 @@ def test_one_odd_file_never_costs_the_list(decks, env, path, content, state):
         assert odd["summary"] is None and "UTF-16" in odd["unreadable"] and opened.status_code == 400
     else:
         assert odd["summary"]["card_ids"] == state and odd["unreadable"] is None and opened.status_code == 200
+
+
+def test_missing_details_are_explained(decks, env):
+    assert decks.get("/api/v1/decks/tree").json()[0]["problem"] is None
+    (env.tmp / "decks" / ".deck_library.json").write_text("{")
+    decks.get("/api/v1/decks")
+    assert "damaged" in decks.get("/api/v1/decks/tree").json()[0]["problem"]
 
 
 def test_a_ban_list_that_is_gone_never_costs_the_list(decks):

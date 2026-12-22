@@ -5222,7 +5222,7 @@ export interface components {
              * Code
              * @enum {string}
              */
-            code: "too_many" | "not_allowed" | "too_many_points" | "wrong_section" | "too_few_cards" | "too_many_cards" | "unknown_card";
+            code: "too_many" | "not_allowed" | "not_in_format" | "too_many_points" | "wrong_section" | "too_few_cards" | "too_many_cards" | "unknown_card";
             /** Card Id */
             card_id?: number | null;
             /** Name */
@@ -5686,6 +5686,11 @@ export interface components {
              * @default
              */
             description: string;
+            /**
+             * Problem
+             * @description Only on `main`: why notes, tags and folder colours are missing right now
+             */
+            problem?: string | null;
             /** Children */
             children?: components["schemas"]["FolderNodeModel"][];
         };

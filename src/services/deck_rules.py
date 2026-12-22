@@ -51,7 +51,7 @@ class BanList:
 
 @dataclass(frozen=True)
 class Problem:
-    code: str  # too_many, not_allowed, too_many_points, wrong_section, too_few_cards, too_many_cards, unknown_card
+    code: str  # too_many, not_allowed, not_in_format, too_many_points, wrong_section, too_few_cards, too_many_cards, unknown_card
     found: int
     allowed: Optional[int] = None
     card_id: Optional[int] = None
@@ -179,10 +179,12 @@ class Rules:
         self._points = by_card(ban_list.points, alt_art) if ban_list else {}
 
     def allowed(self, card_id: int) -> int:
+        return self._limits.get(card_id, MAX_COPIES) if self.in_format(card_id) else 0
+
+    def in_format(self, card_id: int) -> bool:
+        """The points format is played without Link and Pendulum cards. That is its rule, not a ban of the list."""
         card = self._cards.get(card_id)
-        if self.by_points and card and ("Link" in card.type or "Pendulum" in card.type):
-            return 0  # the points format is played without them
-        return self._limits.get(card_id, MAX_COPIES)
+        return not (self.by_points and card and ("Link" in card.type or "Pendulum" in card.type))
 
     def points(self, card_id: int) -> Optional[int]:
         return self._points.get(card_id, 0) if self.by_points else None
@@ -208,7 +210,8 @@ def check(deck: Deck, ban_list: Optional[BanList], cards: Mapping[int, ApiCard],
     for card, count in copies.items():
         allowed = rules.allowed(card)
         if count > allowed:
-            problems.append(Problem("not_allowed" if allowed == 0 else "too_many", count, allowed, card))
+            code = "not_in_format" if not rules.in_format(card) else "not_allowed" if allowed == 0 else "too_many"
+            problems.append(Problem(code, count, allowed, card))
 
     unknown = [card for card in copies if card not in cards]
     problems += [Problem("unknown_card", copies[card], card_id=card) for card in unknown]

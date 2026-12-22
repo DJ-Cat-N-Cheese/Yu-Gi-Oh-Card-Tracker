@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { add, begin, type Cards, copies, type CardFacts, missingPerStack, move, redo, sorted, stacks, step, takeOut, toYdk, undo } from "./deck";
+import { add, begin, type Cards, copies, type CardFacts, lookIn, missingPerStack, move, redo, sorted, stacks, step, takeOut, toYdk, undo } from "./deck";
 
 const facts = (id: number, name: string, kind = "monster", level: number | null = null, extra = false): CardFacts => ({ id, name, kind, level, extra });
 const known = new Map([
@@ -43,11 +43,26 @@ test("taking out prefers the shown artwork", () => {
 });
 
 test("moving keeps the number of copies", () => {
-  expect(move(deck([1, 2]), 1, "main", "side", look)).toEqual({ deck: deck([2], [], [1]), notes: [] });
-  expect(move(deck([1, 2, 3]), 1, "main", "main", look, 2)?.deck.main).toEqual([2, 3, 1]);
-  expect(move(deck([2]), 2, "main", "extra", look)).toEqual({ deck: deck([2]), notes: [{ code: "moved", to: "main" }] });
-  expect(move(deck([], [], [4]), 4, "side", "main", look)?.deck).toEqual(deck([], [4]));
-  expect(move(deck(), 1, "main", "side", look)).toBeUndefined();
+  expect(move(deck([1, 2]), "main", 0, "side", look)).toEqual({ deck: deck([2], [], [1]), notes: [] });
+  expect(move(deck([1, 2, 3]), "main", 0, "main", look, 2)?.deck.main).toEqual([2, 1, 3]);
+  expect(move(deck([2]), "main", 0, "extra", look)).toEqual({ deck: deck([2]), notes: [{ code: "moved", to: "main" }] });
+  expect(move(deck([], [], [4]), "side", 0, "main", look)?.deck).toEqual(deck([], [4]));
+  expect(move(deck([1]), "main", 1, "side", look)).toBeUndefined();
+});
+
+test("the copy that was taken is the one that moves, with its own artwork", () => {
+  expect(move(deck([1, 2, 1]), "main", 0, "main", look)?.deck.main).toEqual([2, 1, 1]);
+  expect(move(deck([1, 2, 1]), "main", 2, "main", look, 0)?.deck.main).toEqual([1, 1, 2]);
+  expect(move(deck([1, 1001, 2]), "main", 1, "side", look)?.deck).toEqual(deck([1, 2], [], [1001]));
+});
+
+const typeless = () => ({ id: 9, name: "Only in the collection", kind: "", level: null, extra: undefined });
+
+test("a card without a type stays where it is put", () => {
+  expect(add(deck(), 9, "extra", typeless)?.deck.extra).toEqual([9]);
+  expect(move(deck([], [9, 9]), "extra", 0, "extra", typeless)?.deck).toEqual(deck([], [9, 9]));
+  const library = { cards: { id: [9], name: ["Own"], kind: [""], level: [null], type: [""] }, cardOf: new Map([[9, 0]]) };
+  expect(lookIn(library as unknown as Parameters<typeof lookIn>[0])(9)?.extra).toBeUndefined();
 });
 
 test("sorting: monsters by level, spells, traps, each by name, unknown cards last as they were", () => {

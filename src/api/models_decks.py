@@ -74,7 +74,7 @@ class OpeningHand(BaseModel):
 
 
 class DeckProblem(BaseModel):
-    code: Literal["too_many", "not_allowed", "too_many_points", "wrong_section", "too_few_cards", "too_many_cards",
+    code: Literal["too_many", "not_allowed", "not_in_format", "too_many_points", "wrong_section", "too_few_cards", "too_many_cards",
                   "unknown_card"]
     card_id: Optional[int] = None
     name: Optional[str] = None

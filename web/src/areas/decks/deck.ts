@@ -15,8 +15,8 @@ export interface CardFacts {
   name: string;
   kind: string;
   level: number | null;
-  /** Belongs in the Extra Deck. */
-  extra: boolean;
+  /** Belongs in the Extra Deck. Undefined: a card of the collection that the catalog has no type for. */
+  extra: boolean | undefined;
 }
 export type Look = (passcode: number) => CardFacts | undefined;
 
@@ -32,7 +32,7 @@ export function lookIn({ cards, cardOf }: Library): Look {
           name: cards.name[card]!,
           kind: cards.kind[card]!,
           level: cards.level[card]!,
-          extra: EXTRA_TYPES.test(cards.type[card]!),
+          extra: cards.type[card] ? EXTRA_TYPES.test(cards.type[card]) : undefined,
         };
   };
 }
@@ -54,7 +54,7 @@ export type Note = { code: "moved"; to: Section } | { code: "copies"; now: numbe
 /** Where a card goes: the Side Deck takes every card, otherwise its type decides. */
 export function sectionFor(passcode: number, wanted: Section, look: Look): Section {
   const card = look(passcode);
-  if (wanted === "side" || !card) return wanted;
+  if (wanted === "side" || card?.extra === undefined) return wanted;
   return card.extra ? "extra" : "main";
 }
 
@@ -84,12 +84,17 @@ export function takeOut(deck: Cards, passcode: number, section: Section, look: L
   return at < 0 ? deck : { ...deck, [section]: deck[section].toSpliced(at, 1) };
 }
 
-/** Moves one copy to another section, or to another place in the same one. */
-export function move(deck: Cards, passcode: number, from: Section, to: Section, look: Look, at?: number): Changed | undefined {
+/**
+ * Moves the copy at place `index` of a section to another section, or to another place in the same one. `before`: the
+ * place it goes in front of, as counted before the move; at the end without one. Undefined: there is no such copy.
+ */
+export function move(deck: Cards, from: Section, index: number, to: Section, look: Look, before?: number): Changed | undefined {
+  const passcode = deck[from][index];
+  if (passcode === undefined) return undefined;
   const target = sectionFor(passcode, to, look);
-  const without = takeOut(deck, passcode, from, look);
-  if (without === deck) return undefined;
   if (target === from && to !== from) return { deck, notes: [{ code: "moved", to: target }] };
+  const without = { ...deck, [from]: deck[from].toSpliced(index, 1) };
+  const at = before !== undefined && to === from && index < before ? before - 1 : before;
   // The copies stay the same, so only the size of the new section can be worth a note.
   return add(without, passcode, to, look, Infinity, at);
 }

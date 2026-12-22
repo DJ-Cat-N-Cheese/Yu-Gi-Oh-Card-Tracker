@@ -302,8 +302,10 @@ async def list_decks(
 @router.get("/decks/tree", response_model=List[FolderNodeModel])
 async def deck_folder_tree() -> List[FolderNodeModel]:
     """All deck folders as a tree (``main`` first) with direct and total deck counts."""
-    nodes = await _io_bound(common.deck_library().get_folder_tree)
-    return [_node(node) for node in nodes]
+    library = common.deck_library()
+    nodes = [_node(node) for node in await _io_bound(library.get_folder_tree)]
+    nodes[0].problem = await _io_bound(library.details_problem)
+    return nodes
 
 
 # --------------------------------------------------------------------------- create, import

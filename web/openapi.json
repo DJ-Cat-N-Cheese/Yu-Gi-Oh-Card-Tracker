@@ -22175,6 +22175,7 @@
             "enum": [
               "too_many",
               "not_allowed",
+              "not_in_format",
               "too_many_points",
               "wrong_section",
               "too_few_cards",
@@ -23397,6 +23398,18 @@
             "type": "string",
             "title": "Description",
             "default": ""
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem",
+            "description": "Only on `main`: why notes, tags and folder colours are missing right now"
           },
           "children": {
             "items": {

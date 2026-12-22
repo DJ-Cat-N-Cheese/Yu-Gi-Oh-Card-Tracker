@@ -59,6 +59,10 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 | Send unsaved changes before leaving or playing | Editor | screen |
 
 ## Differences on purpose
+- "Allowed" is said only if the list was understood and everything was checked. Goat, OCG and cards without a known printing in the TCG: "within the limits of the list", with what was not checked.
+- Own ban lists cannot have the name of an official list, and unknown values are refused.
+- New deck folders cannot have characters other than letters, digits, spaces, - and _ ; the old page left them out silently, so two names could end in one folder. Folders that exist keep working under any name.
+- A new deck never replaces one of the same name, also not one that differs only in case or in how accents are stored.
 - A card dropped in the wrong area goes to the right one with a note and undo. The old page put it back.
 - The archetype count leaves out the Side Deck, as in the approved design; the old page counted it.
 

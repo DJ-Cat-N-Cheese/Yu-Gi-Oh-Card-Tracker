@@ -32,7 +32,7 @@ export const EVERY_DECK: DeckFilter = { text: "", view: "all", inside: true, tag
 export const isInside = (folder: string, parent: string): boolean => folder === parent || folder.startsWith(`${parent}/`);
 
 const tagsOf = (deck: DeckItem): readonly string[] => deck.tags ?? [];
-const share = (deck: DeckItem): number => deck.summary.owned?.share ?? -1;
+const share = (deck: DeckItem): number => deck.summary?.owned?.share ?? -1;
 const byName = (a: DeckItem, b: DeckItem) =>
   a.display_name.localeCompare(b.display_name, "en", { numeric: true, sensitivity: "base" }) || (a.key < b.key ? -1 : 1);
 const byDate = (a: DeckItem, b: DeckItem) => b.updated_at - a.updated_at;
@@ -41,7 +41,7 @@ const ORDER: Record<Sort, (a: DeckItem, b: DeckItem) => number> = {
   favorites: (a, b) => Number(b.favorite) - Number(a.favorite) || byDate(a, b),
   updated: byDate,
   name: byName,
-  owned: (a, b) => share(b) - share(a) || (b.summary.owned?.owned ?? 0) - (a.summary.owned?.owned ?? 0),
+  owned: (a, b) => share(b) - share(a) || (b.summary?.owned?.owned ?? 0) - (a.summary?.owned?.owned ?? 0),
   size: (a, b) => b.main_count - a.main_count || b.total_count - a.total_count,
 };
 
@@ -62,7 +62,7 @@ export function selectDecks(decks: readonly DeckItem[], filter: DeckFilter, name
       if (words.length === 0) return true;
       const about = [deck.display_name, deck.folder === NO_FOLDER ? "" : deck.folder, deck.notes, deck.format_label, ...tagsOf(deck)];
       if (hasAll(fold(about.join(" ")), words)) return true;
-      return deck.summary.card_ids.some((id) => hasAll(fold(nameOf(id) ?? ""), words));
+      return !!deck.summary?.card_ids.some((id) => hasAll(fold(nameOf(id) ?? ""), words));
     })
     .toSorted((a, b) => ORDER[filter.sort](a, b) || byName(a, b));
 }

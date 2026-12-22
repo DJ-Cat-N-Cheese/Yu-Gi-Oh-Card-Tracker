@@ -118,7 +118,9 @@ Authentication errors:
 Scope is `read` for `GET`, `write` for other methods, unless marked **admin**. Collection files are
 addressed as `{filename}` (`main.json`); decks as `/decks/{name}?folder=<path>` (`main` is the root,
 nested folders as `Tournament/2026`). Every file and folder name is checked against path traversal
-(raw, URL-decoded and Unicode-normalized); invalid names give `400`.
+(raw, URL-decoded and Unicode-normalized); invalid names give `400`. A deck or deck folder that exists is meant by its
+name on the disk, or by one that differs only in case or in how accents are stored; answers have the name on the disk.
+New folder names can have letters, digits, spaces, `-` and `_`; other characters are refused, not left out.
 
 **Outdated data (`ETag` / `If-Match`).** Reading a collection returns its revision in the `ETag` header, and so
 does every change to its cards, entries or details. Send it back as `If-Match` with a change: if the collection
@@ -160,8 +162,8 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 | Collections | `GET/POST /collections`, `GET/PATCH /collections/{f}` (name, description), `DELETE /collections/{f}` (**admin**), `POST /collections/{f}/rename` (`new_name`, `display_name`), `GET /collections/{f}/export` (full JSON, `schema_version: 1`; `download=true` for a file) |
 | Cards and entries | `GET/POST /collections/{f}/cards`, `GET/PATCH/DELETE /collections/{f}/cards/{card_id}`, `PATCH /collections/{f}/entries` (`{entry, changes}`: condition, language, edition, storage, position, quantity, purchase price/date, market value; merges into a matching stack), `POST /collections/{f}/entries/move` (`{entry, to_storage, to_position, quantity}`), `POST /collections/{f}/batch` (`add`/`set`/`remove`/`edit`/`move`, up to 1000, all or nothing, one history operation) |
 | Storage | `GET/POST /collections/{f}/storage`, `GET/PATCH/DELETE /collections/{f}/storage/{name}` (a rename moves the cards; delete unassigns them or `remap_to`), `GET/POST /collections/{f}/storage/{name}/image` (JPEG/PNG/GIF/WebP as the multipart field `file` or the raw body, max 10 MB, else `413`; stored under a generated name; the replaced image is deleted) |
-| Decks | `GET /decks` (filters, `collection` for ownership, `summary=true` for what is in each deck), `GET /decks/{name}/summary`, `POST /decks/summary` (cards that need not be saved), `GET /decks/{name}/pull-list?collection=`, `GET /decks/tree`, `POST /decks`, `POST /decks/import` (`ydk` text or an `https://ygoprodeck.com/deck/...` `url`; redirects only within ygoprodeck.com, page max 2 MB; `?preview=true` saves nothing, `keep_both` saves under a free name), `POST /decks/bulk-move`, `POST /decks/bulk-delete` (**admin**), `POST /decks/restore` (brings deleted decks back; takes `undo` of the answer to a deletion), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
-| Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**) |
+| Decks | `GET /decks` (filters, `collection` for ownership, `summary=true` for what is in each deck), `GET /decks/{name}/summary`, `POST /decks/summary` (cards that need not be saved), `GET /decks/{name}/pull-list?collection=`, `GET /decks/tree`, `POST /decks`, `POST /decks/import` (`ydk` text or an `https://ygoprodeck.com/deck/...` `url`; redirects only within ygoprodeck.com, page max 2 MB; `?preview=true` saves nothing, `keep_both` saves under a free name), `POST /decks/bulk-move`, `POST /decks/bulk-delete` (**admin**), `POST /decks/restore` (brings deleted decks back with folder, notes and tags, unchanged; takes `undo` of the answer to a deletion), `GET/PUT /decks/{name}`, `DELETE /decks/{name}` (**admin**), `PATCH /decks/{name}/metadata`, `POST /decks/{name}/rename|move|duplicate`, `GET /decks/{name}/ownership?collection=`, `GET /decks/{name}/export?format=ydk|csv|json|cardmarket&scope=full|missing&collection=` |
+| Deck folders | `GET/POST/PATCH /deck-folders`, `POST /deck-folders/rename`, `DELETE /deck-folders?path=&mode=move_to_main|delete_contents` (**admin**; only decks are moved or deleted: with other files in it the folder stays, and `left` names them) |
 | Settings | **admin** only: `GET /settings`, `PATCH /settings/app`, `PATCH /settings/scanner`. Only allow-listed, non-secret settings; credentials are never returned or accepted |
 | Catalog | `GET /db/cards`, `/db/cards/{id}`, `/db/sets`, `/db/sets/{code}`; `POST /db/import/card|set` (**admin**) |
 | Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), reviewed update (`POST /db/update/check`, `POST /db/update/apply`, `POST /db/update/undo`; reads `GET /db/update`, `GET /db/update/items`: read), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
@@ -339,7 +341,7 @@ Every change is kept in the catalog overlay so it survives database refreshes (s
 | `DELETE /api/v1/db/sets/{prefix}` | Delete every variant of a set |
 | `POST /api/v1/db/import/card`, `POST /api/v1/db/import/set` | Import from Yugipedia (`{"url": ...}`) |
 | `GET /api/v1/banlists`, `GET /api/v1/banlists/{name}` | Banlist names (`?details=true`: with date, kind and size) and one banlist |
-| `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`) |
+| `PUT /api/v1/banlists/{name}` | Create or replace a banlist (`{"cards": {"<id>": "Forbidden"}, "date"?, "type"?, "max_points"?}`). Unknown values and the names of the official lists are refused |
 | `POST /api/v1/banlists/refresh` | Download the TCG, OCG, Goat and Genesys banlists again |
 
 ```bash
