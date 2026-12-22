@@ -5,7 +5,7 @@ noted a second time with the order, and what was undone does not count."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Tuple
 
 from src.core.models import Collection
@@ -32,6 +32,10 @@ class Put:
     copies: int
     at: str
     group: Any  # of the operation, as the history names it
+    item: ItemRef = field(compare=False)  # the printing: a collection can have it under another id than the order
+
+    def is_of(self, item: ItemRef) -> bool:
+        return item.same_item(self.item) and fits(item, self.stack)
 
 
 def is_imported(tx: Transaction) -> bool:
@@ -64,8 +68,10 @@ def placed(operations: Operations, tx: Transaction, entry_id: str) -> List[Put]:
                 copies = ((stack["after"] or {}).get("quantity") or 0) - ((stack["before"] or {}).get("quantity") or 0)
                 if copies > 0:
                     data = stack["card_data"]
-                    out.append(Put(names[-1], printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named),
-                                   row_stack(data), copies, row["at"], row["group"]))
+                    printing = printing_now((data["card_id"], data["variant_id"]), moment_of(row["at"]), named)
+                    info = {name: data.get(name) for name in ("set_code", "rarity", "image_id") if data.get(name)}
+                    out.append(Put(names[-1], printing, row_stack(data), copies, row["at"], row["group"],
+                                   ItemRef(kind="card", key=f"{printing[0]}/{printing[1]}", info=info)))
     return out
 
 
@@ -88,7 +94,7 @@ def of_lines(tx: Transaction, lots: Mapping[str, Lot], puts: Iterable[Put]) -> L
             continue
         open_copies = lot.on_hand
         for n, (put, free) in left.items():
-            take = min(open_copies, free) if line.item.key == f"{put.printing[0]}/{put.printing[1]}" and fits(line.item, put.stack) else 0
+            take = min(open_copies, free) if put.is_of(line.item) else 0
             if take > 0:
                 left[n], open_copies = (put, free - take), open_copies - take
                 out.append((line, put, take))

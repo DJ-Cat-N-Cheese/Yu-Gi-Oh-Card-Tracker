@@ -44985,6 +44985,30 @@
             "title": "Total",
             "description": "Paid, or received before the owner's own costs. The total somebody entered counts, also if it is not the sum of the parts. null: a price is missing"
           },
+          "paid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid",
+            "description": "`total` less what came back for a purchase, on whatever day. null: one of the two is not known"
+          },
+          "original_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Total",
+            "description": "Purchases that were changed: the total before, as the document says it. null: not changed, or not known"
+          },
           "known": {
             "type": "string",
             "title": "Known",
@@ -45247,18 +45271,6 @@
             "title": "Stated Difference",
             "description": "stated_total less `known`: in no line, so the results do not have it"
           },
-          "original_total": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Original Total",
-            "description": "Purchases that were changed: the total before, as the document says it. null: not changed, or not known"
-          },
           "refunded": {
             "anyOf": [
               {
@@ -45321,6 +45333,8 @@
           "counterparty",
           "currency",
           "total",
+          "paid",
+          "original_total",
           "known",
           "costs",
           "without_price",
@@ -45354,7 +45368,6 @@
           "extras",
           "stated_total",
           "stated_difference",
-          "original_total",
           "refunded",
           "line_list",
           "collections",
@@ -45796,6 +45809,30 @@
             "title": "Total",
             "description": "Paid, or received before the owner's own costs. The total somebody entered counts, also if it is not the sum of the parts. null: a price is missing"
           },
+          "paid": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Paid",
+            "description": "`total` less what came back for a purchase, on whatever day. null: one of the two is not known"
+          },
+          "original_total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Total",
+            "description": "Purchases that were changed: the total before, as the document says it. null: not changed, or not known"
+          },
           "known": {
             "type": "string",
             "title": "Known",
@@ -45889,6 +45926,8 @@
           "counterparty",
           "currency",
           "total",
+          "paid",
+          "original_total",
           "known",
           "costs",
           "without_price",
@@ -69932,7 +69971,7 @@
           "amount": {
             "type": "string",
             "title": "Amount",
-            "description": "Sum of what is known"
+            "description": "Sum of what is known, less what came back"
           },
           "without_price": {
             "type": "integer",

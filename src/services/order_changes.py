@@ -18,11 +18,11 @@ from collections import Counter
 from dataclasses import dataclass, field
 from datetime import date as date_type
 from types import SimpleNamespace
-from typing import Any, Callable, Dict, Iterable, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterable, Iterator, List, Literal, Mapping, NamedTuple, Optional, Sequence, Set, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from src.core.models import Collection, CollectionEntry, Deck, StorageDefinition
+from src.core.models import Collection, CollectionEntry, CollectionVariant, Deck, StorageDefinition
 from src.core.stack_cost import Cost, add_copies, take_copies
 from src.core.vocabulary import LANGUAGES
 from src.services import operations as combined
@@ -44,7 +44,7 @@ from src.services.money_entries import Entry, MoneyEntries
 from src.services.operations import Done, Operations, Parts
 from src.services.order_copies import fits, placed
 from src.services.purchase_orders import KIND, LineNote, OrderRecord, _item, shown_lines, to_float, tx_total
-from src.services.sealed.items import complete_item, shown_label
+from src.services.sealed.items import complete_item, held_as, shown_label
 from src.services.sealed.products import SealedProduct
 from src.services.sealed.yugioh import CardInput, check_language, code_language, in_language
 from src.services.sellers import same_seller
@@ -196,6 +196,9 @@ class Preview:
     @property
     def paid(self) -> Optional[int]:
         return None if None in (self.total, self.refunded) else self.total - self.refunded
+
+
+Origin = Tuple[str, Stack, int, str, Optional[str]]  # file, stack, copies, when, and the id of the printing there; None: not said
 
 
 class _Asked(Exception):
@@ -711,21 +714,21 @@ class _Work:
         return product.item(wanted.language)
 
     # ------------------------------------------------------------------ collection
-    def _placed(self) -> Dict[str, List[Tuple[str, Stack, int, str]]]:
+    def _placed(self) -> Dict[str, List[Origin]]:
         """Per line: where this order put its copies, how many and when. By the operations that did it, else by the links of an old order."""
         tx, entry = self.tx, self.entry
-        out: Dict[str, List[Tuple[str, Stack, int, str]]] = {}
+        out: Dict[str, List[Origin]] = {}
         files, puts = set(self.service.operations.store.list_collections()), placed(self.service.operations, tx, entry.id)
         for line in entry.lines:
             if line.item is None or line.item.kind != "card" or "/" not in line.item.key:
                 continue
             card_id, _, variant_id = line.item.key.partition("/")
-            found = [(put.file, put.stack, put.copies, put.at) for put in puts if put.printing == (int(card_id), variant_id) and fits(line.item, put.stack)]
+            found = [(put.file, put.stack, put.copies, put.at, put.printing[1]) for put in puts if put.is_of(line.item)]
             if not found and line.added and line.collection and entry.order is not None:
                 item = next((i for i, l in zip(entry.order.items, shown_lines(tx)) if l.id == line.id), None)
                 if item is not None:
                     found = [(line.collection, (item.condition, item.language, bool(item.first_edition), item.storage_location or None, None), item.quantity,
-                              entry.order.created_at)]
+                              entry.order.created_at, None)]
             found = [one for one in found if one[0] in files]  # of a collection that was deleted nothing is left to change
             if found:
                 out[line.id] = found
@@ -735,7 +738,7 @@ class _Work:
         """Where most copies of the order went."""
         counts: Counter = Counter()
         for places in self.placed.values():
-            for file, stack, count, _ in places:
+            for file, stack, count, *_ in places:
                 counts[file, stack[3]] += count
         waiting = next(((line.link["into"], line.link.get("storage")) for line in self.tx.lines if line.link.get("into")), None)
         return counts.most_common(1)[0][0] if counts else waiting
@@ -779,17 +782,26 @@ class _Work:
 
     def _stay(self, move: _Move, places: Sequence[Tuple[Place, int]]) -> None:
         """Later changes of the same list find the copies here."""
-        self.placed[move.line] = [(file, stack, count, self.draft.now) for (file, stack), count in places]
+        self.placed[move.line] = [(file, stack, count, self.draft.now, None) for (file, stack), count in places]
         self.links[move.line] = places[0][0][0], places[0][0][1][3]
 
-    def _find(self, move: _Move, places: Sequence[Tuple[str, Stack, int, str]]) -> List[Tuple[Place, int]]:
+    def _find(self, move: _Move, places: Sequence[Origin]) -> List[Tuple[Place, int]]:
         """The stacks these copies are certainly in; else the person says it. Empty: they are not in the collection any more."""
-        card_id, _, variant_id = move.old.key.partition("/")
-        printing = int(card_id), variant_id
-        there = {(file, _stack_of(entry)): entry.quantity for file in {file for file, *_ in places} for entry in self._entries(file, printing)}
+        card_id = int(move.old.key.partition("/")[0])
+        held = {file: self._variants(file, move.old) for file in {file for file, *_ in places}}
+        there: Counter = Counter()
+        for file, variants in held.items():
+            for variant in variants:
+                there.update({(file, _stack_of(entry)): entry.quantity for entry in variant.entries})
         sure: Counter = Counter()
         rows = self.service.operations.list(limit=1_000_000)
-        for file, stack, count, at in places:
+        for file, stack, count, at, variant_id in places:
+            if variant_id is None:  # an old order names its own id only
+                ids = [variant.variant_id for variant in held[file]]
+                if not ids or (len(ids) > 1 and at != self.draft.now):  # what this list itself put there needs no history
+                    continue
+                variant_id = ids[0]
+            printing = card_id, variant_id
             named = changes_of(file, at)
             changes = only_cards(as_named_now(without_undone(named, rows), renames(rows, {file, *(one["entity_id"] for one in named)})), {printing[0]})
             others = own_copies_only(rows)
@@ -817,26 +829,32 @@ class _Work:
         """The operation itself that put the copies there."""
         return {row["group"] for row in rows if row["at"] == at}
 
-    def _entries(self, file: str, printing: Tuple[int, str]) -> List[CollectionEntry]:
-        return [entry for card in self.collections[file].cards if card.card_id == printing[0] for variant in card.variants if variant.variant_id == printing[1]
-                for entry in variant.entries]
+    def _variants(self, file: str, item: ItemRef) -> List[CollectionVariant]:
+        """This printing in the collection, under whatever id. It can be there under two; then the copies are equal."""
+        card_id = int(item.key.partition("/")[0])
+        return [variant for card in self.collections[file].cards if card.card_id == card_id for variant in card.variants if held_as(card, variant).same_item(item)]
 
-    def _stacks(self, move: _Move, place: Place) -> List[Tuple[Any, CollectionEntry]]:
+    def _stacks(self, move: _Move, place: Place, count: int) -> Iterator[Tuple[CollectionVariant, CollectionEntry, int]]:
+        """Where to take so many copies from."""
         file, stack = place
-        card_id, _, variant_id = move.old.key.partition("/")
-        return [(variant, entry) for card in self.collections[file].cards if card.card_id == int(card_id) for variant in card.variants
-                if variant.variant_id == variant_id for entry in variant.entries if _stack_of(entry) == stack]
+        for variant in self._variants(file, move.old):
+            for entry in list(variant.entries):
+                some = min(count, entry.quantity) if _stack_of(entry) == stack else 0
+                if some > 0:
+                    count -= some
+                    yield variant, entry, some
 
     def _reprice(self, move: _Move, place: Place, count: int) -> None:
-        [(_, entry)] = self._stacks(move, place)
-        take_copies(entry, count, move.old_price)
-        add_copies(entry, count, Cost(count, count * move.price) if move.price else Cost())
+        for _, entry, some in self._stacks(move, place, count):
+            take_copies(entry, some, move.old_price)
+            add_copies(entry, some, Cost(some, some * move.price) if move.price else Cost())
 
     def _take(self, move: _Move, place: Place, count: int) -> None:
-        [(variant, entry)], card_id = self._stacks(move, place), int(move.old.key.partition("/")[0])
-        take_copies(entry, count, move.old_price)
-        if not entry.quantity:
-            remove_entry(variant, entry)
+        card_id = int(move.old.key.partition("/")[0])
+        for variant, entry, some in self._stacks(move, place, count):
+            take_copies(entry, some, move.old_price)
+            if not entry.quantity:
+                remove_entry(variant, entry)
         self.moved += count
         self._left[place[0], card_id] += count
         CollectionEditor.drop_empty(self.collections[place[0]], card_id)
@@ -848,6 +866,8 @@ class _Work:
         if storage and all(one.name != storage for one in collection.storage_definitions):
             collection.storage_definitions.append(StorageDefinition(name=storage))
         code = item.info.get("set_code") or ""
+        there = [one.variant_id for one in self._variants(file, item)]
+        variant_id = variant_id if not there or variant_id in there else there[0]  # never a second line for one printing
         CollectionEditor.apply_change(
             collection, SimpleNamespace(id=int(card_id), name=item.label.removesuffix(f" {code}")), code,  # type: ignore[arg-type]
             item.info.get("rarity") or "", language, count, condition, first, image_id=item.info.get("image_id"), variant_id=variant_id, mode="ADD",
