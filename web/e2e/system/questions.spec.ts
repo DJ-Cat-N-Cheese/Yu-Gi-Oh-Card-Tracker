@@ -241,3 +241,34 @@ test("a card that could not be corrected says why, opens, and can be left as it 
   await expect(group).toHaveCount(0);
   expect(sent).toMatchObject({ answers: [{ topic: "left", decision: "keep", ids: ["left"] }] });
 });
+
+const asked = (id: string, kind: string) => ({ id, kind, card_id: 1002, name: `Card ${id}`, reason: "only one source says so", set_code: "NEW-EN001", rarity: "Rare" });
+test("a question that comes while the page is open moves none of the others, and waits behind a button", async ({ page }) => {
+  let questions = [asked("b", "printing"), asked("c", "printing")];
+  await page.route("**/api/v1/updates/catalog/repair", (route) => route.fulfill({ json: { last: null, groups: [] } }));
+  const answers: { id: string }[] = [];
+  await page.route("**/api/v1/updates/catalog/questions*", (route) => {
+    if (route.request().method() === "POST") {
+      answers.push(...route.request().postDataJSON().answers);
+      questions = questions.filter(({ id }) => !answers.some((answer) => answer.id === id));
+      return route.fulfill({ json: { answered: 2, skipped: [], undo_id: null } });
+    }
+    return route.fulfill({ json: { total: questions.length, items: questions } });
+  });
+  await open(page);
+  const places = () => page.locator("#content").getByRole("button", { name: /^(Add|Leave out|More)/ }).evaluateAll((all) => all.map((one) => [one.textContent, Math.round(one.getBoundingClientRect().x), Math.round(one.getBoundingClientRect().y)]));
+  const before = await places();
+  expect(before).toHaveLength(7);
+  questions = [asked("a", "printing"), ...questions, asked("d", "many_changes")]; // one before the others, and a group above theirs
+  await ask(page, "printing"); // the server tells all pages
+  const waiting = page.getByRole("button", { name: "2 new questions", exact: true });
+  await expect(waiting).toBeVisible();
+  expect(await places()).toEqual(before);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions-new");
+  await page.getByRole("button", { name: "Add all", exact: true }).click(); // only what stood there
+  await expect.poll(() => answers.map(({ id }) => id)).toEqual(["b", "c"]);
+  for (const id of ["a", "d"]) await expect(row(page, `Card ${id}`)).toBeVisible(); // nothing is left that could move
+  await expect(waiting).toHaveCount(0);
+});

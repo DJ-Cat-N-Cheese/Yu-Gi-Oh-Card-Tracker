@@ -20,6 +20,7 @@
 .updates-changes-before { color: var(--mute); }
 
 /* Questions */
+.updates-questions-top { display: flex; align-items: center; gap: var(--s3); margin-left: auto; }
 .updates-questions { padding-bottom: var(--s6); }
 .updates-questions-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s2) var(--s4); padding-bottom: var(--s2); }
 .updates-questions h2 small, .updates h2 small { color: var(--mute); }
