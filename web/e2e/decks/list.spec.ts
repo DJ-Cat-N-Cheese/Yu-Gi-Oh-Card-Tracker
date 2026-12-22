@@ -50,7 +50,7 @@ test("a file is shown before it is saved, and keeps both if the name is taken", 
   const dialog = page.getByRole("dialog");
   await dialog.locator("input[type=file]").setInputFiles({ name: "Lantern.ydk", mimeType: "text/plain", buffer: Buffer.from("#main\n1001\n1002\n99\n") });
   await expect(dialog).toContainText("3 main, 0 extra, 0 side. 2 of 3 cards known.");
-  await expect(dialog).toContainText("Lantern exists");
+  await expect(dialog).toContainText("A deck named Lantern exists.");
   await dialog.getByRole("button", { name: "Import" }).click();
   await expect(page).toHaveURL(/\/Lantern%20\(?\d\)?$|\/Lantern.+$/);
 });

@@ -205,7 +205,7 @@ function NewDeck({ from, folder: first, onFrom, onClose }: { from: From; folder:
       )}
       <FolderSelect value={folder} onChange={setFolder} />
       {from !== "empty" && (
-        <div className="decks-found" role="status">
+        <div className="decks-look" role="status">
           {from === "file" && error ? <Note kind="bad">{error}</Note>
             : preview.isError && source ? <Note kind="bad">{messageOf(preview.error)}</Note>
               : found ? <Found preview={found} clash={clash} onClash={setClash} />
@@ -226,7 +226,8 @@ function Found({ preview, clash, onClash }: { preview: Preview; clash: "keep" | 
       </p>
       {exists && (
         <>
-          <Segmented label={`${preview.name} exists`} value={clash} onChange={onClash} options={[{ value: "keep", label: "Keep both" }, { value: "replace", label: "Replace" }]} />
+          <p>A deck named <b>{preview.name}</b> exists.</p>
+          <Segmented label="What to do" value={clash} onChange={onClash} options={[{ value: "keep", label: "Keep both" }, { value: "replace", label: "Replace" }]} />
           <p className="hint">{clash === "keep" ? `The new one is called ${preview.free_name}.` : "Undo brings the old one back, also later from History."}</p>
         </>
       )}

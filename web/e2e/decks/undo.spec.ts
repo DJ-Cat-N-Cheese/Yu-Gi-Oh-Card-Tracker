@@ -136,6 +136,11 @@ test("Import is never pressed for nothing, and its button stays where it is", as
       await expect(dialog).toHaveCount(0);
       continue;
     }
+    if (run === 1 && !process.env["RUNS"]) {
+      await dialog.locator("input[type=file]").setInputFiles(file("Lantern.ydk"));
+      await expect(dialog.getByRole("radio", { name: "Keep both" })).toBeChecked();
+      await shot(page, "import");
+    }
     // At another moment of the reading each time, where the button was at first.
     await dialog.locator("input[type=file]").setInputFiles(file(`Wave ${run}.ydk`));
     await page.waitForTimeout((run * 7) % 60);

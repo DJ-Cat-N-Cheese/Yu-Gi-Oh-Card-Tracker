@@ -52,7 +52,7 @@ test("a suggestion that was applied on another device is not offered to be tried
     await route.fallback();
   });
   await page.getByRole("button", { name: "Apply", exact: true }).click();
-  await expect(page.getByText("This suggestion was applied already")).toBeVisible();
+  await expect(page.getByText("This suggestion was applied already").last()).toBeVisible();
   await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
   await expect(page.getByText("Earlier, 1")).toBeVisible();
   expect((await savedDeck(page, folder, "Lantern")).main).toHaveLength(39);
@@ -91,6 +91,11 @@ test("a proposed deck is looked at, created, and undone", async ({ page }) => {
   await expect(page.getByRole("button", { name, exact: true })).toBeVisible();
   await toast(`Taken back: ${name} dismissed`).getByRole("button", { name: "Redo", exact: true }).click();
   await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
+  const closing = page.locator(".toast").getByRole("button", { name: "Close" }); // on a phone they lie over the page
+  await expect(async () => {
+    if ((await closing.count()) > 0) await closing.first().click({ timeout: 500 });
+    await expect(closing).toHaveCount(0, { timeout: 500 });
+  }).toPass();
   await page.getByRole("button", { name: "How to connect" }).click();
   await expect(page.getByRole("dialog", { name: "Connect your assistant" })).toContainText("Read and suggest only");
   await expect(page.getByRole("dialog", { name: "Connect your assistant" })).toContainText("With a “write” key it can change your decks itself.");
