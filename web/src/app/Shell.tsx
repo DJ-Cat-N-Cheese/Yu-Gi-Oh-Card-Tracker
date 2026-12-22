@@ -1,18 +1,20 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { Link, Outlet, ScrollRestoration, useLocation } from "react-router";
+import { Outlet, ScrollRestoration, useLocation } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
 import { undoLast } from "../data/lastUndo";
 import { Icon } from "../ui/Icon";
+import { Link } from "../ui/Link";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { CollectionChooser } from "./CollectionChooser";
 import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
-import { QuickSearch } from "./QuickSearch";
+import { loadQuickSearch, QuickSearch } from "./QuickSearch";
+import { loadSignIn } from "./signIn";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
@@ -77,12 +79,16 @@ function useFocusOnNewPage(pathname: string): void {
   }, [pathname]);
 }
 
-/** Menus, windows and messages, while nothing else is going on. */
+/** Menus, windows, messages, the search and the sign-in window, while nothing else is going on. */
 function useLoadAhead(): void {
   const client = useQueryClient();
   useEffect(
     () =>
-      whenQuiet(client, () => void loadOverlays()),
+      whenQuiet(client, () => {
+        void loadOverlays();
+        void loadSignIn();
+        void loadQuickSearch();
+      }),
     [client],
   );
 }

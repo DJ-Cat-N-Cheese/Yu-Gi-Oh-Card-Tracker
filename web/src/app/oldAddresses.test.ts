@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 
+import { PERHAPS_OLD } from "./nav";
 import { localPath, newAddress } from "./oldAddresses";
 
 describe("newAddress", () => {
@@ -29,11 +30,17 @@ describe("newAddress", () => {
     ["/login?next=/settings", "/settings"],
     ["/login?next=%2Fdecks%3Fdeck%3DDragons", "/decks/Dragons"],
     ["/login/callback?token=x&next=/cards", "/cards"],
-  ])("%s -> %s", (before, after) => expect(newAddress(before)).toBe(after));
+  ])("%s -> %s", (before, after) => {
+    expect(newAddress(before)).toBe(after);
+    expect(before).toMatch(PERHAPS_OLD); // otherwise nobody asks
+  });
 
   test.each(["/", "/cards", "/storage", "/storage/Blue", "/decks", "/sets", "/playtest?p1=A", "/history?actor=x", "/scan", "/import", "/settings"])(
     "%s stays",
-    (address) => expect(newAddress(address)).toBeUndefined(),
+    (address) => {
+      expect(newAddress(address)).toBeUndefined();
+      expect(address).not.toMatch(PERHAPS_OLD);
+    },
   );
 });
 

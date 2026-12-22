@@ -1,7 +1,7 @@
 import "./Row.css";
 
 import type { ReactNode } from "react";
-import { Link } from "react-router";
+import { Link } from "./Link";
 
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";

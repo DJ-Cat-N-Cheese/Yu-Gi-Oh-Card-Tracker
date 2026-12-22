@@ -1,5 +1,5 @@
 import type { ComponentProps, ReactNode } from "react";
-import { Link, type LinkProps } from "react-router";
+import { Link, type LinkProps } from "./Link";
 
 import { Icon } from "./Icon";
 import type { IconShape } from "./icons";
