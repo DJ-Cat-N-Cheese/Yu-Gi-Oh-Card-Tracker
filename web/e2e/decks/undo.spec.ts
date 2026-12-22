@@ -254,7 +254,10 @@ test("without a connection nothing is said to be added, and Try again saves it o
   const sent: string[] = [];
   page.on("request", (request) => request.method() === "PUT" && sent.push(request.url()));
   await expect(card(page, 24)).toBeVisible();
+  // Before the page has asked once itself, it still sends the change, and then rightly says that it may have arrived.
+  const asked = page.waitForEvent("requestfailed", (request) => request.url().endsWith("/api/v1/session"));
   await page.context().setOffline(true);
+  await asked;
   await press(page, 24, "+");
   await expect(page.getByRole("button", { name: "Try again" }).first()).toBeVisible();
   await expect(card(page, 24)).toHaveAccessibleName(/1 copy/);
