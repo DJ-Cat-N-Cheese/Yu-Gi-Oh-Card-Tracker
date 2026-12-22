@@ -7,7 +7,7 @@ import { build } from "vite";
 
 const LIMITS_KB = { "First load": 130, "Frame with the parts loaded ahead": 215, "Base UI, all parts in use": 110 };
 /** Loaded when the browser is idle, see app/Shell.tsx. */
-const LOADED_AHEAD = ["src/ui/overlays/index.tsx", "src/app/QuickSearchList.tsx"];
+const LOADED_AHEAD = ["src/ui/overlays/index.tsx"];
 
 const dist = process.argv[2];
 const manifest = JSON.parse(readFileSync(join(dist, ".vite/manifest.json"), "utf8"));

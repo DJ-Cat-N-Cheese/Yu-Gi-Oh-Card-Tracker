@@ -7,9 +7,11 @@ import { Icon } from "../ui/Icon";
 import { loadLater } from "../ui/loadLater";
 import { Note } from "../ui/Note";
 
-export const { start: loadQuickSearch, useLater: useQuickSearch } = loadLater(() => import("./QuickSearchList"));
+/** Fetched when somebody reaches for the search; a finger or the mouse is there a moment before the click. */
+const { start: loadQuickSearch, useLater: useQuickSearch } = loadLater(() => import("./QuickSearchList"));
 
 const PLACEHOLDER = "Find a card, set or page";
+const ahead = () => void loadQuickSearch();
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 /** Finds a card, a set or a page from everywhere, also with ⌘K or Ctrl K. */
@@ -38,13 +40,13 @@ export function QuickSearch({ look }: { look: "field" | "icon" }) {
   return (
     <>
       {look === "field" ? (
-        <button type="button" className="input input--search quick" aria-haspopup="dialog" onClick={show}>
+        <button type="button" className="input input--search quick" aria-haspopup="dialog" onClick={show} onPointerEnter={ahead} onFocus={ahead}>
           <Icon name="search" />
           <span>{PLACEHOLDER}</span>
           <kbd>{isMac ? "⌘K" : "Ctrl K"}</kbd>
         </button>
       ) : (
-        <IconButton icon="search" label="Search" aria-haspopup="dialog" onClick={show} />
+        <IconButton icon="search" label="Search" aria-haspopup="dialog" onClick={show} onPointerEnter={ahead} onFocus={ahead} />
       )}
       <Dialog open={open} onClose={() => setOpen(false)} title="Search" bare>
         {module ? <module.QuickSearchList label={PLACEHOLDER} text={text} onText={setText} onDone={() => setOpen(false)} />
