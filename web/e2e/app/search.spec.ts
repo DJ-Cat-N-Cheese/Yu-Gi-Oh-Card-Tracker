@@ -151,7 +151,7 @@ test("without a card list it says why and pages can still be found", async ({ pa
   await openSignedIn(page, "/");
   const field = await openSearch(page);
   await field.fill("settings");
-  await expect(page.getByRole("option", { name: "Settings" })).toBeVisible();
+  await expect(page.getByRole("option", { name: "Settings", exact: true })).toBeVisible();
   await expect(page.getByRole("dialog")).toContainText("The card list could not be read.", { timeout: 15_000 });
 });
 

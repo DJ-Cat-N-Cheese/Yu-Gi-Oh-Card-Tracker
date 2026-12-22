@@ -105,7 +105,7 @@ test("on a slow line the page can be used at once, and a part that fails does no
   await waiting.getByRole("button", { name: "Try again" }).click();
   await expect(waiting).toContainText("Not known at the moment: the scans to check.");
   await expect(waiting).not.toContainText("Everything is done");
-  await expect(waiting.getByRole("listitem")).toHaveCount(2);
+  await expect(waiting.getByRole("listitem")).toHaveCount(4);
 });
 
 test("copies from another device show up, and go again when they are removed", async ({ page }) => {
