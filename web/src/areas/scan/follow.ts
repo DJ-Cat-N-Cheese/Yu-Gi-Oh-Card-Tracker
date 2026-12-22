@@ -309,21 +309,27 @@ export class PlacementFollower {
   }
 }
 
+const TILE = 16;
+
 /**
- * Detail in a gray picture: mean square of the second difference. Moving and unfocused pictures lose it first, and
- * with it the small print. Compare values of one card only.
+ * Detail in a gray picture: mean square of the second difference in each tile, and of these the value that 7 of 10
+ * tiles reach, so a hard edge or a reflection does not count for the rest. Moving and unfocused pictures lose detail
+ * first, and with it the small print. Compare values of one card only.
  */
 export function sharpness(gray: ArrayLike<number>, width: number, height: number): number {
-  let sum = 0;
-  let count = 0;
+  const across = Math.ceil((width - 2) / TILE);
+  const sums = new Float64Array(across * Math.ceil((height - 2) / TILE));
+  const counts = new Float64Array(sums.length);
   for (let y = 1; y < height - 1; y++) {
     for (let x = 1; x < width - 1; x++) {
       const at = y * width + x;
-      sum += (gray[at]! * 4 - gray[at - width]! - gray[at + width]! - gray[at - 1]! - gray[at + 1]!) ** 2;
-      count++;
+      const tile = Math.floor((y - 1) / TILE) * across + Math.floor((x - 1) / TILE);
+      sums[tile]! += (gray[at]! * 4 - gray[at - width]! - gray[at + width]! - gray[at - 1]! - gray[at + 1]!) ** 2;
+      counts[tile]!++;
     }
   }
-  return count > 0 ? sum / count : 0;
+  const tiles = sums.map((sum, tile) => sum / counts[tile]!).sort();
+  return tiles[Math.floor(0.3 * (tiles.length - 1))] ?? 0;
 }
 
 const FIRST_WAIT = 0.12; // seconds

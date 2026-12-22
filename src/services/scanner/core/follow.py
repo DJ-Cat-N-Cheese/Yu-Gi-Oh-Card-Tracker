@@ -191,11 +191,16 @@ class PlacementFollower:
         return Step(self.placement, new, steady, covered, outline)
 
 
+CODE = (.5, .42, .92, .62)     # part of the upright picture: left, top, right, bottom
+TILE = 16                      # of the picture at half size
+
+
 def sharpness(gray: np.ndarray, area: Optional[Tuple[float, float, float, float]] = None) -> float:
     """Detail of a full-size gray picture where the small print is. Moving and unfocused pictures lose it first.
 
-    ``area`` is ``code_area`` of the last answer. Without it the lower card is measured. Compare values of one
-    card and one area only.
+    ``area`` is ``code_area`` of the last answer. Without it the part of the picture where the code of a
+    card usually lies is measured, in tiles: 7 of 10 are at least this sharp, so a hard edge or a reflection does not
+    count for the rest. Compare values of one card and one area only.
     """
     height, width = gray.shape
     if area is not None:
@@ -205,9 +210,13 @@ def sharpness(gray: np.ndarray, area: Optional[Tuple[float, float, float, float]
             return 0.
         calm = cv2.GaussianBlur(part.astype(np.float32), (0, 0), 1.)    # noise of a dark picture is no detail
         return float(cv2.Laplacian(calm, cv2.CV_32F)[1:-1, 1:-1].var() / max(4., float(calm.var())))
-    part = gray[int(height * .5):int(height * .8):2, int(width * .15):int(width * .88):2].astype(np.float32)
+    x0, y0, x1, y1 = CODE
+    part = gray[int(height * y0):int(height * y1):2, int(width * x0):int(width * x1):2].astype(np.float32)
     centre = part[1:-1, 1:-1] * 4
-    return float(((centre - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:]) ** 2).mean())
+    detail = (centre - part[:-2, 1:-1] - part[2:, 1:-1] - part[1:-1, :-2] - part[1:-1, 2:]) ** 2
+    tiles = sorted(float(detail[y:y + TILE, x:x + TILE].mean()) for y in range(0, detail.shape[0], TILE)
+                   for x in range(0, detail.shape[1], TILE))
+    return tiles[int(.3 * (len(tiles) - 1))]
 
 
 class SharpestPicture:
