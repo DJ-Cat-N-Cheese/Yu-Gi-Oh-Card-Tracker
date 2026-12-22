@@ -7,9 +7,11 @@ import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { cardAddress } from "../../data/addresses";
 import { takeChange, useCollectionChange } from "../../data/collectionChange";
-import { stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
+import { sharedCode, stacksOfCard, stacksOfPrinting, summarise } from "../../data/copies";
+import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
 import { type Library, printingName } from "../../data/library";
+import { copiesIn, MOST_AT_ONCE, useMove } from "../../data/move";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
 import { evaluate, type Result, rowPrice, SORT_LABELS, sortBy, type SortKey, type View } from "../../data/query/evaluate";
@@ -37,7 +39,7 @@ import type { ListFilter } from "./FilterDialog";
 import { filterWords } from "./filterWords";
 import { overviewQuery, type RowPicture, rowPicture } from "./pictures";
 import { type CardsQuestion, type CardsView, useCardsQuestion } from "./question";
-import { chosenStacks, copiesIn, MOST_AT_ONCE, removeOperations, rowKey } from "./selection";
+import { chosenStacks, removeOperations, rowKey } from "./selection";
 
 /** The filters with a chip of their own. Any other that is set gets one as well. */
 const CHIPS: ListFilter[] = ["sets", "rarities", "storages", "languages"];
@@ -75,11 +77,15 @@ export function Component() {
   const { module: more, failed } = windows.useLater(choosing !== undefined || window_ !== undefined);
   const asList = choices?.look === "list";
   const rowView: View = asList && view === "printings" ? "stacks" : view;
-  const result = useMemo(() => library && evaluate(library, { filter, sort, view: rowView, serverHits }), [library, filter, sort, rowView, serverHits]);
+  const changes = useQuery({ ...lastChangesQuery(open.file ?? ""), enabled: Boolean(open.file) && sort.key === "changed" });
+  const lastChanges = changes.data;
+  const waits = changes.isPending && changes.isEnabled; // else the cards would jump
+  const result = useMemo(() => (library && !waits ? evaluate(library, { filter, sort, view: rowView, serverHits, lastChanges }) : undefined), [library, filter, sort, rowView, serverHits, lastChanges, waits]);
   const needsStacks = picked !== undefined || window_ === "breakdown";
   const inStacks = useMemo(() => (needsStacks && library ? evaluate(library, { filter, sort, view: "stacks", serverHits }) : undefined), [needsStacks, library, filter, sort, serverHits]);
   const chosen = useMemo(() => (library && picked && inStacks ? chosenStacks(library, rowView, inStacks, picked) : []), [library, picked, inStacks, rowView]);
   const file = open.file;
+  const move = useMove(file ?? undefined);
   const remove = useCollectionChange<{ library: Library; stacks: number[] }>({
     send: ({ library: seen, stacks }, once) =>
       takeChange(take(api.POST("/api/v1/collections/{filename}/batch", {
@@ -226,10 +232,16 @@ export function Component() {
         ? <LargePicture>{asList ? <CardsList library={library} result={result} parts={parts} /> : <CardsWall library={library} result={result} parts={parts} />}</LargePicture>
         : <NothingThere question={question} hasCollection={open.file !== null} hasCopies={library.stacks.printing.length > 0} onFilter={setFilter} onSearch={search} />}
       <NotSavedNote change={remove} />
+      <NotSavedNote change={move} />
       {picked && (
         <>
-          {picked.size === 0 && <p className="cards-picking" role="status">Tap the cards you want to move or remove. <Button small onClick={pickAll}>Select all</Button> <Button small look="quiet" onClick={() => setPicked(undefined)}>Done</Button></p>}
-          <SelectionBar count={chosen.length === 0 ? 0 : copiesIn(library, chosen)} unit="copy" onClear={() => setPicked(new Set())}>
+          <SelectionBar
+            count={copiesIn(library, chosen)}
+            unit="copy"
+            onClear={() => setPicked(new Set())}
+            hint="Tap cards to select them"
+            start={<><Button small look="quiet" onClick={pickAll}>Select all</Button><Button small look="quiet" onClick={() => setPicked(undefined)}>Done</Button></>}
+          >
             <Button small look="quiet" onClick={pickAll}>Select all</Button>
             <Button small look="main" onClick={() => setWindow("move")}>Move</Button>
             <Button
@@ -254,10 +266,10 @@ export function Component() {
             <more.MoveDialog
               open={window_ === "move"}
               library={library}
-              file={file}
               stacks={chosen}
               onClose={() => setWindow(undefined)}
-              onDone={() => {
+              onMove={(target) => {
+                move.move(library, chosen, target);
                 setWindow(undefined);
                 setPicked(new Set());
               }}
@@ -311,7 +323,7 @@ function CardsWall({ library, result, parts }: { library: Library; result: Resul
             showPrice={showPrices}
             copies={summarise(library, stacks, nearMint)}
             first={row < 14}
-            {...(result.view !== "cards" && { code: printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]! })}
+            {...(result.view !== "cards" && { code: sharedCode(library, stacks) ?? printings.code[printing]!, rarity: rarities[printings.rarity[printing]!]! })}
           />
         );
       }}

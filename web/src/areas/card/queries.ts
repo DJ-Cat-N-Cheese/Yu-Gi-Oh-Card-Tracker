@@ -6,6 +6,8 @@ import type { Library } from "../../data/library";
 
 export type Schemas = components["schemas"];
 export type FullCard = Schemas["ApiCard"];
+/** Of a printing that somebody typed in. An update of the catalog may bring it. */
+export const NOT_LISTED = "Not in the catalog";
 
 /** What the compact catalog leaves out: the type line, and the names under which the server knows the printings. */
 export const fullCardQuery = (cardId: number) =>
@@ -21,29 +23,12 @@ export const latestPricesQuery = (cardId: number) =>
     queryFn: ({ signal }) => take(api.GET("/api/v1/prices/latest", { params: { query: { card_id: String(cardId) } }, signal })),
   });
 
-export interface Purchase {
-  order_id: string;
-  seller: string | null;
-  platform: string;
-  order_date: string | null;
-  currency: string;
-  set_code: string | null;
-  rarity: string | null;
-  language: string | null;
-  quantity: number;
-  unit_price: number;
-}
-export interface Purchases {
-  purchases: Purchase[];
-  cost_basis: Record<string, { quantity: number; cost: number; average: number }>;
-}
+export type Purchase = Schemas["CardPurchase"];
 
-/** The server describes this answer only as an object; `tests/test_purchases*.py` hold its form. */
 export const cardPurchasesQuery = (cardId: number) =>
   queryOptions({
     queryKey: ["purchases", "card", cardId],
-    queryFn: async ({ signal }) =>
-      (await take(api.GET("/api/v1/purchases/cards/{card_id}", { params: { path: { card_id: cardId } }, signal }))) as unknown as Purchases,
+    queryFn: ({ signal }) => take(api.GET("/api/v1/purchases/cards/{card_id}", { params: { path: { card_id: cardId } }, signal })),
   });
 
 export const decksQuery = queryOptions({

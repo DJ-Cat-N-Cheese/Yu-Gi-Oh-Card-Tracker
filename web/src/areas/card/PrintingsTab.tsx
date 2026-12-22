@@ -12,7 +12,7 @@ import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { VirtualList } from "../../ui/Virtual";
-import { artworkWords } from "./queries";
+import { artworkWords, NOT_LISTED } from "./queries";
 
 const SEARCH_FROM = 8;
 
@@ -47,7 +47,7 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
     });
   }, [all, text, onlyOwned, rarity, image, library, printings, sets, rarities, images]);
 
-  if (all.length === 0) return <p>The catalog lists no printing of this card.</p>;
+  if (all.length === 0) return <p>The catalog lists no printing of this card. Add a copy with the set code on your card.</p>;
   const owned = all.filter((printing) => copiesOf(library, printing) > 0).length;
   const itsRarities = [...new Set(all.map((printing) => printings.rarity[printing]!))];
   const itsImages = images.filter((one) => all.some((printing) => imageOf(printing) === one));
@@ -96,7 +96,7 @@ export function PrintingsTab({ library, card, onOpen, onAdd }: PrintingsProps) {
               title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
               detail={
                 <span className="card-lines">
-                  <span>{[label, set.name, artworkWords(library, printing)].filter(Boolean).join(" · ")}</span>
+                  <span>{[label, printing < printings.listed ? set.name : NOT_LISTED, artworkWords(library, printing)].filter(Boolean).join(" · ")}</span>
                   <span>{[set.released && longDate(set.released), copies > 0 && `${copies.toLocaleString("en-US")} owned`].filter(Boolean).join(", ")}</span>
                 </span>
               }

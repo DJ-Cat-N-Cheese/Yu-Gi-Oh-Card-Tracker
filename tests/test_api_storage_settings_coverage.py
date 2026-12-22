@@ -290,13 +290,6 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/images/sync", "admin"),
     ("POST", "/api/v1/images/sync/cancel", "admin"),
     ("GET", "/api/v1/app/manifest", "read"),
-    ("GET", "/api/v1/jobs", "read"),
-    ("GET", "/api/v1/jobs/X", "read"),
-    ("POST", "/api/v1/jobs/X/cancel", "write"),
-    ("GET", "/api/v1/recovery", "read"),
-    ("GET", "/api/v1/recovery/X/file", "read"),
-    ("POST", "/api/v1/recovery/X/restore", "write"),
-    ("DELETE", "/api/v1/recovery/X", "write"),
     ("GET", "/api/v1/live/poll?after=0&server_id=another&topics=jobs", "read"),
     ("GET", "/api/v1/app/catalog/V/cards", "read"),
     ("GET", "/api/v1/app/catalog/V/printings", "read"),
@@ -340,7 +333,6 @@ def test_all_new_routes_are_listed_in_the_scope_table():
         path = path.replace("/purchases/cards/1", "/purchases/cards/{card_id}").replace("/purchases/PX", "/purchases/{order_id}")
         path = path.replace(SCAN, "{scan_id}").replace("/card-pictures/1", "/card-pictures/{card_id}")
         path = path.replace("/db/cards/1/", "/db/cards/{card_id}/")
-        path = re.sub("/jobs/X(?=/|$)", "/jobs/{job_id}", re.sub("/recovery/X(?=/|$)", "/recovery/{name}", path))
         path = path.replace("/scan/X/", "/scan/{scan_id}/").replace("/images/89631139.jpg", "/images/{filename}")
         path = path.replace("/catalog/V/", "/catalog/{version}/").replace("/prices/V", "/prices/{version}")
         return re.sub(r"/decks/X(?=/|$)", "/decks/{filename}", path)

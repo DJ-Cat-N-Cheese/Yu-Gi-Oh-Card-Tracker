@@ -81,7 +81,7 @@ export function useScanAction(onDone?: (action: ScanAction) => void) {
     refreshes: ["images"],
     onSaved: (undoId, action) => {
       const undo = undoId ? { undo: () => void takeBack(undoId) } : {};
-      if (action.do === "delete") say(action.scan.source_file ? "Scan hidden. Its file stays." : `Scan deleted. Kept for ${KEPT_DAYS} days under “Deleted scans”.`, undo);
+      if (action.do === "delete") say(action.scan.source_file ? "Scan hidden. Its file stays" : `Scan deleted. Kept for ${KEPT_DAYS} days under “Deleted scans”`, undo);
       else if (action.do === "link") say(action.file ? `Scan moved to ${action.to}` : "Scan belongs to no copy now", undo);
       else say(action.do === "undo" ? "Undone" : "Scan is back");
       onDone?.(action);

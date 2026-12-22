@@ -7,7 +7,7 @@ import { useParams, useSearchParams } from "react-router";
 import { messageOf } from "../../api/errors";
 import { printingId, setAddress } from "../../data/addresses";
 import { keyOf } from "../../data/collectionChange";
-import { openPrinting, stacksOfCard } from "../../data/copies";
+import { openPrinting, sharedCode, stacksOfCard, stacksOfPrinting } from "../../data/copies";
 import { useUndoEntry } from "../../data/lastUndo";
 import { entryOf, groupOf, idOfPrinting, type Library, printingName, printingPrice, printingWithId } from "../../data/library";
 import type { CardScan } from "../../data/query/pictures";
@@ -136,7 +136,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
   const price = printing >= 0 && (
     <>
       <Price price={printingPrice(library, printing)} />
-      <span>{printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>
+      <span>{sharedCode(library, stacksOfPrinting(library, printing)) ?? printings.code[printing]} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></span>
       {chosen !== undefined && all.length > 1 && <Button small look="quiet" onClick={showAll}>Show all printings</Button>}
     </>
   );
@@ -149,7 +149,7 @@ function CardView({ library, card, file, problem }: { library: Library; card: nu
       {price && <p className="card-price">{price}</p>}
       {problem}
       <div className="card-actions">
-        {file && printing >= 0 && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen === undefined ? undefined : id })}><Icon name="plus" />Add copy</Button>}
+        {file && <Button look="main" onClick={() => setOpen({ is: "add", printing: chosen === undefined ? undefined : id })}><Icon name="plus" />Add copy</Button>}
         <Button onClick={() => setOpen({ is: "deck" })}><Icon name="decks" />Add to deck</Button>
         <MenuButton label="More" entries={more} />
       </div>
@@ -220,7 +220,7 @@ function Windows({ library, card, file, printing, image, deleted, open, onClose 
   const of = (open && open.is !== "add" && "printing" in open ? printingWithId(library, card, open.printing) : undefined) ?? printing;
   return (
     <>
-      {file && printing >= 0 && <windows.AddCopyDialog {...about} file={file} printing={open?.is === "add" ? open.printing : undefined} open={open?.is === "add"} />}
+      {file && <windows.AddCopyDialog {...about} file={file} printing={open?.is === "add" ? open.printing : undefined} open={open?.is === "add"} />}
       {file && <windows.EditCopyDialog {...about} file={file} copy={open?.is === "edit" ? open.copy : undefined} />}
       <windows.AddToDeckDialog {...about} image={image} open={open?.is === "deck"} />
       <windows.DeletedScans library={library} scans={deleted} open={open?.is === "deleted"} onClose={onClose} />

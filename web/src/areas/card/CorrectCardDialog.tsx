@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 
 import { api, take } from "../../api/client";
@@ -6,6 +6,7 @@ import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
 import type { Library } from "../../data/library";
 import { filterOptions } from "../../data/query/filter";
+import { sayWithUndo } from "../../data/undo";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Select, TextArea, TextField } from "../../ui/Field";
@@ -42,14 +43,17 @@ export function CorrectCardDialog({ open, onClose, library, card }: { open: bool
 
 function CorrectForm({ library, full, onClose }: { library: Library; full: FullCard; onClose: () => void }) {
   const path = { card_id: full.id };
+  const client = useQueryClient();
   const [texts, setTexts] = useState<Record<string, string>>(() => Object.fromEntries([...TEXTS.map(([key]) => [key, full[key] ?? ""]), ["desc", full.desc], ["attribute", full.attribute ?? ""]]));
   const [numbers, setNumbers] = useState<Record<string, string>>(() => Object.fromEntries(NUMBERS.map(([key]) => [key, valueText(full[key])])));
   const [checked, setChecked] = useState(false);
-  const save = useChange<Changes, FullCard>({
+  const save = useChange<Changes, Schemas["EditedCard"]>({
     send: (body, once) => take(api.PATCH("/api/v1/db/cards/{card_id}", { params: { path }, body, headers: once })),
     refreshes: ["app"],
-    onSaved: () => {
-      say("Card corrected");
+    onSaved: (saved) => {
+      const back = saved?.undo;
+      if (back) sayWithUndo(client, "Card corrected", ["app"], (once) => take(api.POST("/api/v1/db/cards/{card_id}/undo", { params: { path }, body: back, headers: once })));
+      else say("Card corrected");
       onClose();
     },
   });

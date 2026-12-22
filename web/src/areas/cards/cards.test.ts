@@ -5,11 +5,12 @@ import type { Library } from "../../data/library";
 import { evaluate, type View } from "../../data/query/evaluate";
 import { EMPTY_FILTER } from "../../data/query/filter";
 import type { PictureOverview } from "../../data/query/pictures";
+import { copiesIn, moveOperations, toMove } from "../../data/move";
 import { testLibrary } from "../../data/testLibrary";
 import { asCsv, exportLines } from "./exportList";
 import { filterWords } from "./filterWords";
 import { rowPicture } from "./pictures";
-import { chosenStacks, copiesIn, moveOperations, rowKey, toMove } from "./selection";
+import { chosenStacks, rowKey } from "./selection";
 import { sharesOf } from "./shares";
 
 const library = testLibrary(

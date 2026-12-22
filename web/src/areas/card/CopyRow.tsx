@@ -11,6 +11,7 @@ import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { Row, Thumb } from "../../ui/Row";
 import { Stepper, UndoPlace } from "../../ui/Stepper";
+import { NOT_LISTED } from "./queries";
 
 interface CopyRowProps {
   library: Library;
@@ -44,7 +45,7 @@ export function CopyRow({ library, stack, file, gone, onUse, scans, onOpen, onEd
     <>
       <Row
         title={<>{code} <RarityStamp rarity={rarities[printings.rarity[printing]!]!} /></>}
-        detail={<span className="card-copy-lines"><CopyMarks traits={traits} scans={scans} /><StoragePlace traits={traits} /></span>}
+        detail={<span className="card-copy-lines"><CopyMarks traits={traits} scans={scans} /><StoragePlace traits={traits} />{printing >= printings.listed && <span>{NOT_LISTED}</span>}</span>}
         tip={words}
         before={<Thumb picture={image === undefined ? undefined : cardPicture(image)} />}
         onOpen={onOpen}

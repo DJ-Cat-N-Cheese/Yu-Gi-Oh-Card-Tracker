@@ -2,4 +2,4 @@
 export { Breakdown } from "./Breakdown";
 export { FilterDialog } from "./FilterDialog";
 export { FilterPanel } from "./FilterPanel";
-export { MoveDialog } from "./MoveDialog";
+export { MoveDialog } from "../../ui/MoveDialog";

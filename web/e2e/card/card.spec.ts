@@ -261,3 +261,70 @@ test("back closes a window and keeps the page", async ({ page }) => {
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
 });
+
+test("a copy that the catalog does not list can be added with its code and rarity", async ({ page }) => {
+  const { first } = await start(page);
+  await page.goto(at(first));
+  await page.getByRole("button", { name: "Add copy" }).click();
+  const form = page.getByRole("dialog", { name: "Add copy" });
+  await form.getByLabel("Printing").selectOption("Not in this list");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(form.getByLabel("Set code")).toBeFocused();
+  await expect(form).toContainText("Choose the rarity");
+  await form.getByLabel("Set code").fill("xyz de099");
+  await form.getByLabel("Rarity").selectOption("Common");
+  await form.getByRole("button", { name: "Add", exact: true }).click();
+  await expect(copies(page)).toContainText("XYZ-DE099");
+  await expect(copies(page)).toContainText("Not in the catalog");
+});
+
+test("with only German copies the page and the tile show the German code", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first] = (await printingsOf(page, CARD)) as [TestPrinting];
+  const german = first.set_code.replace("-EN", "-DE");
+  await ownCollection(page, "German", [{ card_id: CARD, ...first, set_code: german, language: "DE" }]);
+  await page.goto(at(first));
+  await expect(page.locator(isPhone(page) ? ".card-gallery-price" : ".card-price")).toContainText(german);
+  await page.goto("/cards");
+  await expect(page.locator(".wall:not(.wall--measure) .tile")).toContainText(german);
+});
+
+test("correcting a card can be undone", async ({ page }) => {
+  await openSignedIn(page, "/cards/1015"); // no other test looks at its text
+  const attribute = page.getByRole("list", { name: "Facts" });
+  const before = await attribute.innerText();
+  await page.locator("main").getByRole("button", { name: "More", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Correct card" }).click();
+  const form = page.getByRole("dialog", { name: "Correct card" });
+  await form.getByLabel("Archetype").fill("Mistaken");
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(attribute).toContainText("Mistaken");
+  await page.locator(".toast", { hasText: "Card corrected" }).getByRole("button", { name: "Undo" }).click();
+  await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
+  await expect.poll(() => attribute.innerText()).toBe(before);
+});
+
+test("another printing and a price, saved but the answer was lost: trying again finds that out", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const [first, second] = (await printingsOf(page, CARD)) as [TestPrinting, TestPrinting];
+  const file = await ownCollection(page, "Lost", [{ card_id: CARD, ...first, language: "EN", quantity: 3 }]);
+  await change(page, "PATCH", `/collections/${encodeURIComponent(file)}/entries`, { entry: { card_id: CARD, ...first }, changes: { purchase_price: 5 } });
+  await page.goto(`/cards/${CARD}`);
+  await copies(page).getByRole("button", { name: /^Edit / }).click();
+  const form = page.getByRole("dialog", { name: "Edit copy" });
+  await form.getByLabel("Printing").selectOption({ label: await form.getByLabel("Printing").getByRole("option", { name: second.set_code }).first().innerText() });
+  const sent: string[] = [];
+  await page.route("**/batch?*", async (route) => {
+    sent.push(route.request().postData()!);
+    if (sent.length > 1) return route.continue();
+    await route.fetch();
+    return route.abort();
+  });
+  await form.getByRole("button", { name: /^Save/ }).click();
+  await form.getByRole("button", { name: "Try again" }).click();
+  await expect(form).toHaveCount(0);
+  await expect(copies(page)).toContainText(second.set_code);
+  expect(sent[1]).toBe(sent[0]);
+  const answer = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}`)).json()) as { cards: { variants: { set_code: string; entries: object[] }[] }[] };
+  expect(answer.cards[0]!.variants).toMatchObject([{ set_code: second.set_code, entries: [{ quantity: 3, purchase_price: 5 }] }]);
+});

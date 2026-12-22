@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, ownCollection, type TestCopy } from "../app/helpers";
 import { addScan } from "../card/helpers";
 
 // Card 1024 is "Azure Wizard 24": DS18-EN024 Common, DS23-EN024 Rare, DS12-EN024 Super Rare.
@@ -101,7 +101,7 @@ test("several are moved to a new storage and removed, each with one Undo and wit
   await move.getByLabel("Name").fill("Trade box");
   await move.getByRole("button", { name: "Create and move here" }).click();
   await expect(page.getByText("Moved 3 copies to Trade box").first()).toBeVisible();
-  await expect(bar).toHaveCount(0);
+  await expect(bar).toContainText("Tap cards to select them");
   await choose(page, "What is shown", "List");
   await expect(lines(page).filter({ hasText: "Trade box" })).toHaveCount(2);
   await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -146,4 +146,88 @@ test("the mouse resting on a small picture shows it large beside it", async ({ p
   expect(box.x >= 0 && box.y >= 0 && box.y + box.height <= page.viewportSize()!.height).toBe(true);
   await page.mouse.move(2, 2);
   await expect(large).toHaveCount(0);
+});
+
+const select = async (page: Page, look: "tiles" | "list") => {
+  if (look === "list") await choose(page, "What is shown", "List");
+  await choose(page, "More", "Select several");
+};
+const bar = (page: Page) => page.getByRole("group", { name: "Selection" });
+const toast = (page: Page, text: string | RegExp) => page.locator(".toast").filter({ hasText: text });
+const stored = async (page: Page, file: string) => {
+  const answer = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}/storage`)).json()) as { name: string; card_count: number }[];
+  return answer.map((one) => one.name);
+};
+
+test("Newest is what was changed last, also by hand", async ({ page }) => {
+  const file = await ownCollection(page, "Newest", [KNIGHT, WIZARD]);
+  await openSignedIn(page, "/cards?sort=-changed");
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...KNIGHT, card_id: 1014, set_code: "DS13-EN014", rarity: "Ultra Rare", quantity: 1 });
+  await expect(tiles(page)).toHaveCount(3);
+  await expect(tiles(page).first()).toContainText("Silent Knight 14");
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...WIZARD, quantity: 1 });
+  await expect(tiles(page).first()).toContainText("Azure Wizard 24");
+});
+
+test("the bar for selecting is in view from the start, and the whole line ticks", async ({ page }) => {
+  await start(page, "Bar", [WIZARD, KNIGHT]);
+  await select(page, "list");
+  await expect(bar(page)).toBeInViewport();
+  await expect(bar(page)).toContainText("Tap cards to select them");
+  const line = (await lines(page).first().boundingBox())!;
+  for (const part of [0.5, 0.9]) await lines(page).first().click({ position: { x: line.width * part, y: line.height / 2 } }); // on and off again
+  await expect(bar(page)).toContainText("Tap cards");
+  await lines(page).first().click({ position: { x: line.width * 0.3, y: line.height / 2 } });
+  await expect(bar(page)).toContainText("1 copy");
+  await expectAccessible(page);
+});
+
+test("moving shows at once; if the server says no the cards go back and the note names the card", async ({ page }) => {
+  const file = await ownCollection(page, "At once", [WIZARD], ["Blue", "Red"]);
+  await openSignedIn(page, "/cards");
+  await select(page, "list");
+  const held: (() => void)[] = [];
+  await page.route("**/batch?*", async (route) => {
+    await new Promise<void>((done) => held.push(done));
+    await route.continue();
+  });
+  const move = async (to: string) => {
+    await lines(page).first().click();
+    await bar(page).getByRole("button", { name: "Move", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: to, exact: true }).first().click();
+  };
+  await move("Blue");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(lines(page)).toContainText("Blue");
+  await expect(toast(page, "Moved")).toHaveCount(0); // nothing is said before it is saved
+  held.forEach((go) => go());
+  await expect(toast(page, "Moved 1 copy to Blue")).toBeVisible();
+  await page.unroute("**/batch?*");
+  await page.route("**/batch?*", async (route) => {
+    await change(page, "POST", `/collections/${encodeURIComponent(file)}/cards`, { ...WIZARD, storage_location: "Blue", quantity: 1 });
+    await route.continue();
+  }, { times: 1 });
+  await move("Red");
+  await expect(page.locator("main").getByRole("alert").filter({ hasText: "Azure Wizard 24 (DS18-EN024, Blue): There are 2 copies now, not 1" })).toBeVisible();
+  await expect(lines(page)).toHaveCount(1); // the change from elsewhere may come in between
+  await expect(lines(page)).toContainText("Blue");
+  await expect(lines(page)).toContainText("2 copies");
+});
+
+test("a new storage goes with the undo of the move, and Ctrl+Z closes the message", async ({ page }) => {
+  const file = await ownCollection(page, "Made", [WIZARD]);
+  await openSignedIn(page, "/cards");
+  await select(page, "list");
+  await lines(page).first().click();
+  await bar(page).getByRole("button", { name: "Move", exact: true }).click();
+  await page.getByLabel("Name").fill("Tin");
+  await page.getByRole("button", { name: "Create and move here" }).click();
+  await expect(toast(page, "Moved 1 copy to Tin")).toBeVisible();
+  expect(await stored(page, file)).toEqual(["Tin"]);
+  await expect(page.getByRole("dialog", { name: /^Move 1 copy to/ })).toHaveCount(0); // in a window the keys belong to its fields
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(toast(page, "Undone")).toBeVisible();
+  await expect(toast(page, "Moved")).toHaveCount(0);
+  expect(await stored(page, file)).toEqual([]);
+  await expect(lines(page)).not.toContainText("Tin");
 });
