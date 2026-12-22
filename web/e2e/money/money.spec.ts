@@ -668,7 +668,7 @@ test("what went wrong with an order that changed on another device is not saved 
   await expect(chosen(wrong)).toContainText(/7$/);
   await wrong.getByLabel("Money back, if any").fill("3");
   await arrive();
-  await expect(behind(page)).toContainText("1 on the way");
+  await expect(behind(page)).toContainText("2 cards, 1 on the way");
   await page.waitForTimeout(500);
   await expect(chosen(wrong)).toContainText(/7$/); // not swapped under the hands of somebody who writes
   await button(wrong, "Save").click();
@@ -681,13 +681,48 @@ test("what went wrong with an order that changed on another device is not saved 
   expect(await neverCame(page, id)).toEqual([0, 1]);
 });
 
+test("after a refusal what is entered is held again, also in a window that is opened anew", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [147, 148, 149].map((number) => line(number, 1, "3.00", { expected: 1 })) });
+  const lines = (await entryOf(page, id)).line_list;
+  const arrive = async (index: number) => {
+    await send(page, "POST", `/money/entries/${id}/arrived`, { received_on: "2026-11-05", lines: { [lines[index]!.id]: 1 } });
+    if (index < 2) await expect(behind(page)).toContainText(`3 cards, ${2 - index} on the way`);
+    else await expect(behind(page)).not.toContainText("on the way");
+    await page.waitForTimeout(500);
+  };
+  await open(page, shop);
+  await row(page, shop).click();
+  const wrong = await somethingWrong(page);
+  const back = wrong.getByLabel("Money back, if any");
+  await back.fill("1");
+  await arrive(0);
+  await button(wrong, "Save").click();
+  await expect(chosen(wrong)).toContainText(/8$/);
+  await back.fill("2");
+  await arrive(1);
+  await expect(chosen(wrong)).toContainText(/8$/);
+  await button(wrong, "Save").click();
+  await expect(chosen(wrong)).toContainText(/9$/);
+  expect(await neverCame(page, id)).toEqual([0, 0, 0]);
+  await button(wrong, "Cancel").click();
+  await expect(wrong).toBeHidden();
+  await somethingWrong(page);
+  await back.fill("3");
+  await arrive(2);
+  await expect(chosen(wrong)).toContainText(/9$/);
+  await button(wrong, "Save").click();
+  await expect(chosen(wrong)).toContainText(/7$/);
+  expect(await neverCame(page, id)).toEqual([0, 0, 0]);
+});
+
 test("the item that somebody chose stays, whatever arrives meanwhile", async ({ page }) => {
   const { id, first } = await twoOrdered(page);
   const wrong = await somethingWrong(page);
   await wrong.getByLabel("Which item").selectOption({ index: 1 });
   await wrong.getByLabel("Which item").selectOption({ index: 0 });
   await send(page, "POST", `/money/entries/${id}/arrived`, { received_on: "2026-11-05", lines: { [first]: 1 } });
-  await expect(behind(page)).toContainText("1 on the way");
+  await expect(behind(page)).toContainText("2 cards, 1 on the way");
   await button(wrong, "Save").click();
   await expect(wrong).toContainText("changed since it was shown");
   await expect(chosen(wrong)).toContainText(/7$/);
