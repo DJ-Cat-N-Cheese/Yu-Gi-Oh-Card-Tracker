@@ -4,7 +4,7 @@ import { describe, expect, test } from "vitest";
 import { traitsOf } from "../library";
 import { type TestCard, type TestStack, testLibrary } from "../testLibrary";
 import { countCards, deckPoints, missingCards, ownedCopies } from "./decks";
-import { evaluate, keepPage, positionText, type Question, rowPrice, type Sort, sortBy } from "./evaluate";
+import { evaluate, keepPage, positionText, type Question, rowPrice, type Sort, sortBy, type View } from "./evaluate";
 import { activeFilters, clearFilter, EMPTY_FILTER, type Filter, filterFromParams, filterOptions, filterToParams, resetFilters } from "./filter";
 import { newestSets, setProgress } from "./sets";
 
@@ -337,6 +337,18 @@ describe("order", () => {
     expect(order("added")).toEqual(["New", "Old", "Undated"]);
     expect(order("name")).toEqual(["Undated", "Old", "New"]);
     expect(order("relevance")).toEqual(["New", "Old", "Undated"]); // without a search: by name
+  });
+
+  test("the newest is what was changed last; a printing has the time of its copies, else that of its card", () => {
+    const variant = library.collection!.entries.variant_id;
+    const lastChanges = { cards: { 1: 50, 900: 20 }, printings: { [variant[0]!]: 20, [variant[1]!]: 50 } };
+    const newest = (view: View) => {
+      const { card, printing } = evaluate(library, { filter: { ...EMPTY_FILTER, owned: "all" }, sort: sortBy("changed"), view, lastChanges });
+      return [...card].map((one, row) => (view === "cards" ? library.cards.name[one] : library.printings.code[printing[row]!]));
+    };
+    expect(newest("cards")).toEqual(["New", "Old", "Undated"]);
+    expect(newest("printings")).toEqual(["NEW-1", "OLD-2", "OLD-1", "UND-1"]);
+    expect(order("changed")).toEqual(["New", "Old", "Undated"]); // no times: by name
   });
 
   test("[S3] list, order and totals use the same price", () => {

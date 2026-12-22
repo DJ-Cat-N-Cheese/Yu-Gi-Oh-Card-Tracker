@@ -1,12 +1,14 @@
 import type { QueryClient } from "@tanstack/react-query";
 
 import { api, take } from "../api/client";
-import { ApiError } from "../api/errors";
-import { isOpen, say, sayInstead } from "../ui/say";
+import { ApiError, messageOf } from "../api/errors";
+import { closeMessage, isOpen, say, sayInstead } from "../ui/say";
+import type { Once } from "./change";
 import type { CollectionChange } from "./collectionChange";
+import type { QueryArea } from "./keys";
 import { forgetUndo, setLastUndo } from "./lastUndo";
 import { refresh } from "./refresh";
-import { Tries } from "./tries";
+import { newKey, Tries } from "./tries";
 
 /** For changes that often come one after the other. While the message of the last one is open, they share it and its Undo. */
 export interface SameKind {
@@ -37,15 +39,17 @@ export function sayDone(client: QueryClient, text: string, change: CollectionCha
   const before = same && shared.get(same.kind);
   const open = before && isOpen(before.message) ? before : undefined;
   const changes = [...(open?.changes ?? []), id];
-  const undo = undoOnce(client, changes);
+  let message: number | undefined;
+  const undo = undoOnce(client, changes, () => message !== undefined && closeMessage(message));
   setLastUndo(undo);
   if (!same) {
-    say(text, { undo });
+    message = say(text, { undo });
     return;
   }
   const count = (open?.count ?? 0) + same.count;
   if (open) sayInstead(open.message, same.all(count), undo);
-  shared.set(same.kind, { message: open?.message ?? say(text, { undo }), count, changes });
+  message = open?.message ?? say(text, { undo });
+  shared.set(same.kind, { message, count, changes });
 }
 
 /**
@@ -56,6 +60,32 @@ export function rememberDone(client: QueryClient, changes: readonly string[]): (
   const undo = undoOnce(client, changes);
   setLastUndo(undo);
   return undo;
+}
+
+/** As `sayDone`, for what is not in a collection: `send` takes it back. */
+export function sayWithUndo(client: QueryClient, text: string, refreshes: readonly QueryArea[], send: (once: Once) => Promise<unknown>): void {
+  const once: Once = { "Idempotency-Key": newKey() }; // the same for every try
+  let running = false;
+  const undo = () => {
+    if (running) return;
+    running = true;
+    forgetUndo(undo);
+    closeMessage(message);
+    void send(once)
+      .then(
+        () => say("Undone", { brief: true }),
+        (error: unknown) => {
+          const refused = error instanceof ApiError && error.code === "conflict";
+          say(refused ? `Cannot be undone: ${messageOf(error)}` : `Not undone. ${messageOf(error)}`, { bad: true, ...(!refused && { action: { label: "Try again", run: undo } }) });
+        },
+      )
+      .finally(() => {
+        running = false;
+        void refresh(client, refreshes);
+      });
+  };
+  const message = say(text, { undo });
+  setLastUndo(undo);
 }
 
 /** The name of a change begins with its file. */
@@ -80,8 +110,8 @@ export function nameNow(id: string): string {
 
 const CHANGED_SINCE = "the cards were changed since. See History.";
 
-/** Takes back all of `changes`, the newest first. What is done is not done again after "Try again". */
-function undoOnce(client: QueryClient, changes: readonly string[]): () => void {
+/** Takes back all of `changes`, the newest first. What is done is not done again after "Try again". `onStart`: also with Ctrl+Z. */
+function undoOnce(client: QueryClient, changes: readonly string[], onStart?: () => void): () => void {
   const tries = new Tries<string>();
   const waiting = [...changes];
   let running = false;
@@ -89,6 +119,7 @@ function undoOnce(client: QueryClient, changes: readonly string[]): () => void {
     if (running) return;
     running = true;
     forgetUndo(undo);
+    onStart?.();
     try {
       while (waiting.length > 0) if (!(await undoOne(waiting.at(-1)!))) return;
       say("Undone", { brief: true });

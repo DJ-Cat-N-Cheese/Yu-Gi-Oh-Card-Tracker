@@ -1,11 +1,13 @@
 import { type Library, printingPrice } from "../library";
 import type { PriceValue, TotalValue } from "../money";
 import { type Filter, isOpen, type Range } from "./filter";
+import type { components } from "../../api/schema";
 import { searchText, type ServerHits } from "./search";
 
+type LastChanges = components["schemas"]["LastChanges"];
 /** What a row is: a card, a printing, or a stack of equal copies (one language, condition, edition and storage). */
 export type View = "cards" | "printings" | "stacks";
-export type SortKey = "relevance" | "name" | "newest" | "price" | "copies" | "attack" | "defense" | "level" | "rarity" | "set_code" | "added";
+export type SortKey = "relevance" | "name" | "newest" | "price" | "copies" | "attack" | "defense" | "level" | "rarity" | "set_code" | "changed" | "added";
 
 export interface Sort {
   key: SortKey;
@@ -15,6 +17,7 @@ export interface Sort {
 export const SORT_LABELS: Record<SortKey, string> = {
   relevance: "Best match",
   name: "Name",
+  changed: "Newest",
   newest: "Release date",
   price: "Price",
   copies: "Copies",
@@ -59,6 +62,8 @@ export interface Question {
   sort: Sort;
   view: View;
   serverHits?: ServerHits | undefined;
+  /** For the order "changed": see `lastChangesQuery`. Without it nothing has a time. */
+  lastChanges?: LastChanges | undefined;
 }
 
 const euros = (cents: number): number | null => (cents < 0 ? null : cents / 100);
@@ -138,12 +143,12 @@ function stackTest({ stacks, storages, conditions, languages }: Library, filter:
  * The price of a card: the cheapest printing the owner has, of those that pass the filters. Only a card without
  * such a copy shows the cheapest printing there is. It is shown, sorted and filtered by this one number.
  */
-export function evaluate(library: Library, { filter, sort, view, serverHits }: Question): Result {
+export function evaluate(library: Library, { filter, sort, view, serverHits, lastChanges }: Question): Result {
   const { printings } = library;
   const text = searchText(library, filter.text, serverHits);
   const { kept, rows, passesPrinting, copiesOf, copiesOfPrinting, prices } = passing(library, filter, view, text);
   const byCard = view === "cards";
-  const order = Int32Array.from(kept.toSorted(comparison(library, sort, { rows, passesPrinting, copiesOf, prices, score: text?.score })));
+  const order = Int32Array.from(kept.toSorted(comparison(library, sort, { rows, passesPrinting, copiesOf, prices, score: text?.score, lastChanges })));
   // The copies of the rows, per printing.
   const listed = new Uint8Array(printings.card.length);
   let copies = copiesOfPrinting;
@@ -327,6 +332,7 @@ interface Columns {
   /** Only in the view of cards. */
   prices: CardPrices | undefined;
   score: Float32Array | undefined;
+  lastChanges: LastChanges | undefined;
 }
 
 /** Rows without a value come last in both directions; equal ones by name, then in the order of the catalog. */
@@ -389,6 +395,18 @@ function sortValues(library: Library, key: Exclude<SortKey, "name">, columns: Co
       return best((printing) => printings.rarity[printing]!, (a, b) => a < b);
     case "set_code":
       return best((printing) => printings.code[printing]!, (a, b) => a < b);
+    case "changed": {
+      // A printing has the time of its copies; one without a time of its own has that of its card, as a card has.
+      const times = columns.lastChanges;
+      const ofPrinting = new Map<number, number>();
+      const ofStack = (stack: number) => times?.printings[library.collection?.entries.variant_id[stack] ?? ""];
+      if (!prices) stacks.printing.forEach((printing, stack) => ofPrinting.set(printing, Math.max(ofPrinting.get(printing) ?? 0, ofStack(stack) ?? 0)));
+      return (row) => {
+        const stack = stackOfRow(row);
+        const own = prices ? undefined : stack >= 0 ? ofStack(stack) : ofPrinting.get(printingOfRow(row));
+        return own || (times?.cards[cards.id[cardOfRow(row)]!] ?? null);
+      };
+    }
     case "added": {
       const latest = new Map<number, string>();
       stacks.printing.forEach((printing, stack) => {
