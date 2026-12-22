@@ -27,9 +27,9 @@ export const NO_CONNECTION: NotSaved = { saved: "no", look: false, text: "No con
 /** The same while it is still unknown whether an earlier change was saved. Then that is not certain. */
 export const NOT_SENT: NotSaved = { ...NO_CONNECTION, text: "No connection. This was not sent." };
 
-/** For a stack the server says how many copies there are now. */
-function changedText({ code, current, message }: ApiError): string {
-  if (code !== "stack_changed") return `Not saved. ${message}`;
+/** For a stack the server says how many copies there are now, and for one of many also which card it is. */
+function changedText({ code, current, message, field }: ApiError): string {
+  if (code !== "stack_changed" || field?.startsWith("operations.")) return `Not saved. ${message}`;
   const copies = (current as { quantity?: number } | undefined)?.quantity ?? 0;
   return `This changed on another device. ${copies === 0 ? "It is gone" : `Now ${copies.toLocaleString("en-US")} ${copies === 1 ? "copy" : "copies"}`}.`;
 }

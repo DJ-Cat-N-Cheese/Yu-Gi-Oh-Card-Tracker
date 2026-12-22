@@ -11,11 +11,11 @@ import { IconButton } from "../ui/Button";
 import { growFrom } from "../ui/grow";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
+import { loadLater } from "../ui/loadLater";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
 import { usePageTitle } from "../ui/pageTitle";
 import { CollectionChooser } from "./CollectionChooser";
-import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
 import { loadQuickSearch, QuickSearch } from "./QuickSearch";
@@ -23,6 +23,7 @@ import { loadQuickSearch, QuickSearch } from "./QuickSearch";
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
 const StartNotes = lazy(() => import("./StartNotes"));
+const afterStart = loadLater(() => import("./AfterStart"));
 
 export function Shell() {
   const { data: session } = useSession();
@@ -39,6 +40,7 @@ export function Shell() {
     if (card) rememberCard(Number(card[1]));
   }, [pathname]);
   useLiveChannel(useQueryClient());
+  const { module: rest } = afterStart.useLater(false);
   const { module: parts } = useOverlays(false);
   return (
     <div className="shell">
@@ -49,7 +51,7 @@ export function Shell() {
       <div className="main">
         <TopBar here={here} path={pathname} />
         <SubTabs here={here} path={pathname} />
-        <HistoryWarning />
+        {rest && <rest.AfterStart />}
         {asksForPassword && (
           <Suspense>
             <DefaultPassword />
@@ -146,6 +148,7 @@ function useLoadAhead(): void {
       whenQuiet(client, () => {
         void loadOverlays();
         void loadQuickSearch();
+        void afterStart.start();
       }),
     [client],
   );
@@ -206,7 +209,7 @@ function TopBar({ here, path }: { here: Here; path: string }) {
   return (
     <header className={isDeep(here, path) ? "top top--deep" : "top"}>
       {isDeep(here, path) && <span className="top-back"><IconButton icon="back" label="Back" onClick={() => void back()} /></span>}
-      <span className="top-title" aria-hidden="true">{title}</span>
+      <span className="top-title" aria-hidden="true">{path === "/" ? <Logo kind="name" alt="" className="top-logo" /> : title}</span>
       <QuickSearch look="field" />
       <CollectionChooser path={path} />
       <QuickSearch look="icon" />

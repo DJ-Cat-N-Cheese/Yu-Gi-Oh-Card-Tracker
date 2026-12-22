@@ -74,7 +74,6 @@ gives it the new data; "dismiss" makes two cards.
 | `printing` | only Yugipedia lists this rarity; or no release date is known | add it, or dismiss |
 | `artwork` | Yugipedia says that a code has two artworks, but not which of the card's pictures they are | choose the pictures, or dismiss |
 | `field` | a name or stat that Yugipedia does not confirm (applied by itself when it does later) | take it over, or dismiss |
-| `rarity` | a rarity name the app does not know, with no other source for the code | dismiss |
 | `many_changes` | a download with far more changes than usual | use it, or dismiss |
 | `renumbered` | a known card under a new number | same card, or dismiss for two cards |
 | `unlisted` | the only source of a printing dropped it, or the other one says something else | take it out (not if a collection has copies), or dismiss |
@@ -98,6 +97,12 @@ what an update added goes, and the same change does not return. Two things stay 
 card). They do not count as undone, and the undo can be repeated once the reason is gone. An update is in the list only if
 the card database was really written, also after a crash. If the list itself cannot be read, nothing is updated. Before the first
 automatic update the untouched files are copied to `data/catalog/backup/`.
+
+A printing whose "rarity" is a number or a name the app does not know is left out and is no question, because nobody can
+decide it. The Updates page lists these under the last update (`left_out` in `GET /updates/catalog`).
+
+An answer is noted before its first write. If the app stops in the middle, half an answer is taken back and its questions
+are open again. Undo takes back only what that answer changed; other corrections that were waiting are made separately.
 
 `data/catalog/` holds the questions with your answers, the undo records, the announced printings, and in `printings/` what
 each source says per code, also for regional codes (`LOB-G001`). Your answers cannot be built again: if `review.json` is

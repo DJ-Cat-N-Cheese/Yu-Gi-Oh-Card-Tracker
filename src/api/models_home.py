@@ -1,0 +1,51 @@
+"""Models of ``GET /api/v1/home``."""
+
+from typing import Dict, List, Literal, Optional
+
+from pydantic import BaseModel, Field
+
+
+class RunningOpening(BaseModel):
+    id: str
+    name: str
+    pack: Optional[int] = Field(None, description="Where the next card goes; null: every pack is full, or it has none")
+    packs_closed: Optional[int] = Field(None, description="null: not known")
+
+
+class WaitingImport(BaseModel):
+    id: str
+    filename: Optional[str] = None
+    kind: str
+    rows: int
+
+
+class HomeMoney(BaseModel):
+    """What orders have cost, by currency. Undone imports do not count."""
+
+    orders: int
+    total: Dict[str, float]
+    this_month: Dict[str, float]
+
+
+class HomeStatus(BaseModel):
+    """What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;
+    it never looks like nothing."""
+
+    scans_to_check: Optional[int] = Field(description="Cards of Review without an answer, scanned and imported")
+    openings: Optional[List[RunningOpening]] = Field(description="Not finished, the one used last first")
+    imports: Optional[List[WaitingImport]] = Field(description="Not saved yet, the newest first")
+    failed_updates: Optional[List[str]] = Field(description="Names of sources whose last update failed")
+    money: Optional[HomeMoney]
+    failed: List[Literal["scans_to_check", "openings", "imports", "failed_updates", "money"]]
+
+
+class AddedPrinting(BaseModel):
+    card_id: int
+    variant_id: str
+    copies: int
+    at: float = Field(description="The last time, in seconds since 1970")
+
+
+class AddedCopies(BaseModel):
+    days: int
+    added: List[AddedPrinting] = Field(description="The latest first. What was removed again or undone does not count")

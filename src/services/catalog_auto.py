@@ -63,6 +63,7 @@ class Plan:
     changes: List[Dict[str, Any]] = field(default_factory=list)
     review: List[Dict[str, Any]] = field(default_factory=list)
     announced: List[Dict[str, Any]] = field(default_factory=list)
+    left_out: List[Dict[str, Any]] = field(default_factory=list)  # their rarity is no rarity; nobody can decide that
     doubts: Dict[str, Dict[str, Any]] = field(default_factory=dict)  # codes whose rarities are not all known
     prices: int = 0
 
@@ -376,8 +377,8 @@ class _Planner:
             # "2" or "New artwork" next to a real rarity of the same code is a slip of the source, nothing to ask about.
             named = (self.i.codes.get((s.get("set_code") or "").strip().upper()) or {}).get("rarities")
             if card["id"] in self.view and s.get("set_code") not in codes and not named:
-                self.review("rarity", card["id"], card["name"], "unknown rarity name; never imported",
-                            set_code=s.get("set_code"), set_name=s.get("set_name"), rarity=s.get("set_rarity"))
+                result.left_out.append({"card_id": card["id"], "name": card["name"], "set_code": s.get("set_code"),
+                                        "set_name": s.get("set_name"), "rarity": s.get("set_rarity")})
         return result
 
     def _update(self, card: RawCard, new: Optional[RawCard], candidates: Mapping[Tuple[str, str], Dict[str, Any]]) -> RawCard:

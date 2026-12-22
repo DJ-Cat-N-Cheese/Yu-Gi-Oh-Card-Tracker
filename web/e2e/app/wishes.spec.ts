@@ -76,7 +76,11 @@ test("all collections count together, and nothing can be changed there", async (
   await tile.getByRole("link").click();
   await expect(page.locator(".grown")).toBeVisible();
   if (!isPhone(page)) await expect(chooser).not.toHaveAccessibleName("Collection: All collections");
+  // It says how many copies the others have, and leads there; the list goes on counting all.
+  await page.getByRole("button", { name: `3 in ${second.replace(".json", "")}` }).click();
+  await expect(page.getByRole("tab", { name: "My copies 3" })).toBeVisible();
   await page.goBack();
+  await expect(tile.locator(".count")).toContainText("5");
   await chooser.click();
   await page.getByRole("menuitemcheckbox", { name: second.replace(".json", "") }).click();
   await expect(tile.locator(".count")).toContainText("3");
@@ -112,4 +116,29 @@ test("a card pressed right after typing opens, and the search is there on the wa
   await expect(page).toHaveURL(/\/cards\/1024/);
   await page.goBack();
   await expect(search).toHaveValue(name);
+});
+
+test("from all collections the page of a card opens with the one that has it, and Undo names it", async ({ page }) => {
+  const other = { ...DRAGON, card_id: 1002 };
+  const alpha = await ownCollection(page, "Alpha", [other]);
+  const beta = await makeCollection(page, "Beta", [{ ...DRAGON, quantity: 5 }]);
+  await page.route("**/api/v1/collections", (route) => route.fulfill({ json: { collections: [alpha, beta] } }));
+  await openSignedIn(page, `/cards/${DRAGON.card_id}`);
+  await expect(page.getByRole("tab", { name: "My copies 0" })).toBeAttached(); // opened by itself it is about the open one
+  await page.goto("/cards");
+  const chooser = page.locator(".chooser").getByRole("button");
+  await chooser.click();
+  await page.getByRole("menuitemcheckbox", { name: "All collections" }).click();
+  await page.locator(".tile").filter({ has: page.locator(".count", { hasText: "5" }) }).getByRole("link").first().click();
+  await expect(page.getByRole("tab", { name: "My copies 5" })).toBeVisible();
+  const name = beta.replace(".json", "");
+  await expect(page.locator(".card-where")).toContainText(`In ${name}`);
+  const saved = page.waitForResponse((answer) => answer.request().method() !== "GET" && answer.url().includes(encodeURIComponent(beta)));
+  await page.getByRole("list", { name: "My copies" }).getByRole("button", { name: "One less" }).click();
+  await expect(page.getByRole("tab", { name: "My copies 4" })).toBeVisible();
+  await saved;
+  await page.goBack();
+  await expect(page.locator(".tile .count", { hasText: "4" })).toBeVisible();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.locator(".toast", { hasText: `Undone in ${name}` })).toBeVisible();
 });

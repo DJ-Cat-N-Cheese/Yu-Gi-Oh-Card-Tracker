@@ -2,8 +2,11 @@ import "./CopyMarks.css";
 
 import { BEST_KNOWN, type CopySummary, editionOf } from "../data/copies";
 import type { CopyTraits, Vocabulary } from "../data/library";
+import { storageAddress } from "../data/addresses";
+import { positionWords } from "../data/positions";
 import { Flag } from "./Flag";
 import { Icon } from "./Icon";
+import { Link } from "./Link";
 
 /*
  * The only place that decides how language, condition, edition and storage of a copy look. Every mark has its word:
@@ -37,13 +40,13 @@ export function CopyMarks({ traits, always = false, scans }: { traits: CopyTrait
   );
 }
 
-/** Where copies are kept. */
-export function StoragePlace({ traits: { storage, position } }: { traits: CopyTraits }) {
+/** Where copies are kept. `link`: the name leads there. */
+export function StoragePlace({ traits: { storage, position }, link = false }: { traits: CopyTraits; link?: boolean }) {
   return (
     <span className="place-of">
       <Icon name="storage" />
       <span className="sr">Storage: </span>
-      <span>{storage ? <b>{storage}</b> : "No storage"}{position && ` ${position}`}</span>
+      <span>{!storage ? "No storage" : link ? <Link to={storageAddress(storage, position)}><b>{storage}</b></Link> : <b>{storage}</b>}{position && <> {positionWords(position)}</>}</span>
     </span>
   );
 }

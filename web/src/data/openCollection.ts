@@ -30,6 +30,8 @@ export interface OpenCollection {
   /** For pages that count what is owned; the others work with `file`. */
   from: OwnedFrom;
   choose: (file: string) => void;
+  /** For the page of a card: opens this one, and the lists go on counting as they did. */
+  openHere: (file: string) => void;
   countFrom: (from: OwnedFrom) => void;
 }
 
@@ -48,6 +50,7 @@ export function useOpenCollection(): OpenCollection {
     error: list.data ? null : list.error,
     from: preferences.data?.owned_from ?? "open",
     choose: (collection) => remember({ collection, owned_from: "open" }),
+    openHere: (collection) => remember({ collection }),
     countFrom: (from) => remember({ owned_from: from }),
   };
 }

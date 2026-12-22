@@ -110,7 +110,7 @@ describe("an artwork of the catalog that is a photo of one printing", () => {
 describe("a tile", () => {
   const known = overview({
     real: [{ ...ENGLISH, card_id: 1, picture_id: 77 }],
-    scans: [{ ...ENGLISH, card_id: 1, scans: 2, poor: 1 }, { ...ENGLISH, language: "DE", card_id: 1, scans: 4, poor: 0 }],
+    scans: [{ ...ENGLISH, card_id: 1, scans: 2, poor: 1, scan_id: "s" }, { ...ENGLISH, language: "DE", card_id: 1, scans: 4, poor: 0, scan_id: "s" }],
   });
 
   test("shows a real picture only if it is right for all copies on it", () => {

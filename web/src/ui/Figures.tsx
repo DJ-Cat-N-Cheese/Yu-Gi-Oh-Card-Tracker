@@ -5,7 +5,7 @@ import { money, type TotalValue } from "../data/money";
 import { IconButton } from "./Button";
 import { Icon } from "./Icon";
 
-const WORDS = { card: ["card", "cards"], deck: ["deck", "decks"], printing: ["printing", "printings"], copy: ["copy", "copies"] } as const;
+const WORDS = { card: ["card", "cards"], deck: ["deck", "decks"], printing: ["printing", "printings"], copy: ["copy", "copies"], question: ["question", "questions"], entry: ["entry", "entries"], picture: ["picture", "pictures"] } as const;
 type What = keyof typeof WORDS;
 
 const wordFor = (number: number, what: What): string => WORDS[what][number === 1 ? 0 : 1];
@@ -22,7 +22,7 @@ export function valueNotes({ currency, uncertain, copiesWithoutPrice }: TotalVal
 }
 
 /** Copies and, unless hidden, their value, above a list. `onOpen` leads to what they consist of. The only place that decides how they look. */
-export function Figures({ totals: { copies, value }, showValue = true, onOpen }: { totals: Totals; showValue?: boolean; onOpen?: () => void }) {
+export function Figures({ totals: { copies, value }, showValue = true, onOpen }: { totals: Pick<Totals, "copies" | "value">; showValue?: boolean; onOpen?: () => void }) {
   const notes = valueNotes(value);
   return (
     <ul className="figures" aria-label="Figures">

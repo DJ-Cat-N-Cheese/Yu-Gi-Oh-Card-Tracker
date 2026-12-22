@@ -4,8 +4,8 @@ import { useSearchParams } from "react-router";
 import { collectionName, type OwnedFrom, useOpenCollection } from "../data/openCollection";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 
-/** The pages that only count or show copies, and what they can count from besides the open collection. "/sets" and "/decks" follow with their pages. */
-const COUNTS_FROM: Record<string, Exclude<OwnedFrom, "open">[]> = { "/cards": ["all"] };
+/** The pages that only count or show copies, and what they can count from besides the open collection. */
+const COUNTS_FROM: Record<string, Exclude<OwnedFrom, "open">[]> = { "/": ["all"], "/cards": ["all"], "/sets": ["all", "none"], "/decks": ["all", "none"] };
 /** Where a phone has the chooser too. On other pages the collection makes no difference, or is asked there. */
 const ON_PHONE = new Set(["/cards", "/storage", "/sealed", "/sets"]);
 const WORDS = { all: "All collections", none: "No collection" };

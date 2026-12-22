@@ -123,15 +123,15 @@ test.describe("Card", () => {
     await ownCollection(page, "Card", [{ ...WIZARD, storage_location: "Red Box" }, { ...WIZARD, language: "DE", set_code: "DS18-DE024" }], ["Red Box"]);
     await open(page);
     await expect(page.getByRole("img", { name: "Azure Wizard 24" })).toHaveAttribute("src", /^\/media\/cards\/1024(\?size=large)?$/);
-    await expect(page.locator("figcaption")).toContainText("English, Near Mint, Red Box");
-    await expect(page.locator("figcaption")).toContainText("German, Near Mint, No storage");
+    await expect(copies(page)).toContainText("Red Box");
+    await expect(copies(page)).toContainText("No storage");
     await expect(copies(page).getByRole("listitem")).toHaveCount(2);
     await expect(page.getByRole("region", { name: /Price history/ })).toBeVisible();
     await expect(page.locator(".chart-now b")).toHaveText((await page.locator(".card-price .price-amount").textContent())!);
     await expectNoSidewaysScroll(page);
     await expectAccessible(page);
     await page.getByRole("tab", { name: "Printings 3" }).click();
-    await page.getByRole("button", { name: /DS23-EN024/ }).click();
+    await page.getByRole("button", { name: /^DS23-EN024/ }).click();
     await expect(page).toHaveURL(/code=DS23-EN024/);
     await expect(page.locator(".card-price")).toContainText("DS23-EN024");
     await page.getByRole("tab", { name: "Card text" }).click();

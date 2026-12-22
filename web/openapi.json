@@ -6,6 +6,113 @@
     "version": "1"
   },
   "paths": {
+    "/api/v1/add/decks": {
+      "get": {
+        "tags": [
+          "add"
+        ],
+        "summary": "List Preconstructed Decks",
+        "description": "The structure and starter decks that Yugipedia has a list of.",
+        "operationId": "list_preconstructed_decks_api_v1_add_decks_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreconstructedDecks"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/add/decks/cards": {
+      "get": {
+        "tags": [
+          "add"
+        ],
+        "summary": "List Preconstructed Cards",
+        "description": "What is in one of them, without its promo and bonus cards.",
+        "operationId": "list_preconstructed_cards_api_v1_add_decks_cards_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "title",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "title": "Title"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreconstructedList"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/app/manifest": {
       "get": {
         "tags": [
@@ -845,9 +952,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Get Migration Status Api V1 Db Overlay Migration Get"
+                  "$ref": "#/components/schemas/MigrationStatus"
                 }
               }
             }
@@ -907,9 +1012,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Run Migration Api V1 Db Overlay Migration Post"
+                  "$ref": "#/components/schemas/MigrationStatus"
                 }
               }
             }
@@ -1002,6 +1105,89 @@
       }
     },
     "/api/v1/db/overlay/migration/possible-deletions": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "List Possible Deletions",
+        "description": "Printings and cards that the sources have and the old database did not: perhaps deleted on purpose.",
+        "operationId": "list_possible_deletions_api_v1_db_overlay_migration_possible_deletions_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MigrationReview"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "tags": [
           "catalog"
@@ -1045,9 +1231,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Resolve Possible Deletions Api V1 Db Overlay Migration Possible Deletions Post"
+                  "$ref": "#/components/schemas/DeletionsChanged"
                 }
               }
             }
@@ -1500,9 +1684,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Duplicates Report Api V1 Db Duplicates Get"
+                  "$ref": "#/components/schemas/DoubledCards"
                 }
               }
             }
@@ -1557,9 +1739,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Duplicates Merge Api V1 Db Duplicates Merge Post"
+                  "$ref": "#/components/schemas/MergeResult"
                 }
               }
             }
@@ -1618,9 +1798,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Duplicates Undo Api V1 Db Duplicates Undo Post"
+                  "$ref": "#/components/schemas/MergeUndone"
                 }
               }
             }
@@ -1755,7 +1933,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiCard"
+                  "$ref": "#/components/schemas/SavedCard"
                 }
               }
             }
@@ -1940,6 +2118,87 @@
         }
       }
     },
+    "/api/v1/db/cards/{card_id}/undo": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Undo Card Edit",
+        "description": "Take back an edit of card fields: the values before it. ``409`` if the card was edited again since.",
+        "operationId": "undo_card_edit_api_v1_db_cards__card_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardEditUndo"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiCard"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/db/cards/{card_id}": {
       "patch": {
         "tags": [
@@ -1992,7 +2251,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiCard"
+                  "$ref": "#/components/schemas/EditedCard"
                 }
               }
             }
@@ -2298,7 +2557,88 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiCardSet"
+                  "$ref": "#/components/schemas/SavedPrinting"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/cards/{card_id}/artwork": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Set Artwork",
+        "description": "One artwork for several printings of a card.",
+        "operationId": "set_artwork_api_v1_db_cards__card_id__artwork_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArtworkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtworkResult"
                 }
               }
             }
@@ -2387,7 +2727,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiCardSet"
+                  "$ref": "#/components/schemas/SavedPrinting"
                 }
               }
             }
@@ -2465,6 +2805,312 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CountResponse"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/cards/{card_id}/entry": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Get Card Entry",
+        "description": "A card with everything that can be changed about it, and what of it was changed by hand.",
+        "operationId": "get_card_entry_api_v1_db_cards__card_id__entry_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardEntry"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/cards/{card_id}/pictures": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Store Picture",
+        "description": "Keep a new artwork of a card from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB).",
+        "operationId": "store_picture_api_v1_db_cards__card_id__pictures_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "card_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Card Id"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PictureStored"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "The picture; or `link`"
+                  },
+                  "link": {
+                    "type": "string",
+                    "description": "Address of the picture on the internet"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/edits": {
+      "get": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Get Own Changes",
+        "description": "What is different from the sources because somebody changed it by hand.",
+        "operationId": "get_own_changes_api_v1_db_edits_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0,
+              "title": "Offset"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 5000,
+              "minimum": 1,
+              "default": 200,
+              "title": "Limit"
+            }
+          },
+          {
+            "name": "language",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z]{2}$",
+              "description": "Card database language",
+              "default": "en",
+              "title": "Language"
+            },
+            "description": "Card database language"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnChanges"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/db/edits/{edit_id}/undo": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Undo Edit",
+        "description": "Take back one change by hand, completely; ``409`` with the reason if that is not possible any more.",
+        "operationId": "undo_edit_api_v1_db_edits__edit_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "edit_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Edit Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EditUndone"
                 }
               }
             }
@@ -4588,13 +5234,89 @@
         }
       }
     },
+    "/api/v1/collections/{filename}/last-changes": {
+      "get": {
+        "tags": [
+          "collections"
+        ],
+        "summary": "Last Changes",
+        "description": "When each card and printing was changed last, in seconds since 1970. What was undone does not count.",
+        "operationId": "last_changes_api_v1_collections__filename__last_changes_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "if-match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since.",
+              "title": "If-Match"
+            },
+            "description": "`ETag` of the collection you last saw. A change is refused with 412 if the collection was changed since."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LastChanges"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/collections/{filename}/batch": {
       "post": {
         "tags": [
           "collections"
         ],
         "summary": "Batch Collection Operations",
-        "description": "Apply several operations as one change: all succeed or none is saved.\n\nOperations: ``add``/``set`` (like ``POST``/``PATCH .../cards``), ``remove``\n(an entry, or ``quantity`` copies of it), ``edit`` and ``move`` (like\n``/entries`` and ``/entries/move``). An error names the failing operation's index.",
+        "description": "Apply several operations as one change: all succeed or none is saved.\n\nOperations: ``add``/``set`` (like ``POST``/``PATCH .../cards``), ``remove``\n(an entry, or ``quantity`` copies of it), ``edit`` and ``move`` (like\n``/entries`` and ``/entries/move``). An error names the card, and in ``field`` the\noperation (``operations.0``). ``new_storage`` is made first and is undone together with the operations.",
         "operationId": "batch_collection_operations_api_v1_collections__filename__batch_post",
         "security": [
           {
@@ -4809,6 +5531,120 @@
         }
       }
     },
+    "/api/v1/db/import/card/preview": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Preview Card From Yugipedia",
+        "description": "What ``/db/import/card`` would add. Changes nothing.",
+        "operationId": "preview_card_from_yugipedia_api_v1_db_import_card_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportCardRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardPreview"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/db/import/set/preview": {
+      "post": {
+        "tags": [
+          "catalog"
+        ],
+        "summary": "Preview Set From Yugipedia",
+        "description": "What ``/db/import/set`` would add. Changes nothing.",
+        "operationId": "preview_set_from_yugipedia_api_v1_db_import_set_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportUrlRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetPreview"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/db/import/set": {
       "post": {
         "tags": [
@@ -4876,7 +5712,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ImportUrlRequest"
+                "$ref": "#/components/schemas/ImportCardRequest"
               }
             }
           },
@@ -7255,6 +8091,123 @@
         }
       }
     },
+    "/api/v1/home": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Home Status",
+        "description": "What waits for a decision, and what was spent. One part that fails does not hide the others.",
+        "operationId": "home_status_api_v1_home_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HomeStatus"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/collections/{filename}/added": {
+      "get": {
+        "tags": [
+          "home"
+        ],
+        "summary": "Added Copies",
+        "description": "The copies that came into a collection in the last days, scanned, imported or by hand.",
+        "operationId": "added_copies_api_v1_collections__filename__added_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "filename",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Filename"
+            }
+          },
+          {
+            "name": "days",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 366,
+              "minimum": 1,
+              "default": 7,
+              "title": "Days"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AddedCopies"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/images/sync": {
       "get": {
         "tags": [
@@ -7268,9 +8221,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Get Image Sync Api V1 Images Sync Get"
+                  "$ref": "#/components/schemas/ImageSyncStatus"
                 }
               }
             }
@@ -7330,7 +8281,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "title": "Response Post Image Sync Api V1 Images Sync Post"
+                  "$ref": "#/components/schemas/ImageSyncStatus"
                 }
               }
             }
@@ -7382,9 +8333,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": true,
-                  "type": "object",
-                  "title": "Response Cancel Image Sync Api V1 Images Sync Cancel Post"
+                  "$ref": "#/components/schemas/ImageSyncCancelled"
                 }
               }
             }
@@ -13835,7 +14784,7 @@
           "prices"
         ],
         "summary": "Get Price Chart",
-        "description": "The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.\n\nThe newest euro price is the one every list shows. A price that is only known for the card, not for this\nprinting, has low confidence.",
+        "description": "The prices of one printing over time, one value a day, and what was paid. Empty if nothing is known.\n\nThe newest euro price is the one every list shows. While it is not known which version the source means, a\nline has only a range (`link_confirmed`); without market prices it shows the recorded ones.",
         "operationId": "get_price_chart_api_v1_prices_chart_get",
         "security": [
           {
@@ -14949,9 +15898,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "additionalProperties": true,
-                  "title": "Response Card Purchases Api V1 Purchases Cards  Card Id  Get"
+                  "$ref": "#/components/schemas/CardPurchases"
                 }
               }
             }
@@ -21735,7 +22682,6 @@
                     "printing",
                     "artwork",
                     "field",
-                    "rarity",
                     "unlisted",
                     "renumbered",
                     "many_changes"
@@ -21766,7 +22712,7 @@
             "required": false,
             "schema": {
               "type": "integer",
-              "maximum": 500,
+              "maximum": 5000,
               "minimum": 1,
               "default": 100,
               "title": "Limit"
@@ -21834,6 +22780,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AnswersResult"
+                }
+              }
+            }
+          },
+          "4XX": {
+            "description": "The request was refused",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "5XX": {
+            "description": "The server failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/updates/catalog/answers/{answer_id}/undo": {
+      "post": {
+        "tags": [
+          "updates"
+        ],
+        "summary": "Undo Catalog Answer",
+        "description": "Takes an answer back, also one about the corrections: its questions are open again.",
+        "operationId": "undo_catalog_answer_api_v1_updates_catalog_answers__answer_id__undo_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "answer_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Answer Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AnswerUndone"
                 }
               }
             }
@@ -23977,6 +24981,57 @@
         "title": "AcquiredOut",
         "description": "One purchase of an item, one card out of an opened product, or an opening amount."
       },
+      "AddedCopies": {
+        "properties": {
+          "days": {
+            "type": "integer",
+            "title": "Days"
+          },
+          "added": {
+            "items": {
+              "$ref": "#/components/schemas/AddedPrinting"
+            },
+            "type": "array",
+            "title": "Added",
+            "description": "The latest first. What was removed again or undone does not count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "days",
+          "added"
+        ],
+        "title": "AddedCopies"
+      },
+      "AddedPrinting": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "variant_id": {
+            "type": "string",
+            "title": "Variant Id"
+          },
+          "copies": {
+            "type": "integer",
+            "title": "Copies"
+          },
+          "at": {
+            "type": "number",
+            "title": "At",
+            "description": "The last time, in seconds since 1970"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "variant_id",
+          "copies",
+          "at"
+        ],
+        "title": "AddedPrinting"
+      },
       "Announced": {
         "properties": {
           "name": {
@@ -24075,6 +25130,25 @@
         ],
         "title": "Answer"
       },
+      "AnswerUndone": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kept": {
+            "type": "integer",
+            "title": "Kept",
+            "description": "Cards that stay as they are, because they were changed since"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kept"
+        ],
+        "title": "AnswerUndone"
+      },
       "AnswersIn": {
         "properties": {
           "answers": {
@@ -24095,10 +25169,27 @@
       },
       "AnswersResult": {
         "properties": {
+          "answered": {
+            "type": "integer",
+            "title": "Answered",
+            "description": "Questions that are off the list now. 0: somebody else was faster"
+          },
           "applied": {
             "type": "integer",
             "title": "Applied",
             "description": "Printings and values added, over all languages"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For POST /updates/catalog/answers/{id}/undo"
           },
           "dismissed": {
             "type": "integer",
@@ -24119,7 +25210,9 @@
         },
         "type": "object",
         "required": [
+          "answered",
           "applied",
+          "undo_id",
           "dismissed",
           "skipped",
           "open"
@@ -24958,6 +26051,70 @@
           "rarity"
         ],
         "title": "ArtworkAdded"
+      },
+      "ArtworkRequest": {
+        "properties": {
+          "variant_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 2000,
+            "minItems": 1,
+            "title": "Variant Ids"
+          },
+          "image_id": {
+            "type": "integer",
+            "exclusiveMinimum": 0.0,
+            "title": "Image Id"
+          },
+          "as_new": {
+            "type": "boolean",
+            "title": "As New",
+            "description": "Leave these printings as they are and add one with the artwork beside each",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "variant_ids",
+          "image_id"
+        ],
+        "title": "ArtworkRequest"
+      },
+      "ArtworkResult": {
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "skipped": {
+            "items": {
+              "$ref": "#/components/schemas/SkippedPrinting"
+            },
+            "type": "array",
+            "title": "Skipped",
+            "description": "They would be the same as another printing of the card"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "changed",
+          "skipped"
+        ],
+        "title": "ArtworkResult"
       },
       "AssignInput": {
         "properties": {
@@ -25802,6 +26959,30 @@
           "changes": {
             "$ref": "#/components/schemas/EntryChanges"
           },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies",
+            "description": "Change only so many copies of the stack; omit for all"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintingModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "They are copies of this printing of the card: a correction, so cost, dates and links of scans stay"
+          },
           "op": {
             "type": "string",
             "const": "edit",
@@ -25967,7 +27148,7 @@
               }
             },
             "type": "array",
-            "maxItems": 1000,
+            "maxItems": 10000,
             "minItems": 1,
             "title": "Operations"
           },
@@ -25983,6 +27164,17 @@
             ],
             "title": "Description",
             "description": "Shown in the undo log"
+          },
+          "new_storage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorageCreateRequest"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Made before the operations. One undo takes back all of it; the storage only if it is empty then"
           }
         },
         "type": "object",
@@ -26558,6 +27750,115 @@
         ],
         "title": "CardCountOut"
       },
+      "CardEditUndo": {
+        "properties": {
+          "changed": {
+            "$ref": "#/components/schemas/CardFieldsUpdate"
+          },
+          "before": {
+            "$ref": "#/components/schemas/CardFieldsUpdate"
+          },
+          "corrected": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Corrected",
+            "description": "Those of the fields that had a local edit before"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "changed",
+          "before",
+          "corrected"
+        ],
+        "title": "CardEditUndo",
+        "description": "What an edit changed. Send it to ``POST /db/cards/{card_id}/undo`` to take the edit back."
+      },
+      "CardEntry": {
+        "properties": {
+          "card": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApiCard"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null: deleted by hand"
+          },
+          "is_own": {
+            "type": "boolean",
+            "title": "Is Own",
+            "description": "Added by hand; no source has it"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fields",
+            "description": "Values changed by hand"
+          },
+          "printings": {
+            "additionalProperties": {
+              "type": "string",
+              "enum": [
+                "add",
+                "edit",
+                "delete"
+              ]
+            },
+            "type": "object",
+            "title": "Printings",
+            "description": "Printings changed by hand, by their id"
+          },
+          "removed": {
+            "items": {
+              "$ref": "#/components/schemas/RemovedPrinting"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Languages",
+            "description": "Of the card databases on this server"
+          },
+          "in_collections": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "In Collections",
+            "description": "Its printings of which a collection has copies; null: a collection could not be read"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card",
+          "is_own",
+          "fields",
+          "printings",
+          "removed",
+          "languages",
+          "in_collections"
+        ],
+        "title": "CardEntry"
+      },
       "CardFieldsUpdate": {
         "properties": {
           "name": {
@@ -26977,6 +28278,115 @@
         ],
         "title": "CardPictures"
       },
+      "CardPreview": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "desc": {
+            "type": "string",
+            "title": "Desc"
+          },
+          "atk": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atk"
+          },
+          "defense": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Defense"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "linkval": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkval"
+          },
+          "attribute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "race": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Race"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id",
+            "description": "Of the card in the card database; missing if it is new"
+          },
+          "printings": {
+            "items": {
+              "$ref": "#/components/schemas/LinkPrinting"
+            },
+            "type": "array",
+            "title": "Printings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "desc",
+          "printings"
+        ],
+        "title": "CardPreview"
+      },
       "CardPrice": {
         "properties": {
           "amount": {
@@ -26992,15 +28402,279 @@
             "type": "boolean",
             "title": "Exact",
             "description": "False: only a price of the card is known, not of one of its printings"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "medium",
+              "low",
+              "none",
+              "offer_only",
+              "converted",
+              "card"
+            ],
+            "title": "State",
+            "description": "How sure the price is, as in every list"
           }
         },
         "type": "object",
         "required": [
           "amount",
           "currency",
-          "exact"
+          "exact",
+          "state"
         ],
         "title": "CardPrice"
+      },
+      "CardPurchase": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "card",
+              "sealed"
+            ],
+            "title": "Kind",
+            "default": "card"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "card_name": {
+            "type": "string",
+            "title": "Card Name",
+            "default": ""
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "product_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Product Name"
+          },
+          "quantity": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Quantity",
+            "default": 1
+          },
+          "unit_price": {
+            "type": "number",
+            "maximum": 1000000.0,
+            "minimum": 0.0,
+            "title": "Unit Price",
+            "default": 0.0
+          },
+          "condition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Condition"
+          },
+          "language": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Language"
+          },
+          "first_edition": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Edition"
+          },
+          "collection": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Collection"
+          },
+          "added_to_collection": {
+            "type": "boolean",
+            "title": "Added To Collection",
+            "default": true
+          },
+          "storage_location": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Storage Location"
+          },
+          "source_line": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Line"
+          },
+          "order_id": {
+            "type": "string",
+            "title": "Order Id"
+          },
+          "platform": {
+            "type": "string",
+            "title": "Platform"
+          },
+          "seller": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seller"
+          },
+          "external_order_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Order Id"
+          },
+          "order_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Order Date"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          }
+        },
+        "type": "object",
+        "required": [
+          "order_id",
+          "platform",
+          "seller",
+          "external_order_id",
+          "order_date",
+          "currency"
+        ],
+        "title": "CardPurchase"
+      },
+      "CardPurchases": {
+        "properties": {
+          "purchases": {
+            "items": {
+              "$ref": "#/components/schemas/CardPurchase"
+            },
+            "type": "array",
+            "title": "Purchases"
+          },
+          "cost_basis": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CostBasis"
+            },
+            "type": "object",
+            "title": "Cost Basis",
+            "description": "By currency; shipping is not in it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "purchases",
+          "cost_basis"
+        ],
+        "title": "CardPurchases"
       },
       "CardScan": {
         "properties": {
@@ -28014,7 +29688,8 @@
                 "low",
                 "none",
                 "offer_only",
-                "converted"
+                "converted",
+                "card"
               ]
             },
             "type": "array",
@@ -28196,13 +29871,12 @@
               "printing",
               "artwork",
               "field",
-              "rarity",
               "unlisted",
               "renumbered",
               "many_changes"
             ],
             "title": "Kind",
-            "description": "rarity: an unknown name, can only be dismissed; unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over"
+            "description": "unlisted: a printing from one source that is now in doubt, accept removes it; renumbered: accept if it is the same card (field id: current and proposed number); many_changes: a download with far more changes than usual, accept takes it over"
           },
           "card_id": {
             "type": "integer",
@@ -28486,6 +30160,14 @@
             "type": "integer",
             "title": "Announced"
           },
+          "left_out": {
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "type": "array",
+            "title": "Left Out",
+            "description": "Not taken over by themselves, and no questions: nobody can decide them"
+          },
           "last_update": {
             "anyOf": [
               {
@@ -28510,6 +30192,7 @@
           "on",
           "questions",
           "announced",
+          "left_out",
           "last_update",
           "languages"
         ],
@@ -28915,14 +30598,22 @@
             "title": "High"
           },
           "confidence": {
-            "type": "string",
-            "enum": [
-              "high",
-              "medium",
-              "low",
-              "none"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "high",
+                  "medium",
+                  "low",
+                  "none"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
-            "title": "Confidence"
+            "title": "Confidence",
+            "description": "null: the source's own price"
           },
           "raw": {
             "anyOf": [
@@ -30530,6 +32221,29 @@
         "type": "object",
         "title": "CorrectInput"
       },
+      "CostBasis": {
+        "properties": {
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "cost": {
+            "type": "number",
+            "title": "Cost"
+          },
+          "average": {
+            "type": "number",
+            "title": "Average"
+          }
+        },
+        "type": "object",
+        "required": [
+          "quantity",
+          "cost",
+          "average"
+        ],
+        "title": "CostBasis"
+      },
       "CountResponse": {
         "properties": {
           "count": {
@@ -30539,6 +32253,18 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For ``POST /db/edits/{edit_id}/undo``"
           }
         },
         "type": "object",
@@ -32079,13 +33805,19 @@
             "type": "integer",
             "title": "Unpriced",
             "description": "Copies without a known price. They are not in `amount`"
+          },
+          "general": {
+            "type": "boolean",
+            "title": "General",
+            "description": "`amount` contains prices that are known only for a card and not for one of its printings: show it as 'from \u20ac8.14', like such a price of a single card"
           }
         },
         "type": "object",
         "required": [
           "amount",
           "currency",
-          "unpriced"
+          "unpriced",
+          "general"
         ],
         "title": "DeckMoney"
       },
@@ -32571,6 +34303,37 @@
         "title": "DeckSummaryRequest",
         "description": "Cards that need not be saved."
       },
+      "DeletionsChanged": {
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": [
+              "apply",
+              "dismiss",
+              "undo"
+            ],
+            "title": "Action"
+          },
+          "changed": {
+            "type": "integer",
+            "title": "Changed"
+          },
+          "ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "action",
+          "changed",
+          "ids"
+        ],
+        "title": "DeletionsChanged"
+      },
       "DeviceSession": {
         "properties": {
           "id": {
@@ -32633,6 +34396,98 @@
           "name"
         ],
         "title": "Discarded"
+      },
+      "DoubledCard": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "copies": {
+            "items": {
+              "$ref": "#/components/schemas/DoubledCopy"
+            },
+            "type": "array",
+            "title": "Copies"
+          },
+          "merged": {
+            "$ref": "#/components/schemas/MergedCard"
+          },
+          "printings_kept": {
+            "type": "integer",
+            "title": "Printings Kept"
+          },
+          "printings_total": {
+            "type": "integer",
+            "title": "Printings Total"
+          },
+          "local_edits_on_top": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Local Edits On Top"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "card_id",
+          "copies",
+          "merged",
+          "printings_kept",
+          "printings_total",
+          "local_edits_on_top"
+        ],
+        "title": "DoubledCard"
+      },
+      "DoubledCards": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "duplicates": {
+            "type": "integer",
+            "title": "Duplicates"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/DoubledCard"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "language",
+          "duplicates",
+          "items"
+        ],
+        "title": "DoubledCards"
+      },
+      "DoubledCopy": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "DoubledCopy"
       },
       "DraftChange": {
         "properties": {
@@ -32747,6 +34602,220 @@
         "additionalProperties": false,
         "type": "object",
         "title": "DuplicateUndoRequest"
+      },
+      "EditUndone": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "summary"
+        ],
+        "title": "EditUndone"
+      },
+      "EditedCard": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "frameType": {
+            "type": "string",
+            "title": "Frametype"
+          },
+          "desc": {
+            "type": "string",
+            "title": "Desc"
+          },
+          "typeline": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typeline"
+          },
+          "race": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Race"
+          },
+          "atk": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atk"
+          },
+          "def": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale"
+          },
+          "linkval": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkval"
+          },
+          "linkmarkers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkmarkers"
+          },
+          "attribute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "archetype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archetype"
+          },
+          "card_images": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCardImage"
+            },
+            "type": "array",
+            "title": "Card Images",
+            "default": []
+          },
+          "card_sets": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCardSet"
+            },
+            "type": "array",
+            "title": "Card Sets",
+            "default": []
+          },
+          "card_prices": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCardPrice"
+            },
+            "type": "array",
+            "title": "Card Prices",
+            "default": []
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For ``POST /db/edits/{edit_id}/undo``; missing if nothing was changed"
+          },
+          "undo": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CardEditUndo"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Missing if nothing was changed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "frameType",
+          "desc"
+        ],
+        "title": "EditedCard"
       },
       "EntryChanges": {
         "properties": {
@@ -32876,6 +34945,30 @@
           },
           "changes": {
             "$ref": "#/components/schemas/EntryChanges"
+          },
+          "copies": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Copies",
+            "description": "Change only so many copies of the stack; omit for all"
+          },
+          "printing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PrintingModel"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "They are copies of this printing of the card: a correction, so cost, dates and links of scans stay"
           }
         },
         "type": "object",
@@ -33797,6 +35890,167 @@
         ],
         "title": "HoldInput"
       },
+      "HomeMoney": {
+        "properties": {
+          "orders": {
+            "type": "integer",
+            "title": "Orders"
+          },
+          "total": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Total"
+          },
+          "this_month": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "This Month"
+          }
+        },
+        "type": "object",
+        "required": [
+          "orders",
+          "total",
+          "this_month"
+        ],
+        "title": "HomeMoney",
+        "description": "What orders have cost, by currency. Undone imports do not count."
+      },
+      "HomeStatus": {
+        "properties": {
+          "scans_to_check": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scans To Check",
+            "description": "Cards of Review without an answer, scanned and imported"
+          },
+          "openings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RunningOpening"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Openings",
+            "description": "Not finished, the one used last first"
+          },
+          "imports": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/WaitingImport"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imports",
+            "description": "Not saved yet, the newest first"
+          },
+          "failed_updates": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Updates",
+            "description": "Names of sources whose last update failed"
+          },
+          "money": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HomeMoney"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "failed": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "scans_to_check",
+                "openings",
+                "imports",
+                "failed_updates",
+                "money"
+              ]
+            },
+            "type": "array",
+            "title": "Failed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scans_to_check",
+          "openings",
+          "imports",
+          "failed_updates",
+          "money",
+          "failed"
+        ],
+        "title": "HomeStatus",
+        "description": "What waits for a decision and what was spent. A part that could not be read is null and named in ``failed``;\nit never looks like nothing."
+      },
+      "ImageSyncCancelled": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SyncState"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the last run"
+          },
+          "cancelled": {
+            "type": "boolean",
+            "title": "Cancelled"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "running",
+          "status",
+          "report",
+          "cancelled"
+        ],
+        "title": "ImageSyncCancelled"
+      },
       "ImageSyncRequest": {
         "properties": {
           "dry_run": {
@@ -33861,6 +36115,71 @@
         "additionalProperties": false,
         "type": "object",
         "title": "ImageSyncRequest"
+      },
+      "ImageSyncStatus": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "status": {
+            "$ref": "#/components/schemas/SyncState"
+          },
+          "report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SyncReport"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Of the last run"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "running",
+          "status",
+          "report"
+        ],
+        "title": "ImageSyncStatus"
+      },
+      "ImportCardRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Url"
+          },
+          "language": {
+            "type": "string",
+            "pattern": "^[a-z]{2}$",
+            "title": "Language",
+            "default": "en"
+          },
+          "printings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/src__api__models__PrintingChoice"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printings",
+            "description": "Only these of the page; default: all"
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "ImportCardRequest"
       },
       "ImportHead": {
         "properties": {
@@ -34162,6 +36481,18 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For ``POST /db/edits/{edit_id}/undo``"
           }
         },
         "type": "object",
@@ -35929,6 +38260,31 @@
         ],
         "title": "LabState"
       },
+      "LastChanges": {
+        "properties": {
+          "cards": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Cards"
+          },
+          "printings": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Printings",
+            "description": "By ``variant_id``"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cards",
+          "printings"
+        ],
+        "title": "LastChanges"
+      },
       "LatestPrice": {
         "properties": {
           "key": {
@@ -36193,6 +38549,62 @@
           "provisional"
         ],
         "title": "LeftCopiesOut"
+      },
+      "LeftOut": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity",
+            "description": "What stands there"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "set_code",
+          "set_name",
+          "rarity"
+        ],
+        "title": "LeftOut",
+        "description": "A printing of a source that has something else where the rarity belongs, such as a number."
       },
       "LeftOutOut": {
         "properties": {
@@ -36527,6 +38939,41 @@
         ],
         "title": "LinkCandidate"
       },
+      "LinkPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "set_rarity": {
+            "type": "string",
+            "title": "Set Rarity"
+          },
+          "is_known": {
+            "type": "boolean",
+            "title": "Is Known",
+            "description": "The card database has it already"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "set_rarity",
+          "is_known"
+        ],
+        "title": "LinkPrinting"
+      },
       "LinkedPages": {
         "properties": {
           "pages": {
@@ -36779,6 +39226,130 @@
         ],
         "title": "Manifest"
       },
+      "MergeResult": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "items": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/DoubledCard"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items"
+          },
+          "merged": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merged"
+          },
+          "merge_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Merge Id",
+            "description": "For ``POST /db/duplicates/undo``"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dry_run"
+        ],
+        "title": "MergeResult",
+        "description": "With ``dry_run`` the report, otherwise what was merged."
+      },
+      "MergeUndone": {
+        "properties": {
+          "restored": {
+            "type": "integer",
+            "title": "Restored"
+          },
+          "kept": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Kept",
+            "description": "Cards that were changed since and stay merged"
+          },
+          "merge_id": {
+            "type": "string",
+            "title": "Merge Id"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "restored",
+          "kept",
+          "merge_id"
+        ],
+        "title": "MergeUndone"
+      },
+      "MergedCard": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "shown_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shown Name",
+            "description": "With the local edit, if there is one"
+          },
+          "printings": {
+            "type": "integer",
+            "title": "Printings"
+          },
+          "images": {
+            "type": "integer",
+            "title": "Images"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "name",
+          "shown_name",
+          "printings",
+          "images"
+        ],
+        "title": "MergedCard"
+      },
       "MessageResponse": {
         "properties": {
           "message": {
@@ -36791,6 +39362,117 @@
           "message"
         ],
         "title": "MessageResponse"
+      },
+      "MigrationReview": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PossibleDeletion"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "states": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "States",
+            "description": "How many are pending, applied, dismissed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "language",
+          "items",
+          "total",
+          "states"
+        ],
+        "title": "MigrationReview",
+        "description": "What the old version left open."
+      },
+      "MigrationStatus": {
+        "properties": {
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "description": "pending, deferred, failed or done"
+          },
+          "migrated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Migrated At"
+          },
+          "has_database": {
+            "type": "boolean",
+            "title": "Has Database"
+          },
+          "overlay_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overlay Error"
+          },
+          "report_available": {
+            "type": "boolean",
+            "title": "Report Available"
+          },
+          "review": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReviewCounts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "language",
+          "status",
+          "migrated_at",
+          "has_database",
+          "overlay_error",
+          "report_available"
+        ],
+        "title": "MigrationStatus"
       },
       "MissingCard": {
         "properties": {
@@ -39041,6 +41723,143 @@
         "title": "OverlapOut",
         "description": "The same stacks (printing, condition, language, edition, storage) in two of the counted collections."
       },
+      "OwnCard": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "is_own": {
+            "type": "boolean",
+            "title": "Is Own"
+          },
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "fields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Fields"
+          },
+          "added": {
+            "type": "integer",
+            "title": "Added"
+          },
+          "edited": {
+            "type": "integer",
+            "title": "Edited"
+          },
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "card_id",
+          "name",
+          "image_id",
+          "is_own",
+          "deleted",
+          "fields",
+          "added",
+          "edited",
+          "removed"
+        ],
+        "title": "OwnCard"
+      },
+      "OwnChanges": {
+        "properties": {
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/OwnCard"
+            },
+            "type": "array",
+            "title": "Cards"
+          },
+          "sets": {
+            "items": {
+              "$ref": "#/components/schemas/OwnSet"
+            },
+            "type": "array",
+            "title": "Sets"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "type": "object",
+        "required": [
+          "cards",
+          "sets",
+          "total"
+        ],
+        "title": "OwnChanges"
+      },
+      "OwnSet": {
+        "properties": {
+          "set": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set"
+          },
+          "renamed_to": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Renamed To",
+            "description": "Null: deleted"
+          },
+          "at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set",
+          "renamed_to",
+          "at"
+        ],
+        "title": "OwnSet"
+      },
       "OwnershipLineModel": {
         "properties": {
           "card_id": {
@@ -39444,6 +42263,129 @@
         "title": "PictureOverview",
         "description": "What lists need to know about pictures. A printing that is not named has a neutral picture and no scan."
       },
+      "PictureStored": {
+        "properties": {
+          "image_id": {
+            "type": "integer",
+            "title": "Image Id",
+            "description": "Give it to a printing; before that nothing shows it"
+          }
+        },
+        "type": "object",
+        "required": [
+          "image_id"
+        ],
+        "title": "PictureStored"
+      },
+      "PossibleDeletion": {
+        "properties": {
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "set_rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Rarity"
+          },
+          "set_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Date"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "variant",
+              "card"
+            ],
+            "title": "Kind"
+          },
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "applied",
+              "dismissed"
+            ],
+            "title": "State",
+            "default": "pending"
+          },
+          "printings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ReportPrinting"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printings",
+            "description": "Of a whole card"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "card_id",
+          "name"
+        ],
+        "title": "PossibleDeletion"
+      },
       "PossibleDeletionsAction": {
         "properties": {
           "action": {
@@ -39552,6 +42494,94 @@
         ],
         "title": "PossiblePrinting"
       },
+      "PreconstructedCard": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "rarity": {
+            "type": "string",
+            "title": "Rarity"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "name",
+          "rarity",
+          "quantity"
+        ],
+        "title": "PreconstructedCard"
+      },
+      "PreconstructedDeck": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "structure",
+              "starter",
+              "other"
+            ],
+            "title": "Kind"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "kind"
+        ],
+        "title": "PreconstructedDeck"
+      },
+      "PreconstructedDecks": {
+        "properties": {
+          "decks": {
+            "items": {
+              "$ref": "#/components/schemas/PreconstructedDeck"
+            },
+            "type": "array",
+            "title": "Decks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decks"
+        ],
+        "title": "PreconstructedDecks"
+      },
+      "PreconstructedList": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/PreconstructedCard"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "cards"
+        ],
+        "title": "PreconstructedList"
+      },
       "Preferences": {
         "properties": {
           "collection": {
@@ -39590,6 +42620,9 @@
           "decks": {
             "$ref": "#/components/schemas/DeckChoices"
           },
+          "sets": {
+            "$ref": "#/components/schemas/SetListChoices"
+          },
           "recent_storages": {
             "anyOf": [
               {
@@ -39610,6 +42643,18 @@
           "new_copies": {
             "$ref": "#/components/schemas/CopyChoices",
             "description": "What new copies start with"
+          },
+          "guest": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Guest",
+            "description": "Whether the Cardmadillo of the logo comes by now and then; unset counts as yes"
           }
         },
         "additionalProperties": false,
@@ -40641,25 +43686,6 @@
         "title": "Printing",
         "description": "One printing of the catalog (or, for a backup, of the file) that a row can stand for."
       },
-      "PrintingChoice-Input": {
-        "properties": {
-          "card_id": {
-            "type": "integer",
-            "title": "Card Id"
-          },
-          "variant_id": {
-            "type": "string",
-            "title": "Variant Id"
-          }
-        },
-        "additionalProperties": false,
-        "type": "object",
-        "required": [
-          "card_id",
-          "variant_id"
-        ],
-        "title": "PrintingChoice"
-      },
       "PrintingChoice-Output": {
         "properties": {
           "set_code": {
@@ -40693,6 +43719,39 @@
           "printings"
         ],
         "title": "PrintingList"
+      },
+      "PrintingModel": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "maxLength": 40,
+            "minLength": 1,
+            "title": "Set Code"
+          },
+          "rarity": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Rarity"
+          },
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "rarity"
+        ],
+        "title": "PrintingModel"
       },
       "PrintingPrices": {
         "properties": {
@@ -42367,6 +45426,29 @@
         ],
         "title": "RemovedOut"
       },
+      "RemovedPrinting": {
+        "properties": {
+          "variant_id": {
+            "type": "string",
+            "title": "Variant Id"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "set_rarity": {
+            "type": "string",
+            "title": "Set Rarity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "variant_id",
+          "set_code",
+          "set_rarity"
+        ],
+        "title": "RemovedPrinting"
+      },
       "RepairAnswer": {
         "properties": {
           "topic": {
@@ -42422,6 +45504,23 @@
             "type": "integer",
             "title": "Corrected"
           },
+          "waiting": {
+            "type": "boolean",
+            "title": "Waiting",
+            "description": "The answer is saved; its entries are corrected with the next check, which comes at once if it can"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For POST /updates/catalog/answers/{id}/undo"
+          },
           "skipped": {
             "items": {
               "$ref": "#/components/schemas/SkippedAnswer"
@@ -42435,6 +45534,8 @@
         "required": [
           "answered",
           "corrected",
+          "waiting",
+          "undo_id",
           "skipped"
         ],
         "title": "RepairAnswered"
@@ -43229,6 +46330,57 @@
           "kept"
         ],
         "title": "RepairUndo"
+      },
+      "ReportPrinting": {
+        "properties": {
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "set_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Name"
+          },
+          "set_rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Rarity"
+          },
+          "set_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Date"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ReportPrinting"
       },
       "ResolveRequest": {
         "properties": {
@@ -44225,6 +47377,30 @@
           "items"
         ],
         "title": "ReviewBatchDone"
+      },
+      "ReviewCounts": {
+        "properties": {
+          "field_edits": {
+            "type": "integer",
+            "title": "Field Edits"
+          },
+          "possible_deletions": {
+            "type": "integer",
+            "title": "Possible Deletions"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "field_edits",
+          "possible_deletions",
+          "total"
+        ],
+        "title": "ReviewCounts"
       },
       "ReviewDetails": {
         "properties": {
@@ -45401,7 +48577,7 @@
           "printing": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/PrintingChoice-Input"
+                "$ref": "#/components/schemas/src__services__import_drafts__service__PrintingChoice"
               },
               {
                 "type": "null"
@@ -46229,6 +49405,48 @@
         ],
         "title": "RunUpdatesResult"
       },
+      "RunningOpening": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "pack": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pack",
+            "description": "Where the next card goes; null: every pack is full, or it has none"
+          },
+          "packs_closed": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packs Closed",
+            "description": "null: not known"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "RunningOpening"
+      },
       "SampleCollection": {
         "properties": {
           "file": {
@@ -46241,6 +49459,291 @@
           "file"
         ],
         "title": "SampleCollection"
+      },
+      "SavedCard": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "frameType": {
+            "type": "string",
+            "title": "Frametype"
+          },
+          "desc": {
+            "type": "string",
+            "title": "Desc"
+          },
+          "typeline": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Typeline"
+          },
+          "race": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Race"
+          },
+          "atk": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Atk"
+          },
+          "def": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Def"
+          },
+          "level": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Level"
+          },
+          "scale": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scale"
+          },
+          "linkval": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkval"
+          },
+          "linkmarkers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkmarkers"
+          },
+          "attribute": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Attribute"
+          },
+          "archetype": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Archetype"
+          },
+          "card_images": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCardImage"
+            },
+            "type": "array",
+            "title": "Card Images",
+            "default": []
+          },
+          "card_sets": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCardSet"
+            },
+            "type": "array",
+            "title": "Card Sets",
+            "default": []
+          },
+          "card_prices": {
+            "items": {
+              "$ref": "#/components/schemas/ApiCardPrice"
+            },
+            "type": "array",
+            "title": "Card Prices",
+            "default": []
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id",
+            "description": "For ``POST /db/edits/{edit_id}/undo``; missing if nothing was changed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "type",
+          "frameType",
+          "desc"
+        ],
+        "title": "SavedCard"
+      },
+      "SavedPrinting": {
+        "properties": {
+          "variant_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Variant Id"
+          },
+          "set_name": {
+            "type": "string",
+            "title": "Set Name"
+          },
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "set_rarity": {
+            "type": "string",
+            "title": "Set Rarity"
+          },
+          "set_rarity_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Rarity Code"
+          },
+          "set_price": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Price"
+          },
+          "card_image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Image Id"
+          },
+          "cardmarket_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cardmarket Url"
+          },
+          "one_source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "One Source"
+          },
+          "undo_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Undo Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_name",
+          "set_code",
+          "set_rarity"
+        ],
+        "title": "SavedPrinting"
       },
       "SavesOut": {
         "properties": {
@@ -46751,6 +50254,11 @@
             "type": "integer",
             "title": "Poor",
             "description": "How many of them are hard to read"
+          },
+          "scan_id": {
+            "type": "string",
+            "title": "Scan Id",
+            "description": "The one to show: the newest that is easy to read, else the newest"
           }
         },
         "type": "object",
@@ -46759,7 +50267,8 @@
           "rarity",
           "card_id",
           "scans",
-          "poor"
+          "poor",
+          "scan_id"
         ],
         "title": "ScanCount"
       },
@@ -49154,6 +52663,43 @@
         ],
         "title": "SetDetailResponse"
       },
+      "SetListChoices": {
+        "properties": {
+          "size": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "large",
+                  "small"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Size",
+            "description": "How large the covers are"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 40,
+                "pattern": "^-?[a-z_]+$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort",
+            "description": "Name of the order, with a minus for descending"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "SetListChoices"
+      },
       "SetPicturesRequest": {
         "properties": {
           "source": {
@@ -49172,6 +52718,84 @@
           "source"
         ],
         "title": "SetPicturesRequest"
+      },
+      "SetPreview": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/SetPreviewCard"
+            },
+            "type": "array",
+            "title": "Cards"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "code",
+          "date",
+          "cards"
+        ],
+        "title": "SetPreview"
+      },
+      "SetPreviewCard": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "set_rarity": {
+            "type": "string",
+            "title": "Set Rarity"
+          },
+          "is_new_card": {
+            "type": "boolean",
+            "title": "Is New Card"
+          },
+          "is_known": {
+            "type": "boolean",
+            "title": "Is Known"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "name",
+          "set_rarity",
+          "is_new_card",
+          "is_known"
+        ],
+        "title": "SetPreviewCard"
       },
       "SettingsResponse": {
         "properties": {
@@ -49348,6 +52972,24 @@
           "reason"
         ],
         "title": "SkippedAnswer"
+      },
+      "SkippedPrinting": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "set_rarity": {
+            "type": "string",
+            "title": "Set Rarity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "set_rarity"
+        ],
+        "title": "SkippedPrinting"
       },
       "SmallerDownload": {
         "properties": {
@@ -50176,6 +53818,21 @@
             ],
             "title": "Dividers"
           },
+          "renamed_dividers": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Renamed Dividers",
+            "description": "Old to new names of dividers whose cards go along; null takes the cards out of the divider"
+          },
           "image_path": {
             "anyOf": [
               {
@@ -50576,6 +54233,385 @@
           "same_in_pack"
         ],
         "title": "SuggestionOut"
+      },
+      "SyncEntry": {
+        "properties": {
+          "image_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Id"
+          },
+          "card_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Card Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "files": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Files"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          },
+          "printings": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/SyncPrinting"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Printings"
+          },
+          "konami_rarities": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Konami Rarities"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "SyncEntry"
+      },
+      "SyncFailure": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "file",
+          "error"
+        ],
+        "title": "SyncFailure"
+      },
+      "SyncImages": {
+        "properties": {
+          "by_source": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Source"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing"
+          },
+          "ambiguous": {
+            "type": "integer",
+            "title": "Ambiguous"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "local_only": {
+            "type": "integer",
+            "title": "Local Only"
+          },
+          "replace": {
+            "type": "integer",
+            "title": "Replace"
+          },
+          "present_files": {
+            "type": "integer",
+            "title": "Present Files"
+          },
+          "files_to_fetch": {
+            "type": "integer",
+            "title": "Files To Fetch"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "by_source",
+          "missing",
+          "ambiguous",
+          "pending",
+          "local_only",
+          "replace",
+          "present_files",
+          "files_to_fetch"
+        ],
+        "title": "SyncImages"
+      },
+      "SyncPrinting": {
+        "properties": {
+          "set_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Set Code"
+          },
+          "rarity": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rarity"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "SyncPrinting"
+      },
+      "SyncPrintings": {
+        "properties": {
+          "by_source": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Source"
+          },
+          "missing": {
+            "type": "integer",
+            "title": "Missing"
+          },
+          "ambiguous": {
+            "type": "integer",
+            "title": "Ambiguous"
+          },
+          "pending": {
+            "type": "integer",
+            "title": "Pending"
+          },
+          "local_only": {
+            "type": "integer",
+            "title": "Local Only"
+          },
+          "art_mismatch": {
+            "type": "integer",
+            "title": "Art Mismatch",
+            "default": 0
+          },
+          "unverified": {
+            "type": "integer",
+            "title": "Unverified",
+            "default": 0
+          },
+          "unmatched": {
+            "type": "integer",
+            "title": "Unmatched",
+            "default": 0
+          },
+          "missing_reasons": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Missing Reasons",
+            "default": {}
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "by_source",
+          "missing",
+          "ambiguous",
+          "pending",
+          "local_only"
+        ],
+        "title": "SyncPrintings"
+      },
+      "SyncReport": {
+        "properties": {
+          "dry_run": {
+            "type": "boolean",
+            "title": "Dry Run"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "images": {
+            "$ref": "#/components/schemas/SyncImages"
+          },
+          "printings": {
+            "$ref": "#/components/schemas/SyncPrintings"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Missing",
+            "default": []
+          },
+          "ambiguous": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Ambiguous",
+            "default": []
+          },
+          "pending": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Pending",
+            "default": []
+          },
+          "local_only": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Local Only",
+            "default": []
+          },
+          "printings_art_mismatch": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Printings Art Mismatch",
+            "default": []
+          },
+          "printings_unmatched": {
+            "items": {
+              "$ref": "#/components/schemas/SyncEntry"
+            },
+            "type": "array",
+            "title": "Printings Unmatched",
+            "default": []
+          },
+          "failed": {
+            "items": {
+              "$ref": "#/components/schemas/SyncFailure"
+            },
+            "type": "array",
+            "title": "Failed",
+            "default": []
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "dry_run",
+          "images",
+          "printings"
+        ],
+        "title": "SyncReport"
+      },
+      "SyncState": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State",
+            "description": "idle, running, finished, cancelled or failed"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "SyncState"
       },
       "TakeOutInput": {
         "properties": {
@@ -52085,6 +56121,40 @@
         ],
         "title": "Vocabulary"
       },
+      "WaitingImport": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Filename"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "rows"
+        ],
+        "title": "WaitingImport"
+      },
       "WaitingPicture": {
         "properties": {
           "capture_id": {
@@ -52191,6 +56261,24 @@
           "quantity"
         ],
         "title": "SourceOut"
+      },
+      "src__api__models__PrintingChoice": {
+        "properties": {
+          "set_code": {
+            "type": "string",
+            "title": "Set Code"
+          },
+          "set_rarity": {
+            "type": "string",
+            "title": "Set Rarity"
+          }
+        },
+        "type": "object",
+        "required": [
+          "set_code",
+          "set_rarity"
+        ],
+        "title": "PrintingChoice"
       },
       "src__api__models_app__PriceVersion": {
         "properties": {
@@ -52532,6 +56620,25 @@
           "version"
         ],
         "title": "PriceVersion"
+      },
+      "src__services__import_drafts__service__PrintingChoice": {
+        "properties": {
+          "card_id": {
+            "type": "integer",
+            "title": "Card Id"
+          },
+          "variant_id": {
+            "type": "string",
+            "title": "Variant Id"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "card_id",
+          "variant_id"
+        ],
+        "title": "PrintingChoice"
       }
     },
     "securitySchemes": {

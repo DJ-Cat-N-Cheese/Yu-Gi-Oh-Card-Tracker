@@ -313,12 +313,15 @@ def api(tmp_path, monkeypatch, svc):
     from src.api import auth_routes, routes_catalog
     from src.services import auth_middleware, banlist_service as banlist_module
     from src.services.api_key_service import ApiKeyService, FailedAttemptLimiter
+    from src.services.catalog_printings import PrintingStore
+    from src.services.catalog_updates import CatalogUpdates
 
     key_service = ApiKeyService(tmp_path / "api_keys.json")
     monkeypatch.setattr(auth_middleware, "api_key_service", key_service)
     monkeypatch.setattr(auth_routes, "api_key_service", key_service)
     monkeypatch.setattr(auth_middleware, "api_key_auth_limiter", FailedAttemptLimiter(max_failures=50))
     monkeypatch.setattr(routes_catalog, "ygo_service", svc)
+    monkeypatch.setattr(routes_catalog.updates, "catalog_updates", CatalogUpdates(None, svc, PrintingStore(str(tmp_path / "catalog")), lambda: ""))
     monkeypatch.setattr(banlist_module, "BANLIST_DIR", str(tmp_path / "banlists"))
     (tmp_path / "banlists").mkdir()
 
@@ -338,6 +341,7 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/cards", {"name": "X", "type": "Spell Card"}),
     ("PATCH", "/api/v1/db/cards/1", {"desc": "x"}),
     ("DELETE", "/api/v1/db/cards/1", None),
+    ("POST", "/api/v1/db/cards/1/undo", {"changed": {"desc": "x"}, "before": {"desc": "y"}, "corrected": []}),
     ("POST", "/api/v1/db/cards/1/variants", {"set_code": "A-1", "set_rarity": "Common"}),
     ("PATCH", "/api/v1/db/cards/1/variants/v", {"set_rarity": "Common"}),
     ("DELETE", "/api/v1/db/cards/1/variants/v", None),
@@ -349,7 +353,11 @@ ADMIN_CALLS = [
     ("POST", "/api/v1/db/overlay/migration", None),
     ("POST", "/api/v1/db/overlay/migration/possible-deletions", {"action": "apply"}),
     ("GET", "/api/v1/db/overlay/migration/report", None),
+    ("GET", "/api/v1/db/overlay/migration/possible-deletions", None),
     ("DELETE", "/api/v1/db/cards/1/edits", None),
+    ("POST", "/api/v1/db/edits/ce-0/undo", None),
+    ("POST", "/api/v1/db/cards/1/pictures", None),
+    ("POST", "/api/v1/db/cards/1/artwork", {"variant_ids": ["v"], "image_id": 1}),
     ("POST", "/api/v1/db/update/check", {"max_requests": 0, "wait": True}),
     ("POST", "/api/v1/db/update/apply", {"dry_run": True}),
     ("POST", "/api/v1/db/update/undo", {}),
@@ -358,6 +366,7 @@ ADMIN_CALLS = [
 ]
 READ_CALLS = [
     ("GET", "/api/v1/db/overlay"), ("GET", "/api/v1/db/overlay/summary"), ("GET", "/api/v1/db/overlay/baked"), ("GET", "/api/v1/db/overlay/migration"),
+    ("GET", "/api/v1/db/edits"), ("GET", "/api/v1/db/cards/1/entry"),
     ("GET", "/api/v1/banlists"), ("GET", "/api/v1/banlists/TCG"),
     ("GET", "/api/v1/db/update"), ("GET", "/api/v1/db/update/items"), ("GET", "/api/v1/db/duplicates"),
 ]
@@ -365,7 +374,7 @@ READ_CALLS = [
 
 def _template(path: str) -> str:
     for concrete, template in (("/cards/1", "/cards/{card_id}"), ("/variants/v", "/variants/{variant_id}"),
-                               ("/sets/LOB", "/sets/{prefix}"), ("/banlists/TCG", "/banlists/{name}")):
+                               ("/sets/LOB", "/sets/{prefix}"), ("/edits/ce-0", "/edits/{edit_id}"), ("/banlists/TCG", "/banlists/{name}")):
         path = path.replace(concrete, template)
     return path
 
@@ -627,3 +636,17 @@ def test_preview_correction_requires_verified_passcode_code_and_placeholder():
     assert [[v.set_rarity for v in c.card_sets] for c in parsed] == [
         ["Ultra Rare", "Secret Rare", "New", "New"], ["New"], ["Ultra Rare"]]
     assert bear["card_sets"][0]["set_rarity"] == "New"
+
+
+def test_a_card_edit_can_be_taken_back(api):
+    h, c = _h(api.keys["admin"]), api.client
+    local = lambda: api.svc.get_overlay()["languages"].get("en", {}).get("cards", {}).get("1", {}).get("fields", {})  # noqa: E731
+    first = c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "One"}).json()
+    second = c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "Two", "atk": 7}).json()
+    assert c.patch("/api/v1/db/cards/1", headers=h, json={"desc": "Two"}).json()["undo"] is None
+    late = c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"])
+    assert late.status_code == 409 and "corrected again" in late.json()["detail"]
+    back = c.post("/api/v1/db/cards/1/undo", headers=h, json=second["undo"]).json()
+    assert back["desc"] == "One" and local() == {"desc": "One"}  # it was a correction before, the attack was not
+    assert c.post("/api/v1/db/cards/1/undo", headers=h, json=first["undo"]).json()["desc"] == "Original text."
+    assert local() == {} and _cards(api.svc)[1].desc == "Original text."

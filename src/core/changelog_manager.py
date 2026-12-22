@@ -48,12 +48,13 @@ class ChangelogManager:
         return self._write_entry(collection_name, entry)
 
     def log_batch_change(self, collection_name: str, description: str, changes: List[Dict[str, Any]],
-                         operation_id: Optional[str] = None):
+                         operation_id: Optional[str] = None, storages: Optional[List[Dict[str, Any]]] = None):
         """
         Logs a batch of changes as a single transaction.
         changes: List of dicts, each containing {'action':..., 'quantity':..., 'card_data':...}
         operation_id: the change is one part of this operation (``src.services.operations``),
                       which also changed other stores and is undone as a whole
+        storages: storages it made, changed or removed (``src.services.undo_service.storage_changes``)
         """
         return self._write_entry(collection_name, {
             "action": "BATCH",
@@ -61,6 +62,7 @@ class ChangelogManager:
             "changes": changes,
             "type": "batch",
             **({"operation_id": operation_id} if operation_id else {}),
+            **({"storages": storages} if storages else {}),
         }, raise_errors=operation_id is not None)  # the operation tries again
 
     def _write_entry(self, collection_name: str, entry_data: Dict[str, Any], raise_errors: bool = False) -> int:
@@ -127,6 +129,50 @@ class ChangelogManager:
             logger.error(f"Error loading history for {collection_name}: {e}")
 
         return history
+
+    def last_changes(self, collection_name: str) -> Dict[str, Dict[Any, float]]:
+        """When each card and each printing (by ``variant_id``) was changed last, without what was undone."""
+        cards: Dict[Any, float] = {}
+        printings: Dict[Any, float] = {}
+        for entry in self.load_history(collection_name):
+            at = entry.get('timestamp') or 0
+            for change in entry.get('changes', []) if entry.get('type') == 'batch' else [entry]:
+                data = change.get('card_data') or {}
+                for times, name in ((cards, data.get('card_id')), (printings, data.get('variant_id'))):
+                    if name is not None:
+                        times[name] = max(times.get(name, 0), at)
+        return {"cards": cards, "printings": printings}
+
+    def added_since(self, collection_name: str, since: float) -> List[Dict[str, Any]]:
+        """Copies that came in since then, per printing, the latest first. Moving, editing or another printing for the
+        same card adds nothing, and what was removed again or undone does not count."""
+        added: Dict[Any, Dict[str, Any]] = {}
+        for entry in self.load_history(collection_name):
+            at = entry.get('timestamp') or 0
+            if at < since:
+                continue
+            nets: Dict[Any, Dict[Any, int]] = {}
+            for change in entry.get('changes', []) if entry.get('type') == 'batch' else [entry]:
+                data, sign = change.get('card_data') or {}, {'ADD': 1, 'REMOVE': -1}.get(change.get('action'), 0)
+                if sign and data.get('card_id') is not None and data.get('variant_id') is not None:
+                    card = nets.setdefault(data['card_id'], {})
+                    card[data['variant_id']] = card.get(data['variant_id'], 0) + sign * int(change.get('quantity') or 0)
+            for card_id, printings in nets.items():
+                left = sum(printings.values())  # 0: the same copies, elsewhere or as another printing
+                for variant_id, net in printings.items():
+                    if net * left <= 0:
+                        continue
+                    count = max(-abs(left), min(abs(left), net))
+                    left -= count
+                    copies = added.get(variant_id, {}).get("copies", 0) + count
+                    if copies <= 0:
+                        added.pop(variant_id, None)
+                    elif count > 0:
+                        added.pop(variant_id, None)  # again at the end
+                        added[variant_id] = {"card_id": card_id, "variant_id": variant_id, "copies": copies, "at": at}
+                    else:
+                        added[variant_id]["copies"] = copies
+        return list(reversed(added.values()))
 
     def load_history(self, collection_name: str) -> List[Dict[str, Any]]:
         """The effective changes: every logged change that has not been undone.

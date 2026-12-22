@@ -57,13 +57,16 @@ async def _change(method: Any, *args: Any, **kwargs: Any) -> Any:
 def _counts(scans: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     names = tuple(ExactPrinting.model_fields)
     total, poor = Counter(), Counter()
+    shown: Dict[Any, Dict[str, Any]] = {}  # the scans come newest first
     for scan in scans:
         # Scans of sold copies belong to the history, not to what is in the collection.
         if scan["state"] == "assigned" and not (scan["link"] and scan["link"]["gone_at"]):
             key = (scan["card_id"], *(scan["printing"].get(name) for name in names))
             total[key] += 1
             poor[key] += scan["quality"] == "poor"
-    return [{**dict(zip(("card_id", *names), key)), "scans": count, "poor": poor[key]} for key, count in total.items()]
+            if key not in shown or (shown[key]["quality"] == "poor" and scan["quality"] != "poor"):
+                shown[key] = scan
+    return [{**dict(zip(("card_id", *names), key)), "scans": count, "poor": poor[key], "scan_id": shown[key]["scan_id"]} for key, count in total.items()]
 
 
 @router.get("/card-pictures", response_model=PictureOverview)

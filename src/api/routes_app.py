@@ -24,14 +24,14 @@ from src.core import vocabulary
 from src.core.persistence import revision_of
 from src.core.utils import REGION_TO_LANGUAGE_MAP
 from src.services import app_data, preferences, scanner
-from src.services.pricing_service import pricing_service
 from src.services.scanner.catalog_print import LIMITED_EDITION_CODES
 from src.services.search_service import search_service
+from src.services.updates import shown_prices
 from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
 router = make_router("app")
-data = app_data.AppData(ygo_service, pricing_service)
+data = app_data.AppData(ygo_service, shown_prices)
 
 IMMUTABLE = {"Cache-Control": "private, max-age=31536000, immutable"}
 VERSION = Path(..., pattern="^[0-9a-f]{16}$", description="From `/app/manifest`")
@@ -85,7 +85,7 @@ async def get_manifest(response: Response) -> Any:
                             "server to the internet and try again.", "no_catalog") from error
     return {
         "server_id": app_data.SERVER_ID,
-        "catalog": {"version": catalog.version, "cards": len(catalog.card_ids), "printings": len(catalog.variants),
+        "catalog": {"version": catalog.version, "cards": len(catalog.card_ids), "printings": len(catalog.printing_refs),
                     "languages": data.text_languages()},
         "prices": {"version": prices.version},
         "vocabulary": _vocabulary().version,

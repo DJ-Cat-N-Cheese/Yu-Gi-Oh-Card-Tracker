@@ -131,7 +131,7 @@ class PriceBook:
         return os.path.join(self.archive.directory, "current.json.gz")
 
     @staticmethod
-    def _stamp(path: str) -> Optional[int]:
+    def changed_at(path: str) -> Optional[int]:
         try:
             return os.stat(path).st_mtime_ns
         except OSError:
@@ -188,11 +188,11 @@ class PriceBook:
     def signature(self, catalog: Any) -> str:
         """Changes when the values have to be calculated again."""
         days = {source: self.archive.collected(source) for source in ("cardmarket", "tcgplayer")}
-        parts = [price_rule.RULE, LINKS_VERSION, CURRENT_VERSION, catalog, self._stamp(self.recorded_path),
-                 self._stamp(self.history().path), self.today().isoformat(),  # prices grow too old without any new file
-                 *([len(d), self._stamp(self.archive.path(source, d[-1]))] for source, d in days.items() if d),
-                 self._stamp(self.archive.rates_path),
-                 *(self._stamp(self.sources.document_path(n)) for n in ("cardmarket_singles", "cardmarket_sealed", "tcgplayer_products"))]
+        parts = [price_rule.RULE, LINKS_VERSION, CURRENT_VERSION, catalog, self.changed_at(self.recorded_path),
+                 self.changed_at(self.history().path), self.today().isoformat(),  # prices grow too old without any new file
+                 *([len(d), self.changed_at(self.archive.path(source, d[-1]))] for source, d in days.items() if d),
+                 self.changed_at(self.archive.rates_path),
+                 *(self.changed_at(self.sources.document_path(n)) for n in ("cardmarket_singles", "cardmarket_sealed", "tcgplayer_products"))]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
 
     def build(self, cards: Iterable[Any], signature: str, owned: Iterable[CardRef] = (),
@@ -203,7 +203,7 @@ class PriceBook:
         self.series.catch_up(check)
         self._build_links(cards, check)  # its product lists are gone from memory before the values are calculated
         return self._build_current(signature, owned, self._recorded_printings([
-            ref for ref in (*_references(cards), *owned) if not rarities.is_junk(ref.rarity)]), check)
+            ref for ref in (*references(cards), *owned) if not rarities.is_junk(ref.rarity)]), check)
 
     def _build_links(self, cards: Iterable[Any], check: Check) -> None:
         # One list after the other: each is large as Python objects and only needed for its own step.
@@ -289,7 +289,7 @@ class PriceBook:
 
     def current(self) -> Optional[Dict[str, Any]]:
         with self._lock:
-            stamp = self._stamp(self.current_path)
+            stamp = self.changed_at(self.current_path)
             if stamp is None:
                 return None
             if self._current is None or self._current[0] != stamp:
@@ -363,7 +363,7 @@ class PriceBook:
 
     def _link_index(self) -> Dict[str, Any]:
         with self._lock:
-            stamp = self._stamp(self.links_path)
+            stamp = self.changed_at(self.links_path)
             if self._links is None or self._links[0] != stamp:
                 document = self._load(self.links_path) or {"printings": [], "sealed": []}
                 cards: Dict[int, List[Tuple[str, str, Products]]] = {}
@@ -391,7 +391,7 @@ class PriceBook:
         return found
 
     def _recorded_links(self) -> Dict[str, Dict[str, Any]]:
-        stamp = self._stamp(self.recorded_path)
+        stamp = self.changed_at(self.recorded_path)
         cached = self._recorded
         if cached is None or cached[0] != stamp:
             cached = self._recorded = (stamp, self.recorded())
@@ -475,6 +475,10 @@ class PriceBook:
     def _or_stated(self, value: Value, item: Any, day: str) -> Value:
         return value if value.price.value is not None and value.confirmed else self._stated_price(item, day) or value
 
+    def stated(self, ref: CardRef) -> Optional[Value]:
+        """The price somebody recorded for this printing, if it is recent enough to be used."""
+        return self._stated_price(ref, self.today().isoformat())
+
     def _recorded_printings(self, references: Iterable[CardRef]) -> Dict[Printing, CardRef]:
         """The printings somebody recorded a price for, as the bulk file names them (without the picture)."""
         known = self._recorded_items()
@@ -505,7 +509,7 @@ class PriceBook:
         store = self.history()
         everything = store.series()
         with self._lock:
-            mark = (id(everything), self._stamp(store.path), len(everything))
+            mark = (id(everything), self.changed_at(store.path), len(everything))
             if self._recorded_index is None or self._recorded_index[0] != mark:
                 index: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
                 for series in list(everything.values()):
@@ -620,8 +624,8 @@ class PriceBook:
 
     def revision(self) -> str:
         """Changes when any chart may have changed."""
-        parts = [price_rule.RULE, self.series.revision(), self._stamp(self.links_path), self._stamp(self.recorded_path),
-                 self._stamp(self.archive.rates_path), self._stamp(self.history().path)]
+        parts = [price_rule.RULE, self.series.revision(), self.changed_at(self.links_path), self.changed_at(self.recorded_path),
+                 self.changed_at(self.archive.rates_path), self.changed_at(self.history().path)]
         return hashlib.sha256(json.dumps(parts).encode()).hexdigest()[:20]
 
 
@@ -644,7 +648,7 @@ def _point(day: str, value: Optional[float], low: Optional[float] = None, high: 
             "raw": money(raw), "rate": rate}
 
 
-def _references(cards: Iterable[Any]) -> Iterable[CardRef]:
+def references(cards: Iterable[Any]) -> Iterable[CardRef]:
     return (CardRef(int(card.id), p.set_code, p.set_rarity, p.image_id, p.variant_id or "") for card in cards for p in card.card_sets or [])
 
 

@@ -1,6 +1,7 @@
 """Storage and settings routes, and scope checks for every #571 route on main.app."""
 
 import json
+import os
 import re
 from types import SimpleNamespace
 
@@ -90,15 +91,16 @@ def test_storage_image_upload_is_sniffed_and_named_by_server(client, env, images
     missing = client.post("/api/v1/collections/main.json/storage/Nope/image", files={"file": ("x.png", PNG, "image/png")})
     assert missing.status_code == 404
     assert len(list(images.iterdir())) == 1
-    # Replacing an image deletes the old generated file (R1-04).
+    # A replaced image stays for undo, and goes when nothing has used it for 30 days.
     r = client.post("/api/v1/collections/main.json/storage/Binder A/image",
                     content=PNG + b"2", headers={"Content-Type": "image/png"})  # raw body works too
     assert r.status_code == 200, r.text
     second = r.json()["image_path"]
-    assert second != name and [p.name for p in images.iterdir()] == [second]
-    # Clearing it removes the file as well.
+    assert {p.name for p in images.iterdir()} == {name, second}
+    for file in images.iterdir():
+        os.utime(file, (0, 0))
     assert client.patch("/api/v1/collections/main.json/storage/Binder A", json={"image_path": None}).json()["image_path"] is None
-    assert list(images.iterdir()) == []
+    assert [p.name for p in images.iterdir()] == [second]
 
 
 def test_image_still_used_by_another_storage_is_kept(client, env, images):
@@ -214,6 +216,7 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
     ("DELETE", "/api/v1/collections/{filename}/cards/{card_id}"),
     ("GET", "/api/v1/db/cards"), ("GET", "/api/v1/db/cards/{card_id}"), ("GET", "/api/v1/db/sets"),
     ("GET", "/api/v1/db/sets/{set_code}"), ("POST", "/api/v1/db/import/set"), ("POST", "/api/v1/db/import/card"),
+    ("POST", "/api/v1/db/import/card/preview"), ("POST", "/api/v1/db/import/set/preview"),
     ("GET", "/api/v1/collections/{filename}/changelog"), ("GET", "/api/v1/history"),
     ("GET", "/api/v1/history/status"), ("GET", "/api/v1/history/{entry_id}/full"),
     ("GET", "/api/v1/history/{entry_id}"),
@@ -221,7 +224,12 @@ PRE_571_ROUTES = {  # covered by tests/test_api_keys.py since #581
 
 SCAN = "0" * 32
 ROUTES = [  # (method, path, minimum scope)
+    ("GET", "/api/v1/home", "read"),
+    ("GET", "/api/v1/collections/main.json/added", "read"),
+    ("GET", "/api/v1/add/decks", "read"),
+    ("GET", "/api/v1/add/decks/cards", "read"),
     ("GET", "/api/v1/collections/main.json/export", "read"),
+    ("GET", "/api/v1/collections/main.json/last-changes", "read"),
     ("PATCH", "/api/v1/collections/main.json", "write"),
     ("POST", "/api/v1/collections/main.json/rename", "write"),
     ("PATCH", "/api/v1/collections/main.json/entries", "write"),
@@ -322,6 +330,7 @@ ROUTES = [  # (method, path, minimum scope)
     ("POST", "/api/v1/updates/catalog/runs/{update_id}/undo", "admin"),
     ("GET", "/api/v1/updates/catalog/repair", "read"),
     ("POST", "/api/v1/updates/catalog/repair/answers", "admin"),
+    ("POST", "/api/v1/updates/catalog/answers/{answer_id}/undo", "admin"),
     ("GET", "/api/v1/updates/catalog/repairs", "read"),
     ("GET", "/api/v1/updates/catalog/repairs/{repair_id}", "read"),
     ("POST", "/api/v1/updates/catalog/repairs/{repair_id}/undo", "admin"),

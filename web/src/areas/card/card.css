@@ -15,12 +15,25 @@
 .card-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .card-text { max-width: 68ch; white-space: pre-line; }
 .card-copy-lines { display: grid; justify-items: start; gap: 4px; margin-top: 4px; }
+/* As high as a mark, also while the scans of a copy are not known yet. */
+.card-copy-lines .marks { min-height: 19px; }
 .card-copy-end { display: flex; align-items: center; justify-content: flex-end; gap: 4px 14px; position: relative; z-index: 1; font-weight: 600; }
 .card-copy-problem { padding-bottom: 12px; list-style: none; }
 .card-add { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .card-add-number { display: flex; align-items: center; justify-content: space-between; }
+.card-part { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
+.card-part > h2 + .small { margin-top: -8px; }
 .card-chart-waiting { min-height: 390px; }
 @media (max-width: 699px) {
+  .card-price { display: none; } /* stands beside the picture there */
   .card-art { width: 62%; margin: 0 auto; }
-  .card-copy-end { flex-direction: column; align-items: flex-end; }
 }
+/* By the room of the list, not of the page: beside the picture there is little on a tablet too. */
+.card-copies { container-type: inline-size; }
+@container (max-width: 560px) {
+  .card-copy-end { display: grid; grid-template-columns: 1fr auto; justify-items: end; gap: 2px 4px; }
+  .card-copy-end > .stepper { grid-row: 2; grid-column: 1 / -1; }
+}
+.card-add-other { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
+.card-where { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--mute); }
+.card-where b { color: var(--ink); }
