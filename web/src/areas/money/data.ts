@@ -141,7 +141,7 @@ async function ofEntry<T>(answer: Promise<T>): Promise<T> {
     throw new ApiError(404, { code: "item_changed", detail: GONE }, error.answersKey ? new Headers({ "Idempotency-Replayed": "true" }) : undefined);
   }
 }
-export const GONE = "This entry was deleted on another device.";
+export const GONE = "This entry was deleted in the meantime.";
 
 const MONEY = ["purchases", "sealed", "collections"] as const;
 

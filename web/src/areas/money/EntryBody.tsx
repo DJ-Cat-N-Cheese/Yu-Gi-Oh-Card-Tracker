@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { rateText, signOf } from "../../data/currency";
 import { money } from "../../data/money";
@@ -23,17 +23,22 @@ import { amount, copies, dayWords, isZero, lineWords, lookOf, number, REASONS, s
 const FIRST = 4;
 
 /** Everything about one entry: in the list, and on its own page. */
-export function EntryBody({ id, onGone }: { id: string; onGone: () => void }) {
+export function EntryBody({ id, onGone, onForm }: { id: string; onGone: () => void; onForm?: (open: boolean) => void }) {
   const { data, error, refetch } = useQuery(entryQuery(id));
-  if (data) return <Shown entry={data} gone={isGone(error)} onGone={onGone} />;
+  if (data) return <Shown entry={data} gone={isGone(error)} onGone={onGone} onForm={onForm} />;
   if (error) return <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This entry could not be loaded. {reasonOf(error)}</Note>;
   return <Loading lines={3} label="Loading the entry" />;
 }
 
 /** `gone`: deleted meanwhile. An open form stays until somebody has read that, with everything typed into it. */
-function Shown({ entry, gone, onGone }: { entry: EntryDetail; gone: boolean; onGone: () => void }) {
+function Shown({ entry, gone, onGone, onForm }: { entry: EntryDetail; gone: boolean; onGone: () => void; onForm: ((open: boolean) => void) | undefined }) {
   const [all, setAll] = useState(false);
   const [asks, setAsks] = useState<"edit" | "remove" | "arrived" | "report">();
+  const hasForm = asks !== undefined;
+  useEffect(() => {
+    onForm?.(hasForm);
+    return () => onForm?.(false);
+  }, [hasForm, onForm]);
   const remove = useRemove(entry, onGone);
   const close = () => setAsks(undefined);
   if (gone && asks === undefined) return <Note kind="warn" action={<Button small onClick={onGone}>OK</Button>}>{GONE}</Note>;

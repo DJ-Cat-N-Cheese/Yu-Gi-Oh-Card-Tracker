@@ -29,7 +29,8 @@ const WORDS: Record<Show, string> = { buy: "Bought", sell: "Sold", expense: "Exp
 export function Component() {
   const [params, setParams] = useSearchParams();
   const [typed, setTyped] = useAddressText();
-  const [open, setOpen] = useState<{ entry: Entry; at: number; of: string } | null>(null);
+  const [open, setOpen] = useState<{ entry: Entry; at: number } | null>(null);
+  const [hasForm, setHasForm] = useState(false);
   const [asks, setAsks] = useState<"add" | "date">();
   const client = useQueryClient();
   const show = SHOWS.find((one) => one === params.get("show")) ?? null;
@@ -47,8 +48,8 @@ export function Component() {
 
   const first = data?.pages.at(-1); // the newest figures
   const entries = data ? [...new Map(data.pages.flatMap((page) => page.entries).map((entry) => [entry.id, entry])).values()] : [];
-  // One that is open stays until it is closed, also if another device deleted it or it no longer matches: a form may be open in it.
-  const isAway = open !== null && data !== undefined && open.of === params.toString() && !entries.some(({ id }) => id === open.entry.id);
+  // With a form open in it, an entry stays until that is closed, also if another device deleted it.
+  const isAway = open !== null && hasForm && data !== undefined && !entries.some(({ id }) => id === open.entry.id);
   if (isAway) entries.splice(open.at, 0, open.entry);
   const counts = first?.counts;
   const isFiltered = show !== null || filter.platform !== null || filter.from !== null || filter.to !== null || filter.q !== "";
@@ -97,7 +98,7 @@ export function Component() {
       ) : (
         <div className="money-rows">
           <List label="Purchases and sales">
-            {entries.map((entry, at) => <EntryItem key={entry.id} entry={entry} open={open?.entry.id === entry.id} onToggle={() => setOpen(open?.entry.id === entry.id ? null : { entry, at, of: params.toString() })} />)}
+            {entries.map((entry, at) => <EntryItem key={entry.id} entry={entry} open={open?.entry.id === entry.id} onToggle={() => setOpen(open?.entry.id === entry.id ? null : { entry, at })} onForm={setHasForm} />)}
           </List>
           {error && <Note kind="bad" action={<Button small onClick={() => void refetch()}>Try again</Button>}>This may not be the newest state. {reasonOf(error)}</Note>}
           {hasNextPage && <div className="money-more money-flush"><Button look="quiet" busy={isFetchingNextPage} onClick={() => void fetchNextPage()}>Show {some(Math.min(50, first!.total - entries.length + (isAway ? 1 : 0)), "older entry", "older entries")}</Button></div>}
