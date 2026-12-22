@@ -114,8 +114,8 @@ function CardView({ library, card, file, isOld, problem }: { library: Library; c
     setCopy(undefined);
     go(id, true);
   };
-  // `?add=1`: from a list that names a card without a known printing, to add a copy with the code on it.
-  const [open, setOpen] = useState<Window | undefined>(() => (params.has("add") ? { is: "add", printing: undefined } : undefined));
+  // `?add=1`: from a list of cards that are missing. The window opens with the printing that was chosen there.
+  const [open, setOpen] = useState<Window | undefined>(() => (params.has("add") ? { is: "add", printing: chosen === undefined ? undefined : id } : undefined));
   const close = () => {
     setOpen(undefined);
     if (params.has("add")) {
