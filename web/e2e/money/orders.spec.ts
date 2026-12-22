@@ -82,6 +82,7 @@ test("the same order again brings its new dates, and never its cards", async ({ 
   const order = aside(page);
   await expect(order.getByText(/New in this document: sent 6 November 2026, 17:30; arrived 9 November 2026, 12:10; tracking LX000000000DE/)).toBeVisible();
   if (isPhone(page)) await expect(page.getByText(`The order ${reference} is already recorded.`).filter({ visible: true }).last()).toBeInViewport();
+  await expect(order.getByText("The parcel has arrived")).toHaveCount(0);
   await order.getByRole("button", { name: "Add them to the order" }).click();
   await expect(page.getByText("The dates were added to the order.")).toBeVisible();
   await page.getByRole("link", { name: "Show the order" }).click();
@@ -120,7 +121,7 @@ test("sellers: from Purchases, joined only when asked, and back to their orders"
   await record(page, { ...base, date: "2026-11-05", counterparty: name, lines: [line(21, 1, null)] });
   await record(page, { ...base, date: "2025-01-06", counterparty: other, lines: [line(22, 1, "9.35")] });
   await page.reload();
-  await page.getByRole("main").getByRole("link", { name: "Sellers" }).click();
+  await page.getByRole("link", { name: "Sellers", exact: true }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Sellers" })).toBeVisible();
   const own = page.getByRole("main").locator("tr, li").filter({ has: page.getByRole("link", { name, exact: true }) });
   await expect(own).toContainText(isPhone(page) ? "Days unknown" : "unknown");

@@ -121,9 +121,9 @@ test("a platform has one name, however it was written", () => {
   expect(["cardmarket", "card-market", "Card Market", "EBAY", "corner_shop", ""].map(platformName)).toEqual(["Cardmarket", "Cardmarket", "Cardmarket", "eBay", "Corner shop", ""]);
 });
 
+const words = (order: Parameters<typeof stepsOf>[0]) => stepsOf(order).map(({ at, words: missing }) => at ?? missing);
 test("the way of an order: not yet is only said while something is on its way and a document gave times", () => {
   const moments = { ordered: "2026-11-03T14:02", paid: "2026-11-04T09:15", sent: null, arrived: null, tracking: null, days_until_sent: null, days_in_transit: null };
-  const words = (entry: Parameters<typeof stepsOf>[0]) => stepsOf(entry).map(({ at, words: missing }) => at ?? missing);
   expect(words({ moments, on_the_way: 4 })).toEqual(["2026-11-03T14:02", "2026-11-04T09:15", "not yet", "not yet"]);
   expect(words({ moments, on_the_way: 0 })).toEqual(["2026-11-03T14:02", "2026-11-04T09:15", "unknown", "unknown"]);
   expect(words({ moments: { ...moments, ordered: "2026-11-03", paid: null }, on_the_way: 4 })).toEqual(["2026-11-03", "unknown", "unknown", "not yet"]);

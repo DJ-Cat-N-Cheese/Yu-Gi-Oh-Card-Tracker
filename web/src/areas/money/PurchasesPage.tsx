@@ -64,7 +64,7 @@ export function Component() {
     <Page
       title="Purchases and sales" isOld={isPlaceholderData}
       intro={first && <Figures totals={first.totals} />}
-      actions={<div className="money-actions"><ButtonLink to="/money/sellers"><Icon name="list" />Sellers</ButtonLink><ButtonLink to="/import"><Icon name="file" />Import order</ButtonLink>{add}</div>}
+      actions={<div className="money-actions"><ButtonLink to="/import"><Icon name="file" />Import order</ButtonLink>{add}</div>}
     >
       <Banners />
       <OldOrdersNote count={counts?.not_moved ?? 0} />

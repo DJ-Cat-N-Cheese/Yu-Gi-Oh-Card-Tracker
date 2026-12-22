@@ -107,7 +107,7 @@ function OrderPage({ draft, library, save }: WithSave) {
   const { order, money } = draft;
   const sum = (value: string) => amount(value, money.currency);
   const lost = Number(money.not_received) > 0;
-  const unread = draft.counts.unread ?? 0;
+  const hasNews = order.duplicate_of !== null && Object.keys(order.new_dates).length > 0 && draft.options.record_purchase; // only its dates are added
   const aside = useRef<HTMLElement>(null);
   const where = useRef<HTMLDivElement>(null);
   const goToReason = () => {
@@ -126,15 +126,15 @@ function OrderPage({ draft, library, save }: WithSave) {
             Boolean(order.moments.tracking) && ["Tracking", order.moments.tracking],
             ["Articles", sum(money.articles)],
             ["Postage and fees", sum(money.extras)],
-            ["Paid", <b key="paid">{sum(money.total)}</b>],
+            ["Total", <b key="paid">{sum(money.total)}</b>],
             Number(money.refunded) > 0 && ["Money back", sum(money.refunded)],
             money.rows_without_price > 0 && ["Without a price", some(money.rows_without_price, "row")],
           ]} />
-          {order.adds_up === false && <Note kind="warn" action={unread > 0 && <ButtonLink small to={`/import/${draft.id}/rows?part=unread`}>Show {unread === 1 ? "it" : "them"}</ButtonLink>}>The document says {order.difference && `${sum(order.difference.replace("-", ""))} ${order.difference.startsWith("-") ? "less" : "more"}`} than its lines. {unread > 0 ? `${some(unread, "line was", "lines were")} not read, so ${unread === 1 ? "its price is" : "their prices are"} missing.` : "Check them."}</Note>}
+          {order.adds_up === false && <Sums draft={draft} />}
           {draft.block_reason && (order.duplicate_of && draft.options.record_purchase ? <Duplicate draft={draft} /> : draft.block_reason.startsWith(AGAIN) && <Again draft={draft} />)}
           {draft.options.again && draft.options.mode === "add" && <Note kind="warn">The cards of this order are added a second time.</Note>}
           {lost && <Note kind="warn">Not received: {sum(money.not_received)} to claim back.</Note>}
-          <OrderKind draft={draft} />
+          {!hasNews && <OrderKind draft={draft} />}
           <SaveNotes draft={draft} save={save} />
           <div className="import-buttons import-buttons--order"><SaveButton draft={draft} save={save} wide /><Discard draft={draft} /></div>
           <Fold title={<>Where the cards go<small>{into ? collectionName(into) : "Choose a collection"}</small></>} open={!into}>
@@ -155,6 +155,18 @@ function OrderPage({ draft, library, save }: WithSave) {
         </div>}
       </div>
     </Page>
+  );
+}
+
+/** The lines and the totals of the document do not agree; a line that was not read is the likely reason. */
+function Sums({ draft: { id, order: { difference }, money, counts } }: { draft: Draft }) {
+  const unread = counts.unread ?? 0;
+  const off = Number(difference ?? 0);
+  const why = unread > 0 ? `${some(unread, "line was", "lines were")} not read, so ${unread === 1 ? "its price is" : "their prices are"} missing.` : off === 0 ? "Not every line has a price." : "Check them.";
+  return (
+    <Note kind="warn" action={unread > 0 && <ButtonLink small to={`/import/${id}/rows?part=unread`}>Show {unread === 1 ? "it" : "them"}</ButtonLink>}>
+      {off !== 0 && `The document says ${amount(`${Math.abs(off)}`, money.currency)} ${off < 0 ? "less" : "more"} than its lines. `}{why}
+    </Note>
   );
 }
 
