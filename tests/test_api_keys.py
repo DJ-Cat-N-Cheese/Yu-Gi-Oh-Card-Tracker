@@ -1,5 +1,6 @@
 import json
 import logging
+import re
 import stat
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
@@ -10,8 +11,11 @@ from fastapi.testclient import TestClient
 
 import main
 
+from starlette.websockets import WebSocketDisconnect
+
 from src import cli
 from src.api import auth_routes, common
+from src.api.auth import iter_routes
 from src.core.actor_context import (
     DEFAULT_ACTOR,
     Actor,
@@ -643,3 +647,52 @@ def test_api_key_create_and_revoke_are_in_the_history_with_the_admin_key_actor(a
     assert listing.status_code == 200 and listing.json()['total'] == 2
     assert api.client.get('/api/v1/history/status', headers=bearer(api.keys['read'])).status_code == 200
     assert api.client.get('/api/v1/history').status_code == 401
+
+
+SUGGEST_MAY = {
+    'GET /api/openapi.json', 'GET /api/v1/auth/me', 'GET /api/v1/collections', 'GET /api/v1/deck-folders', 'GET /api/v1/deck-proposals',
+    'GET /api/v1/deck-copies', 'GET /api/v1/decks', 'GET /api/v1/decks/tree', 'GET /api/v1/decks/{filename}',
+    'GET /api/v1/decks/{filename}/summary', 'GET /api/v1/decks/{filename}/pull-list', 'GET /api/v1/decks/{filename}/ownership',
+    'GET /api/v1/decks/{filename}/export', 'GET /api/v1/decks/{filename}/suggestions', 'GET /api/v1/db/cards', 'GET /api/v1/db/cards/{card_id}',
+    'GET /api/v1/db/sets', 'GET /api/v1/db/sets/{set_code}', 'GET /api/v1/banlists', 'GET /api/v1/banlists/{name}',
+    'POST /api/v1/decks/summary', 'POST /api/v1/decks/{filename}/suggestions', 'POST /api/v1/deck-proposals',
+}
+
+
+def test_a_key_that_suggests_reaches_nothing_else_of_all_routes(api, monkeypatch):
+    """Every route there is, also one that is added later: it has to be named here before such a key gets there."""
+    async def catalog(*_, **__):  # the real one would be fetched, and stay for the tests after this
+        return []
+
+    for name in ("load_card_database", "get_all_sets_info", "get_set_info", "get_set_cards"):
+        monkeypatch.setattr(common.ygo_service, name, catalog)
+
+    headers = bearer(api.service.create_key('assistant', 'suggest').key)
+    reached = set()
+    for route in iter_routes(main.app.router.routes):
+        path = getattr(route, 'path', '')
+        if not path.startswith(('/api', '/media')) or path == '/api/v1/session':
+            continue
+        for method in getattr(route, 'methods', None) or ():
+            address = re.sub(r'\{[^}]+\}', '1', path)
+            answer = api.client.request(method, address, headers=headers, json={} if method not in ('GET', 'HEAD') else None)
+            if answer.status_code != 403:
+                reached.add(f'{method} {path}')
+    assert {one for one in reached if not one.startswith('HEAD ')} == SUGGEST_MAY
+    assert {one.replace('HEAD ', 'GET ') for one in reached if one.startswith('HEAD ')} <= SUGGEST_MAY
+
+
+def test_a_key_that_suggests_opens_no_live_channel(api):
+    headers = bearer(api.service.create_key('assistant', 'suggest').key)
+    with pytest.raises(WebSocketDisconnect) as closed:
+        with api.client.websocket_connect('/api/v1/live', headers=headers):
+            pass
+    assert closed.value.code == 1008
+
+
+@pytest.mark.parametrize('path', ['/api/v1/decks/a/b/suggestions', '/api/v1/decks/a%2Fb/suggestions', '/api/v1/decks/a/suggestions/',
+                                  '/api/v1/decks/a/suggestions/1/apply', '/api/v1/decks/a/suggestions%0A', '//api/v1/deck-proposals',
+                                  '/api/v1/deck-proposals/1/apply', '/api/v1/undo'])
+def test_a_key_that_suggests_finds_no_way_around(api, path):
+    headers = bearer(api.service.create_key('assistant', 'suggest').key)
+    assert api.client.post(f'http://testserver{path}', headers=headers, json={}).status_code in (403, 404, 405)

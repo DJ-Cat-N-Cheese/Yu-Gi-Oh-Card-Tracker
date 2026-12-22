@@ -11,7 +11,7 @@ import { Dialog } from "../../ui/Dialog";
 import { LargePicture } from "../../ui/LargePicture";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
-import { ConnectDialog, sayDecided } from "./assistant";
+import { ConnectDialog, sayDecided, unlessDecided } from "./assistant";
 import { cardsCounted, changedDay, deckName, proposalsQuery } from "./data";
 import { SECTIONS } from "./deck";
 import { SECTION_NAMES } from "./DeckBoard";
@@ -21,6 +21,8 @@ const cardsIn = (proposal: Proposal, section: (typeof SECTIONS)[number]) => prop
 
 const counted = (cards: readonly number[]) => [...cards.reduce((all, card) => all.set(card, (all.get(card) ?? 0) + 1), new Map<number, number>())];
 
+const making = (id: string, folder: string, headers = {}) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/apply", { params: { path: { proposal_id: id } }, body: { folder }, headers }));
+const dismissing = (id: string, headers = {}) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/dismiss", { params: { path: { proposal_id: id } }, headers }));
 const bringBack = (id: string) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/undo", { params: { path: { proposal_id: id } } }));
 
 /** Whole decks that an assistant proposed, and how to get one. None is a deck before somebody says so. */
@@ -31,19 +33,19 @@ export function Proposals({ library, folder }: { library: Library | undefined; f
   const [connecting, setConnecting] = useState(false);
   const close = () => setShown(undefined);
   const make = useChange({
-    send: ({ id }: Proposal, once) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/apply", { params: { path: { proposal_id: id } }, body: { folder }, headers: once })),
+    send: ({ id }: Proposal, once) => unlessDecided(making(id, folder, once)),
     refreshes: ["decks"],
     onSaved: (done, { id }) => {
       close();
-      sayDecided(client, done ? `${deckName(done.deck.filename)} created` : "Deck created", () => bringBack(id));
+      if (done !== null) sayDecided(client, done ? `${deckName(done.deck.filename)} created` : "Deck created", () => bringBack(id), () => making(id, folder));
     },
   });
   const dismiss = useChange({
-    send: ({ id }: Proposal, once) => take(api.POST("/api/v1/deck-proposals/{proposal_id}/dismiss", { params: { path: { proposal_id: id } }, headers: once })),
+    send: ({ id }: Proposal, once) => unlessDecided(dismissing(id, once)),
     refreshes: ["decks"],
-    onSaved: (_, { id, name }) => {
+    onSaved: (done, { id, name }) => {
       close();
-      sayDecided(client, `${name} dismissed`, () => bringBack(id));
+      if (done !== null) sayDecided(client, `${name} dismissed`, () => bringBack(id), () => dismissing(id));
     },
   });
   const nameOf = (passcode: number) => {

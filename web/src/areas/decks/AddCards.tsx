@@ -2,6 +2,7 @@ import { useDeferredValue, useMemo, useState } from "react";
 
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { useServerHits } from "../../data/catalog";
+import { useChoice } from "../../data/choice";
 import type { Library } from "../../data/library";
 import { evaluate, rowPrice, type Sort, SORT_LABELS, sortBy, type SortKey } from "../../data/query/evaluate";
 import { activeFilters, EMPTY_FILTER, type Filter, FILTER_LABELS, filterOptions, type Range, resetFilters } from "../../data/query/filter";
@@ -15,6 +16,7 @@ import { Icon } from "../../ui/Icon";
 import { Link } from "../../ui/Link";
 import { Price } from "../../ui/Price";
 import { RangeField } from "../../ui/RangeField";
+import { useHinted } from "./cardFacts";
 import { type Cards, copies, type Look, type Section } from "./deck";
 import { type Limits, limitWord } from "./rules";
 
@@ -25,7 +27,27 @@ export interface AddSearch {
   filter: Filter;
   sort: Sort;
 }
-export const FIRST_SEARCH: AddSearch = { filter: { ...EMPTY_FILTER, owned: "owned" }, sort: sortBy("name") };
+/** The orders as they are remembered: `name`, or `-name` for the other way round. */
+const ORDERS = SORTED_BY.flatMap((key) => [key, `-${key}`]);
+const orderOf = ({ key, descending }: Sort): string => (descending === sortBy(key).descending ? key : `-${key}`);
+export function sortOf(order: string): Sort {
+  const sort = sortBy(order.replace(/^-/, "") as SortKey);
+  return order.startsWith("-") ? { ...sort, descending: !sort.descending } : sort;
+}
+
+/** The order and "Owned" hold for every deck, on every device. What is looked for starts anew. */
+export function useAddSearch(): [AddSearch, (next: AddSearch) => void] {
+  const [order, setOrder] = useChoice("deck_search.sort", "name", ORDERS);
+  const [owned, setOwned] = useChoice("deck_search.owned", true);
+  const [filter, setFilter] = useState<Filter>(EMPTY_FILTER);
+  const search = useMemo<AddSearch>(() => ({ filter: { ...filter, owned: owned ? "owned" : "all" }, sort: sortOf(order) }), [filter, owned, order]);
+  const change = (next: AddSearch) => {
+    setFilter(next.filter);
+    if (orderOf(next.sort) !== order) setOrder(orderOf(next.sort));
+    if ((next.filter.owned === "owned") !== owned) setOwned(next.filter.owned === "owned");
+  };
+  return [search, change];
+}
 
 interface AddCardsProps {
   library: Library;
@@ -43,11 +65,14 @@ interface AddCardsProps {
 }
 
 /** Finds cards and puts them into the deck. Enter takes the first one. */
-export function AddCards({ library, cards, look, limits, locked, counting, search: asked, onSearch, onAdd, drag }: AddCardsProps) {
+export function AddCards({ library, cards, look, limits, locked, counting, search: asked, onSearch: onAsk, onAdd, drag }: AddCardsProps) {
   const search = useMemo<AddSearch>(() => (counting ? asked : { ...asked, filter: { ...asked.filter, owned: "all" } }), [asked, counting]);
+  // Without counting nothing is owned, which is not a choice to remember.
+  const onSearch = (next: AddSearch) => onAsk(counting ? next : { ...next, filter: { ...next.filter, owned: asked.filter.owned } });
   const { filter, sort } = search;
   const [more, setMore] = useState({ for: filter, count: FIRST });
   const [choosing, setChoosing] = useState(false);
+  const hinted = useHinted();
   const text = useDeferredValue(filter.text);
   const serverHits = useServerHits(filter.text);
   const result = useMemo(
@@ -94,8 +119,8 @@ export function AddCards({ library, cards, look, limits, locked, counting, searc
           const points = limits.points?.(image);
           const inside = (lift: Record<string, unknown>) => (
             <>
-              <span className="decks-grab" {...lift} tabIndex={-1}><img src={cardPicture(image)} alt="" loading="lazy" draggable={false} /></span>
-              <span className="decks-found-text">
+              <span className="decks-grab" {...hinted(image)} {...lift} tabIndex={-1}><img src={cardPicture(image)} alt="" loading="lazy" draggable={false} /></span>
+              <span className="decks-found-text" {...hinted(image)}>
                 <Link to={cardAddress(library.cards.id[card]!)}>{name}</Link>
                 <small>
                   {counting && <><Icon name="copies" /><span className="sr">Owned: </span>{result.copies[row]} </>}<Price price={rowPrice(library, result, row)} narrow />

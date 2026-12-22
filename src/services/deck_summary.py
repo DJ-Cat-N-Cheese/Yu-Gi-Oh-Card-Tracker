@@ -160,24 +160,18 @@ def key_passcodes(main: Iterable[int], extra: Iterable[int], catalog: Catalog, c
     return [card["image_id"] for card in _key_cards(sections, passcodes, archetypes, cover, catalog)]
 
 
-def _automatic_text(sections: Mapping[str, List[int]], counts: Mapping[str, int], archetypes: List[Dict[str, Any]],
-                    catalog: Catalog) -> str:
-    """At most two sentences, built from the numbers only. Empty as long as there is too little to count."""
+def _automatic_text(sections: Mapping[str, List[int]], counts: Mapping[str, int], catalog: Catalog) -> str:
+    """At most two sentences, built from the numbers only: what the figures beside it (cards per section and kind, the
+    main archetype) do not say already. Often empty."""
     monsters = [card for card_id in sections["main"]
                 if (card := catalog.cards.get(card_id)) and vocabulary.card_kind(card.type) == "monster"]
     sentences: List[str] = []
     races = Counter(card.race for card in monsters if card.race).most_common(1)
     if races and len(monsters) >= 5 and races[0][1] * 2 > len(monsters):
         sentences.append(f"Mostly {races[0][0]} monsters, {races[0][1]} of {len(monsters)}.")
-    elif counts["main"] >= 5 and counts["spells"] > counts["monsters"]:
-        sentences.append("More spells than monsters.")
-    elif counts["main"] and (not archetypes or archetypes[0]["copies"] < MAIN_ARCHETYPE_FROM):
-        sentences.append(f"No archetype has more than {MAIN_ARCHETYPE_FROM - 1} cards.")
 
     high = sum(1 for card in monsters if (card.level or 0) >= 8)
-    if not sections["extra"] and counts["main"]:
-        sentences.append("No Extra Deck." if sections["side"] else "No Extra Deck and no Side Deck.")
-    elif high >= 5:
+    if high >= 5:
         sentences.append(f"{high} of level 8 or higher.")
     elif counts["extra"] >= 5:
         groups: Counter = Counter()
@@ -251,7 +245,7 @@ def summarize(deck: Deck, catalog: Catalog, *, ban_list: Optional[BanList] = Non
                          "spell_or_trap": chance(kinds["spell"] + kinds["trap"]), "hand_trap": chance(hand_trap_count)},
         "key_cards": _key_cards(sections, passcodes, archetypes, cover, catalog),
         "legality": _legality(deck, ban_list, catalog), "card_ids": list(needed),
-        "automatic_text": _automatic_text(sections, counts, archetypes, catalog),
+        "automatic_text": _automatic_text(sections, counts, catalog),
         "owned": None, "missing": [], "missing_cost": None, "value": None, "cards": None,
     }
 

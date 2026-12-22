@@ -13,7 +13,7 @@ Setup for Claude Code and Claude Desktop is in the README section "Agents (MCP s
 | Variable | Meaning |
 | --- | --- |
 | `OPENYUGI_URL` | Base URL of the OpenYuGi server (default `http://127.0.0.1:8080`) |
-| `OPENYUGI_API_KEY` | An API key (`oyk_...`). Required. Never logged or returned by a tool |
+| `OPENYUGI_API_KEY` | An API key (`oyk_...`). Required. For an assistant that only suggests, choose the scope `suggest`: it reads decks, the card catalog and how many copies you own (`deck_list`, `deck_get`, `deck_check`, `deck_free_copies`, `catalog_search_cards`, ...), sends with `deck_suggest` and `deck_propose`, and the server refuses every other tool. A `write` key can change decks itself. Never logged or returned by a tool |
 | `OPENYUGI_MCP_OUTPUT_DIR` | Optional. The only folder a tool may write to (`backup_export`, `images_get`). Unset: no tool writes files |
 
 ```bash

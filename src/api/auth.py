@@ -14,23 +14,43 @@ below ``write`` (so a router that forgets its dependency is never writable by a
 ``read`` key), and ``tests/test_api_keys.py`` fails if any ``/api`` route lacks
 a declared scope (:func:`unscoped_api_routes`).
 
+A key with the scope ``suggest`` is for an assistant that only suggests. It is no smaller ``write``: it may call
+exactly what stands in ``_SUGGEST_READS`` and ``_SUGGEST_SENDS``, whatever a route declares. The middleware refuses
+everything else, live channels and pictures included, and so do the dependencies here.
+
 A browser session is the single local owner and therefore has ``admin``.
 """
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Callable, Iterator
 
 from fastapi import Depends, HTTPException, Request, Security, status
+from starlette.requests import HTTPConnection
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from src.services.api_key_service import SCOPES, scope_allows
+from src.services.api_key_service import SCOPES, SUGGEST, scope_allows
 
 PRINCIPAL_STATE_ATTR = "openyugi_principal"
 # Attribute set on scope dependencies so route guards can be audited.
 SCOPE_MARKER = "openyugi_scope"
 READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
+# All that a key with the scope ``suggest`` may do: decks, the card catalog, ban lists, how many copies are owned and
+# free, the names of the collections to count from. Not the collections themselves, prices paid, history or settings.
+_SUGGEST_READS = re.compile(
+    r"/api/openapi\.json|/api/v1/(auth/me|collections|deck-folders|deck-proposals|deck-copies"
+    r"|decks(/[^/]+(/(summary|pull-list|ownership|export|suggestions))?)?|db/(cards|sets)(/[^/]+)?|banlists(/[^/]+)?)")
+_SUGGEST_SENDS = re.compile(r"/api/v1/(decks/summary|decks/[^/]+/suggestions|deck-proposals)")  # the first only counts
+
+
+def suggest_may(connection: HTTPConnection) -> bool:
+    method, path = connection.scope.get("method", ""), connection.scope["path"]
+    allowed = {"GET": _SUGGEST_READS, "HEAD": _SUGGEST_READS, "POST": _SUGGEST_SENDS}.get(method.upper())
+    return allowed is not None and allowed.fullmatch(path) is not None
+
 
 # Declares the bearer scheme in the OpenAPI document (Swagger "Authorize").
 # Validation itself happens in the middleware, so auto_error is off.
@@ -41,7 +61,7 @@ bearer_scheme = HTTPBearer(auto_error=False, description="OpenYuGi API key: `Aut
 class Principal:
     kind: str  # "user" (browser session) | "api_key"
     name: str
-    scope: str  # "read" | "write" | "admin"
+    scope: str  # one of ``SCOPES``
     key_id: str | None = None
     session_id: str | None = None
 
@@ -70,28 +90,24 @@ def require_scope(scope: str) -> Callable[..., Principal]:
     if scope not in SCOPES:
         raise ValueError(f"Unknown scope {scope!r}")
 
-    def dependency(principal: Principal = Depends(get_principal)) -> Principal:
-        if not scope_allows(principal.scope, scope):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail=f"Insufficient scope: requires '{scope}'",
-            )
-        return principal
+    def dependency(request: HTTPConnection, principal: Principal = Depends(get_principal)) -> Principal:
+        return _check(request, principal, scope)
 
     dependency.__name__ = f"require_scope_{scope}"
     setattr(dependency, SCOPE_MARKER, scope)
     return dependency
 
 
-_require_read = require_scope("read")
-_require_write = require_scope("write")
+def _check(request: HTTPConnection, principal: Principal, scope: str) -> Principal:
+    allowed = scope != "admin" and suggest_may(request) if principal.scope == SUGGEST else scope_allows(principal.scope, scope)
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=f"Insufficient scope: requires '{scope}'")
+    return principal
 
 
 def require_method_scope(request: Request, principal: Principal = Depends(get_principal)) -> Principal:
     """Default per-route rule: reads need ``read``, mutations need ``write``."""
-    if request.method.upper() in READ_METHODS:
-        return _require_read(principal)
-    return _require_write(principal)
+    return _check(request, principal, "read" if request.method.upper() in READ_METHODS else "write")
 
 
 setattr(require_method_scope, SCOPE_MARKER, "method")

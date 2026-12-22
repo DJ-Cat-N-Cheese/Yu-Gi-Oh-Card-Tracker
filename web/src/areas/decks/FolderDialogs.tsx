@@ -7,7 +7,7 @@ import { RadioList, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
-import { deckName, decksCounted, folderName, type Place, rememberFolder, sayDeleted } from "./data";
+import { deckName, decksCounted, folderName, otherFolders, type Place, sayDeleted } from "./data";
 import { FolderSelect, FormDialog } from "./DeckDialogs";
 import { folderColor, type FolderNode, folderPath, isInside, NO_FOLDER } from "./deckList";
 
@@ -38,7 +38,7 @@ export function FolderDialog({ folder, parent = NO_FOLDER, onClose, onSaved }: {
       const called = path.split("/").at(-1)!;
       onClose();
       if (saved?.undo_id) sayDone(client, !folder ? `${called} created` : folder.path === path ? `${called} changed` : `${folder.name} is now ${path}`, saved);
-      if (folder) rememberFolder(folder.path, path);
+      if (folder) otherFolders.remember(folder.path, path);
       onSaved(path);
     },
   });

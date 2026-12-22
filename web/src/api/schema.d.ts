@@ -5941,9 +5941,10 @@ export interface components {
             name: string;
             /**
              * Scope
+             * @description suggest: read decks and cards, send suggestions, nothing else
              * @enum {string}
              */
-            scope: "read" | "write" | "admin";
+            scope: "suggest" | "read" | "write" | "admin";
             /** Expires In Days */
             expires_in_days?: number | null;
         };
@@ -9197,6 +9198,29 @@ export interface components {
              * @description Why it cannot be undone
              */
             reason: string | null;
+            /**
+             * At
+             * @description Unix time
+             */
+            at: number;
+            /**
+             * By
+             * @description Name of the user or of the API key; empty: not known
+             * @default
+             */
+            by: string;
+            /**
+             * By Key
+             * @default false
+             */
+            by_key: boolean;
+            /**
+             * Source
+             * @description As in the history, such as `ui` or `mcp`
+             */
+            source?: string | null;
+            /** @description The cards before it */
+            before: components["schemas"]["DeckContent"];
         };
         /** DeckLegality */
         DeckLegality: {
@@ -9554,6 +9578,11 @@ export interface components {
              */
             suggestions: components["schemas"]["DeckSuggestion"][];
             deck: components["schemas"]["DeckPage"];
+            /**
+             * Undo Id
+             * @description After an undo that changed the deck: `operation_id` for `POST /undo`, which applies it again
+             */
+            undo_id?: string | null;
         };
         /** DeckSuggestionInput */
         DeckSuggestionInput: {

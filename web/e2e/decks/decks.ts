@@ -8,11 +8,14 @@ declare const process: { pid: number; env: Record<string, string | undefined> };
 let made = 0;
 /** 40 cards: 20 different ones, twice each. */
 export const MAIN = Array.from({ length: 40 }, (_, at) => 1001 + (at % 20));
-export const OWNED: TestCopy = { card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2, storage_location: "Oak Box" };
+export const OWNED: TestCopy & { storage_position: string } = { card_id: 1002, set_code: "DS12-EN002", rarity: "Super Rare", quantity: 2, storage_location: "Oak Box", storage_position: "P2-S7" };
 
 /** A folder with decks for this test alone; all tests share one server. */
 export async function ownDecks(page: Page, decks: readonly string[], main: readonly number[] = MAIN): Promise<string> {
-  await ownCollection(page, "Decks", [OWNED], ["Oak Box"]);
+  const file = await ownCollection(page, "Decks");
+  const path = `/collections/${encodeURIComponent(file)}`;
+  await change(page, "POST", `${path}/storage`, { name: "Oak Box", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 });
+  await change(page, "POST", `${path}/batch`, { operations: [{ op: "add", ...OWNED }] });
   const folder = `T${process.pid} ${test.info().project.name} ${made++}`;
   await change(page, "POST", "/deck-folders", { path: folder, color: "#5e86dc", description: "For the store" });
   for (const name of decks) await change(page, "POST", "/decks", { name, folder, main, extra: [], side: [1005] });

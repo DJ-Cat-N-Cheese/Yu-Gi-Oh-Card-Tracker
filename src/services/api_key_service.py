@@ -44,7 +44,10 @@ logger = logging.getLogger(__name__)
 API_KEYS_PATH = Path("data/api_keys.json")
 SCHEMA_VERSION = 1
 KEY_PREFIX = "oyk"
-SCOPES: tuple[str, ...] = ("read", "write", "admin")
+SCOPES: tuple[str, ...] = ("suggest", "read", "write", "admin")
+# Reads decks and cards and sends suggestions, nothing else: ``src/api/auth.py`` has the list of what it may call.
+# Every other scope covers it, and it covers none of them.
+SUGGEST = "suggest"
 MAX_KEY_NAME_LENGTH = 64
 MAX_EXPIRY_DAYS = 3650
 # Persist ``last_used_at`` at most this often per key to avoid a disk write per request.
@@ -52,7 +55,7 @@ LAST_USED_PERSIST_INTERVAL_SECONDS = 60
 
 
 def scope_allows(granted: str, required: str) -> bool:
-    """Return whether ``granted`` scope satisfies ``required`` (admin > write > read)."""
+    """Return whether ``granted`` scope satisfies ``required`` (admin > write > read > suggest)."""
     if granted not in SCOPES or required not in SCOPES:
         return False
     return SCOPES.index(granted) >= SCOPES.index(required)

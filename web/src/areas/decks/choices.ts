@@ -1,6 +1,9 @@
+import { useEffect, useEffectEvent } from "react";
+
+import { useChoice } from "../../data/choice";
 import { useOpenCollection } from "../../data/openCollection";
 import { usePreferences, useRememberChoice } from "../../data/preferences";
-import { ALL_COLLECTIONS, type CountFrom } from "./data";
+import { ALL_COLLECTIONS, type CountFrom, deckId, type Place } from "./data";
 
 /** The last choices for decks: the ban list for decks without one of their own, and where owned copies are counted. */
 export function useDeckChoices() {
@@ -18,4 +21,21 @@ export function useDeckChoices() {
     chooseList: (banlist: string | null) => remember({ decks: { banlist } }),
     chooseStorage: (storage: string | null) => remember({ decks: { storage } }),
   };
+}
+
+const LAST = "decks.last";
+const LONGEST = 200; // that is kept
+
+/** The one of `decks` that was open last, on any device. */
+export function useLastDeck<Item extends Place>(decks: readonly Item[]): Item | undefined {
+  const [last] = useChoice(LAST, "", decks.map(deckId));
+  return decks.find((deck) => deckId(deck) === last);
+}
+
+/** Remembers the deck of an open page. */
+export function useOpenedDeck(place: Place): void {
+  const remember = useRememberChoice();
+  const id = deckId(place);
+  const opened = useEffectEvent((deck: string) => deck.length <= LONGEST && remember({ choices: { [LAST]: deck } }));
+  useEffect(() => void opened(id), [id]);
 }

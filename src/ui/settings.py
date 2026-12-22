@@ -212,6 +212,7 @@ def settings_page() -> None:
 
 
 SCOPE_DESCRIPTIONS = {
+    'suggest': 'Read and suggest only: decks and cards; changes nothing',
     'read': 'read: GET only',
     'write': 'write: read + change collections',
     'admin': 'admin: write + delete collections, catalog, backup, settings, keys',
@@ -245,7 +246,7 @@ def api_keys_card() -> None:
                 'outlined maxlength=64'
             ).classes('grow min-w-[12rem]')
             key_scope = ui.select(
-                {scope: SCOPE_DESCRIPTIONS[scope] for scope in SCOPES}, label='Scope', value='read'
+                {scope: SCOPE_DESCRIPTIONS[scope] for scope in SCOPES}, label='Scope', value='suggest'
             ).props('outlined').classes('min-w-[16rem]')
             key_expiry = ui.select(EXPIRY_OPTIONS, label='Expires', value=0).props('outlined').classes('min-w-[8rem]')
             create_button = ui.button('Create key', icon='key').props('color=secondary').classes('self-center')

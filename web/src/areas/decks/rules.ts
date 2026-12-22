@@ -6,7 +6,7 @@ import type { BanListInfo, Summary } from "./data";
 type Problem = components["schemas"]["DeckProblem"];
 type Legality = Summary["legality"];
 
-const SECTION = { main: "Main Deck", extra: "Extra Deck", side: "Side Deck" } as const;
+export const SECTION = { main: "Main Deck", extra: "Extra Deck", side: "Side Deck" } as const;
 const some = (number: number, one: string, more = `${one}s`) => `${number} ${number === 1 ? one : more}`;
 
 /** `TCG, 19 Oct 2026` */

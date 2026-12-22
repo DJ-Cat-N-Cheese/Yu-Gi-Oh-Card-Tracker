@@ -2,7 +2,7 @@
 
 Each action writes one record into ``decks/.undo``: its parts, each with what was there before and after. Undo goes
 through the parts backwards with the functions that made them, so it is a change like any other: it is in the history,
-and later names of decks and folders are followed through the records. Cards that came or went are taken back also if
+it can be undone itself, which makes the first change again, and later names of decks and folders are followed through the records. Cards that came or went are taken back also if
 other cards changed since; everything else only if it is still as the action left it. All parts or none.
 
 Parts (``k`` is the kind; decks are named ``folder/name.ydk``, content is the file, byte by byte as latin-1):
@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from src.core import ydk
+from src.core.actor_context import get_current_actor
 from src.core.audit import audit
 from src.core.models import Deck
 from src.core.persistence import same_name
@@ -44,6 +45,8 @@ MAX_KEPT = 3000
 MAX_COPIES = 3
 SECTIONS = ("main", "extra", "side")
 FIELD_WORDS = {"favorite": "star", "cover_card_id": "cover", "tags": "tags", "notes": "notes", "format_label": "format", "banlist": "ban list"}  # as the user calls them
+
+_UNDONE, _AGAIN = "Undone: ", "Done again: "
 
 Part = Dict[str, Any]
 
@@ -64,6 +67,7 @@ class Operation:
     at: int = 0  # ns; later ones are greater
     undoes: Optional[str] = None
     parts: List[Part] = field(default_factory=list)
+    by: Dict[str, str] = field(default_factory=dict)  # who: kind, name and source; empty in old records
 
     def add(self, kind: str, **values: Any) -> None:
         self.parts.append({"k": kind, **values})
@@ -83,6 +87,15 @@ def _sections(content: str) -> Dict[str, List[int]]:
     return {name: list(found.get(name) or []) for name in SECTIONS}
 
 
+def _place(cards: Sequence[int], old: Sequence[int], at: int) -> int:
+    """Where the card ``old[at]`` belongs in ``cards``: behind its other copies, else behind the nearest card that lay
+    before it. ``placeOf`` in ``web/src/areas/decks/deck.ts`` does the same."""
+    for near in (old[at], *reversed(old[:at])):
+        if near in cards:
+            return len(cards) - list(reversed(cards)).index(near)
+    return 0 if set(old[at + 1:]) & set(cards) else len(cards)
+
+
 def cards_back(now: str, before: str, after: str) -> Optional[Dict[str, List[int]]]:
     """The cards of ``now`` without the step from ``before`` to ``after``; ``None`` if it does not fit any more."""
     current, old, new = _sections(now), _sections(before), _sections(after)
@@ -100,11 +113,20 @@ def cards_back(now: str, before: str, after: str) -> Optional[Dict[str, List[int
         for at, card in enumerate(old[name]):
             if gone[card] > 0:
                 gone[card] -= 1
-                current[name].insert(min(at, len(current[name])), card)
+                current[name].insert(_place(current[name], old[name], at), card)
     copies = Counter(card for cards in current.values() for card in cards)
     if not changed or any(count > max(MAX_COPIES, had[card]) for card, count in copies.items()):
         return None
     return current
+
+
+def _undone(records: Sequence[Operation]) -> Set[str]:
+    """What is taken back by now. An undo that was undone itself does not count any more. ``records``: oldest first."""
+    undone: Set[str] = set()
+    for one in reversed(records):
+        if one.undoes and one.id not in undone:
+            undone.add(one.undoes)
+    return undone
 
 
 class DeckUndo:
@@ -130,7 +152,8 @@ class DeckUndo:
             yield outer
             return
         with audit.batch() as event:
-            operation = Operation(event, summary)
+            actor = get_current_actor()
+            operation = Operation(event, summary, by={"kind": actor.kind, "name": actor.name, "source": actor.source})
             self._running.operation = operation
             try:
                 yield operation
@@ -145,7 +168,7 @@ class DeckUndo:
         number = 1 + sum(one.event == operation.event for one in records)
         operation.id = f"{PREFIX}{operation.event}-{number}"
         data = {"id": operation.id, "at": operation.at, "event": operation.event, "summary": operation.summary,
-                "undoes": operation.undoes, "parts": operation.parts}
+                "undoes": operation.undoes, "by": operation.by, "parts": operation.parts}
         try:
             os.makedirs(self.folder, exist_ok=True)
             name = f"{operation.id}.json"
@@ -178,7 +201,7 @@ class DeckUndo:
                     if raw["id"] != name[:-5]:
                         raise ValueError("another id")
                     self._records[name] = Operation(str(raw["event"]), str(raw["summary"]), raw["id"], int(raw["at"]), raw.get("undoes"),
-                                                    [dict(part) for part in raw["parts"]])
+                                                    [dict(part) for part in raw["parts"]], dict(raw.get("by") or {}))
                 except (OSError, ValueError, KeyError, TypeError) as exc:
                     logger.warning("The undo record %s cannot be read: %s", name, exc)
             return sorted(self._records.values(), key=lambda one: one.at)
@@ -195,21 +218,25 @@ class DeckUndo:
     def has(self, operation_id: str) -> bool:
         return any(one.id == operation_id for one in self._all())
 
+    def stands(self, operation_id: str) -> bool:
+        """It is known, and not taken back."""
+        return self.has(operation_id) and operation_id not in self.undone()
+
     def undone(self) -> Set[str]:
-        """The ids of everything that was taken back."""
-        return {one.undoes for one in self._all() if one.undoes}
+        """The ids of everything that is taken back by now."""
+        return _undone(self._all())
 
     def name_now(self, operation: Operation, key: str) -> str:
         """What a deck of an earlier action is called by now."""
         return self._now(key, operation, self._all())
 
     def is_undone(self, operation: Operation) -> bool:
-        return any(one.undoes == operation.id for one in self._all())
+        return operation.id in self.undone()
 
     def _back_from(self, key: str) -> Iterator[Operation]:
         """What was done to a deck and still stands, newest first, also under its earlier names."""
         records, name = self._all(), key
-        undone = {one.undoes for one in records}
+        undone = _undone(records)
         for one in reversed(records):
             touched, first = False, False
             for part in reversed(one.parts):
@@ -229,6 +256,11 @@ class DeckUndo:
         """The latest change of the cards of one deck, and of nothing else, that is not undone."""
         return next((one for one in self._back_from(key) if len(one.parts) == 1 and one.parts[0]["k"] == "cards"), None)
 
+    @staticmethod
+    def cards_before(operation: Operation) -> Dict[str, List[int]]:
+        """For a change of cards, see ``last_of_cards``."""
+        return _sections(operation.parts[0]["before"])
+
     def of_deck(self, key: str, limit: int) -> List[Operation]:
         return list(itertools.islice(self._back_from(key), limit))
 
@@ -243,10 +275,16 @@ class DeckUndo:
         kept = self.library.persistence.deleted_deck(restore_ids[0])  # deleted before there were records
         audit.record("deck", f"{kept['folder']}/{kept['filename']}", "undo", before={"restore_ids": list(restore_ids)}, summary=operation.summary)
 
-    def _undone(self, operation: Operation) -> Dict[str, str]:
+    def _undone(self, operation: Operation) -> Dict[str, Any]:
         """For the history: the event is undone only if nothing else of it is left."""
-        whole = all(one.id == operation.id or one.undoes or self.is_undone(one) for one in self.of_event(operation.event))
-        return {"operation_id": operation.id or "", **({"correlation_id": operation.event} if whole else {})}
+        undone = self.undone()
+        whole = all(one.id == operation.id or one.id in undone or (one.undoes and not operation.undoes) for one in self.of_event(operation.event))
+        said: Dict[str, Any] = {"operation_id": operation.id or "", **({"correlation_id": operation.event} if whole else {})}
+        known, earlier = {one.id: one for one in self._all()}, []  # what this was the undo of, and so on: they stand and are undone by turns
+        while operation.undoes in known:
+            operation = known[operation.undoes]
+            earlier.append(operation.event)
+        return {**said, **({"stand_again": earlier[::2], "undone_again": earlier[1::2]} if earlier else {})}
 
     @staticmethod
     def _now(name: str, since: Operation, records: Sequence[Operation], *, folder: bool = False) -> str:
@@ -265,8 +303,6 @@ class DeckUndo:
 
     def problem(self, operation: Operation) -> Optional[str]:
         """Why it cannot be undone, as a sentence without a full stop; ``None``: it can."""
-        if operation.undoes:
-            return "This was an undo. Make the change again if you want it back"
         if self.is_undone(operation):
             return "It was undone already"
         try:
@@ -285,7 +321,8 @@ class DeckUndo:
             if why:
                 raise CannotUndo(why)
             plan = self._plan(wanted)
-            with self.operation(f"Undone: {wanted.summary}") as done:
+            words = _UNDONE + wanted.summary if not wanted.undoes else _AGAIN + wanted.summary.removeprefix(_UNDONE)
+            with self.operation(words) as done:
                 done.undoes, done.at = wanted.id, sys.maxsize  # nothing is later than this one
                 try:
                     self._carry_out(plan)
@@ -295,7 +332,7 @@ class DeckUndo:
                         raise  # the disk
                     raise CannotUndo(str(exc)) from exc
                 kind, name = _named(wanted)
-                audit.record(kind, name, "undo", before=self._undone(wanted), summary=f"Undone: {wanted.summary}")
+                audit.record(kind, name, "undo", before=self._undone(wanted), summary=words)
             return done
 
     def _put_back(self, done: Operation) -> None:
@@ -383,11 +420,16 @@ class DeckUndo:
         folder = folder_now(part["folder"])
         if kind == "folder_gone":
             return {"k": "folder", "folder": folder, "style": part["style"]}
-        if not self.library.folder_exists(folder):
+        there = folder  # until the first steps back are done it may have the name that the same action gave it afterwards
+        if kind == "style":
+            for one in itertools.dropwhile(lambda one: one is not part, since.parts):
+                if one["k"] == "folder_place" and (there == one["before"] or there.startswith(one["before"] + "/")):
+                    there = one["after"] + there[len(one["before"]):]
+        if not self.library.folder_exists(there):
             raise CannotUndo(f"The folder {folder} is not there any more")
         if kind == "folder_new":
             return self._folder_away(part, since, folder, records)
-        if self.library.folder_style(folder) != part["after"]:
+        if self.library.folder_style(there) != part["after"]:
             raise CannotUndo(f"The folder {folder} was changed since")
         return {"k": "style", "folder": folder, "to": part["before"]}
 

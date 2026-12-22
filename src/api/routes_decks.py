@@ -182,7 +182,8 @@ def _last_change(folder: str, filename: str) -> Optional[DeckLastChange]:
     found = undo.last_of_cards(key)
     if found is None or found.id is None or library.content(key) != found.parts[0]["after"]:  # changed another way since
         return None
-    return DeckLastChange(undo_id=found.id, summary=found.summary, reason=undo.problem(found))
+    by = {"by": found.by.get("name", ""), "by_key": found.by.get("kind") == "api_key", "source": found.by.get("source")} if found.by else {}
+    return DeckLastChange(undo_id=found.id, summary=found.summary, reason=undo.problem(found), at=found.at / 1e9, before=undo.cards_before(found), **by)
 
 
 async def _entry(folder: str, filename: str) -> Any:
@@ -630,14 +631,14 @@ def _suggestion_list(folder: str, filename: str, catalog: deck_summary.Catalog) 
     return DeckSuggestionList(revision=deck._revision or "", suggestions=rows)
 
 
-async def _decide(folder: str, filename: str, func, *args) -> None:
+async def _decide(folder: str, filename: str, func, *args) -> Any:
     try:
-        await _io_bound(func, folder, filename, *args)
+        return await _io_bound(func, folder, filename, *args)
     except RevisionError as exc:
         current = await _detail(folder, filename, await _load(folder, filename)) if exc.current else None
         raise ApiError(status.HTTP_412_PRECONDITION_FAILED, "The deck was changed since you saw it", "revision_changed", current=current) from exc
     except deck_suggestions.DeckChangedSince as exc:
-        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "deck_changed") from exc
+        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "already_decided" if isinstance(exc, deck_suggestions.AlreadyDecided) else "deck_changed") from exc
     except deck_suggestions.TooMany as exc:
         raise ApiError(status.HTTP_409_CONFLICT, str(exc), "too_many_suggestions") from exc
     except (FileNotFoundError, FileExistsError, ValueError) as exc:
@@ -690,8 +691,9 @@ async def dismiss_deck_suggestion(filename: str, suggestion_id: str, folder: str
 async def undo_deck_suggestion(filename: str, suggestion_id: str, folder: str = FOLDER_QUERY) -> DeckSuggestionDone:
     """The suggestion is open again. If it was applied, the deck gets the cards it had before; 409 if it was changed since."""
     folder, filename = _deck_path(filename, folder)
-    await _decide(folder, filename, _suggestions().undo, suggestion_id)
-    return await _decided(folder, filename, await _catalog())
+    undo_id = await _decide(folder, filename, _suggestions().undo, suggestion_id)
+    done = await _decided(folder, filename, await _catalog())
+    return done.model_copy(update={"undo_id": undo_id})
 
 
 # --------------------------------------------------------------------------- whole new decks an assistant proposes
@@ -707,7 +709,7 @@ async def _on_proposals(func, *args) -> Any:
     except deck_proposals.ProposalsUnreadable as exc:
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
     except deck_suggestions.DeckChangedSince as exc:
-        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "deck_changed") from exc
+        raise ApiError(status.HTTP_409_CONFLICT, str(exc), "already_decided" if isinstance(exc, deck_suggestions.AlreadyDecided) else "deck_changed") from exc
     except deck_suggestions.TooMany as exc:
         raise ApiError(status.HTTP_409_CONFLICT, str(exc), "too_many_proposals") from exc
     except (FileNotFoundError, FileExistsError, ValueError) as exc:

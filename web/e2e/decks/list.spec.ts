@@ -112,6 +112,8 @@ test("tags, notes and the star are saved; a tag leads to its decks", async ({ pa
   await open(page, folder);
   await page.getByRole("button", { name: "Favourite: Lantern" }).click();
   await expect(page.getByRole("button", { name: "Favourite: Lantern" })).toHaveAttribute("aria-pressed", "true");
+  await page.locator(".toast").filter({ hasText: "Lantern is a favourite" }).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Favourite: Lantern" })).toHaveAttribute("aria-pressed", "false");
   await page.getByRole("button", { name: "More for Lantern" }).click();
   await page.getByRole("menuitem", { name: "Tags, cover, notes" }).click();
   const dialog = page.getByRole("dialog");
@@ -135,7 +137,7 @@ test("a folder is made, changed and deleted; its decks stay unless that is chose
   await dialog.getByRole("button", { name: "Delete folder" }).click();
   await expect(page.getByText(`${folder} and 1 deck deleted`, { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Undo", exact: true }).click();
-  await expect(page.getByText("Undone", { exact: true }).last()).toBeVisible();
+  await expect(page.getByText(`Undone: ${folder} and 1 deck deleted`).last()).toBeVisible();
   await expect(page.getByRole("button", { name: `${folder} 1` })).toBeVisible();
 });
 

@@ -61,7 +61,7 @@ function Details({ event, file, onClose }: { event: HistoryEvent; file: string |
     onSaved: (reason) => {
       onClose();
       if (reason) say(reason, { bad: true });
-      else say("Undone", { brief: true });
+      else say(event.kind === "undo" ? "Done again" : "Undone", { brief: true });
     },
   });
   const cards = data?.cards ?? event.cards;
@@ -96,7 +96,7 @@ function Details({ event, file, onClose }: { event: HistoryEvent; file: string |
       {data?.undo.reason && <p className="small">{data.undo.reason}</p>}
       <div className="actions">
         <ButtonLink look="quiet" to={`/history/log?${new URLSearchParams(event.id === data?.id && event.entries > 1 ? { correlation_id: event.id } : { q: event.id })}`}>Show in the full log</ButtonLink>
-        <Button look="main" busy={undo.busy} disabled={!data?.undo.possible} onClick={() => data && undo.run(data.undo)}>Undo</Button>
+        <Button look="main" busy={undo.busy} disabled={!data?.undo.possible} onClick={() => data && undo.run(data.undo)}>{event.kind === "undo" ? "Redo" : "Undo"}</Button>
       </div>
     </>
   );

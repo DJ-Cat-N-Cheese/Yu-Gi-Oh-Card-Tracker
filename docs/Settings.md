@@ -16,7 +16,7 @@ Passwords are stored as salted scrypt hashes, never plaintext. The credential ha
 Create named keys that let scripts, agents and the MCP server call the `/api/v1` API without a browser session.
 
 - **Key name**: Describes who uses the key (for example `mac-agent`).
-- **Scope**: `read` (GET only), `write` (read + change collections) or `admin` (write + delete whole collections, catalog, backup, settings and keys).
+- **Scope**: `suggest` (read and suggest only: decks, cards and how many you own; it can send suggestions and proposed decks and change nothing), `read` (GET only), `write` (read + change collections) or `admin` (write + delete whole collections, catalog, backup, settings and keys).
 - **Expires**: Never, 30 days, 90 days or 1 year.
 - **Create key**: Shows the key **once** with a **Copy** button. Copying happens in the browser inside your click, so it also works over plain HTTP on a LAN address. If a browser still blocks it, the key is left selected for Ctrl+C / Cmd+C or the iOS Copy menu; tapping the field also selects the whole key. Only its prefix (`oyk_<id>_…`) is shown afterwards.
 - **Revoke**: Rejects the key immediately; the entry stays in the list as `revoked`.
