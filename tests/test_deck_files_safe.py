@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
+from src.core.models import Deck
 from src.services.deck_library import DeckLibraryService
 from tests.api_coverage_helpers import client, env, history  # noqa: F401
 
@@ -340,6 +341,40 @@ def test_changing_the_case_of_a_name_keeps_the_changes_of_both(client, env, what
     env.pm.save_deck(open_elsewhere, "Blue.ydk", "Tour")
     assert env.pm.load_deck("blue.ydk", "tour").main == [1, 5, 7]
     assert len(decks_on_disk(env)) == 1
+
+
+NEW_DECKS = {
+    "create": ("POST", "decks", {"name": "A", "main": [2]}),
+    "import": ("POST", "decks/import", {"name": "A", "ydk": "#main\n2\n"}),
+    "import and replace": ("POST", "decks/import", {"name": "A", "ydk": "#main\n2\n", "overwrite": True}),
+    "save": ("PUT", "decks/A", {"main": [2]}),
+    "copy": ("POST", "decks/B/duplicate", {"new_name": "A"}),
+}
+
+
+@pytest.mark.parametrize("how", NEW_DECKS)
+@pytest.mark.parametrize("seen_missing", [True, False])
+def test_a_new_deck_never_gets_the_notes_of_another_one(client, env, how, seen_missing):  # noqa: F811
+    make(client, "A", notes="of the first deck")
+    client.post(f"{API}/decks", json={"name": "B", "main": [2]})
+    (env.tmp / "decks" / "A.ydk").unlink()  # not by the app, so the notes wait for it
+    if seen_missing:
+        client.get(f"{API}/decks")
+    method, path, body = NEW_DECKS[how]
+    assert client.request(method, f"{API}/{path}", json=body).status_code in (200, 201)
+    assert notes_after_restart(env) == {"main/A.ydk": "", "main/B.ydk": ""}
+
+
+def test_notes_keep_waiting_if_the_new_deck_cannot_be_saved(client, env, monkeypatch):  # noqa: F811
+    make(client, "A", notes="mine")
+    path = env.tmp / "decks" / "A.ydk"
+    content = path.read_bytes()
+    path.unlink()
+    monkeypatch.setattr(env.pm, "save_deck", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left")))
+    with pytest.raises(OSError):
+        DeckLibraryService(env.pm).add_deck(Deck(main=[2]), "A")
+    path.write_bytes(content)
+    assert notes_after_restart(env) == {"main/A.ydk": "mine"}
 
 
 # --------------------------------------------------------------------------- the details file

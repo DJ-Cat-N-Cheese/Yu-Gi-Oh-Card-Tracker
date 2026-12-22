@@ -19,11 +19,12 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple, Union
 
 from src.core import audit_snapshots
 from src.core.audit import audit
 from src.core.file_locks import lock_for
+from src.core.models import Deck
 from src.core.persistence import (
     MAX_DECK_FOLDER_DEPTH,
     PersistenceManager,
@@ -843,6 +844,33 @@ class DeckLibraryService:
         """What is still in a folder after :meth:`delete_folder`; ``None``: the folder is gone."""
         return self.persistence.files_in_deck_group(path)
 
+    def add_deck(self, content: Union[Deck, str], filename: str, folder: str = "main", *,
+                 next_free: bool = False) -> str:
+        """Save a new deck, given as cards or as the text of its file, and return its file name.
+
+        It never replaces a deck: ``FileExistsError`` if the name is taken, or with ``next_free`` the
+        next free number. Nor does it get the notes of an earlier deck of that name.
+        """
+        with self._names_locked():
+            clean_folder = self.persistence.normalize_deck_group(folder)
+            ydk = self.persistence.new_deck_filename(filename)
+            if next_free:
+                ydk = self.persistence.free_deck_name(clean_folder, ydk)
+            meta, key = self._load_metadata(), _deck_key(clean_folder, ydk)
+            taken = self.persistence.deck_name_is_taken(clean_folder, ydk)
+            waiting = None if taken else meta["decks"].pop(key, None)
+            if waiting is not None:
+                self._save_metadata(meta)
+            save = self.persistence.save_deck_content if isinstance(content, str) else self.persistence.save_deck
+            try:
+                save(content, ydk, clean_folder, create=True)
+            except BaseException:
+                if waiting is not None:
+                    meta["decks"][key] = waiting
+                    self._tidy_metadata(meta)
+                raise
+            return ydk
+
     def rename_deck(
         self,
         old_filename: str,
@@ -882,12 +910,14 @@ class DeckLibraryService:
             meta = self._load_metadata()
             src_key = _deck_key(clean_folder, src_ydk)
             dst_key = _deck_key(clean_target, created)
+            waiting = meta["decks"].pop(dst_key, None)  # of an earlier deck of that name
             src_meta = meta["decks"].get(src_key)
             if src_meta:
                 cloned = copy.deepcopy(src_meta)
                 cloned["favorite"] = False
                 cloned.pop("cache", None)
                 meta["decks"][dst_key] = cloned
+            if src_meta or waiting:
                 self._save_metadata(meta)
             return created
 

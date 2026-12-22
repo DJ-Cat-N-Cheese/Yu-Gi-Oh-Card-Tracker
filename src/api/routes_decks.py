@@ -176,7 +176,7 @@ async def deck_folder_tree() -> List[FolderNodeModel]:
 async def create_deck(request: DeckCreateRequest) -> DeckDetail:
     folder, filename = _deck_path(request.name, request.folder)
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
-    await _call(common.persistence_manager().save_deck, deck, filename, folder, create=True)
+    await _call(common.deck_library().add_deck, deck, filename, folder)
     return await _detail(folder, filename, deck)
 
 
@@ -214,8 +214,11 @@ async def import_deck(request: DeckImportRequest) -> DeckDetail:
     clean_name = _clean_deck_name(name)
     folder, filename = _deck_path(clean_name, request.folder)
     deck.name = filename[:-4]
-    await _call(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename, folder,
-                create=not request.overwrite)
+    text = deck_export.deck_to_ydk(deck)
+    if request.overwrite and await _io_bound(_deck_exists, folder, filename):
+        await _call(common.persistence_manager().save_deck_content, text, filename, folder)
+    else:
+        await _call(common.deck_library().add_deck, text, filename, folder)
     return await _detail(folder, filename, deck)
 
 
@@ -242,7 +245,10 @@ async def save_deck(filename: str, request: DeckContent, folder: str = FOLDER_QU
     """Create or replace the deck's cards (``main``, ``extra``, ``side`` lists of card ids)."""
     folder, filename = _deck_path(filename, folder)
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
-    await _call(common.persistence_manager().save_deck, deck, filename, folder)
+    if await _io_bound(_deck_exists, folder, filename):
+        await _call(common.persistence_manager().save_deck, deck, filename, folder)
+    else:
+        await _call(common.deck_library().add_deck, deck, filename, folder)
     return await _detail(folder, filename, deck)
 
 

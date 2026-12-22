@@ -649,6 +649,18 @@ class PersistenceManager:
                 return clean_group, known, True
         return clean_group, self.new_deck_filename(raw), False
 
+    def deck_name_is_taken(self, group: str, filename: str) -> bool:
+        """Whether a new deck of this name would be refused in a folder."""
+        folder = self.decks_dir if group == 'main' else self._resolve_safe_deck_path(*group.split('/'))
+        return bool(_names_like(folder, filename))
+
+    def free_deck_name(self, group: str, filename: str) -> str:
+        """``filename``, or the first of ``name (2).ydk``, ``name (3).ydk``... that is free in a folder."""
+        stem, number = filename[:-4], 2
+        while self.deck_name_is_taken(group, filename):
+            filename, number = f"{stem} ({number}).ydk", number + 1
+        return filename
+
     def new_deck_filename(self, name: str) -> str:
         """The file name for a new deck or a new name, as it was typed; ``ValueError`` if it cannot be one."""
         raw = str(name or '').strip()
