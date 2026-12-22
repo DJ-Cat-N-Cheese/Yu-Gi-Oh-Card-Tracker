@@ -13,6 +13,7 @@ from src.core.persistence import persistence
 
 logger = logging.getLogger(__name__)
 MOST_CHOICES = 200
+OLDER = "older_pages"  # marks that the choices of the pages before the web app were taken over
 
 
 def preferences_path() -> str:
@@ -37,6 +38,24 @@ def collection_renamed(old: str, new: str) -> None:
     with lock_for(preferences_path()):
         if load_preferences().get("collection") == old:
             update_preferences({"collection": new})
+
+
+def add_older(found: Dict[str, Any]) -> bool:
+    """Take over the choices of the older pages, once. What was chosen here stays, also a choice that was forgotten."""
+    path = preferences_path()
+    with lock_for(path):
+        stored = load_preferences()
+        if stored.get(OLDER):
+            return False
+        for name, value in found.items():
+            if isinstance(value, dict):
+                chosen = stored.get(name)
+                stored[name] = {**value, **(chosen if isinstance(chosen, dict) else {})}
+            else:
+                stored.setdefault(name, value)
+        stored[OLDER] = True
+        persistence._atomic_write_text(path, lambda file: json.dump(stored, file, indent=2, ensure_ascii=False))
+    return True
 
 
 def update_preferences(changes: Dict[str, Any]) -> Dict[str, Any]:

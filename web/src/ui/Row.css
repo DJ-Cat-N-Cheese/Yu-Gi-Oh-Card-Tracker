@@ -29,6 +29,9 @@
 @keyframes row-in { from { opacity: 0; transform: translateY(-10px); } }
 @keyframes row-tint { from { background: var(--tint); } }
 
+/* The place of a row that has gone, until the pointer has rested; see keptPlaces.tsx */
+.kept-place { border-radius: 8px; background: var(--up2); opacity: .45; list-style: none; }
+
 /* Long lists: only what is in view is in the page */
 .wall-place { width: 100%; }
 .wall--measure { height: 0; overflow: hidden; }

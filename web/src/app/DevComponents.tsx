@@ -4,7 +4,6 @@ import { type ReactNode, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 
 /* oxlint-disable no-restricted-imports -- only here, to try the windows out before a page places them */
-import { SampleCollection } from "../areas/settings/SampleCollection";
 /* oxlint-enable no-restricted-imports */
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
@@ -93,12 +92,7 @@ export function Component() {
   );
 }
 
-const GROUPS = { basics: Basics, fields: Fields, windows: Windows, cards: Cards, rows: Rows, choices: Choices, long: LongLists, library: LibraryWall, charts: Charts, saving: Saving, byHand: ByHand };
-
-/** Windows that a page only places. */
-function ByHand() {
-  return <Section title="By hand"><SampleCollection /></Section>;
-}
+const GROUPS = { basics: Basics, fields: Fields, windows: Windows, cards: Cards, rows: Rows, choices: Choices, long: LongLists, library: LibraryWall, charts: Charts, saving: Saving };
 
 /** The pattern for every form that changes something. */
 function Saving() {

@@ -5,7 +5,7 @@ import { api, take } from "../api/client";
 import type { components } from "../api/schema";
 import { takeChange, useCollectionChange } from "./collectionChange";
 import { forgetUndo, savingEnded, savingStarted } from "./lastUndo";
-import { rememberDone, sayDone } from "./undo";
+import { rememberDone, sayDone, takeBackNow } from "./undo";
 
 type Schemas = components["schemas"];
 
@@ -84,11 +84,8 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
       sending.current = false;
       remember(saved?.undo_id);
       const wish = latest.current;
-      if (changes.quantity === 0 && lastUndo.current && wish && wish.to > 0 && (wish.back || wish.to === latestStep.current?.before)) {
-        // The stack is gone, so its number cannot be set any more: what was done is taken back.
-        show(undefined);
-        want(undefined);
-        lastUndo.current();
+      if (changes.quantity === 0 && saved?.undo_id && wish && wish.to > 0) {
+        void bringBack(saved.undo_id, wish);
         return;
       }
       if (changes.quantity === 0) sayDone(client, `${name} removed`, saved, { kind: "removed", count: 1, all: (count) => `${count} removed` });
@@ -115,6 +112,29 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
     // Without its name a change cannot be taken back, and then neither can those before it.
     stepChanges.current = sent.current?.back || !id ? [] : [...stepChanges.current, id];
     if (stepChanges.current.length > 0) lastUndo.current = rememberDone(client, stepChanges.current);
+  }
+
+  /** The stack is gone, so its number cannot be set any more: that is taken back first. What is pressed meanwhile counts. */
+  async function bringBack(removal: string, wish: Wanted): Promise<void> {
+    sending.current = true;
+    const isWholeStep = stepChanges.current.length > 0 && (wish.back || wish.to === latestStep.current?.before);
+    const undone = isWholeStep ? stepChanges.current : [removal];
+    const from = isWholeStep ? wish.to : sent.current!.from;
+    want({ ...wish, from });
+    const isBack = await takeBackNow(client, undone);
+    sending.current = false;
+    if (!isBack) {
+      want(undefined);
+      return;
+    }
+    if (lastUndo.current) forgetUndo(lastUndo.current);
+    stepChanges.current = stepChanges.current.filter((id) => !undone.includes(id));
+    lastUndo.current = stepChanges.current.length > 0 ? rememberDone(client, stepChanges.current) : undefined;
+    savedStep.current = latestStep.current && { ...latestStep.current, now: from };
+    const to = latest.current?.to ?? from;
+    const next = to === from ? undefined : { from, to };
+    want(next);
+    if (next) save(next);
   }
 
   function save(next: Wanted): void {
@@ -189,6 +209,8 @@ export function useQuantity(file: string, entry: Schemas["EntryRefModel"], name:
     refused,
     /** Nothing more can be changed until it is known whether the last change was saved. */
     locked: unknown,
+    /** Something pressed is not saved yet. */
+    isSaving: isOpen,
     /** The change is not finished, or its note is still there; for `useRowsInUse`. */
     isOpen: isOpen || change.problem !== undefined,
     change,

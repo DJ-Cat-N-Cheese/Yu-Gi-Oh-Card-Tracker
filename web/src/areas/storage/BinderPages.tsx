@@ -12,6 +12,7 @@ import { LanguageFlags, SharedMarks } from "../../ui/CopyMarks";
 import { useDrag, useDrop } from "../../ui/dnd/Places";
 import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
+import { KeptList } from "../../ui/keptPlaces";
 import { Link } from "../../ui/Link";
 import { MenuAt } from "../../ui/Menu";
 import { RarityStamp } from "../../ui/Rarity";
@@ -56,6 +57,7 @@ const PAGES_NAMED = 12;
 export function BinderPages(props: BinderPagesProps) {
   const { library, binder, slots, without, at, matching, byPlace, isHere, onPage, onFill } = props;
   const spread = useMedia("(min-width: 1100px)") && binder.pages > 1;
+  const looseKey = (index: number) => keyOf(library.collection!, without[index]!);
   const [all, setAll] = useState(() => without.findIndex((stack) => isHere(stack)) >= WITHOUT_AT_ONCE);
   const foundPages = matching && [...new Set([...slots].filter(([, stacks]) => stacks.some((stack) => matching.has(stack))).map(([slot]) => readSlot(slot)!.page))].toSorted((a, b) => a - b);
   const wanted = Number(props.page) || readSlot(at)?.page || (byPlace ? foundPages?.[0] : undefined) || 1;
@@ -96,12 +98,13 @@ export function BinderPages(props: BinderPagesProps) {
             <h2 id="storage-without">{counted(without.length, "card")} without a slot</h2>
             {freeSlots(binder, slots, 1).length > 0 ? <Button small onClick={onFill}>Fill free slots in order</Button> : <span className="small">No slot is free</span>}
           </div>
-          <ul className="storage-loose" aria-label="Without a slot">
-            {(all ? without : without.slice(0, WITHOUT_AT_ONCE)).map((stack) => {
-              const key = keyOf(library.collection!, stack);
-              return <Loose key={key} stack={stack} item={key} {...props} />;
-            })}
-          </ul>
+          <KeptList
+            className="storage-loose"
+            label="Without a slot"
+            count={all ? without.length : Math.min(without.length, WITHOUT_AT_ONCE)}
+            keyAt={looseKey}
+            render={(index) => <Loose key={looseKey(index)} stack={without[index]!} item={looseKey(index)} {...props} />}
+          />
           {!all && without.length > WITHOUT_AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {without.length}</Button>}
         </section>
       )}
@@ -229,7 +232,6 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs
     <li
       className={classes("storage-slot tile", !first && "storage-empty", here && "storage-here", isPicked && "storage-picked", first && matching && !stacks.some((stack) => matching.has(stack)) && "storage-faded")}
       data-slot={slot}
-      data-holds={keys.join(" ")}
       data-tip={first && [words, first.tip, ...others.map((one) => one.tip)].join("\n")}
       ref={ref}
       {...over}

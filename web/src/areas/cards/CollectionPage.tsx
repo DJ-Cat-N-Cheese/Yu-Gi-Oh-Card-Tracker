@@ -39,6 +39,7 @@ import { PartsSaved } from "../../ui/PartsSaved";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { say } from "../../ui/say";
+import { SampleButton } from "../../ui/SampleButton";
 import { Segmented } from "../../ui/Segmented";
 import { SelectionBar } from "../../ui/SelectionBar";
 import { useMedia } from "../../ui/useMedia";
@@ -68,7 +69,7 @@ export function Component() {
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
   const overview = useQuery(overviewQuery).data;
-  const { module: more, failed } = windows.useLater(window_ !== undefined);
+  const { module: more, failed } = windows.useWindows(window_ !== undefined);
   const asList = choices?.look === "list";
   const [factsInList, setFactsInList] = useChoice("cards.facts_list", useMedia("(min-width: 1400px)")); // where they have a column
   const [factsOnTiles, setFactsOnTiles] = useChoice("cards.facts_tiles", false);
@@ -319,7 +320,7 @@ function NothingThere({ question, hasCollection, hasCopies, onCreate, onFilter, 
   const filters = activeFilters(filter).length > 0;
   if (!searches && !filters && filter.owned === "owned" && !hasCopies) {
     return (
-      <Empty icon="cards" title={hasCollection ? "No cards yet" : "No collection yet"} action={hasCollection ? <ButtonLink look="main" to="/scan">Add cards</ButtonLink> : <Button look="main" onClick={onCreate}>Create one</Button>}>
+      <Empty icon="cards" title={hasCollection ? "No cards yet" : "No collection yet"} action={hasCollection ? <ButtonLink look="main" to="/scan">Add cards</ButtonLink> : <div className="chips"><Button look="main" onClick={onCreate}>Create one</Button><SampleButton /></div>}>
         {hasCollection ? "Scan them, add them by hand or import a list." : "Cards you own are kept in a collection."}
       </Empty>
     );
