@@ -155,6 +155,18 @@ test("an address names both decks, also as it did before the web app", async ({ 
   }
 });
 
+test("an address with a deck that is gone says who plays instead, and asks if none is there", async ({ page }) => {
+  const { folder } = await twoDecks(page);
+  const name = (deck: string) => encodeURIComponent(`${folder}/${deck}`);
+  await openSignedIn(page, `/playtest?deck=${name("Azure Tide")}&against=Gone`); // also without .ydk
+  await expect(page.getByText(/^Not found: Gone\. The game is (against .+|without an opponent)\.$/).first()).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Azure Tide/ })).toBeVisible();
+  await page.goto("/playtest?deck=Gone&against=Lost.ydk");
+  await expect(page.getByText("Not found: Gone, Lost.", { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Set up the game" })).toBeVisible();
+  await expect(page).toHaveURL(/deck=Gone/);
+});
+
 test("a game that has ended says so", async ({ page }) => {
   await twoDecks(page);
   await openSignedIn(page, "/playtest?duel=gone");

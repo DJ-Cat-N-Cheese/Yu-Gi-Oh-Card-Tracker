@@ -103,7 +103,7 @@ test("two devices: both changes stay, and the later one says so", async () => {
   await settled(session);
   expect(main).toEqual([1, 2, 9, 3]);
   expect(shown()).toEqual([1, 2, 9, 3]);
-  expect(texts()).toEqual(["Also changed on another device"]);
+  expect(texts()).toEqual(["Also changed elsewhere"]);
   session.undo();
   await settled(session);
   expect(main).toEqual([1, 2, 9]);
@@ -196,7 +196,7 @@ test("a change made elsewhere is only undone after a yes", async () => {
   changes.push({ id: "deck-9", from: [1, 2], to: [1, 2, 8] });
   [main, last] = [[1, 2, 8], "deck-9"];
   session.receive(page());
-  expect(texts()).toEqual(["This deck was changed on another device"]);
+  expect(texts()).toEqual(["This deck was changed elsewhere"]);
   session.undo();
   await settled(session);
   expect(requests).toEqual([]);

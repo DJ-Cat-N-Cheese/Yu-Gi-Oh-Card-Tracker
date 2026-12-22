@@ -206,6 +206,7 @@
   position: fixed; z-index: var(--z-toast); display: flex; gap: 14px; overflow: hidden;
   padding: 14px; border: 1px solid var(--line2); border-radius: var(--r2); background: var(--up2); box-shadow: var(--shadow-pop); pointer-events: none; animation: decks-hint var(--d-hover) linear;
 }
+.decks-hint--name { max-width: 240px; padding: 6px 10px; font-size: var(--t-small); }
 @keyframes decks-hint { from { opacity: 0; } }
 .decks-hint > .decks-picture { flex: none; align-self: start; width: 120px; }
 .decks-hint-words { display: flex; flex: 1; flex-direction: column; min-width: 0; }

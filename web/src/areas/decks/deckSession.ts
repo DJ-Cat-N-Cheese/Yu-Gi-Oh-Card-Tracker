@@ -15,7 +15,7 @@ import { isOwn, rememberOwn } from "./ownChanges";
 /** Presses on the same card until this long after the last one are one step. */
 const WAIT_MS = 350;
 const KEPT_STEPS = 200;
-const ELSEWHERE = "Also changed on another device";
+const ELSEWHERE = "Also changed elsewhere";
 const NOT_ANY_MORE = "Cannot be undone, the cards were changed since. See History.";
 const NOT_REPEATED = "This cannot be repeated, the cards were changed since";
 
@@ -355,7 +355,7 @@ export class DeckSession {
     const isSame = sameCards(incoming, this.saved);
     [this.saved, this.revision] = [incoming, deck.revision];
     this.last = lastOf(deck);
-    if (!isSame) say(this.jobs.length > 0 ? ELSEWHERE : "This deck was changed on another device");
+    if (!isSame) say(this.jobs.length > 0 ? ELSEWHERE : "This deck was changed elsewhere");
     this.changed();
   }
 
@@ -375,7 +375,7 @@ export class DeckSession {
     if (sent === undefined) {
       this.conflict = true;
       if (!this.open) {
-        say(`${deckName(this.place.filename)} was changed on another device. Your last change was not saved.`, { bad: true });
+        say(`${deckName(this.place.filename)} was changed elsewhere. Your last change was not saved.`, { bad: true });
         this.jobs = [];
       }
       return this.changed();

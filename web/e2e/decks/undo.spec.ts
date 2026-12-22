@@ -28,7 +28,7 @@ test("two devices change one deck at the same moment: both cards stay", async ({
   await expect(card(second, 4)).toBeVisible();
   for (const one of [page, second]) await one.routeWebSocket("**/api/v1/live", () => undefined);
   await Promise.all([press(page, 2, "+"), press(second, 3, "+")]);
-  await expect.poll(async () => (await Promise.all([page, second].map((one) => one.getByText("Also changed on another device").count()))).some((count) => count > 0)).toBe(true);
+  await expect.poll(async () => (await Promise.all([page, second].map((one) => one.getByText("Also changed elsewhere").count()))).some((count) => count > 0)).toBe(true);
   await Promise.all([saved(page), saved(second)]);
   expect((await savedDeck(page, folder, "Lantern")).main.toSorted()).toEqual([1002, 1002, 1003, 1003, 1004]);
 });
@@ -95,7 +95,7 @@ test("a change from elsewhere is not undone before a yes", async ({ page }) => {
   await inHead(page, "Undo").click();
   const window = page.getByRole("dialog", { name: "Take back this change?" });
   await expect(window).toContainText(/2 .* 4 added/);
-  await expect(window).toContainText(/today, \d\d:\d\d, on another device/);
+  await expect(window).toContainText(/today, \d\d:\d\d, in another window or on another device/);
   await expectAccessible(page, "[role=dialog]");
   await shot(page, "take-back");
   await window.getByRole("button", { name: "Leave" }).click();
@@ -240,5 +240,5 @@ test("without a connection nothing is said to be added, and Try again saves it o
   await page.waitForTimeout(1500); // a second save would come by now
   expect((await savedDeck(page, folder, "Lantern")).main.toSorted()).toEqual([1002, 1024, 1024]);
   expect(sent.length - before).toBe(1);
-  await expect(page.getByText("on another device")).toHaveCount(0);
+  await expect(page.getByText(/changed elsewhere|on another device/)).toHaveCount(0);
 });
