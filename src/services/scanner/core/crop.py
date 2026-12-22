@@ -13,11 +13,13 @@ from .rarity import by_likelihood
 
 @dataclass(frozen=True)
 class Suggestion:
+    """A printing to choose from."""
     variant_id: Optional[str]
-    set_code: str
+    set_code: str                       # as the catalogue lists it
     rarity: str
     image_id: Optional[int]
     owned: bool
+    read: bool = False                  # something of this code was read; otherwise it is only one of the card's codes
 
 
 @dataclass(frozen=True)
@@ -66,11 +68,12 @@ def match_crop(session, crop: np.ndarray, card_id: int, owned: Collection[str] =
                      certain(item.set_code), certain(item.rarity), certain(item.language), certain(item.first_edition),
                      item.image_id if item.reason not in ("unconfirmed", "no_card", "artwork") else None,
                      item.read_code, None,
-                     () if state == "certain" else _suggest(card, item, set(owned), limit))
+                     () if state == "certain" else suggest(card, item, limit, set(owned)))
 
 
-def _suggest(card, item, owned, limit) -> Tuple[Suggestion, ...]:
-    """What was read counts most, then what the user owns, then how usual the rarity is."""
+def suggest(card, item, limit: int, owned: Collection[str] = (), artworks: Collection[int] = ()) -> Tuple[Suggestion, ...]:
+    """The printings of the card that fit best what was read, for a person to choose from: by code, then by the artworks
+    seen, then what the user owns, then how usual the rarity is."""
     spellings = card.spellings()
     if item.set_code.state == "certain":
         read = [spellings[item.set_code.value]]
@@ -84,8 +87,10 @@ def _suggest(card, item, owned, limit) -> Tuple[Suggestion, ...]:
         usual = by_likelihood(p.rarity for p in printings if p.rarity)
         for printing in printings:
             mine = printing.variant_id in owned
-            rank = (read.index(code) if code in read else len(read), not mine,
+            rank = (read.index(code) if code in read else len(read),
+                    bool(artworks) and printing.image_id is not None and printing.image_id not in artworks, not mine,
                     next((i for i, name in enumerate(usual) if name.casefold() == printing.rarity.casefold()), 99),
                     code)
-            found.append((rank, Suggestion(printing.variant_id, code, printing.rarity, printing.image_id, mine)))
+            found.append((rank, Suggestion(printing.variant_id, code, printing.rarity, printing.image_id, mine,
+                                            code in read)))
     return tuple(one for _, one in sorted(found, key=lambda pair: pair[0])[:limit])

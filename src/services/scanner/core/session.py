@@ -23,6 +23,7 @@ import numpy as np
 
 from .align import Picture, Placement, place_by_text
 from .catalog import Card, CoreCatalog, NameMatch, Printing, code_language, fold
+from .crop import Suggestion, suggest
 from .light import BLUR, Light, measure
 from . import portrait
 from .portrait import CardPicture
@@ -104,6 +105,7 @@ class Item:
     repeats: Optional[str] = None       # maybe the same copy as this item again. Only a person can tell.
     open: Tuple[str, ...] = ()          # everything that is not certain; ``reason`` is the first of it
     proposal: Optional[Proposal] = None
+    likely: Tuple[Suggestion, ...] = ()     # without a complete proposal: at most five printings, the best first
 
 
 @dataclass(frozen=True)
@@ -190,6 +192,7 @@ class ScanSession:
     LIMITS = {"ENOUGH_PICTURES": (2, 12), "MOST_PICTURES": (4, 24), "SLOW": (.5, 10.)}
     KEEP = 12                           # newest cards that may still get pictures; of older ones the result is kept
     ANSWERS = 128
+    CHOICES = 5                         # printings offered when the proposal is not complete
     DEVICES = 8                         # a page gets a new name whenever it is loaded
     MIN_LINES = 2                       # fewer lines and no name: hand, table or blur, not a card
     NUDGED = .35
@@ -812,7 +815,11 @@ class ScanSession:
                     exact[0].variant_id if len(exact) == 1 and reason is None
                     and self._is_catalog_code(card, code) else None,
                     unknown, tuple(proof), placed.pictures, placed.repeats, tuple(missing))
-        return item if unknown or not missing else replace(item, proposal=self._propose(placed, code, suggestions, item))
+        if unknown or not missing:
+            return item
+        proposal = self._propose(placed, code, suggestions, item)
+        return replace(item, proposal=proposal, likely=() if proposal.complete else suggest(
+            card, item, self.CHOICES, artworks=possible if placed.where else ()))
 
     @staticmethod
     def _edition_of(evidence, printings) -> Value:

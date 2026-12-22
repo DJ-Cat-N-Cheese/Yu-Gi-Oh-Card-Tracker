@@ -1258,6 +1258,44 @@ def test_a_contradicted_code_is_no_proposal(tmp_path):
     assert of(one, {"TSTA-EN001": -2.}, None, near=-5.) and not of(one, {"TSTA-EN001": -2.}, None, near=-3.)
 
 
+def test_without_a_complete_proposal_printings_are_offered_in_order(tmp_path):
+    def session_of(sets, images=(10000001,)):
+        for image in images:
+            picture_of(image, tmp_path)
+        listed = record(10000001, A[0], LANTERN, sets, images=images)
+        for printing, image in zip(listed.card_sets, images * len(sets)):
+            printing.image_id = image
+        return ScanSession(CoreCatalog({"en": [listed]}), ScriptedReader(), str(tmp_path))
+
+    many = [(f"TSTB-EN0{n}", "Common") for n in range(10, 18)]
+    session = session_of([*many, ("TSTA-EN001", "Starlight Rare"), ("TSTA-EN001", "Ultra Rare")])
+    session.reader.show(*A)
+    item = look(session, picture_of(10000001, tmp_path), "a", "b")
+    assert [(one.set_code, one.rarity, one.read) for one in item.likely] == [
+        ("TSTA-EN001", "Ultra Rare", True), ("TSTA-EN001", "Starlight Rare", True)]      # the code is certain
+    assert all(one.variant_id for one in item.likely)
+
+    session = session_of([*many, ("TSTA-EN001", "Common")])
+    session.reader.show(A[0], LANTERN, "TSTA-EN001", edition=False)
+    item = look(session, picture_of(10000001, tmp_path), "a")
+    assert not item.proposal.complete and len(item.likely) == 5
+    assert item.likely[0].set_code == "TSTA-EN001" and item.likely[0].read
+
+    session = session_of([("TSTA-EN001", "Common"), ("TSTB-EN044", "Common")], (10000001, 10000009))
+    session.reader.show(A[0], LANTERN)
+    item = look(session, picture_of(10000009, tmp_path), "a")
+    assert [one.image_id for one in item.likely] == [10000009, 10000001] and not any(one.read for one in item.likely)
+
+
+def test_ready_complete_and_unlisted_cards_offer_nothing(table):
+    session, reader, cards = table
+    reader.show(*A)
+    assert look(session, cards[10000001], "a", "b").likely == ()
+    session.clear()
+    reader.show(A[0], A[1], "ZZZZ-EN777")
+    assert look(session, cards[10000001], "c", "d").likely == ()
+
+
 def test_one_of_two_artworks_is_no_proposal(tmp_path):
     picture_of(10000001, tmp_path)
     catalogue = record(10000001, A[0], LANTERN, [("TSTA-EN001", "Common")])
