@@ -1,6 +1,6 @@
 import { expect, test } from "vitest";
 
-import { add, begin, type Cards, copies, type CardFacts, lookIn, missingPerStack, move, redo, sorted, stacks, step, takeOut, toYdk, undo } from "./deck";
+import { add, backTo, begin, type Cards, copies, type CardFacts, lookIn, missingPerStack, move, redo, reorder, setCopies, sorted, stacks, step, takeOut, toYdk, undo } from "./deck";
 
 const facts = (id: number, name: string, kind = "monster", level: number | null = null, extra = false): CardFacts => ({ id, name, kind, level, extra });
 const known = new Map([
@@ -91,4 +91,21 @@ test("undo and redo go through the steps, and a new step ends the redo", () => {
 
 test("the file has the three parts", () => {
   expect(toYdk(deck([1, 1], [4], [2]))).toBe("#created by OpenYuGi\n#main\n1\n1\n#extra\n4\n!side\n2\n");
+});
+
+test("a stack moves as a whole within its section", () => {
+  expect(reorder(deck([1, 1, 2, 3]), 1, "main", 3).main).toEqual([2, 1, 1, 3]);
+  expect(reorder(deck([1, 1, 2, 3]), 3, "main", 1).main).toEqual([3, 1, 1, 2]);
+  expect(reorder(deck([1, 2]), 1, "main").main).toEqual([2, 1]);
+});
+
+test("the number of copies in a section can be set", () => {
+  expect(setCopies(deck([1, 2]), 1, "main", 3, look).deck.main).toEqual([1, 1, 1, 2]);
+  expect(setCopies(deck([1, 1, 1, 2], [], [1]), 1, "main", 1, look).deck).toEqual(deck([1, 2], [], [1]));
+  expect(setCopies(deck([1, 1, 1]), 1, "main", 4, look).notes).toEqual([{ code: "copies", now: 4, allowed: 3 }]);
+});
+
+test("a refused change goes back to what is saved and keeps the steps before it", () => {
+  const steps = step(step(step(begin(deck()), deck([1])), deck([1, 2])), deck([1, 2, 3]));
+  expect(backTo(steps, deck([1, 2]))).toEqual({ past: [deck(), deck([1])], now: deck([1, 2]), future: [] });
 });

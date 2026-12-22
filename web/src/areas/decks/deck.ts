@@ -99,6 +99,24 @@ export function move(deck: Cards, from: Section, index: number, to: Section, loo
   return add(without, passcode, to, look, Infinity, at);
 }
 
+/** Puts all copies of a stack before another one of the same section, or at its end. */
+export function reorder(deck: Cards, passcode: number, section: Section, before?: number): Cards {
+  if (passcode === before) return deck;
+  const lifted = deck[section].filter((other) => other === passcode);
+  const rest = deck[section].filter((other) => other !== passcode);
+  const at = before === undefined ? -1 : rest.indexOf(before);
+  return { ...deck, [section]: rest.toSpliced(at < 0 ? rest.length : at, 0, ...lifted) };
+}
+
+/** Sets how many copies of a stack lie in a section. */
+export function setCopies(deck: Cards, passcode: number, section: Section, to: number, look: Look, allowed = 3): Changed {
+  const same = deck[section].filter((other) => other === passcode).length;
+  let changed: Changed = { deck, notes: [] };
+  for (let now = same; now > to; now--) changed = { deck: takeOut(changed.deck, passcode, section, look), notes: [] };
+  for (let now = same; now < to; now++) changed = add(changed.deck, passcode, section, look, allowed, changed.deck[section].lastIndexOf(passcode) + 1 || undefined) ?? changed;
+  return changed;
+}
+
 const KINDS = ["monster", "spell", "trap"];
 
 function group(card: CardFacts | undefined): number {
@@ -172,6 +190,12 @@ export const undo = ({ past, now, future }: Steps): Steps =>
   past.length === 0 ? { past, now, future } : { past: past.slice(0, -1), now: past.at(-1)!, future: [now, ...future] };
 export const redo = ({ past, now, future }: Steps): Steps =>
   future.length === 0 ? { past, now, future } : { past: [...past, now], now: future[0]!, future: future.slice(1) };
+
+/** Back to what the server has. Earlier steps stay, what it refused is gone. */
+export function backTo(steps: Steps, cards: Cards): Steps {
+  const at = steps.past.findLastIndex((past) => sameCards(past, cards));
+  return { past: at < 0 ? [] : steps.past.slice(0, at), now: cards, future: [] };
+}
 
 export function toYdk(deck: Cards): string {
   return ["#created by OpenYuGi", "#main", ...deck.main, "#extra", ...deck.extra, "!side", ...deck.side, ""].join("\n");
