@@ -251,7 +251,7 @@ class ScanEngine:
     def prepare(self) -> None:
         """Get text recognition ready in the background. Call it when the app starts; it returns at once.
 
-        Only on a Mac: elsewhere the reader takes 2 GB of memory and is loaded when scanning starts.
+        Only on a Mac: elsewhere the reader takes about 3 GB of memory and is loaded when scanning starts.
         """
         if sys.platform != "darwin":
             return
