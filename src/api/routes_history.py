@@ -2,21 +2,22 @@
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 from fastapi import HTTPException, Query, status
 
 from src.api import common
 from src.api.common import _io_bound, make_router
 from src.api.models_history import (
-    EventCard, EventDeal, EventDeck, EventFilter, EventSuggestion, EventUndo, HistoryEntry, HistoryEvent, HistoryEventDetail, HistoryEvents,
-    HistoryFull, HistoryPage, HistoryStatus, HistoryTotal,
+    EventCard, EventCopy, EventDeal, EventDeck, EventFilter, EventLine, EventsHidden, EventSuggestion, EventUndo, EventView, HistoryEntry,
+    HistoryEvent, HistoryEventDetail, HistoryEvents, HistoryFull, HistoryPage, HistoryStatus, HistoryTotal,
 )
 from src.api.routes_undo import UndoEntry, _of_collection, _of_ledger, guarded
 from src.core.audit import audit
 from src.core.models import ApiCard
 from src.services import deck_suggestions, deck_summary, operations as combined
-from src.services.history_events import CARDS_KEPT, PICTURES, Event, history_events
+from src.services.history_events import PICTURES, Event, history_events
+from src.services.history_lines import Line
 
 logger = logging.getLogger(__name__)
 router = make_router("history")
@@ -64,19 +65,46 @@ async def list_history(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid filter: {exc}") from exc
 
 
-def _event(event: Event, cards: int = PICTURES) -> Dict[str, Any]:
+def _event(event: Event, every_card: bool = False) -> Dict[str, Any]:
     deal = event.deals[0] if len(event.deals) == 1 else None
     return {
         "id": event.id, "at": event.at, "until": event.until, "kind": event.kind, "source": event.source, "via": event.via,
         "actor": event.actor, "by_key": event.key, "collections": sorted(event.collections), "storages": event.storages, "storage_gone": event.storage_gone,
         "decks": event.decks, "folders": event.folders, "product": event.product,
         "deal": EventDeal(partner=deal["with"], copies=deal["copies"], total=deal["total"], currency=deal["currency"]) if deal else None,
-        "added": event.added, "removed": event.removed, "moved": event.moved,
-        "cards": [EventCard(card_id=card, image_id=image, name=name, change=change, copies=copies)
-                  for (card, image), (name, change, copies) in list(event.cards.items())[:cards]],
+        "added": event.added, "removed": event.removed, "moved": event.moved, "changed": event.altered,
+        "cards": _cards(event, every_card),
         "card_count": len(event.cards) + event.more_cards, "summary": "; ".join(event.summaries), "operation": event.operation,
         "entries": event.entries, "undone": event.undone,
     }
+
+
+def _cards(event: Event, every_card: bool) -> List[EventCard]:
+    found, shown = [], [0, 0, 0, 0]
+    for (card, image), (name, *copies) in event.cards.items():
+        kinds = [at for at, number in enumerate(copies) if number] or [3]
+        if every_card or any(shown[at] < PICTURES for at in kinds):
+            for at in kinds:
+                shown[at] += 1
+            added, removed, moved, changed = copies
+            found.append(EventCard(card_id=card, image_id=image, name=name, change=added - removed, copies=sum(copies),
+                                   added=added, removed=removed, moved=moved, changed=changed))
+    return found
+
+
+def _copy(row: Mapping[str, Any]) -> EventCopy:
+    def known(key: str, kind: type) -> Any:  # lines of old changelogs can hold anything
+        return row.get(key) if isinstance(row.get(key), kind) else None
+
+    return EventCopy(set_code=known("set_code", str), rarity=known("rarity", str), image_id=known("image_id", int), condition=known("condition", str),
+                     language=known("language", str), first_edition=known("first_edition", bool), storage=known("storage_location", str),
+                     position=known("storage_position", str))
+
+
+def _line(line: Line) -> EventLine:
+    card = line.row.get("card_id")
+    return EventLine(**_copy(line.row).model_dump(), kind=line.kind, copies=line.copies, card_id=card if isinstance(card, int) else None,
+                     name=str(line.row.get("name") or card or ""), before=_copy(line.before) if line.before is not None else None)
 
 
 async def _deck_pictures(events: List[Event]) -> Dict[str, List[EventDeck]]:
@@ -187,25 +215,27 @@ async def list_events(
     collection: Optional[str] = Query(None, description="Leaves out what only concerns other collections"),
     before: Optional[str] = Query(None, description="``next`` of the page before"),
     limit: int = Query(40, ge=1, le=200),
+    view: EventView = Query("everything", description="cards: only what is about cards and ban lists, if no ``kind`` is given; ``hidden`` counts the rest"),
 ) -> HistoryEvents:
     """What happened, newest first: one event for everything that was done together."""
     try:
-        events, more = await _io_bound(history_events.page, kind=kind, collection=collection, before=before, limit=limit)
+        events, more, hidden = await _io_bound(history_events.page, kind=kind, collection=collection, before=before, limit=limit, only_cards=view == "cards")
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This part of the history is not there any more") from None
     pictures = await _deck_pictures(events)
     return HistoryEvents(events=[HistoryEvent(**_event(event), deck_pictures=pictures.get(event.id, [])) for event in events],
-                         next=events[-1].id if more else None)
+                         hidden=EventsHidden(**hidden), next=events[-1].id if more else None)
 
 
 @router.get("/history/events/{event_id}", response_model=HistoryEventDetail)
 async def get_event(event_id: str) -> HistoryEventDetail:
-    """One event with up to 500 of its cards, and whether it can be undone."""
+    """One event with its cards, what happened to each of their copies, and whether it can be undone."""
     event = await _io_bound(history_events.get, event_id)
     if event is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="This event is not in the history")
     pictures = await _deck_pictures([event])
-    return HistoryEventDetail(**_event(event, CARDS_KEPT), deck_pictures=pictures.get(event.id, []), undo=await guarded(_undo_of, event))
+    lines = [_line(line) for line in await _io_bound(history_events.lines, event)]
+    return HistoryEventDetail(**_event(event, every_card=True), lines=lines, deck_pictures=pictures.get(event.id, []), undo=await guarded(_undo_of, event))
 
 
 @router.get("/history/totals", response_model=List[HistoryTotal])

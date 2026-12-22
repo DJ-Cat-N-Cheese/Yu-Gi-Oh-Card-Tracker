@@ -212,10 +212,17 @@ superseded, blank, unreadable with reason). The original files stay.
 
 `GET /history/events` tells the same log as a person would: everything written under one correlation id is one
 event ("3 cards added", "Bought from a shop"), newest first, with its kind, copies added, removed and moved, the
-first pictures, purchase or sale, and whether it was undone. Filters: `kind` (`added`, `removed`, `moved`, `bought`,
-`sold`, `opened`, `decks`, `updates`) and `collection`, which leaves out what only concerns other collections.
+first pictures, purchase or sale, and whether it was undone. Copies that left one stack and came to another of the
+same card count as moved if only their place is another one, else as changed (condition, edition, language or
+printing); only what is left counts as added or removed. Filters: `kind` (`added`, `removed`, `moved`, `changed`,
+`bought`, `sold`, `opened`, `banlists`, `decks`, `updates`, which has the ban lists too) and `collection`, which
+leaves out what only concerns other collections. Without `view` the answer has everything. `view=cards` leaves out
+what is not about cards or ban lists (prices, exchange rates, sets, decks, settings, empty storages, new prices of
+copies); `hidden` then counts it for the stretch of this page.
 Events of decks name them in `decks` and `folders`; `deck_pictures` has the cover or key cards of each deck.
-Pages go on with `before=<next>`, so new events do not shift them. `GET /history/events/{id}` adds up to 500 cards and
+Pages go on with `before=<next>`, so new events do not shift them. `GET /history/events/{id}` adds up to 500 cards;
+`lines`, what happened to the copies of each stack with set code, rarity, condition, language, edition and storage, up
+to 500 of each kind, with `before` for moved and changed copies (`null`: older entries do not know it); and
 `undo`: an `operation_id` for `POST /undo`, `decks` for `POST /decks/restore`, or the reason why not.
 `GET /history/totals?start=...&start=...` counts the copies added and removed in each period.
 

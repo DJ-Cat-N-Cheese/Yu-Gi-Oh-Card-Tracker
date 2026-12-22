@@ -212,7 +212,7 @@ export function detailOf(entry: Entry, open?: string | null): string {
 
 const ICON: Record<HistoryEvent["kind"], IconName> = {
   undo: "undo", opened: "sealed", bought: "money", sold: "signOut", collection: "cards", added: "plus", removed: "minus", moved: "forward",
-  edited: "edit", storage: "storage", deck: "decks", money: "money", update: "refresh", settings: "system", other: "history",
+  edited: "edit", storage: "storage", deck: "decks", money: "money", banlist: "list", update: "refresh", settings: "system", other: "history",
 };
 export const iconOf = ([event]: Entry): IconName => (event.kind === "added" && event.source === "scan" ? "camera" : ICON[event.kind]);
 

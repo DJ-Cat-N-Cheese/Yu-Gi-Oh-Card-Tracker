@@ -2,14 +2,16 @@ import { describe, expect, it } from "vitest";
 
 import { asLines, byDay, changeWords, dayWords, detailOf, entryWords, folded, type HistoryEvent, iconOf, type LogEntry, picturesOf, titleOf, weekStarts, whereOf } from "./words";
 
-const card = (card_id: number, change = 1, copies = Math.abs(change)) => ({ card_id, image_id: null, name: `Card ${card_id}`, change, copies });
+const card = (card_id: number, change = 1, copies = Math.abs(change)) => ({
+  card_id, image_id: null, name: `Card ${card_id}`, change, copies, added: Math.max(change, 0), removed: Math.max(-change, 0), moved: change === 0 ? copies : 0, changed: 0,
+});
 let number = 0;
 function event(more: Partial<HistoryEvent>): HistoryEvent {
   const cards = more.cards ?? [];
   const at = more.at ?? new Date(2026, 11, 22, 18, 4).toISOString();
   return {
     id: `e${number++}`, at, until: at, kind: "added", source: "ui", via: "ui", actor: "admin", by_key: false, collections: ["Main.json"], storages: [], storage_gone: "", decks: [], deck_pictures: [], folders: [],
-    product: "", deal: null, added: 0, removed: 0, moved: 0, cards, card_count: cards.length, summary: "", operation: null, entries: 1, undone: false, ...more,
+    product: "", deal: null, added: 0, removed: 0, moved: 0, changed: 0, cards, card_count: cards.length, summary: "", operation: null, entries: 1, undone: false, ...more,
   };
 }
 const title = (more: Partial<HistoryEvent>) => titleOf([event(more)]);
