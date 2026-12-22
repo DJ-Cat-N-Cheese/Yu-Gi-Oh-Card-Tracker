@@ -34,27 +34,27 @@ export function CardPanel({ card, library, onAction, onCard, looking = false, al
   const shown = all ? actions : actions.slice(0, 2);
   const text = position === undefined ? undefined : texts?.text[position];
   return (
-    <div className={all ? "play-panel play-panel--all" : "play-panel"}>
+    <div className={all ? "playtest-panel playtest-panel--all" : "playtest-panel"}>
       <CardFace card={card} peek large />
       <div>
         {!all && <h2>{nameOf(card)}</h2>}
         <p className="small">{[line.filter(Boolean).join(", "), strength].filter(Boolean).join(". ")}{card.face_down && card.name !== null && <> <b>Face-down</b></>}</p>
         {Object.entries(card.counters).map(([kind, count]) => <p key={kind} className="small">{count} {kind === "generic" ? "" : `${kind} `}{count === 1 ? "counter" : "counters"}</p>)}
         {looking ? <p className="small">Click it for its actions.</p> : (
-          <div className="play-do">
+          <div className="playtest-do">
             {shown.map((action) => <Button key={action.label} small onClick={() => onAction(action, card)}>{action.label}</Button>)}
             {actions.length > shown.length && <MenuButton label={`More for ${nameOf(card)}`} entries={actions.slice(shown.length).map((action) => ({ label: action.label, onSelect: () => onAction(action, card) }))} />}
           </div>
         )}
       </div>
       {card.materials.length > 0 && (
-        <div className="play-materials">
+        <div className="playtest-materials">
           <h3>Material below it</h3>
           <ul>{card.materials.map((material) => <li key={material.id}><button type="button" onClick={() => onCard(material)} aria-label={nameOf(material)} data-tip={nameOf(material)}><CardFace card={material} /></button></li>)}</ul>
         </div>
       )}
-      {text && <p className="play-text">{text}</p>}
-      {all && facts && <Link className="play-link" to={cardAddress(facts.id[position!]!)}>Card page<Icon name="forward" /></Link>}
+      {text && <p className="playtest-text">{text}</p>}
+      {all && facts && <Link className="playtest-link" to={cardAddress(facts.id[position!]!)}>Card page<Icon name="forward" /></Link>}
     </div>
   );
 }

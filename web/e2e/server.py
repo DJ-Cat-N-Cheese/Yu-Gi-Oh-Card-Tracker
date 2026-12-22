@@ -47,6 +47,7 @@ def main() -> None:
 
         from src.core.config import config_manager
         from src.services.api_key_service import FailedAttemptLimiter
+        from src.services import playtest_duels
         from src.services.ygo_api import ygo_service
         from src.web import pages, sessions, shutdown
         from src.web.server import GracefulServer, server_config
@@ -57,6 +58,7 @@ def main() -> None:
         # All tests share one address; the limit itself is tested in tests/test_web_sessions.py.
         sessions.login_limiter = FailedAttemptLimiter(max_failures=1000)
         config_manager.set_auth_credentials("admin", generate_password_hash("fictional-password", method="scrypt"))
+        playtest_duels.PER_OWNER = playtest_duels.IN_ALL = 200  # all tests are one person
         shutdown.GRACE_SECONDS = 1.0
         app = create_app()
         app.router.routes.insert(0, APIRoute("/e2e/keep-edits", _keep_edits, methods=["POST"]))

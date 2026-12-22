@@ -23,25 +23,25 @@ export function Controls({ duel, act, onStartOver, onSetup }: { duel: Duel; act:
   const bottom = bottomOf(duel);
   const player = other && duel.p2.deck_name !== null ? otherOf(bottom) : bottom;
   return (
-    <div className="play-controls">
+    <div className="playtest-controls">
       <Segmented label="Phase" value={duel.phase} options={PHASES} onChange={(phase) => act({ action: "set_phase", phase })} />
-      <div className="play-next">
+      <div className="playtest-next">
         <Button look="main" onClick={() => act({ action: "next_phase" })}>Next phase <kbd aria-hidden="true">Space</kbd></Button>
         <Button onClick={() => act({ action: "next_turn" })}>End turn</Button>
       </div>
-      <div className="play-side">
+      <div className="playtest-side">
         {duel.p2.deck_name !== null && (
           <Segmented label="For which side" value={other ? "other" : "you"} options={[{ value: "you", label: "Your side" }, { value: "other", label: "Other side" }]} onChange={(value) => setOther(value === "other")} />
         )}
         <LifePoints key={player} duel={duel} player={player} act={act} />
-        <div className="play-chips">
+        <div className="playtest-chips">
           <Button small onClick={() => act({ action: "draw", player, count: 1 })}>Draw</Button>
           <Button small onClick={() => act({ action: "shuffle", player })}>Shuffle</Button>
           <Button small onClick={() => act({ action: "new_hand", player, size: 5 })}>New hand</Button>
           <Button small onClick={() => act({ action: "spawn_token", player, name: "Token", atk: 0, defense: 0 })}>Token</Button>
         </div>
       </div>
-      <div className="play-chips">
+      <div className="playtest-chips">
         <Button small onClick={() => act({ action: "flip_coin" })}>Coin</Button>
         <Button small onClick={() => act({ action: "roll_die" })}>Die</Button>
         <Button small disabled={!duel.can_undo} onClick={() => act({ action: "undo" })}>Undo</Button>
@@ -53,16 +53,16 @@ export function Controls({ duel, act, onStartOver, onSetup }: { duel: Duel; act:
           {duel.log.length > 0 && <Button look="danger" small onClick={() => act({ action: "clear_log" })}>Clear log</Button>}
         </Fold>
         <Fold title={<>Setup and keys <small>view, shuffle number</small></>}>
-          <div className="play-setup">
+          <div className="playtest-setup">
             <fieldset className="radios">
               <legend>View</legend>
               {VIEWS.map(({ value, label }) => (
-                <label key={value} className="check"><input type="radio" name="play-view" checked={duel.view === value} onChange={() => act({ action: "set_view", view: value })} /><i /><span>{label}</span></label>
+                <label key={value} className="check"><input type="radio" name="playtest-view" checked={duel.view === value} onChange={() => act({ action: "set_view", view: value })} /><i /><span>{label}</span></label>
               ))}
             </fieldset>
             <p className="small">Shuffle number <b>{duel.seed}</b>. A new game with it has the same order.</p>
-            <dl className="play-keys">{KEYS.map(([key, what]) => <div key={key}><dt><kbd>{key}</kbd></dt><dd>{what}</dd></div>)}</dl>
-            <div className="play-chips"><Button small onClick={onSetup}>New game</Button><Button small look="danger" onClick={onStartOver}>Start over</Button></div>
+            <dl className="playtest-keys">{KEYS.map(([key, what]) => <div key={key}><dt><kbd>{key}</kbd></dt><dd>{what}</dd></div>)}</dl>
+            <div className="playtest-chips"><Button small onClick={onSetup}>New game</Button><Button small look="danger" onClick={onStartOver}>Start over</Button></div>
           </div>
         </Fold>
       </div>
@@ -73,7 +73,7 @@ export function Controls({ duel, act, onStartOver, onSetup }: { duel: Duel; act:
 function Log({ duel }: { duel: Duel }) {
   if (duel.log.length === 0) return <p className="small">Nothing yet</p>;
   return (
-    <ol className="play-log">
+    <ol className="playtest-log">
       {duel.log.map((entry, at) => (
         // oxlint-disable-next-line react/no-array-index-key -- counted from the oldest, so a new entry moves no other
         <li key={duel.log.length - at}>{readable(entry.text)} <small>Turn {entry.turn}, {PHASES.find(({ value }) => value === entry.phase)!.name.toLowerCase()}</small></li>
@@ -98,7 +98,7 @@ export function LifePoints({ duel, player, act }: { duel: Duel; player: Side; ac
     change(-1);
   };
   return (
-    <form className="play-lp" noValidate onSubmit={submit}>
+    <form className="playtest-lp" noValidate onSubmit={submit}>
       <TextField
         label={`Life points, ${duel[player].lp} now`}
         inputMode="numeric"

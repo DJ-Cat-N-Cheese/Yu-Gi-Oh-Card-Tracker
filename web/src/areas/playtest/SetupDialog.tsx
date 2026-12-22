@@ -37,7 +37,7 @@ export function SetupDialog({ decks, first, start, onClose }: { decks: readonly 
     >
       <form
         id={form}
-        className="play-form"
+        className="playtest-form"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
@@ -50,7 +50,7 @@ export function SetupDialog({ decks, first, start, onClose }: { decks: readonly 
         {!alone && <Combobox label="Other side" placeholder="Choose a deck" options={options} value={other} onChange={setOther} />}
         {missing && !alone && !other && <p className="field-error">Choose a deck, or play alone.</p>}
         <CheckBox label="Play alone, the other side is empty" checked={alone} onChange={(event) => setAlone(event.target.checked)} />
-        <div className="play-field"><b aria-hidden="true">Who starts</b><Segmented label="Who starts" value={starts} options={[{ value: "p1", label: "Me" }, { value: "p2", label: "Other" }]} onChange={setStarts} /></div>
+        <div className="playtest-field"><b aria-hidden="true">Who starts</b><Segmented label="Who starts" value={starts} options={[{ value: "p1", label: "Me" }, { value: "p2", label: "Other" }]} onChange={setStarts} /></div>
         <RadioList label="View" value={view} options={VIEWS.map(({ value, label, hint }) => ({ value, label: <>{label} <small>{hint}</small></> }))} onChange={setView} />
         <TextField label="Shuffle number, for the same order again" placeholder="A new order" autoComplete="off" maxLength={100} value={seed} onChange={(event) => setSeed(event.target.value)} />
         <NotSavedNote change={start} />

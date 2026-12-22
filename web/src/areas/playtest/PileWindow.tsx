@@ -49,7 +49,7 @@ export function PileWindow({ duel, open: { player, zone, top = false }, act, onZ
         </>
       }
     >
-      <div className="play-window">
+      <div className="playtest-window">
         {!top && (
           <>
             <Segmented label="Pile" value={zone} options={PILES} onChange={onZone} />
@@ -57,7 +57,7 @@ export function PileWindow({ duel, open: { player, zone, top = false }, act, onZ
           </>
         )}
         {found.length === 0 ? <p className="small">{cards.length === 0 ? "No cards here" : "Nothing found"}</p> : (
-          <ul className="play-tiles">
+          <ul className="playtest-tiles">
             {found.map((card) => (
               <li key={card.id}>
                 <button type="button" aria-label={card.face_down && card.name !== null ? `${card.name}, face-down` : nameOf(card)} onClick={(event) => setAt({ element: event.currentTarget, id: card.id })}>

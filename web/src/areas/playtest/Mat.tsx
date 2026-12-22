@@ -50,7 +50,7 @@ export function Mat({ onPile, ...props }: MatProps) {
   const pile = (player: Side, zone: PileZone) => <PileSlot duel={duel} player={player} zone={zone} whose={player === bottom ? "your" : "the other"} onPile={onPile} />;
   const left = bottom === "p1" ? 0 : 1;
   return (
-    <div className="play-mat" role="group" aria-label="Board">
+    <div className="playtest-mat" role="group" aria-label="Board">
       {pile(top, "MAIN_DECK")}{places("STZ", top)}{pile(top, "EXTRA_DECK")}
       {pile(top, "GY")}{places("MMZ", top)}{field(top)}
       {pile(top, "BANISHED")}<span />{extra(left)}<span />{extra(1 - left)}<span />{pile(bottom, "BANISHED")}
@@ -65,10 +65,10 @@ function Slot({ duel, place, whose, choosing, ...rest }: Omit<MatProps, "onPile"
   const free = choosing && "places" in choosing && choosing.places.some((one) => samePlace(one, place)) ? choosing : undefined;
   const label = `${whose} ${PLACE_NAMES[place.zone]}${place.slot === null ? "" : ` ${place.slot + 1}`}`.trim();
   return (
-    <BoardArea as="div" area={areaId(place.zone, place.slot, place.player ?? bottomOf(duel))} className="play-slot" role="group" aria-label={label}>
+    <BoardArea as="div" area={areaId(place.zone, place.slot, place.player ?? bottomOf(duel))} className="playtest-slot" role="group" aria-label={label}>
       {card ? <CardOnBoard card={card} area={placeId(place)} choosing={choosing} {...rest} />
-        : !free && (place.zone === "FIELD_ZONE" || place.zone === "EMZ") && <span className="play-slot-name" aria-hidden="true">{place.zone === "EMZ" ? "Extra zone" : "Field"}</span>}
-      {free && <button type="button" className="play-free" aria-label={`Put it in ${label.toLowerCase()}`} onClick={() => free.onPlace(place)}>{place.slot === null ? "Here" : place.slot + 1}</button>}
+        : !free && (place.zone === "FIELD_ZONE" || place.zone === "EMZ") && <span className="playtest-slot-name" aria-hidden="true">{place.zone === "EMZ" ? "Extra zone" : "Field"}</span>}
+      {free && <button type="button" className="playtest-free" aria-label={`Put it in ${label.toLowerCase()}`} onClick={() => free.onPlace(place)}>{place.slot === null ? "Here" : place.slot + 1}</button>}
     </BoardArea>
   );
 }
@@ -79,10 +79,10 @@ function PileSlot({ duel, player, zone, whose, onPile }: { duel: Duel; player: S
   const [first] = cards;
   const open = zone === "GY" || zone === "BANISHED";
   return (
-    <BoardArea as="div" area={areaId(zone, null, player)} className="play-slot">
-      <button type="button" className="play-pile" aria-label={`${label} ${cards.length}, ${whose} ${name}`} onClick={(event) => onPile(player, zone, event.currentTarget)}>
+    <BoardArea as="div" area={areaId(zone, null, player)} className="playtest-slot">
+      <button type="button" className="playtest-pile" aria-label={`${label} ${cards.length}, ${whose} ${name}`} onClick={(event) => onPile(player, zone, event.currentTarget)}>
         {first && (open ? <CardFace card={first} /> : <CardBack />)}
-        <span className="play-pile-name">{label} {cards.length}</span>
+        <span className="playtest-pile-name">{label} {cards.length}</span>
       </button>
     </BoardArea>
   );
@@ -91,9 +91,9 @@ function PileSlot({ duel, player, zone, whose, onPile }: { duel: Duel; player: S
 export function Hand({ duel, player, small = false, label, ...rest }: Omit<MatProps, "onPile"> & { player: Side; small?: boolean; label: string }) {
   const cards = duel[player].hand;
   return (
-    <BoardArea as="div" area={areaId("HAND", null, player)} className={small ? "play-hand play-hand--small" : "play-hand"} role="group" aria-label={label}>
+    <BoardArea as="div" area={areaId("HAND", null, player)} className={small ? "playtest-hand playtest-hand--small" : "playtest-hand"} role="group" aria-label={label}>
       {cards.map((card) => <CardOnBoard key={card.id} card={card} area={undefined} {...rest} />)}
-      {cards.length === 0 && <span className="play-slot-name">No cards in hand</span>}
+      {cards.length === 0 && <span className="playtest-slot-name">No cards in hand</span>}
     </BoardArea>
   );
 }
@@ -108,15 +108,15 @@ function CardOnBoard({ card, selected, choosing, onCard, onLook }: CardOnBoardPr
     name, card.name !== null && card.face_down && "face-down", card.defense_position && "in defence", !card.face_down && strengthOf(card),
     counters > 0 && `${counters} ${counters === 1 ? "counter" : "counters"}`, card.materials.length > 0 && `${card.materials.length} material below`,
   ].filter(Boolean).join(", ");
-  const classes = ["play-card", card.defense_position && "play-card--defence", selected === card.id && "play-card--selected", target && "play-card--target"].filter(Boolean).join(" ");
+  const classes = ["playtest-card", card.defense_position && "playtest-card--defence", selected === card.id && "playtest-card--selected", target && "playtest-card--target"].filter(Boolean).join(" ");
   const badges: ReactNode = (
     <>
-      {counters > 0 && <span className="play-badge" aria-hidden="true" data-tip="Counters">{counters}</span>}
-      {card.materials.length > 0 && <span className="play-badge play-badge--below" aria-hidden="true" data-tip="Materials">{card.materials.length}</span>}
+      {counters > 0 && <span className="playtest-badge" aria-hidden="true" data-tip="Counters">{counters}</span>}
+      {card.materials.length > 0 && <span className="playtest-badge playtest-badge--below" aria-hidden="true" data-tip="Materials">{card.materials.length}</span>}
     </>
   );
   return (
-    <BoardCard as="div" id={card.id} name={name} picture={<span className="play-lifted" style={{ width: 70 }}><CardFace card={card} /></span>} className={classes}>
+    <BoardCard as="div" id={card.id} name={name} picture={<span className="playtest-lifted" style={{ width: 70 }}><CardFace card={card} /></span>} className={classes}>
       {(lift) => (
         <button
           type="button"

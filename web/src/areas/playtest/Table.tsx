@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type { Library } from "../../data/library";
 import { useClosesOnBack } from "../../ui/back";
@@ -10,6 +10,7 @@ import { MenuAt } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
+import { useMedia } from "../../ui/useMedia";
 import { type CardAction, deckActions, freePlaces, playedTo, targets } from "./actions";
 import { BACK } from "./CardFace";
 import { CardPanel } from "./CardPanel";
@@ -18,17 +19,6 @@ import { type Action, bottomOf, type Card, type Duel, findCard, nameOf, otherOf,
 import { areaName, type Choosing, Hand, Mat, readArea } from "./Mat";
 import { type OpenPile, PileWindow } from "./PileWindow";
 import { useDuel } from "./useDuel";
-
-function useMedia(query: string): boolean {
-  return useSyncExternalStore(
-    (listener) => {
-      const media = window.matchMedia(query);
-      media.addEventListener("change", listener);
-      return () => media.removeEventListener("change", listener);
-    },
-    () => window.matchMedia(query).matches,
-  );
-}
 
 const DONE_WITH_MORE = new Set<Action["action"]>(["set_phase", "next_phase", "next_turn", "draw", "shuffle", "new_hand", "spawn_token", "set_view"]);
 const SHORTCUT_VERBS = { g: "to_gy", b: "banish", h: "to_hand", p: "change_position" } as const;
@@ -186,14 +176,14 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
   const first = (duel.setup.first ?? "p1") === bottom;
   const mat = { duel, selected: picked, choosing, onCard: pick, onLook: (card: Card | undefined) => setLooked(card?.id) };
   const player = (side: Side) => (
-    <div className="play-player">
+    <div className="playtest-player">
       <div>
         <h2>{duel[side].deck_name ?? "Empty side"}{duel.active === side && <span>, {side === bottom ? "your" : "their"} turn {duel.turn}</span>}</h2>
         {side === top && phone && duel[side].hand.length > 0
-          ? <button type="button" className="play-show" aria-expanded={otherHand} onClick={() => setOtherHand(!otherHand)}>{cardsInHand(duel[side].hand.length)}<Icon name={otherHand ? "up" : "down"} /></button>
+          ? <button type="button" className="playtest-show" aria-expanded={otherHand} onClick={() => setOtherHand(!otherHand)}>{cardsInHand(duel[side].hand.length)}<Icon name={otherHand ? "up" : "down"} /></button>
           : <p className="small">{duel.active === side ? phase : cardsInHand(duel[side].hand.length)}</p>}
       </div>
-      <button type="button" className="play-points" aria-label={`Life points ${duel[side].lp}, change`} onClick={() => setLife(side)}>{duel[side].lp}</button>
+      <button type="button" className="playtest-points" aria-label={`Life points ${duel[side].lp}, change`} onClick={() => setLife(side)}>{duel[side].lp}</button>
     </div>
   );
   const shuffleFor = searched && !pile && !choosing && duel[searched].searched ? searched : undefined;
@@ -207,8 +197,8 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
     >
       {problem && <Note kind="bad" action={<><Button small onClick={problem.again}>Try again</Button><Button small look="quiet" onClick={problem.leave}>Leave it out</Button></>}>{problem.text} The last action may not have arrived. Trying again is safe.</Note>}
       <p className="sr" role="status">{duel.log[0]?.text}</p>
-      <div className="play" style={BACK}>
-        <div className="play-board" tabIndex={-1}>
+      <div className="playtest" style={BACK}>
+        <div className="playtest-board" tabIndex={-1}>
           <Board keyboard={false} onDrop={onDrop} areaName={(area) => areaName(area, bottom)}>
             {player(top)}
             {otherHand && duel[top].hand.length > 0 && <Hand {...mat} player={top} small label="Hand of the other side" />}
@@ -217,14 +207,14 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
             <Hand {...mat} player={bottom} label="Your hand" />
           </Board>
           {choosing && (
-            <div className="play-choosing" role="status">
+            <div className="playtest-choosing" role="status">
               <span>{choosing.text}</span>
               {"direct" in choosing && choosing.direct && <Button small onClick={choosing.direct}>Attack directly</Button>}
               <Button small look="quiet" onClick={cancel}>Cancel</Button>
             </div>
           )}
           {phone && (
-            <div className="play-bar">
+            <div className="playtest-bar">
               <Button look="main" onClick={() => act({ action: "next_phase" })}>Next phase</Button>
               <Button onClick={() => act({ action: "draw", player: bottom, count: 1 })}>Draw</Button>
               <IconButton icon="undo" label="Undo" disabled={!duel.can_undo} onClick={() => act({ action: "undo" })} />
@@ -233,10 +223,10 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
           )}
         </div>
         {!phone && (
-          <aside className="play-aside" aria-label="Card and game">
+          <aside className="playtest-aside" aria-label="Card and game">
             {wide && (panelCard
               ? <CardPanel card={panelCard} library={library} looking={panelCard.id !== selected?.id} onAction={run} onCard={pick} />
-              : <p className="play-panel play-panel--none small"><Icon name="info" />Click a card for its actions, or drag it to its place.</p>)}
+              : <p className="playtest-panel playtest-panel--none small"><Icon name="info" />Click a card for its actions, or drag it to its place.</p>)}
             <Controls duel={duel} act={act} onSetup={onSetup} onStartOver={startOver} />
           </aside>
         )}
@@ -314,7 +304,7 @@ export function Table({ duel: loaded, library, onSetup }: { duel: Duel; library:
 /** The button that was pressed may be gone with its card; the keyboard goes on from the board. */
 function keepFocus() {
   setTimeout(() => {
-    if (document.activeElement === document.body) document.querySelector<HTMLElement>(".play-board")?.focus({ preventScroll: true });
+    if (document.activeElement === document.body) document.querySelector<HTMLElement>(".playtest-board")?.focus({ preventScroll: true });
   });
 }
 const lies = ({ zone, slot, controller }: Card): string => `${zone} ${slot} ${controller}`;

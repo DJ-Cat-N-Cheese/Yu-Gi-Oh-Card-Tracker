@@ -69,7 +69,7 @@ Tests: S = `tests/test_deck_summary.py`, C = `tests/test_api_decks_coverage.py`,
 - Dragging inside an area moves the whole stack; to another area it moves one copy.
 
 ## Drawn but not built
-- "Suggestions" and "Build with your assistant": they follow after playtest and history.
+- "Suggestions" and "Build with your assistant": they come next.
 - The bar of the chosen card under the Main Deck: a tap opens the card window, which has the same buttons.
 
 ## The 21 concepts for behaviour, decks
@@ -98,3 +98,41 @@ What applies on the deck screens. Shared behaviour (undo note, placeholders, sav
 | 19 | Recognition over recall | Cover chosen from the pictures of the deck; tags already used are offered | ready: `allTags` |
 | 20 | Wayfinding | Address for deck, folder and tab | reload |
 | 21 | Scent of information | "Pull list 52", "11 missing, €36.30" | ready: summary |
+
+# Nothing lost: playtest
+
+Old page: `src/ui/playtest.py` with `playtest_board_assets.py`. Tests: P = `tests/test_playtest_api.py` (every action of the old page over HTTP), X = `expect.test.ts` (what the page shows before the answer equals what the engine does), B = `web/e2e/playtest/playtest.spec.ts`.
+
+| Old function | Now | Test |
+|---|---|---|
+| Two decks or alone, who goes first, seed, start | "New game" or "Change"; Play in the deck list starts at once | P, B |
+| See both hands, play as player 1 or 2 (board turned) | View in the setup and under "Setup and keys" | P, B |
+| No deck yet, leads to the decks | Empty page with a button | B |
+| Click a card: its actions; large picture and text on hover | Beside the board; below 1100 px a window | B |
+| Summon, set, activate, flip, attack, change position, face-down, to hand, graveyard, banished (also face-down), deck top or bottom, Extra Deck | Actions of the card. "Set" and summons ask for the place, one free place is taken at once | P, X, B |
+| Drag a card to any place | the same, with the mouse; by finger hold it first | B, P |
+| Materials: attach, detach; counters; tokens | Actions of the card, Token | P, X |
+| Draw, send from the top, shuffle, new hand, reveal the top, look through it and the reminder to shuffle | Menu of the deck; the reminder is a window with "Shuffle" and "Later" | P, B |
+| Graveyard, banished, Extra Deck as a list | Tap the pile; search from six cards on | B |
+| Phases, next phase, end turn, life points (+, −, half), coin, die | Beside the board; on a phone Next phase, Draw, Undo in the bar, the rest under "More" | P, B |
+| Undo, redo, start over, log, clear the log | the same; starting over asks nothing and has Undo | P, B |
+| Keys D, Z, Y, Space, F, P, G, B, H | the same, and Esc | B |
+| Saved decks are never changed | the same | P |
+
+New: a game goes on after reloading and on another device, for a day without a move or until OpenYuGi starts again. Up to three games per person.
+
+# Nothing lost: history
+
+Old page: `src/ui/history.py`. Tests: E = `tests/test_history_events.py`, W = `words.test.ts`, B = `web/e2e/history/history.spec.ts`.
+
+| Old function | Now | Test |
+|---|---|---|
+| Every entry, newest first, 50 per page | History, Full log | B |
+| Filters: entity type (also others than offered), entity id by its beginning, actor, source, action, from, until, text | the same under "Filters" and as chips. Days are days here, no longer UTC | B |
+| Filters in the address, old links | `/history?entity_type=...` leads to the full log with the same filters | B |
+| Before, after, id, group, reason, metadata, full change as JSON | Open an entry | B |
+| Show related changes | "Everything done together" | B |
+| Number of entries, size of the log, "of more" while counting | above the entries | B |
+| Warning while entries wait to be written | on every page | shell |
+
+New: the timeline with cards, twelve weeks, and Undo from an entry. Undo adds an entry and removes none. An entry made before this version has no link to its undo step and says so.
