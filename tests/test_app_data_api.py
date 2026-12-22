@@ -41,7 +41,7 @@ def cards():
                          _printing("AAA-SE1", "Rare", name="Alpha Set: Special Edition")]),
         _card(2, "Test Trap", type="Trap Card", race="Counter", attribute="",
               card_sets=[_printing("BBB-DE002", "Common", name="Beta")]),
-        _card(3, "Test Token", type="Token"),
+        _card(3, "Test Token", type="Token", linkval=2, linkmarkers=["Top", "Bottom-Left"]),
     ]
 
 
@@ -141,6 +141,11 @@ def test_a_changed_catalog_has_a_new_version_and_the_old_address_ends(app, cards
     assert new["catalog"]["version"] != old["catalog"]["version"] and new["prices"]["version"] != old["prices"]["version"]
     for address in (f"/app/catalog/{old['catalog']['version']}/cards", f"/app/prices/{old['prices']['version']}"):
         assert _get(app, address, 404).json()["code"] == "version_changed"
+
+
+def test_link_arrows_are_sent_as_the_catalog_names_them(app):
+    body = _catalog(app, "cards").json()
+    assert body["arrows"] == [None, None, 0] and body["arrow_sets"] == [["Top", "Bottom-Left"]]
 
 
 def test_a_corrected_card_text_changes_the_version(app, cards):

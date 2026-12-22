@@ -44,6 +44,7 @@ from src.core.file_locks import lock_for
 from src.core.models import Collection, StorageDefinition
 from src.core.persistence import PersistenceManager, persistence
 from src.core.process_lock import LockTimeout, process_lock
+from src.services import scan_journal
 from src.services.ledger.journal import JournalFault
 from src.services.ledger.service import COMBINED, ConflictError, LedgerService, NotFoundError, Outcome, fingerprint, ledger_service
 from src.services.undo_service import (
@@ -364,7 +365,7 @@ class Operations:
             record["group"] = group
             try:
                 if _touches_collection(record):
-                    with self._scans_return(parts.undoes):
+                    with self._undoing(record):
                         self.store.save_collection(loaded, filename, before_replace=decide)
                     self._applied.add(record["id"])
                 else:
@@ -482,13 +483,17 @@ class Operations:
                 raise NeedsOwner(f"cards of this operation were changed in {filename} by something else before it was finished")
             if state == "before":
                 _change(collection, record)
-                with self._scans_return(record["undoes"]):
+                with self._undoing(record):
                     self.store.save_collection(collection, filename)
             elif not audit.query(correlation_id=record["group"], entity_type="collection", entity_id=filename, limit=1)["items"]:
                 earlier = collection.working_copy()  # the crash came between the file and its history
                 _change(earlier, _inverse(record))
                 record_collection_change(filename, collection_snapshot(earlier), collection_snapshot(collection))
         self._applied.add(mark)
+
+    def _undoing(self, record: Record) -> ContextManager[None]:
+        """Tells the scans which change a save takes back, so that they return to their copies."""
+        return scan_journal.undoing(self._full(record["undoes"]).get("group")) if record["undoes"] else nullcontext()
 
     def _finish(self, record: Record, recovering: bool = False) -> None:
         more = record.get("more") or []
@@ -686,15 +691,8 @@ class Operations:
             return bool(mine or changed)
 
         if record["collection"] in self.store.list_collections():
-            with self._scans_return(record["id"]):
+            with scan_journal.undoing(record["group"]):
                 self.store.update_collection(record["collection"], back)
-
-    def _scans_return(self, undoes: Optional[str]) -> ContextManager[Any]:
-        """Every save that takes an operation back runs in here, so that the owner's card scans find their
-        copy again."""
-        # TODO: as soon as the service for own scans (``card_scans``) is merged:
-        #   return card_scans.undoing(<"at" of the operation ``undoes``>) if undoes else nullcontext()
-        return nullcontext()
 
     # ------------------------------------------------------------------ undo
     def changed_since(self, operation_id: str) -> Optional[str]:

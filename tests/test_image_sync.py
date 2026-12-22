@@ -732,11 +732,13 @@ def test_lookup_budget_leaves_the_rest_pending_for_the_next_run(folder):
     assert second["images"]["pending"] == 0 and second["images"]["by_source"]["ygoresources"] == 2
 
 
-def test_real_client_reads_the_whole_body_and_caps_it():
+def test_real_client_reads_the_whole_body_and_caps_it(monkeypatch):
     """aiohttp's read(n) returns what arrived so far; a Konami page came back cut at 5 KB."""
     from aiohttp import web
     from aiohttp.test_utils import TestServer
 
+    from src.services import remote_picture
+    monkeypatch.setattr(remote_picture, "is_public", lambda address: True)  # the test server is on this computer
     body = b"x" * 300_000
 
     async def handler(request):

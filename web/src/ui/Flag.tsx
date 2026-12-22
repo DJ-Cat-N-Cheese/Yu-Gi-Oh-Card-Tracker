@@ -1,3 +1,5 @@
+import "./CopyMarks.css";
+
 import type { ReactNode } from "react";
 
 /** Drawn on 24 x 16. A language without a flag of its own shows its letters instead of a wrong or a double flag. */

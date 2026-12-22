@@ -83,7 +83,7 @@ const all = (tests: (Test | undefined)[]): Test => {
 };
 
 function cardTest({ cards }: Library, filter: Filter): Test {
-  const { categories } = filter;
+  const { categories, arrows } = filter;
   return all([
     oneOf(filter.kinds, (card) => cards.kind[card]),
     categories.length > 0 ? (card) => categories.every((name) => cards.categories[card]!.includes(name)) : undefined,
@@ -94,11 +94,22 @@ function cardTest({ cards }: Library, filter: Filter): Test {
     inRange(filter.defense, (card) => cards.defense[card]!),
     inRange(filter.level, (card) => cards.level[card]!),
     inRange(filter.link, (card) => cards.link[card]!),
+    arrows.length > 0 ? (card) => arrows.every((name) => cards.arrows[card]!.includes(name)) : undefined,
     inRange(filter.scale, (card) => cards.scale[card]!),
   ]);
 }
 
-function printingTest({ printings, sets, rarities }: Library, filter: Filter, withPrice: boolean): Test {
+/** While prices are loading nothing counts as "without a price". */
+function priceTest({ printings, prices }: Library, { price }: Filter): Test | undefined {
+  const unpriced = price.unpriced === true && prices === "there";
+  return isOpen(price) ? undefined : (printing) => {
+    const amount = euros(printings.cents[printing] ?? -1);
+    return amount === null ? unpriced : passes(amount, price);
+  };
+}
+
+function printingTest(library: Library, filter: Filter, withPrice: boolean): Test {
+  const { printings, sets, rarities } = library;
   // A set is meant by its id. An address from before another set got the same code still has the bare code.
   const known = new Set(sets.map((set) => set.id));
   const wanted = new Set(filter.sets);
@@ -106,7 +117,7 @@ function printingTest({ printings, sets, rarities }: Library, filter: Filter, wi
   return all([
     filter.sets.length > 0 ? (printing) => setWanted[printings.set[printing]!]! : undefined,
     oneOf(filter.rarities, (printing) => rarities[printings.rarity[printing]!]!.label),
-    withPrice ? inRange(filter.price, (printing) => euros(printings.cents[printing]!)) : undefined,
+    withPrice ? priceTest(library, filter) : undefined,
   ]);
 }
 
@@ -178,6 +189,7 @@ function passing(library: Library, filter: Filter, view: View, text: ReturnType<
   const testCard = cardTest(library, filter);
   const testPrinting = printingTest(library, filter, !byCard);
   const testStack = stackTest(library, filter);
+  const testPrice = priceTest(library, filter);
 
   // Copies that pass, per printing. One copy has to pass all copy filters by itself.
   const passesStack = new Uint8Array(stacks.printing.length);
@@ -228,7 +240,7 @@ function passing(library: Library, filter: Filter, view: View, text: ReturnType<
     if (filter.owned === "owned" && !owned) continue;
     if (filter.owned === "missing" && owned) continue;
     if (!isOpen(filter.copies) && !passes(copiesOf[row] ?? 0, filter.copies)) continue;
-    if (prices && !isOpen(filter.price) && !passes(euros(printings.cents[prices.printing[row]!] ?? -1), filter.price)) continue;
+    if (prices && testPrice && !testPrice(prices.printing[row]!)) continue;
     kept.push(row);
   }
   return { kept, rows, passesPrinting, copiesOf, copiesOfPrinting, prices };

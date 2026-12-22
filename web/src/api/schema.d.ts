@@ -2426,6 +2426,208 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/card-pictures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Picture Overview
+         * @description What lists need: which printings have a real picture or own scans. Every other one has a neutral picture.
+         */
+        get: operations["get_picture_overview_api_v1_card_pictures_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-pictures/{card_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Card Pictures
+         * @description Every picture of one card. A scan whose printing is not certain is only counted, never shown as one.
+         */
+        get: operations["get_card_pictures_api_v1_card_pictures__card_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Card Scans
+         * @description Own scans, newest first. ``state=open``: those whose printing somebody has to say. ``unclear=true``: those
+         *     that lost their copy, because nobody can say any more which one it is.
+         */
+        get: operations["list_card_scans_api_v1_card_scans_get"];
+        put?: never;
+        /**
+         * Add Card Scan
+         * @description Keep a picture of an own card. It is made smaller, and what the camera wrote into it is dropped.
+         */
+        post: operations["add_card_scan_api_v1_card_scans_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Card Scan Picture */
+        get: operations["get_card_scan_picture_api_v1_card_scans__scan_id__picture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/printing": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Scan Printing
+         * @description Say which exact printing a scan shows, or that it is not known. The scanner does not change it again.
+         */
+        put: operations["set_scan_printing_api_v1_card_scans__scan_id__printing_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Scan Link
+         * @description Move a scan to a copy of the same printing, or to none. An open scan gets the printing of the copy, and with
+         *     `other_printing` any scan of this card.
+         */
+        put: operations["set_scan_link_api_v1_card_scans__scan_id__link_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Card Scan
+         * @description Delete a scan. It can be brought back for 30 days, then it is removed for good. The copy stays. A picture of
+         *     the old scan page is only hidden, never removed.
+         */
+        delete: operations["delete_card_scan_api_v1_card_scans__scan_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/{scan_id}/bring-back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Bring Back Card Scan */
+        post: operations["bring_back_card_scan_api_v1_card_scans__scan_id__bring_back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/card-scans/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Scan Changes
+         * @description Take back what one operation changed on scans, for example a run that matched old ones. A scan that somebody
+         *     changed again since stays as it is and is named in `left`; that its copy moved does not count.
+         */
+        post: operations["undo_scan_changes_api_v1_card_scans_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/db/cards/{card_id}/artworks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Artwork
+         * @description Add an artwork from a file or a link (JPEG, PNG, WebP or GIF, at most 15 MB) and give it to a printing.
+         */
+        post: operations["add_artwork_api_v1_db_cards__card_id__artworks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/prices/points": {
         parameters: {
             query?: never;
@@ -2856,6 +3058,548 @@ export interface paths {
          * @description Share one amount by today's value over all copies without a known cost. Saved shares are marked `estimated`.
          */
         post: operations["share_opening_amount_api_v1_ledger_opening_amount_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Review Items
+         * @description Oldest first, with the number of cards per question and source.
+         */
+        get: operations["list_review_items_api_v1_review_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/groups": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Review Groups
+         * @description Waiting cards with the same question, to answer them together. The largest group first.
+         */
+        get: operations["list_review_groups_api_v1_review_groups_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review Item
+         * @description One question with the printings to choose from.
+         */
+        get: operations["get_review_item_api_v1_review_items__item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/items/{item_id}/frame": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Review Frame
+         * @description The camera picture. Private: browsers must not store it.
+         */
+        get: operations["get_review_frame_api_v1_review_items__item_id__frame_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/items/{item_id}/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resolve Review Item
+         * @description Answer a question. `422 <part>_needed` names what still has to be said; nothing unclear is accepted silently.
+         */
+        post: operations["resolve_review_item_api_v1_review_items__item_id__resolve_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/items/{item_id}/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip Review Item
+         * @description Later. The card is not saved until it is answered.
+         */
+        post: operations["skip_review_item_api_v1_review_items__item_id__skip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/items/{item_id}/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Discard Review Item
+         * @description No card, or the same one again. Can be opened again.
+         */
+        post: operations["discard_review_item_api_v1_review_items__item_id__discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/items/{item_id}/reopen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reopen Review Item
+         * @description Ask about a skipped or discarded card again.
+         */
+        post: operations["reopen_review_item_api_v1_review_items__item_id__reopen_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Review Items
+         * @description Answer, accept or discard several cards: all or none, one undo step.
+         */
+        post: operations["change_review_items_api_v1_review_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/frames": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Review Frames
+         * @description Delete the camera pictures of answered questions for good. The cards stay.
+         */
+        delete: operations["delete_review_frames_api_v1_review_frames_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/review/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Review
+         * @description Take back an answer, a skip or a discard; with an `id` any step, as `/scan/session/undo` does.
+         */
+        post: operations["undo_review_api_v1_review_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/session": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Session
+         * @description Settings, counts, engine, camera and undo of the one session of this installation.
+         */
+        get: operations["get_session_api_v1_scan_session_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Clear Session
+         * @description Empty the list. Open questions and unread pictures stay. Can be undone.
+         */
+        delete: operations["clear_session_api_v1_scan_session_delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Change Session
+         * @description Change settings. Pausing turns the card that is still being read into a question.
+         */
+        patch: operations["change_session_api_v1_scan_session_patch"];
+        trace?: never;
+    };
+    "/api/v1/scan/session/older": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Older Cards
+         * @description After a damaged session: take over what still stands on the older scan page and in its review queue, or leave it.
+         */
+        post: operations["decide_older_cards_api_v1_scan_session_older_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/session/camera": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Camera
+         * @description Become the device that sends pictures. `409 camera_in_use` if another one is, unless `take_over`.
+         */
+        post: operations["take_camera_api_v1_scan_session_camera_post"];
+        /**
+         * Release Camera
+         * @description The page is closed. Nothing happens if another device has the camera.
+         */
+        delete: operations["release_camera_api_v1_scan_session_camera_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/session/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Save Session
+         * @description Save the ready cards that were shown to a collection and take them off the list, as one step that can be undone as one.
+         *
+         *     `409 session_changed` names the cards that are no longer as they were shown; then nothing is saved. Open questions
+         *     stay. `503 operation_pending`: the save is certain or being checked and finishes by itself; the cards are locked
+         *     until then, so nothing is counted twice.
+         */
+        post: operations["save_session_api_v1_scan_session_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/session/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Session
+         * @description Take back one step in the scan list. With an `id` also one made in Review. A save is undone with its
+         *     `operation_id` instead.
+         */
+        post: operations["undo_session_api_v1_scan_session_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/session/export": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Session
+         * @description The unsaved cards as a JSON file.
+         */
+        get: operations["export_session_api_v1_scan_session_export_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/captures": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Capture
+         * @description Take in one camera picture. `accepted` means it is stored and will be read; what it showed follows as the events
+         *     `item.changed` and `capture.done`. Sending the same `capture_id` again changes nothing.
+         */
+        post: operations["send_capture_api_v1_scan_captures_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/captures/{capture_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capture
+         * @description What became of a picture, for a page that missed the event.
+         */
+        get: operations["get_capture_api_v1_scan_captures__capture_id__get"];
+        put?: never;
+        /**
+         * Decide Capture
+         * @description What to do with a picture that was not read: try again, ask in Review, or discard. Asking and discarding can be undone.
+         */
+        post: operations["decide_capture_api_v1_scan_captures__capture_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/captures/{capture_id}/picture": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Capture Picture
+         * @description A picture that could not be read.
+         */
+        get: operations["get_capture_picture_api_v1_scan_captures__capture_id__picture_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Items
+         * @description The cards of the session, one per physical card.
+         */
+        get: operations["list_items_api_v1_scan_items_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/printings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Printings
+         * @description Every printing of a card, to correct a scanned one.
+         */
+        get: operations["list_printings_api_v1_scan_printings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/items/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change Item
+         * @description Correct a card. `409 needs_review`: it has an open question, so only condition and place can be changed here.
+         */
+        patch: operations["change_item_api_v1_scan_items__item_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/scan/items/batch": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Change Items
+         * @description Change or remove several cards: all or none, and one undo step.
+         */
+        post: operations["change_items_api_v1_scan_items_batch_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/items/{item_id}/copy": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Copy Item
+         * @description One more copy: a card of its own with its own id.
+         */
+        post: operations["copy_item_api_v1_scan_items__item_id__copy_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/scan/items/{item_id}/frame": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Item Frame
+         * @description The camera picture of a card, or the straightened card. Private: browsers must not store it.
+         */
+        get: operations["get_item_frame_api_v1_scan_items__item_id__frame_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4494,6 +5238,20 @@ export interface components {
              */
             entries?: components["schemas"]["StackChoice"][] | null;
         };
+        /** ArtworkAdded */
+        ArtworkAdded: {
+            /** Picture Id */
+            picture_id: number;
+            /**
+             * Variant Id
+             * @description The printing that has the artwork now
+             */
+            variant_id?: string | null;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+        };
         /** AssignInput */
         AssignInput: {
             /** Cards */
@@ -4913,6 +5671,25 @@ export interface components {
             /** Storage Position */
             storage_position?: string | null;
         };
+        /** CameraRequest */
+        CameraRequest: {
+            /**
+             * Device Id
+             * @description Random name the page makes up when it loads
+             */
+            device_id: string;
+            /**
+             * Name
+             * @default This device
+             */
+            name: string;
+            /**
+             * Take Over
+             * @description Also if another device is scanning
+             * @default false
+             */
+            take_over: boolean;
+        };
         /** CandidateEntryOut */
         CandidateEntryOut: {
             /** Operation Id */
@@ -4940,6 +5717,72 @@ export interface components {
             packs_unopened: number | null;
             /** Cards Left */
             cards_left: number | null;
+        };
+        /** CaptureAction */
+        CaptureAction: {
+            /**
+             * Action
+             * @description ask: becomes an open question in Review. discard: also for a picture that still waits; `409 being_read` for the one being read
+             * @enum {string}
+             */
+            action: "try_again" | "ask" | "discard";
+        };
+        /** CaptureAnswer */
+        CaptureAnswer: {
+            /**
+             * Accepted
+             * @description true: stored on the server and will be read
+             */
+            accepted: boolean;
+            /** Reason */
+            reason?: ("paused" | "other_camera" | "scanner_unavailable" | "queue_full") | null;
+            /**
+             * Queue
+             * @description Pictures waiting to be read
+             */
+            queue: number;
+        };
+        /**
+         * CaptureStatus
+         * @description What became of a picture; also sent as the event ``capture.done``.
+         */
+        CaptureStatus: {
+            /** Capture Id */
+            capture_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "unread" | "done";
+            /**
+             * Accepted
+             * @description Whether it was of use; null while it waits
+             */
+            accepted?: boolean | null;
+            /**
+             * Reason
+             * @description Why not, for example blurry, no_card or unsure
+             */
+            reason?: string | null;
+            /** Item Id */
+            item_id?: string | null;
+            /**
+             * More
+             * @description Another picture of the same card would help
+             * @default false
+             */
+            more: boolean;
+            /**
+             * After
+             * @description Seconds to wait for it
+             * @default 0
+             */
+            after: number;
+            /**
+             * Undo Id
+             * @description In the answer to ask and discard: the step that brings the picture back
+             */
+            undo_id?: string | null;
         };
         /** CardAddRequest */
         CardAddRequest: {
@@ -5096,6 +5939,32 @@ export interface components {
              */
             prices?: boolean | null;
         };
+        /** CardPictures */
+        CardPictures: {
+            /** Card Id */
+            card_id: number;
+            /**
+             * Catalog
+             * @description Every artwork, the main one first
+             */
+            catalog: components["schemas"]["CatalogPicture"][];
+            /** Real */
+            real: components["schemas"]["RealPicture"][];
+            /** Confirmed */
+            confirmed: components["schemas"]["ConfirmedArtwork"][];
+            /**
+             * Scans
+             * @description Newest first, only those with a certain printing
+             */
+            scans: components["schemas"]["CardScan"][];
+            /** Open Scans */
+            open_scans: number;
+            /**
+             * Deleted Scans
+             * @description Those that can still be brought back
+             */
+            deleted_scans: components["schemas"]["CardScan"][];
+        };
         /** CardPrice */
         CardPrice: {
             /**
@@ -5110,6 +5979,98 @@ export interface components {
              * @description False: only a price of the card is known, not of one of its printings
              */
             exact: boolean;
+        };
+        /** CardScan */
+        CardScan: {
+            /** Scan Id */
+            scan_id: string;
+            /** Card Id */
+            card_id: number;
+            /**
+             * State
+             * @description open: its printing is not certain
+             * @enum {string}
+             */
+            state: "assigned" | "open";
+            /** @description null: not known */
+            printing?: components["schemas"]["ScanPrinting"] | null;
+            link?: components["schemas"]["ScanLink"] | null;
+            /**
+             * Link Unclear
+             * @description true: it was linked, but nobody can say any more to which copy it belongs. Offer to choose one
+             * @default false
+             */
+            link_unclear: boolean;
+            /**
+             * Source File
+             * @description Set for a picture of the old scan page. Such a file always stays; deleting only hides it
+             */
+            source_file?: string | null;
+            /**
+             * Sha256
+             * @description Equal for doubles
+             */
+            sha256: string;
+            /** Captured At */
+            captured_at?: string | null;
+            /**
+             * Date From
+             * @description file: only the date of the file is known
+             */
+            date_from?: ("scan" | "file") | null;
+            /**
+             * Quality
+             * @description null: not judged
+             */
+            quality?: ("ok" | "poor") | null;
+            /** Quality Reason */
+            quality_reason?: ("blurry" | "cut_off" | "too_bright") | null;
+            /**
+             * Decided By
+             * @enum {string}
+             */
+            decided_by: "scanner" | "person";
+            /**
+             * Other Name
+             * @description The card the picture seems to show instead
+             */
+            other_name?: string | null;
+            /**
+             * Reasons
+             * @description Why it is open
+             */
+            reasons: string[];
+            /**
+             * Suggestions
+             * @description The best first
+             */
+            suggestions: components["schemas"]["ScanSuggestion"][];
+            /** Deleted At */
+            deleted_at?: string | null;
+            /**
+             * Undo Id
+             * @description `correlation_id` for `POST /card-scans/undo`, in the answer to a change
+             */
+            undo_id?: string | null;
+        };
+        /** CardScanList */
+        CardScanList: {
+            /** Items */
+            items: components["schemas"]["CardScan"][];
+            /** Total */
+            total: number;
+        };
+        /** CardScansUndone */
+        CardScansUndone: {
+            /** Items */
+            items: components["schemas"]["CardScan"][];
+            /** Total */
+            total: number;
+            /**
+             * Left
+             * @description Scans of the same operation that were changed again since, and stay
+             */
+            left: components["schemas"]["ScanLeft"][];
         };
         /** CardSearchHit */
         CardSearchHit: {
@@ -5211,6 +6172,11 @@ export interface components {
              */
             category_sets: string[][];
             /**
+             * Arrow Sets
+             * @description Each combination of link arrows that occurs: Top-Left, Top ...
+             */
+            arrow_sets: string[][];
+            /**
              * Races
              * @description Monster types (Dragon) and spell and trap types (Quick-Play)
              */
@@ -5240,6 +6206,11 @@ export interface components {
             level: (number | null)[];
             /** Link */
             link: (number | null)[];
+            /**
+             * Arrows
+             * @description The combination of link arrows; null without
+             */
+            arrows: (number | null)[];
             /** Scale */
             scale: (number | null)[];
             /**
@@ -5318,6 +6289,31 @@ export interface components {
             review: number;
             /** Announced */
             announced: number;
+        };
+        /** CatalogPicture */
+        CatalogPicture: {
+            /** Picture Id */
+            picture_id: number;
+            /**
+             * Source
+             * @description ygoprodeck, ygoresources, yugipedia, or own for the owner's own file; null: not known
+             */
+            source?: string | null;
+            /**
+             * Page
+             * @description Where it comes from
+             */
+            page?: string | null;
+            /** Credit */
+            credit?: string | null;
+            /**
+             * Photo
+             * @description true: a photo or scan of one printed card, not a neutral picture
+             * @default false
+             */
+            photo: boolean;
+            /** @description The printing on the photo; null: not known, or no photo */
+            shows?: components["schemas"]["ExactPrinting"] | null;
         };
         /** CatalogPrices */
         CatalogPrices: {
@@ -6155,6 +7151,25 @@ export interface components {
             type: string;
             /** Set Code */
             set_code?: string | null;
+        };
+        /**
+         * ConfirmedArtwork
+         * @description A printing that shows another artwork than the catalog says.
+         */
+        ConfirmedArtwork: {
+            /** Card Id */
+            card_id: number;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /**
+             * Picture Id
+             * @description The picture to show instead of `image_id`
+             */
+            picture_id: number;
         };
         /** ContentOut */
         ContentOut: {
@@ -7044,6 +8059,14 @@ export interface components {
              */
             current: boolean;
         };
+        /** DiscardRequest */
+        DiscardRequest: {
+            /**
+             * Revision
+             * @description The one you saw; `409 item_changed` if the card was changed since
+             */
+            revision: number;
+        };
         /** Discarded */
         Discarded: {
             /** Name */
@@ -7233,6 +8256,34 @@ export interface components {
             actor: string;
             /** At */
             at: string;
+        };
+        /**
+         * ExactPrinting
+         * @description Everything two printings can differ in. Pictures are shown for a printing only if all of it is the same.
+         */
+        ExactPrinting: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
         };
         /** ExchangeRate */
         ExchangeRate: {
@@ -7767,6 +8818,16 @@ export interface components {
             left: components["schemas"]["LeftCopiesOut"][];
             /** Notes */
             notes: string[];
+        };
+        /**
+         * ItemSeen
+         * @description A card as it was on the screen.
+         */
+        ItemSeen: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
         };
         /** JobList */
         JobList: {
@@ -8697,6 +9758,13 @@ export interface components {
             /** Copies */
             copies: number;
         };
+        /** NeutralPicture */
+        NeutralPicture: {
+            /** Card Id */
+            card_id: number;
+            /** Picture Id */
+            picture_id: number;
+        };
         /** NotOwnedOut */
         NotOwnedOut: {
             /** Item */
@@ -8838,6 +9906,15 @@ export interface components {
         OldStorageList: {
             /** Storages */
             storages: components["schemas"]["OldStorage"][];
+        };
+        /** OlderCards */
+        OlderCards: {
+            /**
+             * Action
+             * @description take: some of them may be saved already, so check the list
+             * @enum {string}
+             */
+            action: "take" | "leave";
         };
         /** OpeningAmountInput */
         OpeningAmountInput: {
@@ -9476,6 +10553,39 @@ export interface components {
              */
             problem: string | null;
         };
+        /**
+         * PictureOverview
+         * @description What lists need to know about pictures. A printing that is not named has a neutral picture and no scan.
+         */
+        PictureOverview: {
+            /** Real */
+            real: components["schemas"]["RealPicture"][];
+            /** Confirmed */
+            confirmed: components["schemas"]["ConfirmedArtwork"][];
+            /**
+             * Photos
+             * @description Pictures of the catalog that show one printed card. They stand for no other printing, also where the catalog names them as artwork
+             */
+            photos: number[];
+            /**
+             * Neutral
+             * @description Cards whose main picture is such a photo: the picture to show instead for the card and its other printings
+             */
+            neutral: components["schemas"]["NeutralPicture"][];
+            /** Scans */
+            scans: components["schemas"]["ScanCount"][];
+            /**
+             * Open Scans
+             * @description Own scans whose printing is not certain
+             */
+            open_scans: number;
+            /**
+             * Damaged Scans
+             * @description Own scans whose record cannot be read. They are kept, but not shown
+             * @default 0
+             */
+            damaged_scans: number;
+        };
         /** PossibleDeletionsAction */
         PossibleDeletionsAction: {
             /**
@@ -9488,6 +10598,34 @@ export interface components {
              * @description Report row ids (`v:<card>:<variant>` or `c:<card>`); omit for every eligible row
              */
             ids?: string[] | null;
+        };
+        /** PossiblePrinting */
+        PossiblePrinting: {
+            /**
+             * Id
+             * @description Made from the content: means the same printing for ever
+             */
+            id: string;
+            /** Card Id */
+            card_id: number;
+            /** Name */
+            name: string;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /** Set Name */
+            set_name: string;
+            /**
+             * Source
+             * @description region: the rarity is known from another region of this printing
+             * @enum {string}
+             */
+            source: "catalog" | "region" | "saved";
         };
         /**
          * Preferences
@@ -10366,6 +11504,38 @@ export interface components {
              */
             problem?: string | null;
         };
+        /**
+         * RealPicture
+         * @description A photo or scan of exactly this printing, from the catalog. Foil may show.
+         */
+        RealPicture: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
+            /** Card Id */
+            card_id: number;
+            /** Picture Id */
+            picture_id: number;
+        };
         /** ReceiveInput */
         ReceiveInput: {
             /**
@@ -10822,6 +11992,51 @@ export interface components {
              */
             kept: components["schemas"]["RepairKept"][];
         };
+        /** ResolveRequest */
+        ResolveRequest: {
+            /** Choice Id */
+            choice_id?: string | null;
+            /** Card Id */
+            card_id?: number | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Variant Id */
+            variant_id?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Condition */
+            condition?: ("Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged") | null;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Not In Catalog
+             * @description The person says: this printing exists, the catalog lacks it
+             * @default false
+             */
+            not_in_catalog: boolean;
+            /**
+             * Edition For All
+             * @description `first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step
+             * @default false
+             */
+            edition_for_all: boolean;
+            /**
+             * Revision
+             * @description The one you saw; `409 item_changed` if a further picture changed the card since
+             */
+            revision: number;
+            /**
+             * Quantity
+             * @description More copies become cards of their own
+             */
+            quantity?: number | null;
+        };
         /** RestoreRequest */
         RestoreRequest: {
             /**
@@ -11015,6 +12230,501 @@ export interface components {
             timeline: components["schemas"]["MonthOut"][];
             /** Notes */
             notes: string[];
+        };
+        /**
+         * ReviewAnswer
+         * @description Everything in ``open`` has to be said, by ``choice_id`` or in single parts.
+         */
+        ReviewAnswer: {
+            /** Choice Id */
+            choice_id?: string | null;
+            /** Card Id */
+            card_id?: number | null;
+            /** Set Code */
+            set_code?: string | null;
+            /** Rarity */
+            rarity?: string | null;
+            /** Image Id */
+            image_id?: number | null;
+            /** Variant Id */
+            variant_id?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /** Condition */
+            condition?: ("Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged") | null;
+            /** Storage */
+            storage?: string | null;
+            /**
+             * Not In Catalog
+             * @description The person says: this printing exists, the catalog lacks it
+             * @default false
+             */
+            not_in_catalog: boolean;
+            /**
+             * Edition For All
+             * @description `first_edition` is the answer for the other cards of the session too, as `same_for_all.first_edition`. One undo step
+             * @default false
+             */
+            edition_for_all: boolean;
+        };
+        /** ReviewAnswered */
+        ReviewAnswered: {
+            /**
+             * Where
+             * @description Where the cards are now. Nothing is in a collection yet
+             * @default scan_session
+             * @constant
+             */
+            where: "scan_session";
+            /** Items */
+            items: components["schemas"]["ScanItemOut"][];
+        };
+        /** ReviewBatch */
+        ReviewBatch: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "resolve" | "accept_confident" | "discard";
+            /**
+             * Items
+             * @description The cards as you saw them; `409 item_changed` names those that changed since, and nothing is done. Only for accept_confident may it be missing: all
+             */
+            items?: components["schemas"]["ItemSeen"][] | null;
+            /** @description For resolve: the same answer for every card, for all or none */
+            answer?: components["schemas"]["ReviewAnswer"] | null;
+            /**
+             * Min Confidence
+             * @description For accept_confident
+             * @default 0.9
+             */
+            min_confidence: number;
+        };
+        /** ReviewBatchDone */
+        ReviewBatchDone: {
+            /** Changed */
+            changed: number;
+            /**
+             * Undo Id
+             * @description For the undo of this change; null if nothing changed
+             */
+            undo_id: string | null;
+            /** Items */
+            items: components["schemas"]["ScanItemOut"][];
+        };
+        /** ReviewDetails */
+        ReviewDetails: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Order
+             * @description Scan order
+             */
+            order: number;
+            /** Created At */
+            created_at: string;
+            /** Changed At */
+            changed_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "reading" | "needs_review" | "ready" | "saved" | "removed";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "camera" | "copy" | "review_queue" | "older_session";
+            /** Card Id */
+            card_id: number | null;
+            /** Name */
+            name: string | null;
+            /** Set Code */
+            set_code: string | null;
+            /** Rarity */
+            rarity: string | null;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /** Language */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition: boolean | null;
+            /** Condition */
+            condition: string;
+            /** Storage */
+            storage: string | null;
+            /** Position */
+            position: string | null;
+            /**
+             * Quantity
+             * @description 1, except for a question of the older review queue
+             */
+            quantity: number;
+            /**
+             * Question
+             * @description What is or was unclear first
+             */
+            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+            /**
+             * Open
+             * @description Everything that is not certain
+             */
+            open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * For All
+             * @description Certain, but not read on this card: said about all of them
+             */
+            for_all: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * Derived
+             * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
+             */
+            derived: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * Evidence
+             * @description What agreed: name, artwork, set_code
+             */
+            evidence: string[];
+            /**
+             * New Printing
+             * @description A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan
+             */
+            new_printing: boolean;
+            /** Copy Of */
+            copy_of: string | null;
+            /** Skipped */
+            skipped: boolean;
+            /**
+             * Frame Url
+             * @description The camera picture; private, not to be stored by the browser
+             */
+            frame_url: string | null;
+            /**
+             * Card Url
+             * @description The straightened card, if there is one
+             */
+            card_url: string | null;
+            /**
+             * Collection
+             * @description Where it was saved
+             */
+            collection: string | null;
+            /**
+             * Operation Id
+             * @description With which operation it was saved
+             */
+            operation_id: string | null;
+            /**
+             * Picture Problem
+             * @description The card is saved, but its picture could not be stored
+             */
+            picture_problem: string | null;
+            /**
+             * Picture Note
+             * @description Its picture is kept, but without a link to the copy
+             */
+            picture_note: string | null;
+            /**
+             * Undo Id
+             * @description Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed
+             */
+            undo_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "skipped" | "resolved" | "discarded";
+            asks: components["schemas"]["ReviewQuestion"];
+            /**
+             * Note
+             * @description More about the doubt, for people
+             */
+            note: string;
+            /**
+             * Read Code
+             * @description Clearly printed, but not in the catalog
+             */
+            read_code: string | null;
+            /**
+             * Looks First
+             * @description Only a part of "1st Edition" could be read: to be shown, never chosen beforehand
+             */
+            looks_first: boolean;
+            /** From Import */
+            from_import: boolean;
+            /**
+             * Confidence
+             * @description 0 to 1, only for questions of the older queue
+             */
+            confidence: number | null;
+            /**
+             * Can Accept
+             * @description Nothing about it is open: may be accepted together with others
+             */
+            can_accept: boolean;
+            /** Choices */
+            choices: components["schemas"]["PossiblePrinting"][];
+            suggested: components["schemas"]["ReviewSuggested"];
+            /** @description possible_copy: the card it may be a repeat of */
+            pictured?: components["schemas"]["ScanItemOut"] | null;
+        };
+        /**
+         * ReviewGroup
+         * @description Cards with the same question.
+         */
+        ReviewGroup: {
+            /** Id */
+            id: string;
+            /**
+             * Question
+             * @enum {string}
+             */
+            question: "card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy";
+            /** Card Id */
+            card_id: number | null;
+            /** Name */
+            name: string | null;
+            /** Set Code */
+            set_code: string | null;
+            /** Image Id */
+            image_id: number | null;
+            /**
+             * Items
+             * @description To be sent with the answer
+             */
+            items: components["schemas"]["ItemSeen"][];
+            /** Quantity */
+            quantity: number;
+            /**
+             * Rarities
+             * @description Possible for every card of the group
+             */
+            rarities: string[];
+        };
+        /** ReviewGroups */
+        ReviewGroups: {
+            /** Groups */
+            groups: components["schemas"]["ReviewGroup"][];
+        };
+        /** ReviewItem */
+        ReviewItem: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Order
+             * @description Scan order
+             */
+            order: number;
+            /** Created At */
+            created_at: string;
+            /** Changed At */
+            changed_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "reading" | "needs_review" | "ready" | "saved" | "removed";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "camera" | "copy" | "review_queue" | "older_session";
+            /** Card Id */
+            card_id: number | null;
+            /** Name */
+            name: string | null;
+            /** Set Code */
+            set_code: string | null;
+            /** Rarity */
+            rarity: string | null;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /** Language */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition: boolean | null;
+            /** Condition */
+            condition: string;
+            /** Storage */
+            storage: string | null;
+            /** Position */
+            position: string | null;
+            /**
+             * Quantity
+             * @description 1, except for a question of the older review queue
+             */
+            quantity: number;
+            /**
+             * Question
+             * @description What is or was unclear first
+             */
+            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+            /**
+             * Open
+             * @description Everything that is not certain
+             */
+            open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * For All
+             * @description Certain, but not read on this card: said about all of them
+             */
+            for_all: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * Derived
+             * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
+             */
+            derived: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * Evidence
+             * @description What agreed: name, artwork, set_code
+             */
+            evidence: string[];
+            /**
+             * New Printing
+             * @description A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan
+             */
+            new_printing: boolean;
+            /** Copy Of */
+            copy_of: string | null;
+            /** Skipped */
+            skipped: boolean;
+            /**
+             * Frame Url
+             * @description The camera picture; private, not to be stored by the browser
+             */
+            frame_url: string | null;
+            /**
+             * Card Url
+             * @description The straightened card, if there is one
+             */
+            card_url: string | null;
+            /**
+             * Collection
+             * @description Where it was saved
+             */
+            collection: string | null;
+            /**
+             * Operation Id
+             * @description With which operation it was saved
+             */
+            operation_id: string | null;
+            /**
+             * Picture Problem
+             * @description The card is saved, but its picture could not be stored
+             */
+            picture_problem: string | null;
+            /**
+             * Picture Note
+             * @description Its picture is kept, but without a link to the copy
+             */
+            picture_note: string | null;
+            /**
+             * Undo Id
+             * @description Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed
+             */
+            undo_id: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "skipped" | "resolved" | "discarded";
+            asks: components["schemas"]["ReviewQuestion"];
+            /**
+             * Note
+             * @description More about the doubt, for people
+             */
+            note: string;
+            /**
+             * Read Code
+             * @description Clearly printed, but not in the catalog
+             */
+            read_code: string | null;
+            /**
+             * Looks First
+             * @description Only a part of "1st Edition" could be read: to be shown, never chosen beforehand
+             */
+            looks_first: boolean;
+            /** From Import */
+            from_import: boolean;
+            /**
+             * Confidence
+             * @description 0 to 1, only for questions of the older queue
+             */
+            confidence: number | null;
+            /**
+             * Can Accept
+             * @description Nothing about it is open: may be accepted together with others
+             */
+            can_accept: boolean;
+        };
+        /** ReviewList */
+        ReviewList: {
+            /**
+             * Total
+             * @description With all filters
+             */
+            total: number;
+            /**
+             * Pending
+             * @description Cards that wait, without any filter
+             */
+            pending: number;
+            /** Skipped */
+            skipped: number;
+            /** By Question */
+            by_question: {
+                [key: string]: number;
+            };
+            /** By Source */
+            by_source: {
+                [key: string]: number;
+            };
+            /** Items */
+            items: components["schemas"]["ReviewItem"][];
+        };
+        /** ReviewPicturesDeleted */
+        ReviewPicturesDeleted: {
+            /** Deleted */
+            deleted: number;
+        };
+        /** ReviewQuestion */
+        ReviewQuestion: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy";
+            /** Text */
+            text: string;
+        };
+        /**
+         * ReviewSuggested
+         * @description What to show first. null: nothing is known, so it has to be asked. What is still in `open` is only confirmed by an
+         *     answer that says it: a page shows it to be checked.
+         */
+        ReviewSuggested: {
+            /** Choice Id */
+            choice_id: string | null;
+            /** Language */
+            language: string | null;
+            /** First Edition */
+            first_edition: boolean | null;
         };
         /**
          * RowChange
@@ -11267,6 +12977,38 @@ export interface components {
             /** Left Out */
             left_out: number;
         };
+        /** ScanAutoSlot */
+        ScanAutoSlot: {
+            /** Enabled */
+            enabled: boolean;
+            /** Page */
+            page: number;
+            /**
+             * Slot
+             * @description The slot the next card gets
+             */
+            slot: number;
+            /** Slots Per Page */
+            slots_per_page: number;
+        };
+        /** ScanAutoSlotChange */
+        ScanAutoSlotChange: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Page */
+            page?: number | null;
+            /** Slot */
+            slot?: number | null;
+            /** Slots Per Page */
+            slots_per_page?: number | null;
+        };
+        /** ScanCameraState */
+        ScanCameraState: {
+            /** Name */
+            name: string;
+            /** This Device */
+            this_device: boolean;
+        };
         /** ScanCardInput */
         ScanCardInput: {
             card: components["schemas"]["CardInput"];
@@ -11314,6 +13056,24 @@ export interface components {
             ordinary: boolean;
             /** Preferred Opening Id */
             preferred_opening_id?: string | null;
+        };
+        /** ScanCleared */
+        ScanCleared: {
+            /**
+             * Removed
+             * @description Unsaved cards taken off the list
+             */
+            removed: number;
+            /**
+             * In Review
+             * @description Open questions; they stay
+             */
+            in_review: number;
+            /**
+             * Undo Id
+             * @description For the undo; null if the list was empty
+             */
+            undo_id: string | null;
         };
         /** ScanCommitRequest */
         ScanCommitRequest: {
@@ -11364,6 +13124,495 @@ export interface components {
              */
             already_committed: boolean;
         };
+        /** ScanCount */
+        ScanCount: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
+            /** Card Id */
+            card_id: number;
+            /** Scans */
+            scans: number;
+            /**
+             * Poor
+             * @description How many of them are hard to read
+             */
+            poor: number;
+        };
+        /**
+         * ScanCounts
+         * @description Physical cards by state, and pictures.
+         */
+        ScanCounts: {
+            /** Reading */
+            reading: number;
+            /**
+             * Needs Review
+             * @description Open questions, without the skipped ones
+             */
+            needs_review: number;
+            /** Skipped */
+            skipped: number;
+            /** Ready */
+            ready: number;
+            /** Saved */
+            saved: number;
+            /**
+             * Waiting Pictures
+             * @description Taken in, still to be read
+             */
+            waiting_pictures: number;
+            /**
+             * Unread Pictures
+             * @description Could not be read; a person decides
+             */
+            unread_pictures: number;
+            /**
+             * Asks Edition
+             * @description Waiting cards whose edition was not read, while nothing is said for all: one question for the whole session, see `same_for_all.first_edition`
+             */
+            asks_edition: number;
+            /**
+             * Pictures Due
+             * @description Saved cards whose picture is still to be stored; happens by itself
+             */
+            pictures_due: number;
+            /**
+             * Pictures Missing
+             * @description Saved cards whose picture is lost or not stored yet; those still in pictures_due are tried again
+             */
+            pictures_missing: number;
+            /**
+             * Pictures Unlinked
+             * @description Saved cards whose picture is kept, but not linked to a copy: moved or sold before it was stored
+             */
+            pictures_unlinked: number;
+        };
+        /** ScanDefaults */
+        ScanDefaults: {
+            /**
+             * Language
+             * @description Offered first in a question. Never used instead of an answer
+             */
+            language: string;
+            /**
+             * Condition
+             * @enum {string}
+             */
+            condition: "Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged";
+            /** Storage */
+            storage: string | null;
+        };
+        /** ScanDefaultsChange */
+        ScanDefaultsChange: {
+            /** Language */
+            language?: string | null;
+            /** Condition */
+            condition?: ("Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged") | null;
+            /** Storage */
+            storage?: string | null;
+        };
+        /** ScanEngineState */
+        ScanEngineState: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "stopped" | "starting" | "ready" | "unavailable";
+            /** Message */
+            message?: string | null;
+            /**
+             * Reader
+             * @description Which text reader works
+             */
+            reader?: string | null;
+        };
+        /**
+         * ScanItemChange
+         * @description Only what is sent changes. A new printing is a whole one: card, set code, rarity and artwork.
+         */
+        ScanItemChange: {
+            /**
+             * Revision
+             * @description The one you saw; `409 item_changed` if the card was changed since
+             */
+            revision: number;
+            /** Condition */
+            condition?: ("Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged") | null;
+            /** Storage */
+            storage?: string | null;
+            /** Position */
+            position?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /**
+             * Printing Id
+             * @description From GET /scan/printings
+             */
+            printing_id?: string | null;
+            /**
+             * Card Id
+             * @description With printing_id, if it is another card
+             */
+            card_id?: number | null;
+            /**
+             * Image Id
+             * @description With printing_id, if the catalog does not know its artwork
+             */
+            image_id?: number | null;
+            /**
+             * More Copies
+             * @description So many more of the same, as cards of their own
+             * @default 0
+             */
+            more_copies: number;
+        };
+        /** ScanItemList */
+        ScanItemList: {
+            /** Total */
+            total: number;
+            /** Items */
+            items: components["schemas"]["ScanItemOut"][];
+        };
+        /**
+         * ScanItemOut
+         * @description One physical card.
+         */
+        ScanItemOut: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /**
+             * Order
+             * @description Scan order
+             */
+            order: number;
+            /** Created At */
+            created_at: string;
+            /** Changed At */
+            changed_at: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "reading" | "needs_review" | "ready" | "saved" | "removed";
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "camera" | "copy" | "review_queue" | "older_session";
+            /** Card Id */
+            card_id: number | null;
+            /** Name */
+            name: string | null;
+            /** Set Code */
+            set_code: string | null;
+            /** Rarity */
+            rarity: string | null;
+            /** Image Id */
+            image_id: number | null;
+            /** Variant Id */
+            variant_id: string | null;
+            /** Language */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition: boolean | null;
+            /** Condition */
+            condition: string;
+            /** Storage */
+            storage: string | null;
+            /** Position */
+            position: string | null;
+            /**
+             * Quantity
+             * @description 1, except for a question of the older review queue
+             */
+            quantity: number;
+            /**
+             * Question
+             * @description What is or was unclear first
+             */
+            question: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+            /**
+             * Open
+             * @description Everything that is not certain
+             */
+            open: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * For All
+             * @description Certain, but not read on this card: said about all of them
+             */
+            for_all: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * Derived
+             * @description Certain, but not read: it follows from the rest, for example English from a set code without a region
+             */
+            derived: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition")[];
+            /**
+             * Evidence
+             * @description What agreed: name, artwork, set_code
+             */
+            evidence: string[];
+            /**
+             * New Printing
+             * @description A person chose a printing the catalog does not have. Saving adds it there, marked as known only from a scan
+             */
+            new_printing: boolean;
+            /** Copy Of */
+            copy_of: string | null;
+            /** Skipped */
+            skipped: boolean;
+            /**
+             * Frame Url
+             * @description The camera picture; private, not to be stored by the browser
+             */
+            frame_url: string | null;
+            /**
+             * Card Url
+             * @description The straightened card, if there is one
+             */
+            card_url: string | null;
+            /**
+             * Collection
+             * @description Where it was saved
+             */
+            collection: string | null;
+            /**
+             * Operation Id
+             * @description With which operation it was saved
+             */
+            operation_id: string | null;
+            /**
+             * Picture Problem
+             * @description The card is saved, but its picture could not be stored
+             */
+            picture_problem: string | null;
+            /**
+             * Picture Note
+             * @description Its picture is kept, but without a link to the copy
+             */
+            picture_note: string | null;
+            /**
+             * Undo Id
+             * @description Step that takes back the latest change of this card. In the answer to a change: this change; null if nothing changed
+             */
+            undo_id: string | null;
+        };
+        /** ScanItemsBatch */
+        ScanItemsBatch: {
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "change" | "remove";
+            /**
+             * Items
+             * @description As you saw them; `409 item_changed` names those that changed since
+             */
+            items: components["schemas"]["ItemSeen"][];
+            /** Condition */
+            condition?: ("Mint" | "Near Mint" | "Excellent" | "Good" | "Light Played" | "Played" | "Poor" | "Damaged") | null;
+            /** Storage */
+            storage?: string | null;
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+        };
+        /** ScanItemsChanged */
+        ScanItemsChanged: {
+            /** Changed */
+            changed: number;
+            /**
+             * Undo Id
+             * @description For the undo of this change
+             */
+            undo_id: string | null;
+            /** Items */
+            items: components["schemas"]["ScanItemOut"][];
+        };
+        /** ScanLeft */
+        ScanLeft: {
+            /** Scan Id */
+            scan_id: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ScanLink
+         * @description The copy a scan belongs to.
+         */
+        ScanLink: {
+            /**
+             * File
+             * @description Collection file
+             */
+            file: string;
+            /**
+             * Key
+             * @description `key` of the stack in the compact collection
+             */
+            key: string;
+            /**
+             * Gone At
+             * @description Set: these copies were sold or removed
+             */
+            gone_at?: string | null;
+        };
+        /**
+         * ScanLinkRequest
+         * @description `file: null`: the scan belongs to no copy.
+         */
+        ScanLinkRequest: {
+            /** File */
+            file: string | null;
+            /** Key */
+            key?: string | null;
+            /**
+             * Other Printing
+             * @description true: the scan gets the printing of the copy, also if it had another
+             * @default false
+             */
+            other_printing: boolean;
+        };
+        /** ScanPrinting */
+        ScanPrinting: {
+            /**
+             * Set Code
+             * @description With the letters of its region
+             */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /**
+             * Language
+             * @description null: not known
+             */
+            language?: string | null;
+            /**
+             * First Edition
+             * @description null: not known
+             */
+            first_edition?: boolean | null;
+            /**
+             * Image Id
+             * @description The artwork; null is the main one
+             */
+            image_id?: number | null;
+            /** Variant Id */
+            variant_id?: string | null;
+        };
+        /**
+         * ScanPrintingRequest
+         * @description `printing: null`: not known.
+         */
+        ScanPrintingRequest: {
+            /** Card Id */
+            card_id: number;
+            printing: components["schemas"]["ScanPrinting"] | null;
+        };
+        /** ScanPrintings */
+        ScanPrintings: {
+            /** Printings */
+            printings: components["schemas"]["PossiblePrinting"][];
+        };
+        /**
+         * ScanSameForAll
+         * @description Said by the owner about every card of this session. Fills only what the scanner could not read; a card on which
+         *     it saw something else becomes a question. Off again when the list was saved or cleared.
+         */
+        ScanSameForAll: {
+            /**
+             * Language
+             * @description null: off
+             */
+            language: string | null;
+            /**
+             * First Edition
+             * @description null: off
+             */
+            first_edition: boolean | null;
+            /**
+             * Mixed Editions
+             * @description Both occur: every card is asked about on its own
+             */
+            mixed_editions: boolean;
+        };
+        /**
+         * ScanSameForAllChange
+         * @description `null` turns it off.
+         */
+        ScanSameForAllChange: {
+            /** Language */
+            language?: string | null;
+            /** First Edition */
+            first_edition?: boolean | null;
+            /**
+             * Mixed Editions
+             * @description Ends an answer for all, and that ends this
+             */
+            mixed_editions?: boolean | null;
+        };
+        /** ScanSaveRequest */
+        ScanSaveRequest: {
+            /**
+             * Collection
+             * @description Default: that of the session
+             */
+            collection?: string | null;
+            /**
+             * Items
+             * @description The ready cards as they were shown. Exactly these are saved, or none
+             */
+            items: components["schemas"]["ItemSeen"][];
+        };
+        /**
+         * ScanSaved
+         * @description The cards are in the collection. Their pictures follow (``pictures_due`` and ``pictures_missing`` of the session).
+         */
+        ScanSaved: {
+            /** Cards */
+            cards: number;
+            /** Collection */
+            collection: string;
+            /**
+             * Operation Id
+             * @description For the undo
+             */
+            operation_id: string;
+            /**
+             * In Review
+             * @description Open questions; they were not saved
+             */
+            in_review: number;
+            /** Warnings */
+            warnings: string[];
+        };
         /** ScanSavedOut */
         ScanSavedOut: {
             /** Operation Id */
@@ -11384,6 +13633,129 @@ export interface components {
             /** Openings */
             openings: components["schemas"]["OpeningOut"][];
         };
+        /**
+         * ScanSessionChange
+         * @description Only what is sent changes.
+         */
+        ScanSessionChange: {
+            /** Collection */
+            collection?: string | null;
+            defaults?: components["schemas"]["ScanDefaultsChange"] | null;
+            same_for_all?: components["schemas"]["ScanSameForAllChange"] | null;
+            auto_slot?: components["schemas"]["ScanAutoSlotChange"] | null;
+            /** Paused */
+            paused?: boolean | null;
+            /** Hands Free */
+            hands_free?: boolean | null;
+            /** Stack Mode */
+            stack_mode?: boolean | null;
+            /** Sound */
+            sound?: boolean | null;
+            /** Vibration */
+            vibration?: boolean | null;
+            /** Rotation */
+            rotation?: (0 | 90 | 180 | 270) | null;
+            /** Keep Card Pictures */
+            keep_card_pictures?: boolean | null;
+            /** Keep Camera Pictures */
+            keep_camera_pictures?: boolean | null;
+        };
+        /** ScanSessionExport */
+        ScanSessionExport: {
+            /** Exported At */
+            exported_at: string;
+            /** Items */
+            items: components["schemas"]["ScanItemOut"][];
+        };
+        /** ScanSessionOut */
+        ScanSessionOut: {
+            /**
+             * Revision
+             * @description Rises with every change of the session
+             */
+            revision: number;
+            settings: components["schemas"]["ScanSettings"];
+            counts: components["schemas"]["ScanCounts"];
+            engine: components["schemas"]["ScanEngineState"];
+            /** @description The device that sends pictures now */
+            camera?: components["schemas"]["ScanCameraState"] | null;
+            /** Pictures */
+            pictures: components["schemas"]["WaitingPicture"][];
+            /**
+             * Can Save
+             * @description false: this version cannot save scanned cards yet
+             */
+            can_save: boolean;
+            /**
+             * Undo
+             * @description Latest first. With `device_id` only what this device did
+             */
+            undo: components["schemas"]["ScanUndoStep"][];
+            /**
+             * Asks About Older
+             * @description The session was damaged. A person has to say whether cards of the older scan page are taken over
+             */
+            asks_about_older: boolean;
+            /**
+             * Notice
+             * @description Something about the stored session a person should know
+             */
+            notice?: string | null;
+            /**
+             * Undo Id
+             * @description Only after a change of settings that answered waiting cards: its undo step
+             */
+            undo_id?: string | null;
+        };
+        /** ScanSettings */
+        ScanSettings: {
+            /**
+             * Collection
+             * @description Collection file the cards are saved to
+             */
+            collection: string | null;
+            defaults: components["schemas"]["ScanDefaults"];
+            same_for_all: components["schemas"]["ScanSameForAll"];
+            auto_slot: components["schemas"]["ScanAutoSlot"];
+            /** Paused */
+            paused: boolean;
+            /** Hands Free */
+            hands_free: boolean;
+            /** Stack Mode */
+            stack_mode: boolean;
+            /** Sound */
+            sound: boolean;
+            /** Vibration */
+            vibration: boolean;
+            /**
+             * Rotation
+             * @enum {integer}
+             */
+            rotation: 0 | 90 | 180 | 270;
+            /**
+             * Keep Card Pictures
+             * @description Keep the straightened picture of each saved card
+             */
+            keep_card_pictures: boolean;
+            /**
+             * Keep Camera Pictures
+             * @description Keep the whole camera picture of each saved card: it may show the table, and it is in the backup
+             */
+            keep_camera_pictures: boolean;
+        };
+        /** ScanSuggestion */
+        ScanSuggestion: {
+            /** Variant Id */
+            variant_id?: string | null;
+            /** Set Code */
+            set_code: string;
+            /** Rarity */
+            rarity: string;
+            /** Image Id */
+            image_id?: number | null;
+            /** Owned */
+            owned: boolean;
+        };
         /** ScanTargetInput */
         ScanTargetInput: {
             /** Opening Id */
@@ -11393,6 +13765,47 @@ export interface components {
         ScanTargetOut: {
             /** Opening Id */
             opening_id: string | null;
+        };
+        /** ScanUndoStep */
+        ScanUndoStep: {
+            /** Id */
+            id: string;
+            /** At */
+            at: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "scan" | "review";
+            /** Summary */
+            summary: string;
+            /**
+             * Operation Id
+             * @description It is a save: undo this operation instead
+             */
+            operation_id?: string | null;
+            /** Possible */
+            possible: boolean;
+            /**
+             * Reason
+             * @description Why it is not possible
+             * @default
+             */
+            reason: string;
+        };
+        /** ScanUndone */
+        ScanUndone: {
+            /** Id */
+            id: string;
+            /**
+             * Scope
+             * @enum {string}
+             */
+            scope: "scan" | "review";
+            /** Summary */
+            summary: string;
+            /** Item Ids */
+            item_ids: string[];
         };
         /** ScannedCard */
         ScannedCard: {
@@ -12638,6 +15051,25 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** WaitingPicture */
+        WaitingPicture: {
+            /** Capture Id */
+            capture_id: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "waiting" | "unread";
+            /** Received At */
+            received_at: string;
+            /** Problem */
+            problem?: string | null;
+            /**
+             * Picture Url
+             * @description Only of an unread one
+             */
+            picture_url?: string | null;
+        };
         /** WhoAmIResponse */
         WhoAmIResponse: {
             /** Kind */
@@ -12672,6 +15104,11 @@ export interface components {
              */
             currency: "EUR";
         };
+        /** ScanUndoRequest */
+        src__api__models_pictures__ScanUndoRequest: {
+            /** Correlation Id */
+            correlation_id: string;
+        };
         /** PricePoint */
         src__api__models_prices__PricePoint: {
             /**
@@ -12700,6 +15137,14 @@ export interface components {
             flag?: string | null;
         } & {
             [key: string]: unknown;
+        };
+        /** ScanUndoRequest */
+        src__api__models_scan__ScanUndoRequest: {
+            /**
+             * Id
+             * @description Default: the latest step
+             */
+            id?: string | null;
         };
         /** SourceOut */
         src__api__routes_imports__SourceOut: {
@@ -19640,6 +22085,511 @@ export interface operations {
             };
         };
     };
+    get_picture_overview_api_v1_card_pictures_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PictureOverview"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_card_pictures_api_v1_card_pictures__card_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardPictures"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_card_scans_api_v1_card_scans_get: {
+        parameters: {
+            query?: {
+                card_id?: number | null;
+                state?: ("assigned" | "open") | null;
+                set_code?: string | null;
+                rarity?: string | null;
+                language?: string | null;
+                first_edition?: boolean | null;
+                image_id?: number | null;
+                file?: string | null;
+                key?: string | null;
+                unclear?: boolean | null;
+                deleted?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScanList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_card_scan_api_v1_card_scans_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** Format: binary */
+                    picture: string;
+                    card_id: number;
+                    /** @description JSON of ScanPrinting. Without it the printing of the copy is taken */
+                    printing?: string;
+                    /** @description JSON {file, key}: the copy it belongs to */
+                    link?: string;
+                    /** @description UTC, for example 2026-12-01T10:00:00Z */
+                    captured_at?: string;
+                    /** @description ok or poor */
+                    quality?: string;
+                    /** @description blurry, cut_off or too_bright */
+                    quality_reason?: string;
+                    /** @description 32 hex characters. The same one again adds nothing */
+                    scan_id?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_card_scan_picture_api_v1_card_scans__scan_id__picture_get: {
+        parameters: {
+            query?: {
+                size?: "small" | "full";
+                download?: boolean;
+            };
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": unknown;
+                    "image/png": unknown;
+                    "image/webp": unknown;
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_scan_printing_api_v1_card_scans__scan_id__printing_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanPrintingRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    set_scan_link_api_v1_card_scans__scan_id__link_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanLinkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_card_scan_api_v1_card_scans__scan_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    bring_back_card_scan_api_v1_card_scans__scan_id__bring_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                scan_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScan"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_scan_changes_api_v1_card_scans_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["src__api__models_pictures__ScanUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardScansUndone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    add_artwork_api_v1_db_cards__card_id__artworks_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                card_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /** @description The printing it belongs to */
+                    variant_id: string;
+                    /**
+                     * Format: binary
+                     * @description The picture; or `link`
+                     */
+                    file?: string;
+                    /** @description Address of the picture on the internet */
+                    link?: string;
+                    /**
+                     * Format: binary
+                     * @description Another one for the large view
+                     */
+                    large_file?: string;
+                    large_link?: string;
+                    /** @description true: this printing gets the artwork. Otherwise it becomes a printing of its own, with the same code and rarity */
+                    replace?: boolean;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtworkAdded"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
     add_price_point_api_v1_prices_points_post: {
         parameters: {
             query?: never;
@@ -20784,6 +23734,1350 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["OpeningAmountSaved"] | components["schemas"]["OpeningAmountOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_review_items_api_v1_review_items_get: {
+        parameters: {
+            query?: {
+                state?: "pending" | "skipped" | "resolved" | "discarded" | "all";
+                /** @description What is asked */
+                reason?: ("card" | "printing" | "rarity" | "artwork" | "language" | "edition" | "possible_copy") | null;
+                source?: ("scan" | "import") | null;
+                q?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_review_groups_api_v1_review_groups_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewGroups"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_review_item_api_v1_review_items__item_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewDetails"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_review_frame_api_v1_review_items__item_id__frame_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    resolve_review_item_api_v1_review_items__item_id__resolve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ResolveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewAnswered"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    skip_review_item_api_v1_review_items__item_id__skip_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItem"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    discard_review_item_api_v1_review_items__item_id__discard_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DiscardRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItem"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    reopen_review_item_api_v1_review_items__item_id__reopen_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewItem"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_review_items_api_v1_review_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReviewBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewBatchDone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    delete_review_frames_api_v1_review_frames_delete: {
+        parameters: {
+            query: {
+                /** @description Has to be true: only those of answered questions can be deleted */
+                completed: boolean;
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReviewPicturesDeleted"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_review_api_v1_review_undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["src__api__models_scan__ScanUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanUndone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_session_api_v1_scan_session_get: {
+        parameters: {
+            query?: {
+                /** @description The page's own `device_id`, to know whether it holds the camera */
+                device_id?: string | null;
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSessionOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    clear_session_api_v1_scan_session_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanCleared"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_session_api_v1_scan_session_patch: {
+        parameters: {
+            query?: {
+                /** @description The page's own `device_id`, to know whether it holds the camera */
+                device_id?: string | null;
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanSessionChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSessionOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    decide_older_cards_api_v1_scan_session_older_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OlderCards"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSessionOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    take_camera_api_v1_scan_session_camera_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CameraRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanCameraState"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    release_camera_api_v1_scan_session_camera_delete: {
+        parameters: {
+            query: {
+                device_id: string;
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    save_session_api_v1_scan_session_commit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanSaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSaved"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    undo_session_api_v1_scan_session_undo_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["src__api__models_scan__ScanUndoRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanUndone"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    export_session_api_v1_scan_session_export_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanSessionExport"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    send_capture_api_v1_scan_captures_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": {
+                    /**
+                     * Format: binary
+                     * @description JPEG, PNG or WebP, at most 10 MB
+                     */
+                    frame: string;
+                    /** @description JSON: `CaptureMeta` */
+                    meta: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureAnswer"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_capture_api_v1_scan_captures__capture_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                capture_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    decide_capture_api_v1_scan_captures__capture_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                capture_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CaptureAction"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CaptureStatus"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_capture_picture_api_v1_scan_captures__capture_id__picture_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                capture_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_items_api_v1_scan_items_get: {
+        parameters: {
+            query?: {
+                /** @description Default: reading, needs_review and ready */
+                state?: ("reading" | "needs_review" | "ready" | "saved" | "removed")[] | null;
+                /** @description Words in name, set code, rarity or storage */
+                q?: string;
+                sort?: "order" | "name" | "set_code" | "rarity";
+                descending?: boolean;
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanItemList"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    list_printings_api_v1_scan_printings_get: {
+        parameters: {
+            query: {
+                card_id: number;
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanPrintings"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_item_api_v1_scan_items__item_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanItemChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanItemOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    change_items_api_v1_scan_items_batch_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScanItemsBatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanItemsChanged"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    copy_item_api_v1_scan_items__item_id__copy_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScanItemOut"];
+                };
+            };
+            /** @description The request was refused */
+            "4XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+            /** @description The server failed */
+            "5XX": {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorResponse"];
+                };
+            };
+        };
+    };
+    get_item_frame_api_v1_scan_items__item_id__frame_get: {
+        parameters: {
+            query?: {
+                view?: "camera" | "card";
+            };
+            header?: {
+                /** @description The page's own `device_id`: what it does here is offered to it for the undo */
+                "x-device-id"?: string | null;
+            };
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description JPEG */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/jpeg": string;
                 };
             };
             /** @description The request was refused */

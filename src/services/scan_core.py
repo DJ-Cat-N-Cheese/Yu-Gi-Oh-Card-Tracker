@@ -1,0 +1,283 @@
+"""The only place that knows the scanner core (``src/services/scanner/core``).
+
+The scan session hands over one picture and gets a :class:`Reading`; how the core recognises cards,
+follows the one on the table and notices a repeated picture is its own business. A change of the core's
+interface is a change of this file only.
+"""
+
+from __future__ import annotations
+
+import importlib
+import importlib.util
+import io
+import logging
+import os
+from dataclasses import dataclass, fields
+from typing import Any, Callable, Dict, List, Optional, Tuple
+
+from src.services.card_scans import contradiction
+
+logger = logging.getLogger(__name__)
+
+PACKAGE = "src.services.scanner.core"
+IMAGES_DIR = os.path.join("data", "images")
+NETWORK_DIR = os.path.join("data", "models", "small_print")
+
+
+@dataclass(frozen=True)
+class Part:
+    """One thing about a card and how sure the scanner is: ``certain``, ``suggested`` or ``unknown``."""
+
+    value: Any = None
+    state: str = "unknown"
+    options: Tuple[Any, ...] = ()
+
+
+@dataclass(frozen=True)
+class CardSeen:
+    id: str
+    ready: bool
+    reason: Optional[str]
+    card_id: Optional[int]
+    name: Optional[str]
+    image_id: Optional[int]
+    variant_id: Optional[str]
+    set_code: Part = Part()
+    rarity: Part = Part()
+    language: Part = Part()
+    first_edition: Part = Part()
+    read_code: Optional[str] = None  # clearly printed, but not in the catalog
+    evidence: Tuple[str, ...] = ()
+    repeats: Optional[str] = None  # maybe that card once more, maybe one more copy: only a person can tell
+
+
+@dataclass(frozen=True)
+class Reading:
+    """What one picture led to."""
+
+    accepted: bool = True
+    reason: Optional[str] = None
+    item_id: Optional[str] = None  # the card the picture belongs to
+    more: bool = False  # another picture of the same card would help
+    after: float = 0.0  # seconds to wait for it
+    cards: Tuple[CardSeen, ...] = ()
+
+    @property
+    def unread(self) -> bool:
+        """The reader did not answer. The card is known to lie there; the same picture may be sent again."""
+        return self.reason == "not_read"
+
+
+class CoreUnavailable(RuntimeError):
+    """Nothing can be recognised on this computer now; the pictures have to wait."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class PictureFailed(RuntimeError):
+    """This picture was not read. ``again``: another try may help."""
+
+    def __init__(self, code: str, message: str, again: bool = True) -> None:
+        super().__init__(message)
+        self.code, self.again = code, again
+
+
+def installed() -> bool:
+    try:
+        return importlib.util.find_spec(PACKAGE) is not None
+    except ImportError:
+        return False
+
+
+def _part(value: Any) -> Part:
+    return Part(value.value, value.state, tuple(value.options))
+
+
+def _language(value: Any) -> Part:
+    """The core names Spanish as set codes do, the app as everybody else."""
+    part = _part(value)
+    return Part({"SP": "ES"}.get(part.value, part.value), part.state, tuple({"SP": "ES"}.get(option, option) for option in part.options))
+
+
+def _card(item: Any) -> CardSeen:
+    return CardSeen(
+        id=item.id, ready=item.state == "ready", reason=item.reason, card_id=item.card_id, name=item.name,
+        image_id=item.image_id, variant_id=item.variant_id, set_code=_part(item.set_code), rarity=_part(item.rarity),
+        language=_language(item.language), first_edition=_part(item.first_edition), read_code=item.read_code,
+        evidence=tuple(item.evidence), repeats=getattr(item, "repeats", None))
+
+
+def reading_of(events: List[Any]) -> Reading:
+    """The core's events for one picture as one answer."""
+    frame = next((event for event in events if event.type == "frame"), None)
+    cards = tuple(_card(event.item) for event in events if event.type == "item" and event.item is not None)
+    unknown = {event.type for event in events} - {"frame", "item"}
+    if unknown:
+        raise PictureFailed("unknown_event", f"The scanner answered something this version does not know: {sorted(unknown)}", again=False)
+    if frame is None:
+        return Reading(cards=cards, item_id=cards[-1].id if cards else None)
+    return Reading(accepted=frame.accepted, reason=frame.reason, item_id=frame.item_id, more=frame.more, after=frame.after,
+                   cards=cards)
+
+
+def _pixels(jpeg: bytes) -> Any:
+    import numpy as np
+    from PIL import Image, ImageOps
+
+    with Image.open(io.BytesIO(jpeg)) as image:
+        upright = ImageOps.exif_transpose(image).convert("RGB")
+    return np.asarray(upright)[:, :, ::-1].copy()  # the core expects blue first, as OpenCV has it
+
+
+def _all_cards(service: Any) -> Dict[str, Any]:
+    """Every catalog language on this computer. Runs on the worker."""
+    from src.services.ygo_api import _read_cards_file
+
+    cards = dict(service._cards_cache)
+    for language in service.database_languages():
+        if language not in cards:
+            try:
+                cards[language] = _read_cards_file(service._get_db_file(language))
+            except (OSError, ValueError) as error:
+                logger.warning("The scanner goes without the %s catalog: %s", language, error)
+    if not cards:
+        raise CoreUnavailable("no_catalog", "There is no card catalog yet. Update the catalog first.")
+    return cards
+
+
+@dataclass(frozen=True)
+class Known:
+    """A card reported before this start; the fields of the core's own class."""
+
+    item_id: str
+    card_id: int
+    device: Optional[str] = None
+    placement: Optional[str] = None
+
+
+class ScanCore:
+    """Blocking; used by the worker of the scan session only, except :meth:`status`."""
+
+    def __init__(self, service: Any, on_status: Callable[[], None] = lambda: None,
+                 make_engine: Optional[Callable[..., Any]] = None) -> None:
+        self._service, self._make_engine = service, make_engine
+        self.on_status = on_status
+        self.known: Callable[[], List[Known]] = list  # the last cards, oldest first; one of them may still lie there
+        self._engine: Any = None
+        self._cards: Any = None  # the catalog the engine knows
+        self._read: Any = None  # the English catalog as the engine got it
+        self._counted: Any = None  # the catalog ``_known`` was made from
+        self._known: Dict[int, Any] = {}
+
+    def status(self) -> Dict[str, Any]:
+        """``{status, message, reader}``; ``status`` is stopped, starting, ready or unavailable."""
+        if self._engine is not None:
+            details = self._engine.details()
+            return {"status": details["status"], "message": details.get("message"), "reader": details.get("reader")}
+        if not self.can_start():
+            return {"status": "unavailable", "message": "The scanner is not part of this installation.", "reader": None}
+        return {"status": "stopped", "message": None, "reader": None}
+
+    def can_start(self) -> bool:
+        return self._engine is not None or self._make_engine is not None or installed()
+
+    def one_artwork(self, card_id: Optional[int]) -> bool:
+        """Whether the catalog knows exactly one artwork of this card."""
+        card = self._card(card_id)
+        return card is not None and len({image.id for image in card.card_images or ()}) == 1
+
+    def contradiction(self, card_id: Optional[int], set_code: Optional[str], language: Optional[str]) -> Optional[str]:
+        """Why a card with this set code cannot be in this language, in a sentence, or ``None``. The rule is the one of the kept scans."""
+        return contradiction(self._card(card_id), {"set_code": set_code, "language": language}) if set_code and language else None
+
+    def _catalog(self) -> Dict[str, Any]:
+        cards = _all_cards(self._service)
+        self._read = cards.get("en")
+        return cards
+
+    def _card(self, card_id: Optional[int]) -> Any:
+        """From the catalog of the app. After a start nobody may have opened it yet, and while it is updated it is not there:
+        then the one the engine has, or the last one. Without a card the checks above would let everything pass."""
+        cards = getattr(self._service, "_cards_cache", {}).get("en") or self._counted or self._read
+        if cards is None:
+            try:
+                cards = self._catalog().get("en")
+            except (CoreUnavailable, AttributeError):  # no catalog on this computer
+                cards = None
+        if cards is not None and cards is not self._counted:
+            self._known = {card.id: card for card in cards}
+            self._counted = cards
+        return self._known.get(card_id)
+
+    def _start(self) -> Any:
+        if self._engine is None:
+            make = self._make_engine
+            if make is None:
+                if not installed():
+                    raise CoreUnavailable("not_installed", "The scanner is not part of this installation.")
+                make = importlib.import_module(f"{PACKAGE}.engine").ScanEngine
+            self._engine = make(self._catalog, IMAGES_DIR, NETWORK_DIR,
+                                on_status=lambda _status, _message: self.on_status())
+            self._tell("remember", self.known())
+        return self._engine
+
+    def read(self, jpeg: bytes, capture: Dict[str, Any]) -> Reading:
+        """Recognise one picture. ``capture`` holds the fields of the core's ``FrameMeta``."""
+        try:
+            engine = self._start()
+            cards = getattr(self._service, "_cards_cache", {}).get("en")
+            if cards is not self._cards:  # updated since; the engine reads it before the next picture
+                if self._cards is not None:
+                    engine.catalog_changed()
+                self._cards = cards
+            meta_type = self._meta_type()
+            known = {field.name for field in fields(meta_type)}
+            events = engine.add_frame(_pixels(jpeg), meta_type(**{k: v for k, v in capture.items() if k in known}))
+        except (CoreUnavailable, PictureFailed):
+            raise
+        except Exception as error:
+            raise self._translated(error) from error
+        return reading_of(events)
+
+    def _meta_type(self) -> Any:
+        return importlib.import_module(f"{PACKAGE}.session").FrameMeta
+
+    @staticmethod
+    def _translated(error: Exception) -> RuntimeError:
+        """By name, because importing the core's error classes would load it."""
+        kinds = {kind.__name__ for kind in type(error).__mro__}
+        code = str(getattr(error, "code", "") or "recognition_failed")
+        if "ReaderUnavailable" in kinds:
+            return CoreUnavailable(code, str(error))
+        if isinstance(error, ValueError):
+            return PictureFailed("invalid_picture", str(error), again=False)
+        if "EngineError" not in kinds:
+            logger.error("The scanner failed", exc_info=error)
+        return PictureFailed(code, str(error) or "This picture could not be recognised.")
+
+    def done_with(self, item_id: str) -> None:
+        """A person corrected, saved or removed the card: later pictures must not change it."""
+        self._tell("forget", item_id)
+
+    def clear(self) -> None:
+        self._tell("clear")
+
+    def picture(self, item_id: str) -> Optional[bytes]:
+        """The straightened picture of the card as JPEG, if there is one."""
+        picture = self._tell("picture", item_id)
+        return picture.jpeg if picture is not None else None
+
+    def _tell(self, command: str, *values: Any) -> Any:
+        """These only spare the core work or add a picture; the session is right without them."""
+        if self._engine is None:
+            return None
+        try:
+            return getattr(self._engine, command)(*values)
+        except Exception as error:
+            logger.warning("The scanner did not take %s (%s: %s)", command, type(error).__name__, error)
+            return None
+
+    def stop(self) -> None:
+        self._tell("stop")

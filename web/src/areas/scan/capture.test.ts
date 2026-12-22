@@ -1,0 +1,270 @@
+import { beforeEach, expect, test, vi } from "vitest";
+
+import { Capturer, type CaptureMeta, type CaptureState, type View } from "./capture";
+import { HEIGHT, WIDTH } from "./follow";
+import { MOST, Outbox } from "./outbox";
+
+const CARDS = Array.from({ length: 6 }, (_, at) => at + 1).map((card) => Float64Array.from({ length: WIDTH * HEIGHT }, (_, at) => {
+  const x = at % WIDTH;
+  const y = Math.floor(at / WIDTH);
+  return 120 + 60 * Math.sin(x * (0.1 + 0.07 * card)) * Math.cos(y * (0.05 + 0.04 * card));
+}));
+
+let sent: CaptureMeta[];
+let answers: (Error | { accepted: boolean; reason?: "queue_full" | "paused"; queue: number })[];
+let states: CaptureState[];
+let freed: number;
+let missed: number;
+let later: { at: number; run: () => void }[];
+let outbox: Outbox;
+let cut: boolean;
+let now: number;
+let capturer: Capturer;
+const mayPass = (error: unknown) => (error as Error).message === "lost";
+let place: () => Promise<CaptureMeta["place"]>;
+
+beforeEach(() => {
+  [sent, answers, states, later, freed, missed, now, cut] = [[], [], [], [], 0, 0, 0, false];
+  let id = 0;
+  place = () => Promise.resolve({ condition: "Near Mint", storage: "Box" });
+  outbox = new Outbox({
+    send: (_, meta) => {
+      if (cut) return Promise.reject(new Error("lost"));
+      sent.push(meta);
+      const answer = answers.shift() ?? { accepted: true, queue: 1 };
+      return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer);
+    },
+    mayPass, after: (seconds, run) => later.push({ at: now + seconds, run }),
+  });
+  capturer = new Capturer({
+    outbox, mayPass, page: "", onMissed: () => missed++,
+    ask: vi.fn((capture_id: string) => Promise.resolve({ capture_id, state: "done" as const })),
+    place: () => place(),
+    newId: () => `c${++id}`,
+    device: "d",
+    onChange: (state) => states.push(state),
+  });
+  capturer.open();
+});
+
+/** The camera shows this card for so many pictures. */
+async function show(card: number, pictures = 6): Promise<void> {
+  const view: View = {
+    gray: CARDS[card]!, sharp: () => 1,
+    shot: () => ({ jpeg: () => Promise.resolve(new Blob(["x"])), free: () => freed++ }),
+  };
+  for (let i = 0; i < pictures; i++) {
+    now += 0.066;
+    capturer.look(view, now);
+    for (const one of later.splice(0)) {
+      if (one.at <= now) one.run();
+      else later.push(one);
+    }
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+}
+const done = (id: string, more = false) => capturer.heard({ capture_id: id, state: "done", more }, now);
+
+test("one picture for each card that is put down", async () => {
+  await show(0);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]).toMatchObject({ capture_id: "c1", trigger: "auto", placement: "1.1" });
+  expect(sent[0]).not.toHaveProperty("covered"); // unknown, never 0
+  done("c1");
+  await show(0, 30);
+  expect(sent).toHaveLength(1);
+  await show(1);
+  expect(sent[1]).toMatchObject({ placement: "1.2", covered: 1 });
+});
+
+test("another picture only when the server wants one", async () => {
+  await show(0);
+  done("c1", true);
+  await show(0, 30);
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.1"]);
+});
+
+test("the next card does not wait for the answer about the one before", async () => {
+  await show(0);
+  await show(1);
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.2"]);
+  done("c1", true); // late, and about the earlier card: no picture of the new one for it
+  expect(states.at(-1)!.reading).toBe(true);
+});
+
+test("a picture that did not arrive is sent again as the same one", async () => {
+  answers = [new Error("lost"), new Error("lost"), { accepted: true, queue: 1 }];
+  await show(0);
+  expect(states.at(-1)!.stuck).toBe("connection");
+  await show(0, 60);
+  expect(sent.map(({ capture_id: id }) => id)).toEqual(["c1", "c1", "c1"]);
+  expect(states.at(-1)!.stuck).toBeUndefined();
+});
+
+test("a full queue and a pause are waited for: the card was laid down before", async () => {
+  answers = [{ accepted: false, reason: "queue_full", queue: 8 }];
+  await show(0);
+  expect(states.at(-1)!.stuck).toBe("queue_full");
+  await show(0, 20);
+  expect(sent.map(({ capture_id: id }) => id)).toEqual(["c1", "c1"]);
+  answers = [{ accepted: false, reason: "paused", queue: 0 }];
+  await show(1);
+  expect(states.at(-1)).toMatchObject({ stuck: "paused", waiting: 1 });
+  capturer.resume();
+  await show(1, 1);
+  expect(sent.map(({ capture_id: id }) => id)).toEqual(["c1", "c1", "c2", "c2"]);
+  expect(states.at(-1)).toMatchObject({ stuck: undefined, waiting: 0 });
+});
+
+test("cards laid down while the line is cut all arrive when it is back, in their order and once", async () => {
+  cut = true;
+  for (const card of [0, 1, 2, 3]) await show(card, 30);
+  expect(sent).toHaveLength(0);
+  expect(states.at(-1)).toMatchObject({ stuck: "connection", waiting: 4 });
+  cut = false;
+  await show(3, 160);
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.2", "1.3", "1.4"]);
+  expect(missed).toBe(0);
+});
+
+test("a card every 1.2 seconds while each upload takes 2.5: none is lost", async () => {
+  const slow: (() => void)[] = [];
+  const reached: (string | undefined)[] = [];
+  const line = new Outbox({
+    send: (_, meta) => new Promise((resolve) => slow.push(() => { reached.push(meta.placement); resolve({ accepted: true, queue: 1 }); })),
+    mayPass: () => true, after: () => undefined,
+  });
+  capturer = new Capturer({ outbox: line, mayPass: () => true, page: "", onMissed: () => missed++, ask: (id) => Promise.resolve({ capture_id: id, state: "waiting" }), place, newId: () => `s${Math.random()}`, device: "d", onChange: () => undefined });
+  capturer.open();
+  for (let i = 0; i < 6; i++) {
+    await show(i, 18);
+    if (i % 2) slow.shift()?.();
+  }
+  while (line.count > 0) {
+    slow.shift()?.();
+    await new Promise((resolve) => setTimeout(resolve));
+  }
+  expect(reached).toEqual([1, 2, 3, 4, 5, 6].map((card) => `1.${card}`));
+  expect(missed).toBe(0);
+});
+
+test(`at ${MOST} waiting pictures none is taken, and every card without one is said`, async () => {
+  cut = true;
+  for (let i = 0; i < MOST + 2; i++) await show(i % 4);
+  expect(states.at(-1)).toMatchObject({ waiting: MOST, full: true });
+  expect(missed).toBe(1); // the last card still lies there: there may be room in time
+  cut = false;
+  await show((MOST + 1) % 4, 200);
+  expect(states.at(-1)).toMatchObject({ waiting: 0, full: false });
+  expect(sent).toHaveLength(MOST + 1);
+  expect(missed).toBe(1);
+});
+
+test("a card that was not readable is said, also after the next one was laid down; nothing lying there is not", async () => {
+  const about = (id: string, reason: string) => capturer.heard({ capture_id: id, state: "done", accepted: false, reason }, now);
+  await show(0);
+  await show(1);
+  about("c1", "blurry");
+  expect(missed).toBe(1);
+  await show(2);
+  about("c2", "no_card");
+  expect(missed).toBe(1);
+  capturer.heard({ capture_id: "c3", state: "unread" }, now); // it waits among the pictures
+  await show(3);
+  expect(missed).toBe(1);
+});
+
+test("the card that was being looked at when the page is left is sent all the same", async () => {
+  await show(0);
+  done("c1");
+  await show(1, 5);
+  capturer.open()();
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(sent.map(({ placement }) => placement)).toEqual(["1.1", "1.2"]);
+});
+
+test("without hands-free only the button takes pictures", async () => {
+  capturer.setUp(false, 0);
+  await show(0, 20);
+  expect(sent).toHaveLength(0);
+  capturer.press();
+  await show(0, 1);
+  expect(sent[0]).toMatchObject({ trigger: "button", placement: "1.1" });
+});
+
+test("after a restart names of placements are new, and no picture stays in memory", async () => {
+  await show(0);
+  done("c1", true);
+  capturer.restart();
+  await show(0);
+  expect(sent[1]!.placement).toBe("2.1");
+  expect(sent[1]).not.toHaveProperty("covered");
+  done("c2");
+  const before = freed;
+  await show(0, 5);
+  expect(freed).toBe(before);
+});
+
+test("news that got lost is asked for", async () => {
+  await show(0);
+  await show(0, 130);
+  expect(states.at(-1)!.reading).toBe(false);
+  expect(sent).toHaveLength(1);
+});
+
+test("a pause is no reason to count the card that lies there again", async () => {
+  await show(0);
+  done("c1");
+  capturer.resume();
+  await show(0, 20);
+  expect(sent).toHaveLength(1);
+});
+
+test("a picture that is refused for good is said, until one is taken", async () => {
+  answers = [new Error("too large")];
+  await show(0);
+  expect(states.at(-1)?.stuck).toBe("refused");
+  now += 1;
+  await show(0);
+  expect(sent.length).toBeGreaterThan(1);
+  expect(states.at(-1)?.stuck).toBeUndefined();
+});
+
+test("a picture is taken at once, but sent only when it is known where its card goes", async () => {
+  const saved: { tell?: (place: CaptureMeta["place"]) => void } = {};
+  const promise = new Promise<CaptureMeta["place"]>((resolve) => (saved.tell = resolve));
+  place = () => promise;
+  await show(0, 30);
+  expect(sent).toHaveLength(0);
+  await show(1, 3); // the next card lies there already, and the first one is not lost
+  saved.tell!({ condition: "Good", storage: "New Box" });
+  place = () => Promise.resolve({ condition: "Mint", storage: null });
+  await show(1);
+  expect(sent.map(({ place: at }) => at)).toEqual([{ condition: "Good", storage: "New Box" }, { condition: "Mint", storage: null }]);
+});
+
+test("a picture of the next card never goes out under the name of the one before", async () => {
+  const seen: { meta: CaptureMeta; card: number }[] = [];
+  const outboxes = new Outbox({ send: async (picture, meta) => { seen.push({ meta, card: Number(await picture.text()) }); return { accepted: true, queue: 1 }; }, mayPass, after: () => undefined });
+  let id = 0;
+  const own = new Capturer({
+    outbox: outboxes, mayPass, page: "", onMissed: () => missed++, ask: () => new Promise(() => {}), place: () => Promise.resolve(undefined), newId: () => `n${++id}`, device: "d", onChange: () => undefined,
+  });
+  own.open();
+  const look = async (card: number, pictures: number) => {
+    for (let i = 0; i < pictures; i++) {
+      now += 0.13; // a slow phone
+      own.look({ gray: CARDS[card]!, sharp: () => card + 1, shot: () => ({ jpeg: () => Promise.resolve(new Blob([`${card}`])), free: () => undefined }) }, now);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      // The first card cannot be read: another picture of it is always wanted.
+      for (const { meta } of seen.filter(({ card: one }) => one === 0)) own.heard({ capture_id: meta.capture_id, state: "done", accepted: false, reason: "blurry", more: true, after: 0 }, now);
+    }
+  };
+  await look(0, 12);
+  await look(1, 2);
+  own.press();
+  await look(1, 8);
+  await vi.waitFor(() => expect(seen.some(({ card }) => card === 1)).toBe(true));
+  expect(new Set(seen.map(({ meta, card }) => `${card} as ${meta.placement}`))).toEqual(new Set(["0 as 1.1", "1 as 1.2"]));
+  expect(missed).toBe(1);
+});

@@ -49,7 +49,7 @@ BACKUPS_DIR_NAME = "backups"
 # Never in a bundle, never overwritten by a restore: secrets and machine-local state.
 SECRET_NAMES = frozenset({".storage_secret", "api_keys.json", ".api_keys.json.lock", "config.json"})
 # sources: the last downloads of public files, fetched again when missing. Collected prices do travel.
-LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME, "sources", "review_queue.json.frames", "idempotency"})
+LOCAL_ONLY_DIRS = frozenset({".nicegui", BACKUPS_DIR_NAME, "sources", "review_queue.json.frames", "scan_frames", "idempotency"})
 # The overlay's safety copy (#591) is rebuilt from overlay.json after a restore; signed-in
 # browsers belong to this instance (matched by path: a collection may be called "sessions").
 LOCAL_ONLY_FILES = frozenset({"db/overlay.last-good.json", "sessions.json"})

@@ -14,10 +14,12 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 
+from src.core.audit import audit
 from src.core.audit_snapshots import entry_rows, row_cost
 from src.core.models import Collection, CollectionCard, CollectionEntry, CollectionVariant
 from src.core.stack_cost import Cost, entry_cost, set_cost
 from src.core.utils import transform_set_code
+from src.services import scan_journal
 from src.services.collection_editor import CollectionEditor, remove_entry
 
 logger = logging.getLogger(__name__)
@@ -131,7 +133,8 @@ def save_and_log(persistence: Any, manager: Any, collection: Collection, filenam
     to ``save_collection``. Returns the ids of the entries written: none if the
     save changed no card.
     """
-    with persistence.collection_lock(filename):
+    # One history group for both: the changelog then names the save it belongs to.
+    with persistence.collection_lock(filename), audit.batch():
         saved = persistence.save_collection(collection, filename, **options)
         records = change_records((saved.before or {}).get("entries", {}), saved.after["entries"])
         own = [record for _target, method, args in entries or ()
@@ -258,10 +261,12 @@ class UndoService:
         collection = persistence.load_collection(filename)
         original = collection.working_copy()
         UndoService.apply_inverse(collection, change)
-        persistence.save_collection(collection, filename)
+        with scan_journal.undoing(change.get("correlation_id")) as undo:
+            persistence.save_collection(collection, filename)
         if manager.undo_change(filename, change.get('id')) is None:
             original.adopt_base(collection)
-            persistence.save_collection(original, filename)
+            with scan_journal.undoing(None, failed=undo):
+                persistence.save_collection(original, filename)
             raise UndoError("The undo could not be recorded, so it was not applied.")
         return change, collection
 

@@ -1,0 +1,81 @@
+.review-top, .review-actions, .review-words, .review-zooms { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.review-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; min-width: 0; }
+.review-bar > .chips { flex: 1 1 300px; }
+.review-bar > .input { flex: 0 1 230px; }
+.review { display: grid; grid-template-columns: minmax(0, 270px) minmax(0, 1fr); align-items: start; gap: 24px 40px; }
+.review-list, .review-one { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+.review-list > .btn { justify-self: start; margin-left: -13px; }
+.review-one { gap: 18px; }
+.review-list .row:has([aria-current]) { border-radius: var(--r); background: var(--up2); }
+.review-asks { font-size: var(--t-bar); }
+.review-notes { display: grid; gap: 10px; }
+.review-one > div[role="alert"]:empty, .review-notes > div[role="alert"]:empty, .review-notes:not(:has(.note)) { display: none; }
+
+.review-traits { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.review-traits p { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.review-check { color: var(--warn); }
+.review-traits .btn { margin: -6px 0; color: var(--act); }
+.review-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--s3); align-items: start; max-width: 660px; }
+
+/* The own card on the left, what it could be beside it, both at a size to compare */
+.review-compare { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 20px 28px; }
+.review-own { display: grid; justify-items: center; gap: 6px; width: 290px; max-width: 100%; font-size: var(--t-ui); }
+.review-own img, .review-own .review-none { width: 100%; max-height: 430px; border-radius: 12px; object-fit: contain; }
+.review-none { display: grid; place-items: center; aspect-ratio: 59/86; border-radius: var(--r-card); background: var(--up); color: var(--mute); }
+.review-own .btn { color: var(--act); }
+.review-choices { flex: 1 1 340px; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 20px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+/* The whole choice is the button: a press on the picture counts too. */
+.review-choices .btn::after { content: ""; position: absolute; inset: 0; }
+/* A pressed button that moves would let go of the picture. */
+.review-choices .btn:active { transform: none; }
+.review-choices li { position: relative; display: grid; align-content: start; gap: 5px; min-width: 0; font-size: var(--t-small); }
+.review-choices :is(img, .review-none) { width: 100%; aspect-ratio: 59/86; border-radius: var(--r-card); object-fit: cover; box-shadow: var(--shadow-card); }
+.review-choices b { color: var(--ink); font-size: var(--t-ui); overflow-wrap: anywhere; }
+.review-choices .btn { margin-top: auto; }
+.review-chosen > :first-child { outline: 2px solid var(--act); outline-offset: 2px; }
+.review-printing { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.review-words { flex: 1 1 260px; align-content: flex-start; }
+.review-words > .review-hand { flex: 1 1 260px; }
+.review-actions > .btn--quiet { margin-left: auto; color: var(--act); }
+.review-actions > .btn--quiet + .btn--quiet { margin-left: 0; }
+
+.review-folds { border-bottom: 1px solid var(--line); }
+.review-folds summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--w-text); }
+.review-hand { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: stretch; gap: var(--s3); max-width: 460px; }
+.review-how { display: grid; gap: 16px; }
+.review-how dl { display: grid; gap: 6px; max-width: 460px; margin: 0; font-size: var(--t-ui); }
+.review-how dl > div { display: flex; justify-content: space-between; gap: 16px; }
+.review-how dt { color: var(--mute); }
+.review-how dd { margin: 0; color: var(--ink); text-align: right; overflow-wrap: anywhere; }
+.review-pictures { display: flex; flex-wrap: wrap; align-items: end; gap: 16px; }
+.review-pictures > .review-own { width: 150px; font-size: var(--t-small); }
+.review-zoom > div { max-height: 66dvh; overflow: auto; border-radius: 12px; background: var(--bg); text-align: center; }
+.review-zoom img { display: block; max-width: none; margin: auto; }
+.review-zooms { justify-content: center; margin-top: 12px; }
+.review-zooms [aria-pressed="true"], .review-top [aria-pressed="true"] { background: var(--tint); color: var(--act); }
+
+@media (max-width: 1099px) {
+  .review { grid-template-columns: minmax(0, 200px) minmax(0, 1fr); gap: 24px; }
+  .review-own { width: 220px; }
+  .review-choices { flex-basis: 180px; }
+}
+@media (max-width: 699px) {
+  .review-top kbd, .review-one kbd { display: none; }
+  /* The question first; the list of the others comes after it, or before it while cards are selected. */
+  .review { grid-template-columns: minmax(0, 1fr); }
+  .review-one { order: -1; scroll-margin-top: 72px; }
+  .review--selecting .review-one { display: none; }
+  .review-bar > .chips { flex: 1 0 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 calc(-1 * var(--page-x)); padding: 3px var(--page-x); }
+  .review-bar > .chips > * { flex: none; }
+  .review-bar > .input { flex: 1 1 100%; }
+  /* The own card and the first two choices side by side at one size, so that the answer is in reach without scrolling. */
+  .review-compare { gap: 16px 10px; }
+  .review-own { width: calc((100% - 20px) / 3); font-size: var(--t-small); }
+  .review-compare:has(> .review-words) > .review-own { width: min(150px, 40vw); }
+  /* Two pictures: small enough that the answers stay above the message about the last card. */
+  .review-compare:has(> .review-own + .review-own) > .review-own { width: calc((100% - 20px) / 3); }
+  .review-choices { flex: 1 1 0; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+  .review-choices .btn { padding-inline: 4px; }
+  .review-words { flex: 1 1 170px; }
+}
+.review-copies { display: grid; gap: 6px; justify-items: start; font-size: var(--t-small); }

@@ -10,7 +10,7 @@ pydantic==2.14.4
 nicegui==3.13.0  # only for the tests of the old pages in src/ui, until those are removed
 pyyaml
 requests
-aiohttp
+aiohttp>=3.12
 aiofiles
 httpx
 Pillow

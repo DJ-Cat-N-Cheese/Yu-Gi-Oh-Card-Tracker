@@ -169,6 +169,8 @@ collection (`file#number`) has no record: a second time it says 409 `already_und
 | Catalog administration | **admin** for changes: overlay (`GET/PUT /db/overlay`, `GET /db/overlay/summary`), migration (`GET /db/overlay/migration`, report, run, possible deletions), reviewed update (`POST /db/update/check`, `POST /db/update/apply`, `POST /db/update/undo`; reads `GET /db/update`, `GET /db/update/items`: read), `POST /db/refresh`, card/variant/set edits under `/db/cards` and `/db/sets/{prefix}`, `GET/PUT /banlists`, `POST /banlists/refresh`. Full table: [Catalog routes](#catalog-card-database-routes) |
 | History | `GET /history`, `/history/status`, `/history/{id}`, `/history/{id}/full` (see `docs/History.md`), `POST /history/legacy-import?dry_run=` (**admin**, legacy changelogs into history) |
 | Scan | `GET /scan/status`, `POST /scan`, `POST /scan/{scan_id}/commit` (see "Photo scan" below). For developers, **admin**: `GET /scan/lab`, `POST /scan/lab/analyse`, `/scan/lab/labels?card_id=` (keeps the picture with the right answer), `/scan/lab/benchmark` (a job), `/scan/lab/index`; its camera: `/scan/lab/recordings` with `/{id}/chunks` and `/{id}/end`, `POST /scan/lab/picture`, `PUT/DELETE /scan/lab/picture/{id}`; `GET /scan/lab/scanner` has the last decisions about camera pictures and the limits, `PUT /scan/lab/limits/{name}` changes one until the app restarts (see `docs/CardScanning.md`) |
+| Scan session | `/scan/session`, `/scan/captures`, `/scan/items`: the list of the scan page; see `ScanSession.md` |
+| Review | `/review/items`, `/review/groups`, `/review/batch`: questions about scanned cards; see `ScanSession.md` |
 | Prices | `GET /prices/history`, `GET /prices/latest`, `POST /prices/points`, `POST /prices/points/batch`, imports from files and addresses (see "Prices" below) |
 | Web app data | Whole tables as columns, for clients that keep a copy: `GET /app/manifest` (current versions), `GET /app/catalog/{version}/cards`, `/printings`, `/texts?language=`, `GET /app/prices/{version}`, `GET /app/vocabulary` (names and short forms of rarities, conditions, languages), `GET /collections/{f}/compact` (every stack; send `If-None-Match` to get `304` if nothing changed). An old version answers `404` with code `version_changed`; then ask for the manifest again. `GET /app/search?q=` finds cards in spite of typing errors. `GET/PATCH /preferences`: the last choices of the web app |
 | Purchases | `GET/POST /purchases`, `GET /purchases/summary`, `GET /purchases/cards/{card_id}`, `GET/PUT/DELETE /purchases/{id}` (see "Purchases" below) |
@@ -273,6 +275,19 @@ minutes (at most 200 scans) so it can be committed, and it is gone on restart.
 Limits: works best with the whole card visible on a contrasting background. A tight crop is
 retried with an added border. A card whose edges are cut off by the photo is often not detected;
 send a wider shot.
+
+
+## Own scans
+
+`/card-scans` keeps pictures of the owner's own cards, each with the exact printing it shows and a link to the copy.
+The link follows the copy through moves, edits and undo. If nobody can tell any more which copy it is, the link is
+dropped and `link_unclear` is set; it is never guessed. `gone_at` is only set when the copies were sold or removed.
+
+A deleted scan can be brought back as long as its files exist. They are removed when 30 days have passed by the calendar
+and the app has also run for 30 days since: the clock of a computer can be wrong. Pictures of the old scan page stay.
+
+Known limit: all copies of a stack are sold and new ones are added in the same place in one save, a scan is linked to a
+new one, and that save is undone. The scan then stays with the old copies that came back.
 
 ## Examples
 

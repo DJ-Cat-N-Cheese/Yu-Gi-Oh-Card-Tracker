@@ -1,6 +1,6 @@
 import { longDate } from "../data/money";
 import { amountIn, dateIn, plain, type Reading } from "../data/reading";
-import { type KnownCodes, setCodeIn } from "../data/setCodes";
+import { anySetCodeIn, type KnownCodes, setCodeIn } from "../data/setCodes";
 import { useField } from "./useField";
 
 interface Options<Value> {
@@ -38,9 +38,9 @@ function useReadField<Value>(readText: (text: string) => Reading<Value>, wrong: 
   };
 }
 
-/** An amount in cents, for `AmountField`, and so is `start`. `currency` is the sign that is allowed beside the number. */
-export function useAmount({ currency = "€", start, ...options }: Options<number> & { currency?: string } = {}) {
-  const field = useReadField((text) => amountIn(text, currency), "Enter an amount, for example 12.50", start === undefined ? "" : plain(start), options);
+/** An amount in cents, for `AmountField`, and so is `start`. `currency` is the sign that is allowed beside the number. `strict`: see `amountIn`. */
+export function useAmount({ currency = "€", strict = false, start, ...options }: Options<number> & { currency?: string; strict?: boolean } = {}) {
+  const field = useReadField((text) => amountIn(text, currency, strict), "Enter an amount, for example 12.50", start === undefined ? "" : plain(start), options);
   return { ...field, props: { ...field.props, currency } };
 }
 
@@ -49,7 +49,7 @@ export function useDay({ past = false, start, ...options }: Options<string> & { 
   return useReadField((text) => dateIn(text, { past }), "Enter a date, for example 22.12.2026", start ? longDate(start) : "", options);
 }
 
-/** A set code of the catalog, for `SetCodeField`. `known` comes from `knownCodes`. */
-export function useSetCode({ known, start = "", ...options }: Options<string> & { known: KnownCodes }) {
-  return useReadField((text) => setCodeIn(text, known), "Enter a set code, for example LOB-EN001", start, options);
+/** A set code of the catalog, for `SetCodeField`. `known` comes from `knownCodes`. `mayLack`: also of a printing the catalog does not have. */
+export function useSetCode({ known, mayLack = false, start = "", ...options }: Options<string> & { known: KnownCodes; mayLack?: boolean }) {
+  return useReadField((text) => (mayLack ? anySetCodeIn : setCodeIn)(text, known), "Enter a set code, for example LOB-EN001", start, options);
 }

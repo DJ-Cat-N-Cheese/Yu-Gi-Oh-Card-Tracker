@@ -17,6 +17,8 @@ interface PageProps {
   actions?: ReactNode;
   /** A column of its own on the left, e.g. the picture of a card. On a phone it comes first. */
   beside?: ReactNode;
+  /** On a phone the actions take part in the order of the content. */
+  bare?: boolean;
   /** What stands here is about to be replaced: paler after a moment, so that nobody takes it for the new one. */
   isOld?: boolean;
   children?: ReactNode;
@@ -26,7 +28,7 @@ interface PageProps {
  * The frame of every page: its title in the browser tab, its heading, its main actions. On a phone the title stands in
  * the bar at the top, and the heading is only there for screen readers and the focus; with `beside` it is also shown.
  */
-export function Page({ title, intro, actions, beside, isOld = false, children }: PageProps) {
+export function Page({ title, intro, actions, beside, bare = false, isOld = false, children }: PageProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useTellTitle(title);
   useEffect(() => {
@@ -47,7 +49,7 @@ export function Page({ title, intro, actions, beside, isOld = false, children }:
       {children}
     </>
   );
-  const className = isOld ? "page page--old" : "page";
+  const className = ["page", bare && !beside && "page--bare", isOld && "page--old"].filter(Boolean).join(" ");
   if (!beside) return <div className={className} aria-busy={isOld || undefined}>{main}</div>;
   return (
     <div className={`${className} page--beside`} aria-busy={isOld || undefined}>

@@ -91,10 +91,10 @@ def _changed_at(path: str) -> int:
 
 def catalog_columns(cards: List[ApiCard]) -> Dict[str, Any]:
     types, races, attributes, archetypes = Words[str](), Words[str](), Words[str](), Words[str]()
-    category_sets = Words[Tuple[str, ...]]()
+    category_sets, arrow_sets = Words[Tuple[str, ...]](), Words[Tuple[str, ...]]()
     columns: Dict[str, List[Any]] = {name: [] for name in (
-        "id", "name", "type", "categories", "race", "attribute", "archetype", "level", "link", "scale", "attack",
-        "defense", "images")}
+        "id", "name", "type", "categories", "race", "attribute", "archetype", "level", "link", "arrows", "scale",
+        "attack", "defense", "images")}
     for card in cards:
         monster = vocabulary.card_kind(card.type) in ("monster", "token")
         categories = tuple(term["id"] for term in vocabulary.MONSTER_CATEGORIES
@@ -105,13 +105,15 @@ def catalog_columns(cards: List[ApiCard]) -> Dict[str, Any]:
             "categories": category_sets.number(categories), "race": races.number_or_none(card.race),
             "attribute": attributes.number_or_none(card.attribute),
             "archetype": archetypes.number_or_none(card.archetype), "level": card.level, "link": card.linkval,
+            "arrows": arrow_sets.number_or_none(tuple(card.linkmarkers or ())),
             "scale": card.scale, "attack": card.atk, "defense": card.def_, "images": images,
         }
         for name, value in row.items():
             columns[name].append(value)
     return {
         "types": types.list, "kinds": [vocabulary.card_kind(name) for name in types.list],
-        "category_sets": [list(names) for names in category_sets.list], "races": races.list,
+        "category_sets": [list(names) for names in category_sets.list],
+        "arrow_sets": [list(names) for names in arrow_sets.list], "races": races.list,
         "attributes": attributes.list, "archetypes": archetypes.list, **columns,
     }
 

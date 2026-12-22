@@ -18,7 +18,7 @@ from pydantic import AfterValidator
 from typing import Annotated, Any, Callable, Dict, Iterable, Iterator, List, Mapping, NamedTuple, Optional, Tuple
 from src.core.models import Collection, Deck
 from src.core.audit import audit
-from src.core import audit_snapshots, collection_change, live, ydk
+from src.core import audit_snapshots, collection_change, live, stack_origin, ydk
 from src.core.collection_change import SavedChange
 from src.core.file_locks import deck_files_under, lock_for, locks_for
 from src.core.process_lock import LockTimeout, lock_if_possible
@@ -301,6 +301,7 @@ class PersistenceManager:
             logger.error(f"Error loading collection {filename}: {e}")
             raise
         collection._base_path = self._path_key(filepath)
+        stack_origin.remember(collection)
         try:
             snapshot = audit_snapshots.collection_snapshot(collection)
             self._remember_collection_snapshot(filepath, snapshot)
@@ -433,7 +434,9 @@ class PersistenceManager:
             except Exception as e:
                 logger.error(f"Error saving collection {filename}: {e}")
                 raise
+            handed_over = collection
             if saving is not collection:  # only now: a failed write must not leave a merged copy behind
+                handed_over = collection.model_copy()
                 for name in type(collection).model_fields:
                     setattr(collection, name, getattr(saving, name))
             self._remember_collection_snapshot(filepath, after)
@@ -442,6 +445,8 @@ class PersistenceManager:
             recorded = audit_snapshots.record_collection_change(filename, before, after)
             saved = SavedChange(before, after, previous_revision, self.collection_revision(filename),
                                 recorded[0]["correlation_id"] if recorded else None)
+            self._tell_scans("collection_changed", filename, handed_over, base, saved)
+            stack_origin.remember(collection)
             if saved.revision != previous_revision:
                 live.publish(f"collection:{filename}", "changed", collection_change.summary(filename, saved))
             return saved
@@ -552,7 +557,8 @@ class PersistenceManager:
             before = self._collection_snapshot_on_disk(filename, filepath)
             os.remove(filepath)
             self._remember_collection_snapshot(filepath, None)
-            audit_snapshots.record_collection_change(filename, before, None)
+            recorded = audit_snapshots.record_collection_change(filename, before, None)
+            self._tell_scans("collection_deleted", filename, recorded[0]["correlation_id"] if recorded else None)
             live.publish(f"collection:{filename}", "removed", {"file": filename})
             self._tell(self.delete_listeners, filename)
 
@@ -589,7 +595,7 @@ class PersistenceManager:
                     and not os.path.samefile(old_path, new_path)):
                 raise FileExistsError(f"Collection file {new_filename} already exists.")
             collection = self._read_collection_file(old_filename, old_path)
-            old_name = collection.name
+            old_name, old_revision = collection.name, self.collection_revision(old_filename)
             if new_name is not None:
                 collection.name = new_name
             if old_filename == new_filename and collection.name == old_name:
@@ -629,8 +635,19 @@ class PersistenceManager:
                 if old_filename != new_filename:
                     audit.record("collection", old_filename, "rename", before=before, after=after, summary=summary,
                                  metadata={"renamed_to": new_filename})
+            self._tell_scans("collection_renamed", old_filename, new_filename, old_revision,
+                             self.collection_revision(new_filename))
             live.publish(f"collection:{old_filename}", "renamed", {"file": new_filename})
         return collection
+
+    def _tell_scans(self, what: str, *change: Any) -> None:
+        """Note which copies moved, for the scans linked to them. The collection is written
+        already, so nothing that fails here may reach the caller."""
+        try:
+            from src.services import scan_journal
+            getattr(scan_journal, what)(self.data_dir, *change)
+        except Exception:
+            logger.exception("Could not note for the scans what changed in %s", change[0])
 
     @staticmethod
     def _move_changelog(old_filename: str, new_filename: str) -> None:

@@ -27,6 +27,11 @@ test("a lost answer and a failing server leave it open", () => {
   }
 });
 
+test("a change the server still finishes is not called refused", () => {
+  const { problem } = failOnce(new ApiError(503, { code: "operation_pending", detail: "It finishes by itself." }, RESULT));
+  expect(problem).toMatchObject({ saved: "unknown", look: true, text: expect.stringContaining("It finishes by itself.") });
+});
+
 const full = (headers: Record<string, string>) => new ApiError(507, { code: "not_saved", detail: "There is no space left on the disk" }, new Headers(headers));
 
 test("a full disk or a busy server: not saved, but nothing is known about an earlier try", () => {

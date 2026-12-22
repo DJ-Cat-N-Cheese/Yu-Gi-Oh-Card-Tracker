@@ -162,6 +162,17 @@ def transform_set_code(set_code: str, language: str) -> str:
     # Fallback to original if parsing completely failed (no hyphen?)
     return set_code
 
+def language_of_code(set_code: str) -> Optional[str]:
+    """The language that the region letters of a set code say, or ``None`` if there are none.
+
+    In ``IOC-SE1`` (special edition) and ``TAMA-IN051`` the ``S`` and ``I`` are a part of the number: a letter follows.
+    Other letters stay a region also then: ``LDK2-GJ15`` is the German ``LDK2-ENJ15``.
+    """
+    _, region, number = _parse_set_code(set_code.strip().upper()) or (None, None, "")
+    if not region or region in ("S", "I") and number[:1].isalpha():
+        return None
+    return REGION_TO_LANGUAGE_MAP[region]
+
 def normalize_set_code(set_code: str) -> str:
     """
     Normalizes a set code to Prefix-Number format, stripping the region code.

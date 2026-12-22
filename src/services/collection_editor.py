@@ -1,4 +1,5 @@
 from src.core.models import Collection, CollectionCard, CollectionVariant, CollectionEntry, ApiCard
+from src.core import stack_origin
 from src.core.stack_cost import UNKNOWN, add_copies, cost_from, merge_stack, set_cost, set_price, take_copies
 from src.core.utils import generate_variant_id, printing_variant_id
 from typing import Any, Dict, List, Optional
@@ -366,6 +367,7 @@ class CollectionEditor:
         cost = take_copies(entry, quantity)
         part.quantity = quantity
         set_cost(part, cost)
+        stack_origin.split(entry, part)
         return part
 
     @staticmethod

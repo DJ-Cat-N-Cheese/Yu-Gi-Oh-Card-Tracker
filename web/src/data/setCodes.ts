@@ -94,3 +94,44 @@ export function setCodeIn(typed: string, { all, alike, withoutRegion: bare }: Kn
   }
   return { is: "wrong", why: `No printing ${text.toUpperCase()}${inSet > 0 ? `. ${prefix} has ${inSet.toLocaleString("en-US")} ${inSet === 1 ? "printing" : "printings"}` : ""}` };
 }
+
+const PRINTED = /^[A-Z0-9]{2,6}-(?=[A-Z0-9]*\d)[A-Z]{0,4}\d{1,4}[A-Z]?$/;
+const JOINED = /^(?:([A-Z0-9]*?[A-Z][A-Z0-9]*?)((?:AE|DE|EN|ES|FR|IT|JP|KR|PT|SC|SP|TC)\d{3,4}[A-Z]?)|([A-Z]{2,3})(\d{3}[A-Z]?))$/;
+
+/** A code the catalog does not have, written as on a card: `ds99 en007` is DS99-EN007. As `printed_code` on the server. */
+export function printedCode(typed: string): string | undefined {
+  let code = typed.trim().toUpperCase().replaceAll(/[\s\u2010-\u2015\u2212_-]+/g, "-").replace(/^([A-Z0-9]+-[A-Z]{1,2})-(?=\d)/, "$1");
+  const parts = code.includes("-") ? null : JOINED.exec(code);
+  if (parts) code = `${parts[1] ?? parts[3]}-${parts[2] ?? parts[4]}`;
+  return PRINTED.test(code) ? code : undefined;
+}
+
+/** The code with its zeros, if somebody wrote the letter O for one. No printed number has an O before a digit. As `meant` on the server. */
+function meant(code: string, { all, alike }: KnownCodes): readonly string[] {
+  if (all.has(code)) return [];
+  const same = alike.get(zeros(code)) ?? [];
+  if (same.length > 0) return same;
+  const [prefix, rest] = [code.slice(0, code.indexOf("-")), code.slice(code.indexOf("-") + 1)];
+  let set = prefix;
+  for (const one of all) {
+    const other = one.slice(0, Math.max(0, one.indexOf("-")));
+    if (other === prefix) {
+      set = prefix;
+      break;
+    }
+    if (zeros(other) === zeros(prefix)) set = other;
+  }
+  const fixed = `${set}-${rest.replaceAll(/O+(?=\d)/g, (found) => "0".repeat(found.length))}`;
+  return fixed === code ? [] : [fixed];
+}
+
+/** As `setCodeIn`, for a printing the catalog may lack. Somebody who writes the whole code is only asked about O and 0. */
+export function anySetCodeIn(typed: string, codes: KnownCodes): Reading<string> {
+  const code = printedCode(typed);
+  const others = code === undefined ? [] : meant(code, codes);
+  if (others.length > 0) return { is: "ask", question: "Did you mean", choices: choicesOf(others) };
+  if (code !== undefined && code === typed.trim().toUpperCase()) return read(code);
+  const found = setCodeIn(typed, codes);
+  if (found.is === "read" || found.is === "empty" || found.is === "ask") return found;
+  return code === undefined ? { is: "wrong", why: "Enter the set code as it is printed, for example LOB-EN001" } : read(code);
+}

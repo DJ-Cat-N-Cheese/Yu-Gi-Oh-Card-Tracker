@@ -23,6 +23,7 @@ from typing import Any, Callable, Dict, Iterator, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from src.core import live
 from src.core.audit import audit
 from src.core.constants import CARD_CONDITIONS
 from src.core.file_locks import lock_for
@@ -679,6 +680,7 @@ class ImportDraftService:
             after = before.model_copy(update={"state": data["state"], "operation_id": last, "rows": rows})
             if after != before:
                 self._save(after.model_copy(update={"revision": before.revision + 1, "updated_at": _now()}))
+                live.publish("changes", "changed", {"areas": ["imports"]})  # no history entry of its own says it
 
     def _printing(self, row: Row, choice: PrintingChoice) -> Printing:
         card = self.resolver._lookup_card_by_id(choice.card_id)

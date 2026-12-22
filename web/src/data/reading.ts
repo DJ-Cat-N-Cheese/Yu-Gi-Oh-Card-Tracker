@@ -31,9 +31,10 @@ const cents = (whole: string, decimals = "") => Number(whole.replaceAll(/\D/g, "
 /**
  * An amount in cents. The currency stands at the start or the end. The last of two different signs is the decimal
  * sign; a space or an apostrophe only stands before three digits. What can be read in two ways, such as `1.000`,
- * and what is only likely, such as `12€50`, is asked.
+ * and what is only likely, such as `12€50`, is asked. `strict`, for figures of another program: `1.500` is asked too,
+ * because there it is as often one and a half.
  */
-export function amountIn(typed: string, currency = "€"): Reading<number> {
+export function amountIn(typed: string, currency = "€", strict = false): Reading<number> {
   const all = typed.trim().replaceAll(/[\s\u00a0\u202f]+/g, " ").replaceAll("’", "'");
   if (all === "") return { is: "empty" };
   const sign = `(?:${currency.replaceAll("$", "\\$$")}|${NAMES[currency] ?? currency})`;
@@ -55,7 +56,9 @@ export function amountIn(typed: string, currency = "€"): Reading<number> {
   if (thousands) {
     const [, whole = "", , decimals] = thousands;
     const value = cents(whole, decimals);
-    return decimals === undefined && /^\d+[.,]000$/.test(whole) ? ask(value / 1000, value) : read(value);
+    if (decimals !== undefined || !(strict || /^\d+[.,]000$/.test(whole))) return read(value);
+    const small = value / 1000;
+    return /^\d+[.,]\d{3}$/.test(whole) && Number.isInteger(small) ? ask(small, value) : strict && /^\d+[.,]\d{3}$/.test(whole) ? ask(value) : read(value);
   }
   const likely = number.match(/^(\d{1,9})[ '](\d{2})$/);
   if (likely) return ask(cents(likely[1]!, likely[2]), cents(likely[1]! + likely[2]!));

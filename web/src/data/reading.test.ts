@@ -85,3 +85,12 @@ test("a currency of several letters is taken only as a whole", () => {
   expect(amountIn("C12", "CHF").is).toBe("wrong");
   expect(amountIn("12€50")).toMatchObject({ is: "ask", question: "Did you mean" });
 });
+
+const strict = (text: string) => amountIn(text, "€", true);
+test("strict: an amount of another program that can be read in two ways is asked", () => {
+  expect(strict("1.500")).toMatchObject({ is: "ask", choices: [{ text: "1.50" }, { text: "1500.00" }] });
+  expect(strict("1,505")).toMatchObject({ is: "ask", choices: [{ text: "1505.00" }] });
+  expect(strict("1.234,56")).toMatchObject({ is: "read", value: 123456 });
+  expect(strict("1.234.500")).toMatchObject({ is: "read", value: 123450000 });
+  expect(strict("12,50")).toMatchObject({ is: "read", value: 1250 });
+});

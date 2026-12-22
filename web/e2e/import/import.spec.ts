@@ -1,0 +1,337 @@
+import { expect as plain, type Page } from "@playwright/test";
+
+import { test } from "../quiet";
+import { change, expectAccessible, expectNoSidewaysScroll, isPhone, signIn } from "../app/helpers";
+import { copiesIn } from "../scan/session";
+import { draftOf, makeImport, order, ownFile, rowsOf, TABLE } from "./draft";
+
+declare const Buffer: { from: (text: string) => never }; // no Node types are installed
+
+/** All tests share one server. */
+const expect = plain.configure({ timeout: 15_000 });
+const rows = (page: Page) => page.getByRole("list", { name: "Rows" }).getByRole("listitem");
+const message = (page: Page) => page.getByRole("region", { name: "Messages" });
+let numbers = 0;
+const reference = () => `${Date.now()}${numbers++}`.slice(-9);
+const saveButton = (page: Page, name: string | RegExp) => page.getByRole("button", { name }).filter({ visible: true }).first();
+
+test("a file is read, looked at, saved, and the save can be undone", async ({ page }) => {
+  const file = await ownFile(page, "File", [], ["Blue Binder"]);
+  await page.goto("/import");
+  await expect(page.getByRole("heading", { name: "Import", level: 1 })).toBeVisible();
+  await expectAccessible(page);
+  await page.locator('input[type="file"]').setInputFiles({ name: "cards.csv", mimeType: "text/csv", buffer: Buffer.from(TABLE) });
+  await expect(page).toHaveURL(/\/import\/imp-/);
+  await expect(page.getByRole("heading", { name: "cards.csv", level: 1 })).toBeVisible();
+  await page.getByLabel("Save to").selectOption(file);
+  await expect(page.getByText("4 rows read: 1 to decide.")).toBeVisible();
+  await expect(page.getByText("1 row to check")).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  expect(await copiesIn(page, file)).toBe(0);
+  await saveButton(page, "Import 4 copies").click();
+  await expect(message(page).getByText("4 copies added. 1 row left to decide")).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(4);
+  await message(page).getByRole("button", { name: "Undo", exact: true }).first().click();
+  await expect.poll(() => copiesIn(page, file)).toBe(0);
+  await expect(saveButton(page, "Import 4 copies")).toBeVisible();
+});
+
+test("a price that can be read in two ways is asked, in the row and in its field", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Price", [], ["Blue Binder"]), TABLE);
+  await page.goto(`/import/${id}/rows?part=check`);
+  await expect(rows(page)).toHaveCount(1);
+  await expect(rows(page)).toContainText("Which price?");
+  await page.getByRole("button", { name: /^Emerald Dragon 5/ }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Emerald Dragon 5" });
+  await expect(dialog.getByText("can be read in two ways")).toBeVisible();
+  const price = dialog.getByLabel("Price per copy");
+  await expect(price).toHaveValue("");
+  await price.fill("1.500");
+  await expect(dialog.getByRole("button", { name: "€1.50" })).toBeVisible();
+  await dialog.getByRole("button", { name: "Keep", exact: true }).click(); // not certain: nothing is sent
+  await expect(dialog).toBeVisible();
+  expect((await rowsOf(page, id))[1]).toMatchObject({ unit_amount: null });
+  await expectAccessible(page, ".dialog");
+  await dialog.getByRole("button", { name: "€1.50" }).click();
+  await dialog.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  expect((await rowsOf(page, id))[1]).toMatchObject({ unit_amount: "1.50" });
+});
+
+test("rows: search, leave out, change together, decide by hand", async ({ page }) => {
+  const file = await ownFile(page, "Rows", [], ["Blue Binder", "Red Box"]);
+  const id = await makeImport(page, file, TABLE);
+  await page.goto(`/import/${id}/rows`);
+  await expect(rows(page)).toHaveCount(4);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await page.getByLabel("Card, code or line").fill("crimson");
+  await expect(rows(page)).toHaveCount(1);
+  await page.reload(); // the address knows it
+  await expect(rows(page)).toHaveCount(1);
+  await page.getByRole("checkbox", { name: "Crimson Dragon 3" }).click(); // the server confirms it
+  await expect(rows(page)).toContainText("Left out");
+  await page.getByRole("button", { name: /^All 4/ }).click();
+  await page.getByLabel("Card, code or line").fill("");
+  await expect(saveButton(page, "Import 2 copies")).toBeVisible();
+  await page.getByRole("button", { name: "Change all 4" }).click();
+  const together = page.getByRole("dialog", { name: "Change 4 rows" });
+  await together.getByLabel("Storage").selectOption("Red Box");
+  await together.getByRole("button", { name: "Change", exact: true }).click();
+  await expect(together).toBeHidden();
+  expect((await rowsOf(page, id)).map(({ target_storage: storage }) => storage)).toEqual(expect.arrayContaining(["Red Box"]));
+
+  await rows(page).filter({ hasText: "Nobody Knows" }).getByRole("button", { name: "Find the card" }).click();
+  const dialog = page.getByRole("dialog", { name: "Nobody Knows This 1" });
+  await dialog.getByRole("combobox", { name: "Card", exact: true }).fill("Frozen Dragon 6");
+  await page.getByRole("option", { name: "Frozen Dragon 6", exact: true }).click();
+  await dialog.getByLabel("Printing").selectOption({ index: 1 });
+  await dialog.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await saveButton(page, "Import 3 copies").click();
+  await expect(page.getByText("Imported: 3 rows")).toBeVisible();
+  await expect(page.getByText("1 row left out")).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(3);
+  await page.getByRole("button", { name: "Undo import" }).click();
+  await expect(message(page).getByText(/^Undone: /).first()).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(0);
+});
+
+test("an order: what is unclear is decided, missing copies are not counted", async ({ page }) => {
+  const file = await ownFile(page, "Order");
+  const id = await makeImport(page, file, order(reference()));
+  await page.goto(`/import/${id}`);
+  await expect(page.getByRole("heading", { name: "Cardmarket order", level: 1 })).toBeVisible();
+  await expect(page.getByText("€164.00").filter({ visible: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: /^(Import|Save)/ })).toHaveCount(0); // not before everything is decided
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await rows(page).filter({ hasText: "Hollow Dragon 4" }).getByRole("button", { name: /DS14-EN004/ }).click();
+  await rows(page).filter({ hasText: "Booster Box" }).getByRole("button", { name: "New product" }).click();
+  await rows(page).filter({ hasText: "Unknown Thing" }).getByRole("button", { name: "Find the card" }).click();
+  await page.getByRole("dialog", { name: "Unknown Thing" }).getByRole("button", { name: "Leave out" }).click();
+  await expect(rows(page).filter({ hasText: "Unknown Thing" })).toContainText("Left out");
+  await rows(page).filter({ hasText: "Hollow Dragon 4" }).getByRole("button", { name: "Missing" }).click();
+  await expect(page.getByText(/to claim back/).filter({ visible: true }).first()).toBeVisible();
+  // Of two copies, how many is a question of its own.
+  await rows(page).filter({ hasText: "Crimson Dragon 3" }).getByRole("button", { name: "Not sent" }).click();
+  const dialog = page.getByRole("dialog", { name: "Crimson Dragon 3" });
+  await dialog.getByRole("button", { name: "One more" }).last().click();
+  await dialog.getByRole("button", { name: "Keep", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  const { saves } = await draftOf(page, id);
+  expect(saves).toMatchObject({ cards: 1, sealed: 3 });
+  await saveButton(page, "Import 4 copies").click(); // one card and three boxes
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(1);
+});
+
+test("a save whose answer was lost is made once", async ({ page }) => {
+  const file = await ownFile(page, "Lost", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  let tries = 0;
+  await page.route("**/commit", async (route) => {
+    if (tries++ > 0) return route.fallback();
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  await page.goto(`/import/${id}`);
+  await saveButton(page, "Import 4 copies").click();
+  await page.getByRole("button", { name: "Try again" }).first().click();
+  await expect(message(page).getByText(/4 copies added/)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(4);
+});
+
+test("another device changed the import or the collection meanwhile: nothing is saved unseen", async ({ page }) => {
+  const file = await ownFile(page, "Meanwhile", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  await page.route("**/commit", async (route) => {
+    await change(page, "PATCH", `/imports/${id}/rows/1`, { quantity: 7 });
+    await route.fallback();
+  }, { times: 1 });
+  await page.goto(`/import/${id}`);
+  await saveButton(page, "Import 4 copies").click();
+  await expect(page.getByRole("alert").filter({ hasText: "changed somewhere else" })).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(0);
+  await saveButton(page, "Import 9 copies").click();
+  await expect(message(page).getByText(/9 copies added/)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(9);
+});
+
+test("Undo in the list is only for the import as it was shown", async ({ page, browser }) => {
+  const file = await ownFile(page, "Two devices", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  await change(page, "PATCH", `/imports/${id}/rows/4`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await saveButton(page, "Import 4 copies").click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  const other = await (await browser.newContext()).newPage();
+  await signIn(other);
+  await other.routeWebSocket(/\/live/, () => undefined); // this one hears nothing
+  await other.goto("/import");
+  const row = other.getByRole("list", { name: "Last imports" }).getByRole("listitem").filter({ has: other.locator(`a[href="/import/${id}"]`) });
+  await expect(row).toBeVisible();
+  await page.getByRole("button", { name: "Undo import" }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(0);
+  await saveButton(page, "Import 4 copies").click();
+  await expect.poll(() => copiesIn(page, file)).toBe(4);
+  await row.getByRole("button", { name: /^Undo/ }).click();
+  await expect(other.getByRole("alert").filter({ hasText: "changed somewhere else" })).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(4); // the later save stands
+  await other.context().close();
+});
+
+test("replacing says what goes", async ({ page }) => {
+  const file = await ownFile(page, "Replace", [{ card_id: 1006, set_code: "DS16-EN006", rarity: "Common", quantity: 3 }], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  await change(page, "PATCH", `/imports/${id}/rows/4`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await page.getByLabel("What to do").selectOption("replace");
+  await expect(page.getByText(/3 copies will be removed/)).toBeVisible();
+  await page.getByRole("button", { name: "View what goes" }).click();
+  await expect(page.getByRole("dialog", { name: "What goes" }).getByRole("listitem")).toContainText("Frozen Dragon 6");
+  await page.getByRole("dialog", { name: "What goes" }).getByRole("button", { name: "Close" }).last().click();
+  await saveButton(page, "Replace 3 copies").click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(4);
+});
+
+test("a table whose columns nobody knows is read after they are chosen", async ({ page }) => {
+  const file = await ownFile(page, "Columns");
+  const id = await makeImport(page, file, "Aaa;Bbb;Ccc\nCrimson Dragon 3;DS13-EN003;2\nEmerald Dragon 5;DS15-EN005;1\n", {}, "cards.csv");
+  await page.goto(`/import/${id}`);
+  await page.getByRole("link", { name: "Choose the columns" }).click();
+  await page.getByLabel("Name", { exact: true }).selectOption("Aaa");
+  await page.getByLabel("Set code").selectOption("Bbb");
+  await page.getByLabel("Copies", { exact: true }).selectOption("Ccc");
+  await expect(page.getByRole("region", { name: "First rows" })).toContainText("DS13-EN003");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await page.getByRole("button", { name: "Read all 2 rows" }).click();
+  await expect(saveButton(page, "Import 3 copies")).toBeVisible();
+});
+
+test("text can be pasted; what cannot be read says so; an import can be thrown away", async ({ page }) => {
+  await ownFile(page, "Paste");
+  await page.goto("/import");
+  await page.getByRole("button", { name: "Paste text" }).click();
+  const dialog = page.getByRole("dialog", { name: "Paste text" });
+  await dialog.getByRole("button", { name: "Read it" }).click();
+  await expect(dialog.getByText("Paste the text first")).toBeVisible();
+  await dialog.getByRole("textbox").fill("3 Crimson Dragon 3\n1 Emerald Dragon 5");
+  await expectAccessible(page, ".dialog");
+  await dialog.getByRole("button", { name: "Read it" }).click();
+  await expect(page).toHaveURL(/\/import\/imp-/);
+  await page.getByRole("button", { name: "Discard" }).click();
+  await page.getByRole("dialog", { name: "Discard this import?" }).getByRole("button", { name: "Discard" }).click();
+  await expect(page).toHaveURL(/\/import$/);
+  await page.locator('input[type="file"]').setInputFiles({ name: "broken.pdf", mimeType: "application/pdf", buffer: Buffer.from("no pdf") });
+  await expect(page.getByRole("alert").filter({ hasText: "Not saved" })).toBeVisible();
+});
+
+test("the keyboard reaches a row, its number and Save", async ({ page }) => {
+  test.skip(isPhone(page), "keys");
+  const file = await ownFile(page, "Keyboard", [], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  await page.goto(`/import/${id}/rows`);
+  const number = page.getByRole("spinbutton", { name: "Copies of Crimson Dragon 3" }).or(page.getByRole("textbox", { name: "Copies of Crimson Dragon 3" })).first();
+  await number.focus();
+  await number.fill("5");
+  await page.keyboard.press("Enter");
+  await expect(saveButton(page, "Import 7 copies")).toBeEnabled();
+  await saveButton(page, "Import 7 copies").focus();
+  await page.keyboard.press("Enter");
+  await expect(message(page).getByText(/7 copies added/)).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(7);
+});
+
+test("an undo whose answer was lost takes back one save, not the one before", async ({ page }) => {
+  const file = await ownFile(page, "Lost undo", [{ card_id: 1006, set_code: "DS16-EN006", rarity: "Common", quantity: 3 }], ["Blue Binder"]);
+  const id = await makeImport(page, file, TABLE);
+  await change(page, "PATCH", `/imports/${id}/rows/4`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await saveButton(page, "Import 4 copies").click();
+  await expect(page.getByText(/^Imported: /)).toBeVisible();
+  let tries = 0;
+  await page.route("**/api/v1/undo", async (route) => {
+    if (tries++ > 0) return route.fallback();
+    await route.fetch();
+    return route.abort("connectionreset");
+  });
+  await page.getByRole("button", { name: "Undo import" }).click();
+  await expect.poll(() => copiesIn(page, file)).toBe(3);
+  await expect(message(page).getByText(/^Undone: /).first()).toBeVisible();
+  expect(tries).toBe(2);
+  await expect(saveButton(page, "Import 4 copies")).toBeVisible();
+  expect(await copiesIn(page, file)).toBe(3);
+});
+
+test("changes that follow each other fast all count, and the other device sees them", async ({ page, browser }) => {
+  const id = await makeImport(page, await ownFile(page, "Fast", [], ["Blue Binder"]), TABLE);
+  const other = await (await browser.newContext()).newPage();
+  await signIn(other);
+  await other.goto(`/import/${id}/rows`);
+  await expect(rows(other)).toHaveCount(4);
+  await page.route(`**/imports/${id}/rows/*`, async (route) => {
+    await new Promise((done) => { setTimeout(done, 400); });
+    await route.fallback();
+  });
+  await page.goto(`/import/${id}/rows`);
+  const more = (name: string) => rows(page).filter({ hasText: name }).getByRole("button", { name: "One more" });
+  await more("Crimson Dragon 3").click();
+  await more("Emerald Dragon 5").click();
+  await more("Crimson Dragon 3").click();
+  await expect(saveButton(page, "Import 7 copies")).toBeEnabled();
+  expect((await rowsOf(page, id)).map(({ quantity }) => quantity)).toEqual([4, 2, 1, 1]);
+  await expect(saveButton(other, "Import 7 copies")).toBeVisible();
+  await other.context().close();
+});
+
+test("a damaged import can be thrown away", async ({ page }) => {
+  await signIn(page);
+  let there = ["imp-000000000000"];
+  await page.route("**/api/v1/imports", (route) => route.fulfill({ json: { imports: [], unreadable: there } }));
+  await page.route("**/api/v1/imports/imp-000000000000", (route) => {
+    there = [];
+    return route.fulfill({ status: 204 });
+  });
+  await page.goto("/import");
+  const damaged = page.getByRole("list", { name: "Damaged" });
+  await expect(damaged).toContainText("cannot be opened");
+  await damaged.getByRole("button", { name: "Discard" }).click();
+  await expect(damaged).toBeHidden();
+});
+
+test("an order for cards that are there: only empty prices and dates are filled in", async ({ page }) => {
+  const file = await ownFile(page, "Prices");
+  const there = await makeImport(page, file, "Name;Set code;Rarity;Quantity;Language;Condition;Edition\nCrimson Dragon 3;DS13-EN003;Ultra Rare;2;English;Near Mint;1st Edition\n", {}, "cards.csv");
+  const { revision, base } = (await (await page.request.get(`/api/v1/imports/${there}`)).json()) as { revision: number; base: string };
+  await change(page, "POST", `/imports/${there}/commit`, { revision, base });
+  const id = await makeImport(page, file, order(reference()));
+  await change(page, "PATCH", `/imports/${id}`, { options: { mode: "prices_only", record_purchase: false } });
+  for (const row of [2, 3, 4, 5]) await change(page, "PATCH", `/imports/${id}/rows/${row}`, { exclude: true });
+  await page.goto(`/import/${id}`);
+  await expect(rows(page).first()).toContainText("Crimson Dragon 3");
+  await saveButton(page, "Fill in 1 stack").click();
+  await expect(message(page).getByText("1 stack filled in")).toBeVisible();
+  const { cards } = (await (await page.request.get(`/api/v1/collections/${encodeURIComponent(file)}`)).json()) as { cards: { variants: { entries: object[] }[] }[] };
+  expect(cards[0]!.variants[0]!.entries).toMatchObject([{ quantity: 2, purchase_price: 3, purchase_date: "2026-11-03" }]);
+});
+
+test("open rows are saved as a file, and a new collection is made for an import", async ({ page }) => {
+  const id = await makeImport(page, await ownFile(page, "Open rows"), TABLE);
+  await page.goto(`/import/${id}`);
+  const waiting = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Open rows as a file" }).click();
+  expect((await waiting).suggestedFilename()).toBe("open-lines.txt");
+  await page.getByLabel("Save to").selectOption({ label: "New collection" });
+  const dialog = page.getByRole("dialog");
+  const name = `Made here ${test.info().project.name} ${Date.now()}`;
+  await dialog.getByRole("textbox").fill(name);
+  await dialog.getByRole("button", { name: /^Create/ }).click();
+  await expect(dialog).toBeHidden();
+  await expect.poll(async () => page.getByLabel("Save to").inputValue()).toContain(name);
+  await saveButton(page, "Import 4 copies").click();
+  await expect.poll(() => copiesIn(page, `${name}.json`)).toBe(4);
+});
