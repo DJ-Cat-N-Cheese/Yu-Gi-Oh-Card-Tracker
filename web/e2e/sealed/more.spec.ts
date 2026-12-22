@@ -130,3 +130,36 @@ test("a storage of the old kind becomes a product only when somebody says so", a
   await expect.poll(() => sealed(page)).toEqual([1]);
   await expect(old).toHaveCount(0);
 });
+
+test("the photo of an old storage comes along; a picture is replaced, removed and brought back", async ({ page }) => {
+  const buffer = await (await page.request.get("/media/cards/1001")).body();
+  const picture = (name: string) => ({ name, mimeType: "image/png", buffer });
+  const storage = `/api/v1/collections/${encodeURIComponent(file)}/storage`;
+  await change(page, "POST", `/collections/${encodeURIComponent(file)}/storage`, { name: "Old Display", type: "Sealed Product", set_code: "DS22" });
+  const sent = await page.request.post(`${storage}/Old%20Display/image`, { headers: { "X-OpenYuGi-Client": "web" }, multipart: { file: picture("old.png") } });
+  expect(sent.ok(), await sent.text()).toBe(true);
+  await page.goto("/sealed");
+  await page.getByRole("button", { name: /^Move to Sealed.*Old Display/ }).click();
+  await expect(dialog(page)).toContainText("Its photo comes along.");
+  await dialog(page).getByRole("button", { name: "Move to Sealed" }).click();
+  const shown = page.locator(".sealed-tile .product-picture img");
+  await expect(shown).toHaveAttribute("src", /\/image\?v=Old-Display/);
+  await expect.poll(() => shown.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  const before = await shown.getAttribute("src");
+  const menu = async (entry: string) => {
+    await page.getByRole("button", { name: "More about Old Display" }).click();
+    await page.getByRole("menuitem", { name: entry }).click();
+  };
+  await menu("Change picture");
+  await dialog(page).locator("input[type=file]").setInputFiles(picture("new.png"));
+  await dialog(page).getByRole("button", { name: "Save" }).click();
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(shown).not.toHaveAttribute("src", before!);
+  await menu("Change picture");
+  await dialog(page).getByRole("button", { name: "Remove picture" }).click();
+  await expect(page.locator(`.sealed-tile img[src*="/image?v="]`)).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo" }).last().click();
+  await expect(shown).toHaveAttribute("src", /\/image\?v=/);
+  await menu("Change picture");
+  await expect(dialog(page).getByRole("img", { name: "The present one" })).toBeVisible();
+});

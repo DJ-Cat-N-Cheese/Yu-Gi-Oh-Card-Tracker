@@ -12,6 +12,7 @@ import { CheckBox, Select, TextField } from "../../ui/Field";
 import { Icon } from "../../ui/Icon";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { fieldsReady, useField } from "../../ui/useField";
+import { ownPictureOf } from "./data";
 import { numberOf, wholeNumber } from "./ProductDialog";
 import { ProductPicture } from "../../ui/ProductPicture";
 import { closedLots, euro, euroOf, freeName, lotText, type Product, TYPES } from "./words";
@@ -104,7 +105,7 @@ function Contents({ product: { product, stock, price, missing }, openings, sent,
     <form id={FORM} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); submit(event.currentTarget); }}>
       <fieldset className="sealed-lock" disabled={isLocked}>
       <div className="sealed-about">
-        <ProductPicture codes={product.set_codes ?? []} name={product.name} />
+        <ProductPicture own={ownPictureOf(product)} codes={product.set_codes ?? []} name={product.name} />
         <p>
           {TYPES[product.type]}{cost === null || cost === undefined ? ", price unknown" : `, bought for ${euro(Math.round(cost / chosen!.quantity))}`}.
           {price?.amount && <> Sealed, it is worth <b>{euroOf(price.amount)}</b> today.</>}

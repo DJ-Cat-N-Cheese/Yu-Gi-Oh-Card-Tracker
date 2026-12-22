@@ -454,6 +454,7 @@ class ContentOut(BaseModel):
 class OpeningOut(BaseModel):
     id: str
     product_id: Optional[str]
+    picture: Optional[str]  # file of the product's own picture, see `GET /sealed/products/{id}/image`
     name: str
     type: Optional[str]
     language: Optional[str]
@@ -489,7 +490,7 @@ def opening_out(view: OpeningView, detail: bool = False) -> OpeningOut:
     info, plan = tx.open, tx.open.plan
     status = "finished" if info.finished else "complete" if progress.complete and progress.recorded else "running"
     fields: Dict[str, Any] = dict(
-        id=tx.id, product_id=plan.get("product_id"), name=plan.get("product_name") or "", type=plan.get("product_type"),
+        id=tx.id, product_id=plan.get("product_id"), picture=view.picture, name=plan.get("product_name") or "", type=plan.get("product_type"),
         language=plan.get("language"), set_codes=plan.get("set_codes") or [], opened_on=tx.date, status=status,
         finished_on=info.finished_on,
         packs=PacksOut(total=progress.units_total, taken_out=progress.units_taken, done=progress.units_done, unopened=progress.units_unopened,

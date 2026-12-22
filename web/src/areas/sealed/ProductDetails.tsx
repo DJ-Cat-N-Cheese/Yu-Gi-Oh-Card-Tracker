@@ -9,16 +9,18 @@ import { loadLater } from "../../ui/loadLater";
 import { Note } from "../../ui/Note";
 import { reloadPage } from "../../ui/reloadPage";
 import { List, Row } from "../../ui/Row";
-import { historyQuery } from "./data";
+import { historyQuery, ownPictureOf } from "./data";
 import { countOf, euro, languageOf, type Product, TYPES } from "./words";
 
 const chart = loadLater(() => import("../../ui/chart/PriceChart"));
 
 /** Under the pressed product: how its price went, where it comes from, and each purchase. */
 export function ProductDetails({ item: { product, stock } }: { item: Product }) {
+  const own = ownPictureOf(product);
   const lots = stock.lots.filter(({ remaining }) => remaining > 0);
   return (
     <section className="sealed-details" aria-label={product.name}>
+      {own && <img className="sealed-photo" src={own} alt={`Your own: ${product.name}`} loading="lazy" decoding="async" />}
       <Chart id={product.id} name={product.name} label={TYPES[product.type]} />
       {lots.length > 0 && (
         <List label="Purchases">

@@ -5,7 +5,7 @@ import { useNavigate } from "react-router";
 import { api, take } from "../../api/client";
 import { ApiError } from "../../api/errors";
 import { money } from "../../data/money";
-import { besides, isRunning, openingAddress, type OpeningDetail, openingQuery, openingsQuery, packWorth, step, useLedgerChange, useOpeningNews, useScanInto, useSayFrom } from "../../data/openings";
+import { besides, isRunning, openingAddress, type OpeningDetail, openingQuery, openingsQuery, ownPicture, packWorth, step, useLedgerChange, useOpeningNews, useScanInto, useSayFrom } from "../../data/openings";
 import { cardsOf, type Item, mine, type ScanSession } from "../../data/scan";
 import { Button, ButtonLink } from "../../ui/Button";
 import { EndPackDialog } from "../../ui/EndPack";
@@ -70,7 +70,7 @@ function Into({ opening, choices }: { opening: OpeningDetail; choices: MenuEntry
   useKeys({ e: now ? () => setEnding(true) : undefined });
   return (
     <section className="scan-into" aria-label="Scanning into">
-      <ProductPicture codes={opening.set_codes} name={name} />
+      <ProductPicture own={ownPicture(opening)} codes={opening.set_codes} name={name} />
       <div>
         <h2>{name}</h2>
         <p>{isDone ? "All packs are recorded" : [`Pack ${packs.current}`, typeof packs.unopened === "number" && `${packsOf(packs.unopened)} closed`].filter(Boolean).join(", ")}</p>

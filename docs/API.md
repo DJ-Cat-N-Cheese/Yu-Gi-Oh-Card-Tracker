@@ -409,6 +409,7 @@ Whole tables as columns, for clients that keep a copy:
 - `GET /catalog/products?q=&set=&type=` (finds products in the lists of Cardmarket and TCGplayer; its fields go into `POST /sealed/products`)
 - `GET/POST /sealed/products`
 - `GET/PUT/PATCH/DELETE /sealed/products/{id}` (`PUT ?revision=` with the revision you looked at: 409 `revision_changed` if the product changed since, `current` holds it as it is now and in `seen` as you saw it; `PATCH`: only the given fields, null empties one)
+- `GET/POST/DELETE /sealed/products/{id}/image` (the own picture, sent like that of a storage; undo works; the file of an earlier one stays. The photo of a converted storage becomes it)
 - `POST /sealed/products/{id}/stock`
 - `POST /sealed/products/{id}/unpack` (case into boxes)
 - `GET /sealed/products/{id}/contents-proposal`

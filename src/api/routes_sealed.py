@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
+import os
 from datetime import date as date_type
 from typing import Dict, List, Optional
 
-from fastapi import Query
+from fastapi import Query, Request
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api import common
@@ -13,6 +16,7 @@ from src.api.ledger_common import IdempotencyKey, answer, call, change_fields, l
 from src.api.ledger_views import (
     ChangeOut, FixedCardProposal, OpeningChangeOut, ProductChange, ProductList, ProductOut, RemovedOut, opening_out,
 )
+from src.api.routes_storage import IMAGE_BODY, _write_image, sent_image, storage_image_dir
 from src.api.routes_undo import guarded
 from src.services.ledger.service import Amount, NotFoundError, Outcome
 from src.services.sealed import old_storages, openings, products
@@ -116,6 +120,34 @@ async def update_product(
 async def change_product(product_id: str, data: ProductPatch, key: Optional[str] = IdempotencyKey) -> ProductChange:  # type: ignore[valid-type]
     """Change only the given fields; null empties one. Openings keep the contents they were started with."""
     outcome = await call(products.product_service.patch, product_id, data, request_id=key)
+    return ProductChange(**change_fields(outcome), product=await _answer(outcome, product_id))
+
+
+@router.get("/sealed/products/{product_id}/image", response_class=FileResponse)
+async def get_picture(product_id: str) -> FileResponse:
+    """The own picture of a product."""
+    product = await call(products.product_service.get, product_id)
+    folder = os.path.realpath(storage_image_dir())
+    path = os.path.realpath(os.path.join(folder, product.picture or ""))
+    if os.path.dirname(path) != folder or not os.path.isfile(path):
+        raise common.not_found("The product has no picture of its own")
+    return FileResponse(path)
+
+
+@router.post("/sealed/products/{product_id}/image", response_model=ProductChange, openapi_extra=IMAGE_BODY)
+async def set_picture(product_id: str, request: Request, key: Optional[str] = IdempotencyKey) -> ProductChange:
+    """An own picture instead of that of the set: JPEG, PNG, GIF or WebP, at most 10 MB. Undo brings the one before back."""
+    product = await call(products.product_service.get, product_id)
+    data, ext = await sent_image(request)
+    file = await common._io_bound(_write_image, data, ext, product.name)
+    outcome = await call(products.product_service.set_picture, product_id, file, content=hashlib.sha256(data).hexdigest(), request_id=key)
+    return ProductChange(**change_fields(outcome), product=await _answer(outcome, product_id))
+
+
+@router.delete("/sealed/products/{product_id}/image", response_model=ProductChange)
+async def remove_picture(product_id: str, key: Optional[str] = IdempotencyKey) -> ProductChange:
+    """Show the picture of the set again. The file stays, so that undo can bring it back."""
+    outcome = await call(products.product_service.set_picture, product_id, None, request_id=key)
     return ProductChange(**change_fields(outcome), product=await _answer(outcome, product_id))
 
 
