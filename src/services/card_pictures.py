@@ -16,6 +16,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import unquote, urlsplit
 
 from src.core.models import ApiCard, ApiCardSet
+from src.core.rarities import RARITIES
 from src.core.utils import extract_language_code
 from src.services import image_sync
 from src.services.image_manager import image_manager
@@ -50,12 +51,15 @@ class PrintedCard:
     edition: str
 
 
+_RARITIES = {one.yugipedia_short for one in RARITIES}  # not `short`: that is the form on badges
+
+
 def printed_card(filename: str) -> Optional[PrintedCard]:
     """``None`` for a proxy, and for every name that does not say all of it."""
     parts = filename.rsplit(".", 1)[0].split("-")
     if not 5 <= len(parts) <= 6 or _PROXIES & set(parts[1:]) or parts[4] not in _EDITIONS:
         return None
-    if parts[3] not in image_sync.RARITY_ABBR.values():
+    if parts[3] not in _RARITIES:
         return None
     return PrintedCard(parts[1].upper(), parts[2].upper(), parts[3], _EDITIONS[parts[4]])
 
