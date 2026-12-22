@@ -17,11 +17,14 @@ test("a page is found by its name, by what it is for, by its address and by its 
   expect(first("/money/pur")).toBe("/money/purchases");
   expect(first("configuration")).toBe("/settings");
   expect(first("benchmark")).toBe("/scan/lab");
+  expect(findPlaces("backup")[0]).toMatchObject({ label: "Settings, Backup", to: "/settings?tab=backup" });
+  expect(findPlaces("exchange")[0]).toMatchObject({ label: "Updates, Exchange rates", to: "/updates?part=rates" });
+  expect(first("currency")).toBe("/updates?part=rates");
   expect(findPlaces(" ")).toEqual([]);
   expect(findPlaces("blue-eyes")).toEqual([]);
 });
 
 test("every page has such words, and no word belongs to a page that is gone", () => {
   const pages = AREAS.flatMap((area) => (area.pages.length > 0 ? area.pages : [area])).map(({ to }) => to);
-  expect(Object.keys(ALSO).toSorted()).toEqual([...pages, "/scan/lab"].toSorted());
+  expect(Object.keys(ALSO).toSorted()).toEqual([...pages, "/scan/lab", "/settings?tab=backup", "/updates?part=rates"].toSorted());
 });

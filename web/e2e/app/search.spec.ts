@@ -36,6 +36,21 @@ test("finds a card, a set and a page, and opens them", async ({ page }) => {
   await expect(page).toHaveURL(/\/money\/purchases$/);
 });
 
+test("a part of a page is found by its name and opens", async ({ page }) => {
+  await openSignedIn(page, "/");
+  let field = await openSearch(page);
+  await field.fill("exchange");
+  await page.getByRole("option", { name: "Updates, Exchange rates" }).click();
+  await expect(page.getByRole("list", { name: "Exchange rates today" })).toBeVisible();
+  await expect(page.locator("main summary", { hasText: "Exchange rates" })).toBeInViewport({ ratio: 1 });
+
+  field = await openSearch(page);
+  await field.fill("backup");
+  await page.getByRole("option", { name: "Settings, Backup" }).click();
+  await expect(page.locator("main").getByRole("heading", { name: "Backup", exact: true })).toBeVisible();
+  await expect(page.locator("main").getByRole("button", { name: /Download/ }).or(page.locator("main").getByRole("link", { name: /Download/ })).first()).toBeVisible();
+});
+
 test("finds a deck by its name and its folder, with the keys and by hand", async ({ page }) => {
   const folder = `Quick ${test.info().project.name} ${Date.now()}`;
   await openSignedIn(page, "/");

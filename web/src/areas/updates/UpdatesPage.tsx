@@ -1,7 +1,8 @@
 import "./updates.css";
 
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -93,13 +94,23 @@ function Loaded({ status, onRun }: { status: UpdateStatus; onRun: (key: string) 
             <WhatChanged />
             <Fold title="Do it by hand"><ByHand /></Fold>
             <Fold title="Switches"><Switches status={status} /></Fold>
-            <Fold title="Exchange rates"><Rates /></Fold>
+            <RatesFold />
             <Fold title="Price history"><PriceSpace /></Fold>
           </>
         ) : <LoadingRows count={3} />}
       </div>
     </>
   );
+}
+
+/** Open and in sight if the address asks for it, as the quick search does. */
+function RatesFold() {
+  const wanted = useSearchParams()[0].get("part") === "rates";
+  const place = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (wanted) place.current?.scrollIntoView({ block: "start" });
+  }, [wanted]);
+  return <div ref={place} className="updates-rates-fold"><Fold key={String(wanted)} title="Exchange rates" open={wanted}><Rates /></Fold></div>;
 }
 
 /** One line on what does not work, or that all is well. */

@@ -20,12 +20,17 @@ export const ALSO: Record<string, string> = {
   "/history": "audit log changes undo who when before after changelog",
   "/updates": "refresh download pictures images prices card database sync cardmarket yugipedia",
   "/catalog": "edit card db db_editor local card database variants inspect",
+  "/updates?part=rates": "currency currencies dollar euro ecb conversion",
+  "/settings?tab=backup": "restore download zip save copy",
   "/settings": "configuration preferences language api keys password appearance dark light sample",
 };
 
 const PLACES: Place[] = [
   ...new Map([...AREAS.flatMap((area) => [area, ...area.pages]), ...PLACES_UNDER_MORE].map((place) => [place.to, place])).values(),
   { label: "Scan lab", to: "/scan/lab", icon: "camera" },
+  // Parts of a page that somebody looks for by name.
+  { label: "Settings, Backup", to: "/settings?tab=backup", icon: "system" },
+  { label: "Updates, Exchange rates", to: "/updates?part=rates", icon: "refresh" },
 ];
 
 /** Pages whose name has the text come first, then those that are also called so, have it in the address, or are about it. */
