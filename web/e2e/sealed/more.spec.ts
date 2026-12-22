@@ -1,6 +1,6 @@
 import type { Page } from "@playwright/test";
 
-import { change } from "../app/helpers";
+import { change, expectAccessible } from "../app/helpers";
 import { emptySession, expect, scanned, test } from "../scan/session";
 import { dialog, noSealed, opened, openingsNow, product, productsNow } from "./helpers";
 
@@ -26,7 +26,7 @@ test("a case is unpacked into its displays, and packed again by undo", async ({ 
   await expect.poll(() => sealed(page)).toEqual([0, 1]);
 });
 
-test("closed packs are taken out and put back; the rest is sold at the end", async ({ page }) => {
+test("closed packs are taken out and put back; at the end each one gets its own answer", async ({ page }) => {
   const id = await opened(page, "Pack Box", { packs_per_box: 5 });
   await page.goto(`/sealed/openings/${id}`);
   const more = page.getByRole("button", { name: "More about Pack Box" });
@@ -43,13 +43,25 @@ test("closed packs are taken out and put back; the rest is sold at the end", asy
   await scanned(page, { number: 12 }, { number: 28 });
   await page.goto(`/sealed/openings/${id}`);
   await page.getByRole("button", { name: "Finish", exact: true }).click();
-  await dialog(page).getByRole("radio", { name: "Sold" }).check();
+  const left = dialog(page).getByRole("group", { name: "The 3 closed packs" });
+  await expect(left.getByRole("status")).toHaveText("3");
+  await left.getByRole("textbox", { name: "Lost" }).fill("1");
+  await left.getByRole("textbox", { name: "Lost" }).press("Enter"); // takes over the number, but does not finish yet
+  await expect(left.getByRole("status")).toHaveText("2");
+  await left.getByRole("group", { name: "Sold" }).getByRole("button", { name: "One more" }).click();
+  await expect(left.getByRole("status")).toHaveText("1");
+  await left.getByRole("textbox", { name: "Given away" }).fill("7"); // not more than there are
+  await left.getByRole("textbox", { name: "Given away" }).press("Enter");
+  await expect(left.getByRole("status")).toHaveText("0");
+  await left.getByRole("group", { name: "Given away" }).getByRole("button", { name: "One less" }).click();
+  await expectAccessible(page);
   await dialog(page).getByRole("button", { name: "Finish", exact: true }).click();
   await expect(dialog(page)).toBeVisible(); // the price is missing
   await dialog(page).getByRole("textbox", { name: /^Sold for/ }).fill("9,50");
   await dialog(page).getByRole("button", { name: "Finish", exact: true }).click();
   await expect(dialog(page)).toHaveCount(0);
   await expect.poll(async () => (await openingsNow(page))[0]?.status).toBe("finished");
+  expect((await productsNow(page)).map(({ stock }) => [stock.sealed, stock.sold, stock.gone]).toSorted()).toEqual([[0, 0, 0], [2, 1, 1]]);
   await more.click();
   await page.getByRole("menuitem", { name: /^Open again/ }).click();
   await expect(page.getByRole("button", { name: "Finish", exact: true })).toBeVisible();

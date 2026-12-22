@@ -135,7 +135,7 @@ The older pages know sealed products only as a type of storage (`src/ui/storage.
 | Wrong printing or value, scanned twice | `PATCH /openings/cards/{id}`, `POST /scan/items/{id}/take-out` | "Wrong printing or value"; Remove | F, LA, Ep; another printing not in the browser |
 | Take packs out, put them back | `POST .../packs/take-out`, `/put-back` | opening, menu | O, Ep closed packs |
 | Worth it so far, best cards, pack by pack, how the cost is shared | `result`, `pulls`, `cost` | opening | O, Ep |
-| Finish; what became of the other packs; missing cards | `POST .../finish` | Finish: kept, not scanned, sold, given away; one answer for all packs, because the service takes one | O, Ep |
+| Finish; what became of the other packs; missing cards | `POST .../finish` | Finish: a number each for kept, not scanned, sold, given away, lost | O, Ep |
 | Open again; it was not opened after all; prices once more | `/reopen`, `DELETE`, `/prices` | opening, menu | O, Ep; prices once more not in the browser |
 | Undo of all of these | `operation_id`, `POST /undo` | message and History | LA, Ep |
 

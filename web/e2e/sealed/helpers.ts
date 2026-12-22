@@ -13,7 +13,7 @@ async function ask<Answer>(page: Page, path: string, method = "GET", data?: unkn
   return (await answer.json()) as Answer;
 }
 
-interface Lots { products: { product: { id: string }; stock: { sealed: number; lots: { transaction_id: string; origin: string }[] } }[] }
+interface Lots { products: { product: { id: string }; stock: { sealed: number; sold: number; gone: number; lots: { transaction_id: string; origin: string }[] } }[] }
 export interface OpeningNow { id: string; name: string; status: string; packs: { done: number; current: number | null; unopened: number }; cards: { recorded: number; not_recorded: number }; cost: { total: string | null } }
 
 export const openingsNow = async (page: Page): Promise<OpeningNow[]> => (await ask<{ openings: OpeningNow[] }>(page, "/openings?status=all")).openings;
@@ -21,9 +21,12 @@ export const productsNow = async (page: Page): Promise<Lots["products"]> => (awa
 
 /** There is one list of sealed products in an installation. The lock of the scan tests keeps it to one test at a time. */
 export async function noSealed(page: Page): Promise<void> {
-  // Packs that were sold at the end stand in the way of the opening they are from.
-  const { transactions } = await ask<{ transactions: { id: string }[] }>(page, "/ledger/transactions?type=sell&limit=500");
-  for (const sale of transactions) if (JSON.stringify(sale).includes('"sealed"')) await change(page, "DELETE", `/ledger/transactions/${sale.id}`, undefined);
+  // Packs that left at the end stand in the way of the opening they are from.
+  for (const type of ["sell", "adjust"]) {
+    const { transactions } = await ask<{ transactions: { id: string }[] }>(page, `/ledger/transactions?type=${type}&limit=500`);
+    const left = transactions.map((one) => ({ id: one.id, text: JSON.stringify(one) })).filter(({ text }) => text.includes('"sealed"') && (type === "sell" || /"(given_away|lost)"/.test(text)));
+    for (const { id } of left) await change(page, "DELETE", `/ledger/transactions/${id}`, undefined);
+  }
   for (const { id } of await openingsNow(page)) await change(page, "DELETE", `/openings/${id}`, undefined);
   const products = await productsNow(page);
   const bought = products.flatMap(({ stock }) => stock.lots.filter(({ origin }) => origin === "buy" || origin === "adjust").map((lot) => lot.transaction_id));

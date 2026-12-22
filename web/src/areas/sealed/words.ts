@@ -69,9 +69,15 @@ export const isWhole = ({ status, cards, cost, result }: Opening): boolean =>
 export const packText = ({ packs, fixed }: Opening): string | undefined =>
   typeof packs.current === "number" ? `pack ${packs.current}` : fixed?.status === "in_progress" ? "fixed contents" : undefined;
 
+/** What the closed packs would bring today. Undefined: nobody knows. */
+export function closedWorth({ packs: { closed_worth: worth } }: Pick<Opening, "packs">): string | undefined {
+  return worth?.amount ? `${worth.by_share ? "about " : ""}${euroOf(worth.amount)}` : undefined;
+}
+
 export function leftText({ packs, cards }: Opening): string {
+  const worth = closedWorth({ packs });
   const parts = [
-    typeof packs.unopened === "number" && packs.total ? `${packs.unopened.toLocaleString("en-US")} of ${countOf(packs.total, "pack")} closed` : "",
+    typeof packs.unopened === "number" && packs.total ? `${packs.unopened.toLocaleString("en-US")} of ${countOf(packs.total, "pack")} closed${worth ? ` (${worth} today)` : ""}` : "",
     typeof cards.expected === "number" ? `${cards.recorded.toLocaleString("en-US")} of ${countOf(cards.expected, "card")} recorded` : `${countOf(cards.recorded, "card")} recorded`,
   ];
   return parts.filter(Boolean).join(", ");

@@ -40,6 +40,9 @@
 
 .sealed-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--s4); align-items: start; }
 .sealed-line { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+.sealed-left { display: grid; gap: var(--s2); margin: 0; padding: 0; border: 0; }
+.sealed-left legend { padding: 0 0 var(--s2); font-weight: 600; }
+.sealed-left output { min-width: 124px; text-align: center; font-weight: 600; font-variant-numeric: tabular-nums; }
 .sealed-line small { color: var(--soft); }
 .sealed-about { display: flex; align-items: center; gap: var(--s4); }
 .sealed-choice { max-width: 260px; }

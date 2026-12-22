@@ -27,7 +27,7 @@ import { ChangeOpeningDialog, PacksDialog } from "./OpeningDialogs";
 import { ProductPicture } from "../../ui/ProductPicture";
 import { PullTile } from "./PullTile";
 import { useOpeningAct } from "./useOpening";
-import { bestFirst, countOf, euro, euroOf, isWhole, packName, packsOf, pullName, valueOf } from "./words";
+import { bestFirst, closedWorth, countOf, euro, euroOf, isWhole, packName, packsOf, pullName, valueOf } from "./words";
 
 type Window = "finish" | "change" | "take" | "back" | "end";
 const BEST = 6;
@@ -127,6 +127,7 @@ function Squares({ opening: { packs } }: { opening: OpeningDetail }) {
   return (
     <>
       <h2>{closed === 0 ? (packs.taken_out > 0 ? `${countOf(open, "pack")} opened` : "All packs are open") : `${countOf(closed, "pack")} still closed`}</h2>
+      {packs.closed_worth && <p className="small">{closedWorth({ packs }) ? <><b>{closedWorth({ packs })}</b> today</> : "Value today not known"}</p>}
       {packs.total <= MOST_SQUARES ? <div className="sealed-squares" aria-hidden="true">{Array.from({ length: packs.total }, (_, index) => <span key={index} className={`sealed-square--${stateOf(index)}`} />)}</div>
         : <Progress label="Packs opened" done={open} total={packs.total} />}
       {packs.taken_out > 0 && <p className="small">{countOf(packs.taken_out, "pack")} taken out</p>}

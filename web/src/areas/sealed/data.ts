@@ -63,13 +63,24 @@ export function inputOf(product: Product["product"]): ProductInput {
   void [id, origin];
   return input;
 }
-const same = (a: ProductInput, b: ProductInput) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
-const sorted = (input: ProductInput) => Object.entries(input).filter(([, value]) => value !== null && value !== "" && !(Array.isArray(value) && value.length === 0)).toSorted(([a], [b]) => (a < b ? -1 : 1));
+export interface ProductChange { id: string; revision: string; input: ProductInput }
+/** `revision` is from when the window opened, so what another device changed since is not overwritten. */
+export async function saveProduct({ id, revision, input }: ProductChange, key: { "Idempotency-Key": string }) {
+  try {
+    return await take(api.PUT("/api/v1/sealed/products/{product_id}", { params: { path: { product_id: id }, query: { revision } }, body: input, headers: key }));
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "revision_changed") throw error;
+    const { product, seen } = error.current as { product: ProductInput; seen: { product: ProductInput } | null };
+    throw new ApiError(error.status, { code: error.code, detail: changedText(seen?.product, product) });
+  }
+}
 
-/** The server replaces a product as a whole and knows no revision, so what another device changed meanwhile is looked for first. */
-export async function saveProduct(id: string, seen: ProductInput, wanted: ProductInput, key: { "Idempotency-Key": string }) {
-  const { product } = await take(api.GET("/api/v1/sealed/products/{product_id}", { params: { path: { product_id: id } } }));
-  const now = inputOf(product);
-  if (!same(now, seen) && !same(now, wanted)) throw new ApiError(409, { code: "revision_changed", detail: "This product was changed on another device. Look at it again." });
-  return take(api.PUT("/api/v1/sealed/products/{product_id}", { params: { path: { product_id: id } }, body: wanted, headers: key }));
+const SAID = { name: "Name", type: "Type", set_codes: "Set", packs_per_box: "Packs", cards_per_pack: "Cards per pack", fixed_count: "Cards besides the packs", boxes_per_case: "Displays in it", contains_product_id: "Which display", fixed_cards: "Cards in every copy", note: "Note" } as const satisfies Partial<Record<keyof ProductInput, string>>;
+/** What another device made of it, in one line. */
+export function changedText(seen: ProductInput | undefined, now: ProductInput): string {
+  const changed = (Object.keys(SAID) as (keyof typeof SAID)[]).filter((name) => seen && JSON.stringify(seen[name] ?? null) !== JSON.stringify(now[name] ?? null)).map((name) => {
+    const value = now[name];
+    return name === "name" || typeof value === "number" ? `${SAID[name]}: ${value}` : SAID[name];
+  });
+  return `Changed on another device${changed.length > 0 ? ` (${changed.join(", ")})` : ""}. Close this and look again.`;
 }

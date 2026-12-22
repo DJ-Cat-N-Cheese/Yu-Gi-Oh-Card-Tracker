@@ -1,7 +1,8 @@
 import { expect, test } from "vitest";
 
 import { packWorth, type Pull } from "../../data/openings";
-import { bestFirst, closedLots, codeOf, freeName, type Lot, pullName, signed, worthOf } from "./words";
+import { changedText } from "./data";
+import { bestFirst, closedLots, closedWorth, codeOf, freeName, leftText, type Lot, pullName, signed, worthOf } from "./words";
 
 const pull = (id: string, amount: string | null, more: Partial<Pull> = {}): Pull => ({
   id, pack: 1, estimated: false, value: amount === null ? null : { amount }, item: { label: `Card ${id} DS10-EN001`, info: { set_code: "DS10-EN001" } }, ...more,
@@ -39,4 +40,18 @@ test("a second box of the same product gets a number, ordered copies cannot be o
 
 test("signs", () => {
   expect([signed(310), signed(0), signed(-310)]).toEqual(["+€3.10", "€0.00", expect.stringContaining("€3.10")]);
+});
+
+const box = (worth: object | null) => ({ packs: { unopened: 3, total: 4, closed_worth: worth }, cards: { recorded: 2, expected: 8 } }) as unknown as Parameters<typeof leftText>[0];
+test("closed packs have a value only if somebody knows one", () => {
+  expect(leftText(box({ amount: "9.30", by_share: false }))).toBe("3 of 4 packs closed (€9.30 today), 2 of 8 cards recorded");
+  expect(closedWorth(box({ amount: "9.30", by_share: true }))).toBe("about €9.30");
+  expect(closedWorth(box({ amount: null, by_share: false }))).toBeUndefined();
+  expect(leftText(box(null))).toBe("3 of 4 packs closed, 2 of 8 cards recorded");
+});
+
+test("what another device changed is said in one line", () => {
+  const seen = { name: "Box", type: "booster_box", packs_per_box: 24, set_codes: ["DS22"] } as Parameters<typeof changedText>[1];
+  expect(changedText(seen, { ...seen, name: "New", packs_per_box: 36, set_codes: ["DS10"], note: "a" })).toBe("Changed on another device (Name: New, Set, Packs: 36, Note). Close this and look again.");
+  expect(changedText(undefined, seen)).toBe("Changed on another device. Close this and look again.");
 });

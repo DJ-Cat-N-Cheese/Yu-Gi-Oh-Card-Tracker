@@ -15,7 +15,7 @@ import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row } from "../../ui/Row";
 import { fieldsReady } from "../../ui/useField";
 import { useCopies } from "./CopiesFields";
-import { inputOf, type OldStorage, type ProductInput, proposalQuery, saveProduct, useFresh } from "./data";
+import { inputOf, type OldStorage, type ProductChange, proposalQuery, saveProduct, useFresh } from "./data";
 import { useProductForm } from "./ProductDialog";
 import { closedLots, countOf, lotText, type Product } from "./words";
 
@@ -93,7 +93,7 @@ const keyOf = ({ item }: FixedCard) => `${item.key}/${JSON.stringify(item.facets
 /** Which cards lie in every copy, so that they can be ticked off instead of scanned. */
 export function ContentsDialog({ open, product, onClose }: Common & { product: Product | undefined }) {
   const save = useLedgerChange(
-    ({ id, seen, input }: { id: string; seen: ProductInput; input: ProductInput }, key) => saveProduct(id, seen, input, key), ({ input }) => `${input.name}: ${countOf(input.fixed_cards?.length ?? 0, "card")} listed`, () => onClose(),
+    saveProduct, ({ input }: ProductChange) => `${input.name}: ${countOf(input.fixed_cards?.length ?? 0, "card")} listed`, () => onClose(),
   );
   return (
     <Dialog
@@ -101,7 +101,7 @@ export function ContentsDialog({ open, product, onClose }: Common & { product: P
       actions={<><Button onClick={onClose}>Cancel</Button><Button look="main" type="submit" form={LISTED} busy={save.busy}>Save the list</Button></>}
     >
       <NotSavedNote change={save} />
-      {product && <Listed product={product} onSave={(cards) => save.run({ id: product.product.id, seen: inputOf(product.product), input: { ...inputOf(product.product), fixed_cards: cards } })} />}
+      {product && <Listed product={product} onSave={(cards) => save.run({ id: product.product.id, revision: product.revision, input: { ...inputOf(product.product), fixed_cards: cards } })} />}
     </Dialog>
   );
 }

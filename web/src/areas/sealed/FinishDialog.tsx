@@ -3,8 +3,9 @@ import { useState } from "react";
 import type { OpeningDetail } from "../../data/openings";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
-import { AmountField, RadioList, TextField } from "../../ui/Field";
+import { AmountField, TextField } from "../../ui/Field";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Stepper } from "../../ui/Stepper";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount } from "../../ui/useReadField";
 import { numberOf, wholeNumber } from "./ProductDialog";
@@ -13,7 +14,6 @@ import { countOf } from "./words";
 
 const FORM = "sealed-finish";
 type Finish = Extract<Act, { do: "finish" }>["body"];
-type Left = NonNullable<Finish["packs_left"]>;
 
 /** Settles the cost. Asks only for what is not known: closed packs, and cards that nobody recorded. */
 export function FinishDialog({ open, opening, onClose }: { open: boolean; opening: OpeningDetail; onClose: () => void }) {
@@ -29,38 +29,45 @@ export function FinishDialog({ open, opening, onClose }: { open: boolean; openin
   );
 }
 
+const REASONS = [["not_scanned", "Opened, not scanned"], ["sold", "Sold"], ["given_away", "Given away"], ["lost", "Lost"]] as const;
+type Reason = (typeof REASONS)[number][0];
+
 function Settle({ opening, onSave }: { opening: OpeningDetail; onSave: (body: Finish) => void }) {
   const [{ packs, cards, cost }] = useState(opening); // see `useAsOpened`
   const closed = packs.unopened;
-  const [left, setLeft] = useState<Left>("keep_sealed");
+  const [gone, setGone] = useState<Record<Reason, number>>({ not_scanned: 0, sold: 0, given_away: 0, lost: 0 });
+  const kept = (closed ?? 0) - Object.values(gone).reduce((sum, count) => sum + count, 0);
   const sold = useAmount({});
   const each = useField("", wholeNumber(1, true));
   const number = useField("", wholeNumber(0, true));
   const missing = cards.not_recorded;
   const isShort = missing === null || missing > 0 || cards.undecided > 0;
-  const asksPacks = closed !== 0;
   const asksSplit = cost.split_rule === "unknown";
-  // Without the number of packs nothing can be kept or sold.
-  const choices: { value: Left; label: string }[] = [
-    ...(closed === null ? [] : [{ value: "keep_sealed", label: "I keep them closed" } as const]),
-    { value: "not_scanned", label: "Opened, but not scanned" },
-    ...(closed === null ? [] : [{ value: "sold", label: "Sold" }, { value: "given_away", label: "Given away" }] as const),
-  ];
-  const answer = choices.some(({ value }) => value === left) ? left : "not_scanned";
-  const isSold = asksPacks && answer === "sold";
+  const isSold = gone.sold > 0;
   const save = () => onSave({
-    ...(asksPacks && { packs_left: answer }), ...(isSold && { sold_for: (sold.value! / 100).toFixed(2) }), accept_missing_cards: isShort || (asksPacks && answer === "not_scanned"),
+    // Without the number of packs nothing can be kept or sold.
+    ...(closed === null ? { packs_left: "not_scanned" } : closed > 0 && { packs: { kept, ...gone } }), ...(isSold && { sold_for: (sold.value! / 100).toFixed(2) }), accept_missing_cards: isShort,
     ...(missing === null && number.value !== "" && { missing_cards: numberOf(number.value) }), ...(asksSplit && (each.value === "" ? { accept_unknown_split: true } : { cards_per_pack: numberOf(each.value) })),
   });
   return (
     <form id={FORM} className="sealed-form" noValidate onSubmit={(event) => { event.preventDefault(); if (fieldsReady(event.currentTarget, [...(isSold ? [sold] : []), ...(missing === null ? [number] : []), ...(asksSplit ? [each] : [])])) save(); }}>
-      {asksPacks && <RadioList label={closed === null ? "The other packs" : closed === 1 ? "The closed pack" : `The ${closed} closed packs`} value={answer} onChange={setLeft} options={choices} />}
-      {isSold && <AmountField label="Sold for, all together" {...sold.props} />}
+      {closed === null && <p>Nobody knows how many packs are left. They count as opened, but not scanned.</p>}
+      {closed !== null && closed > 0 && (
+        // oxlint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Enter takes over a typed number; it must not finish while the others are still to be said
+        <fieldset className="sealed-left" onKeyDown={(event) => { if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault(); }}>
+          <legend>{closed === 1 ? "The closed pack" : `The ${closed.toLocaleString("en-US")} closed packs`}</legend>
+          <div className="sealed-line"><span>Kept closed</span><output>{kept.toLocaleString("en-US")}</output></div>
+          {REASONS.map(([reason, label]) => (
+            <div key={reason} className="sealed-line"><span>{label}</span><Stepper label={label} max={gone[reason] + kept} value={gone[reason]} onChange={(count) => setGone((before) => ({ ...before, [reason]: count }))} /></div>
+          ))}
+        </fieldset>
+      )}
+      {isSold && <AmountField label={gone.sold === 1 ? "Sold for" : `Sold for, all ${gone.sold.toLocaleString("en-US")} together`} {...sold.props} />}
       {missing !== null && missing > 0 && <p>{countOf(missing, "card")} of the opened packs not recorded. {missing === 1 ? "It keeps its" : "They keep their"} share of the cost, and there is no verdict.</p>}
       {cards.undecided > 0 && <p>{countOf(cards.undecided, "card")} {cards.undecided === 1 ? "waits" : "wait"} in Review. The cost is shared again when you decide.</p>}
       {missing === null && <TextField label="Cards that were not recorded" hint="Empty if you do not know" inputMode="numeric" {...number.props} />}
       {asksSplit && <TextField label="Cards per pack" hint="Empty: the cost of each card stays unknown" inputMode="numeric" {...each.props} />}
-      {!asksPacks && !isShort && <p>All cards are recorded. The result becomes final; you can open it again.</p>}
+      {closed === 0 && !isShort && <p>All cards are recorded. The result becomes final; you can open it again.</p>}
     </form>
   );
 }

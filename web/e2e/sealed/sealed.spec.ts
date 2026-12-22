@@ -263,7 +263,7 @@ test("a second device changed the product meanwhile: nothing is overwritten", as
   await page.route("**/api/v1/sealed/products", (route) => (route.request().method() === "GET" ? route.continue() : route.fallback()));
   await change(page, "PUT", `/sealed/products/${id}`, { name: "Their Name", type: "booster_box", set_codes: ["DS22"], packs_per_box: 24, cards_per_pack: 9, fixed_count: 0 });
   await dialog(page).getByRole("button", { name: "Save" }).click();
-  await expect(dialog(page).getByText(/another device/)).toBeVisible();
+  await expect(dialog(page).getByText("Changed on another device (Name: Their Name, Packs: 24", { exact: false })).toBeVisible();
   expect((await productsNow(page))[0]?.product).toMatchObject({ name: "Their Name", packs_per_box: 24 });
 });
 

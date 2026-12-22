@@ -13,7 +13,7 @@ import { Fold } from "../../ui/Fold";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useCopies } from "./CopiesFields";
-import { type Copies, inputOf, type ProductInput, saveProduct } from "./data";
+import { type Copies, inputOf, type ProductChange, type ProductInput, saveProduct } from "./data";
 import { countOf, hasPacks, type Product, type ProductType, TYPES } from "./words";
 
 const FORM = "sealed-product";
@@ -102,7 +102,7 @@ export function ProductDialog({ open, product, products, onClose }: { open: bool
     ({ input, copies }) => `Added ${copies.quantity > 1 ? `${copies.quantity} × ` : ""}${input.name}`, (saved) => onClose(saved?.id),
   );
   const change = useLedgerChange(
-    ({ id, seen, input }: { id: string; seen: ProductInput; input: ProductInput }, key) => saveProduct(id, seen, input, key), ({ input }) => `Changed ${input.name}`, () => onClose(),
+    saveProduct, ({ input }: ProductChange) => `Changed ${input.name}`, () => onClose(),
   );
   return (
     <Dialog
@@ -110,7 +110,7 @@ export function ProductDialog({ open, product, products, onClose }: { open: bool
       actions={<><Button onClick={() => onClose()}>Cancel</Button><Button look="main" type="submit" form={FORM} busy={add.busy || change.busy}>{product ? "Save" : "Add"}</Button></>}
     >
       <NotSavedNote change={product ? change : add} />
-      {product ? <Change product={product} products={products} onSave={(input) => change.run({ id: product.product.id, seen: inputOf(product.product), input })} />
+      {product ? <Change product={product} products={products} onSave={(input) => change.run({ id: product.product.id, revision: product.revision, input })} />
         : <Add products={products} onSave={(input, copies, known) => add.run({ input, copies, known })} />}
     </Dialog>
   );
