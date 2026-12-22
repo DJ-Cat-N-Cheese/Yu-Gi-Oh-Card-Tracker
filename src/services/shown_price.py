@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
+from src.core import rarities
+from src.core.utils import normalize_set_code
 from src.services.market_values import CardRef, PriceBook, Value
 from src.services.price_rule import cents
 
@@ -40,6 +42,21 @@ def card_prices(cards: Iterable[Any]) -> Dict[int, int]:
     """Cardmarket's price of each card in the catalog, which is in euros. ``set_price`` and the others are in dollars."""
     found = {card.id: cents(card.card_prices[0].cardmarket_price) for card in cards if card.card_prices}
     return {card_id: price for card_id, price in found.items() if price}
+
+
+def as_in_catalog(card: Optional[Any], ref: CardRef) -> CardRef:
+    """The printing of the catalog that a copy in a collection is, chosen as the app does it: same number and rarity, then the
+    same artwork, then the same region. A copy that was saved without a picture number has another id than its printing."""
+    wanted, best, best_score = (normalize_set_code(ref.set_code.strip().upper()), rarities.key(ref.rarity)), None, -1
+    for printing in (card.card_sets or []) if card else []:
+        code, same_art = printing.set_code.strip().upper(), printing.image_id == ref.image_id
+        if (normalize_set_code(code), rarities.key(printing.set_rarity)) != wanted \
+                or not same_art and None not in (printing.image_id, ref.image_id):
+            continue
+        score = 2 * same_art + (code == ref.set_code.strip().upper())
+        if score > best_score:
+            best, best_score = printing, score
+    return CardRef(ref.card_id, best.set_code, best.set_rarity, best.image_id, best.variant_id or "") if best else ref
 
 
 class ShownPrices:

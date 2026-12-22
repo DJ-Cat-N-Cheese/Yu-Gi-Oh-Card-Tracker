@@ -57,7 +57,7 @@ function PriceForm({ id, name, onSave }: { id: string; name: string; onSave: (po
       <AmountField label="Price for one closed copy" {...amount.props} />
       <DateField label="On" {...day.props} />
       <TextField label="Where from, optional" placeholder="Shop or link" value={place} onChange={({ target }) => setPlace(target.value)} />
-      <p className="small">Shown as your own price until a source has one.</p>
+      <p className="small">Shown as your own price until a source has one. It belongs to this name: if you rename the product, enter it again.</p>
     </form>
   );
 }

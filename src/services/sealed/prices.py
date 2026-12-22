@@ -19,11 +19,12 @@ from src.services.ledger.model import ItemRef, Valuation
 from src.services.ledger.money import BASE_CURRENCY
 from src.services.market_values import CardRef
 from src.services.price_history import PriceHistoryStore, subject_key
-from src.services.shown_price import Shown, ShownPrices, of_value
+from src.services.shown_price import Shown, ShownPrices, as_in_catalog, of_value
 
 logger = logging.getLogger(__name__)
 
 RULE = "history-1"
+GENERAL = "Price of the card in general, not of this printing."
 MAX_AGE_DAYS = 30
 FRESH_DAYS = 7
 # Asking prices and own purchases are not market values.
@@ -74,6 +75,8 @@ class HistoryPrices:
         try:
             for key, general in self._keys(item):
                 found = self._sources(key, earliest, day)
+                if item.kind != "card":  # an own price counts until a source has one
+                    found = [one for one in found if one["source"] != "manual"] or found
                 if found:
                     return self._combine(found, day, general)
         except Exception as exc:  # a broken price file must not stop recording cards
@@ -108,7 +111,7 @@ class HistoryPrices:
         fresh = (date.fromisoformat(day) - date.fromisoformat(oldest)).days <= FRESH_DAYS
         notes = []
         if general:
-            notes.append("Price of the card in general, not of this printing.")
+            notes.append(GENERAL)
         if not fresh:
             notes.append(f"Oldest price is from {oldest}.")
         if any(s["outlier"] for s in found):
@@ -138,8 +141,9 @@ class CollectedPrices:
     sale counts with its cheapest offer, and a price of the card in general is not one of the printing.
     """
 
-    def __init__(self, shown: Callable[[], ShownPrices]) -> None:
-        self._shown = shown
+    def __init__(self, shown: Callable[[], ShownPrices], card: Callable[[int], Any] = lambda card_id: None) -> None:
+        """``card``: the card in the catalog, whose printings carry the prices."""
+        self._shown, self._card = shown, card
         self._recorded = HistoryPrices(lambda: self._shown().pricing.history)
 
     def quote(self, item: ItemRef, day: str) -> Valuation:
@@ -165,10 +169,14 @@ class CollectedPrices:
         if not info.get("set_code"):
             return self._recorded.quote(item, day)
         ref = CardRef(int(info["card_id"]), info["set_code"], info.get("rarity") or "", info.get("image_id"), info.get("variant_id") or "")
+        ref = as_in_catalog(self._card(ref.card_id), ref)
         if now:
             return _valuation(shown.table({}).of(ref), day)
         if book is None or not book.reaches(day):
-            before = self._recorded.quote(item, day)
+            before = self._recorded.quote(item.model_copy(update={"info": {**info, "variant_id": ref.variant_id}}), day)
+            if before.amount is None or before.notes[:1] == [GENERAL]:  # recorded under the id in the collection
+                own = self._recorded.quote(item, day)
+                before = own if own.amount is not None else before
             if before.amount is not None or book is None:
                 return before
         return _valuation(of_value(book.values([ref], day)[0]), day)
@@ -191,4 +199,10 @@ def _shown() -> ShownPrices:
     return shown_prices
 
 
-price_adapter: PriceAdapter = CollectedPrices(_shown)
+def _card(card_id: int) -> Any:
+    from src.services.ygo_api import ygo_service
+
+    return ygo_service.get_card(card_id)
+
+
+price_adapter: PriceAdapter = CollectedPrices(_shown, _card)
