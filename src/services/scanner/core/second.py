@@ -115,6 +115,8 @@ class SecondLook:
             try:
                 return self._look(reader, one)
             except TimeoutError:
+                if self._wanted() is not reader:
+                    return None                             # the better reader came back in the middle of the picture
                 if reader.state != "preparing" or time.monotonic() >= end:
                     raise
                 time.sleep(self.AGAIN)                      # the models are being loaded
