@@ -124,7 +124,7 @@ npm run build
 - Everybody signs in once more. Collections, decks and API keys stay as they are. Your last choices are taken over, once; [Settings](docs/Settings.md#coming-from-a-version-before-the-web-app) lists which.
 - A start script of your own that uses NiceGUI no longer works. Start `main.py`; `--host`, `--port` and `--no-browser` do the rest.
 - Old addresses such as `/collection` or `/bulk_add` lead to the new pages.
-- **Going back** needs that copy. An older version cannot read purchases and sales that the new one has saved. Stop OpenYuGi, put the old version with its packages back, and your copy in the place of `data/` and `config.json`. What you entered since is not in it. If you have no copy, unpack the backup in `data/backups/` instead.
+- **Going back** needs that copy. An older version cannot read purchases and sales that the new one has saved. Stop OpenYuGi, put the old version with its packages back, and your copy in the place of `data/` and `config.json`. What you entered since is not in it. If you have no copy, unpack the backup in `data/backups/` over the present `data/` and keep `config.json`. Do not put it in the place of `data/`: a backup has no card pictures, no API keys and no `config.json`, and those would then be missing.
 - Behind a reverse proxy that changes the `Host` header, signing in is refused until `OPENYUGI_ALLOWED_ORIGINS` names the address you open OpenYuGi with. The page and the log say so. With nginx, `proxy_set_header Host $host;` works as well.
 
 ## 🧭 First-run setup

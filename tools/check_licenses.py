@@ -20,6 +20,8 @@ FAMILY = re.compile(r"\b[AL]?GPL|(GNU|Affero|Lesser) .*General Public License", 
 # The license itself, not a sentence about it: many texts only say that they go well together with the GPL.
 WHOLE_TEXT = re.compile(r"GNU (LESSER |AFFERO |LIBRARY )?GENERAL PUBLIC LICENSE\s+Version", re.IGNORECASE)
 LICENSE_FILE = re.compile(r"(^|/)(licen[cs]e|copying|notice)[^/]*$", re.IGNORECASE)
+# The same beside the facts of a package; what lies in its folder "licenses" is one whatever its name.
+IN_FACTS = re.compile(r"[^/]+\.(dist|egg)-info/(licenses/.+|(licen[cs]e|copying|notice)[^/]*$)", re.IGNORECASE)
 # Libraries that come inside a package which itself has another license. By file name, as nothing else says so everywhere.
 LIBRARIES = {
     "FFmpeg": r"(lib)?(av(codec|format|util|filter|device)|sw(scale|resample)|postproc)\b|opencv_videoio_ffmpeg",
@@ -63,7 +65,8 @@ def needed_packages(requirements: Path = ROOT / "requirements.txt") -> List[str]
         try:
             package = metadata.distribution(wanted.name)
         except metadata.PackageNotFoundError:
-            continue  # only for another system
+            print(f"Not installed, so not in the build: {wanted.name}", file=sys.stderr)  # mostly: only for another system
+            continue
         name = package.metadata["Name"]
         found[name.lower()] = name
         for extra in {"", *wanted.extras}:
@@ -74,6 +77,14 @@ def needed_packages(requirements: Path = ROOT / "requirements.txt") -> List[str]
                 if needs.marker is None or needs.marker.evaluate({"extra": extra}):
                     waiting.append(needs)
     return sorted(found.values(), key=str.lower)
+
+
+def without_text(names: Iterable[str]) -> List[str]:
+    """Those whose own folder of facts, the one that goes into the build, has no license text."""
+    def has_text(package: metadata.Distribution) -> bool:
+        return any(IN_FACTS.match(file.as_posix()) and _read(package.locate_file(file)).strip() for file in package.files or [])
+
+    return [name for name in names if not has_text(metadata.distribution(name))]
 
 
 def _is_family(package: metadata.Distribution) -> bool:
