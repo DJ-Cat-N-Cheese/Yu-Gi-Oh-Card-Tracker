@@ -35,13 +35,19 @@ const target = (over: DragEndEvent["over"]): Drop | undefined => {
  * Cards that can be dragged between areas and to another place in one. With the mouse from 6 px on, with a finger after
  * 250 ms, with the keyboard by Space and the arrows. Never the only way: the same must be possible with a button.
  */
-export function Board({ onDrop, areaName, children }: { onDrop: (card: string, to: Drop | undefined) => void; areaName: (area: string) => string; children: ReactNode }) {
+export function Board({ onDrop, areaName, keyboard = true, children }: {
+  onDrop: (card: string, to: Drop | undefined) => void;
+  areaName: (area: string) => string;
+  /** Off where Space does something else. */
+  keyboard?: boolean;
+  children: ReactNode;
+}) {
   const [lifted, setLifted] = useState<CardInfo>();
   const sensors = useSensors(
     useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 250, tolerance: 8 } }),
     // Enter opens the card, so only Space lifts it.
-    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: ["Space"], cancel: ["Escape"], end: ["Space", "Enter"] } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates, keyboardCodes: { start: keyboard ? ["Space"] : [], cancel: ["Escape"], end: ["Space", "Enter"] } }),
   );
   const nameOf = (active: DragEndEvent["active"]) => (active.data.current as CardInfo | undefined)?.name ?? "The card";
   const announcements: Announcements = {
@@ -66,7 +72,7 @@ export function Board({ onDrop, areaName, children }: { onDrop: (card: string, t
         setLifted(undefined);
         if (over?.id !== active.id) onDrop(String(active.id), target(over));
       }}
-      accessibility={{ announcements, screenReaderInstructions: { draggable: "Press space to lift, the arrow keys to move, space again to put down, escape to cancel." } }}
+      accessibility={{ announcements, screenReaderInstructions: { draggable: !keyboard ? "" : "Press space to lift, the arrow keys to move, space again to put down, escape to cancel." } }}
     >
       {children}
       {createPortal(<DragOverlay>{lifted && <div className="board-overlay">{lifted.picture}</div>}</DragOverlay>, document.body)}
@@ -74,9 +80,10 @@ export function Board({ onDrop, areaName, children }: { onDrop: (card: string, t
   );
 }
 
-export function BoardArea({ area, className = "", children, ...rest }: { area: string } & ComponentProps<"ul">) {
+/** `as="div"`: a place for one card instead of a list. */
+export function BoardArea({ area, as: Tag = "ul", className = "", children, ...rest }: { area: string; as?: "ul" | "div" } & Pick<ComponentProps<"ul">, "className" | "children" | "role" | "aria-label">) {
   const { setNodeRef, isOver } = useDroppable({ id: AREA + area, data: { area } });
-  return <ul {...rest} ref={setNodeRef} className={isOver ? `${className} board-area--over` : className}>{children}</ul>;
+  return <Tag {...rest} ref={setNodeRef} className={isOver ? `${className} board-area--over` : className}>{children}</Tag>;
 }
 
 interface BoardCardProps {
@@ -86,26 +93,27 @@ interface BoardCardProps {
   name: string;
   /** What is seen in the hand. */
   picture: ReactNode;
+  as?: "li" | "div";
   className?: string;
   /** Gets what makes the card itself, usually a button, liftable. */
   children: (lift: Record<string, unknown>) => ReactNode;
 }
 
-export function BoardCard({ id, area, name, picture, className = "", children }: BoardCardProps) {
+export function BoardCard({ id, area, name, picture, as: Tag = "li", className = "", children }: BoardCardProps) {
   const data = { name, picture, area };
   const { attributes, listeners, setNodeRef, isDragging } = useDraggable({ id, data });
   const { setNodeRef: setPlace, isOver } = useDroppable({ id, data, disabled: area === undefined });
   const classes = ["board-card", isDragging && "board-card--lifted", isOver && !isDragging && "board-card--over", className].filter(Boolean).join(" ");
   const { role: _, "aria-disabled": __, tabIndex: ___, ...described } = attributes;
   return (
-    <li
+    <Tag
       className={classes}
-      ref={(element) => {
+      ref={(element: HTMLElement | null) => {
         setNodeRef(element);
         setPlace(element);
       }}
     >
       {children({ ...described, ...listeners })}
-    </li>
+    </Tag>
   );
 }
