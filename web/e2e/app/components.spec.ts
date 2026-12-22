@@ -391,3 +391,22 @@ test("a card dragged so fast that nothing was drawn lands where it was let go", 
   await dragAtOnce(page, await middleOf(card("Crimson")), await middleOf(card("Azure")));
   await expect(page.getByRole("list", { name: "Left area" }).getByRole("button")).toHaveText(["Amber", "Crimson", "Azure"]);
 });
+
+test("while something takes long the spinner has its place: before the words with an icon, else instead of them", async ({ page }) => {
+  await openSignedIn(page, "/dev/components?part=basics");
+  const buttons = page.getByRole("region", { name: "Buttons" });
+  for (const name of ["Saving", "Save copy", "Import"]) {
+    const button = buttons.getByRole("button", { name, exact: true }); // it keeps its name
+    await expect(button.locator(".spin")).toBeVisible();
+    const looks = await button.evaluate((element) => {
+      const words = document.createRange();
+      words.selectNodeContents(element.lastChild!);
+      const [text, spinner] = [words.getBoundingClientRect(), element.querySelector(".spin")!.getBoundingClientRect()];
+      const { webkitTextFillColor: fill } = getComputedStyle(element);
+      const width = element.getBoundingClientRect().width;
+      element.querySelector<HTMLElement>(".spin")!.style.display = "none";
+      return { isHidden: fill === "rgba(0, 0, 0, 0)", isBeside: spinner.right <= text.left, isSameWidth: Math.abs(element.getBoundingClientRect().width - width) < 0.5 };
+    });
+    expect(looks, name).toEqual(name === "Import" ? { isHidden: false, isBeside: true, isSameWidth: true } : { isHidden: true, isBeside: false, isSameWidth: true });
+  }
+});

@@ -58,6 +58,41 @@ test("finds a deck by its name and its folder, with the keys and by hand", async
   await expect(page).toHaveURL(/\/Quillfeather%20Storm$/);
 });
 
+test("a deck with exactly the typed name comes before the cards, so Enter opens it", async ({ page }) => {
+  const folder = `Exact ${test.info().project.name} ${Date.now()}`;
+  await openSignedIn(page, "/");
+  await change(page, "POST", "/deck-folders", { path: folder, color: "#5e86dc", description: "" });
+  await change(page, "POST", "/decks", { name: "Wizard", folder, main: [1001], extra: [], side: [] });
+  const field = await openSearch(page);
+  const groups = page.locator(".search-group");
+  await field.fill("wizar"); // not the whole name: cards first, as before
+  await expect(groups.first()).toHaveText("Cards");
+  await expect(groups).toContainText(["Cards", "Decks"]);
+  await field.fill("wizard");
+  await expect(groups).toContainText(["Decks", "Cards"]);
+  await field.press("Enter");
+  await expect(page).toHaveURL(/\/decks\/.*Wizard$/);
+});
+
+test("more decks than it shows are named, with a way to them, also in another script", async ({ page }) => {
+  await openSignedIn(page, "/");
+  const folder = `All ${test.info().project.name} ${Date.now()}`;
+  await change(page, "POST", "/deck-folders", { path: folder, color: "#5e86dc", description: "" });
+  const word = `青眼${Date.now()}`;
+  const names = ["one", "two", "three", "four", "five"].map((number) => `${word} ${number}`);
+  for (const name of names) await change(page, "POST", "/decks", { name, folder, main: [1001], extra: [], side: [] });
+  await page.reload();
+  const field = await openSearch(page);
+  await field.fill(`${word} two`);
+  await expect(page.getByRole("option", { name: `${word} two` })).toBeVisible();
+  await expect(page.getByRole("option", { name: /^All/ })).toHaveCount(0);
+  await field.fill(word);
+  await expect(page.getByRole("option", { name: new RegExp(`^${word}`) })).toHaveCount(4);
+  await page.getByRole("option", { name: "All 5 decks" }).click();
+  await expect(page).toHaveURL(new RegExp(`/decks\\?q=${encodeURIComponent(word)}$`));
+  await expect(page.getByText(`${word} two`, { exact: true })).toBeVisible();
+});
+
 test("without the decks it says so, and the rest is found", async ({ page }) => {
   await page.route("**/api/v1/decks", (route) => route.fulfill({ status: 500, json: { detail: "No." } }));
   await openSignedIn(page, "/");

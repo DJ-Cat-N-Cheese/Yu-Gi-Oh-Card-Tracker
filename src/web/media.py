@@ -2,8 +2,11 @@
 
 The browser only ever talks to this server. A picture that is not stored yet is
 fetched here, from the address in the card catalog, and kept. ``?v=`` with the
-picture's version lets the browser keep it for a year; without it (or with an
-old one) the browser asks again, and gets ``304`` if nothing changed.
+picture's version lets the browser keep it for a year; with an old one the
+browser asks again, and gets ``304`` if nothing changed. So it does without one,
+except for cards and flags: those it keeps for a day, and shows for a week more
+while it asks. A person never replaces such a picture; an own artwork gets a new
+number and so a new address. The pictures of sets and storage can be replaced.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ router = APIRouter(prefix="/media", include_in_schema=False, dependencies=[Depen
 
 IMMUTABLE = "private, max-age=31536000, immutable"
 REVALIDATE = "private, no-cache"
+KEEP = "private, max-age=86400, stale-while-revalidate=604800"
 RETRY_AFTER_SECONDS = 600  # a picture that could not be fetched is not asked for again for this long
 MAX_REMEMBERED_FAILURES = 10_000
 STORAGE_SUFFIXES = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif",
@@ -79,14 +83,16 @@ def picture_version(path: str) -> Optional[str]:
         return None
 
 
-async def _send(request: Request, path: Optional[str], version: Optional[str], media_type: str) -> Response:
+async def _send(request: Request, path: Optional[str], version: Optional[str], media_type: str,
+                unversioned: str = REVALIDATE) -> Response:
     current = await io_bound(picture_version, path) if path else None
     if path is None or current is None:
         missing = not_found("No picture")
         missing.headers = {"Cache-Control": "no-store"}
         raise missing
     etag = f'"{current}"'
-    headers = {"Cache-Control": IMMUTABLE if version == current else REVALIDATE, "ETag": etag}
+    headers = {"Cache-Control": IMMUTABLE if version == current else unversioned if version is None else REVALIDATE,
+               "ETag": etag}
     if etag in request.headers.get("if-none-match", ""):
         return Response(status_code=304, headers=headers)
     return FileResponse(path, media_type=media_type, headers=headers)
@@ -102,26 +108,35 @@ def _card_image_url(image_id: int, high: bool) -> Optional[str]:
     return None
 
 
+async def _fetch_card_picture(image_id: int, high: bool) -> Optional[str]:
+    async def download() -> Optional[str]:
+        await ygo_service.load_card_database()
+        url = await io_bound(_card_image_url, image_id, high)
+        return await image_manager.ensure_image(image_id, url, high_res=high) if url else None
+
+    return await missing_pictures.fetch(f"card/{image_id}/{'large' if high else 'normal'}", download)
+
+
+async def small_picture(image_id: int) -> Optional[str]:
+    """For work in the background: fetched together with a page that asks for the same one."""
+    return await _fetch_card_picture(image_id, False)
+
+
 @router.get("/cards/{image_id}")
 async def card_picture(request: Request, image_id: int = Path(..., ge=1, lt=10 ** 12), v: Optional[str] = None,
                        size: str = Query("normal", pattern="^(normal|large)$")) -> Response:
     high = size == "large"
     path: Optional[str] = image_manager.get_local_path(image_id, high)
     if not await io_bound(os.path.isfile, path):
-        async def download() -> Optional[str]:
-            await ygo_service.load_card_database()
-            url = await io_bound(_card_image_url, image_id, high)
-            return await image_manager.ensure_image(image_id, url, high_res=high) if url else None
-
-        path = await missing_pictures.fetch(f"card/{image_id}/{size}", download)
-    return await _send(request, path, v, "image/jpeg")
+        path = await _fetch_card_picture(image_id, high)
+    return await _send(request, path, v, "image/jpeg", KEEP)
 
 
 @router.get("/card-back")
 async def card_back(request: Request, v: Optional[str] = None) -> Response:
     """The back of every card. ``404`` as long as it could not be fetched; pages then draw a plain one."""
     path = await missing_pictures.fetch("card-back", image_manager.ensure_card_back)
-    return await _send(request, path, v, "image/jpeg")
+    return await _send(request, path, v, "image/jpeg", KEEP)
 
 
 @router.get("/sets/{code}")
@@ -145,7 +160,7 @@ async def flag_picture(request: Request, country: str = Path(..., pattern=r"^[A-
     if not await io_bound(os.path.isfile, path):
         path = await missing_pictures.fetch(f"flag/{country.lower()}",
                                             lambda: image_manager.ensure_flag_image(country))
-    return await _send(request, path, v, "image/png")
+    return await _send(request, path, v, "image/png", KEEP)
 
 
 @router.get("/storage/{filename}")

@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
 
 import type { Library } from "../data/library";
-import { type CardPrinting, cardPrintingsQuery } from "../data/printings";
+import { type CardPrinting, cardPrintingsQuery, onePerLine } from "../data/printings";
 import { codeForLanguage } from "../data/setCodes";
 import { Artworks } from "./Artworks";
 import { Button } from "./Button";
@@ -46,7 +46,9 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
   const images = several ? [] : [...new Set(all.map(({ image_id: image }) => image))].flatMap((image) => image ?? []);
   const chosen = all.find((one) => idOf(one) === printing);
   const shows = chosen?.image_id ?? artwork;
-  const options = all.filter(({ image_id: image }) => images.length < 2 || shows === null || typeof image !== "number" || image === shows);
+  const wordsOf = (one: CardPrinting) => [several && one.name, codeOn(one), one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ");
+  // The catalog can have a printing with its English and with its German code; on a German copy both read the same.
+  const options = onePerLine(all.filter(({ image_id: image }) => images.length < 2 || shows === null || typeof image !== "number" || image === shows), wordsOf, chosen);
   const choose = (one: CardPrinting | undefined) => {
     setPrinting(one ? idOf(one) : "");
     onChoose(one ?? null);
@@ -65,7 +67,7 @@ export function PrintingPicker<P extends CardPrinting>({ library, start = null, 
         <Select label="Printing" value={printing} onChange={({ target }) => choose(all.find((one) => idOf(one) === target.value))}>
           {printing === "" && <option value="" disabled>{offersLoading || ofCard.isLoading ? "Loading the printings" : "Choose the printing"}</option>}
           {options.map((one) => (
-            <option key={idOf(one)} value={idOf(one)}>{[several && one.name, codeOn(one), one.rarity, images.length > 1 && shows === null && typeof one.image_id === "number" && `artwork ${images.indexOf(one.image_id) + 1}`].filter(Boolean).join(", ")}</option>
+            <option key={idOf(one)} value={idOf(one)}>{wordsOf(one)}</option>
           ))}
         </Select>
       )}

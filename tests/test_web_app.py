@@ -226,14 +226,18 @@ def pictures(tmp_path, monkeypatch):
 
 def test_a_picture_with_its_version_is_kept_and_otherwise_checked_again(server, pictures):
     path = pictures / "images_dir" / "7.jpg"
-    path.write_bytes(JPEG)
+    for file in (path, pictures / "images_dir" / "7_high.jpg", pictures / "flags_dir" / "de.png",
+                 pictures / "sets_dir" / "LOB.jpg", pictures / "storage" / "box.jpg"):
+        file.write_bytes(JPEG)
     client, version = server.browser(), media.picture_version(str(path))
     fresh = client.get(f"/media/cards/7?v={version}")
     assert fresh.content == JPEG and fresh.headers["content-type"] == "image/jpeg"
     assert fresh.headers["cache-control"] == media.IMMUTABLE and fresh.headers["cache-control"].startswith("private")
-    for address in ("/media/cards/7", "/media/cards/7?v=old"):
+    # A person can replace the picture of a set or a storage, and then it has to show at once.
+    for address, kept in (("/media/cards/7", media.KEEP), ("/media/cards/7?size=large", media.KEEP), ("/media/flags/de", media.KEEP),
+                          ("/media/cards/7?v=old", media.REVALIDATE), ("/media/sets/LOB", media.REVALIDATE), ("/media/storage/box.jpg", media.REVALIDATE)):
         response = client.get(address)
-        assert response.headers["cache-control"] == media.REVALIDATE
+        assert response.headers["cache-control"] == kept, address
         assert client.get(address, headers={"If-None-Match": response.headers["etag"]}).status_code == 304
     assert client.get("/media/cards/7", headers=server.bearer("read")).status_code == 200
 

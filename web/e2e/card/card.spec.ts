@@ -724,3 +724,11 @@ test("the card text says what the newest ban list and the points list say, and n
   await expectNoSidewaysScroll(page);
   await expectAccessible(page);
 });
+
+test("an answer that never comes does not hide the copies for good", async ({ page }) => {
+  await start(page);
+  await page.route(/\/api\/v1\/collections$/, () => undefined); // taken, and never answered
+  await page.goto(`/cards/${CARD}`);
+  await expect(page.getByText("Loading your copies")).toBeAttached();
+  await expect(copies(page)).toBeVisible({ timeout: 8000 });
+});

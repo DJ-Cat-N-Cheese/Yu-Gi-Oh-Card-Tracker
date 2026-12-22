@@ -2,7 +2,6 @@ import "./storage.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { setPicture, storageAddress, storagePhoto } from "../../data/addresses";
@@ -26,6 +25,7 @@ import { reloadPage } from "../../ui/reloadPage";
 import { MenuButton } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { useAddress } from "../../ui/useAddress";
 import { describe } from "./layout";
 
 const windows = loadLater(() => import("./windows"));
@@ -49,7 +49,7 @@ export function Component() {
   const { library, error, retry, open, isOld } = useOpenLibrary();
   const file = open.file ?? undefined;
   const storages = useQuery({ ...storagesQuery(file ?? ""), enabled: file !== undefined });
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [making, setMaking] = useState(false);
   useOtherCollection(open.file, () => setMaking(false));
   const [last, setLast] = useChoice("storages.sort", START.name, ORDERS);

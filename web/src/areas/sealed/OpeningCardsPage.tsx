@@ -2,7 +2,7 @@ import "./sealed.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { useParams } from "react-router";
 
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
@@ -18,6 +18,7 @@ import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { List, Row, Thumb } from "../../ui/Row";
 import { SelectionBar } from "../../ui/SelectionBar";
+import { useAddress } from "../../ui/useAddress";
 import { ChangePull, MovePulls } from "./PullDialogs";
 import { useMovePulls } from "./useOpening";
 import { cardOf, codeOf, countOf, dayPrice, euro, packName, packsOf, pullName, rarityNameOf } from "./words";
@@ -36,7 +37,7 @@ export function Component() {
 }
 
 function Cards({ opening }: { opening: OpeningDetail }) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
   const [open, setOpen] = useState<{ is: "move" | "change"; pulls: Pull[] }>();
   const wanted = params.get("pack");

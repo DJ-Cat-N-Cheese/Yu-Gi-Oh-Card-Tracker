@@ -2,7 +2,7 @@ import "./history.css";
 
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { Navigate, useSearchParams } from "react-router";
+import { Navigate } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
@@ -14,6 +14,7 @@ import { Icon } from "../../ui/Icon";
 import { Bone, LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { useAddress } from "../../ui/useAddress";
 import { type EventFilter, eventsQuery, FILTERS, LOG_FILTERS, weeksQuery } from "./data";
 import { EventWindow } from "./EventWindow";
 import { byDay, cardsOf, dayWords, detailOf, type Entry, figuresOf, folded, iconOf, picturesOf, titleOf } from "./words";
@@ -25,7 +26,7 @@ const PICTURES = 8;
 
 /** What happened when, shown with the cards. */
 export function Component() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const { file, error: noCollection } = useOpenCollection();
   const kind = FILTERS.find((one) => one === params.get("show"));
   const events = useInfiniteQuery(eventsQuery(noCollection ? null : file, kind));

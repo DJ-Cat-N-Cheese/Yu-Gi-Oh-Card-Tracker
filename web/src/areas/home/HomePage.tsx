@@ -1,8 +1,7 @@
 import "./home.css";
 
 import { type UseQueryResult, useQueries, useQuery } from "@tanstack/react-query";
-import { useMemo } from "react";
-import { useSearchParams } from "react-router";
+import { useEffect, useMemo, useState } from "react";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
@@ -14,6 +13,7 @@ import { collectionName, type OpenCollection } from "../../data/openCollection";
 import { useOwnedLibrary } from "../../data/openLibrary";
 import { evaluate, type Result, sortBy, type Totals } from "../../data/query/evaluate";
 import { EMPTY_FILTER } from "../../data/query/filter";
+import { lastFan, rememberFan } from "../../data/recent";
 import { overviewQuery, rowPicture } from "../../data/rowPicture";
 import { Button, ButtonLink } from "../../ui/Button";
 import { CardTile } from "../../ui/CardTile";
@@ -23,6 +23,7 @@ import { Link } from "../../ui/Link";
 import { Bone, Loading, LoadingWall } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
+import { useAddress } from "../../ui/useAddress";
 import { addedHere, addedQuery, percent, type Status } from "./data";
 import { Waiting } from "./Waiting";
 import { WhatYouOwn } from "./WhatYouOwn";
@@ -34,7 +35,7 @@ const SHELF = 6;
 export function Component() {
   const { library, error, pricesError, retry, open, isOld } = useOwnedLibrary(["open", "all"]);
   const status = useQuery(homeQuery);
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const top = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("price"), view: "printings" }), [library]);
   const stacks = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("name"), view: "stacks" }), [library]);
   if (error) {
@@ -53,7 +54,7 @@ export function Component() {
       isOld={isOld}
       band={{
         className: isEmpty ? "home-band home-band--empty" : "home-band",
-        before: library && top && !isEmpty ? <Fan library={library} top={top} /> : null,
+        before: isEmpty ? null : <Fan library={library} top={top} />,
         below: (
           <>
             {!totals ? <Bone className="home-value-bone" /> : isEmpty ? (
@@ -94,13 +95,19 @@ export function Component() {
   );
 }
 
-/** The three most valuable cards, in the catalog's pictures. They are only decoration. */
-function Fan({ library, top }: { library: Library; top: Result }) {
-  const cards = [...new Set(top.card.slice(0, 30))].slice(0, 3);
-  const pictures = cards.flatMap((card) => library.cards.images[card]!.slice(0, 1));
+const NO_PICTURES = [undefined, undefined, undefined];
+
+/** The three most valuable cards, in the catalog's pictures. They are only decoration. Until the cards are known: those of the last time. */
+function Fan({ library, top }: { library: Library | undefined; top: Result | undefined }) {
+  const [last] = useState(lastFan);
+  const known = useMemo(() => library && top && [...new Set(top.card.slice(0, 30))].slice(0, 3).flatMap((card) => library.cards.images[card]!.slice(0, 1)), [library, top]);
+  useEffect(() => {
+    if (known) rememberFan(known);
+  }, [known]);
+  const pictures = known ?? (last.length > 0 ? last : NO_PICTURES);
   return (
     <div className="home-fan" aria-hidden="true">
-      {pictures.map((image, place) => <img key={image} className={`home-fan-${place}`} src={cardPicture(image)} alt="" decoding="async" />)}
+      {pictures.map((image, place) => <span key={place} className={`home-fan-${place}`}>{image !== undefined && <img key={image} src={cardPicture(image)} alt="" decoding="async" />}</span>)}
     </div>
   );
 }

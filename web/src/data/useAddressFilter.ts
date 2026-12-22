@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo } from "react";
-import { useSearchParams } from "react-router";
 
+import { useAddress } from "../ui/useAddress";
 import { useAddressText } from "../ui/useAddressText";
 import { useServerHits } from "./catalog";
 import { type Filter, filterFromParams, filterToParams } from "./query/filter";
@@ -10,7 +10,7 @@ import { type Filter, filterFromParams, filterToParams } from "./query/filter";
  * address follows the typing a moment later. `fixed`, a constant: what the page itself decides; it never stands there.
  */
 export function useAddressFilter(fixed: Partial<Filter>) {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const fromAddress = useMemo(() => filterFromParams(params), [params]);
   const [typed, setTyped] = useAddressText();
   const text = useDeferredValue(typed);

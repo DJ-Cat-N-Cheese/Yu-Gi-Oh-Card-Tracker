@@ -2,7 +2,7 @@ import "./card.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router";
+import { useParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardPicture, printingId, setAddress } from "../../data/addresses";
@@ -26,6 +26,7 @@ import { Empty, Page } from "../../ui/Page";
 import { Price } from "../../ui/Price";
 import { RarityStamp } from "../../ui/Rarity";
 import { Tabs } from "../../ui/Tabs";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressTab } from "../../ui/useAddressTab";
 import { useArrived } from "../../ui/useArrived";
 import { useMedia } from "../../ui/useMedia";
@@ -90,7 +91,7 @@ type Window = { is: "add"; printing: string | undefined } | { is: "edit"; copy: 
 
 function CardView({ library, card, file, isOld, problem }: { library: Library; card: number; file: string | undefined; isOld: boolean; problem: ReactNode }) {
   const { cards, printings, rarities } = library;
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const code = params.get("code");
   const image = params.get("image");
   // The price and the actions need a printing also if the page was opened for the card as such; its pictures do not.

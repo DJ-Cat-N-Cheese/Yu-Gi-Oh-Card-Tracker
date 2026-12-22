@@ -3,7 +3,6 @@ import "../../ui/Table.css";
 
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { historyStatusQuery } from "../../data/history";
@@ -18,6 +17,7 @@ import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { Pager } from "../../ui/Pager";
+import { useAddress } from "../../ui/useAddress";
 import { fieldsReady } from "../../ui/useField";
 import { useMedia } from "../../ui/useMedia";
 import { useDay } from "../../ui/useReadField";
@@ -35,7 +35,7 @@ const time = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digi
 
 /** Every line of the log, with who, when, before and after. */
 export function Component() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const question = useMemo(() => Object.fromEntries(LOG_PARAMS.flatMap((name) => (params.get(name) ? [[name, params.get(name)!]] : []))) as LogQuestion, [params]);
   const page = Math.max(1, Number.parseInt(params.get("page") ?? "1", 10) || 1);
   const log = useQuery(logQuery(question, page));

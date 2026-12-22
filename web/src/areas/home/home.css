@@ -15,7 +15,8 @@
 .home-facts b { color: var(--ink); }
 .home-start-buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
 .home-fan { position: absolute; right: calc(100vw + 82px); top: 32px; width: 218px; aspect-ratio: 59/86; }
-.home-fan img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; border-radius: var(--r-card); box-shadow: var(--shadow-card); transform-origin: 50% 130%; }
+.home-fan > span { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r-card); background: var(--up2); box-shadow: var(--shadow-card); transform-origin: 50% 130%; }
+.home-fan img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .home-fan .home-fan-0 { z-index: 1; }
 .home-fan-1 { transform: rotate(-15deg); }
 .home-fan-2 { transform: rotate(15deg); }
@@ -76,7 +77,7 @@
   .home-band { display: block; min-height: 0; padding-top: 8px; padding-bottom: 20px; background: linear-gradient(180deg, var(--bg), #251b36 60%, var(--bg)); }
   .home-band > div:last-child { max-width: none; }
   .home-fan { position: relative; right: auto; top: auto; width: 136px; height: 216px; aspect-ratio: auto; margin: 10px auto 12px; }
-  .home-fan img { height: 198px; }
+  .home-fan > span { height: 198px; }
   .home-start-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-start-buttons > :first-child { grid-column: 1 / -1; }
   /* Moves sideways up to the edge of the screen. */

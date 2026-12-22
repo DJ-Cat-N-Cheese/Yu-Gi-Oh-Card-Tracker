@@ -2,7 +2,6 @@ import "./money.css";
 
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useId, useState } from "react";
-import { useSearchParams } from "react-router";
 
 import { Button, ButtonLink } from "../../ui/Button";
 import { Chip, Chips, FilterChip, MenuChip } from "../../ui/Chip";
@@ -13,6 +12,7 @@ import { LoadingRows } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
 import { List } from "../../ui/Row";
+import { useAddress } from "../../ui/useAddress";
 import { useAddressText } from "../../ui/useAddressText";
 import { fieldsReady } from "../../ui/useField";
 import { useDay } from "../../ui/useReadField";
@@ -27,7 +27,7 @@ const WORDS: Record<Show, string> = { buy: "Bought", sell: "Sold", expense: "Exp
 
 /** Everything that cost or brought in money, the newest first. */
 export function Component() {
-  const [params, setParams] = useSearchParams();
+  const [params, setParams] = useAddress();
   const [typed, setTyped] = useAddressText();
   const [open, setOpen] = useState<{ entry: Entry; at: number } | null>(null);
   const [hasForm, setHasForm] = useState(false);

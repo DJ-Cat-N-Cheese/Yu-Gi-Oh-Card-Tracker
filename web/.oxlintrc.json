@@ -55,6 +55,13 @@
                   "Form"
                 ],
                 "message": "Use Link from ui/Link; the router's own brings code that the first load has no room for."
+              },
+              {
+                "name": "react-router",
+                "importNames": [
+                  "useSearchParams"
+                ],
+                "message": "Use useAddress from ui/useAddress; with the router's own the second of two quick choices takes the first one back."
               }
             ],
             "patterns": [
@@ -105,6 +112,13 @@
                   "Form"
                 ],
                 "message": "Use Link from ui/Link; the router's own brings code that the first load has no room for."
+              },
+              {
+                "name": "react-router",
+                "importNames": [
+                  "useSearchParams"
+                ],
+                "message": "Use useAddress from ui/useAddress; with the router's own the second of two quick choices takes the first one back."
               }
             ],
             "patterns": [
@@ -157,6 +171,15 @@
                 ],
                 "message": "dnd-kit is used only inside src/ui/dnd."
               }
+            ],
+            "paths": [
+              {
+                "name": "react-router",
+                "importNames": [
+                  "useSearchParams"
+                ],
+                "message": "Use useAddress from ui/useAddress; with the router's own the second of two quick choices takes the first one back."
+              }
             ]
           }
         ]
@@ -180,6 +203,15 @@
                   "@dnd-kit/*"
                 ],
                 "message": "dnd-kit is used only inside src/ui/dnd."
+              }
+            ],
+            "paths": [
+              {
+                "name": "react-router",
+                "importNames": [
+                  "useSearchParams"
+                ],
+                "message": "Use useAddress from ui/useAddress; with the router's own the second of two quick choices takes the first one back."
               }
             ]
           }
@@ -206,9 +238,26 @@
                 ],
                 "message": "Base UI is used only inside src/ui."
               }
+            ],
+            "paths": [
+              {
+                "name": "react-router",
+                "importNames": [
+                  "useSearchParams"
+                ],
+                "message": "Use useAddress from ui/useAddress; with the router's own the second of two quick choices takes the first one back."
+              }
             ]
           }
         ]
+      }
+    },
+    {
+      "files": [
+        "src/ui/useAddress.ts"
+      ],
+      "rules": {
+        "no-restricted-imports": "off"
       }
     }
   ],
