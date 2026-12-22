@@ -700,10 +700,6 @@ class _Draft:
                  condition=place["condition"], storage=place["storage"], device=capture.meta["device"], laid_at=capture.meta.get("at"))
 
 
-def _laid_id(device: Optional[str], placement: Any) -> str:
-    return f"laid-{_digest(f'{device} {placement}', 24)}"
-
-
 def _place_now(settings: SessionSettings) -> Dict[str, Any]:
     return {"condition": settings.defaults.condition, "storage": settings.defaults.storage, "slot": settings.auto_slot.enabled}
 
@@ -1154,7 +1150,7 @@ class ScanSession:
                                     "place": {**_place_now(state.settings), **(meta.get("place") or {})}})
             laid = self._put_down(capture)
             if laid:
-                capture.meta["item"] = _laid_id(device_id, laid[1])
+                capture.meta["item"] = f"laid-{_digest(f'{device_id} {laid[1]}', 24)}"
             path = self._capture_path(capture)
             write_private(path, picture)
             try:
@@ -1356,8 +1352,6 @@ class ScanSession:
                         reading.item_id in draft.state.items or reading.item_id in draft.state.gone):
                     draft.join(laid, reading.item_id)  # the card before, moved by a hand
                     laid = None
-                elif capture.meta.get("began") == "moved" and reading.accepted:
-                    self._join_blurred(draft, capture, reading.item_id)
                 # Said only while the edition is open and no other line, such as "Limited Edition", was seen there.
                 item = draft.state.items.get(reading.item_id or "")
                 reading = replace(reading, lamp=reading.lamp and item is not None and self._edition_open(item) and not item.looks_other)
@@ -1533,16 +1527,6 @@ class ScanSession:
         if (item.laid_at - brief.laid_at < ARRIVING and brief.state in ("reading", "needs_review") and not (brief.edited or brief.is_copy)
                 and first.card_id == brief.card_id != item.card_id and brief.copy_of in (first.id, first.copy_of or first.id)):
             draft.join(brief, first.id, known=True)
-
-    def _join_blurred(self, draft: _Draft, capture: Capture, item_id: Optional[str]) -> None:
-        """No picture of this card was good enough until a hand moved it: the line of the placement directly before is its own.
-        Only with the picture that first reads this placement as a card of its own; else the line may be another card's."""
-        own, (page, dot, number) = self.state.items.get(capture.meta.get("item") or ""), str(capture.meta.get("placement")).rpartition(".")
-        if own is None or not own.unseen or own.id != item_id or draft.state.items[own.id].card_id is None or not number.isdecimal():
-            return
-        before = draft.state.items.get(_laid_id(own.device, f"{page}{dot}{int(number) - 1}"))
-        if before and before.unseen and not before.edited and before.state in ("reading", "needs_review") and not self._more_of(draft, before.id):
-            draft.join(before, own.id)
 
     def _item_followed(self, card: CardSeen) -> None:
         """The scanner worked a card out anew, without a picture: a person had said that it is one more copy. Comes from any

@@ -372,10 +372,12 @@ class Movement {
     let unseen = 0;
     let over = 0;
     let strange = 0;
+    let together = first < 0; // one picture in which both are seen
     for (const { gray, match } of first < 0 ? [] : this.pictures.slice(first).toReversed()) {
       const found = now.follow(gray, pose);
       if (found.match >= GONE) pose = found.pose;
       const best = Math.max(match, found.match);
+      together ||= Math.min(match, found.match) >= GONE;
       if (best >= CLEAR) continue;
       const print = foreign(gray, this.rest, last);
       strange = Math.max(strange, print);
@@ -385,7 +387,8 @@ class Movement {
     }
     if (strange >= (unseen > 0 ? A_CARD.one : A_CARD.none) || (unseen > 1 && over >= A_CARD.more)) return this.lost ? undefined : "laid";
     if (this.lost || strange >= A_HAND) return undefined; // nobody knows: the person is asked
-    if (unseen === 0) return "moved";
+    // No picture shows how one became the other: then it may be another card.
+    if (unseen === 0) return together || now.find(this.rest, START, 24).match >= GONE ? "moved" : undefined;
     const { outline, match } = this.card.find(last, START, 24);
     const shift = Math.max(...outline.map(([x, y], at) => Math.max(Math.abs(x - this.card.outline[at]![0]), Math.abs(y - this.card.outline[at]![1]))));
     return match >= NEAR.match && shift <= NEAR.shift ? "moved" : undefined;

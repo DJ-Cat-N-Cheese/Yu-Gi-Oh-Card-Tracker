@@ -58,6 +58,8 @@ interface Tools {
   /** For an event that did not come. */
   ask: (captureId: string) => Promise<Heard>;
   mayPass: (error: unknown) => boolean;
+  /** Without it pictures only wait at the server, and one of each card has to do: there is room for some dozen. */
+  isRead?: () => boolean;
   /** Where new cards go at this moment. Known for sure when the settings of the page are saved; the picture waits for it. */
   place: () => Promise<CaptureMeta["place"]>;
   newId: () => string;
@@ -282,13 +284,18 @@ export class Capturer {
     this.change({ reading: false, placement: 0, taken: false, item: undefined, lamp: undefined });
   }
 
+  /** One more picture before the server has said anything about this card. */
+  private isMoreUseful(): boolean {
+    return this.latest.size < this.unasked && (this.tools.isRead?.() ?? true);
+  }
+
   /** The card is gone or covered. If another picture of it was wanted, the best one there is goes now; there is no later. */
   private finish(now: number): void {
     const card = this.laid;
     if (!card) return;
     // Nobody has said yet whether the first picture was enough, and in it the hand was perhaps still over the card. A
     // later one goes too, unless pictures wait here: the first one of each card is worth more.
-    const isSecond = this.asked !== undefined && this.latest.size < this.unasked && this.tools.outbox.count === 0;
+    const isSecond = this.asked !== undefined && this.isMoreUseful() && this.tools.outbox.count === 0;
     if (this.wanted && (!this.asked || isSecond) && !this.tools.outbox.full) {
       const taken = this.pictures.best();
       if (taken && (!this.asked || taken.at - this.postedAt >= CLEARLY_LATER)) this.post(taken, "auto", now);
@@ -343,7 +350,7 @@ export class Capturer {
   private next(now: number): void {
     if (!this.wanted || this.tools.outbox.full || now < this.notBefore) return;
     // A slow answer must not cost the good picture: the hand is often gone only after the first one.
-    if (this.asked && (this.latest.size >= this.unasked || now - this.postedAt < APART || this.tools.outbox.count > 0)) return;
+    if (this.asked && (!this.isMoreUseful() || now - this.postedAt < APART || this.tools.outbox.count > 0)) return;
     const taken = this.pictures.take(now);
     if (taken) this.post(taken, "auto", now);
   }
