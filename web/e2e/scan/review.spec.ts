@@ -162,6 +162,23 @@ test("a card said to be German keeps its language when its printing is chosen", 
   expect(await items(page)).toMatchObject([{ state: "ready", language: "DE", set_code: expect.stringContaining("-DE004") as unknown }]);
 });
 
+test("a set code typed by hand keeps the language of the card, and says so", async ({ page }) => {
+  await emptySession(page, "By hand");
+  await scanned(page, { number: 4, shows: "rarityUnclear" });
+  await page.goto("/review");
+  await page.getByRole("button", { name: "None of these" }).click();
+  await page.getByRole("switch", { name: "The catalog does not have this printing" }).click();
+  await page.getByLabel("Set code").fill("ZZ99-DE004");
+  await page.getByLabel("Set code").blur();
+  await page.getByLabel("Rarity", { exact: true }).selectOption({ label: "Common" });
+  await expect(page.getByText("Language stays English: ZZ99-EN004.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Change to German" })).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  await page.getByRole("button", { name: "Use this printing" }).click();
+  await expect(page.getByRole("heading", { name: "Nothing to review" })).toBeVisible();
+  expect(await items(page)).toMatchObject([{ state: "ready", language: "EN", set_code: "ZZ99-EN004" }]);
+});
+
 test("an answer to a card that changed meanwhile does nothing", async ({ page }) => {
   await emptySession(page, "Meanwhile");
   await scanned(page, { number: 8, shows: "editionUnclear" });
@@ -389,4 +406,20 @@ test("a card nobody could name is scanned again: the bad picture goes, Undo brin
   expect(await items(page)).toHaveLength(0);
   await undo(page).click();
   await expect.poll(async () => (await items(page)).length).toBe(1);
+});
+
+test("Home names the cards that wait, and hears of each answer given elsewhere", async ({ page }) => {
+  await emptySession(page, "Home waits");
+  await scanned(page, { number: 4, shows: "rarityUnclear" }, { number: 8, shows: "editionUnclear" });
+  await page.goto("/");
+  const waits = page.locator("main").getByRole("region", { name: "Waiting for you" });
+  await expect(waits.getByRole("link", { name: "2 scans to check" })).toBeVisible();
+  const remove = async () => {
+    const [{ id, revision } = { id: "", revision: 0 }] = await items(page);
+    await change(page, "POST", "/scan/items/batch", { action: "remove", items: [{ id, revision }] });
+  };
+  await remove();
+  await expect(waits.getByRole("link", { name: "1 scan to check" })).toBeVisible();
+  await remove();
+  await expect(waits.getByRole("link", { name: /to check/ })).toHaveCount(0);
 });

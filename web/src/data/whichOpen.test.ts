@@ -1,7 +1,24 @@
-import { expect, test } from "vitest";
+import { beforeEach, expect, test } from "vitest";
 
 import { fileRenamed } from "./renames";
-import { choosing, openFile, replacedBy, without } from "./whichOpen";
+import { choosing, openFile, openHere, page, replacedBy, without } from "./whichOpen";
+
+beforeEach(() => {
+  delete page.shown;
+  delete page.chosen;
+});
+
+test("a page stays with its collection when another device chooses one, until it is gone or somebody chooses here", () => {
+  const files = ["A.json", "B.json", "C.json"];
+  expect(openHere({ collection: "B.json" }, files)).toBe("B.json");
+  page.shown = "B.json";
+  expect(openHere({ collection: "C.json" }, files)).toBe("B.json");
+  expect(openHere({ collection: "C.json" }, undefined)).toBe("B.json");
+  expect(openHere({ collection: "C.json" }, ["A.json", "C.json"])).toBe("C.json");
+  page.chosen = "New.json"; // made a moment ago, the list does not have it yet
+  expect(openHere({ collection: "New.json" }, files)).toBe("B.json");
+  expect(openHere({ collection: "New.json" }, [...files, "New.json"])).toBe("New.json");
+});
 
 test("the last choice is open while it exists, then the one before it, then the first by name", () => {
   expect(openFile({ collection: "B.json" }, ["A.json", "B.json"])).toBe("B.json");

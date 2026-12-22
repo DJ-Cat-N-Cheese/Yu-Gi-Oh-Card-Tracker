@@ -6,6 +6,7 @@ is the owner's choice. If only one choice is possible, it does not have to be se
 
 from __future__ import annotations
 
+import os
 from typing import Any, Dict, List, Optional, Tuple
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -78,7 +79,7 @@ class SaleService:
                 left[choice.line] -= choice.quantity
                 if left[choice.line] < 0:
                     raise ValueError(f"{_name(entry.lines[choice.line])}: more copies chosen than the entry has")
-                _take(collection, entry.lines[choice.line], choice)
+                _take(collection, entry.lines[choice.line], choice, os.path.splitext(apply_to.collection)[0])
             missing = [f"{_name(entry.lines[n])}: {count} of {entry.lines[n].quantity} copies were not taken out of the collection"
                        for n, count in left.items() if count]
             return Parts({"warnings": missing} if missing else {}, _describe(entry),
@@ -130,13 +131,13 @@ def _only_choice(collection: Collection, number: int, line: LineInput) -> List[S
             for *_, entry in found]
 
 
-def _take(collection: Collection, line: LineInput, choice: StackChoice) -> None:
+def _take(collection: Collection, line: LineInput, choice: StackChoice, name: str) -> None:
     wanted = (choice.condition, choice.language, choice.first_edition, choice.storage or None, choice.position or None)
     place = next((p for p in _stacks(collection, line.item) if (
         p[2].condition, p[2].language, p[2].first_edition, p[2].storage_location or None, p[2].storage_position or None) == wanted), None)
     if place is None or place[2].quantity < choice.quantity:
         there = place[2].quantity if place else 0
-        raise ConflictError(f"{_name(line)}: only {there} of {choice.quantity} copies are in {choice.storage or 'no storage'} now; "
+        raise ConflictError(f"{_name(line)}: only {there} of {choice.quantity} copies are in '{name}', {choice.storage or 'no storage'}, now; "
                             "load the card again")
     card, variant, entry = place
     take_copies(entry, choice.quantity)

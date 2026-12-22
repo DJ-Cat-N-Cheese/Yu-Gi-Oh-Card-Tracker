@@ -866,6 +866,25 @@ def test_older_scans_and_questions_are_taken_over_once(tmp_path):
     assert not scanner.items("ready") and "not taken over" in scanner.session.notice
 
 
+def test_home_counts_what_waits_in_review_and_old_questions_only_until_they_are_answered(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from src.api import routes_home
+
+    queue = ReviewQueueService(str(tmp_path / "review_queue.json"))
+    for name in ("Test Trap", "Test Dragon"):
+        queue.enqueue(name=name, card_id=2, set_code="AAA-EN002", reason="ambiguous_rarity")
+    before = (tmp_path / "review_queue.json").read_text()
+    scanner = Scanner(tmp_path, old_queue=lambda: queue)
+    monkeypatch.setattr(routes_home, "scanning", SimpleNamespace(scan_session=scanner.session))
+    assert routes_home._scans_to_check() == 2
+    first, second = [item.id for item in scanner.items("needs_review")]
+    scanner.session.remove([first])
+    assert routes_home._scans_to_check() == 1
+    scanner.session.remove([second])
+    assert routes_home._scans_to_check() == 0 and (tmp_path / "review_queue.json").read_text() == before
+
+
 def test_an_older_card_whose_code_and_language_exclude_each_other_is_asked_about(tmp_path):
     (tmp_path / "scans").mkdir()
     row = {"card_id": 1, "name": "T", "set_code": "AAA-EN001", "rarity": "Common", "image_id": 1, "language": "DE"}

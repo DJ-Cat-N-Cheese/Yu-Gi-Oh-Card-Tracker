@@ -8,11 +8,11 @@ import { loadLater } from "../ui/loadLater";
 /** Fetched when somebody reaches for the search; a finger or the mouse is there a moment before the click. */
 export const { start: loadQuickSearch, useLater: useQuickSearch } = loadLater(() => import("./QuickSearchList"));
 
-const PLACEHOLDER = "Find a card, set or page";
+const PLACEHOLDER = "Find a card, set, deck or page";
 const ahead = () => void loadQuickSearch();
 const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent);
 
-/** Finds a card, a set or a page from everywhere, also with ⌘K or Ctrl K. */
+/** Finds a card, a set, a deck or a page from everywhere, also with ⌘K or Ctrl K. */
 export function QuickSearch({ look }: { look: "field" | "icon" }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");

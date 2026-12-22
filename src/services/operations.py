@@ -343,7 +343,7 @@ class Operations:
                 seen[file] = _signature(os.path.join(self.store.data_dir, file))
                 collection = self.store.load_collection(file)
             except FileNotFoundError:
-                raise ConflictError(f"the collection {file} does not exist any more") from None
+                raise ConflictError(f"the collection '{os.path.splitext(file)[0]}' does not exist any more. Nothing was saved") from None
             except (ValueError, yaml.YAMLError):
                 raise ConflictError(f"{file} cannot be read, so nothing was changed. Repair the file or put a backup of it back, then try again") from None
             files[file] = collection, _state(collection)

@@ -5,7 +5,7 @@ import { api, take } from "../api/client";
 import { ApiError } from "../api/errors";
 import type { components } from "../api/schema";
 import { sessionExpired } from "./session";
-import { choosing } from "./whichOpen";
+import { choosing, page } from "./whichOpen";
 
 export type Preferences = components["schemas"]["Preferences"];
 
@@ -82,6 +82,7 @@ export const withStorage = (before: Preferences | undefined, storage: string): s
 
 /** Remembers a choice: `rememberChoice(client, { cards: { owned: true } })`. Shown at once. */
 export function rememberChoice(client: QueryClient, changes: Preferences): void {
+  if (changes.collection) page.chosen = changes.collection;
   client.setQueryData(preferencesQuery.queryKey, (old) => old && changed(old, changes, client.getQueryData<string[]>(LIST)));
   unsaved = unsaved ? merged(unsaved, changes) : changes;
   void send(client);

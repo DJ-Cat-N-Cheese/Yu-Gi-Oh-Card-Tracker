@@ -12297,7 +12297,7 @@ export interface components {
         HomeStatus: {
             /**
              * Scans To Check
-             * @description Cards of Review without an answer, scanned and imported
+             * @description Cards of Review without an answer, scanned and imported, without the skipped ones
              */
             scans_to_check: number | null;
             /**
@@ -17128,7 +17128,10 @@ export interface components {
             choice_id?: string | null;
             /** Card Id */
             card_id?: number | null;
-            /** Set Code */
+            /**
+             * Set Code
+             * @description Only chooses the printing, never the language: for a German card LOB-EN001 is stored as LOB-DE001, unless language says another one
+             */
             set_code?: string | null;
             /** Rarity */
             rarity?: string | null;
@@ -17136,7 +17139,10 @@ export interface components {
             image_id?: number | null;
             /** Variant Id */
             variant_id?: string | null;
-            /** Language */
+            /**
+             * Language
+             * @description Changes the language of the card, and the letters of its set code. Without it a language that is known stays
+             */
             language?: string | null;
             /** First Edition */
             first_edition?: boolean | null;
@@ -17475,7 +17481,10 @@ export interface components {
             choice_id?: string | null;
             /** Card Id */
             card_id?: number | null;
-            /** Set Code */
+            /**
+             * Set Code
+             * @description Only chooses the printing, never the language: for a German card LOB-EN001 is stored as LOB-DE001, unless language says another one
+             */
             set_code?: string | null;
             /** Rarity */
             rarity?: string | null;
@@ -17483,7 +17492,10 @@ export interface components {
             image_id?: number | null;
             /** Variant Id */
             variant_id?: string | null;
-            /** Language */
+            /**
+             * Language
+             * @description Changes the language of the card, and the letters of its set code. Without it a language that is known stays
+             */
             language?: string | null;
             /** First Edition */
             first_edition?: boolean | null;
@@ -18758,7 +18770,10 @@ export interface components {
             storage?: string | null;
             /** Position */
             position?: string | null;
-            /** Language */
+            /**
+             * Language
+             * @description Changes the language of the card, and the letters of its set code if a printing is sent too. Only this field changes it: the letters in a set_code never do
+             */
             language?: string | null;
             /** First Edition */
             first_edition?: boolean | null;
@@ -18779,7 +18794,7 @@ export interface components {
             image_id?: number | null;
             /**
              * Set Code
-             * @description With rarity, instead of printing_id: any set code
+             * @description With rarity, instead of printing_id: any set code. It only chooses the printing: for a German card LOB-EN001 is stored as LOB-DE001, unless language says another one
              */
             set_code?: string | null;
             /** Rarity */

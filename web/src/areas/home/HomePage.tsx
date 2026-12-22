@@ -7,6 +7,7 @@ import { useSearchParams } from "react-router";
 import { messageOf } from "../../api/errors";
 import { cardAddress, cardPicture } from "../../data/addresses";
 import { summarise } from "../../data/copies";
+import { homeQuery } from "../../data/home";
 import { type Library, printingName, printingPrice } from "../../data/library";
 import { money, type TotalValue } from "../../data/money";
 import { collectionName, type OpenCollection } from "../../data/openCollection";
@@ -22,7 +23,7 @@ import { Link } from "../../ui/Link";
 import { Bone, Loading, LoadingWall } from "../../ui/Loading";
 import { Note } from "../../ui/Note";
 import { Empty, Page } from "../../ui/Page";
-import { addedHere, addedQuery, percent, type Status, statusQuery } from "./data";
+import { addedHere, addedQuery, percent, type Status } from "./data";
 import { Waiting } from "./Waiting";
 import { WhatYouOwn } from "./WhatYouOwn";
 
@@ -32,7 +33,7 @@ const SHELF = 6;
 /** What there is, what came in, and what waits. It changes nothing itself. */
 export function Component() {
   const { library, error, pricesError, retry, open, isOld } = useOwnedLibrary(["open", "all"]);
-  const status = useQuery(statusQuery);
+  const status = useQuery(homeQuery);
   const [params, setParams] = useSearchParams();
   const top = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("price"), view: "printings" }), [library]);
   const stacks = useMemo(() => library && evaluate(library, { filter: OWNED, sort: sortBy("name"), view: "stacks" }), [library]);

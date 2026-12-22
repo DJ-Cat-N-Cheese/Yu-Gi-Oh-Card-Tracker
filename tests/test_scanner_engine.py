@@ -1,9 +1,11 @@
 """The recognition process: start, crash, idle stop, and what survives it. No models involved."""
+import hashlib
 import multiprocessing
 import os
 import sys
 import threading
 import time
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -17,7 +19,7 @@ from src.services.scanner.core import readers
 from src.services.scanner.core.network import NetworkSetup, NetworkUnavailable, convert
 from src.services.scanner.core.readers import ReaderUnavailable
 from src.services.scanner.core.session import FrameMeta
-from tests_support_scanner import choosing, confirming, crashing, limited, mac_helpers, mac_reader, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, unavailable
+from tests_support_scanner import choosing, confirming, crashing, limited, mac_helpers, mac_reader, no_download, on_a_mac, memory_breaks, network_crashes, network_download_fails, network_works, reading, reading_soon, real, second_opinion, unavailable
 
 PICTURE = np.zeros((300, 300), np.uint8)
 
@@ -330,7 +332,10 @@ def test_the_helper_is_built_once_and_again_only_for_a_new_source(tmp_path, monk
     monkeypatch.setattr(readers, "__file__", str(tmp_path / "readers.py"))
     (tmp_path / "text_reader.swift").write_text("// another version")
     second = readers.build_helper(str(tmp_path / "text_reader"))
-    assert second != first and [str(p) for p in (tmp_path / "text_reader").iterdir()] == [second]
+    left = [str(p) for p in (tmp_path / "text_reader").rglob("*") if p.is_file()]
+    assert second != first and left == [second]
+    # macOS knows a program by its name and the one it was compiled with
+    assert {os.path.basename(p) for p in (first, second, *(command[-1] for command in built))} == {"text_reader"}
 
     def broken(command, **options):
         raise readers.subprocess.CalledProcessError(1, command)
@@ -570,14 +575,203 @@ def test_the_page_is_told_and_old_scans_wait_for_the_better_reader(engine, tmp_p
     (tmp_path / "refuse").touch()
     scanner = engine(on_a_mac)
     assert scanner.add_frame(PICTURE, FrameMeta("a"))[0].reason is None
-    assert (scanner.status, scanner.message, scanner.details()["simple"]) == ("ready", scanner.SIMPLER, True)
+    assert (scanner.status, scanner.message, scanner.details()["simple"]) == ("ready", scanner.SIMPLER["preparing"], True)
+    assert scanner.details()["accurate"] == "preparing"
     with pytest.raises(EngineError) as error:
         scanner.match_crop(PICTURE, 1)
     assert error.value.code == "reader_simple"          # an outage for the job: it ends and goes on later
     (tmp_path / "refuse").unlink()
     wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("b")) and scanner.message is None)
-    assert scanner.status == "ready" and not scanner.details()["simple"]
+    assert scanner.status == "ready" and not scanner.details()["simple"] and scanner.details()["accurate"] == "ready"
     assert scanner.match_crop(PICTURE, 1).state == "other_card"
+
+
+def test_too_little_space_prepares_nothing_and_says_so(engine, mac, tmp_path, monkeypatch):
+    space = [readers.SPACE_GB - 1.]
+    monkeypatch.setattr(readers, "free_space_gb", lambda folder: space[0])
+    began = time.monotonic()
+    assert read(mac) == ("SIMPLE", False) and mac.accurate == "space"
+    time.sleep(.5)
+    assert not (tmp_path / "accurate").exists() and time.monotonic() - began < 6.
+    space[0] = readers.SPACE_GB + 1.                    # room was made: it goes on by itself, without a long pause
+    wait_for(lambda: read(mac) == ("ACCURATE", True))
+    assert mac.accurate == "ready"
+
+
+@pytest.mark.parametrize("free, checked, starts", [(readers.KEPT_GB + 1., True, 1), (readers.KEPT_GB + 1., False, 0),
+                                                   (readers.KEPT_GB - 1., True, 0)])
+def test_with_little_space_only_a_checked_preparation_is_started_and_once(mac, tmp_path, monkeypatch, free, checked, starts):
+    if checked:
+        (tmp_path / "own" / "prepared").mkdir(parents=True)
+        (tmp_path / "own" / "prepared" / "checked").touch()
+    (tmp_path / "refuse").touch()
+    monkeypatch.setattr(readers, "free_space_gb", lambda folder: free)
+    read(mac)
+    if starts:
+        wait_for(lambda: (tmp_path / "accurate").exists() and mac.accurate == "space")
+    time.sleep(.6)
+    assert mac.accurate == "space" and mac._best.first_timeout <= (readers.KEPT_SECONDS if starts else 8.)
+    assert len((tmp_path / "accurate").read_text().split() if starts else []) == starts
+    assert starts or not (tmp_path / "accurate").exists()
+
+
+def test_a_faulty_preparation_is_never_used_and_replaced_in_its_own_folder_only(mac, tmp_path):
+    (tmp_path / "faulty").touch()
+    (tmp_path / "own").mkdir()
+    (tmp_path / "own" / "of the user").touch()
+    mac.PAUSES = (0., 1.)
+    assert read(mac) == ("SIMPLE", False)
+    wait_for(lambda: mac.accurate == "faulty")
+    assert read(mac) == ("SIMPLE", False) and not (tmp_path / "own" / "prepared").exists()
+    (tmp_path / "faulty").unlink()                      # without discarding, the next helper would find it again
+    wait_for(lambda: read(mac) == ("ACCURATE", True))
+    assert (tmp_path / "own" / "of the user").exists() and (tmp_path / "own" / "prepared" / "checked").exists()
+    assert set((tmp_path / "home").read_text().split("\n")) == {str(tmp_path / "own" / "prepared"), ""}
+
+
+def test_every_start_is_checked_and_faults_in_a_row_are_not_repeated_at_once(mac, tmp_path):
+    mac.WAIT, mac.PAUSES = 20., (0., .05)
+    assert read(mac) == ("ACCURATE", True)
+    mac.close()
+    (tmp_path / "own" / "prepared" / "prepared for it").write_text("faulty")
+    (tmp_path / "faulty").touch()
+    mac.WAIT = 1.
+    starts = len((tmp_path / "accurate").read_text().split())
+    assert read(mac) == ("SIMPLE", False)
+    wait_for(lambda: len((tmp_path / "accurate").read_text().split()) == starts + mac.MOST_FAULTY)
+    time.sleep(.6)
+    assert len((tmp_path / "accurate").read_text().split()) == starts + mac.MOST_FAULTY and mac.accurate == "faulty"
+
+
+def test_without_a_folder_of_its_own_nothing_is_discarded(tmp_path):
+    (tmp_path / "faulty").touch()
+    reader = mac_reader(str(tmp_path))
+    reader._best.home = ""
+    try:
+        read(reader)
+        wait_for(lambda: not reader._preparing.is_alive())
+        assert reader.accurate == "faulty" and (tmp_path / "prepared for it").exists()
+    finally:
+        reader.close()
+
+
+def test_the_drawn_picture_shows_missing_lines_but_forgives_single_letters():
+    lines = [readers.Line(text, 1., (0,) * 8) for text in readers._drawn()[1]]
+    assert readers.is_sound(lines) and not readers.is_sound(lines[:-1]) and not readers.is_sound(lines[1:])
+    assert readers.is_sound([replace(one, text=one.text.replace("only to", "onlyto").replace("ONLY", "0NLY")) for one in lines])
+    assert max(map(len, readers._drawn()[1])) > 60      # those a faulty preparation left out were long
+
+
+def test_the_page_learns_the_reason_in_one_word_and_a_sentence(engine, monkeypatch):
+    scanner = engine(on_a_mac)
+    for word, part in (("space", f"More accurate reading needs {readers.SPACE_GB} GB of free disk space"),
+                       ("preparing", "being prepared"), ("faulty", "does not work properly")):
+        scanner._reader_is(("simple", word, False, None))
+        assert part in scanner._hint() and scanner.details()["accurate"] == word
+    scanner._reader_is(("ready", "ready", False, None))
+    assert scanner._hint() is None and scanner.details()["needs_gb"] == readers.SPACE_GB
+
+
+# -- docTR as the second reader ------------------------------------------------------------------
+
+def test_doctr_is_loaded_only_with_enough_free_memory(mac, monkeypatch):
+    loads, free = [], [readers.DOCTR_MEMORY_GB - 1.]
+    doctr = readers.DoctrReader(lambda: loads.append(1) or (lambda pictures: SimpleNamespace(pages=[SimpleNamespace(blocks=[])])))
+    mac._others.append(doctr)
+    mac.MEMORY_AGAIN = 0.
+    monkeypatch.setattr(readers, "available_memory_gb", lambda: free[0])
+    monkeypatch.setattr(mac, "_prepare_best", lambda: None)
+    assert mac.second is None                           # nobody needs it before the first picture
+    read(mac)
+    assert mac.second is None
+    free[0] = None                                      # not known
+    assert mac.second is None
+    free[0] = readers.DOCTR_MEMORY_GB + 1.
+    assert mac.second is doctr and not loads            # asking alone loads nothing
+    doctr.read(PICTURE)
+    free[0] = 0.
+    assert mac.second is doctr and loads == [1]         # what is loaded already needs no more
+    mac._ready.set()
+    assert mac.second is None
+    mac._best = SimpleNamespace(read=lambda gray: [readers.Line("ACCURATE", 1., (0,) * 8)], close=lambda: None, _process=None)
+    read(mac)
+    assert doctr.state == "cold"                        # its memory is given back
+
+
+def test_without_the_memory_only_the_fast_level_is_asked(mac, tmp_path, monkeypatch):
+    loads = []
+    mac._others.append(readers.DoctrReader(lambda: loads.append(1) or (lambda pictures: SimpleNamespace(pages=[SimpleNamespace(blocks=[])]))))
+    monkeypatch.setattr(readers, "available_memory_gb", lambda: 1.)
+    monkeypatch.setattr(mac, "_prepare_best", lambda: None)
+    (tmp_path / "hang all").touch()
+    with pytest.raises(TimeoutError):
+        mac.read(PICTURE)
+    assert not loads
+
+
+def test_free_memory_is_read_from_the_system(monkeypatch):
+    said = ("Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:   100000.\nPages active:  900000.\n"
+            "Pages inactive:  200000.\nPages speculative:  50000.\n")
+    monkeypatch.setattr(readers.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=said))
+    assert readers.available_memory_gb() == pytest.approx(5.7344)
+    monkeypatch.setattr(readers.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout="something else"))
+    assert readers.available_memory_gb() is None
+
+
+def test_what_the_second_reader_found_reaches_the_page_without_another_picture(engine):
+    came = []
+    scanner = engine(second_opinion, on_item=came.append)
+    scanner.COLLECT = .05
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    wait_for(lambda: came)
+    time.sleep(.3)
+    assert [item.id for item in came] == ["item-1"] and scanner._collector is None      # and then nothing is asked
+
+
+def test_without_a_page_that_listens_it_comes_with_the_next_picture(engine):
+    scanner = engine(second_opinion)
+    scanner.COLLECT = .05
+    scanner.add_frame(PICTURE, FrameMeta("a"))
+    wait_for(lambda: scanner._late)
+    assert "item-1" in [event.item.id for event in scanner.add_frame(PICTURE, FrameMeta("b")) if event.item]
+
+
+def test_the_makers_release_page_helps_when_docTRs_address_does_not_answer(tmp_path, monkeypatch):
+    asked, content, down = [], [b"weights"], ["static"]
+
+    def download_from_url(address, cache_subdir):
+        asked.append(address)
+        if any(part in address for part in down):
+            raise OSError("no route")
+        (tmp_path / "file").write_bytes(content[0])
+        return tmp_path / "file"
+    for name in ("doctr", "doctr.utils"):
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "doctr.utils.data", SimpleNamespace(download_from_url=download_from_url))
+    monkeypatch.setitem(network._WEIGHTS, "net", hashlib.sha256(b"weights").hexdigest())
+    first = "https://static.example/models?id=v0.7.0/net-1234.pt&src=0"
+    assert network.weights("net", first) == str(tmp_path / "file")
+    assert asked == [first, "https://github.com/mindee/doctr/releases/download/v0.7.0/net-1234.pt"]
+    down.append("github")
+    with pytest.raises(NetworkUnavailable) as error:
+        network.weights("net", first)
+    assert error.value.reason == "download_failed"
+    down.clear()
+    content[0] = b"something else"
+    with pytest.raises(NetworkUnavailable) as error:
+        network.weights("net", first)
+    assert error.value.reason == "checksum"
+
+
+def test_a_failed_download_is_named_and_tried_again_by_itself(engine):
+    scanner = engine(no_download, timeout=5.)
+    scanner.PAUSE = .3
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("a")) and scanner.status == "paused")
+    assert scanner.message == scanner.NO_DOWNLOAD and scanner.details()["reader_reason"] == "download_failed"
+    wait_for(lambda: scanner.add_frame(PICTURE, FrameMeta("b")) and scanner.status == "ready")
+    assert scanner.message is None and scanner.details()["reader_reason"] is None
+    scanner._reader_is(("replaced", None, False, "download_failed"))
+    assert "could not be downloaded" in scanner._hint()
 
 
 def test_when_no_reader_answers_it_is_an_outage(engine, tmp_path):

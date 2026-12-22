@@ -1,11 +1,11 @@
 import type { components } from "../../api/schema";
+import { NO_FOLDER } from "../../data/deckNames";
 import { fold } from "../../data/text";
 
 export type DeckItem = components["schemas"]["DeckListItem"];
 export type FolderNode = components["schemas"]["FolderNodeModel"];
 
-/** The server calls the folder without a name `main`. */
-export const NO_FOLDER = "main";
+export { NO_FOLDER };
 
 export const SORTS = {
   favorites: "Favourites, then last changed",

@@ -4,7 +4,6 @@ import { api, take } from "../../api/client";
 import { ApiError, messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
 import { useChange } from "../../data/change";
-import { useOpenCollection } from "../../data/openCollection";
 import { sayDone } from "../../data/undo";
 import { say } from "../../ui/say";
 import { copies, titleOf } from "./words";
@@ -219,6 +218,3 @@ export function useRemove(entry: Entry, onDone: () => void) {
     },
   });
 }
-
-/** The collection a sale takes its cards out of. */
-export const useSaleCollection = (): string | null => useOpenCollection().file ?? null;

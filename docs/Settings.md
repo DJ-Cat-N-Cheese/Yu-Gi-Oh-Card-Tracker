@@ -132,6 +132,9 @@ run (`0`: cached answers only); the rest are reported as pending. API and MCP: `
   `config.json`, `data/sessions.json`, `data/api_keys.json` and its lock, `data/.storage_secret` and
   `.nicegui/` of earlier versions,
   `data/backups/` and the local overlay safety copies (`overlay.last-good*.json`, `db/pre_overlay/`).
+  Only while own card changes are missing in `overlay.json` or it is damaged, the good copy goes along as
+  `db/overlay.missing.json`: after a restore the same question is asked again, with both choices. "Only add missing
+  files" takes it only if there are no own card changes here.
   When the catalog overlay exists, export waits until its migration is `done` for every language,
   unless `allow_pending_migration` is set (see `docs/Catalog.md`, "Small servers"): the restored
   instance then runs the migration itself.

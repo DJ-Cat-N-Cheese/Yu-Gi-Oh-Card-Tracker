@@ -3,6 +3,7 @@ import { type PointerEvent, type ReactNode, useRef, useState } from "react";
 import { keyOf } from "../../data/collectionChange";
 import { copyWords, stacksOfCard } from "../../data/copies";
 import { type Library, traitsOf } from "../../data/library";
+import { useFormCollection } from "../../data/openCollection";
 import { type CardPictures, type CardScan, type Picture } from "../../data/query/pictures";
 import { Button, IconButton } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
@@ -90,7 +91,7 @@ function Viewer({ library, card, file, pictures, shown, active, onPick, onClose 
         <div className="card-viewer-side">
           <ScanFacts library={library} card={card} file={file} scan={scan} />
           {moving ? (
-            <OtherCopy library={library} card={card} file={file} scan={scan} action={action} onClose={() => setMoving(false)} />
+            <OtherCopy key={file} library={library} card={card} file={file} scan={scan} action={action} onClose={() => setMoving(false)} />
           ) : (
             <div className="card-viewer-actions">
               <Button aria-pressed={compare} onClick={() => setCompare(!compare)}><Icon name="compare" />Side by side</Button>
@@ -134,7 +135,8 @@ function ScanFacts({ library, card, file, scan }: { library: Library; card: numb
 const NONE = "";
 
 /** Which of the owner's copies of this card a scan shows. It may be one of another printing. */
-function OtherCopy({ library, card, file, scan, action, onClose }: { library: Library; card: number; file: string | undefined; scan: CardScan; action: ReturnType<typeof useScanAction>; onClose: () => void }) {
+function OtherCopy({ library, card, file: opened, scan, action, onClose }: { library: Library; card: number; file: string | undefined; scan: CardScan; action: ReturnType<typeof useScanAction>; onClose: () => void }) {
+  const { file } = useFormCollection(opened);
   const { collection, stacks, rarities, printings } = library;
   const owned = stacksOfCard(library, card).filter((stack) => stacks.quantity[stack]! > 0);
   const words = (stack: number) => `${stacks.code[stack]}, ${rarities[printings.rarity[stacks.printing[stack]!]!]!.label}`;

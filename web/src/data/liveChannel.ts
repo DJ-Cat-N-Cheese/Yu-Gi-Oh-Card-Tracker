@@ -5,6 +5,7 @@ import { checkConnection, isConnectionLost } from "../api/connection";
 import { LiveChannel, type LiveEvent } from "../api/live";
 import { type CollectionChange, refreshAround, takeCollectionChange } from "./collectionChange";
 import { collectionRenamed } from "./collectionNames";
+import { toReviewNow } from "./home";
 import { collectionKey, type QueryArea } from "./keys";
 import { type Job, takeJob } from "./jobs";
 import { deleted } from "./openCollection";
@@ -49,6 +50,7 @@ export function liveChannel(client: QueryClient, heard: (event: LiveEvent) => vo
     if (topic === "changes") areas.add((news.data as { areas: QueryArea[] }).areas);
     else if (topic === "collection") collectionNews(client, file, news);
     else if (topic === "jobs" && takeJob(client, news.data as Job)) areas.add(["jobs"]); // what belongs to it is new
+    else if (topic === "scan" && news.type === "session.changed") toReviewNow(client, (news.data as { counts: { needs_review: number } }).counts.needs_review);
     heard(news);
   }
   return new LiveChannel(

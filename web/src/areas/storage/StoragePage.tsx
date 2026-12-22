@@ -89,7 +89,7 @@ function StorageView({ name }: { name: string }) {
   const overview = useQuery(overviewQuery).data;
   const { module: more, failed } = windows.useWindows(window_ !== undefined);
   const move = useMove();
-  const remove = useDeleteStorage(file, () => void navigate("/storage", { replace: true }));
+  const remove = useDeleteStorage(() => void navigate("/storage", { replace: true }));
 
   const storage = storages.data?.find((one) => one.name === name);
   const binder = useMemo(() => binderOf(storage), [storage]);
@@ -398,7 +398,7 @@ function StorageView({ name }: { name: string }) {
               undo,
               { label: storage ? "Edit" : "Describe this storage", hint: "Name, photo, pages, sections", icon: "edit", onSelect: () => setWindow("edit") },
               { label: "Show in the collection", icon: "cards", to: `/cards?${new URLSearchParams({ owned: "owned", storages: name })}` },
-              ...(storage ? ["line" as const, { label: "Delete", icon: "trash" as const, danger: true, onSelect: () => (inside.length === 0 ? remove.run({ name, to: null }) : setWindow("delete")) }] : []),
+              ...(storage ? ["line" as const, { label: "Delete", icon: "trash" as const, danger: true, onSelect: () => (inside.length === 0 ? remove.run({ file, name, to: null }) : setWindow("delete")) }] : []),
             ]}
           />
         </div>
@@ -482,7 +482,7 @@ function StorageView({ name }: { name: string }) {
             onClose={() => setWindow(undefined)}
             onSaved={(next) => next !== name && void navigate(storageAddress(next), { replace: true })}
           />
-          <more.DeleteStorageDialog open={window_ === "delete"} name={name} copies={copiesIn(library, inside)} others={storages.data.filter((one) => one.name !== name).map((one) => one.name)} change={remove} onClose={() => setWindow(undefined)} />
+          <more.DeleteStorageDialog open={window_ === "delete"} file={file} name={name} copies={copiesIn(library, inside)} others={storages.data.filter((one) => one.name !== name).map((one) => one.name)} change={remove} onClose={() => setWindow(undefined)} />
         </>
       )}
     </Page>
