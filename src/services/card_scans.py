@@ -443,12 +443,13 @@ class CardScans:
         try:
             with open(os.path.join(self.folder, STATE), encoding="utf-8") as file:
                 state = json.load(file)
-            return {"files": dict(state["files"]), "last": state["last"], "ran": float(state["ran"])}
+            return {"files": dict(state["files"]), "last": state["last"], "ran": float(state["ran"]),
+                    "undone": state.get("undone")}
         except FileNotFoundError:
             pass
         except (ValueError, KeyError, TypeError) as error:  # then every link is checked again
             logger.error("The state of the links to copies cannot be read: %s", error)
-        return {"files": {}, "last": None, "ran": 0.0}
+        return {"files": {}, "last": None, "ran": 0.0, "undone": None}
 
     def _write_state(self, state: Mapping[str, Any]) -> None:
         self.persistence._atomic_write_text(os.path.join(self.folder, STATE),
@@ -775,14 +776,20 @@ class CardScans:
                 scan_journal.done(self.folder)
 
     def _follow(self, events: List[Dict[str, Any]]) -> Set[str]:
-        """Returns the files for which a line is missing."""
+        """Returns the files for which a line is missing.
+
+        ``undone`` in the state says what the last undo did to the links, in case it could not be recorded and is
+        taken back itself."""
         state = self._state()
+        undone: Optional[Dict[str, Any]] = state["undone"]
         files: Dict[str, Optional[str]] = state["files"]
         records = self._load()
         linked: Dict[str, Set[str]] = {}
         for record in list(records.values()):
             for filename in {link["file"] for link in _links_of(record)}:
                 linked.setdefault(filename, set()).add(record["scan_id"])
+        if undone:
+            linked.setdefault(undone["file"], set()).update(scan_id for scan_id in undone["scans"] if scan_id in records)
         place = {event["id"]: number for number, event in enumerate(events)}
         now: Dict[str, Tuple[Record, Dict[str, Any]]] = {}
         gaps: Set[str] = set()
@@ -808,18 +815,26 @@ class CardScans:
                 if filename in gaps:
                     gaps.remove(filename)
                     gaps.add(renamed)
+            before = undone if undone and undone["line"] == event.get("reverts") else None
+            undone = {"line": event["id"], "file": filename, "scans": {}} if event["undoes"] is not None else \
+                undone if undone and undone["file"] != filename else None
             for scan_id in linked.get(filename, ()):
                 if number <= place.get(records[scan_id]["followed"], -1):
+                    if undone and undone["line"] == event["id"]:
+                        undone = None  # done before a crash: what it did to the links is not known any more
                     continue
                 old = now[scan_id][0] if scan_id in now else records[scan_id]
-                record = _renamed(old, filename, renamed) if renamed else _moved(old, event)
+                record = _renamed(old, filename, renamed) if renamed else _reverted(old, event, before["scans"]) if before \
+                    else _moved(old, event)
                 if record != old:
                     now[scan_id] = record, event
+                    if undone and undone["line"] == event["id"]:
+                        undone["scans"][scan_id] = {"to": record["link"], "was": {name: old.get(name) for name in _LINKED}}
             if renamed and renamed != filename and filename in linked:
                 linked.setdefault(renamed, set()).update(linked.pop(filename))
         for scan_id, (record, event) in now.items():
             Context().run(self._write_followed, records[scan_id], {**record, "followed": events[-1]["id"]}, event)
-        self._write_state({**state, "last": events[-1]["id"]})
+        self._write_state({**state, "last": events[-1]["id"], "undone": undone})
         return gaps
 
     def _write_followed(self, old: Record, record: Record, event: Mapping[str, Any]) -> None:
@@ -852,7 +867,6 @@ class CardScans:
             if stacks.revision is None and not self.persistence.list_collections():
                 continue
             only: Dict[str, bool] = {}
-            now = _now()
 
             def where(link: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
                 if link is None or link["file"] != filename or link["gone_at"]:
@@ -860,7 +874,7 @@ class CardScans:
                 key = link["key"]
                 row = stacks.rows.get(key)
                 if row is None:
-                    return {**link, "gone_at": now}
+                    return None  # moved, changed or sold: only a save that says so proves a sale
                 if key not in only:
                     only[key] = self._copies(row["card_id"], printing_of(row)) == [{"file": filename, "key": key}]
                 return link if only[key] else None
@@ -1054,6 +1068,19 @@ def _moved(old: Record, event: Mapping[str, Any]) -> Record:
     if step:
         return {**record, "trail": [one for one in record["trail"] if one is not step], "link_unclear": False}
     return record if record["link"] == old["link"] else _loosened(record, old["link"], event["change"])
+
+
+_LINKED = ("link", "link_unclear", "trail", "redo")  # what following a save can change in a record
+
+
+def _reverted(old: Record, event: Mapping[str, Any], scans: Mapping[str, Dict[str, Any]]) -> Record:
+    """The record after an undo was taken back, from what that undo did to ``scans``."""
+    done = scans.get(old["scan_id"])
+    if done and done["to"] == old["link"]:
+        return {**old, **done["was"]}
+    if not done and (not old["link"] or old["link"]["gone_at"] or old["link"]["key"] in event["back"]):
+        return old  # the undo did not touch it
+    return _moved(old, event)
 
 
 def _undone_step(record: Record, event: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
