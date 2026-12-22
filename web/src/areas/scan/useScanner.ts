@@ -1,0 +1,214 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type RefObject, useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
+
+import { api, CLIENT_HEADERS, take } from "../../api/client";
+import { ApiError, ConnectionError, messageOf } from "../../api/errors";
+import { newKey } from "../../data/tries";
+import { say } from "../../ui/say";
+import { Capturer, type CaptureMeta, type CaptureState, type Heard } from "./capture";
+import { cardsOf, DEVICE, type Item, itemsQuery, sessionQuery, useLeaving, useScanNews, useSettings } from "./data";
+import type { Outline } from "./follow";
+import { Frames, pictureOf, type Plane, planeOf } from "./frames";
+import { cameraLine, type Doing, type Line } from "./line";
+import { Signals } from "./signals";
+import { type Camera, useCamera } from "./useCamera";
+
+const EVERY_MS = 66;
+const SHOWN_MS = 2500;
+
+async function send(picture: Blob, meta: CaptureMeta) {
+  const form = new FormData();
+  form.append("frame", picture, "frame.jpg");
+  form.append("meta", JSON.stringify(meta));
+  return take(api.POST("/api/v1/scan/captures", { body: { frame: "", meta: "" }, bodySerializer: () => form }));
+}
+const ask = (id: string): Promise<Heard> => take(api.GET("/api/v1/scan/captures/{capture_id}", { params: { path: { capture_id: id } } }));
+/** Refused for good are only pictures the server cannot use; everything else passes. */
+const mayPass = (error: unknown): boolean => !(error instanceof ApiError) || error.status >= 500 || error.status === 401 || error.status === 429;
+
+const ownName = (): string => (window.matchMedia("(pointer: coarse)").matches ? "Another phone or tablet" : "Another computer");
+
+export interface Scanner {
+  camera: Camera;
+  line: Line;
+  /** The card that was read last, for as long as it is news. */
+  latest: Item | undefined;
+  /** Changes with every card, so that its frame lights up once. */
+  flash: { kind: "seen" | "good" | "question"; id: number } | undefined;
+  plane: Plane | undefined;
+  /** Where the followed card is now; told many times a second, so not through React. */
+  onOutline: (listener: (outline: Outline) => void) => () => void;
+  start: (device?: string) => Promise<void>;
+  takePicture: () => void;
+  sendFiles: (files: readonly File[]) => Promise<void>;
+  sendingFiles: boolean;
+  act: (doing: Doing) => void;
+  pause: (paused: boolean) => void;
+}
+
+/** Camera, pictures, server and signals together. */
+export function useScanner(video: RefObject<HTMLVideoElement | null>, onOneMore: (item: Item) => void): Scanner {
+  const client = useQueryClient();
+  const camera = useCamera(video);
+  const { data: session } = useQuery(sessionQuery);
+  const { data: items } = useQuery(itemsQuery);
+  const change = useSettings();
+  const [signals] = useState(() => new Signals());
+  const [capture, setCapture] = useState<CaptureState>({ reading: false, stuck: undefined, placement: 0 });
+  const [capturer] = useState(() => new Capturer({ send, ask, mayPass, newId: newKey, device: DEVICE, onChange: setCapture }));
+  const [problem, setProblem] = useState<{ reason: string; placement: number }>();
+  const [latestId, setLatestId] = useState<string>();
+  const [flash, setFlash] = useState<Scanner["flash"]>();
+  const [plane, setPlane] = useState<Plane>();
+  const [sendingFiles, setSendingFiles] = useState(false);
+  const outlines = useRef(new Set<(outline: Outline) => void>());
+  const told = useRef(new Map<string, string>());
+  const warned = useRef(-1);
+
+  const settings = session?.settings;
+  const rotation = settings?.rotation ?? 0;
+  const running = camera.status === "on";
+  const elsewhere = session?.camera ? !session.camera.this_device : false;
+  const paused = settings?.paused ?? false;
+  const looking = running && !elsewhere && !paused;
+
+  const light = useCallback((kind: "seen" | "good" | "question") => setFlash((old) => ({ kind, id: (old?.id ?? 0) + 1 })), []);
+
+  useScanNews(({ type, data }) => {
+    const news = data as Partial<Heard> & { id?: string; state?: string; reason?: string | null; accepted?: boolean; unread?: boolean };
+    if (type === "capture.done" || (type === "capture.failed" && news.unread)) {
+      capturer.heard({ capture_id: news.capture_id!, state: type === "capture.done" ? "done" : "unread", more: news.more ?? false, after: news.after ?? 0 }, performance.now() / 1000);
+      const reason = type === "capture.failed" ? "not_read" : news.accepted === false ? (news.reason ?? undefined) : undefined;
+      setProblem(reason ? { reason, placement: capture.placement } : undefined);
+      if (reason && !news.more && running && warned.current !== capture.placement) {
+        warned.current = capture.placement; // once for each card
+        signals.give("unreadable");
+      }
+    }
+    if (type === "item.changed" && news.id && news.state) tell(news.id, news.state);
+  });
+
+  function tell(id: string, state: string): void {
+    const before = told.current.get(id) ?? items?.find((item) => item.id === id)?.state;
+    told.current.set(id, state);
+    if (before === state || (before && before !== "reading") || !["ready", "needs_review", "reading"].includes(state)) return;
+    setLatestId(id);
+    if (state === "reading" || !looking) return;
+    light(state === "ready" ? "good" : "question");
+    signals.give(state === "ready" ? "recognised" : "question");
+  }
+
+  // A card is news for a moment; one that is still being read, until it is read.
+  const latest = items?.find(({ id }) => id === latestId);
+  const settled = latest && latest.state !== "reading" && latest.question !== "possible_copy";
+  useEffect(() => {
+    if (!settled) return;
+    const timer = setTimeout(() => setLatestId((id) => (id === latestId ? undefined : id)), SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [latestId, settled]);
+
+  useEffect(() => {
+    if (!settings) return;
+    signals.allow(settings.sound, settings.vibration);
+    capturer.setUp(settings.hands_free, settings.rotation);
+  }, [capturer, settings, signals]);
+  useEffect(() => {
+    if (looking) capturer.resume();
+  }, [capturer, looking]);
+  useEffect(() => () => signals.stop(), [signals]);
+
+  const look = useEffectEvent((frames: Frames) => {
+    const element = video.current;
+    if (!element || element.readyState < 2 || element.videoWidth === 0) return;
+    const now = planeOf(element.videoWidth, element.videoHeight, rotation);
+    if (now.width !== plane?.width || now.height !== plane.height) setPlane(now);
+    const { isNew, outline } = capturer.look(frames.view(now, rotation), performance.now() / 1000);
+    outlines.current.forEach((listener) => listener(outline));
+    if (isNew) {
+      light("seen");
+      setProblem(undefined);
+    }
+  });
+  useEffect(() => {
+    if (!looking || !video.current) return;
+    const frames = new Frames(video.current);
+    const timer = setInterval(() => look(frames), EVERY_MS);
+    return () => clearInterval(timer);
+  }, [looking, video]);
+
+  const holdCamera = useCallback(async (takeOver: boolean) => {
+    try {
+      await take(api.POST("/api/v1/scan/session/camera", { body: { device_id: DEVICE, name: ownName(), take_over: takeOver } }));
+    } catch (error) {
+      // Another device is scanning: the line on the picture says so and offers to take over.
+      if (!(error instanceof ApiError && error.code === "camera_in_use")) say(`The camera is on, but the server does not answer. ${messageOf(error)}`, { bad: true });
+    }
+    await client.invalidateQueries({ queryKey: sessionQuery.queryKey });
+  }, [client]);
+
+  useLeaving(() => {
+    if (camera.status === "off") return;
+    void fetch(`/api/v1/scan/session/camera?device_id=${DEVICE}`, { method: "DELETE", keepalive: true, headers: CLIENT_HEADERS }).catch(() => undefined);
+  });
+
+  const start = async (device?: string) => {
+    signals.start(); // in the tap, or browsers allow no sound
+    capturer.restart();
+    await camera.start(device);
+    await holdCamera(false);
+  };
+  const pause = (next: boolean) => change({ paused: next });
+
+  const sendFiles = async (files: readonly File[]) => {
+    signals.start();
+    setSendingFiles(true);
+    let sent = 0;
+    let trouble: string | undefined;
+    for (const [number, file] of files.entries()) {
+      try {
+        const picture = await pictureOf(file);
+        const capture_id = newKey();
+        const meta: CaptureMeta = { capture_id, device_id: DEVICE, sequence: number, trigger: "file", placement: `file.${capture_id}`, rotation: 0 };
+        if (await sendUntilTaken(picture, meta)) sent++;
+        else trouble = "The scanner is paused or another device is scanning.";
+      } catch (error) {
+        trouble = error instanceof ApiError || error instanceof ConnectionError ? messageOf(error) : "This browser cannot open the file as a picture.";
+      }
+    }
+    setSendingFiles(false);
+    if (trouble) say(`${sent} of ${files.length} pictures sent. ${trouble}`, { bad: true });
+    else say(files.length === 1 ? "Picture sent, reading" : `${cardsOf(sent).replace("card", "picture")} sent, reading`);
+  };
+
+  const line = cameraLine({ camera: camera.status, capture, session, problem: problem?.placement === capture.placement ? problem.reason : undefined, latest });
+  return {
+    camera, line, latest, flash, plane, start, pause, sendFiles, sendingFiles,
+    takePicture: () => capturer.press(),
+    onOutline: useCallback((listener) => {
+      outlines.current.add(listener);
+      return () => void outlines.current.delete(listener);
+    }, []),
+    act: (doing) => {
+      if (doing === "retry") void start();
+      if (doing === "takeOver") void holdCamera(true);
+      if (doing === "resume") pause(false);
+      if (doing === "oneMore" && latest) onOneMore(latest);
+    },
+  };
+}
+
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** False: it was refused and will not be read. A full queue is waited for; a broken connection is tried five times. */
+async function sendUntilTaken(picture: Blob, meta: CaptureMeta): Promise<boolean> {
+  for (let failures = 0; ; ) {
+    try {
+      const { accepted, reason } = await send(picture, meta);
+      if (accepted) return true;
+      if (reason !== "queue_full") return false;
+    } catch (error) {
+      if (!mayPass(error) || ++failures >= 5) throw error;
+    }
+    await wait(1000);
+  }
+}
