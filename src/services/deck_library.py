@@ -247,6 +247,13 @@ class DeckLibraryService:
     def sidecar_path(self) -> str:
         return os.path.join(self.persistence.decks_dir, SIDECAR_FILENAME)
 
+    def _existing(self, folder: str, filename: str) -> Tuple[str, str]:
+        """Folder and file name of a deck as they are on the disk; ``FileNotFoundError`` without it."""
+        clean_folder, name, exists = self.persistence.resolve_deck(filename, folder)
+        if not exists:
+            raise FileNotFoundError(f"Deck file {name} not found in group {clean_folder}")
+        return clean_folder, name
+
     def _load_metadata(self) -> Dict[str, Any]:
         """Load ``.deck_library.json`` using an mtime-validated in-memory cache."""
         path = self.sidecar_path
@@ -712,10 +719,7 @@ class DeckLibraryService:
 
     def files_left(self, path: str) -> Optional[List[str]]:
         """What is still in a folder after :meth:`delete_folder`; ``None``: the folder is gone."""
-        clean_path = self.persistence.normalize_deck_group(path)
-        if not os.path.isdir(self.persistence._get_group_dir(clean_path, create=False)):
-            return None
-        return self.persistence.files_in_deck_group(clean_path)
+        return self.persistence.files_in_deck_group(path)
 
     def rename_deck(
         self,
@@ -724,8 +728,7 @@ class DeckLibraryService:
         folder: str = "main",
     ) -> str:
         with self._lock:
-            clean_folder = self.persistence.normalize_deck_group(folder)
-            old_ydk = _ensure_ydk(old_filename)
+            clean_folder, old_ydk = self._existing(folder, old_filename)
             new_ydk = _ensure_ydk(new_filename)
             renamed = self.persistence.rename_deck(old_ydk, new_ydk, group=clean_folder)
 
@@ -745,11 +748,10 @@ class DeckLibraryService:
         target_folder: Optional[str] = None,
     ) -> str:
         with self._lock:
-            clean_folder = self.persistence.normalize_deck_group(folder)
+            clean_folder, src_ydk = self._existing(folder, filename)
             clean_target = self.persistence.normalize_deck_group(
                 target_folder if target_folder is not None else clean_folder
             )
-            src_ydk = _ensure_ydk(filename)
             dst_arg = _ensure_ydk(new_filename) if new_filename is not None else None
             created = self.persistence.duplicate_deck(
                 src_ydk,
@@ -777,9 +779,8 @@ class DeckLibraryService:
         destination_folder: str,
     ) -> None:
         with self._lock:
-            clean_src = self.persistence.normalize_deck_group(source_folder)
+            clean_src, ydk = self._existing(source_folder, filename)
             clean_dst = self.persistence.normalize_deck_group(destination_folder)
-            ydk = _ensure_ydk(filename)
             self.persistence.move_deck(ydk, clean_src, clean_dst)
 
             meta = self._load_metadata()
@@ -804,8 +805,7 @@ class DeckLibraryService:
 
             for src_folder, fname in items:
                 try:
-                    clean_src = self.persistence.normalize_deck_group(src_folder)
-                    ydk = _ensure_ydk(fname)
+                    clean_src, ydk = self._existing(src_folder, fname)
                     self.persistence.move_deck(ydk, clean_src, clean_dst)
                     old_key = _deck_key(clean_src, ydk)
                     new_key = _deck_key(clean_dst, ydk)
@@ -833,8 +833,7 @@ class DeckLibraryService:
 
             for folder, fname in items:
                 try:
-                    clean_folder = self.persistence.normalize_deck_group(folder)
-                    ydk = _ensure_ydk(fname)
+                    clean_folder, ydk = self._existing(folder, fname)
                     self.persistence.delete_deck(ydk, group=clean_folder)
                     key = _deck_key(clean_folder, ydk)
                     if key in meta["decks"]:
@@ -858,8 +857,7 @@ class DeckLibraryService:
         folder: str,
         filename: str,
     ) -> Tuple[str, Dict[str, Any]]:
-        clean_folder = self.persistence.normalize_deck_group(folder)
-        ydk = self.persistence._sanitize_deck_filename(_ensure_ydk(filename))
+        clean_folder, ydk, _ = self.persistence.resolve_deck(filename, folder)
         key = _deck_key(clean_folder, ydk)
         entry = meta["decks"].get(key)
         if entry is None:
