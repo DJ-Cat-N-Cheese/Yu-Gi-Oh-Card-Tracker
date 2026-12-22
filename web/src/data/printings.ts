@@ -17,3 +17,10 @@ export interface CardPrinting {
   rarity: string;
   image_id?: number | null | undefined;
 }
+
+/** Of several that read the same only one: the chosen one, else the first. */
+export function onePerLine<P>(printings: readonly P[], wordsOf: (one: P) => string, chosen: P | undefined): P[] {
+  const lines = new Map<string, P>();
+  for (const one of printings) if (one === chosen || !lines.has(wordsOf(one))) lines.set(wordsOf(one), one);
+  return [...lines.values()];
+}
