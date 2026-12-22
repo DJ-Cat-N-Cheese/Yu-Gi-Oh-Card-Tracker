@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
+from typing import Any, Callable, ContextManager, Dict, List, Literal, Optional, Sequence, Tuple
 
 from src.core.models import ApiCard, Collection, CollectionEntry, CollectionVariant
 from src.core.stack_cost import take_copies
@@ -67,6 +67,8 @@ class Place:
     scanned_at: Optional[str] = None  # ISO time
     follow: Steps = field(default_factory=list)  # other stores to bring in step, see ``Operations.add_store``
     undo_follow: Steps = field(default_factory=list)
+    locks: Sequence[Callable[[], ContextManager[Any]]] = ()  # of those stores, taken before the collection
+    check: Callable[[], None] = lambda: None  # under every lock: raises if the card is another one by now
 
 
 def request_of(source_ref: str) -> str:
@@ -103,6 +105,7 @@ class OpeningScanner:
         change = ordinary_card if ordinary else self.openings.recording([given], preferred_id, by)
 
         def prepare(collection: Collection) -> Parts:
+            place.check()
             self.ledger.book()  # catches up with the file
             draft = Draft(self.ledger)
             [row] = change(draft)["rows"]  # looked at first: the collection only changes if the card is recorded
@@ -120,7 +123,7 @@ class OpeningScanner:
                 return ScanSaved(self._result(row, given, preferred_id))
             key += f":{last['id']}"
         try:
-            done = self.operations.run("scan card", prepare, collection=place.collection, request_id=key, of_card=True)
+            done = self.operations.run("scan card", prepare, collection=place.collection, request_id=key, of_card=True, locks=place.locks)
         except _NotSaved as exc:
             return ScanSaved(self._result(exc.row, given, preferred_id))
         self.openings.target.used()
