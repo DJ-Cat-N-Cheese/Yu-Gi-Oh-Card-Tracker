@@ -28,7 +28,6 @@ from fastapi import APIRouter, WebSocket  # noqa: E402
 from src.services.async_utils import io_bound  # noqa: E402
 from src.core import waiting_restore  # noqa: E402
 from src.services import jobs as job_service  # noqa: E402
-from src.services.collection_autosave import CollectionAutosave  # noqa: E402
 from src.web import shutdown  # noqa: E402
 
 shutdown.GRACE_SECONDS = 1.0
@@ -43,19 +42,6 @@ async def slow_save(seconds: float):
     await io_bound(time.sleep, seconds / 2)  # a second step, lost if only the first thread is waited for
     await io_bound(Path("saved.txt").write_text, "saved")
     return {"saved": True}
-
-
-async def _write_edit(collection, _filename):
-    await io_bound(Path("edit.txt").write_text, collection)
-
-
-autosave = CollectionAutosave(_write_edit)
-
-
-@router.post("/api/v1/test/edit")
-async def edit_that_waits(seconds: float):
-    await io_bound(time.sleep, seconds)
-    autosave.schedule("edited", "x.json")  # saved a moment after the answer
 
 
 @router.post("/api/v1/test/body")

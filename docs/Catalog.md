@@ -2,7 +2,7 @@
 
 The card database (`data/db/card_db.json`, `card_db_<lang>.json` for other languages) started as a
 cache of [YGOPRODeck](https://db.ygoprodeck.com/api-guide/). The [automatic update](#automatic-update)
-keeps it current. The [reviewed update](#reviewed-update-yugipedia-and-ygoprodeck) (Settings → **Card database update**)
+keeps it current. The [reviewed update](#reviewed-update-yugipedia-and-ygoprodeck) (API and assistants)
 is for looking through old differences by hand.
 
 ## Duplicate passcodes
@@ -10,12 +10,12 @@ is for looking through old differences by hand.
 An old refresh left some cards twice in a card file: the same passcode as an OCG/YGOPRODeck copy and a
 TCG copy, each with its own printings. On load the app logs them, and until they are merged:
 
-* edits of such a card (DB Editor, `PATCH /db/cards/{id}`, variant add/edit/delete) are refused, and
+* edits of such a card (**Card catalog** page, `PATCH /db/cards/{id}`, variant add/edit/delete) are refused, and
   `DELETE /db/cards/{id}` returns 409;
 * the reviewed update neither proposes nor applies nor undoes anything for it.
 
 `GET /api/v1/db/duplicates` lists each duplicated passcode with both copies, the field differences and
-the printings. **Merge** (Settings → Card database update shows a warning with "Merge duplicates";
+the printings. **Merge** (**Updates → Do it by hand → Cards listed twice**;
 `POST /api/v1/db/duplicates/merge` with `dry_run: false`) makes one card per passcode:
 
 * every printing of every copy, by variant id; a printing that repeats another one (same set code,
@@ -163,7 +163,7 @@ Spanish or Italian, and changing the language of a copy leaves such a code as it
 
 ## Reviewed update (Yugipedia and YGOPRODeck)
 
-**Check for updates (dry run)** (`POST /api/v1/db/update/check`) changes nothing. It
+**The check** (`POST /api/v1/db/update/check`) changes nothing. It
 
 1. downloads YGOPRODeck's card list per language into `data/catalog_update/` (the catalog files
    are not touched; 5 requests);
@@ -188,8 +188,7 @@ Rules (conservative):
 | New printing | YGOPRODeck lists a set code and rarity the card does not have; preselected only when Yugipedia's set card lists have that code with that rarity, the set is released (English release date today or earlier; Yugipedia's set page, else the app's set list) and the rarity is a known one | YGOPRODeck (image, variant id), rarity spelled as the app knows it |
 
 * **Preselected = safe** items: both sources agree and nothing looks odd; for printings also a known
-  rarity, confirmed by Yugipedia, released. **Select only safe** (Settings) selects exactly these, on
-  all pages of the current filter; `safe_only: true` does the same in the API. The report shows the
+  rarity, confirmed by Yugipedia, released. `safe_only: true` takes exactly these. The report shows the
   counts: safe, needs review, not importable. The review list has a **Rarity** column (sortable, with
   a rarity filter; `GET /db/update/items?rarity=`).
 * **Not importable: unknown rarity** (#638): a printing whose rarity the app does not know (`New`,
@@ -201,7 +200,7 @@ Rules (conservative):
   Yugipedia's value, not preselected.
 * **Suspicious**: a value would be removed, a Link monster would get DEF, a Spell/Trap stats; not preselected.
 * **Not proposed** (listed): YGOPRODeck changes Yugipedia does not confirm (`conflicts`), local edits
-  Yugipedia disagrees with (kept; forget them in the DB Editor if Yugipedia is right), unreleased cards.
+  Yugipedia disagrees with (kept; take them back under **Card catalog → Changed** if Yugipedia is right), unreleased cards.
 * "None" and 0 are the same for a Link monster's DEF/Level, level-less monsters and Spell/Trap
   stats; an ATK/DEF of `?` on Yugipedia keeps the catalog's value; DEF `None → 0` that Yugipedia
   confirms for a normal monster is a real 0 (e.g. Uria).
@@ -218,14 +217,14 @@ Rules (conservative):
   `released_only: false` for an opt-in.
 * Fields with a local edit are never proposed: **your edits are never overwritten**.
 
-**Apply** (`POST /api/v1/db/update/apply`; Settings: tick rows, **Apply selected**) writes the
+**Apply** (`POST /api/v1/db/update/apply`) writes the
 selected items as local catalog edits in one go per language, kept in the overlay, so later updates
 and refreshes keep them. Each item is checked against the catalog right before writing: a field with
 a local edit made after the check, or whose value changed, is skipped as "changed since check" and
 stays in the report. The history shows the apply (an overlay entry plus per-card entries with one
 correlation id).
 
-**Undo** (`POST /api/v1/db/update/undo`, default the last apply; Settings: **Undo last apply**)
+**Undo** (`POST /api/v1/db/update/undo`, default the last apply)
 restores the values and overlay entries the apply changed and removes the cards and printings it
 added: the catalog is as before (tested byte for byte; card files keep exactly the keys they had, e.g.
 no `cardmarket_url` in de/pt files). A card changed again after the apply is left
@@ -233,7 +232,7 @@ alone and listed under `kept`. The last 50 applies are kept in `data/catalog_upd
 `field:def`, `new_card`, ...) or nothing for every preselected item; flagged items only by id or with
 `include_flagged`. The API's default is `dry_run: true`.
 
-**Advanced: raw refresh** (Settings, collapsed; `POST /api/v1/db/refresh`) is the old download that
+**Download again** (**Updates → Do it by hand → Whole card database**; `POST /api/v1/db/refresh`) is the old download that
 takes YGOPRODeck's data as it is (local edits are re-applied). It is kept for repairs only. A missing
 database file is still downloaded this way on first start.
 
@@ -243,13 +242,13 @@ local changes survive refreshes:
 
 | Change | Where | Kept as |
 |---|---|---|
-| Card text and stats (name, text, archetype, ATK/DEF, level, ...) | DB Editor → card → **Edit Card Details**; `PATCH /db/cards/{id}` | field edits |
-| Variant edit (set code, rarity, artwork, Cardmarket URL) | DB Editor → **Save Changes**; `PATCH /db/cards/{id}/variants/{variant_id}` | edit of that variant |
-| Variant delete | DB Editor → **Delete Variant**; `DELETE .../variants/{variant_id}` | tombstone |
-| Variant add, add rarity to a set, missing variants added by Bulk Add or Scan | DB Editor; `POST .../variants`; `POST /db/sets/{prefix}/rarities` | added variant |
-| Set prefix rename | DB Editor → Sets → **Save Changes**; `POST /db/sets/{prefix}/rename` | rule (also renames printings a later refresh brings with the old prefix) |
-| Set delete | DB Editor → Sets → **Delete Set**; `DELETE /db/sets/{prefix}` | rule |
-| Custom card | Yugipedia import (**+ New Card Info**, Browse Sets import); `POST /db/cards` | full card record |
+| Card text and stats (name, text, archetype, ATK/DEF, level, ...) | **Card catalog → Cards**, or **Correct card** on the page of the card; `PATCH /db/cards/{id}` | field edits |
+| Variant edit (set code, rarity, artwork, Cardmarket URL) | **Card catalog → Printings**; `PATCH /db/cards/{id}/variants/{variant_id}` | edit of that variant |
+| Variant delete | **Card catalog → Printings → Delete printing**; `DELETE .../variants/{variant_id}` | tombstone |
+| Variant add, add rarity to a set, missing variants added by hand or by a scan | **Card catalog**; `POST .../variants`; `POST /db/sets/{prefix}/rarities` | added variant |
+| Set prefix rename | **Card catalog → Sets**; `POST /db/sets/{prefix}/rename` | rule (also renames printings a later refresh brings with the old prefix) |
+| Set delete | **Card catalog → Sets → Delete set**; `DELETE /db/sets/{prefix}` | rule |
+| Custom card | **Card catalog → Add by link**; `POST /db/cards` | full card record |
 | Card delete | `DELETE /db/cards/{id}` | card tombstone (a custom card is simply forgotten) |
 
 After a refresh no printing appears twice: when a rename or edit makes two variants
@@ -277,7 +276,7 @@ set code, rarity or artwork, or a local edit would stop working.
 Every set has an id (`LOB~legend-of-blue-eyes-white-dragon`), because several sets can share a prefix.
 `data/db/set_catalog.json` holds all of them with the source's prefix; `sets.json` is the index by prefix,
 built from it, where the largest set answers for a shared prefix. Everything that takes a set code also
-takes a set id, for example `GET /api/v1/db/sets/{id}`. A prefix rename in the DB Editor also moves the
+takes a set id, for example `GET /api/v1/db/sets/{id}`. A prefix rename in the card catalog also moves the
 set's entry and survives a refresh of the set list (#589).
 
 ## File format (`schema_version: 1`)
@@ -324,7 +323,7 @@ set's entry and survives a refresh of the set list (#589).
 
 A variant edit or prefix rename that would make two variants of a card the same printing
 (same set code, rarity and artwork) is refused (`409` with the conflicting variants; a
-notice in the DB Editor), so variant ids your collections use never disappear. Edit or
+note on the page), so variant ids your collections use never disappear. Edit or
 delete the other variant first.
 
 ## Damaged overlay file
@@ -333,7 +332,7 @@ Every save also writes `data/db/overlay.last-good.json`, and so does the first r
 (with a backup, or changed by hand), but only if nothing is missing in it that the copy has. If a save takes away or
 replaces something, the former copy stays as `overlay.last-good-<time>.json` (the last five). A file counts as damaged
 if it cannot be read, has a wrong type or an unknown key anywhere, is gone, or has none of the own changes of a
-language left that the copy has. Then loading uses the last good copy and the DB Editor and
+language left that the copy has. Then loading uses the last good copy and the card catalog and
 `GET /api/v1/db/overlay/summary` (`overlay_error`) report the problem; one entry that
 cannot be applied is skipped and logged. A **refresh is refused** (history entry
 `catalog` / `refresh_failed`, API `409`) until the file is fixed or restored, so local
@@ -365,7 +364,7 @@ compares the local file with it:
 Before writing anything it keeps a one-time copy of the database in
 `data/db/pre_overlay/card_db*.json` (never overwritten) and writes
 `data/db/pre_overlay/migration_report_<lang>.json` with every derived entry grouped by
-kind. The DB Editor shows a notice with a **View report** button;
+kind. **Card catalog → Changed** shows what is left to look at;
 `GET /api/v1/db/overlay/migration/report` (admin) returns the report and
 `GET /api/v1/db/overlay/migration` the status (`pending`, `deferred`, `done`, `failed`, counts, and
 `needs_review` / `review`: what is still undecided, counted against the current overlay).

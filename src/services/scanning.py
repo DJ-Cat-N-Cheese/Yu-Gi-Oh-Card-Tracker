@@ -25,10 +25,6 @@ from src.services.ygo_api import ygo_service
 
 logger = logging.getLogger(__name__)
 
-# Set to True in the change that removes the older scan and review pages. Before that the same card would
-# wait on both pages and could be saved from both.
-OLDER_PAGES_ARE_GONE = False
-
 
 @lru_cache(maxsize=1)
 def _older_queue() -> ReviewQueueService:
@@ -44,7 +40,7 @@ def _older_choices() -> Dict[str, Any]:
 
 
 scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join(storage.DATA_DIR, "scan_frames"), core=ScanCore(ygo_service),
-                           old_queue=_older_queue, old_settings=_older_choices, take_over=OLDER_PAGES_ARE_GONE)
+                           old_queue=_older_queue, old_settings=_older_choices)
 scan_session.was_read = lab_camera.finish_capture
 review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
 scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))

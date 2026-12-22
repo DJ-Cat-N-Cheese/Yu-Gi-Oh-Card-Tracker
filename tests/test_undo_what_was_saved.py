@@ -1,26 +1,19 @@
 """Undo reverts what a save did to the file, never what a page had wanted to do."""
 
-import asyncio
 import json
 import random
 
 import pytest
 
+from src.core.save_merge import SaveConflictError
 from src.services import collection_operations as ops
 from src.services.collection_editor import CollectionEditor
 from src.services.undo_service import UndoError, UndoService, record_change, save_and_log
-from src.ui import save_conflict
-from tests.page_env import CODE, VARIANT, api_card, copies, make, owned, pages, stacks  # noqa: F401
+from tests.collection_env import CODE, VARIANT, api_card, copies, env, make, owned, stacks  # noqa: F401
 from tests.test_collection_file_guard import files  # noqa: F401
 
 ARGS = dict(set_code=CODE, rarity="Common", image_id=1, variant_id=VARIANT)
 KEY = dict(language="EN", condition="Near Mint", first_edition=False)
-
-
-def change(tab, action):
-    col, name = tab.page.editing()
-    tab.page.record(col, name, [1], lambda: action(col), "Changed")
-    tab.page.schedule_collection_save(col, name)
 
 
 def remove_all(col):
@@ -32,62 +25,39 @@ def move_one(col):
                                       quantity=1, image_id=1, variant_id=VARIANT)
 
 
-def test_the_same_removal_on_two_tabs_is_undone_once(files):  # noqa: F811
-    async def go():
-        a, b = await files.open("bulk_add", "b.json"), await files.open("storage", "b.json")
-        change(a, remove_all)
-        change(b, remove_all)
-        assert await a.page.flush_pending_save() and await b.page.flush_pending_save()
-        assert copies(files.on_disk("b.json")) == 0
-        assert len(files.log.load_history("b.json")) == 1  # the second save changed nothing
-        tab = await files.open("bulk_add", "b.json")
-        await tab.undo()
-        await tab.undo()
-        assert copies(files.on_disk("b.json")) == 9
-
-    asyncio.run(go())
+def undo(files):  # noqa: F811
+    return UndoService.undo_last(files.pm, files.log, "b.json")
 
 
-def test_undo_after_overwrite_with_mine(files, monkeypatch):  # noqa: F811
-    asked = []
-    monkeypatch.setattr(save_conflict, "_ask", lambda *args, **_kw: asked.append(args))
-
-    async def go():
-        mine, theirs = await files.open("bulk_add", "b.json"), await files.open("storage", "b.json")
-        change(theirs, move_one)
-        assert await theirs.page.flush_pending_save()
-        change(mine, remove_all)
-        assert not await mine.page.flush_pending_save()
-        collection, name, conflict, pending = asked[0][:4]
-        entries = pending.take(name)
-        await save_conflict._save_frozen(collection, name, pending.manager, entries, force=True, confirmed=conflict)
-        assert copies(files.on_disk("b.json")) == 0
-        tab = await files.open("bulk_add", "b.json")
-        await tab.undo()
-        assert sorted((e.storage_location, e.quantity) for e in stacks(files.on_disk("b.json")) if e.storage_location) \
-            == [("Box", 1)] and copies(files.on_disk("b.json")) == 9
-        await tab.undo()
-        assert [(e.storage_location, e.quantity) for e in stacks(files.on_disk("b.json"))] == [(None, 9)]
-        assert not await tab.undo() and copies(files.on_disk("b.json")) == 9
-
-    asyncio.run(go())
+def test_the_same_removal_on_two_devices_is_undone_once(files):  # noqa: F811
+    one, two = files.pm.load_collection("b.json"), files.pm.load_collection("b.json")
+    for col in (one, two):
+        remove_all(col)
+        save_and_log(files.pm, files.log, col, "b.json")
+    assert copies(files.on_disk("b.json")) == 0
+    assert len(files.log.load_history("b.json")) == 1  # the second save changed nothing
+    assert undo(files) and undo(files) is None
+    assert copies(files.on_disk("b.json")) == 9
 
 
-def test_separate_edits_stay_separate_undo_steps(files):  # noqa: F811
-    async def go():
-        tab = await files.open("collection", "a.json")
-        tab.edit(quantity=3)
-        tab.edit(quantity=7)
-        assert await tab.page.flush_pending_save()
-        await tab.undo()
-        assert copies(files.on_disk("a.json")) == 3
-        await tab.undo()
-        assert copies(files.on_disk("a.json")) == 1
+def test_undo_after_overwriting_a_conflict(files):  # noqa: F811
+    mine, theirs = files.pm.load_collection("b.json"), files.pm.load_collection("b.json")
+    move_one(theirs)
+    save_and_log(files.pm, files.log, theirs, "b.json")
+    remove_all(mine)
+    with pytest.raises(SaveConflictError) as conflict:
+        save_and_log(files.pm, files.log, mine, "b.json")
+    save_and_log(files.pm, files.log, mine, "b.json", force=True, confirmed=conflict.value)
+    assert copies(files.on_disk("b.json")) == 0
+    assert undo(files)
+    assert sorted((e.storage_location, e.quantity) for e in stacks(files.on_disk("b.json")) if e.storage_location) \
+        == [("Box", 1)] and copies(files.on_disk("b.json")) == 9
+    assert undo(files)
+    assert [(e.storage_location, e.quantity) for e in stacks(files.on_disk("b.json"))] == [(None, 9)]
+    assert undo(files) is None and copies(files.on_disk("b.json")) == 9
 
-    asyncio.run(go())
 
-
-def test_save_and_log_works_without_a_page(files):  # noqa: F811
+def test_the_entry_says_what_changed_in_the_file(files):  # noqa: F811
     mine, theirs = files.pm.load_collection("a.json"), files.pm.load_collection("a.json")
     stacks(theirs)[0].quantity = 3
     files.pm.save_collection(theirs, "a.json")

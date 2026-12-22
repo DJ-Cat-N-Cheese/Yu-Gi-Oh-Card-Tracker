@@ -105,7 +105,7 @@ def storage_changes(before: List[StorageDefinition], after: List[StorageDefiniti
 
 def log_records(log: Any, target: str, records: List[Dict[str, Any]], description: str,
                 storages: Optional[List[Dict[str, Any]]] = None) -> Optional[int]:
-    """Write the changes of one user action to a changelog (or pending changelog):
+    """Write the changes of one user action to a changelog:
     one change as itself, several as one batch, so one Undo reverts them all.
     ``storages`` (:func:`storage_changes`) belong to the same step.
     Returns the id of the entry; ``None`` without changes."""
@@ -122,40 +122,19 @@ def _stack_key(data: Mapping[str, Any]) -> Tuple[Any, ...]:
             data.get("storage_location") or None, data.get("storage_position") or None)
 
 
-def _net_effect(records: Iterable[Mapping[str, Any]]) -> Dict[Tuple[Any, ...], Tuple[Any, Any]]:
-    """What several changes did together: per stack its values before the first and after the last."""
-    net: Dict[Tuple[Any, ...], Tuple[Any, Any]] = {}
-    for record in records:
-        for stack in record.get("stacks") or ():
-            key = _stack_key(stack["card_data"])
-            net[key] = (net[key][0] if key in net else stack["before"], stack["after"])
-    return {key: change for key, change in net.items() if change[0] != change[1]}
-
-
 def save_and_log(persistence: Any, manager: Any, collection: Collection, filename: str, *,
-                 description: str = "Collection change", entries: Optional[List[Tuple[str, str, tuple]]] = None,
-                 **options: Any) -> List[int]:
+                 description: str = "Collection change", **options: Any) -> List[int]:
     """Save a collection and write the changelog entry of what the save did to the file.
 
     Both happen under the file's lock. The entry is built from the file before
-    and after the save, not from what the caller wanted: a merge or "Overwrite
-    with mine" can do less or more, and Undo must revert what really happened.
-    ``entries`` are the caller's own entries (``PendingChangelog.take``); they
-    are kept as separate Undo steps if together they describe exactly the change
-    of the file, else one entry for the whole save replaces them. ``options`` go
-    to ``save_collection``. Returns the ids of the entries written: none if the
+    and after the save, not from what the caller wanted: a merge or an overwritten
+    conflict can do less or more, and Undo must revert what really happened.
+    ``options`` go to ``save_collection``. Returns the ids of the entries written: none if the
     save changed no card.
     """
     with persistence.collection_lock(filename), audit.batch():  # the history finds the entry to undo by their common id
         saved = persistence.save_collection(collection, filename, **options)
         records = change_records((saved.before or {}).get("entries", {}), saved.after["entries"])
-        own = [record for _target, method, args in entries or ()
-               for record in (args[1] if method == "log_batch_change" else
-                              [{"stacks": args[3] if len(args) > 3 else None}])]
-        if own and _net_effect(own) == _net_effect(records):
-            return [getattr(manager, method)(filename, *args) for _target, method, args in entries]
-        if own:
-            description = "Edits combined with changes made elsewhere"
         return [manager.log_batch_change(filename, description, records)] if records else []
 
 

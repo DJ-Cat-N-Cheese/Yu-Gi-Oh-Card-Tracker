@@ -5,7 +5,6 @@ from __future__ import annotations
 import ast
 import copy
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -21,17 +20,6 @@ from src.services.playtest_view_model import (
     classify_visual_frame,
     resolve_card_image_urls,
     serialize_playtest_state,
-)
-from src.ui.components.playtest_board_assets import PLAYTEST_BOARD_CSS, PLAYTEST_BOARD_JS
-from src.ui.deck_builder import DeckBuilderPage, build_playtest_navigation_url
-from src.ui.layout import NAV_ITEMS, PALETTE_ROUTES, filter_command_palette_routes
-from src.ui.playtest import (
-    PLAYTEST_SHORTCUT_JS,
-    PlaytestPage,
-    _resolve_initial_deck_key,
-    card_tile_accessible_label,
-    decode_deck_key,
-    encode_deck_key,
 )
 
 
@@ -423,44 +411,6 @@ def test_playtest_engine_has_zero_ui_or_ml_imports():
     assert imported.isdisjoint(forbidden)
 
 
-def test_nav_and_palette():
-    assert ("Playtest Board", "/playtest") in NAV_ITEMS
-    assert any(path == "/playtest" for _label, path, _desc in PALETTE_ROUTES)
-
-    matches = filter_command_palette_routes("playtest")
-    assert any(path == "/playtest" for _label, path, _desc in matches)
-
-
-def test_deck_builder_playtest_launch_wiring_and_helpers():
-    assert build_playtest_navigation_url(None) == "/playtest"
-    assert build_playtest_navigation_url("Blue-Eyes", "main") == "/playtest?p1=Blue-Eyes&p1_group=main"
-    assert build_playtest_navigation_url("My Deck", "meta") == "/playtest?p1=My+Deck&p1_group=meta"
-
-    # Verify DeckBuilderPage.open_in_playtest navigates with active deck as P1
-    dummy = object.__new__(DeckBuilderPage)
-    dummy.state = {"current_deck_name": "Tenpai", "current_deck_group": "competitive"}
-    with patch("src.ui.deck_builder.ui.navigate.to") as nav_mock:
-        dummy.open_in_playtest()
-        nav_mock.assert_called_once_with("/playtest?p1=Tenpai&p1_group=competitive")
-
-    # Deck key helpers & initial deck resolution
-    k = encode_deck_key("meta", "Tenpai.ydk")
-    assert decode_deck_key(k) == ("meta", "Tenpai.ydk")
-    available = [
-        encode_deck_key("main", "Blue-Eyes.ydk"),
-        encode_deck_key("meta", "Tenpai.ydk"),
-    ]
-    available_tuples = [(key, *decode_deck_key(key)) for key in available]
-    assert _resolve_initial_deck_key(available_tuples, "Tenpai", "meta") == k
-    assert _resolve_initial_deck_key(available_tuples, "Blue-Eyes", None) == available[0]
-
-    # Shortcut JS includes strict input-focus guard
-    assert "INPUT" in PLAYTEST_SHORTCUT_JS
-    assert "TEXTAREA" in PLAYTEST_SHORTCUT_JS
-    assert "SELECT" in PLAYTEST_SHORTCUT_JS
-    assert "isContentEditable" in PLAYTEST_SHORTCUT_JS
-
-
 # ---------------------------------------------------------------------------
 # Round 1 review regression tests (R1-01, R1-02, R1-03)
 # ---------------------------------------------------------------------------
@@ -486,68 +436,6 @@ def test_r1_01_cannot_attach_material_to_token_and_remove_token_preserves_overla
     assert engine.state.players["p1"].mmz[0] is None
     assert any(c.instance_id == real_card.instance_id for c in engine.state.players["p1"].gy)
     assert engine.find_card(real_card.instance_id) is not None
-
-
-def test_r1_02_face_down_and_hidden_cards_do_not_leak_card_name():
-    p1 = _sample_deck("SecretCards", main_start=1000, main_count=6, extra_count=0)
-    engine = PlaytestEngine()
-    engine.start_duel(p1, seed=13, opening_hand=5, card_metadata=_sample_metadata())
-
-    hand_card = engine.state.players["p1"].hand[0]
-    secret_name = hand_card.name
-
-    # Visible face-up card exposes its name
-    assert card_tile_accessible_label(hand_card, hide_face=False) == secret_name
-
-    # Hidden opponent hand card must not leak name
-    hidden_label = card_tile_accessible_label(hand_card, hide_face=True)
-    assert hidden_label == "Hidden card"
-    assert secret_name not in hidden_label
-
-    # Face-down card on field must not leak name
-    engine.move_card(hand_card.instance_id, "p1", Zone.STZ, target_slot=0, face_down=True)
-    fd_label = card_tile_accessible_label(hand_card, hide_face=False)
-    assert fd_label == "Face-down card"
-    assert secret_name not in fd_label
-
-
-def test_r1_03_excavate_sequential_resolution_keeps_remaining_cards():
-    p1 = _sample_deck("ExcavateSeq", main_start=1000, main_count=10, extra_count=0)
-    page = PlaytestPage()
-    page.engine.start_duel(p1, seed=14, opening_hand=5, reshuffle=False)
-    page.duel_started = True
-    page.refresh_all = lambda: None  # avoid NiceGUI client context
-
-    page.excavate_top("p1", 3)
-    assert len(page.excavated_cards) == 3
-    c1, c2, c3 = page.excavated_cards
-
-    # Move 1st excavated card to Hand -> 2nd and 3rd remain actionable
-    assert page._safe_action(page.engine.move_card, c1.instance_id, "p1", Zone.HAND) is True
-    assert [c.instance_id for c in page.excavated_cards] == [c2.instance_id, c3.instance_id]
-
-    # Move 2nd excavated card to Deck Bottom -> only 3rd remains
-    assert page._safe_action(
-        page.engine.move_card, c2.instance_id, "p1", Zone.MAIN_DECK, deck_position="bottom"
-    ) is True
-    assert [c.instance_id for c in page.excavated_cards] == [c3.instance_id]
-
-    # Move 3rd excavated card to GY -> excavated list clears cleanly
-    assert page._safe_action(page.engine.move_card, c3.instance_id, "p1", Zone.GY) is True
-    assert page.excavated_cards == []
-    assert page.excavated_player is None
-
-    # Shuffle and undo also clear excavated list
-    page.excavate_top("p1", 2)
-    assert len(page.excavated_cards) == 2
-    assert page._safe_action(page.engine.shuffle_deck, "p1") is True
-    assert page.excavated_cards == []
-
-    page.excavate_top("p1", 2)
-    assert len(page.excavated_cards) == 2
-    assert page._do_undo() is True
-    assert page.excavated_cards == []
-
 
 
 # ---------------------------------------------------------------------------
@@ -725,102 +613,3 @@ def test_serialize_playtest_state_strict_opponent_hidden_masking(tmp_path):
     assert state_p2["players"]["p1"]["stz"][0]["peek"] is None
     assert state_p2["players"]["p1"]["stz"][0]["img"] is None
     assert state_p2["players"]["p2"]["stz"][0]["peek"]["name"] == "P2 Spell 2000"
-
-
-def test_visual_board_action_dispatcher_drag_drop_and_all_actions():
-    p1 = _sample_deck("ActionHero", main_start=1000, main_count=12, extra_count=2)
-    p2 = _sample_deck("ActionRival", main_start=2000, main_count=12, extra_count=2)
-    page = PlaytestPage()
-    page.api_card_map = _sample_metadata()
-    page.engine.start_duel(p1, p2, seed=22, opening_hand=5, reshuffle=False, card_metadata=page.api_card_map)
-    page.duel_started = True
-    page.refresh_all = lambda: setattr(page, "last_serialized_state", page.build_view_payload())
-
-    c0 = page.engine.state.players["p1"].hand[0]
-    c1 = page.engine.state.players["p1"].hand[1]
-    ex0 = page.engine.state.players["p1"].extra_deck[0]
-
-    # Drag-drop move to MMZ slot 2 in DEF
-    assert page.handle_board_action({
-        "action": "move",
-        "instance_id": c0.instance_id,
-        "target_player": "p1",
-        "target_zone": "MMZ",
-        "target_slot": 2,
-        "position": "DEF",
-    }) is True
-    assert page.engine.state.players["p1"].mmz[2].instance_id == c0.instance_id
-    assert page.engine.state.players["p1"].mmz[2].position == Position.DEF
-
-    # Extra Deck -> EMZ 0
-    assert page.handle_board_action({
-        "action": "move",
-        "instance_id": ex0.instance_id,
-        "target_player": "p1",
-        "target_zone": "EMZ",
-        "target_slot": 0,
-    }) is True
-    assert page.engine.state.emz[0].instance_id == ex0.instance_id
-
-    # Attach Xyz material & detach
-    assert page.handle_board_action({
-        "action": "attach_material",
-        "source_id": c1.instance_id,
-        "target_xyz_id": ex0.instance_id,
-    }) is True
-    assert len(ex0.attached_xyz) == 1
-    assert page.handle_board_action({
-        "action": "detach_material",
-        "material_id": c1.instance_id,
-        "target_zone": "GY",
-    }) is True
-    assert len(ex0.attached_xyz) == 0
-    assert page.engine.state.players["p1"].gy[0].instance_id == c1.instance_id
-
-    # Flip, position, counters, token spawn & remove
-    assert page.handle_board_action({"action": "toggle_face_down", "instance_id": c0.instance_id}) is True
-    assert c0.face_down is True
-    assert page.handle_board_action({"action": "set_position", "instance_id": c0.instance_id, "position": "ATK"}) is True
-    assert c0.position == Position.ATK and c0.face_down is False
-    assert page.handle_board_action({"action": "adjust_counters", "instance_id": c0.instance_id, "delta": 2}) is True
-    assert c0.total_counters == 2
-
-    assert page.handle_board_action({"action": "spawn_token", "player": "p1", "name": "VisToken", "atk": 500, "def_": 500}) is True
-    tok = next(c for c in page.engine.state.players["p1"].mmz if c and c.is_token)
-    assert page.handle_board_action({"action": "remove_token", "instance_id": tok.instance_id}) is True
-    assert page.engine.find_card(tok.instance_id) is None
-
-    # LP delta & halve, phases & turns, draw/mill/excavate/shuffle, coin/die, undo/redo
-    assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": -1000, "mode": "delta"}) is True
-    assert page.engine.state.players["p1"].lp == 7000
-    assert page.handle_board_action({"action": "adjust_lp", "player": "p1", "delta": 0, "mode": "halve"}) is True
-    assert page.engine.state.players["p1"].lp == 3500
-    assert page.handle_board_action({"action": "set_phase", "phase": "MP1"}) is True
-    assert page.engine.state.phase == Phase.MP1
-    assert page.handle_board_action({"action": "next_turn"}) is True
-    assert page.engine.state.turn == 2 and page.engine.state.active_player == "p2"
-    assert page.handle_board_action({"action": "draw", "player": "p1", "count": 1}) is True
-    assert page.handle_board_action({"action": "mill", "player": "p1", "count": 1}) is True
-    assert page.handle_board_action({"action": "excavate", "player": "p1", "count": 3}) is True
-    assert len(page.excavated_cards) == 3
-    assert page.handle_board_action({"action": "shuffle", "player": "p1"}) is True
-    assert page.excavated_cards == []
-    assert page.handle_board_action({"action": "flip_coin"}) is True
-    assert page.engine.state.last_coin in ("HEADS", "TAILS")
-    assert page.handle_board_action({"action": "roll_die"}) is True
-    assert 1 <= page.engine.state.last_die <= 6
-    assert page.handle_board_action({"action": "undo"}) is True
-    assert page.handle_board_action({"action": "redo"}) is True
-    assert page.handle_board_action({"action": "clear_log"}) is True
-    assert page.engine.state.log == []
-
-
-def test_visual_board_assets_xss_svg_and_controls():
-    assert "function escapeHtml(" in PLAYTEST_BOARD_JS
-    assert "<svg viewBox=" in PLAYTEST_BOARD_JS
-    assert "dragstart" in PLAYTEST_BOARD_JS
-    assert "dragover" in PLAYTEST_BOARD_JS
-    assert "drop" in PLAYTEST_BOARD_JS
-    assert "oy-vp-modal-search-input" in PLAYTEST_BOARD_JS
-    assert "rotate(-90deg)" in PLAYTEST_BOARD_CSS
-    assert "--fan-rot" in PLAYTEST_BOARD_CSS

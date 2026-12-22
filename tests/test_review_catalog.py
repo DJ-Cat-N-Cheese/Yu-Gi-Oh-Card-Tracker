@@ -86,34 +86,3 @@ def test_mismatched_title_and_code_show_both_whole_owners_for_explicit_choice():
     assert item.model_dump() == before
     item.raw_metadata["hybrid"]["localized"] = {"language": "DE"}
     assert review_options(item, cache) == []
-
-
-def test_saved_preview_can_use_same_live_variant_for_review_and_resolution(monkeypatch):
-    import pytest
-    from src.services.review_queue import _check_finish_choice
-    from src.services.ygo_api import ygo_service
-    from src.ui.components.uncertainty_review import _ScanChoice
-
-    cid, code, name = 21501961, "BLGG-EN047", "Pair Bear Scare!!"
-    row = dict(set_code=code, image_id=cid, rarity="New", variant_id="saved")
-    item = scan(cid, name, codes=[code], finish=dict(card_id=cid, set_code=code, printings=[row]))
-    item.set_code = code
-    item.edition, item.first_edition = "1st Edition", True
-    item.field_confidences["edition"] = 0.96
-    before = item.model_dump()
-    live = printing(code, "saved", cid)
-    live.set_rarity = "Ultra Rare"
-    cache = {"en": [card(live, cid=cid, name=name)]}
-    monkeypatch.setattr(ygo_service, "_cards_cache", cache)
-    choice = _ScanChoice(item)
-    assert choice.row["rarity"] == "Ultra Rare"
-    assert choice.edition == "1st Edition"
-    _check_finish_choice(item, choice.payload())
-    assert item.model_dump() == before
-    for changed in [printing(code, "saved", cid + 1), printing(code, "other", cid)]:
-        cache["en"] = [card(changed, cid=cid, name=name)]
-        assert not _ScanChoice(item).rows
-        with pytest.raises(ValueError):
-            _check_finish_choice(item, choice.payload())
-    cache["en"] = [card(live, printing(code, "saved", cid), cid=cid, name=name)]
-    assert not _ScanChoice(item).rows  # conflicting live labels

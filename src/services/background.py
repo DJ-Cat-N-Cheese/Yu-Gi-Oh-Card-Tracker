@@ -5,13 +5,14 @@ A service registers itself where it is defined, once, when its module is importe
     background.register("scan worker", worker.start, worker.stop)
 
 ``src.web.app`` starts them in this order once the data is ready, and stops them in the opposite order when every
-request has ended, before the last edits and the history are written. ``start`` and ``stop`` may be ``async``;
+request has ended, before the history is written. ``start`` and ``stop`` may be ``async``;
 others run in a thread. ``start`` returns soon: the work itself belongs into a thread or task of the service.
 ``stop`` returns when nothing of it is saved any more. If one fails, that is logged and the others still run.
 """
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 from typing import Any, Callable, Dict, NamedTuple, Optional
@@ -46,6 +47,10 @@ async def run(name: str, step: Step) -> None:
             await io_bound(step)
     except Exception:
         logger.exception("Step failed: %s", name)
+    except asyncio.CancelledError:
+        if asyncio.current_task().cancelling():
+            raise
+        logger.exception("Step was cancelled: %s", name)  # something it waited for, not the server
 
 
 async def start_all() -> None:

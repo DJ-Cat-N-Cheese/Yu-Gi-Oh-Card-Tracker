@@ -72,6 +72,10 @@ def main() -> None:
 
         write_demo_data(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
         _picture_from_yugipedia(Path(folder) / "data", 1290, "FictionalCard-DS10-EN-R-1E.png")
+        if os.environ.get("DEMO_ART"):  # for the pictures in docs/
+            from demo_art import draw_all
+
+            draw_all(Path(folder) / "data", int(os.environ.get("DEMO_CARDS", "300")))
         from werkzeug.security import generate_password_hash
 
         from src.core.config import config_manager

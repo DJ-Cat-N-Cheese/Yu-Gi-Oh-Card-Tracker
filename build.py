@@ -1,5 +1,7 @@
 import logging
 import os
+import re
+import shutil
 import subprocess
 import sys
 from importlib import metadata
@@ -46,6 +48,34 @@ PyInstaller.__main__.run([
     '--clean',
     '--noconfirm',
 ])
+
+
+def give_python_its_own_openssl(folder: Path) -> None:
+    """OpenCV brings an OpenSSL under the same file name, often older than Python's, and PyInstaller uses that one for
+    both: the app then ends at the start with "Symbol not found". OpenCV keeps its own beside itself."""
+    import _ssl
+
+    if not hasattr(_ssl, "__file__"):
+        return  # built into Python
+    linked = subprocess.run(["otool", "-L", _ssl.__file__], check=True, capture_output=True, text=True).stdout
+    libraries = [Path(name) for name in re.findall(r"^\s+(/\S+/lib(?:ssl|crypto)\.\S*dylib) ", linked, re.M)]
+    for library in libraries:
+        packed = folder / library.name
+        if not packed.is_symlink():
+            continue
+        packed.unlink()
+        shutil.copy(library.resolve(), packed)
+        packed.chmod(0o755)
+        needs = subprocess.run(["otool", "-L", str(packed)], check=True, capture_output=True, text=True).stdout
+        renamed = [part for name in re.findall(r"^\s+(/\S+/lib(?:ssl|crypto)\.\S*dylib) ", needs, re.M)
+                   for part in ("-change", name, f"@rpath/{Path(name).name}")]
+        subprocess.run(["install_name_tool", "-id", f"@rpath/{packed.name}", *renamed, str(packed)], check=True)
+        subprocess.run(["codesign", "--force", "--sign", "-", str(packed)], check=True)
+        logger.info("%s is the one of Python", packed.name)
+
+
+if sys.platform == "darwin":
+    give_python_its_own_openssl(Path("dist/OpenYuGi/_internal"))
 logger.info('PyInstaller build completed successfully')
 if check_licenses():
     sys.exit('THIRD-PARTY.txt does not name every part under the GPL or LGPL in this build. Complete it before you give the build to anybody.')

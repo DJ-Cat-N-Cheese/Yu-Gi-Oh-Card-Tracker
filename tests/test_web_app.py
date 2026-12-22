@@ -30,11 +30,10 @@ JPEG = b"\xff\xd8\xff" + b"picture"
 
 def test_the_server_does_not_import_nicegui():
     mentions = re.compile(r"^\s*(import nicegui|from nicegui|from src\.ui|import src\.ui)", re.M)
-    files = [ROOT / "main.py", ROOT / "build.py", *(ROOT / "src").rglob("*.py")]
-    offenders = [str(f.relative_to(ROOT)) for f in files
-                 if not f.is_relative_to(ROOT / "src" / "ui") and mentions.search(f.read_text(encoding="utf-8"))]
-    assert offenders == []
-    assert "nicegui" not in (ROOT / "requirements.txt").read_text(encoding="utf-8")
+    files = [ROOT / "main.py", ROOT / "build.py", *(ROOT / "src").rglob("*.py"), *(ROOT / "tests").rglob("*.py")]
+    assert [str(f.relative_to(ROOT)) for f in files if mentions.search(f.read_text(encoding="utf-8"))] == []
+    for name in ("requirements.txt", "requirements-test.txt"):
+        assert "nicegui" not in (ROOT / name).read_text(encoding="utf-8")
 
 
 def test_the_server_runs_where_nicegui_is_not_installed(tmp_path):
@@ -42,12 +41,11 @@ def test_the_server_runs_where_nicegui_is_not_installed(tmp_path):
             "from fastapi.testclient import TestClient\n"
             "import main\n"
             "with TestClient(main.app) as client:\n"
-            "    print(client.get('/api/v1/session').json())\n"
-            "print(sorted(name for name in sys.modules if name.startswith('src.ui')))\n")
+            "    print(client.get('/api/v1/session').json())\n")
     result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, capture_output=True, text=True, timeout=120,
                             env={**os.environ, "PYTHONPATH": str(ROOT), "OPENYUGI_OVERLAY_MIGRATION": "defer"})
     assert result.returncode == 0, result.stderr
-    assert result.stdout.splitlines()[-2:] == ["{'signed_in': False, 'username': None, 'default_password': False, 'live': None}", "[]"]
+    assert result.stdout.splitlines()[-1] == "{'signed_in': False, 'username': None, 'default_password': False, 'live': None}"
 
 
 # --------------------------------------------------------------------------- start, stop, options

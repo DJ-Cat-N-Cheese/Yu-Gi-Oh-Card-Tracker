@@ -1,6 +1,5 @@
 """What the questions about scanned cards know of a set code and its rarities."""
 from types import SimpleNamespace as NS
-from unittest.mock import Mock
 
 import pytest
 
@@ -41,16 +40,3 @@ def test_a_missing_rarity_is_filled_only_when_the_catalog_has_one_answer():
 
     assert rarity(variant("Rare")) == "Rare" and kept["printings"][0]["rarity"] == "New"
     assert rarity(variant("Rare"), variant("Common")) == rarity(variant("Rare", image=2)) == rarity(variant("New")) == "New"
-
-
-def test_another_code_asks_for_language_and_edition_again():
-    from src.ui.components.uncertainty_review import UncertaintyReviewPanel
-
-    panel = UncertaintyReviewPanel.__new__(UncertaintyReviewPanel)
-    panel._confirm_printing, panel.override_set_code = True, "BOX1-SP123"
-    panel.override_first_ed, panel.override_language = False, "ES"
-    panel._review_language, panel._review_edition = Mock(), Mock()
-    panel._edit_print_field("override_set_code", "BOX1-DE123")
-    panel._review_language.set_value.assert_called_once_with("Unknown")
-    panel._review_edition.set_value.assert_called_once_with(None)
-    assert panel.override_language == "Unknown" and panel.override_first_ed is None

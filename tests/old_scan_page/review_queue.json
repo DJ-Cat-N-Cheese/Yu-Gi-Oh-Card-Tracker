@@ -1,0 +1,295 @@
+{
+  "version": 1,
+  "items": [
+    {
+      "id": "e64c74485fef",
+      "source": "scan",
+      "source_detail": "live_scan",
+      "reason": "ambiguous_variant",
+      "reason_detail": "Several printings fit",
+      "status": "pending",
+      "created_at": 1797947969.240237,
+      "card_id": 1003,
+      "name": "Crimson Dragon 3",
+      "set_code": "DS13-EN003",
+      "language": "EN",
+      "edition": "Unlimited",
+      "first_edition": false,
+      "condition": "Near Mint",
+      "storage_location": null,
+      "quantity": 1,
+      "overall_confidence": 0.6,
+      "field_confidences": {
+        "language": 0.9,
+        "edition": 0.2
+      },
+      "rarity_candidates": [],
+      "candidates": [
+        {
+          "card_id": 1003,
+          "name": "Crimson Dragon 3",
+          "set_code": "DS13-EN003",
+          "rarity": "Ultra Rare",
+          "language": "EN",
+          "edition": "Unlimited",
+          "first_edition": false,
+          "variant_id": "v3-0",
+          "image_id": 1003,
+          "confidence": 0.7,
+          "reason_note": "",
+          "condition": "Near Mint",
+          "storage_location": null
+        },
+        {
+          "card_id": 1003,
+          "name": "Crimson Dragon 3",
+          "set_code": "DS18-EN003",
+          "rarity": "Secret Rare",
+          "language": "EN",
+          "edition": "Unlimited",
+          "first_edition": false,
+          "variant_id": "v3-1",
+          "image_id": 1003,
+          "confidence": 0.7,
+          "reason_note": "",
+          "condition": "Near Mint",
+          "storage_location": null
+        }
+      ],
+      "thumbnail_path": null,
+      "frame_digest": "5b9e3cbc6ce5a47b10b4cbcaf5226be1187049103cf1f330cb16209d7f8dc282",
+      "raw_metadata": {},
+      "resolution": null
+    },
+    {
+      "id": "b57974e0d90a",
+      "source": "scan",
+      "source_detail": "",
+      "reason": "ambiguous_rarity",
+      "reason_detail": "The rarity is not clear",
+      "status": "pending",
+      "created_at": 1797947969.252734,
+      "card_id": 1004,
+      "name": "Hollow Dragon 4",
+      "set_code": "DS14-EN004",
+      "language": "EN",
+      "edition": "Unlimited",
+      "first_edition": false,
+      "condition": "Near Mint",
+      "storage_location": null,
+      "quantity": 1,
+      "overall_confidence": 0.6,
+      "field_confidences": {
+        "language": 0.9
+      },
+      "rarity_candidates": [],
+      "candidates": [
+        {
+          "card_id": 1004,
+          "name": "Hollow Dragon 4",
+          "set_code": "DS14-EN004",
+          "rarity": "2",
+          "language": "EN",
+          "edition": "Unlimited",
+          "first_edition": false,
+          "variant_id": "ed12d899fea3edec3cb91230dbdf3d52",
+          "image_id": 1004,
+          "confidence": 0.7,
+          "reason_note": "",
+          "condition": "Near Mint",
+          "storage_location": null
+        }
+      ],
+      "thumbnail_path": null,
+      "frame_digest": null,
+      "raw_metadata": {},
+      "resolution": null
+    },
+    {
+      "id": "b3d0c6f75a46",
+      "source": "scan",
+      "source_detail": "",
+      "reason": "low_confidence",
+      "reason_detail": "Nothing could be read",
+      "status": "pending",
+      "created_at": 1797947969.263712,
+      "card_id": null,
+      "name": "Unknown Card",
+      "set_code": null,
+      "language": "EN",
+      "edition": "Unlimited",
+      "first_edition": false,
+      "condition": "Near Mint",
+      "storage_location": null,
+      "quantity": 1,
+      "overall_confidence": 0.0,
+      "field_confidences": {},
+      "rarity_candidates": [],
+      "candidates": [],
+      "thumbnail_path": null,
+      "frame_digest": null,
+      "raw_metadata": {},
+      "resolution": null
+    },
+    {
+      "id": "fe944a942447",
+      "source": "scan",
+      "source_detail": "",
+      "reason": "low_confidence",
+      "reason_detail": "",
+      "status": "skipped",
+      "created_at": 1797947969.272457,
+      "card_id": 1006,
+      "name": "Frozen Dragon 6",
+      "set_code": "DS16-EN006",
+      "language": "EN",
+      "edition": "Unlimited",
+      "first_edition": false,
+      "condition": "Near Mint",
+      "storage_location": null,
+      "quantity": 2,
+      "overall_confidence": 0.6,
+      "field_confidences": {},
+      "rarity_candidates": [],
+      "candidates": [
+        {
+          "card_id": 1006,
+          "name": "Frozen Dragon 6",
+          "set_code": "DS16-EN006",
+          "rarity": "Common",
+          "language": "EN",
+          "edition": "Unlimited",
+          "first_edition": false,
+          "variant_id": "v6-0",
+          "image_id": 1006,
+          "confidence": 0.7,
+          "reason_note": "",
+          "condition": "Near Mint",
+          "storage_location": null
+        }
+      ],
+      "thumbnail_path": null,
+      "frame_digest": null,
+      "raw_metadata": {},
+      "resolution": null
+    },
+    {
+      "id": "44229cfbe58a",
+      "source": "scan",
+      "source_detail": "",
+      "reason": "low_confidence",
+      "reason_detail": "",
+      "status": "discarded",
+      "created_at": 1797947969.282374,
+      "card_id": 1007,
+      "name": "Gilded Dragon 7",
+      "set_code": "DS17-EN007",
+      "language": "EN",
+      "edition": "Unlimited",
+      "first_edition": false,
+      "condition": "Near Mint",
+      "storage_location": null,
+      "quantity": 1,
+      "overall_confidence": 0.6,
+      "field_confidences": {},
+      "rarity_candidates": [],
+      "candidates": [
+        {
+          "card_id": 1007,
+          "name": "Gilded Dragon 7",
+          "set_code": "DS17-EN007",
+          "rarity": "Rare",
+          "language": "EN",
+          "edition": "Unlimited",
+          "first_edition": false,
+          "variant_id": "v7-0",
+          "image_id": 1007,
+          "confidence": 0.7,
+          "reason_note": "",
+          "condition": "Near Mint",
+          "storage_location": null
+        }
+      ],
+      "thumbnail_path": null,
+      "frame_digest": null,
+      "raw_metadata": {},
+      "resolution": null
+    },
+    {
+      "id": "e67b539d1f43",
+      "source": "import",
+      "source_detail": "",
+      "reason": "ambiguous_rarity",
+      "reason_detail": "",
+      "status": "pending",
+      "created_at": 1797947969.293673,
+      "card_id": 1008,
+      "name": "Ashen Dragon 8",
+      "set_code": "DS18-EN008",
+      "language": "EN",
+      "edition": "Unlimited",
+      "first_edition": false,
+      "condition": "Near Mint",
+      "storage_location": null,
+      "quantity": 3,
+      "overall_confidence": 0.6,
+      "field_confidences": {},
+      "rarity_candidates": [
+        "Super Rare",
+        "Secret Rare"
+      ],
+      "candidates": [
+        {
+          "card_id": 1008,
+          "name": "Ashen Dragon 8",
+          "set_code": "DS18-EN008",
+          "rarity": "Super Rare",
+          "language": "EN",
+          "edition": "Unlimited",
+          "first_edition": false,
+          "variant_id": "v8-0",
+          "image_id": 1008,
+          "confidence": 0.7,
+          "reason_note": "",
+          "condition": "Near Mint",
+          "storage_location": null
+        }
+      ],
+      "thumbnail_path": null,
+      "frame_digest": null,
+      "raw_metadata": {},
+      "resolution": null
+    }
+  ],
+  "undo_stack": [
+    {
+      "undo_id": "637b3baad0",
+      "action": "skip",
+      "timestamp": 1797947969.281527,
+      "description": "Skipped Frozen Dragon 6",
+      "previous_states": [
+        {
+          "item_id": "fe944a942447",
+          "status": "pending",
+          "resolution": null
+        }
+      ],
+      "added_resolutions": []
+    },
+    {
+      "undo_id": "2f145b0423",
+      "action": "discard",
+      "timestamp": 1797947969.2897239,
+      "description": "Discarded Gilded Dragon 7",
+      "previous_states": [
+        {
+          "item_id": "44229cfbe58a",
+          "status": "pending",
+          "resolution": null
+        }
+      ],
+      "added_resolutions": []
+    }
+  ],
+  "updated_at": 1797947969.294538
+}

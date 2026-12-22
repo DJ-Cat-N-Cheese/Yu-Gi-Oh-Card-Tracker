@@ -13,7 +13,6 @@ from typing import Any, Optional
 import uvicorn
 from starlette.types import ASGIApp
 
-from src.services import collection_autosave
 from src.web import live, shutdown
 from src.web.shutdown import running_requests
 
@@ -59,7 +58,6 @@ class GracefulServer(uvicorn.Server):
     def _stop_at_once(self) -> None:
         """Whoever asks twice does not want to wait. A thread that is still saving would hold up a normal exit."""
         lost = [str(request) for request in running_requests.must_finish()]
-        lost += [f"edits of {name}" for name in collection_autosave.unsaved_files()]
         logger.error("Stopped at once. %s", f"Not finished, probably lost: {', '.join(lost)}" if lost
                      else "Nothing was being changed")
         logging.shutdown()

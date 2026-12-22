@@ -1,7 +1,6 @@
-import asyncio
 import json
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -25,8 +24,6 @@ from src.services.storage import (
     format_binder_position,
     parse_binder_position,
 )
-from tests.mock_imports import import_with_module_mocks
-from tests.page_env import make, owned, pages, stacks  # noqa: F401
 
 
 def _build_large_synthetic_catalog(n_extra: int = 13500):
@@ -421,99 +418,6 @@ def test_storage_positioning_move_rename_and_safe_delete():
     assert format_binder_position(3, 5) == "P3-S5"
 
 
-def test_consolidated_view_filter_storage():
-    mock_ui = MagicMock()
-    collection_module = import_with_module_mocks(
-        "src.ui.collection",
-        {"nicegui": mock_ui, "nicegui.ui": mock_ui},
-    )
-
-    with patch.object(collection_module, "persistence") as mock_pers, \
-         patch.object(collection_module, "config_manager") as mock_cfg:
-        mock_pers.list_collections.return_value = []
-        mock_pers.load_ui_state.return_value = {}
-        mock_cfg.get_language.return_value = "en"
-
-        page = collection_module.CollectionPage()
-        page.render_card_display = MagicMock()
-        page.render_card_display.refresh = MagicMock()
-
-        async def _noop():
-            return None
-
-        page.prepare_current_page_images = MagicMock(side_effect=_noop)
-
-        c1 = ApiCard(id=1, name="Card In Binder", type="Normal Monster", frameType="normal", desc="...")
-        c2 = ApiCard(id=2, name="Card In Box", type="Normal Monster", frameType="normal", desc="...")
-        c3 = ApiCard(id=3, name="Card Unassigned", type="Normal Monster", frameType="normal", desc="...")
-        c4 = ApiCard(id=4, name="Card Unowned", type="Normal Monster", frameType="normal", desc="...")
-
-        owned_details = {
-            1: CollectionCard(
-                card_id=1,
-                name="Card In Binder",
-                variants=[
-                    CollectionVariant(
-                        variant_id="v1",
-                        set_code="TST-EN001",
-                        rarity="Common",
-                        entries=[
-                            CollectionEntry(quantity=2, storage_location="Trade Binder", storage_position="P1-S1"),
-                            CollectionEntry(quantity=1, storage_location="Bulk Box"),
-                        ],
-                    )
-                ],
-            ),
-            2: CollectionCard(
-                card_id=2,
-                name="Card In Box",
-                variants=[
-                    CollectionVariant(
-                        variant_id="v2",
-                        set_code="TST-EN002",
-                        rarity="Common",
-                        entries=[CollectionEntry(quantity=3, storage_location="Bulk Box")],
-                    )
-                ],
-            ),
-            3: CollectionCard(
-                card_id=3,
-                name="Card Unassigned",
-                variants=[
-                    CollectionVariant(
-                        variant_id="v3",
-                        set_code="TST-EN003",
-                        rarity="Common",
-                        entries=[CollectionEntry(quantity=1, storage_location=None)],
-                    )
-                ],
-            ),
-        }
-
-        page.state["view_scope"] = "consolidated"
-        page.state["filter_card_type"] = []
-        page.state["cards_consolidated"] = collection_module.build_consolidated_vms([c1, c2, c3, c4], owned_details)
-
-        # Filter to Trade Binder only: should match only c1 with visible quantity 2 (not 3)
-        page.state["filter_storage"] = ["Trade Binder"]
-        asyncio.run(page.apply_filters())
-        filtered = page.state["filtered_items"]
-        assert [vm.api_card.id for vm in filtered] == [1]
-        assert filtered[0].owned_quantity == 2
-
-        # Filter to Bulk Box only: should match c1 (qty 1) and c2 (qty 3)
-        page.state["filter_storage"] = ["Bulk Box"]
-        asyncio.run(page.apply_filters())
-        filtered = page.state["filtered_items"]
-        assert sorted((vm.api_card.id, vm.owned_quantity) for vm in filtered) == [(1, 1), (2, 3)]
-
-        # Filter to 'None' (Unassigned): should match only c3
-        page.state["filter_storage"] = ["None"]
-        asyncio.run(page.apply_filters())
-        filtered = page.state["filtered_items"]
-        assert [vm.api_card.id for vm in filtered] == [3]
-
-
 def test_build_deck_pull_list_grouped_and_missing():
     bewd_api = ApiCard(
         id=89631139,
@@ -623,27 +527,3 @@ def test_build_deck_pull_list_grouped_and_missing():
     assert simple_pull.total_cards_owned == 1
     assert simple_pull.total_cards_missing == 1
     assert simple_pull.missing_cards[0].card_name == "Card #99999999"
-
-
-def test_storage_page_right_click_and_undo_preserves_storage_position(pages):
-    """R1-01: Right-clicking a specific slotted stack removes that exact stack in UI & backend, and Undo restores its slot."""
-    slots = [{"quantity": 1, "storage_location": "Trade Binder", "storage_position": p} for p in ("P1-S1", "P2-S4")]
-    pages.pm.save_collection(make("Binder Test", owned(1, *slots), storages=["Trade Binder"]), "binder.json")
-
-    def positions(col):
-        return sorted(e.storage_position for e in stacks(col) if e.storage_location == "Trade Binder")
-
-    async def go():
-        page = (await pages.open("storage", "binder.json")).page
-        page.state.update(view="detail", in_storage_only=True,
-                          current_storage={"name": "Trade Binder", "type": "Box"})
-        await page.load_detail_rows()
-        clicked = next(r for r in page.state["rows"] if r.storage_position == "P2-S4")
-        await page.handle_right_click(None, clicked)
-        assert positions(page.state["current_collection"]) == ["P1-S1"]
-        assert [r.storage_position for r in page.state["rows"]] == ["P1-S1"]
-        await page.undo_last_action()
-        assert positions(page.state["current_collection"]) == ["P1-S1", "P2-S4"] == positions(pages.on_disk("binder.json"))
-        assert sorted(r.storage_position for r in page.state["rows"]) == ["P1-S1", "P2-S4"]
-
-    asyncio.run(go())

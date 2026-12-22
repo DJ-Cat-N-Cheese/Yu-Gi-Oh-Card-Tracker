@@ -3,6 +3,10 @@
 The app fetches public data by itself, in the background, one job at a time. Nothing has to be started by
 hand. Old data stays in use whenever a download fails.
 
+![Updates](images/updates.jpg)
+
+**System → Updates** shows what is current, asks when sources disagree, and has a part **Do it by hand**.
+
 | Job | Source | When | Where |
 | --- | --- | --- | --- |
 | Cardmarket prices (EUR) | Cardmarket's public price guide and product files | Once a night: between 04:00 and 04:45 German time (each installation has its own minute), then hourly until the new file is there. The two product lists only together with a new price file | `data/prices/raw/cardmarket/<date>.json.gz` |

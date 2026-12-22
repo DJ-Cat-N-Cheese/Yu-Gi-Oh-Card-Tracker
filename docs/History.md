@@ -4,6 +4,10 @@ OpenYuGi keeps an append-only history of every change to your data: who made it,
 which channel, what it looked like before and after, and which other changes belong to the
 same operation. Entries are never edited or deleted. An undo is recorded as a new entry.
 
+![History](images/history.jpg)
+
+**History** shows the changes as a readable list with **Undo**. **Full log** has every entry, with filters.
+
 ## Where it is stored
 
 - `data/audit/YYYY-MM.jsonl`: one JSON object per line, one file per UTC month.
@@ -84,35 +88,24 @@ they mean the same copies: that is a conflict, never a guess. The one exception 
 twice, when both sides emptied the same stacks and the card looks exactly the same on both: it
 counts once.
 
-A page keeps the state of the collection or deck file it loaded. If the file changed before the
-page saves (for example a card added through the API while the collection page is open), the save
-applies only the page's own changes on top of the current file instead of overwriting it.
-Collections follow the rule above; two different values for the same field of a stack, a storage
-or the collection are a conflict as well. Decks merge per section by card counts.
-
-On a conflict nothing is saved, and the page lists the cards and details concerned with the number
-of copies on both sides. "Overwrite with mine" saves exactly those as the page shows them, all
-copies of the card included, and keeps the changes to everything else; if the file changed once
-more since the question, the page asks again. "Reload" drops the page's unsaved changes. If the
-file was renamed or deleted meanwhile, the save is refused (the old file is not recreated) and the
-page offers a reload. The history records what the save changed in the file.
+Whoever saves a whole collection or deck hands over the state it was loaded from. If the file
+changed meanwhile, only the caller's own changes are applied on top of it. Collections follow the
+rule above; two different values for the same field of a stack, a storage or the collection are a
+conflict as well. Decks merge per section by card counts. On a conflict nothing is saved. If the file
+was renamed or deleted meanwhile, the save is refused and the old file is not created again. The
+history records what the save changed in the file.
 
 A collection belongs to the file it was loaded from. `PersistenceManager.save_collection`
 refuses to write it to another file (`WrongCollectionFileError`, also with `force`); a wanted
 copy needs `save_as=True`, a new collection `create_collection`, which refuses a name that is
-taken. Pages save about two seconds after an edit (`src/services/collection_autosave.py`). The
-collection and its file are fixed when the save is scheduled; waiting edits are saved before the
-page switches to another collection, after its browser tab was closed, and when the app stops.
-If writing fails (for example a full disk), the page says that the change is not saved yet, and the
-save is repeated with a growing pause (5 seconds up to a minute) while the app runs and once more
-when it stops. If that fails too, the edits go to a recovery file next to the collection
-(`<collection file>.<time>.unsaved`, `src/services/unsaved_edits.py`), and every page offers them at
-the next start. So do edits whose conflict nobody has answered when the app stops ("Reload" drops
-them). The file is renamed to `...saving.unsaved` while its edits are saved; if the app dies in
-between, the page asks before saving them again, because added copies would count twice. A recovery
-file that cannot be read is shown with its name and stays until you discard it. All this cannot help
-if the recovery file cannot be written either, or if the app is killed or crashes while a change is
-not saved yet.
+taken. The web app saves every change at once, on the server, on top of the file as it is; if that
+fails, it says so and nothing was changed.
+Earlier versions saved some seconds after an edit. What they could not save (a full disk, an
+unanswered conflict) is in a recovery file next to the collection (`<collection file>.<time>.unsaved`,
+`src/services/unsaved_edits.py`), and the app offers it until it is saved or discarded. The file is
+renamed to `...saving.unsaved` while its edits are saved; if the app dies in between, you are asked
+before they are saved again, because added copies would count twice. A recovery file that cannot be
+read is shown with its name and stays until you discard it.
 API clients use `ETag` and `If-Match` instead (see `docs/API.md`).
 
 ## Undo
@@ -177,7 +170,7 @@ none does.
 ## Legacy changelogs
 
 Changes made before the audit log exist only in `data/changelogs/*.log` and
-`data/changelogs/decks/*.log`. **Settings → Backup & restore → Import legacy changelogs**,
+`data/changelogs/decks/*.log`. **Settings → Data**,
 `POST /api/v1/history/legacy-import` (admin) or `python -m src.cli history import-legacy`
 copies them into the history; a restore does it automatically. Every line becomes an entry with
 source `legacy`, the line's original timestamp, one correlation id per file and

@@ -1,24 +1,22 @@
 """A collection loaded from one file can never silently replace another file, and
 two writers of one file neither lose nor double cards."""
 
-import asyncio
 import threading
-from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from src.core.persistence import WrongCollectionFileError
 from src.core.save_merge import SaveConflictError
 from src.core.stack_cost import entry_cost
-from tests.page_env import copies, known_cost, make, owned, pages, shown, stacks  # noqa: F401
+from tests.collection_env import copies, known_cost, make, owned, env, stacks  # noqa: F401
 from tests.test_stack_cost import add
 
 
 @pytest.fixture
-def files(pages):  # noqa: F811
-    pages.pm.save_collection(make("A", owned(1, {"quantity": 1}), storages=["X", "Y"]), "a.json")
-    pages.pm.save_collection(make("B", owned(1, {"quantity": 9})), "b.json")
-    return pages
+def files(env):  # noqa: F811
+    env.pm.save_collection(make("A", owned(1, {"quantity": 1}), storages=["X", "Y"]), "a.json")
+    env.pm.save_collection(make("B", owned(1, {"quantity": 9})), "b.json")
+    return env
 
 
 @pytest.mark.parametrize("force", [False, True])
@@ -110,87 +108,3 @@ def test_purchases_in_two_tabs_add_up(files):
 
 
 # ------------------------------------------------------------------ import page
-
-
-def import_page(files):
-    from src.services.import_session import ImportSession
-    from src.services.review_queue import ReviewQueueService
-    from src.ui import import_tools
-    from tests.test_purchase_import_e2e import CSV, _sample_cards, _StubYgoService
-
-    page = import_tools.UnifiedImportController(
-        review_queue=ReviewQueueService(storage_path=str(files.tmp / "queue.json")))
-    page.session = ImportSession(_StubYgoService(_sample_cards()),
-                                 review_queue=ReviewQueueService(storage_path=str(files.tmp / "queue2.json")))
-    page.selected_collection = "a.json"
-    page.session.stage_input(CSV, filename="cards.csv", target_collection=files.pm.load_collection("a.json"))
-    page.order_meta = None
-    page.import_mode = "ADD"
-    return page
-
-
-def set_first(files, quantity):
-    """An edit made somewhere else."""
-    col = files.pm.load_collection("a.json")
-    next(c for c in col.cards if c.card_id == 1).variants[0].entries[0].quantity = quantity
-    files.pm.save_collection(col, "a.json")
-
-
-def test_undo_import_keeps_what_was_changed_since(files):
-    async def go():
-        page = import_page(files)
-        await page.commit_import()
-        assert copies(files.on_disk("a.json")) == 4
-        set_first(files, 6)
-        await page.undo_last_import()
-        assert ([c.card_id for c in files.on_disk("a.json").cards], copies(files.on_disk("a.json"))) == ([1], 6)
-        assert files.log.load_history("a.json") == []
-
-    asyncio.run(go())
-
-
-def test_undo_import_after_undo_last_takes_nothing_twice(files):
-    async def go():
-        page = import_page(files)
-        await page.commit_import()
-        await (await files.open("collection", "a.json")).undo()
-        assert copies(files.on_disk("a.json")) == 1
-        set_first(files, 5)
-        await page.undo_last_import()
-        assert copies(files.on_disk("a.json")) == 5 and "already taken back" in shown(files.ui)
-
-    asyncio.run(go())
-
-
-def test_an_import_never_goes_to_a_collection_selected_meanwhile(files, monkeypatch):
-    load = files.pm.load_collection
-    page = import_page(files)
-
-    def switch_while_loading(name):
-        page.selected_collection = "b.json"
-        return load(name)
-
-    with monkeypatch.context() as patched:
-        patched.setattr(files.pm, "load_collection", switch_while_loading)
-        asyncio.run(page.commit_import())
-    assert (copies(files.on_disk("a.json")), copies(files.on_disk("b.json"))) == (1, 9)
-    assert "nothing was imported" in shown(files.ui)
-
-
-def test_a_conflict_while_importing_offers_no_overwrite(files, monkeypatch):
-    """It would save the cards while the page still lists them: the next click adds them again."""
-    from src.ui import save_conflict
-
-    asked = []
-    monkeypatch.setattr(save_conflict, "_ask", lambda *_args, can_overwrite: asked.append(can_overwrite))
-    monkeypatch.setattr(files.pm, "save_collection", MagicMock(side_effect=SaveConflictError("a.json", ["x"])))
-
-    async def go():
-        importing = import_page(files)
-        waiting = len(importing.session.get_committable_items())
-        await importing.commit_import()
-        assert asked == [False]
-        assert len(importing.session.get_committable_items()) == waiting > 0
-        assert files.log.load_history("a.json") == []
-
-    asyncio.run(go())

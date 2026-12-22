@@ -2,7 +2,6 @@ import os
 import re
 import json
 import logging
-import shutil
 from dataclasses import dataclass, field
 from typing import List, Optional, Dict, Any, Tuple
 from src.core.models import Collection, StorageDefinition, Deck, ApiCard
@@ -384,25 +383,5 @@ class StorageService:
 
         return True
 
-    async def save_uploaded_image(self, file_obj, filename: str) -> str:
-        """
-        Saves an uploaded file to data/storage/ and returns the filename.
-        """
-        # Clean filename
-        safe_name = "".join(c for c in filename if c.isalnum() or c in ('-', '_', '.')).strip()
-        file_path = os.path.join(STORAGE_IMG_DIR, safe_name)
-
-        try:
-            # Check if it has a save method (NiceGUI FileUpload)
-            if hasattr(file_obj, 'save'):
-                await file_obj.save(file_path)
-            else:
-                # Fallback for generic file-like objects
-                with open(file_path, 'wb') as f:
-                    shutil.copyfileobj(file_obj.file, f)
-            return safe_name
-        except Exception as e:
-            logger.error(f"Error saving storage image: {e}")
-            return None
 
 storage_service = StorageService()
