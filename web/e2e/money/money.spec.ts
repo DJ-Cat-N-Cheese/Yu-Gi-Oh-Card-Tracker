@@ -309,3 +309,34 @@ test("the list says when it cannot be loaded", async ({ page }) => {
   await button(page, "Try again").click();
   await expect(page.getByRole("heading", { name: "Purchases and sales could not be loaded" })).toBeHidden();
 });
+
+test("orders that are only a note stay in the list and say that they count nowhere", async ({ page }) => {
+  const shop = ownName("Shop");
+  const id = await record(page, { type: "buy", counterparty: shop, lines: [line(12, 1, "5.00")] });
+  const [answer, detail] = [await entriesOf(page, shop), await entryOf(page, id)];
+  const note = { state: "undone", documents: ["order.pdf"], stated_total: "6.00", stated_difference: "1.00" } as const;
+  await page.route("**/api/v1/money/entries?*", (route) => route.fulfill({ json: { ...answer, without_date: 2, entries: [{ ...answer.entries[0]!, state: "undone" }, { ...answer.entries[0]!, id: "undated", state: "no_date", date: null }] } }));
+  await page.route(`**/api/v1/money/entries/${id}`, (route) => route.fulfill({ json: { ...detail, ...note } }));
+  let isThere = false;
+  await page.route(`**/api/v1/money/entries/${id}/documents/0`, (route) => (!isThere ? route.fulfill({ status: 404, json: { detail: "Not found", code: "not_found" } }) : route.fulfill({ body: "%PDF-1.4", headers: { "content-type": "application/pdf", "content-disposition": "attachment; filename=order.pdf" } })));
+  await page.route("**/api/v1/undo", (route) => route.fulfill({ json: { operation_id: "op-2", replayed: false, warnings: ["One price could not be put back."], undone: "op-1" } }));
+  await openSignedIn(page, `/money/purchases?q=${encodeURIComponent(shop)}&from=2026-01-01`);
+  await expect(list(page)).toContainText("import undone");
+  await expect(list(page)).toContainText("No date");
+  await expect(page.getByText("2 entries without a date are not in this list.")).toBeVisible();
+  await row(page, shop).first().click();
+  await expect(list(page).getByText(/counts nowhere/)).toBeVisible();
+  await expect(list(page).getByText("€6.00, +€1.00 beside the items")).toBeVisible();
+  await button(list(page), "PDF: order.pdf").click();
+  await expect(message(page).getByText(/order\.pdf could not be opened/)).toBeVisible();
+  isThere = true;
+  const saved = page.waitForEvent("download");
+  await button(list(page), "PDF: order.pdf").click();
+  expect((await saved).suggestedFilename()).toBe("order.pdf");
+  await button(list(page), "Delete").click();
+  const window = dialog(page, "Delete this order?");
+  await expect(window).toContainText("only the note goes");
+  await button(window, "Delete order").click();
+  await message(page).getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(message(page).getByText("One price could not be put back.")).toBeVisible();
+});

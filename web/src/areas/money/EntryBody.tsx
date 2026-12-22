@@ -13,6 +13,7 @@ import { MenuButton, type MenuEntry } from "../../ui/Menu";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { List, Row, Thumb } from "../../ui/Row";
+import { say } from "../../ui/say";
 import { documentAddress, type EntryDetail, type EntryLine, entryQuery, useRemove } from "./data";
 import { EntryForm } from "./EntryForm";
 import { Arrived, Remove, Report } from "./Questions";
@@ -39,7 +40,7 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
   const isBuy = entry.type === "buy";
   const isUndone = entry.state === "undone";
   const more: MenuEntry[] = [
-    ...(entry.documents.length > 1 ? entry.documents.map((name, at): MenuEntry => ({ label: name, icon: "download", onSelect: () => download(entry.id, at) })) : []),
+    ...(entry.documents.length > 1 ? entry.documents.map((name, at): MenuEntry => ({ label: name, icon: "download", onSelect: () => void download(entry.id, at, name) })) : []),
     ...(isBuy && entry.state === "counted" && lines.length > 0 ? [{ label: "Something went wrong", hint: "Not sent, lost, damaged, money back", icon: "warning", onSelect: () => setAsks("report") } satisfies MenuEntry] : []),
   ];
   return (
@@ -54,7 +55,7 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
         <div className="money-buttons">
           {entry.on_the_way > 0 && <Button small onClick={() => setAsks("arrived")}>Arrived</Button>}
           {!isUndone && <Button small onClick={() => setAsks("edit")}>Edit</Button>}
-          {entry.documents.length === 1 && <Button small aria-label={`PDF: ${entry.documents[0]}`} onClick={() => download(entry.id, 0)}>PDF</Button>}
+          {entry.documents.length === 1 && <Button small aria-label={`PDF: ${entry.documents[0]}`} onClick={() => void download(entry.id, 0, entry.documents[0]!)}>PDF</Button>}
           {more.length > 0 && <MenuButton label="More for this entry" entries={more} />}
           <Button small look="danger" busy={remove.busy} onClick={() => (isBuy ? setAsks("remove") : remove.run({ cards: false }))}>Delete</Button>
         </div>
@@ -83,12 +84,19 @@ function Shown({ entry, onGone }: { entry: EntryDetail; onGone: () => void }) {
   );
 }
 
-/** The server sends it as a download; nothing in it runs on this page. */
-function download(id: string, at: number): void {
-  const link = document.createElement("a");
-  link.href = documentAddress(id, at);
-  link.download = "";
-  link.click();
+/** Fetched first: a file that is gone gives a message, not a broken download. Nothing in it runs on this page. */
+async function download(id: string, at: number, name: string): Promise<void> {
+  try {
+    const answer = await fetch(documentAddress(id, at));
+    if (!answer.ok) throw new Error(answer.status === 404 ? "The file is not there any more." : "The server did not send it.");
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(await answer.blob());
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 10_000);
+  } catch (error) {
+    say(`${name} could not be opened. ${messageOf(error)}`, { bad: true });
+  }
 }
 
 function LineRow({ line, entry }: { line: EntryLine; entry: EntryDetail }) {

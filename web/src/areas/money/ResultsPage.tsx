@@ -135,7 +135,7 @@ function Notes({ results: { totals, notes }, isAll, onOpening }: { results: Resu
       {isAll ? (totals.held_value === null ? <p>Whether you are ahead is not known yet: there are no prices for what you hold.</p> : result === null ? <p>Whether you are ahead is not known yet: the costs of these cards are missing.</p> : (
         <p>If you sold everything at today’s prices, you would be {ahead} by <b className={lookOf(result)}>{amount(textOf(Math.abs(centsOf(result)!)))}</b>{provisional && " so far"}, before selling fees.</p>
       )) : <p>Sales of this time earned <b className={lookOf(totals.realized)}>{signed(totals.realized ?? "0.00")}</b> more than these cards had cost. What you still hold belongs to no time.</p>}
-      {isAll && provisional && running > 0 && <p className="small">So far, because {some(running, "opening")} {running === 1 ? "is" : "are"} not finished. Cards that are recorded later can only add value.</p>}
+      {isAll && provisional && totals.held_value !== null && running > 0 && <p className="small">So far, because {some(running, "opening")} {running === 1 ? "is" : "are"} not finished. Cards that are recorded later can only add value.</p>}
       {unknown.copies_held > 0 && (
         <Note action={<Button look="quiet" small onClick={onOpening}>Add opening amount</Button>}>
           <b>{copies(unknown.copies_held)}{totals.held_value_unknown_cost !== null && ` worth ${amount(totals.held_value_unknown_cost)}`} {unknown.copies_held === 1 ? "is" : "are"} not counted</b> because nobody recorded what they cost.
@@ -227,7 +227,7 @@ function Lines({ filter, areas, isAll }: { filter: ResultFilter; areas: Results;
       </div>
       {by !== "area" && by !== "month" && <SearchInput label="Search in this list" value={typed} onChange={(text) => { setLimit(25); setTyped(text); }} />}
       {!data ? (grouped.error ? <Note kind="bad" action={<Button small onClick={() => void grouped.refetch()}>Try again</Button>}>This list could not be loaded. {messageOf(grouped.error)}</Note> : <Loading lines={5} label="Loading the list" />) : rows.length === 0 ? <p className="small">{q ? "Nothing matches." : "Nothing in this time."}</p> : (
-        <table className="table money-table" aria-labelledby="money-where">
+        <table className="money-table" aria-labelledby="money-where">
           <thead><tr>{(isWhole ? ["Paid for", "Paid", "Now or sold", "Result"] : ["Paid for", "Paid", "Received", "Profit from sales"]).map((heading, at) => <th key={heading} scope="col" className={at > 0 ? "num" : undefined}>{by === "month" && at === 0 ? "Month" : heading}</th>)}</tr></thead>
           <tbody>{rows.map((line) => <tr key={line.key}><th scope="row">{line.item?.kind === "card" ? <Link to={`/cards/${line.item.key.split("/")[0]}`}>{labelOf(by, line)}</Link> : labelOf(by, line)}{line.item?.kind === "card" && <small>{lineWords({ item: line.item, label: line.label }).code}</small>}</th>{cells(line)}</tr>)}</tbody>
           {totals && <tfoot><tr><th scope="row">Total</th>{cells(totals)}</tr></tfoot>}

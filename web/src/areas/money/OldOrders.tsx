@@ -69,9 +69,9 @@ function Shown({ preview }: { preview: Preview }) {
   const unclear = new Set(preview.unclear.map(({ order_id: id }) => id));
   const plain = preview.orders.filter(({ order_id: id }) => !unclear.has(id));
   return (
-    <div className="money-form">
+    <div className="money-form money-rows">
       <p>Nothing is lost: each order keeps its notes, documents and cards. Undo takes all of it back.</p>
-      <table className="table money-table">
+      <table className="money-table">
         <thead><tr><th scope="col">Currency</th><th scope="col" className="num">Until now</th><th scope="col" className="num">Then</th><th scope="col" className="num">Difference</th></tr></thead>
         <tbody>{preview.totals.map((one) => <tr key={one.currency}><td>{one.currency}</td><td className="num">{amount(one.old_total, one.currency)}</td><td className="num">{amount(one.new_total, one.currency)}</td><td className="num">{signed(one.difference, one.currency)}</td></tr>)}</tbody>
       </table>

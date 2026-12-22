@@ -42,13 +42,13 @@ export function Remove({ open, entry, change, onClose }: Asked & { change: Remov
       ) : isNote ? <p>{entry.state === "undone" ? "Its import was undone, so only the note goes." : "It counts nowhere, so no figure changes."}</p> : added === 0 ? (
         <p>{gone < all && <>{copies(all - gone)} stay as they are, only their cost becomes unknown. </>}{away && `${away}.`}</p>
       ) : (
-        <RadioList
+        <div className="money-choice"><RadioList
           label="What happens to the cards" value={cards ? "remove" : "keep"} onChange={(value) => setCards(value === "remove")}
           options={[
             { value: "keep", label: <><b>Keep the cards</b><small>{copies(all - gone)} stay, their cost becomes unknown</small></> },
             { value: "remove", label: <><b>Remove the cards too</b><small>{away || `${copies(added)} leave the collection`}</small></> },
           ]}
-        />
+        /></div>
       )}
       {!blocked && !isNote && added === 0 && <p className="small">This order added no cards to a collection, so there are none to remove.</p>}
       <NotSavedNote change={change} />

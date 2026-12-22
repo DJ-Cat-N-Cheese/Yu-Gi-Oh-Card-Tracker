@@ -114,7 +114,7 @@ export function ValueChart({ value, putIn, from, to }: Props) {
         {/* Focusable, because a part of the page that scrolls has to be reachable with the keyboard. */}
         {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex */}
         <div className="chart-table" role="region" aria-label="Value and money put in, day by day" tabIndex={0}>
-          <table className="table money-table">
+          <table className="money-table">
             <thead><tr><th scope="col">Day</th><th scope="col" className="num">Value</th><th scope="col" className="num">Put in</th></tr></thead>
             <tbody>
               {days.toReversed().map((one) => {

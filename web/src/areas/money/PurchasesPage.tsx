@@ -90,7 +90,7 @@ export function Component() {
           <Empty icon="money" title="No purchases yet" action={<div className="money-buttons"><ButtonLink to="/import">Import order</ButtonLink>{add}</div>}>An order from Cardmarket brings its cards along.</Empty>
         )
       ) : (
-        <div>
+        <div className="money-rows">
           <List label="Purchases and sales">
             {entries.map((entry) => <EntryItem key={entry.id} entry={entry} open={open === entry.id} onToggle={() => setOpen(open === entry.id ? null : entry.id)} />)}
           </List>

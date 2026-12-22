@@ -19,13 +19,13 @@
 .money-more { padding: 14px 0; }
 
 /* The list */
-.row .money-detail { white-space: normal; }
-.row small:has(> .money-detail) { white-space: normal; overflow-wrap: anywhere; }
+.money-detail { white-space: normal; }
+.money-rows small:has(> .money-detail) { white-space: normal; overflow-wrap: anywhere; }
 .money-detail .flag { vertical-align: -2px; }
 .money-origin { display: block; }
 .money-times { color: var(--mute); font-weight: var(--w-text); }
-.row .num small { font-weight: var(--w-text); }
-.row .num .money-good { color: var(--good); }
+.money-rows .row .num small { font-weight: var(--w-text); }
+.money-rows .row .num .money-good { color: var(--good); }
 .money-chevron { flex: none; display: grid; color: var(--mute); transition: transform var(--d-hover); }
 .money-chevron--open { transform: rotate(180deg); }
 .money-open { padding: 0 0 16px; }
@@ -50,9 +50,9 @@
 .money-ticks { display: grid; gap: 4px; margin: 0; padding: 0; border: 0; }
 .money-bullets { display: grid; gap: 6px; margin: 0; padding: 0 0 0 18px; overflow-wrap: anywhere; }
 .money-bullets small { display: block; }
-.money-form .radios, .dialog .radios { display: grid; gap: 10px; }
+.money-choice .radios { display: grid; gap: 10px; }
 .money-flush { margin-left: -13px; }
-.radios .check small { display: block; font-weight: var(--w-text); }
+.money-choice .check small { display: block; font-weight: var(--w-text); }
 
 /* Profit and loss */
 .money-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px; border-radius: var(--r2); overflow: hidden; }
@@ -69,14 +69,15 @@
 .money-line-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .money-columns h2 { margin: 0; }
 
-.table.money-table :is(th, td) { padding: 12px 0 12px 12px; vertical-align: middle; border-bottom: 1px solid var(--line); }
-.table.money-table :is(th, td):first-child { padding-left: 0; }
-.table.money-table :is(tbody, tfoot) th { color: var(--soft); font-weight: var(--w-text); text-align: left; overflow-wrap: anywhere; }
-.table.money-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.table.money-table tfoot :is(th, td) { color: var(--ink); font-weight: 650; border-bottom: 0; }
-.table.money-table td.money-good { color: var(--good); }
-.table.money-table td.money-bad { color: var(--bad); }
-.table.money-table small { display: block; white-space: normal; font-weight: var(--w-text); }
+.money-table { width: 100%; border-collapse: collapse; font-size: var(--t-ui); }
+.money-table :is(th, td) { padding: 12px 0 12px 12px; vertical-align: middle; border-bottom: 1px solid var(--line); }
+.money-table :is(th, td):first-child { padding-left: 0; text-align: left; }
+.money-table :is(tbody, tfoot) th { color: var(--soft); font-weight: var(--w-text); text-align: left; overflow-wrap: anywhere; }
+.money-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.money-table tfoot :is(th, td) { color: var(--ink); font-weight: 650; border-bottom: 0; }
+.money-table td.money-good { color: var(--good); }
+.money-table td.money-bad { color: var(--bad); }
+.money-table small { display: block; white-space: normal; font-weight: var(--w-text); }
 
 .money-openings { margin: 0; padding: 0; list-style: none; }
 .money-openings > li { display: flex; align-items: center; gap: 13px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -99,7 +100,7 @@
 .money-line circle { fill: var(--act); }
 .money-line--second path { stroke: var(--mute); stroke-width: 1.8; }
 .money-line--second circle { fill: var(--mute); }
-.chart-svg .money-end { fill: var(--ink); font-size: var(--t-ui); font-weight: 620; }
+.money-chart .money-end { fill: var(--ink); font-size: var(--t-ui); font-weight: 620; }
 .money-chart .chart-legend { padding: 10px 0; }
 .money-chart .chart-legend b { color: var(--ink); }
 .money-sample { width: 18px; height: 3px; border-radius: 2px; background: var(--act); }
@@ -108,8 +109,8 @@
   .money-panels { grid-template-columns: minmax(0, 1fr); }
   .money-panels > section { padding: 18px 16px; }
   .money-big { font-size: var(--t-bigp); }
-  .table.money-table { font-size: var(--t-small); }
-  .table.money-table :is(th, td) { padding-left: 8px; }
+  .money-table { font-size: var(--t-small); }
+  .money-table :is(th, td) { padding-left: 8px; }
   .money-chart, .money-chart-place { min-height: 270px; }
   .money-day { grid-column: 1 / -1; }
   .money-actions { width: 100%; }

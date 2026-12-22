@@ -46,7 +46,7 @@ function Balance({ entries }: { entries: number }) {
   return (
     <div className="money-check">
       <Note kind={right ? "good" : "bad"}>{right ? <><b>Everything adds up.</b> {some(entries, "entry", "entries")}, all readable.</> : <><b>{amount(data.difference)} cannot be explained.</b> Make a backup before you go on, and report it.</>}</Note>
-      <table className="table money-table">
+      <table className="money-table">
         <thead><tr><th scope="col">Where the costs are</th><th scope="col" className="num">Euro</th></tr></thead>
         <tbody>{parts.filter(([, value]) => !isZero(value)).map(([label, value]) => <tr key={label}><th scope="row">{label}</th><td className="num">{amount(value)}</td></tr>)}</tbody>
         <tfoot><tr><th scope="row">Paid in all</th><td className="num">{amount(data.acquired)}</td></tr></tfoot>
@@ -117,13 +117,13 @@ function Damaged() {
   return (
     <div className="money-check">
       {data.line !== null && <p>Line {data.line} of the file cannot be read: {data.reason} {some(data.entries_kept, "entry", "entries")} before and after it are fine.</p>}
-      <RadioList
+      <div className="money-choice"><RadioList
         label="How to repair it" value={mode} onChange={(next) => { setMode(next); setAccepted(false); }}
         options={[
           { value: "restore", label: <><b>Bring back what the history knows</b><small>Nothing should be missing afterwards</small></> },
           { value: "cut", label: <><b>Keep only what stands before the damage</b><small>Everything after it is given up</small></> },
         ]}
-      />
+      /></div>
       {open.map((line) => (
         <Select key={line.seq} label={`Which one is right for line ${line.seq}?`} value={picks[line.seq] ?? ""} onChange={({ target }) => setPicks({ ...picks, [line.seq]: target.value })}>
           <option value="" disabled>Choose the entry</option>

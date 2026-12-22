@@ -171,7 +171,7 @@ function useSale({ line, item, quantity, cents, about, collection }: { line: For
       {choices.length === 0 ? (
         <p className="small">{data.on_the_way > 0 ? `${copies(data.on_the_way)} are still on the way. ` : ""}No purchase is recorded for it, so this counts as received money, not as profit.</p>
       ) : (
-        <RadioList
+        <div className="money-choice"><RadioList
           label="Which copy?" value={now.kind === "lot" ? now.lot : now.kind}
           onChange={(value) => setCopy(value === "oldest" || value === "unknown" ? { kind: value } : { kind: "lot", lot: value })}
           options={[
@@ -179,7 +179,7 @@ function useSale({ line, item, quantity, cents, about, collection }: { line: For
             ...whole.map((one) => ({ value: one.lot_id, label: <><b>{amount(one.cost)}</b>, {ORIGIN[one.origin]} {dayWords(one.date)}{one.bought_from && ` from ${one.bought_from}`}<small>{one.result === null ? "result not known" : <>result after fees and postage: <span className={lookOf(one.result)}>{signed(one.result)}</span></>}</small></> })),
             { value: "unknown", label: <>Cost unknown<small>counts as received money, not as profit</small></> },
           ]}
-        />
+        /></div>
       )}
       {collection && (stacks.length === 0 ? <p className="small">None of it is in {collectionName(collection)}, so nothing is taken out.</p> : (
         <>
