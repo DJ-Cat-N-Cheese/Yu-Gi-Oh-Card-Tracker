@@ -1,8 +1,7 @@
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { type CollectionTask, collectionWindows as windows } from "../areas/cards";
-import { goneText } from "../data/collectionNames";
-import { collectionName, type OwnedFrom, useCollectionGone, useOpenCollection } from "../data/openCollection";
+import { collectionName, goneText, type OwnedFrom, useCollectionGone, useOpenCollection } from "../data/openCollection";
 import { Waiting } from "../ui/Dialog";
 import { MenuButton, type MenuEntry } from "../ui/Menu";
 import { say } from "../ui/say";

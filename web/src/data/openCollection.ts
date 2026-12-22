@@ -26,6 +26,12 @@ export const collectionsQuery = queryOptions({
 /** The file name without its ending, as every list shows it. */
 export const collectionName = (file: string): string => file.replace(/\.(json|ya?ml)$/i, "");
 
+/** "'Main' was deleted. You are now in 'Trades'." `next`: undefined if none is on the page. */
+export function goneText(gone: string, next: string | null | undefined, how = "was deleted"): string {
+  const now = next === undefined ? "" : next === null ? " There is no collection now." : ` You are now in '${collectionName(next)}'.`;
+  return `'${collectionName(gone)}' ${how}.${now}`;
+}
+
 /** What counts as owned: the open collection, all of them together, or nothing. */
 export type OwnedFrom = "open" | "all" | "none";
 
