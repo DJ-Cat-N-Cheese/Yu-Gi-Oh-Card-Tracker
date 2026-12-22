@@ -98,6 +98,7 @@ export function sourcesOf(library: Library, standsFor: Int32Array, printing: num
 export function sourceToTake(sources: readonly Source[], chosen: Kind | undefined): Source | undefined {
   const like = sources.filter(({ fits }) => fits);
   const loose = like.filter(({ kind }) => kind.storage_position === null);
-  for (const some of [loose, like, sources]) if (some.length === 1) return some[0];
+  // Older copies without an artwork lie in a stack of their own, but nobody could tell the two apart.
+  for (const some of [loose, like, sources]) if (some[0] && some.every(({ kind }) => isSame(kind, some[0]!.kind))) return some[0];
   return chosen && sources.find(({ kind }) => isSame(kind, chosen));
 }

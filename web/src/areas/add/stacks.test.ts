@@ -25,6 +25,7 @@ test("the copy like the new ones goes first, then the only kind there is; otherw
   const several = [stack({ condition: "Played" }), stack({ first: true })];
   expect(ask(several)).toMatchObject({ sources: [{ copies: 2 }, { copies: 2 }], source: undefined });
   expect(ask(several, [], 1).source).toMatchObject({ stack: 1 });
+  expect(ask([stack(), stack({ image: null })]).source).toMatchObject({ stack: 0 }); // the same for everybody who looks
   expect(ask([stack({ rarity: "Rare" })])).toEqual({ sources: [], source: undefined });
 });
 

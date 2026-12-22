@@ -532,19 +532,40 @@ test("with a finger no hint lies over the cards, and the list opens without a ke
   await page.waitForTimeout(700); // longer than a hint waits
   await expect(hint).toHaveCount(0);
   await tile.locator(".tile-open").tap();
-  await expect.poll(async () => (await places(page, file)).filter((one) => one.endsWith("x3")).length).toBe(1);
+  await expect(button(page, "Changed +1 −1")).toBeVisible(); // the test stores its copies without an artwork, so they are two stacks
+  await expect(tile.locator(".count")).toContainText("3");
   await page.waitForTimeout(700);
   await expect(hint).toHaveCount(0);
   await tile.getByRole("button", { name: /^Remove one / }).tap();
   await button(page, /^Changed /).tap();
   await expect(dialog(page, "Changed now")).toBeVisible();
   await page.waitForTimeout(700);
-  expect(await page.evaluate(() => document.activeElement?.matches("input, select, textarea"))).toBe(false);
+  await expect(dialog(page, "Changed now")).toBeFocused(); // the window itself, for screen readers and the keys
   await expect(hint).toHaveCount(0);
   await dialog(page, "Changed now").getByRole("button", { name: "Done" }).tap();
   await expect(dialog(page, "Changed now")).toBeHidden();
   await page.waitForTimeout(700);
   await expect(hint).toHaveCount(0);
+  // The keys work from there too.
+  await button(page, /^Changed /).tap();
+  await expect(dialog(page, "Changed now")).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(dialog(page, "Changed now").locator(":focus")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog(page, "Changed now")).toBeHidden();
+});
+
+test("opened with the mouse or a key, a window goes to its first field", async ({ page }) => {
+  await stored(page, "Field", []);
+  await openSignedIn(page, "/add");
+  const first = dialog(page, "New copies").locator("input, select").first();
+  await button(page, "Change").click();
+  await expect(first).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog(page, "New copies")).toBeHidden();
+  await button(page, "Change").focus();
+  await page.keyboard.press("Enter");
+  await expect(first).toBeFocused();
 });
 
 test("several kinds of a card, none like the new copies: the app asks which one goes, once", async ({ page }) => {
