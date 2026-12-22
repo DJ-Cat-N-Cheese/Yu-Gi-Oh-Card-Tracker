@@ -4,8 +4,6 @@ import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocatio
 import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
-import { undoLast } from "../data/lastUndo";
-import { rememberCard } from "../data/recent";
 import { closeNewest, isSomethingOpen } from "../ui/back";
 import { IconButton } from "../ui/Button";
 import { growFrom } from "../ui/grow";
@@ -19,6 +17,7 @@ import { CollectionChooser } from "./CollectionChooser";
 import { whenQuiet } from "./idle";
 import { AREAS, DOCUMENTATION_URL, type Here, isAt, MORE, whereIs } from "./nav";
 import { loadQuickSearch, QuickSearch } from "./QuickSearch";
+import { signInPage } from "./signIn";
 
 /** Only for a new installation, so nobody else loads it. */
 const DefaultPassword = lazy(() => import("./DefaultPassword"));
@@ -34,11 +33,6 @@ export function Shell() {
   useFocusOnNewPage();
   useBackCloses();
   useLoadAhead();
-  useUndoKey();
-  useEffect(() => {
-    const card = /^\/cards\/(\d+)$/.exec(pathname);
-    if (card) rememberCard(Number(card[1]));
-  }, [pathname]);
   useLiveChannel(useQueryClient());
   const { module: rest } = afterStart.useLater(false);
   const { module: parts } = useOverlays(false);
@@ -71,19 +65,6 @@ export function Shell() {
       {parts && <parts.Tips />}
     </div>
   );
-}
-
-/** Ctrl+Z takes back the last saved change. In a field and in a window it belongs to the text there. */
-function useUndoKey(): void {
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.repeat) return;
-      if (event.target instanceof Element && event.target.closest("input:not([type=radio], [type=checkbox]), textarea, select, [contenteditable], [role=dialog]")) return;
-      undoLast();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 }
 
 const FIND_LINK_MS = 500;
@@ -149,6 +130,7 @@ function useLoadAhead(): void {
         void loadOverlays();
         void loadQuickSearch();
         void afterStart.start();
+        void signInPage.start();
       }),
     [client],
   );

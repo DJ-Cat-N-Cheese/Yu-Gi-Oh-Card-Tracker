@@ -5,8 +5,6 @@ import { useSearchParams } from "react-router";
 
 /* oxlint-disable no-restricted-imports -- only here, to try the windows out before a page places them */
 import { SampleCollection } from "../areas/settings/SampleCollection";
-import { PriceFiles } from "../areas/updates/PriceFiles";
-import { SetPictures } from "../areas/updates/SetPictures";
 /* oxlint-enable no-restricted-imports */
 import { api, take } from "../api/client";
 import type { components } from "../api/schema";
@@ -99,7 +97,7 @@ const GROUPS = { basics: Basics, fields: Fields, windows: Windows, cards: Cards,
 
 /** Windows that a page only places. */
 function ByHand() {
-  return <Section title="By hand"><PriceFiles /><SetPictures /><SampleCollection /></Section>;
+  return <Section title="By hand"><SampleCollection /></Section>;
 }
 
 /** The pattern for every form that changes something. */
@@ -306,7 +304,7 @@ function Cards() {
       </Section>
       <Section title="Prices">
         <List label="Prices">{PRICES.map(([name, price]) => <Row key={name} title={name} figure={<Price price={price} />} />)}</List>
-        <PriceTotal total={{ amount: 1240.5, currency: "EUR", uncertain: 80, copiesWithoutPrice: 3 }} />
+        <PriceTotal total={{ amount: 1240.5, currency: "EUR", uncertain: 80, copiesWithoutPrice: 3, general: 12, copiesGeneral: 2 }} />
       </Section>
       <Section title="Rarities">
         <Chips label="Rarities">{RARITIES.map((rarity) => <RarityStamp key={rarity.label} rarity={rarity} />)}</Chips>

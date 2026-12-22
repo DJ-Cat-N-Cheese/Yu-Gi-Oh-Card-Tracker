@@ -13,8 +13,9 @@ import io
 import logging
 import os
 import threading
+import time
 from dataclasses import dataclass, fields
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from src.services import lab_scanner
 from src.services.card_scans import contradiction
@@ -103,6 +104,10 @@ def installed() -> bool:
         return False
 
 
+def _engine_type() -> Any:
+    return importlib.import_module(f"{PACKAGE}.engine").ScanEngine
+
+
 def _part(value: Any) -> Part:
     return Part(value.value, value.state, tuple(value.options))
 
@@ -140,6 +145,20 @@ def _tell_the_lab(events: List[Any], reading: Reading) -> None:
     light = next((event.light for event in events if getattr(event, "light", None) is not None), None)
     measured = {name: getattr(light, name) for name in ("sharpness", "brightness", "glare")} if light is not None else None
     lab_scanner.decided(reading.accepted, reading.reason or (card.reason if card else None), card.name if card else None, measured)
+
+
+def _name(capture: Mapping[str, Any]) -> str:
+    return "Picture " + str(capture.get("capture_id", ""))[-6:]
+
+
+def _log_lines(reading: Reading) -> List[str]:
+    """For the log in the scan lab: what was found, and how sure the scanner is."""
+    lines = [] if reading.accepted else [f"not used, {(reading.reason or 'unknown').replace('_', ' ')}"]
+    for card in reading.cards:
+        parts = [f"{name} {part.value or '/'.join(map(str, part.options)) or 'not read'} ({part.state})"
+                 for name, part in (("set code", card.set_code), ("rarity", card.rarity), ("language", card.language), ("1st edition", card.first_edition))]
+        lines.append(", ".join([card.name or "card not recognized", *parts, "ready" if card.ready else f"asks: {(card.reason or 'unknown').replace('_', ' ')}"]))
+    return lines
 
 
 def _pixels(jpeg: bytes) -> Any:
@@ -184,6 +203,8 @@ class ScanCore:
                  make_engine: Optional[Callable[..., Any]] = None) -> None:
         self._service, self._make_engine = service, make_engine
         self.on_status = on_status
+        self.wanted_reader: Callable[[], str] = lambda: "automatic"
+        self._reader = "automatic"
         self.known: Callable[[], List[Known]] = list  # the last cards, oldest first; one of them may still lie there
         self._engine: Any = None
         self._starting = threading.Lock()  # the agents' photo scan may be first
@@ -200,6 +221,21 @@ class ScanCore:
         if not self.can_start():
             return {"status": "unavailable", "message": "The scanner is not part of this installation.", "reader": None}
         return {"status": "stopped", "message": None, "reader": None}
+
+    def readers(self) -> List[str]:
+        """The text readers a person can choose here. Empty: this scanner core chooses by itself only."""
+        engine = self._engine or (_engine_type() if self._make_engine is None and installed() else None)
+        return list(engine.readers()) if hasattr(engine, "readers") else []
+
+    def _use_reader(self, engine: Any) -> None:
+        wanted = self.wanted_reader()
+        if wanted != self._reader and hasattr(engine, "set_reader"):
+            self._reader = wanted
+            try:
+                engine.set_reader(None if wanted == "automatic" else wanted)
+            except ValueError:  # it was there when it was chosen; a picture must not fail because of it
+                logger.warning("The text reader %s cannot run here; the scanner chooses by itself", wanted)
+                engine.set_reader(None)
 
     def can_start(self) -> bool:
         return self._engine is not None or self._make_engine is not None or installed()
@@ -241,6 +277,7 @@ class ScanCore:
                 if self._cards is not None:
                     engine.catalog_changed()
                 self._cards = cards
+            self._use_reader(engine)
             return engine
 
     def _started(self) -> Any:
@@ -249,7 +286,7 @@ class ScanCore:
             if make is None:
                 if not installed():
                     raise CoreUnavailable("not_installed", "The scanner is not part of this installation.")
-                make = importlib.import_module(f"{PACKAGE}.engine").ScanEngine
+                make = _engine_type()
             self._engine = make(self._catalog, IMAGES_DIR, NETWORK_DIR,
                                 on_status=lambda _status, _message: self.on_status())
             self._offer_limits(self._engine)
@@ -269,12 +306,19 @@ class ScanCore:
 
     def read(self, jpeg: bytes, capture: Dict[str, Any]) -> Reading:
         """Recognise one picture. ``capture`` holds the fields of the core's ``FrameMeta``."""
+        name, began = _name(capture), time.monotonic()
+        lab_scanner.note(f"{name}: reading, {len(jpeg) // 1024} kB")
         try:
             events = self._events(jpeg, capture)
             reading = reading_of(events)
-        except PictureFailed as error:
-            lab_scanner.decided(False, error.code)
+        except (CoreUnavailable, PictureFailed) as error:
+            lab_scanner.note(f"{name}: {error.code}. {error}", bad=True)
+            if isinstance(error, PictureFailed):
+                lab_scanner.decided(False, error.code)
             raise
+        for line in _log_lines(reading):
+            lab_scanner.note(f"{name}: {line}")
+        lab_scanner.note(f"{name}: done after {round((time.monotonic() - began) * 1000)} ms" + (", another picture would help" if reading.more else ""))
         _tell_the_lab(events, reading)
         return reading
 

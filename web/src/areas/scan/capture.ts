@@ -17,6 +17,9 @@ export interface CaptureMeta {
   place?: { condition: Schemas["ScanDefaults"]["condition"]; storage: string | null };
   at?: number;
   rotation: Rotation;
+  /** The running recording for the scanner tests, and the page's clock. */
+  recording?: string;
+  browser_ms?: number;
 }
 export type Rotation = Schemas["ScanSettings"]["rotation"];
 
@@ -53,6 +56,8 @@ interface Tools {
   device: string;
   /** Begins the names of all placements: other pages of this device count from one too. */
   page: string;
+  /** The recording a picture of this moment belongs to. */
+  mark?: () => Pick<CaptureMeta, "recording" | "browser_ms"> | undefined;
   onChange: (state: CaptureState) => void;
   /** A card was laid down, and no picture of it was of use. */
   onMissed: () => void;
@@ -268,6 +273,7 @@ export class Capturer {
       capture_id: id, device_id: this.tools.device, sequence: this.sequence++, trigger, camera: "held", at: now, rotation: this.rotation,
       ...(card?.name && { placement: card.name }),
       ...(this.covered !== undefined && { covered: Math.min(1, this.covered) }),
+      ...this.tools.mark?.(),
     };
     this.asked = id;
     card?.open.add(id);

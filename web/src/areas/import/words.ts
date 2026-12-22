@@ -25,21 +25,25 @@ export const amount = (price: string, currency: string): string => money(Number(
 export function saveLabel({ options: { mode }, saves, preview }: Pick<Draft, "options" | "saves" | "preview">): string {
   if (mode === "replace") return preview.before === 0 ? `Import ${copies(preview.after)}` : `Replace ${copies(preview.before)}`;
   if (mode === "subtract") return `Take away ${copies(saves.removed)}`;
-  if (mode === "prices_only") return `Fill in ${some(saves.prices, "stack")}`;
+  if (mode === "prices_only" && (saves.prices > 0 || !saves.purchase)) return `Fill in ${some(saves.prices, "stack")}`;
   if (saves.copies > 0) return `Import ${copies(saves.copies)}`;
   return saves.purchase ? "Save the order" : saves.new_storages > 0 ? `Create ${some(saves.new_storages, "storage")}` : "Import";
 }
 
-export function savedWords(saves: Saves): string {
+export function savedWords(saves: Saves, mode: Draft["options"]["mode"] = "add"): string {
   const parts = [
     saves.copies > 0 && `${copies(saves.copies)} added`,
     saves.removed > 0 && `${copies(saves.removed)} taken away`,
-    saves.prices > 0 && `${some(saves.prices, "stack")} filled in`,
+    saves.prices > 0 && `${some(saves.prices, "stack")} ${mode === "replace" ? "changed" : "filled in"}`,
     saves.expected > 0 && `${copies(saves.expected)} on the way`,
+    saves.kept_storages > 0 && `${some(saves.kept_storages, "empty storage")} kept`,
   ].filter(Boolean);
   const text = parts.length > 0 ? parts.join(", ") : saves.purchase ? "Order saved" : "Import saved";
   return saves.open_rows > 0 ? `${text}. ${some(saves.open_rows, "row")} left to decide` : text;
 }
+
+/** The page asks about these in a place of their own, so the server's sentence is not repeated. */
+export const askedElsewhere = (reason: string): boolean => reason.endsWith(" is already recorded.") || reason.startsWith("Say in which currency") || / (is|are) in [A-Z]{3}.*Enter the rate/.test(reason);
 
 /** Parts of a long list. Only those with rows are offered. */
 export const PARTS = ["new", "more", "changed", "decide", "unread", "same", "left", "check", "saved"] as const;

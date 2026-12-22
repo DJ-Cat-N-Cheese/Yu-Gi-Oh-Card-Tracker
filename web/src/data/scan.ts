@@ -12,7 +12,7 @@ import { rememberDone } from "./undo";
 import type { Library, Rarity } from "./library";
 import { useLive } from "./live";
 import { refresh } from "./refresh";
-import { newKey } from "./tries";
+import { failedText, newKey } from "./tries";
 
 /* What the pages for scanning and for the open questions both need. */
 type Schemas = components["schemas"];
@@ -85,7 +85,7 @@ export async function takeBack(client: QueryClient, id: string, done = "Undone",
     say(done);
   } catch (error) {
     if (error instanceof ApiError && error.code === "already_done") say(done);
-    else if (error instanceof ConnectionError) say("Not undone, the connection is lost.", { bad: true, action: { label: "Try again", run: () => void takeBack(client, id, done, key) } });
+    else if (error instanceof ConnectionError) say(failedText(error, "Not undone"), { bad: true, action: { label: "Try again", run: () => void takeBack(client, id, done, key) } });
     else say(`Cannot be undone. ${messageOf(error)}`, { bad: true });
   }
   void refresh(client, ["scan", "review"]);
@@ -146,3 +146,11 @@ export function rarityOf(library: Library | undefined, name: string | null): Rar
   const wanted = name.toLowerCase();
   return library?.rarities.find(({ label }) => label.toLowerCase() === wanted) ?? { label: name, short: name, known: true };
 }
+
+const BUILDING_POLL_MS = 3_000;
+/** The scan lab, for developers. */
+export const labQuery = queryOptions({
+  queryKey: ["scan", "lab"],
+  queryFn: ({ signal }) => take(api.GET("/api/v1/scan/lab", { signal })),
+  refetchInterval: ({ state }) => (state.data?.building ? BUILDING_POLL_MS : false),
+});

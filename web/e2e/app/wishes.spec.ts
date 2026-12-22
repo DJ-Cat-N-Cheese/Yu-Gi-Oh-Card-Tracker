@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
-import { expectAccessible, isPhone, makeCollection, openSignedIn, ownCollection } from "./helpers";
+import { expectAccessible, isPhone, makeCollection, openSignedIn, ownCollection, ownPreferences } from "./helpers";
 
 const DRAGON = { card_id: 1024, set_code: "DS18-EN024", rarity: "Common", quantity: 2 };
 const cards = (page: Page) => page.locator("#content").getByRole("link");
@@ -141,4 +141,23 @@ test("from all collections the page of a card opens with the one that has it, an
   await expect(page.locator(".tile .count", { hasText: "4" })).toBeVisible();
   await page.keyboard.press("ControlOrMeta+z");
   await expect(page.locator(".toast", { hasText: `Undone in ${name}` })).toBeVisible();
+});
+
+test("the window for a copy follows the page to the collection that has the card, and nothing is chosen by looking", async ({ page }) => {
+  const alpha = await ownCollection(page, "Alpha", [{ ...DRAGON, card_id: 1002 }]);
+  const beta = await makeCollection(page, "Beta", [{ ...DRAGON, quantity: 5 }]);
+  await ownPreferences(page, { collection: alpha, owned_from: "all" });
+  await page.route("**/api/v1/collections", (route) => route.fulfill({ json: { collections: [alpha, beta] } }));
+  await page.route(`**/collections/${encodeURIComponent(beta)}/compact*`, async (route) => {
+    await new Promise((done) => setTimeout(done, 2000));
+    await route.continue().catch(() => undefined);
+  });
+  await openSignedIn(page, `/cards/${DRAGON.card_id}?code=DS18-EN024&rarity=Common`);
+  await page.locator("main").getByRole("button", { name: "Add copy" }).first().click();
+  const into = page.getByRole("dialog", { name: "Add copy" }).getByLabel("Collection");
+  await expect(into).toHaveValue(alpha);
+  await expect(into).toHaveValue(beta);
+  await page.keyboard.press("Escape");
+  const { collection } = (await page.evaluate(async () => (await fetch("/api/v1/preferences")).json())) as { collection: string };
+  expect(collection).not.toBe(beta);
 });

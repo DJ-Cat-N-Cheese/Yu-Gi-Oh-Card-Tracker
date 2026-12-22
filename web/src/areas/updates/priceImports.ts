@@ -1,9 +1,8 @@
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/react-query";
 
 import { api, take } from "../../api/client";
-import { messageOf } from "../../api/errors";
 import type { components } from "../../api/schema";
-import { newKey } from "../../data/tries";
+import { failedText, newKey } from "../../data/tries";
 import type { QueryArea } from "../../data/keys";
 import { setLastUndo } from "../../data/lastUndo";
 import { refresh } from "../../data/refresh";
@@ -21,8 +20,10 @@ export const importsQuery = queryOptions({
 
 export const prices = (count: number): string => `${count.toLocaleString("en-US")} ${count === 1 ? "price" : "prices"}`;
 
-export const linkedPagesQuery = queryOptions({
-  queryKey: ["updates", "price-pages"],
+/** `after`: the end of the last run, because the server then has new names of pages that could not be used. */
+export const linkedPagesQuery = (after?: string | null) => queryOptions({
+  queryKey: ["updates", "price-pages", after ?? null],
+  placeholderData: keepPreviousData,
   queryFn: ({ signal }) => take(api.GET("/api/v1/prices/imports/pages", { signal })),
 });
 
@@ -60,7 +61,7 @@ export function undoLater(client: QueryClient, id: string): () => void {
   const undo = (): void => {
     undoImport(id, { "Idempotency-Key": key }).then(
       ({ kept }) => say(undoneWords(kept)),
-      (error: unknown) => say(`Not undone. ${messageOf(error)}`, { bad: true, action: { label: "Try again", run: undo } }),
+      (error: unknown) => say(failedText(error, "Not undone"), { bad: true, action: { label: "Try again", run: undo } }),
     ).finally(() => void refresh(client, PRICES_IN));
   };
   setLastUndo(undo);

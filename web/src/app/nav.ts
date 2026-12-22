@@ -34,6 +34,7 @@ export const AREAS: Area[] = [
       { label: "Review", to: "/review", icon: "check" },
       { label: "Add by hand", to: "/add", icon: "plus" },
       { label: "Import", to: "/import", icon: "file" },
+      { label: "Merge", to: "/collections/merge", icon: "copies" },
     ],
   },
   {

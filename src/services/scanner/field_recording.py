@@ -21,6 +21,7 @@ MAX_SESSION = 2 << 30
 MAX_TOTAL = 4 << 30
 MIN_FREE = 1 << 30
 CHUNK = 256 << 10
+MAX_PICTURE = 3 << 20  # a full picture of the scan page has often more than 0.7 MB
 # One writer orders JPEGs, video, results and the final seal. The browser
 # waits for each video write. Camera capture never waits on the filesystem.
 _writer = ThreadPoolExecutor(max_workers=1, thread_name_prefix="field-writer")
@@ -55,7 +56,7 @@ def _line(event, **fields):
 def _jpeg_size(data):
     from PIL import Image
 
-    if len(data) > 720000 or not data.endswith(b'\xff\xd9'):
+    if len(data) > MAX_PICTURE or not data.endswith(b'\xff\xd9'):
         raise ValueError("Invalid attempt")
     with Image.open(io.BytesIO(data), formats=["JPEG"]) as image:
         if max(image.size) > 1920 or image.width * image.height > 1920 * 1080:

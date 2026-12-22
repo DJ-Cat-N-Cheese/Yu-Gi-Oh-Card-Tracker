@@ -25,7 +25,7 @@ function Spoken({ role, message }: { role: "status" | "alert"; message: ReturnTy
   const again = message && message.id % 2 === 0 ? "\u00a0" : "";
   return (
     <div className="sr" role={role} aria-live={role === "alert" ? "assertive" : "polite"} aria-atomic="true" data-messages={role}>
-      {message && message.text.replace(/\.$/, "") + (message.undo ? ". Undo is under More." : message.action ? `. ${message.action.label} is possible.` : ".") + again}
+      {message && message.text.replace(/\.$/, "") + (message.also ? `. ${message.action?.label} and ${message.also.label} are possible.` : message.undo ? ". Undo is under More." : message.action ? `. ${message.action.label} is possible.` : ".") + again}
     </div>
   );
 }

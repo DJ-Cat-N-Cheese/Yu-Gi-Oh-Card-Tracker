@@ -14,12 +14,10 @@ test("every place opens at its address, without errors or requests to other site
   const problems: string[] = [];
   // WebKit says this of a request that the next page cut off. Requests to other sites are seen below.
   const cutOff = /^Fetch API cannot load [^]* due to access control checks/;
-  // Home asks for the large picture first and takes the normal one if there is none, as in the demo data.
-  const noLargeOne = /\/media\/cards\/\d+\?size=large$/;
-  page.on("console", (message) => {
-    const { url } = message.location();
-    if (message.type() === "error" && !cutOff.test(message.text()) && !noLargeOne.test(url)) problems.push(`${message.text()} ${url}`);
-  });
+  // The invented sets have no pictures, and the pages show a stand-in. Every other failed answer counts, with its address.
+  const noPicture = /\/media\/(sets|cards)\/[^/]+$/;
+  page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && !(/status of 404/.test(message.text()) && noPicture.test(message.location().url)) && problems.push(message.text()));
+  page.on("response", (answer) => answer.status() >= 400 && !(answer.status() === 404 && noPicture.test(answer.url())) && problems.push(`${answer.status()} ${answer.url()}`));
   page.on("pageerror", (error) => !cutOff.test(String(error)) && problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   await openSignedIn(page, "/");
@@ -138,7 +136,7 @@ test("on a phone the title stands once, in the bar, and a page below the menu ha
   await page.goto("/decks/Demo");
   await expect(page.locator(".subtabs, .chooser").filter({ visible: true })).toHaveCount(0);
   await expect(title).toHaveText(await heading.innerText());
-  await page.getByRole("button", { name: "Back" }).click(); // nothing before it: to its list
+  await page.getByRole("button", { name: "Back", exact: true }).click(); // nothing before it: to its list
   await expect(page).toHaveURL(/\/decks$/);
   await expect(heading).toBeFocused();
 

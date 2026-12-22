@@ -244,6 +244,7 @@ class PersistenceManager:
         self._collection_snapshots: dict = {}
         self.rename_listeners: list = []  # called with (old, new) file name
         self.delete_listeners: list = []  # called with the file name
+        self.back_listeners: list = []  # the same, when a deleted one was brought back
 
     @staticmethod
     def _path_key(path: str) -> str:
@@ -555,12 +556,40 @@ class PersistenceManager:
         with exclusive_files(filepath):
             self.check_revision(filename, expected)
             before = self._collection_snapshot_on_disk(filename, filepath)
+            into = self._merges("into", filename)  # its copies may live on in a merged collection
             os.remove(filepath)
             self._remember_collection_snapshot(filepath, None)
-            recorded = audit_snapshots.record_collection_change(filename, before, None)
-            self._tell_scans("collection_deleted", filename, recorded[0]["correlation_id"] if recorded else None)
+            recorded = audit_snapshots.record_collection_change(
+                filename, before, None, {"merged_into": into.file} if into else None)
+            change = recorded[0]["correlation_id"] if recorded else None
+            self._tell_scans("collection_deleted", filename, change, into)
+            self._merges("deleted", filename, into, change)
             live.publish(f"collection:{filename}", "removed", {"file": filename})
             self._tell(self.delete_listeners, filename)
+
+    def bring_back_collection(self, filename: str, text: str, deleted_by: str) -> None:
+        """Put a deleted collection back as it was. ``deleted_by``: the history group of the deletion."""
+        filename = sanitize_collection_filename(filename)
+        filepath = os.path.join(self.data_dir, filename)
+        with exclusive_files(filepath):
+            if any(name.lower() == filename.lower() for name in self.list_collections()):
+                raise FileExistsError(f"Collection file {filename} already exists.")
+            self._atomic_write_text(filepath, lambda file: file.write(text))
+            after = self._collection_snapshot_on_disk(filename, filepath)
+            self._remember_collection_snapshot(filepath, after)
+            audit_snapshots.record_collection_change(filename, None, after, {"restores": deleted_by})
+            self._tell_scans("collection_back", filename, self.collection_revision(filename), deleted_by, list((after or {}).get("entries", {})))
+            live.publish(f"collection:{filename}", "changed", {"file": filename})
+            self._tell(self.back_listeners, filename)
+
+    def _merges(self, what: str, *names: Any) -> Any:
+        """What is known about merged collections. The change itself must not fail because of it."""
+        try:
+            from src.services.collection_merges import CollectionMerges
+            return getattr(CollectionMerges(self), what)(*names)
+        except Exception:
+            logger.exception("The record of a merge could not follow the change of %s", names[0])
+            return None
 
     @staticmethod
     def _tell(listeners: list, *names: str) -> None:
@@ -625,6 +654,7 @@ class PersistenceManager:
             self._remember_collection_snapshot(old_path, None)
             self._remember_collection_snapshot(new_path, audit_snapshots.collection_snapshot(collection))
             self._move_changelog(old_filename, new_filename)
+            self._merges("renamed", old_filename, new_filename)
             self._tell(self.rename_listeners, old_filename, new_filename)
             before = {"filename": old_filename, "name": old_name}
             after = {"filename": new_filename, "name": collection.name}

@@ -1,13 +1,16 @@
 import { useQuery } from "@tanstack/react-query";
-import { type FormEvent, useId, useState } from "react";
+import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 
+import { checkRate, rateOf, signOf } from "../../data/currency";
 import type { Library } from "../../data/library";
 import { collectionName, collectionsQuery } from "../../data/openCollection";
 import { Button } from "../../ui/Button";
+import { CurrencySelect, RateField } from "../../ui/CurrencyField";
 import { Dialog } from "../../ui/Dialog";
 import { AmountField, DateField, Select, Switch, TextField } from "../../ui/Field";
 import { Fold } from "../../ui/Fold";
 import { NotSavedNote } from "../../ui/NotSavedNote";
+import { Note } from "../../ui/Note";
 import { fieldsReady, useField } from "../../ui/useField";
 import { useAmount, useDay } from "../../ui/useReadField";
 import { type Draft, type DraftChange, useDraftChange, useNewCollection } from "./data";
@@ -15,21 +18,49 @@ import { amountOf, centsOf, isOrder, some } from "./words";
 
 type Props = { draft: Draft; library: Library | undefined };
 type Mode = Draft["options"]["mode"];
+type Choices = Partial<NonNullable<DraftChange["options"]>>;
 const NEW = "\nnew";
 const NONE = "\nnone";
-export const SIGNS: Record<string, string> = { EUR: "€", USD: "$", GBP: "£", JPY: "¥" };
 
 /** Every storage that can be chosen: those of the collection, and those the import would create. */
 export const storageNames = (draft: Draft, library: Library | undefined): string[] =>
   [...new Set([...(library?.storages.map(({ name }) => name) ?? []), ...draft.new_storages])];
 
+/** Choices that are made while the one before is on its way wait for it. The page shows them at once, and shows what is kept if they fail. */
+function useOptions(draft: Draft) {
+  const [chosen, setChosen] = useState<Choices>({});
+  const waiting = useRef<Choices>(undefined);
+  const change = useDraftChange(draft.id, () => waiting.current === undefined && setChosen({}), () => {
+    waiting.current = undefined;
+    setChosen({});
+  });
+  const { busy, run } = change;
+  useEffect(() => {
+    if (busy || waiting.current === undefined) return;
+    const options = waiting.current;
+    waiting.current = undefined;
+    run({ draft: { options } });
+  }, [busy, run]);
+  const sending = useRef(false);
+  useEffect(() => {
+    sending.current = busy;
+  }, [busy]);
+  const set = (options: Choices) => {
+    setChosen((old) => ({ ...old, ...options }));
+    if (sending.current) waiting.current = { ...waiting.current, ...options };
+    else {
+      sending.current = true;
+      run({ draft: { options } });
+    }
+  };
+  return { change, set, options: { ...draft.options, ...chosen } as Draft["options"] };
+}
+
 /** The collection, and what is done with the rows. Each choice shows its result at once. */
 export function Target({ draft }: Props) {
   const { data: files = [] } = useQuery(collectionsQuery);
   const [creating, setCreating] = useState(false);
-  const change = useDraftChange(draft.id);
-  const { collection, mode } = draft.options;
-  const set = (options: NonNullable<DraftChange["options"]>) => change.run({ draft: { options } });
+  const { change, set, options: { collection, mode } } = useOptions(draft);
   return (
     <div className="import-form">
       <div className="import-pair">
@@ -59,6 +90,68 @@ export function Target({ draft }: Props) {
   );
 }
 
+/** The cards of an order are new, or somebody has added them already and only the order was missing. */
+export function OrderKind({ draft }: { draft: Draft }) {
+  const { change, set, options } = useOptions(draft);
+  return (
+    <div className="import-form">
+      <Select label="The cards of this order" value={options.mode} aria-busy={change.busy || undefined} onChange={({ target }) => set({ mode: target.value as Mode, ...(target.value !== "add" && { arrived: true }) })}>
+        <option value="add">Add them</option>
+        <option value="prices_only">Only prices and dates</option>
+      </Select>
+      <NotSavedNote change={change} />
+    </div>
+  );
+}
+
+/** Which currency, and what it is worth. Without that, prices would be lost, so it is asked before saving. */
+export function MoneyQuestions({ draft }: { draft: Draft }) {
+  const { order, saves, options } = draft;
+  const lost = Object.entries(saves.lost_prices);
+  if (draft.state !== "ready" || (!order.unclear.includes("currency") && lost.length === 0)) return null;
+  if (order.unclear.includes("currency")) return <Note kind="warn">Some prices have no currency sign.<CurrencyChoice draft={draft} ask /></Note>;
+  return (
+    <Note kind="warn">
+      {lost.map(([currency, count]) => `${some(count, "price")} in ${currency}`).join(", ")}{options.without_prices ? ": will stay empty." : ". What was it worth?"}
+      <Rates key={lost.map(([currency]) => currency).join()} draft={draft} currencies={lost.map(([currency]) => currency)} />
+    </Note>
+  );
+}
+
+function CurrencyChoice({ draft, ask = false }: { draft: Draft; ask?: boolean }) {
+  const change = useDraftChange(draft.id);
+  return (
+    <div className="import-form">
+      <CurrencySelect label="Prices without a sign are in" value={ask ? null : draft.order.currency} busy={change.busy} onChange={(currency) => change.run({ draft: { order: { currency } } })} />
+      <NotSavedNote change={change} />
+    </div>
+  );
+}
+
+function Rates({ draft, currencies }: { draft: Draft; currencies: readonly string[] }) {
+  const change = useDraftChange(draft.id);
+  const [texts, setTexts] = useState<Record<string, string>>({});
+  const [tried, setTried] = useState(false);
+  const bad = (currency: string) => checkRate(texts[currency] ?? "");
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!fieldsReady(event.currentTarget, currencies.map((currency) => ({ problem: bad(currency), show: () => setTried(true) })))) return;
+    change.run({ draft: { order: { rates: Object.fromEntries(currencies.map((currency) => [currency, rateOf(texts[currency]!)])) } } });
+  };
+  return (
+    <form className="import-form" onSubmit={submit} noValidate>
+      {currencies.map((currency) => (
+        <RateField key={currency} currency={currency} value={texts[currency] ?? ""} error={tried ? bad(currency) : undefined} onChange={({ target }) => setTexts({ ...texts, [currency]: target.value })} />
+      ))}
+      <NotSavedNote change={change} />
+      <div className="import-buttons">
+        <Button small type="submit" busy={change.busy}>Use this rate</Button>
+        {!draft.options.without_prices && <Button small look="quiet" disabled={change.busy} onClick={() => change.run({ draft: { options: { without_prices: true } } })}>Leave empty</Button>}
+      </div>
+    </form>
+  );
+}
+
 function NewCollection({ open, onClose, onCreated }: { open: boolean; onClose: () => void; onCreated: (file: string) => void }) {
   const form = useId();
   const create = useNewCollection(onCreated);
@@ -85,15 +178,15 @@ function NameForm({ id, create }: { id: string; create: ReturnType<typeof useNew
 
 /** Storage, purchase and prices. Needed now and then, so folded away for a file. */
 export function SaveTo({ draft, library }: Props) {
-  const change = useDraftChange(draft.id);
+  const { change, set, options } = useOptions(draft);
   const [mapping, setMapping] = useState(false);
-  const { options, new_storages: created } = draft;
+  const { new_storages: created } = draft;
   const named = [...new Set([...created, ...Object.keys(options.storage_map ?? {})])];
   const adds = options.mode === "add" || options.mode === "replace";
   const content = (
     <div className="import-form">
       {adds && (
-        <Select label="Storage for rows that name none" value={options.default_storage ?? ""} onChange={({ target }) => change.run({ draft: { options: { default_storage: target.value || null } } })}>
+        <Select label="Storage for rows that name none" value={options.default_storage ?? ""} onChange={({ target }) => set({ default_storage: target.value || null })}>
           <option value="">No storage</option>
           {[...new Set([...storageNames(draft, library), ...(options.default_storage ? [options.default_storage] : [])])].map((name) => <option key={name} value={name}>{name}</option>)}
         </Select>
@@ -101,16 +194,17 @@ export function SaveTo({ draft, library }: Props) {
       {adds && named.length > 0 && (
         <div className="import-line"><span>{some(named.length, "storage")} from the file<small>{created.length > 0 ? `${some(created.length, "storage")} will be created` : "All have a place"}</small></span><Button small onClick={() => setMapping(true)}>Change</Button></div>
       )}
-      {options.mode === "prices_only" && <Switch label="Also replace prices and dates that are there" checked={options.overwrite_prices} onChange={({ target }) => change.run({ draft: { options: { overwrite_prices: target.checked } } })} />}
-      {options.mode === "add" && <Switch label="Record as a purchase" checked={options.record_purchase} onChange={({ target }) => change.run({ draft: { options: { record_purchase: target.checked, ...(!target.checked && { arrived: true }) } } })} />}
-      {options.record_purchase && <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => change.run({ draft: { options: { arrived: target.checked } } })} />}
+      {options.mode === "prices_only" && <Switch label="Also replace prices and dates that are there" checked={options.overwrite_prices} onChange={({ target }) => set({ overwrite_prices: target.checked })} />}
+      {(options.mode === "add" || (options.mode === "prices_only" && isOrder(draft))) && <Switch label="Record as a purchase" checked={options.record_purchase} onChange={({ target }) => set({ record_purchase: target.checked, ...(!target.checked && { arrived: true }) })} />}
+      {options.record_purchase && options.mode === "add" && <Switch label="The parcel has arrived" checked={options.arrived} onChange={({ target }) => set({ arrived: target.checked })} />}
       <NotSavedNote change={change} />
+      {draft.csv && options.mode !== "subtract" && !options.record_purchase && !draft.order.unclear.includes("currency") && <CurrencyChoice draft={draft} />}
       {options.record_purchase && !isOrder(draft) && <OrderDetails key={orderKey(draft)} draft={draft} />}
       <Storages draft={draft} library={library} names={named} open={mapping} onClose={() => setMapping(false)} />
     </div>
   );
   if (isOrder(draft)) return content;
-  return <Fold title={<>More options<small>{adds ? "Storage, purchase" : options.mode === "prices_only" ? "Prices and dates" : "None for this"}</small></>} open={options.record_purchase || created.length > 0}>{content}</Fold>;
+  return <Fold title={<>More options<small>{adds ? "Storage, purchase, currency" : options.mode === "prices_only" ? "Prices and dates" : "None for this"}</small></>} open={options.record_purchase || created.length > 0}>{content}</Fold>;
 }
 
 /** For each storage the file names and the collection lacks: create it, use another one, or none. */
@@ -146,8 +240,6 @@ function StoragesForm({ id, draft, library, names, change }: Props & { id: strin
   );
 }
 
-const CURRENCIES = ["EUR", "USD", "GBP", "CHF", "JPY", "PLN", "CZK", "SEK", "DKK", "NOK", "CAD", "AUD"];
-
 /** What is typed stays while rows are corrected; it starts anew when the details themselves changed. */
 export const orderKey = ({ order }: Draft): string => JSON.stringify([order.seller, order.reference, order.date, order.currency, order.fx_rate, order.shipping, order.fees, order.unclear]);
 
@@ -160,18 +252,18 @@ export function OrderDetails({ draft }: { draft: Draft }) {
   const [seller, setSeller] = useState(order.seller);
   const [reference, setReference] = useState(order.reference ?? "");
   const [currency, setCurrency] = useState(order.currency);
-  const sign = SIGNS[currency] ?? currency;
+  const sign = signOf(currency);
   const date = useDay({ past: true, optional: true, start: order.date ?? undefined });
   const shipping = useAmount({ currency: sign, ...amountStart("shipping") });
   const fees = useAmount({ currency: sign, ...amountStart("fees") });
-  const rate = useField(order.fx_rate ?? "", (text) => (text.trim() === "" || /^\d{1,6}([.,]\d{1,8})?$/.test(text.trim()) ? undefined : "Enter a rate, for example 0.92"));
+  const rate = useField(order.fx_rate ?? "", (text) => (text.trim() === "" ? undefined : checkRate(text)));
   const change = useDraftChange(draft.id);
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
       seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
-      ...(currency !== "EUR" && { fx_rate: rate.value.trim().replace(",", ".") || null }),
+      ...(currency !== "EUR" && { fx_rate: rateOf(rate.value) }),
     } } });
   };
   return (
@@ -186,8 +278,8 @@ export function OrderDetails({ draft }: { draft: Draft }) {
         <AmountField label="Fees" hint={unclear("fees") ? "Not certain in the document" : undefined} {...fees.props} />
       </div>
       <div className="import-pair">
-        <Select label="Currency" value={currency} onChange={({ target }) => setCurrency(target.value)}>{[...new Set([...CURRENCIES, order.currency])].map((one) => <option key={one}>{one}</option>)}</Select>
-        {currency !== "EUR" && <TextField label={`Euro for 1 ${currency}`} inputMode="decimal" autoComplete="off" {...rate.props} />}
+        <CurrencySelect value={currency} onChange={setCurrency} />
+        {currency !== "EUR" && <RateField currency={currency} {...rate.props} />}
       </div>
       <NotSavedNote change={change} />
       <div><Button type="submit" busy={change.busy}>Keep these details</Button></div>

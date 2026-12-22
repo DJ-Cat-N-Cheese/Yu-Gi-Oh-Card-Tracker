@@ -8,11 +8,12 @@ it cannot disagree with purchases, openings and sales.
 
 from __future__ import annotations
 
+import copy
 import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Literal, Optional, Protocol
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, create_model, field_validator, model_validator
 
 from src.services.ledger.model import ItemRef, Transaction, Valuation
 from src.services.ledger.service import (
@@ -75,6 +76,29 @@ class ProductInput(BaseModel):
     @classmethod
     def _sets(cls, value: List[str]) -> List[str]:
         return list(dict.fromkeys(set_prefix(code) for code in value if code.strip()))
+
+
+def _optional(info: Any) -> Any:
+    info = copy.copy(info)
+    info.default, info.default_factory = None, None
+    return info
+
+
+class _Patch(BaseModel):
+    """Only the fields that change; null empties one."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _needed(self) -> "_Patch":
+        empty = [name for name in ("name", "type") if name in self.model_fields_set and getattr(self, name) is None]
+        if empty:
+            raise ValueError(f"{empty[0]} must not be empty")
+        return self
+
+
+ProductPatch = create_model("ProductPatch", __base__=_Patch, **{  # type: ignore[call-overload]
+    name: (Optional[info.annotation], _optional(info)) for name, info in ProductInput.model_fields.items()})
 
 
 class SealedProduct(ProductInput):
@@ -213,6 +237,21 @@ class ProductService:
 
         return self.ledger.run("update product", change, summary=f"Changed product {data.name}", request_id=request_id,
                                payload=[product_id, data], entity="sealed_product")
+
+    def patch(self, product_id: str, data: BaseModel, *, request_id: Optional[str] = None) -> Outcome:
+        """Change only the fields that are set in ``data`` (:data:`ProductPatch`); the others stay as they are at that moment."""
+        given = data.model_dump(exclude_unset=True)
+
+        def change(draft: Draft) -> Dict[str, Any]:
+            old = draft.get("product", product_id, SealedProduct)
+            values = {name: getattr(old, name) for name in ProductInput.model_fields if given.get(name, 0) is not None}
+            product = self.complete(_with_items(ProductInput(**{**values, **{k: v for k, v in given.items() if v is not None}}), draft), old)
+            self._check(draft, product)
+            draft.put("product", product_id, product)
+            return {"id": product_id, "name": product.name}
+
+        return self.ledger.run("change product", change, summary=lambda r: f"Changed product {r['name']}", request_id=request_id,
+                               payload=[product_id, given], entity="sealed_product")
 
     def delete(self, product_id: str, *, request_id: Optional[str] = None) -> Outcome:
         def change(draft: Draft) -> Dict[str, Any]:

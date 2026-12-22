@@ -91,6 +91,13 @@ class StandIn:
         Image.fromarray(self._pictures[item_id][:, :, ::-1]).save(out, "JPEG", quality=85)
         return SimpleNamespace(jpeg=out.getvalue())
 
+    @staticmethod
+    def readers() -> Any:
+        return "accurate", "fast"
+
+    def set_reader(self, _name: Optional[str]) -> None:
+        """Every reader sees the same blocks."""
+
     def details(self) -> Dict[str, Any]:
         return {"status": "ready", "message": None, "reader": "stand-in"}
 

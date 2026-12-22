@@ -7,6 +7,7 @@ import { useNavigate } from "react-router";
 import type { Library } from "../../data/library";
 import { longDate } from "../../data/money";
 import { collectionName } from "../../data/openCollection";
+import { timeWords } from "../../data/text";
 import { Button, ButtonLink } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { Fold } from "../../ui/Fold";
@@ -14,8 +15,8 @@ import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Page } from "../../ui/Page";
 import { say } from "../../ui/say";
-import { countQuery, type Draft, saveOpenLines, useDiscard, useSaveImport, useUndoImport } from "./data";
-import { OrderDetails, orderKey, SaveTo, Target } from "./Options";
+import { countQuery, type Draft, saveOpenLines, useDiscard, useDraftChange, useSaveImport, useUndoImport } from "./data";
+import { OrderDetails, OrderKind, orderKey, SaveTo, Target } from "./Options";
 import { Rows } from "./Rows";
 import { SaveButton, SaveNotes } from "./SaveImport";
 import { WithDraft } from "./useDraft";
@@ -50,6 +51,7 @@ function FilePage({ draft, library }: Props) {
     <Page title={title} intro={intro}>
       <div className="import-page">
         <div className="import-main">
+          <Earlier draft={draft} />
           {draft.state === "needs_columns" ? (
             <Note kind="warn" action={<ButtonLink small to={`/import/${draft.id}/columns`}>Choose the columns</ButtonLink>}>The columns of this file are not known.</Note>
           ) : <>
@@ -73,7 +75,7 @@ function FilePage({ draft, library }: Props) {
             storages.length > 0 && [storages.length === 1 ? "New storage" : "New storages", storages.length > 3 ? number(storages.length) : storages.join(", ")],
             saves.sealed > 0 && ["Sealed products", number(saves.sealed)],
             saves.expected > 0 && ["On the way", number(saves.expected)],
-            saves.prices > 0 && ["Stacks filled in", number(saves.prices)],
+            saves.prices > 0 && [draft.options.mode === "replace" ? "Stacks with other values" : "Stacks filled in", number(saves.prices)],
             saves.open_rows > 0 && !draft.block_reason && ["Stay here, undecided", some(saves.open_rows, "row")],
             saves.left_out > 0 && ["Left out", <ButtonLink key="left" look="quiet" small to={`/import/${draft.id}/rows?part=left`}>{some(saves.left_out, "row")}</ButtonLink>],
           ]} />
@@ -97,7 +99,7 @@ function OrderPage({ draft, library }: Props) {
   return (
     <Page title="Cardmarket order" intro={[order.seller, order.reference && `order ${order.reference}`, order.date && longDate(order.date)].filter(Boolean).join(", ")}>
       <div className="import-page">
-        <div className="import-main"><Rows draft={draft} library={library} /></div>
+        <div className="import-main"><Earlier draft={draft} /><Rows draft={draft} library={library} /></div>
         <section className="import-aside" aria-label="Order">
           <h2>Order</h2>
           <Facts label="Order" facts={[
@@ -108,8 +110,9 @@ function OrderPage({ draft, library }: Props) {
             money.rows_without_price > 0 && ["Without a price", some(money.rows_without_price, "row")],
           ]} />
           {order.adds_up === false && <Note kind="warn">The document says {order.difference && `${sum(order.difference.replace("-", ""))} ${order.difference.startsWith("-") ? "less" : "more"}`} than its lines. Check them.</Note>}
-          {order.duplicate_of && <Note kind="warn">This order is already there. It is not added again.</Note>}
+          {order.duplicate_of && draft.options.record_purchase && <Duplicate draft={draft} />}
           {lost && <Note kind="warn">Not received: {sum(money.not_received)} to claim back.</Note>}
+          <OrderKind draft={draft} />
           <SaveNotes draft={draft} save={save} />
           <div className="import-buttons import-buttons--order"><SaveButton draft={draft} save={save} wide /><Discard draft={draft} /></div>
           <Fold title={<>Where the cards go<small>{draft.options.collection ? collectionName(draft.options.collection) : "Choose a collection"}</small></>} open={!draft.options.collection}>
@@ -126,6 +129,27 @@ function OrderPage({ draft, library }: Props) {
         </div>}
       </div>
     </Page>
+  );
+}
+
+/** The same file a second time would add its cards a second time. */
+function Earlier({ draft: { earlier, counts } }: { draft: Draft }) {
+  if (!earlier || (counts.saved ?? 0) > 0) return null;
+  const when = timeWords(earlier.at);
+  return (
+    <Note kind={earlier.saved ? "warn" : undefined} action={<ButtonLink small to={`/import/${earlier.id}`}>View it</ButtonLink>}>
+      {earlier.saved ? `This file was imported already, ${when}.` : `This file was read before, ${when}, but not imported.`}
+    </Note>
+  );
+}
+
+function Duplicate({ draft }: { draft: Draft }) {
+  const change = useDraftChange(draft.id);
+  return (
+    <>
+      <Note kind="warn" action={<Button small busy={change.busy} onClick={() => change.run({ draft: { options: { mode: "prices_only", record_purchase: false } } })}>Only fill in prices</Button>}>This order is recorded already. It is not added again.</Note>
+      <NotSavedNote change={change} />
+    </>
   );
 }
 

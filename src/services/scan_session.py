@@ -98,7 +98,7 @@ class ScanItem(BaseModel):
     position: Optional[str] = None
     quantity: int = 1  # more than one only for a question taken over from the older queue
     certain: Tuple[str, ...] = ()  # of PARTS: read without doubt, or said by a person
-    question: Optional[str] = None  # one of PARTS, or possible_copy
+    question: Optional[str] = None  # one of PARTS, possible_copy, or product (from which opened one it is)
     note: str = ""
     for_all: Tuple[str, ...] = ()  # of ``certain``: not read on this card, but said about all of them
     device: Optional[str] = None  # whose camera saw it
@@ -121,6 +121,11 @@ class ScanItem(BaseModel):
     leaving: bool = False  # cleared before its pictures were stored: goes as soon as they are
     picture_problem: Optional[str] = None  # the card is saved, its picture is not
     picture_note: Optional[str] = None  # its picture is kept, but not as expected
+    product: Optional[str] = None  # what a person said: an opening, or NO_PRODUCT
+    product_pack: Optional[int] = None
+    product_order: Optional[str] = None  # it is the copy that was ordered: the lot of that purchase
+    product_note: Optional[str] = None  # why it is asked from which product it is
+    filed: bool = False  # saved by itself, because a product is being opened (scan_filing.py)
     scan_of: Optional[str] = None  # the first save that kept a scan of it; saved again after an undo, it is the same scan
 
     @property
@@ -186,6 +191,9 @@ class AutoSlot(BaseModel):
     slots_per_page: int = Field(9, ge=1, le=100)
 
 
+Reader = Literal["automatic", "accurate", "fast", "doctr"]
+
+
 class SessionSettings(BaseModel):
     collection: Optional[str] = None
     defaults: Defaults = Defaults()
@@ -199,6 +207,10 @@ class SessionSettings(BaseModel):
     rotation: Literal[0, 90, 180, 270] = 0
     keep_card_pictures: bool = True
     keep_camera_pictures: bool = False
+    reading_paused: bool = False  # pictures are taken, and wait
+    reader: Reader = "automatic"
+    result_ms: int = Field(2500, ge=0, le=10_000)  # how long the card that was read stands over the camera picture
+    not_from: List[str] = Field(default_factory=list)  # openings and sealed products nobody wants to be asked about again
 
 
 class UndoEntry(BaseModel):
@@ -308,7 +320,9 @@ class PictureKept:
 
 
 # What belongs to one card and its save, never to a copy of it.
-OF_ONE_SAVE = ("operation_id", "collection", "pictures_due", "leaving", "picture_problem", "picture_note", "scan_of")
+STORE = "scan_session"  # its name among the stores of the operations service
+NO_PRODUCT = "none"  # said by a person: from no opened product
+OF_ONE_SAVE = ("product", "product_pack", "product_order", "product_note", "filed", "operation_id", "collection", "pictures_due", "leaving", "picture_problem", "picture_note", "scan_of")
 
 
 def _card_file(item_id: str, card: bool = False) -> str:
@@ -563,6 +577,7 @@ class ScanSession:
         self.core = core
         self.core.on_status = self._tell_engine
         self.core.known = self.known_cards
+        self.core.wanted_reader = lambda: self.state.settings.reader
         self._old_queue, self._old_settings, self._start_worker = old_queue, old_settings, start_worker
         self._takes_over = take_over
         self._mine = threading.local()
@@ -581,6 +596,12 @@ class ScanSession:
         self.being_saved: Callable[[], Iterable[str]] = lambda: ()  # cards of a save that is not finished yet
         # Stores the pictures of some saved cards, or hides those of an undone save. False: nothing is to be done.
         self.store_pictures: Callable[[], bool] = lambda: False
+        # From src/services/scan_filing.py. Puts the next card to the product that is being opened. False: nothing is to be done.
+        self.file_cards: Callable[[], bool] = lambda: False
+        self.to_be_filed: Callable[[], Set[str]] = set  # ready cards whose product is not decided yet
+        self.is_undone: Callable[[str], bool] = lambda _operation_id: False
+        # Hears once what became of a picture: its id, the card, and why it was of no use.
+        self.was_read: Callable[[str, Optional[CardSeen], Optional[str]], None] = lambda _capture, _card, _failure: None
 
     # ------------------------------------------------------------------ the file
     @property
@@ -680,6 +701,7 @@ class ScanSession:
                 auto_slot=AutoSlot(enabled=old.get("scan_auto_slot", False), page=old.get("scan_slot_page", 1),
                                    slot=old.get("scan_slot_num", 1), slots_per_page=old.get("scan_slots_per_page", 9)),
                 hands_free=old.get("scan_hands_free", True), sound=old.get("scan_chime_enabled", True), rotation=old.get("rotation", 0),
+                result_ms=min(max(int(old.get("result_ms", 2500)), 0), 10_000),
                 keep_card_pictures=old.get("save_warped_scan", True), keep_camera_pictures=old.get("save_raw_scan", False))
         except ValueError as error:
             logger.warning("The settings of the older scan page were not taken over: %s", error)
@@ -939,6 +961,7 @@ class ScanSession:
                 raise SessionError("being_read", "This picture is being read right now. Its card appears in a moment.")
             capture = self._waiting(draft, capture_id)
             draft.set_aside(capture, Reading(accepted=False, reason="discarded"))
+        self.was_read(capture_id, None, "discarded")
 
     def capture_picture(self, capture_id: str) -> Optional[bytes]:
         capture = self.state.captures.get(capture_id)
@@ -974,7 +997,7 @@ class ScanSession:
         with self.lock:
             self._stopped = False
             state = self.state
-            if state.captures or state.hide_scans or self.pictures_due():
+            if state.captures or state.hide_scans or self.pictures_due() or self.ready():
                 self._ensure_worker()
 
     def stop(self) -> None:
@@ -1013,6 +1036,8 @@ class ScanSession:
             self._read(capture)
             if not self._unstored:
                 self._reading = None
+        elif self.file_cards():  # only when no picture waits, so that a card is not put into a pack before an earlier one
+            return True
         elif self.store_pictures():
             return True
         if time.monotonic() - self._busy_at > SETTLE_SECONDS and not self._unstored:
@@ -1020,7 +1045,7 @@ class ScanSession:
         return bool(errand or capture)
 
     def _next(self) -> Optional[Capture]:
-        if time.monotonic() < self._blocked_until:
+        if time.monotonic() < self._blocked_until or self.state.settings.reading_paused:
             return None
         waiting = [capture for capture in self.state.captures.values() if capture.state == "waiting"]
         # A picture that failed is read again when nothing newer waits: the core knows by ``placement`` where it belongs.
@@ -1071,6 +1096,9 @@ class ScanSession:
                 if reading.item_id:
                     self._note_seen(draft, capture, reading)
             self._unstored = None
+        if not again:
+            card = reading.cards[-1] if reading.cards else None
+            self.was_read(capture.id, card, "not_read" if left else None if reading.accepted else reading.reason or "not_accepted")
         if again or left:
             live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": "not_read", "unread": left})
             return
@@ -1100,6 +1128,8 @@ class ScanSession:
         unread = not error.again or tries >= MAX_TRIES
         with self.change(by_person=False) as draft:
             draft.put_capture(capture.model_copy(update={"tries": tries, "state": "unread" if unread else "waiting", "problem": error.code}))
+        if unread:
+            self.was_read(capture.id, None, error.code)
         live.publish("scan", "capture.failed", {"capture_id": capture.id, "reason": error.code, "unread": unread})
 
     def _pictures_of(self, reading: Reading, picture: bytes) -> Tuple[bytes, Dict[str, bytes]]:
@@ -1313,7 +1343,7 @@ class ScanSession:
                     else:
                         draft.drop(item.id)
                 slot = draft.state.settings.auto_slot.model_copy(update={"page": 1, "slot": 1})
-                draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll()}))
+                draft.set_settings(draft.state.settings.model_copy(update={"auto_slot": slot, "same_for_all": SameForAll(), "not_from": []}))
             self._errand(self.core.clear)
             return ready, self._mine.step_id
 
@@ -1335,6 +1365,8 @@ class ScanSession:
         with self.lock:
             entries: List[UndoEntry] = []
             for entry in reversed(self.state.undo):
+                if entry.operation_id and self.is_undone(entry.operation_id):
+                    continue
                 same_kind = sum(device is None or other.scope == entry.scope for other in entries)
                 if scope in (None, entry.scope) and device in (None, entry.device) and same_kind < limit:
                     entries.append(entry)
@@ -1418,24 +1450,71 @@ class ScanSession:
         item = self.state.items.get(item_id)
         return item.state == "saved" if item else item_id in self.state.cleared
 
-    def mark_saved(self, item_ids: Sequence[str], operation_id: str, collection: str, device: Optional[str] = None) -> List[ScanItem]:
-        """The collection has these cards. Can be called again for the same operation. Returns the cards marked now."""
+    def mark_saved(self, item_ids: Sequence[str], operation_id: str, collection: str, device: Optional[str] = None, *,
+                   filed: bool = False) -> List[ScanItem]:
+        """The collection has these cards. Can be called again for the same operation. Returns the cards marked now.
+        ``filed``: this one went to an opened product by itself, and the list goes on."""
         with self.change(by_person=False) as draft:
             waiting = [item for i in item_ids for item in [draft.state.items.get(i)] if item and item.state not in ("saved",)]
-            saved = [draft.change(item, state="saved", operation_id=operation_id, collection=collection, pictures_due=True) for item in waiting]
+            saved = [draft.change(item, state="saved", operation_id=operation_id, collection=collection, pictures_due=True, filed=filed) for item in waiting]
             for item in saved:
                 if item.new_printing and item.card_id and item.set_code and item.rarity:
                     printing = NewPrinting(operation_id=operation_id, card_id=item.card_id, set_code=item.set_code, rarity=item.rarity, image_id=item.image_id)
                     if printing not in draft.state.new_printings:
                         draft.state.new_printings.append(printing)
-            if saved and not any(item.state in ("ready", "reading") for item in draft.state.items.values()):
+            if saved and not filed and not any(item.state in ("ready", "reading") for item in draft.state.items.values()):
                 draft.set_settings(draft.state.settings.model_copy(update={"same_for_all": SameForAll()}))
             if saved:
-                step = self._undo_entry("scan", summary_of("Saved", saved), (), self.state, draft.state, draft.now)
+                scan = next((entry for entry in draft.state.undo if entry.by_scanner and set(entry.after) == {saved[0].id}), None) if filed else None
+                if scan and not saved[0].asked and not saved[0].product:  # laid down and saved by itself: one step, and one undo
+                    draft.state.undo = [entry for entry in draft.state.undo if entry is not scan]
+                step = self._undo_entry("scan", summary_of("Scanned" if filed else "Saved", saved), (), self.state, draft.state, draft.now)
                 draft.state.undo.append(step.model_copy(update={"device": device, "operation_id": operation_id}))
         self.done_with(item.id for item in saved)
         self._ensure_worker()
         return saved
+
+    # ------------------------------------------------------------------ opened products (src/services/scan_filing.py)
+    @staticmethod
+    def _ask_product(draft: _Draft, item: ScanItem, note: Optional[str]) -> None:
+        draft.follow_scanner(item, state="needs_review", question="product", product=None, product_pack=None, product_order=None,
+                             product_note=note or None, asked=True, edited=True)
+
+    def ask_product(self, item: ScanItem, note: str = "") -> None:
+        """More than one opened product fits this card, or something speaks against the only one."""
+        with self.change(by_person=False) as draft:
+            now = draft.state.items.get(item.id)
+            if now is not None and now.revision == item.revision and now.state == "ready":
+                self._ask_product(draft, now, note)
+
+    def say_product(self, seen: Mapping[str, int], product: str, pack: Optional[int], order: Optional[str]) -> None:
+        with self.lock:
+            items = self.open_items(list(seen), seen)
+            unclear = [item.id for item in items if item.state != "ready" and item.question != "product"]
+            if unclear:
+                raise SessionError("needs_review", f"{len(unclear)} of these cards still have an open question. Answer it first.", current={"item_ids": unclear})
+            with self.change(summary_of("Answered for", items), undo="review" if any(item.state != "ready" for item in items) else "scan") as draft:
+                for item in items:
+                    draft.change(item, state="ready", product=None if order else product, product_pack=pack, product_order=order, product_note=None,
+                                 skipped=False, edited=True)
+            self.done_with(item.id for item in items)
+
+    def note_operation(self, summary: str, operation_id: str, item_ids: Sequence[str]) -> None:
+        """Something was done to cards that are saved already. It is the last thing this device did, so Undo offers it."""
+        with self.change(by_person=False) as draft:
+            if not any(entry.operation_id == operation_id for entry in draft.state.undo):
+                draft.touched = True
+                draft.state.undo.append(self._undo_entry("scan", summary, (), self.state, draft.state, draft.now).model_copy(update={"operation_id": operation_id}))
+
+    def follow_operation(self, item_ids: Sequence[str], fields: Dict[str, Any], undoes: Optional[str]) -> None:
+        """A saved card was corrected or taken out, or that was undone. Can be called again."""
+        with self.change(by_person=False) as draft:
+            for item in filter(None, map(draft.state.items.get, item_ids)):
+                if any(getattr(item, name) != value for name, value in fields.items()):
+                    draft.change(item, **fields)
+            if undoes and any(entry.operation_id == undoes for entry in draft.state.undo):
+                draft.touched = True
+                draft.state.undo = [entry for entry in draft.state.undo if entry.operation_id != undoes]
 
     def pictures_due(self) -> List[ScanItem]:
         """Saved cards whose pictures still have to be stored. They stay in the session until then, also after a crash."""
@@ -1467,14 +1546,19 @@ class ScanSession:
         with self.change(by_person=False) as draft:
             draft.touched = draft.state.hide_scans.pop(operation_id, None) is not None
 
-    def mark_unsaved(self, items: Sequence[ScanItem], operation_id: str) -> None:
-        """The saving ``operation_id`` was undone: its cards wait in the list again."""
+    def mark_unsaved(self, items: Sequence[ScanItem], operation_id: str, *, filed: bool = False) -> None:
+        """The saving ``operation_id`` was undone: its cards wait in the list again. ``filed``: it was saved by itself. If nobody had
+        decided about it, it is gone with its saving; otherwise the question from which product it is stands again."""
         with self.change(by_person=False) as draft:
             for item in items:
                 now = draft.state.items.get(item.id)
                 if now is None or (now.state == "saved" and now.operation_id == operation_id):
                     saved_as = item.scan_of or operation_id
                     draft.bring_back(item.model_copy(update={"scan_of": saved_as}))
+                    if filed and (item.asked or item.product):
+                        self._ask_product(draft, draft.state.items[item.id], None)
+                    elif filed:
+                        draft.follow_scanner(draft.state.items[item.id], state="removed")
                     draft.hide_scans(saved_as, [item.id])
             draft.state.new_printings = [printing for printing in draft.state.new_printings if printing.operation_id != operation_id]
             step = next((entry for entry in draft.state.undo if entry.operation_id == operation_id), None)

@@ -17,6 +17,8 @@ import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { catalogQuery, LOOK_FOR_PICTURES, picturesQuery } from "./data";
 import { missingPictures, sourceLines } from "./pictures";
+import { PriceFiles } from "./PriceFiles";
+import { SetPictures } from "./SetPictures";
 
 const LANGUAGES = new Intl.DisplayNames("en", { type: "language" });
 
@@ -24,7 +26,9 @@ export function ByHand() {
   const languages = useQuery(catalogQuery).data?.languages ?? ["en"];
   return (
     <div className="updates-by-hand">
+      <PriceFiles />
       <Pictures />
+      <SetPictures />
       <DownloadAgain languages={languages} />
       <DoubledCards languages={languages} />
     </div>

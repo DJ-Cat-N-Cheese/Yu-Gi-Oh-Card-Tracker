@@ -23,6 +23,7 @@ from src.services.import_drafts import service as drafts
 from src.services.import_drafts.service import DraftChange, ImportDraftService, OptionsInput, RowChange, RowFilter
 from src.services.importers.resolver import VariantResolver
 from src.services.ledger.service import ConflictError, NotFoundError
+from src.services.price_history import PriceHistoryStore
 from src.services.results_service import ResultsService
 from src.services.sealed.products import ProductInput
 from tests.ledger_helpers import tx, world  # noqa: F401
@@ -79,6 +80,11 @@ def make_pdf(lines, pages=1):
         len(places) + 1, table, len(places) + 1, len(out))
 
 
+def no_history(folder):
+    """A price history of its own, empty at first."""
+    return PriceHistoryStore(*(str(folder / name) for name in ("prices.json", "none1", "none2")))
+
+
 @pytest.fixture
 def imports(world, tmp_path, monkeypatch):  # noqa: F811
     store = world.store
@@ -89,7 +95,7 @@ def imports(world, tmp_path, monkeypatch):  # noqa: F811
     older = {}
     service = ImportDraftService(str(tmp_path / "imports"), ledger=world.ledger, store=store, catalog=_StubYgoService(CARDS),
                                  operations=world.operations, products=world.products,
-                                 duplicate_order=lambda platform, ref: older.get((platform, ref)))
+                                 duplicate_order=lambda platform, ref: older.get((platform, ref)), history=no_history(tmp_path))
     service.older, service.world = older, world
     monkeypatch.setattr(drafts, "import_draft_service", service)
 
@@ -422,6 +428,7 @@ def test_the_result_changes_with_the_contents_of_a_product(imports):
 
 
 def test_one_stack_has_one_result(imports):
+    change_stack(imports, purchase_price=2.0)
     line = "Test Dragon,TDE-EN001,2,1st,Box,{}"
     view = mode_view(imports, "replace", f"{line.format(2)}\n{line.format(2)}")
     assert [(p.status, p.before, p.after, p.reason) for p in view.plan.rows] == [("skipped", 4, 4, "Stays as it is. 2 rows together.")] * 2
@@ -431,6 +438,7 @@ def test_one_stack_has_one_result(imports):
     view = fix(imports, view, 2, exclude=True)
     assert [p.reason for p in view.plan.rows] == ["Left out by you; 4 copies in Box will be removed."] * 2 and view.plan.saves.removed == 4
 
+    change_stack(imports, purchase_price=None)
     view = mode_view(imports, "prices_only", f"{line.format(2)}\n{line.format(9)}")
     assert [p.status for p in view.plan.rows] == ["needs_decision"] * 2 and "different prices" in view.plan.rows[0].reason
     view = fix(imports, view, 2, exclude=True)
@@ -551,14 +559,14 @@ def test_a_rate_belongs_to_its_currency(imports):
     assert imports.change(draft_id, DraftChange(order={"currency": "USD", "fx_rate": "0.8"})).draft.order.fx_rate == "0.8"
 
 
-def test_backup_files_keep_storages_and_say_what_was_rounded(imports):
+def test_backup_files_keep_storages(imports):
     cards = [{"card_id": 1004, "name": "Lonely Knight", "variants": [{"set_code": "TLK-EN004", "rarity": "Rare", "entries": [
         {"quantity": 2, "purchase_price": 3.3333, "market_value": 0, "storage_location": "Shelf"}]}]}]
     data = {"name": "Old", "cards": cards, "storage_definitions": [{"name": "Shelf"}, {"name": "Box"}]}
     view = read(imports, json.dumps(data), "old.json", missing_storages="stop")
     assert [(p.row.kind, p.status) for p in view.plan.rows] == [("storage", "new"), ("storage", "skipped"), ("card", "new")]
     row = view.draft.rows[2]
-    assert (row.unit_amount, row.market_amount) == (333, None) and "rounded to 3.33" in row.notes[0]
+    assert (row.unit_amount, row.unit_exact, row.market_amount, row.notes) == (333, 3.3333, None, [])
     assert view.plan.new_storages == ["Shelf"] and view.plan.block_reason is None
 
 

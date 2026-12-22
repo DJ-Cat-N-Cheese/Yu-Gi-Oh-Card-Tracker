@@ -606,3 +606,79 @@ test("a message at the bottom does not cover Save at the end of the page", async
   const [save, box] = [await page.getByRole("button", { name: /^Save \d/ }).boundingBox(), await said.boundingBox()];
   expect(save!.y + save!.height <= box!.y || box!.y + box!.height <= save!.y || save!.x + save!.width <= box!.x || box!.x + box!.width <= save!.x).toBe(true);
 });
+
+async function diagnostics(page: Page) {
+  await page.getByRole("button", { name: "Scan settings" }).click();
+  const window = page.getByRole("dialog", { name: "Scan settings" });
+  await window.getByText("Diagnostics").click();
+  return window;
+}
+
+test("reading can wait: the pictures are seen, one is taken away, the others are read later", async ({ page }) => {
+  await emptySession(page, "Reading waits");
+  await startScanning(page);
+  let window = await diagnostics(page);
+  await window.getByRole("switch", { name: /^Pause reading/ }).click();
+  await expect(window.getByRole("switch", { name: /^Pause reading/ })).toBeChecked();
+  await window.getByRole("button", { name: "Done" }).click();
+  await expect(line(page)).toHaveText("Reading is paused");
+  await lay(page, 71);
+  await expect(line(page)).toHaveText("Reading is paused, 1 picture waits");
+  await lay(page, 72);
+  await expect(line(page)).toHaveText("Reading is paused, 2 pictures wait");
+  window = await diagnostics(page);
+  const pictures = window.getByRole("list", { name: "Pictures" }).getByRole("listitem");
+  await expect(pictures).toHaveCount(2);
+  await expect.poll(() => pictures.first().locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+  await expect(pictures.first().getByRole("button", { name: "Read again" })).toHaveCount(0);
+  await expectAccessible(page, "[role=dialog]");
+  await expectNoSidewaysScroll(page);
+  await pictures.first().getByRole("button", { name: "Discard" }).click();
+  await expect(pictures).toHaveCount(1);
+  await window.getByRole("button", { name: "Done" }).click();
+  expect(await items(page)).toHaveLength(0);
+  await page.getByRole("button", { name: "Read them" }).click();
+  await expect(recent(page)).toHaveCount(1);
+  await expect(recent(page).first()).toContainText("EN072");
+});
+
+test("the result stands as long as was chosen, and the text reader can be chosen", async ({ page }) => {
+  await emptySession(page, "Result time");
+  await scanned(page, { number: 73 }); // from now on the scanner says what it has
+  await startScanning(page);
+  const window = await diagnostics(page);
+  await window.getByRole("combobox", { name: "Show the result for" }).selectOption({ label: "10 seconds" });
+  await window.getByRole("combobox", { name: "Read text with" }).selectOption({ label: "Fast" });
+  await expect(window.getByRole("link", { name: "Open scan lab" })).toHaveAttribute("href", /\/scan\/lab$/);
+  await expect.poll(async () => ((await (await page.request.get("/api/v1/scan/session")).json()) as { settings: object }).settings).toMatchObject({ result_ms: 10_000, reader: "fast" });
+  await window.getByRole("button", { name: "Done" }).click();
+  await lay(page, 74);
+  await expect(line(page)).toContainText("Got it");
+  await page.waitForTimeout(4000);
+  await expect(line(page)).toContainText("Got it");
+});
+
+test("the camera is recorded and shared while scanning, with what became of the pictures", async ({ page }) => {
+  await emptySession(page, "Recorded");
+  await startScanning(page);
+  const window = await diagnostics(page);
+  await expect(async () => {
+    await window.getByRole("button", { name: "Record", exact: true }).click({ timeout: 1000 });
+    await expect(window.getByRole("button", { name: "Stop recording" })).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 90_000 }); // another test may record
+  await expect(async () => {
+    await window.getByRole("button", { name: "Share picture" }).click({ timeout: 1000 });
+    await expect(window.getByRole("button", { name: "Stop sharing" })).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 90_000 });
+  await window.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByRole("region", { name: "Camera" }).getByText(/^Recording 0:\d\d/)).toBeVisible();
+  await expectNoSidewaysScroll(page);
+  const taken = page.waitForRequest((request) => request.url().endsWith("/scan/captures") && request.method() === "POST");
+  await lay(page, 75);
+  expect((await taken).postDataBuffer()?.toString()).toMatch(/"recording":"[0-9a-f]{32}"/);
+  await expect(recent(page)).toHaveCount(1);
+  const ended = page.waitForResponse(/recordings\/[0-9a-f]+\/end$/);
+  await (await diagnostics(page)).getByRole("button", { name: "Stop recording" }).click();
+  expect(await (await ended).json()).toMatchObject({ complete: true, reason: "stop", attempts: 1 });
+  await page.getByRole("button", { name: "Stop sharing" }).click();
+});

@@ -35,13 +35,12 @@ export function useGuestAtLogo(): void {
     let ended = false;
     let running: { stop: () => void } | false = false;
     const leave: (() => void)[] = [];
-    const start = setTimeout(() => void load().then(({ hide, run }) => {
+    void load().then(({ hide, run }) => {
       if (ended) return;
       for (const logo of document.querySelectorAll(".brand, .top-logo")) leave.push(hide(logo, () => { running = run(way()); }));
-    }, () => undefined), QUIET_MS / 4);
+    }, () => undefined);
     return () => {
       ended = true;
-      clearTimeout(start);
       leave.forEach((stop) => stop());
       if (running) running.stop();
     };

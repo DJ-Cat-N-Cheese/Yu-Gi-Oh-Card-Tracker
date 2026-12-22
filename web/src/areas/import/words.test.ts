@@ -1,8 +1,8 @@
 import { expect, test } from "vitest";
 
-import { amountOf, askWords, centsOf, checkWords, readWords, rowWords, saveLabel, savedWords } from "./words";
+import { amountOf, askedElsewhere, askWords, centsOf, checkWords, readWords, rowWords, saveLabel, savedWords } from "./words";
 
-const saves = { copies: 0, removed: 0, removed_stacks: 0, prices: 0, expected: 0, sealed: 0, purchase: false, open_rows: 0, left_out: 0, new_storages: 0 } as unknown as Parameters<typeof savedWords>[0];
+const saves = { copies: 0, removed: 0, removed_stacks: 0, prices: 0, expected: 0, sealed: 0, purchase: false, open_rows: 0, left_out: 0, new_storages: 0, new_prices: 0, kept_storages: 0 } as unknown as Parameters<typeof savedWords>[0];
 const label = (mode: string, more: object = {}, before = 5) => saveLabel({ options: { mode }, saves: { ...saves, ...more }, preview: { before, after: 7 } } as Parameters<typeof saveLabel>[0]);
 
 test("the button says what it does", () => {
@@ -13,6 +13,15 @@ test("the button says what it does", () => {
   expect(label("replace", {}, 0)).toBe("Import 7 copies"); // there is nothing to replace
   expect(label("subtract", { removed: 2 })).toBe("Take away 2 copies");
   expect(label("prices_only", { prices: 1 })).toBe("Fill in 1 stack");
+});
+
+test("what the page asks for itself is not said twice", () => {
+  expect(askedElsewhere("Say in which currency the prices without a sign are.")).toBe(true);
+  expect(askedElsewhere("2 prices are in GBP and USD. Enter the rate, or import without them.")).toBe(true);
+  expect(askedElsewhere("Choose the collection.")).toBe(false);
+  expect(label("prices_only", { purchase: true })).toBe("Save the order");
+  expect(savedWords({ ...saves, prices: 2 }, "replace")).toBe("2 stacks changed");
+  expect(savedWords({ ...saves, prices: 2, kept_storages: 1 }, "replace")).toBe("2 stacks changed, 1 empty storage kept");
 });
 
 test("what was saved, and what is still open", () => {

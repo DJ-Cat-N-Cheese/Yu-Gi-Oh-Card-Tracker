@@ -267,13 +267,13 @@ test.describe("Card", () => {
     await expect(row).toContainText("-DE024");
     await expect(row).toContainText("Red Box");
     await row.getByRole("button", { name: "One less" }).click();
-    await expect(page.getByText("You have no copy of this card")).toBeVisible();
-    await page.getByRole("region", { name: "Messages" }).getByRole("dialog", { name: /^\S+DE024 removed/ }).getByRole("button", { name: "Undo" }).click();
+    await expect(page.getByText(/^You have no copy of this card( here)?\.$/)).toBeVisible();
+    await page.getByRole("region", { name: "Messages" }).getByRole("dialog", { name: /^(?!Undone).*DE024 removed/ }).getByRole("button", { name: "Undo" }).click();
     await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
     // The same with the keyboard.
     await row.getByRole("button", { name: "One less" }).click();
-    await expect(page.getByText("You have no copy of this card")).toBeVisible();
-    await expect(page.getByRole("dialog", { name: /^\S+DE024 removed/ })).toBeVisible();
+    await expect(page.getByText(/^You have no copy of this card( here)?\.$/)).toBeVisible();
+    await expect(page.getByRole("dialog", { name: /^(?!Undone).*DE024 removed/ })).toBeVisible();
     await page.keyboard.press("ControlOrMeta+z");
     await expect(copies(page).getByRole("listitem")).toContainText("Red Box");
   });
@@ -364,7 +364,7 @@ test.describe("Card", () => {
 
     await add();
     await expect(page.getByRole("tab", { name: "My copies 2" })).toBeVisible();
-    await page.locator(".toast", { hasText: "added" }).filter({ hasNotText: "Undone" }).getByRole("button", { name: "Close message" }).click();
+    await page.locator(".toast", { hasText: /^1 copy added/ }).getByRole("button", { name: "Close message" }).click();
     const menu = page.locator("#content").getByRole("button", { name: "More", exact: true });
     await menu.click();
     await page.getByRole("menuitem", { name: "Undo last" }).click();

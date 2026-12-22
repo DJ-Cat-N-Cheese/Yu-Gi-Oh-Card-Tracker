@@ -12,3 +12,6 @@
 .lab-camera { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s3); }
 .lab-camera video { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: var(--r2); background: var(--up2); }
 .lab-camera video[hidden] { display: none; }
+.lab-log { display: grid; gap: 4px; max-height: 320px; margin: 0; padding: 0; overflow: auto; list-style: none; font-size: var(--t-small); overflow-wrap: anywhere; }
+.lab-log time { color: var(--mute); }
+.lab-log-bad { color: var(--bad); }

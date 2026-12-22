@@ -151,6 +151,25 @@ def test_no_other_currency_becomes_euros_whatever_is_said(prices, name, content,
     assert saved(prices) == []
 
 
+def test_the_euro_column_beside_a_dollar_column_is_used(prices):
+    table = b"Name,Set Code,Rarity,Price USD,Price EUR\nDemo Dragon,DEM-EN001,Ultra Rare,7.77,6.66\n"
+    assert send(prices.client, ("a.csv", table)).json()["saved"] == 1
+    assert [price for _, price in saved(prices)] == [6.66]
+    other = table.replace(b"Price USD,Price EUR", "Währung,Price".encode()).replace(b"7.77,6.66", b"US Dollar,5.55")
+    assert send(prices.client, ("a.csv", other), currency="EUR").json()["detail"] == "In US dollars, not in euros."
+
+
+def test_the_question_for_the_currency_names_the_columns(prices):
+    table = b"Name,Set Code,Rarity,Price,Geld\nDemo Dragon,DEM-EN001,Ultra Rare,7.77,USD\n"
+    asked = send(prices.client, ("a.csv", table)).json()
+    assert asked["code"] == "currency_unknown" and asked["detail"].endswith("Its columns: Name, Set Code, Rarity, Price, Geld.")
+
+
+def test_a_table_with_one_endless_cell_is_refused_in_words(prices):
+    answer = send(prices.client, ("a.csv", b"Name,Price\n" + b"x" * 300_000 + b",1\n"))
+    assert (answer.status_code, answer.json()["detail"]) == (422, "This is not a price file OpenYuGi knows.")
+
+
 def test_without_a_currency_a_person_is_asked(prices):
     plain = ("a.csv", b"Name,Set Code,Rarity,Price\nDemo Dragon,DEM-EN001,Ultra Rare,7.77\n")
     asked = send(prices.client, ("guide.json", guide(row("DEM-EN002", 5))), plain)
@@ -356,10 +375,40 @@ def test_a_site_that_refuses_is_not_asked_for_the_next_page(prices, monkeypatch)
     with pytest.raises(RuntimeError, match="refuses programs"):
         run_pages(monkeypatch, fetch)
     assert len(asked) == 1
+    with pytest.raises(RuntimeError):
+        run_pages(monkeypatch, fetch)
+    assert asked == [LINK + "/1", LINK + "/2"]  # the next run goes on after the last page tried
+
+
+def test_dead_links_never_end_the_run_and_are_named(prices, monkeypatch):
+    asked = []
+
+    async def fetch(address):
+        asked.append(address)
+        if address.endswith("/1"):
+            raise public_file.NotFetched("The website answered with an error (404).")
+        return public_file.PublicFile(b"<html>nothing</html>" if len(asked) < 3 else PAGE.encode(), address)
+
+    assert dict(run_pages(monkeypatch, fetch).counts) == {"failed": 2}
+    assert dict(run_pages(monkeypatch, fetch).counts) == {"failed": 1, "loaded": 1} and len(asked) == 4
+    assert prices.client.get(f"{URL}/pages").json()["failed"] == [
+        {"name": "Demo Dragon", "set_code": "DEM-EN001", "rarity": "Ultra Rare", "reason": "The website answered with an error (404)."}]
+
+
+def test_more_dead_links_than_one_would_think(prices, monkeypatch):
+    many = [(str(n), f"v{n}", f"{LINK}/{n}") for n in range(20, 40)]
+    monkeypatch.setattr(price_pages, "linked", lambda _cards: many)
+
+    async def fetch(address):
+        if int(address.rsplit("/", 1)[1]) < 39:
+            raise public_file.NotFetched("The website answered with an error (404).")
+        return public_file.PublicFile(PAGE.encode(), address)
+
+    assert dict(run_pages(monkeypatch, fetch).counts) == {"failed": 19, "loaded": 1}
 
 
 def test_loading_pages_needs_a_link_and_the_right_to_write(prices):
-    assert prices.client.get(f"{URL}/pages").json() == {"pages": 0}
+    assert prices.client.get(f"{URL}/pages").json() == {"pages": 0, "failed": []}
     assert prices.client.post(f"{URL}/pages").json()["code"] == "nothing_to_do"
     assert prices.server.browser(signed_in=False).post(f"{URL}/pages", headers=prices.server.bearer("read")).status_code == 403
 

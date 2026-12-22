@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from src.core.models import (
     Collection,
@@ -10,6 +10,7 @@ from src.core.models import (
     StorageDefinition,
 )
 from src.core.stack_cost import Cost, entry_cost, merge_stack, set_cost
+from src.core.stack_origin import stack_key
 from src.core.utils import generate_variant_id
 from src.services.collection_editor import _normalize_storage_position
 from src.services.importers.models import (
@@ -52,7 +53,9 @@ class CollectionMerger:
         description: Optional[str] = None,
         storage_conflict_policy: MergeStorageConflictPolicy = MergeStorageConflictPolicy.KEEP_A,
         purchase_price_policy: PurchasePriceMergePolicy = PurchasePriceMergePolicy.WEIGHTED_AVERAGE,
+        moved: Optional[Tuple[Dict[str, str], Dict[str, str]]] = None,
     ) -> Collection:
+        """``moved``: two empty dicts, for A and B, that are filled with ``{stack: the one it is in now}``."""
         merged_name = name if name is not None else f"{collection_a.name} + {collection_b.name}"
         merged_desc = description if description is not None else (collection_a.description or collection_b.description or "")
 
@@ -145,6 +148,13 @@ class CollectionMerger:
             if (src_entry.market_value or 0.0) > 0:
                 existing.market_value = src_entry.market_value
 
+        def _note(side: int, card: CollectionCard, variant: CollectionVariant, entry: CollectionEntry,
+                  target: CollectionVariant, storage: Optional[str]) -> None:
+            if moved is not None:
+                now = next((e for e in target.entries if _entry_key(e, e.storage_location) == _entry_key(entry, storage)), None)
+                if now is not None:
+                    moved[side][stack_key(card.card_id, variant.variant_id, vars(entry))] = stack_key(card.card_id, target.variant_id, vars(now))
+
         # Copy A
         for card in collection_a.cards:
             t_card = _ensure_card(card.card_id, card.name)
@@ -152,6 +162,7 @@ class CollectionMerger:
                 t_var = _ensure_variant(t_card, variant)
                 for entry in variant.entries:
                     _merge_entry(t_var, entry, entry.storage_location)
+                    _note(0, card, variant, entry, t_var, entry.storage_location)
 
         # Merge B (applying storage rename map if RENAME_B)
         for card in collection_b.cards:
@@ -163,6 +174,7 @@ class CollectionMerger:
                     if loc is not None and loc in b_storage_remap:
                         loc = b_storage_remap[loc]
                     _merge_entry(t_var, entry, loc)
+                    _note(1, card, variant, entry, t_var, loc)
 
         return Collection(
             name=merged_name,

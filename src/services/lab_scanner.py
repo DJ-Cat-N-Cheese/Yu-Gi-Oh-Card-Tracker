@@ -4,6 +4,7 @@ changed until the app restarts. The scanner tells both here, so the lab does not
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections import deque
 from dataclasses import dataclass
@@ -13,6 +14,7 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional
 KEEP = 50
 _lock = threading.Lock()
 _decisions: Deque[Dict[str, Any]] = deque(maxlen=KEEP)
+_log: Deque[Dict[str, Any]] = deque(maxlen=KEEP)
 _limits: Dict[str, "Limit"] = {}
 _changed: Dict[str, float] = {}
 
@@ -30,6 +32,30 @@ def decisions() -> List[Dict[str, Any]]:
     """The newest first."""
     with _lock:
         return list(reversed(_decisions))
+
+
+def note(text: str, bad: bool = False) -> None:
+    """A line of the scanner's log. In memory only."""
+    with _lock:
+        _log.append({"at": datetime.now(timezone.utc).isoformat(timespec="milliseconds"), "text": text, "bad": bad})
+
+
+def log() -> List[Dict[str, Any]]:
+    """The oldest first, as a log is read."""
+    with _lock:
+        return list(_log)
+
+
+class _Warnings(logging.Handler):
+    """What the scanner warns about in the log file stands in its own log too."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        note(record.getMessage(), bad=True)
+
+
+_warnings = _Warnings(logging.WARNING)
+for _name in ("src.services.scan_session", "src.services.scan_core", "src.services.scan_saving", "src.services.scanner"):
+    logging.getLogger(_name).addHandler(_warnings)
 
 
 @dataclass(frozen=True)

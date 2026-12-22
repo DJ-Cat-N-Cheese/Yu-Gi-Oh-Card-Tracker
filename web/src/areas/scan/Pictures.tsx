@@ -45,21 +45,26 @@ export function Pictures({ session: { pictures, counts, notice, asks_about_older
   );
 }
 
-function PictureList({ pictures }: { pictures: ScanSession["pictures"] }) {
+/** Of pictures that could not be read, and of those that still wait: these can only be taken away. */
+export function PictureList({ pictures }: { pictures: ScanSession["pictures"] }) {
   const step = usePictureStep();
   const now = useNow(30_000);
   return (
     <>
       <NotSavedNote change={step} />
       <List label="Pictures">
-        {pictures.map(({ capture_id: id, picture_url: picture, problem, received_at: at }, index) => (
+        {pictures.map(({ capture_id: id, picture_url: picture, problem, state, received_at: at }, index) => (
           <Row
             key={id} title={`Picture ${index + 1}`} detail={[ago(at, now), problem].filter(Boolean).join(", ")}
-            before={picture && <a href={picture} target="_blank" rel="noreferrer" aria-label={`Picture ${index + 1}, large`}><img className="scan-unread" src={picture} alt="" /></a>}
+            before={<a href={picture} target="_blank" rel="noreferrer" aria-label={`Picture ${index + 1}, large`}><img className="scan-unread" src={picture} alt="" loading="lazy" /></a>}
             actions={
               <span className="scan-row-actions">
-                <Button small onClick={() => step.run({ id, action: "ask" })}>To Review</Button>
-                <Button look="quiet" small onClick={() => step.run({ id, action: "try_again" })}>Read again</Button>
+                {state === "unread" && (
+                  <>
+                    <Button small onClick={() => step.run({ id, action: "ask" })}>To Review</Button>
+                    <Button look="quiet" small onClick={() => step.run({ id, action: "try_again" })}>Read again</Button>
+                  </>
+                )}
                 <Button look="danger" small onClick={() => step.run({ id, action: "discard" })}>Discard</Button>
               </span>
             }

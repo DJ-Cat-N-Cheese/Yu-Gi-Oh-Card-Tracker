@@ -34,7 +34,7 @@ export function PriceFiles() {
   const title = useId();
   return (
     <section className="updates-files" aria-labelledby={title}>
-      <h3 id={title}>Prices by hand</h3>
+      <h3 id={title}>Prices</h3>
       <Button small onClick={() => {
         setWindow(window + 1);
         setOpen(true);
@@ -52,8 +52,8 @@ const pageResults = ({ loaded = 0, fresh = 0, failed = 0 }: Job["counts"]): stri
 
 /** The Cardmarket pages of all printings that have a link, one after the other. */
 function LinkedPages() {
-  const { data } = useQuery(linkedPagesQuery);
   const job = useQuery(jobsQuery).data?.jobs.find(({ kind }) => kind === PAGES);
+  const { data } = useQuery(linkedPagesQuery(job?.ended_at));
   const load = useChange({ send: (_: null, once) => take(api.POST("/api/v1/prices/imports/pages", { headers: once })), refreshes: ["jobs"] });
   if (!data?.pages) return null;
   return (
@@ -61,6 +61,13 @@ function LinkedPages() {
       <NotSavedNote change={load} />
       <Button small busy={load.busy || (job !== undefined && isRunning(job))} onClick={() => load.run(null)}><Icon name="refresh" />Load {data.pages.toLocaleString("en-US")} Cardmarket {data.pages === 1 ? "page" : "pages"}</Button>
       {job && <JobStatus job={job} results={pageResults} />}
+      {data.failed.length > 0 && (
+        <Fold title={<>Pages that could not be used <small>{data.failed.length.toLocaleString("en-US")}</small></>}>
+          <List label="Pages that could not be used">
+            {data.failed.map(({ name, set_code: code, rarity, reason }, at) => <Row key={`${at} ${code}`} title={name} detail={[code, rarity, reason].filter(Boolean).join(", ")} />)}
+          </List>
+        </Fold>
+      )}
     </>
   );
 }
@@ -173,7 +180,7 @@ function ImportWindow({ open, onClose }: { open: boolean; onClose: () => void })
         )}
         <div role="alert">
           {code === "currency_unknown" && sent && sent.from !== "cards" && (
-            <Note kind="warn" action={<Button small onClick={() => send({ ...sent, currency: "EUR" })}>They are euros</Button>}>The file does not say in which currency its prices are. Only euros can be imported.</Note>
+            <Note kind="warn" action={<Button small onClick={() => send({ ...sent, currency: "EUR" })}>They are euros</Button>}>{messageOf(load.problem?.error)} Only euros can be imported.</Note>
           )}
           {code === "day_unknown" && <Note kind="warn">{messageOf(load.problem?.error)}</Note>}
         </div>

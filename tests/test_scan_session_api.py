@@ -104,6 +104,46 @@ def test_unread_pictures_can_be_decided(app):
     assert app.client.get(f"{API}/review/items").json()["pending"] == 1
 
 
+def test_reading_can_wait_and_a_waiting_picture_can_go(app):
+    app.scanner.engine.answers = [shows(seen("b"))]
+    settings = app.client.patch(f"{API}/scan/session", json={"reading_paused": True, "result_ms": 0}).json()["settings"]
+    assert (settings["reading_paused"], settings["paused"], settings["result_ms"]) == (True, False, 0)
+    assert send(app.client).json()["accepted"] and send(app.client, name="p2").json()["accepted"]
+    app.scanner.work()
+    pictures = app.client.get(f"{API}/scan/session").json()["pictures"]
+    assert [(p["capture_id"], p["state"]) for p in pictures] == [("p1", "waiting"), ("p2", "waiting")] and not app.scanner.engine.metas
+    assert app.client.get(pictures[0]["picture_url"]).headers["content-type"] == "image/jpeg"
+    assert app.client.post(f"{API}/scan/captures/p1", json={"action": "discard"}).status_code == 200
+    app.client.patch(f"{API}/scan/session", json={"reading_paused": False})
+    app.scanner.work()
+    assert [i["id"] for i in app.client.get(f"{API}/scan/items").json()["items"]] == ["b"]
+    assert app.client.patch(f"{API}/scan/session", json={"result_ms": 60_000}).status_code == 422
+
+
+def test_the_text_reader_is_chosen_only_where_the_scanner_offers_it(app):
+    engine, chosen = app.scanner.engine, []
+    app.scanner.scan(shows(seen("a")))
+    assert app.client.get(f"{API}/scan/session").json()["engine"]["readers"] == []
+    engine.readers, engine.set_reader = lambda: ("accurate", "fast"), chosen.append
+    assert app.client.get(f"{API}/scan/session").json()["engine"]["readers"] == ["accurate", "fast"]
+    for reader in ("fast", "automatic"):
+        assert app.client.patch(f"{API}/scan/session", json={"reader": reader}).json()["settings"]["reader"] == reader
+        app.scanner.scan(shows(seen(reader)))
+        app.scanner.scan(shows(seen(reader)))
+    assert chosen == ["fast", None]
+
+    def gone(name):
+        chosen.append(name)
+        if name:
+            raise ValueError(name)
+
+    engine.set_reader = gone
+    app.client.patch(f"{API}/scan/session", json={"reader": "accurate"})
+    app.scanner.scan(shows(seen("still-read")))
+    assert chosen[-2:] == ["accurate", None] and app.scanner.session.item("still-read")
+    assert app.client.patch(f"{API}/scan/session", json={"reader": "other"}).status_code == 422
+
+
 def test_what_holds_for_all_cards_is_only_what_the_owner_says(app):
     url = f"{API}/scan/session"
     assert app.client.get(url).json()["settings"]["same_for_all"] == {"language": None, "first_edition": None, "mixed_editions": False}
@@ -284,10 +324,12 @@ def test_a_full_disk_says_so(app, monkeypatch):
 
 ROUTES = [("PATCH", "/scan/session"), ("DELETE", "/scan/session"), ("POST", "/scan/session/camera"), ("DELETE", "/scan/session/camera?device_id=x"),
           ("POST", "/scan/session/older"), ("POST", "/scan/session/commit"), ("POST", "/scan/session/undo"), ("POST", "/scan/captures"), ("POST", "/scan/captures/x"),
-          ("PATCH", "/scan/items/a"), ("POST", "/scan/items/batch"), ("POST", "/scan/items/a/copy"), ("POST", "/review/items/a/resolve"),
+          ("PATCH", "/scan/items/a"), ("POST", "/scan/items/batch"), ("POST", "/scan/items/a/copy"),
+          ("POST", "/scan/items/product"), ("POST", "/scan/items/a/take-out"), ("POST", "/review/items/a/resolve"),
           ("POST", "/review/items/a/skip"), ("POST", "/review/items/a/discard"), ("POST", "/review/items/a/reopen"), ("POST", "/review/batch"),
           ("DELETE", "/review/frames?completed=true"), ("POST", "/review/undo")]
-READS = ["/scan/session", "/scan/session/export", "/scan/items", "/scan/printings?card_id=1", "/scan/items/a/frame", "/scan/captures/x",
+READS = ["/scan/session", "/scan/session/export", "/scan/items", "/scan/printings?card_id=1", "/scan/items/a/frame", "/scan/items/a/products",
+         "/scan/captures/x",
          "/scan/captures/x/picture", "/review/items", "/review/groups", "/review/items/a", "/review/items/a/frame"]
 # For the check that no route is without such a test (tests/test_api_storage_settings_coverage.py).
 SCOPE_TABLE = {(method, API + path.partition("?")[0].replace("/items/a", "/items/{item_id}").replace("/captures/x", "/captures/{capture_id}"))

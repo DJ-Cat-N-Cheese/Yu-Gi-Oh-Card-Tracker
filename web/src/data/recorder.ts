@@ -1,6 +1,6 @@
-import { api, take } from "../../api/client";
-import { ApiError, messageOf } from "../../api/errors";
-import type { components } from "../../api/schema";
+import { api, take } from "../api/client";
+import { ApiError, messageOf } from "../api/errors";
+import type { components } from "../api/schema";
 
 type Schemas = components["schemas"];
 type Reason = Schemas["LabRecordingEnd"]["reason"];
@@ -122,7 +122,7 @@ export async function record(video: HTMLVideoElement, rotation: () => number, te
     const rate = count >= frames && gap >= 100 ? ((count - frames) * 1000) / gap : undefined;
     [lastPiece, frames, buffered] = [now.browser_ms, count, buffered + data.size];
     waiting.push({ blob: data, metrics: { ...now, gap_ms: gap, hidden: document.hidden, frames: count, ...(Number.isFinite(timecode) && { timecode_ms: timecode }), ...(rate !== undefined && { measured_fps: rate }) } });
-    update({ width: now.width, height: now.height, rate });
+    update({ width: now.width, height: now.height, rate, behind: (waiting.length * PIECE_MS) / 1000 });
     news?.();
   });
 

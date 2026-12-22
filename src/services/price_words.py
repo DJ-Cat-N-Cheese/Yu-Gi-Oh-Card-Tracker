@@ -13,9 +13,9 @@ EURO = "EUR"
 _CARDMARKET_KEYS = ("trend", "TREND", "avg7", "AVG7", "avg30", "AVG30", "avg", "AVG", "avg1", "AVG1", "low", "LOW")
 _ONLY_CARDMARKET = {"trend", "avg7", "avg30", "avg1", "idproduct"}
 _PRICE_NAME = re.compile(r"price\W{0,3}(?:in\W)?\W{0,3}(?:€|\$|£|¥|eur|euro|usd|gbp|chf|jpy|cad|aud)\W{0,3}", re.IGNORECASE)
-_SIGNS = {"€": EURO, "EUR": EURO, "EURO": EURO, "EUROS": EURO, "$": "USD", "US": "USD", "£": "GBP", "¥": "JPY"}
+_SIGNS = {"€": EURO, "EUR": EURO, "EURO": EURO, "EUROS": EURO, "$": "USD", "US": "USD", "DOLLAR": "USD", "DOLLARS": "USD", "£": "GBP", "¥": "JPY"}
 _NAMES = {"USD": "US dollars", "GBP": "pounds", "JPY": "yen", "CHF": "Swiss francs"}
-_CURRENCY_COLUMNS = {"currency", "currency code", "currency_code", "price currency", "price_currency"}
+_CURRENCY_COLUMNS = {"currency", "currency code", "currency_code", "price currency", "price_currency", "währung", "waehrung", "devise", "valuta", "moneda", "moeda"}
 _DAY_COLUMNS = {"date", "day", "observed_at", "price date", "price_date"}
 
 
@@ -48,9 +48,10 @@ def row_day(entry: Mapping[Any, Any]) -> Any:
 
 
 def price_of(entry: Mapping[Any, Any]) -> Tuple[Optional[str], Optional[float]]:
-    """The best price of a row and the name of its column."""
-    named = (key for key in entry if isinstance(key, str) and len(key) < 40 and _PRICE_NAME.fullmatch(key.strip()))
-    for key in (*_CARDMARKET_KEYS, "price", "Price", "PRICE", *named):
+    """The best price of a row and the name of its column. A column in euros comes before one in another currency."""
+    named = [key for key in entry if isinstance(key, str) and len(key) < 40 and _PRICE_NAME.fullmatch(key.strip())]
+    euros = [key for key in named if EURO in _currencies(key)]
+    for key in (*_CARDMARKET_KEYS, *euros, "price", "Price", "PRICE", *named):
         value = parse_price(entry.get(key))
         if value is not None and value > 0:
             return key, round(value, 4)

@@ -480,6 +480,7 @@ class PricingService:
         is_certain = snapshot_date or not created_at or price_words.day_of(created_at)
         unknown_day = None if is_certain else str(created_at)[:40]
         unknown_currency = 0
+        columns: List[str] = []  # of the first row without a currency, for the question
         matched = 0
         unmatched = 0
         updated_variants = 0
@@ -506,6 +507,8 @@ class PricingService:
             if said != price_words.EURO:
                 unmatched += 1
                 unknown_currency += said is None
+                if said is None and not columns:
+                    columns = [str(key).strip()[:40] for key in raw_entry if str(key).strip()][:20]
                 left_out(idx, price_words.in_words(said) if said else "Its currency is not known", raw_entry)
                 continue
             day, stated = iso_date, None if snapshot_date else price_words.row_day(raw_entry)
@@ -604,6 +607,7 @@ class PricingService:
             "updated_variants": updated_variants,
             "errors": errors,
             "unknown_currency": unknown_currency,
+            "columns": columns,
             "unknown_day": unknown_day,
             "snapshot_date": iso_date,
             "source": source_label,

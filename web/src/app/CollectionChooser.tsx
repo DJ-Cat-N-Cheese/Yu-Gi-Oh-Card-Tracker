@@ -7,7 +7,7 @@ import { MenuButton, type MenuEntry } from "../ui/Menu";
 /** The pages that only count or show copies, and what they can count from besides the open collection. */
 const COUNTS_FROM: Record<string, Exclude<OwnedFrom, "open">[]> = { "/": ["all"], "/cards": ["all"], "/sets": ["all", "none"], "/decks": ["all", "none"] };
 /** Where a phone has the chooser too. On other pages the collection makes no difference, or is asked there. */
-const ON_PHONE = new Set(["/cards", "/decks", "/storage", "/sealed", "/sets"]);
+const ON_PHONE = new Set(["/", "/cards", "/decks", "/storage", "/sealed", "/sets"]);
 const WORDS = { all: "All collections", none: "No collection" };
 
 /** `?open=Main.json` in an address opens that collection. Links from outside and old bookmarks have it. */
@@ -49,6 +49,7 @@ export function CollectionChooser({ path }: { path: string }) {
       onSelect: () => countFrom(one),
     })));
   }
+  if (files.length > 1) entries.push("line", { label: "Merge collections", icon: "copies", to: "/collections/merge" });
   return (
     <div className={files.length > 1 && ON_PHONE.has(path) ? "chooser chooser--phone" : "chooser"}>
       <MenuButton label={`Collection: ${name}`} entries={entries}>

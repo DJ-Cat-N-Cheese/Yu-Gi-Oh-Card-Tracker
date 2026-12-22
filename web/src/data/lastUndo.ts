@@ -49,6 +49,15 @@ export function undoLast(): void {
   run();
 }
 
+/** Ctrl+Z takes back the last saved change. In a field and in a window it belongs to the text there. */
+function onKey(event: KeyboardEvent): void {
+  if (event.key.toLowerCase() !== "z" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.repeat) return;
+  if (event.target instanceof Element && event.target.closest("input:not([type=radio], [type=checkbox]), textarea, select, [contenteditable], [role=dialog]")) return;
+  undoLast();
+}
+// With this file, so the key works as soon as a page can change something. Unit tests have no window.
+if (typeof window !== "undefined") window.addEventListener("keydown", onKey);
+
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
   return () => void listeners.delete(listener);

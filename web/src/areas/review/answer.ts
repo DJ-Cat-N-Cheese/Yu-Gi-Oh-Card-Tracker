@@ -15,11 +15,11 @@ export type Field = "language" | "edition" | "artwork";
 /** Short, for the list. */
 export const ASKS: Record<Asked, string> = {
   card: "Not recognized", printing: "Which printing?", rarity: "Which rarity?", artwork: "Which artwork?", language: "Which language?", edition: "1st Edition?",
-  possible_copy: "Same card again?",
+  possible_copy: "Same card again?", product: "Which product?",
 };
 /** For the filters. */
 export const KINDS: Record<Asked, string> = {
-  rarity: "Rarity", artwork: "Artwork", printing: "Printing", edition: "Edition", language: "Language", possible_copy: "Same card again", card: "Not recognized",
+  rarity: "Rarity", artwork: "Artwork", printing: "Printing", edition: "Edition", language: "Language", possible_copy: "Same card again", product: "Product", card: "Not recognized",
 };
 
 /** Only language or edition is open: a word is enough, no printing has to be chosen. */

@@ -86,6 +86,8 @@ export async function expectNoSidewaysScroll(page: Page): Promise<void> {
 
 /** `part`: only this part, e.g. an open list; the library hides the rest of the page while it is open. */
 export async function expectAccessible(page: Page, part = "html"): Promise<void> {
+  // What fades in has not its contrast yet.
+  await page.waitForFunction(() => document.getAnimations().every((one) => one.playState !== "running" || one.effect?.getComputedTiming().endTime === Infinity));
   // The page object is the same; only the declared type of @axe-core/playwright is behind @playwright/test.
   const axe = new AxeBuilder({ page: page as unknown as ConstructorParameters<typeof AxeBuilder>[0]["page"] }).include(part)
     // Two invisible elements of the library at the ends of an open window. They pass the focus on at once; in Safari

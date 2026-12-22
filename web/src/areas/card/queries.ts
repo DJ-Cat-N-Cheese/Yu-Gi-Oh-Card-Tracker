@@ -23,6 +23,12 @@ export const latestPricesQuery = (cardId: number) =>
     queryFn: ({ signal }) => take(api.GET("/api/v1/prices/latest", { params: { query: { card_id: String(cardId) } }, signal })),
   });
 
+/** The "Language of card texts" of the settings. */
+export const textLanguageQuery = queryOptions({
+  queryKey: ["settings", "text-language"],
+  queryFn: async ({ signal }) => (await take(api.GET("/api/v1/settings", { signal }))).app.language as string,
+});
+
 export type Purchase = Schemas["CardPurchase"];
 
 export const cardPurchasesQuery = (cardId: number) =>

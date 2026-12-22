@@ -94,7 +94,7 @@ test("a folder that was deleted without its decks comes back with them", async (
   await page.getByRole("menuitem", { name: "Delete folder" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Delete folder" }).click();
   await undoOf(page, `${folder} deleted`).click();
-  await expect(page.getByText("Undone", { exact: true })).toBeVisible();
+  await expect(page.locator(".toast-text", { hasText: /^Undone: / })).toBeVisible();
   expect((await savedDeck(page, folder, "Lantern")).main).toEqual([1002]);
   await expect(page.getByRole("button", { name: new RegExp(`^${folder} 1`) })).toBeVisible();
 });

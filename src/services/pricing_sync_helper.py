@@ -64,6 +64,7 @@ class PricingSyncOutcome(BaseModel):
     unmatched: int = 0
     unmatched_rows: List[Dict[str, Any]] = Field(default_factory=list)  # the first ones, with the reason
     unknown_currency: int = 0  # rows without a currency; nobody said that they are euros
+    columns: List[str] = Field(default_factory=list)  # of the first of these rows
     unknown_day: Optional[str] = None  # a date in the file whose form is not certain
     page: Optional[Dict[str, Any]] = None  # of a product page: its printing and its address
     skipped_variants: int = 0
@@ -204,6 +205,7 @@ class PricingSyncHelper:
             message=msg,
             errors=errors,
             unknown_currency=int(result.get("unknown_currency") or 0),
+            columns=result.get("columns") or [],
             unknown_day=result.get("unknown_day"),
             page=result.get("page"),
         )
