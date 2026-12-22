@@ -36024,7 +36024,20 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
+            "description": "EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays"
+          },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there"
           },
           "lines": {
             "items": {
@@ -42206,6 +42219,19 @@
             "title": "Fx Rate",
             "description": "EUR for one unit of the currency. null: the rate of the order's day is used"
           },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this order. Without it, a rate that is only sent back as it was shown is not taken for a typed one"
+          },
           "rates": {
             "anyOf": [
               {
@@ -46055,7 +46081,20 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
+            "description": "EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays"
+          },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there"
           },
           "lines": {
             "items": {
@@ -55995,7 +56034,20 @@
               }
             ],
             "title": "Fx Rate",
-            "description": "EUR for one unit of the currency. Leave it out: the rate of that day is filled in (European Central Bank, or the one entered by hand)"
+            "description": "EUR for one unit of the currency. null: the rate of that day is filled in (European Central Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays"
+          },
+          "fx_source": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "typed"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fx Source",
+            "description": "\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there"
           },
           "lines": {
             "items": {

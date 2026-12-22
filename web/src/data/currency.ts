@@ -40,14 +40,14 @@ export interface RateReading {
 }
 /**
  * What a rate makes of an amount (without one, of 100), so that a wrong one is seen before it is saved. `undefined`
- * while the text is no rate. `amount` in the main unit.
+ * while the text is no rate. `amount` in the main unit; `was`: euro until now.
  */
-export function readRate(text: string, currency: string, amount: number | null, known?: KnownRate | null): RateReading | undefined {
+export function readRate(text: string, currency: string, amount: number | null, known?: KnownRate | null, was?: number): RateReading | undefined {
   if (text.trim() === "" || checkRate(text) !== undefined) return undefined;
   const typed = Number(text.trim().replace(",", "."));
   const paid = amount || 100;
   const euro = (rate: number) => money(paid / rate);
-  const result = `${money(paid, currency)} becomes ${euro(typed)}`;
+  const result = `${money(paid, currency)} becomes ${euro(typed)}${was === undefined || money(was) === euro(typed) ? "" : `, until now ${money(was)}`}`;
   const day = Number(known?.per_eur);
   if (!known || !(day > 0)) return { result };
   const away = near(typed, day);

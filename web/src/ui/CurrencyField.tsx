@@ -29,13 +29,14 @@ export function CurrencySelect({ label = "Currency", value, onChange, busy = fal
 
 /**
  * What one euro was worth in another currency, with what that makes of the `amount` (main unit). Check the text with
- * `checkRate` and send `rateOf(text)`, both in `data/currency.ts`, or let `useRate` do both. `known`: the rate of that day, to compare with; one
+ * `checkRate` and send `rateOf(text)`, both in `data/currency.ts`, or let `useRate` do both. `was`: what the amount
+ * was in euro until now. `known`: the rate of that day, to compare with; one
  * that looks wrong is named at once and can be saved all the same.
  */
-export function RateField({ currency, amount, known, onUse, error, hint, ...input }: {
-  currency: string; amount: number | null; known?: KnownRate | null | undefined; onUse?: (() => void) | undefined; value: string;
+export function RateField({ currency, amount, was, known, onUse, error, hint, ...input }: {
+  currency: string; amount: number | null; was?: number | undefined; known?: KnownRate | null | undefined; onUse?: (() => void) | undefined; value: string;
 } & Omit<InputProps, "label" | "value">) {
-  const reading = readRate(input.value, currency, amount, known);
+  const reading = readRate(input.value, currency, amount, known, was);
   const place = useRef<HTMLDivElement>(null);
   useInSight(place, reading?.doubt, { only: ".dialog" }); // not under the bar of the window while somebody types
   return (

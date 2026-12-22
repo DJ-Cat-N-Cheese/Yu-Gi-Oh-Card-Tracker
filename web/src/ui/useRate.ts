@@ -58,10 +58,10 @@ export function useRate({ currency, date, stored }: { currency: string; date: st
   return {
     problem: isForeign ? field.problem : undefined,
     show: field.show,
-    /** What somebody entered. `null`: the rate of the day counts, and the server finds it. */
-    typed,
-    /** The same for the ledger. There `null` means "as it was", so a new rate of the day is sent. */
-    value: isTyped || !isForeign || kept ? typed : (known?.eur ?? null),
+    /** For the server: what somebody entered, or `null`: then the rate of the day counts, and the server finds it. */
+    sent: typed === null ? { fx_rate: null } : { fx_rate: typed, fx_source: "typed" as const },
+    /** What will count, EUR for one unit, as far as it is known here. */
+    counts: isTyped || !isForeign ? typed : kept ? before!.rate : (known?.eur ?? null),
     props: {
       ...field.props, hint, known,
       onChange: (event: Parameters<typeof field.props.onChange>[0]) => {

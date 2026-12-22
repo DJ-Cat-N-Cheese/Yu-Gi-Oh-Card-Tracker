@@ -170,7 +170,7 @@ function RateForm({ id, start, known, onBusy, onDone }: { id: string; start: Par
       </Select>
       {chosen === OTHER && <TextField label="Its three letters" autoCapitalize="characters" autoComplete="off" maxLength={3} {...other.props} />}
       <DateField label="Day" {...day.props} />
-      <RateField currency={currency || "Units"} hint={hint} {...rate.props} value={value} onChange={(event) => { rate.props.onChange(event); setTyped(event.target.value); }} />
+      <RateField currency={currency || "Units"} amount={null} hint={hint} {...rate.props} value={value} onChange={(event) => { rate.props.onChange(event); setTyped(event.target.value); }} />
       {listed !== undefined && !checkRate(value) && seemsWrong(value, listed) && <Note kind="warn">Far from the {listed} of the European Central Bank. Is it the rate for 1 €?</Note>}
       {found?.by_hand && <Button small look="quiet" busy={change.busy} onClick={() => run(null)}>{found.ecb ? `Use the ECB rate again: ${found.ecb}` : "Remove this rate"}</Button>}
       <NotSavedNote change={change} />

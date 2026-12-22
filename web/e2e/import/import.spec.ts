@@ -349,6 +349,29 @@ test("prices in another currency are not lost without a word", async ({ page }) 
   expect((await entriesIn(page, file)).map(({ purchase_price: price }) => price).toSorted()).toEqual([1.5, 2.4]);
 });
 
+test("the rate of an order goes with its day, also after another detail was changed", async ({ page }) => {
+  const file = await ownFile(page, "Rate");
+  for (const [day, per_eur] of [["2026-11-02", "1.6"], ["2026-11-03", "1.5"]]) {
+    await page.request.put(`/api/v1/exchange-rates/CAD/${day}`, { data: { per_eur }, headers: { "X-OpenYuGi-Client": "web" } });
+  }
+  const id = await makeImport(page, file, order(reference()));
+  const rate = async () => ((await (await page.request.get(`/api/v1/imports/${id}`)).json()) as { order: object }).order;
+  await page.request.patch(`/api/v1/imports/${id}`, { data: { order: { currency: "CAD" } }, headers: { "X-OpenYuGi-Client": "web" } });
+  await page.goto(`/import/${id}`);
+  await page.getByText("Order details").first().click();
+  const field = page.getByLabel("CAD for 1 €");
+  await expect(field).toHaveValue("1.5");
+  const keep = page.getByRole("button", { name: "Keep these details" });
+  await page.getByLabel("Seller").fill("Other Cards");
+  await keep.click();
+  await expect.poll(rate).toMatchObject({ seller: "Other Cards", fx_source: "hand", fx_day: "2026-11-03" });
+  await expect(page.getByLabel("Seller")).toHaveValue("Other Cards");
+  await page.getByLabel("Date", { exact: true }).fill("2.11.2026");
+  await expect(field).toHaveValue("1.6");
+  await keep.click();
+  await expect.poll(rate).toMatchObject({ date: "2026-11-02", fx_rate: "0.625", fx_source: "hand", fx_day: "2026-11-02" });
+});
+
 test("a backup brings back prices too, and the page says so", async ({ page }) => {
   const own = { card_id: 1003, set_code: "DS13-EN003", rarity: "Ultra Rare", variant_id: "v3-0", image_id: 1003, quantity: 2 };
   const file = await ownFile(page, "Backup", [own], ["Blue Binder"]);

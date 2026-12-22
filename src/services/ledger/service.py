@@ -103,8 +103,10 @@ class TransactionInput(_Input):
     type: Literal["buy", "sell", "expense", "adjust"]
     date: str = Field(description="YYYY-MM-DD")
     currency: str = Field("EUR", pattern=r"^[A-Z]{3}$")
-    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. Leave it out: the rate of that day is "
-                                                           "filled in (European Central Bank, or the one entered by hand)")
+    fx_rate: Optional[Amount] = Field(None, description="EUR for one unit of the currency. null: the rate of that day is filled in (European Central "
+                                                       "Bank, or the one entered by hand). Left out of a correction, a rate that was typed stays")
+    fx_source: Optional[Literal["typed"]] = Field(None, description="\"typed\": a person entered fx_rate for this entry, so it counts whatever the list says. Without it, a "
+                                                                  "rate that is only sent back follows a changed day or currency, and one like that of the list counts as from there")
     lines: List[LineInput] = Field(min_length=1, max_length=5000)
     extras: List[ExtraInput] = Field(default_factory=list, max_length=50)
     platform: str = Field("", max_length=60)
@@ -587,7 +589,7 @@ class LedgerService:
         tx = Transaction(
             id=old.id if old else new_id("tx-"), seq=old.seq if old else 0, revision=old.revision if old else 1,
             type=data.type, date=data.date, currency=data.currency,
-            **self._rate(data, old),
+            **self._rate(data, old, draft),
             lines=lines, platform=platform, reference=reference, counterparty=data.counterparty.strip(),
             note=data.note, next_line=next_line, created_at=old.created_at if old else "",
             extras=[Extra(kind=e.kind, note=e.note, amount=self._extra_amount(e, data)) for e in data.extras])
@@ -599,19 +601,28 @@ class LedgerService:
         self._warn_about_dates(draft, tx)
         return tx
 
-    def _rate(self, data: TransactionInput, old: Optional[Transaction]) -> Dict[str, Optional[str]]:
-        """The exchange rate and where it is from. A stored rate stays, unless another one is sent; only one from the list
-        follows a new date. Without a stored one it is that of the day."""
+    def _rate(self, data: TransactionInput, old: Optional[Transaction], draft: Draft) -> Dict[str, Optional[str]]:
+        """The exchange rate and where it is from: the one somebody typed for this entry, else that of its day.
+
+        A program that knows nothing of this sends back the rate it was given. So a rate equal to the stored one is not
+        taken for a typed one: if it was from the list it follows a new day, and it never moves to another currency."""
         if data.currency == BASE_CURRENCY:
             return {}
         given = None if data.fx_rate is None else parse_rate(data.fx_rate)
-        kept = {"fx_rate": old.fx_rate, "fx_source": old.fx_source, "fx_day": old.fx_day} if old and old.fx_rate and old.currency == data.currency else None
-        if kept and (given == old.fx_rate or (given is None and (old.date == data.date or old.fx_source not in ("ecb", "hand")))):
-            return kept
+        if given and data.fx_source == "typed":
+            return {"fx_rate": given, "fx_source": "typed"}
+        if old and old.fx_rate and old.currency != BASE_CURRENCY:
+            is_listed, is_same = old.fx_source in ("ecb", "hand"), given is not None and is_close(given, old.fx_rate)
+            stays = old.currency == data.currency and (old.date == data.date or not is_listed)
+            if stays and (is_same or (given is None and (is_listed or "fx_rate" not in data.model_fields_set))):
+                return {"fx_rate": old.fx_rate, "fx_source": old.fx_source, "fx_day": old.fx_day}
+            given = None if is_same else given
         listed = self.rates(data.currency, data.date)
         if listed and (given is None or is_close(given, listed.eur)):
             return {"fx_rate": listed.eur, "fx_source": listed.source, "fx_day": listed.day}
-        return {"fx_rate": given, "fx_source": "typed"} if given else kept or {}
+        if given is None and old and old.fx_rate:
+            draft.warnings.append(f"No exchange rate for {data.currency} on {data.date} is known, so what this entry is worth in euro is unknown.")
+        return {"fx_rate": given, "fx_source": "typed"} if given else {}
 
     def _warn_about_dates(self, draft: Draft, tx: Transaction) -> None:
         """Copies can only leave after they came. Said, not refused: either date may be the wrong one."""

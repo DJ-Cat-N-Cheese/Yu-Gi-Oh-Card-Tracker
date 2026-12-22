@@ -37,6 +37,7 @@ async function enter(page: Page, currency: string, day: string, value: string): 
   await dialog(page).getByLabel("Day").fill(day);
   await dialog(page).getByLabel(`${currency} for 1 €`).fill(value);
 }
+const words = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 /** On a busy computer a save takes seconds. */
 const expectSaved = (page: Page) => expect(dialog(page)).toHaveCount(0, { timeout: 15_000 });
 const save = (page: Page) => dialog(page).getByRole("button", { name: "Save" }).click();
@@ -45,7 +46,6 @@ test("a rate by hand counts, reaches saved orders only when asked, and each step
   const [currency, listed] = own();
   const turn = test.info().repeatEachIndex * 3 + test.info().retry; // each run has a Saturday of its own
   const [friday, day] = [8, 9].map((past) => new Date(Date.UTC(2026, 9, 1 + past + 7 * (turn % 10))).toISOString().slice(0, 10)) as [string, string];
-  const words = (iso: string) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
   const order = await record(page, { type: "buy", date: day, currency, lines: [line(1, 1, "100.00")] });
   const typed = await record(page, { type: "buy", date: day, currency, fx_rate: "0.5", lines: [line(1, 1, "100.00")] });
   expect(await entryOf(page, order)).toMatchObject({ fx_source: "ecb", fx_day: friday });
@@ -78,8 +78,7 @@ test("a rate by hand counts, reaches saved orders only when asked, and each step
   await message(page).getByRole("button", { name: "Undo" }).first().click();
   await expect(message(page)).toContainText("Undone: New rate for 1 purchase or sale");
   expect((await entryOf(page, order)).fx_rate).toBe(before);
-  await message(page).getByRole("button", { name: "Close message" }).first().click();
-  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur()); // in a message the keys belong to it
+  await message(page).getByRole("button", { name: "Close message" }).first().focus(); // where the focus may stay after Undo
   await page.keyboard.press("ControlOrMeta+z"); // the step before
   await expect(byHand(page).getByText(`${currency}, ${words(day)}`)).toHaveCount(0);
 });

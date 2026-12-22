@@ -240,7 +240,7 @@ export function OrderDetails({ draft }: { draft: Draft }) {
     if (!fieldsReady(event.currentTarget, [date, shipping, fees, rate])) return;
     change.run({ draft: { order: {
       seller: seller.trim(), reference: reference.trim() || null, date: date.value, currency, shipping: amountOf(shipping.value) ?? "0", fees: amountOf(fees.value) ?? "0",
-      ...(currency !== "EUR" && { fx_rate: rate.typed }),
+      ...(currency !== "EUR" && rate.sent),
     } } });
   };
   return (
