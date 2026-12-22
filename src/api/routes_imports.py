@@ -14,7 +14,7 @@ from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field
 
 from src.api import common
-from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router
+from src.api.ledger_common import IdempotencyKey, _error, call, ledger_router, nothing_saved
 from src.api.routes_undo import guarded
 from src.services.import_drafts import service as drafts
 from src.services.import_drafts.model import Csv, Draft, Options, Printing, RowKind
@@ -375,7 +375,7 @@ async def _do(func: Callable[..., T], *args: Any, **kwargs: Any) -> T:
         except drafts.UnreadableSource as exc:
             raise _error(422, "unreadable_source", str(exc)) from None
         except LockTimeout as exc:
-            raise _error(503, "busy", str(exc)) from None
+            raise nothing_saved(503, "busy", str(exc)) from None
 
     return await call(work)
 

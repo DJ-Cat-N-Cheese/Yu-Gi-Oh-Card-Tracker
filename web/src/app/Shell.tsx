@@ -1,15 +1,17 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocation, useNavigationType } from "react-router";
+import { type BlockerFunction, Outlet, ScrollRestoration, useBlocker, useLocation, useNavigate, useNavigationType } from "react-router";
 
 import { useQueryClient } from "@tanstack/react-query";
 import { useLiveChannel } from "../data/live";
 import { useSession, useSignOut } from "../data/session";
 import { undoLast } from "../data/lastUndo";
 import { closeNewest, isSomethingOpen } from "../ui/back";
+import { IconButton } from "../ui/Button";
 import { Icon } from "../ui/Icon";
 import { Link } from "../ui/Link";
 import { Logo } from "../ui/Logo";
 import { loadOverlays, useOverlays } from "../ui/overlays/load";
+import { usePageTitle } from "../ui/pageTitle";
 import { CollectionChooser } from "./CollectionChooser";
 import { HistoryWarning } from "./HistoryWarning";
 import { whenQuiet } from "./idle";
@@ -40,8 +42,8 @@ export function Shell() {
       </a>
       <SideMenu here={here} />
       <div className="main">
-        <TopBar here={here} />
-        <SubTabs here={here} />
+        <TopBar here={here} path={pathname} />
+        <SubTabs here={here} path={pathname} />
         <HistoryWarning />
         {asksForPassword && (
           <Suspense>
@@ -185,22 +187,31 @@ function SideMenu({ here }: { here: Here }) {
   );
 }
 
-function TopBar({ here }: { here: Here }) {
+/** A page below one of the menu, such as a card or a deck. */
+const isDeep = ({ page }: Here, path: string): boolean => page !== undefined && page.to !== path;
+
+/** On a phone it has the title of the page, and below the pages of the menu a way back instead of the collection. */
+function TopBar({ here, path }: { here: Here; path: string }) {
+  const title = usePageTitle() ?? here.page?.label ?? "OpenYuGi";
+  const navigate = useNavigate();
+  // Without a page before it, for example from a shared link, back is the list it belongs to.
+  const back = () => ((window.history.state as { idx?: number } | null)?.idx ? navigate(-1) : navigate(here.page!.to, { replace: true }));
   return (
-    <header className="top">
-      <span className="top-title">{here.area?.label ?? "OpenYuGi"}</span>
+    <header className={isDeep(here, path) ? "top top--deep" : "top"}>
+      {isDeep(here, path) && <span className="top-back"><IconButton icon="back" label="Back" onClick={() => void back()} /></span>}
+      <span className="top-title" aria-hidden="true">{title}</span>
       <QuickSearch look="field" />
-      <QuickSearch look="icon" />
       <CollectionChooser />
+      <QuickSearch look="icon" />
     </header>
   );
 }
 
 /** Where the side menu does not show the sub-pages. */
-function SubTabs({ here }: { here: Here }) {
+function SubTabs({ here, path }: { here: Here; path: string }) {
   if (!here.area || here.area.pages.length === 0) return null;
   return (
-    <nav className="subtabs" aria-label={here.area.label}>
+    <nav className={isDeep(here, path) ? "subtabs subtabs--deep" : "subtabs"} aria-label={here.area.label}>
       {here.area.pages.map((page) => (
         <Link key={page.to} to={page.to} aria-current={page === here.page ? "page" : undefined}>
           {page.label}

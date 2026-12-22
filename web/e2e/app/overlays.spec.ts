@@ -264,7 +264,7 @@ test.describe("before the part has arrived", () => {
     await expect(page.locator(".menu-waiting")).toHaveCount(0);
     await press(page, "Fail");
     await expect(page.locator('[data-messages="alert"]')).toContainText("could not be saved", { timeout: 300 });
-    await page.locator(".top").getByRole("button").filter({ visible: true }).first().click();
+    await page.locator(".top").getByRole("button", { name: /^(Search|Find a card)/ }).filter({ visible: true }).click();
     await expect(page.locator(".waiting")).toContainText("Search", { timeout: 300 });
     release();
     await expect(page.getByRole("combobox", { name: "Find a card, set or page" })).toBeFocused();

@@ -21,6 +21,11 @@ class Actor:
     key_id: str | None = None
     source: str = "ui"  # "ui" | "api" | "mcp" | "import" | "scan" | "system"
 
+    @property
+    def sender(self) -> str:
+        """Whose ``Idempotency-Key`` it is: two users or API keys may choose the same one."""
+        return f"{self.kind}:{self.key_id or self.name}"
+
 
 DEFAULT_ACTOR = Actor(kind="user", name="local-user", source="ui")
 

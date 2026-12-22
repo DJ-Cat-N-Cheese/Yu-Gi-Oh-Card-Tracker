@@ -4,7 +4,7 @@ import { expectAccessible, isPhone, openSignedIn } from "./helpers";
 
 const NAME = "Find a card, set or page";
 async function openSearch(page: Page) {
-  await page.locator(".top").getByRole("button").filter({ visible: true }).first().click();
+  await page.locator(".top").getByRole("button", { name: /^(Search|Find a card)/ }).filter({ visible: true }).click();
   const field = page.getByRole("combobox", { name: NAME });
   await expect(field).toBeVisible();
   return field;

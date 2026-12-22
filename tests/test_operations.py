@@ -12,6 +12,7 @@ import time
 import pytest
 
 from src.core import live
+from src.core.actor_context import Actor, acting_as
 from src.core.models import CollectionEntry, StorageDefinition
 from src.services import operations as operations_module
 from src.services.import_drafts.service import DraftChange, OptionsInput, RowChange
@@ -165,6 +166,38 @@ def test_the_same_thing_is_done_once_until_it_is_undone(world):  # noqa: F811
         world.operations.run("test", lambda _: Parts(), subject="import:x#1", request_id="another")
     world.operations.undo(first.operation_id)
     world.operations.run("test", lambda _: Parts(), subject="import:x#1")
+
+
+def test_a_repeat_counts_with_its_sender_and_never_brings_back_what_was_undone(world):  # noqa: F811
+    first = world.operations.run("test", lambda _: Parts(), request_id="key-1")
+    assert world.operations.run("test", lambda _: Parts(), request_id="key-1").replayed
+    with acting_as(Actor("api_key", "agent", "k1")):
+        other = world.operations.run("test", lambda _: Parts(), request_id="key-1")
+        assert not other.replayed and other.operation_id != first.operation_id
+        world.operations.undo(first.operation_id)
+        assert world.operations.run("test", lambda _: Parts(), request_id="key-1").operation_id == other.operation_id
+    with pytest.raises(ConflictError, match="undone since then"):
+        world.operations.run("test", lambda _: Parts(), request_id="key-1")
+
+
+def test_stopping_waits_for_the_try_that_is_running_and_starts_no_other(world, monkeypatch):  # noqa: F811
+    service, inside, go_on, ended = world.operations, threading.Event(), threading.Event(), []
+
+    def slow() -> list:
+        inside.set()
+        go_on.wait(5)
+        ended.append(True)
+        service._retry_later()  # still open: normally tried again
+        return []
+
+    os.makedirs(service.directory, exist_ok=True)
+    monkeypatch.setattr(service, "_recover", slow)
+    monkeypatch.setattr("src.services.operations.RETRY_SECONDS", 0.0)
+    service._retry_later()
+    assert inside.wait(5)
+    threading.Timer(0.1, go_on.set).start()
+    service.stop()
+    assert ended == [True] and service._retry is None
 
 
 @pytest.mark.parametrize("seed", range(25))

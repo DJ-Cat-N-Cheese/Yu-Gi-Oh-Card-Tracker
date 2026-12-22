@@ -11,6 +11,7 @@ an object as ``detail`` keep it, for agents that read it; its ``code``,
 
 from __future__ import annotations
 
+import errno
 import logging
 from typing import Any, Dict, List, Optional, Union
 
@@ -44,7 +45,12 @@ STATUS_CODES = {
     500: "internal_error",
     502: "upstream_failed",
     503: "unavailable",
+    507: "not_saved",
 }
+# On an error of the server (5xx): this request changed nothing. It says nothing about an earlier try of the same change.
+NOTHING_SAVED = {"X-OpenYuGi-Nothing-Saved": "true"}
+_DISK = {errno.ENOSPC: "There is no space left on the disk", errno.EDQUOT: "There is no space left on the disk",
+         errno.EROFS: "The disk of the data folder can only be read"}
 # Requests to these routes contain passwords, so validation errors must not repeat the input.
 SECRET_INPUT_PREFIX = "/api/v1/session"
 
@@ -116,6 +122,14 @@ async def _http_error(_request: Request, exc: StarletteHTTPException) -> Respons
     return JSONResponse(body, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
 
+async def _disk_error(request: Request, exc: OSError) -> Response:
+    """Files are written beside the old ones and take their place at the end, so a full disk changes nothing."""
+    if exc.errno not in _DISK or request.method in ("GET", "HEAD", "OPTIONS"):
+        raise exc
+    logger.error("%s %s: %s", request.method, request.url.path, exc)
+    return JSONResponse(error_body(507, _DISK[exc.errno]), status_code=507, headers=NOTHING_SAVED)
+
+
 async def _validation_error(request: Request, exc: RequestValidationError) -> Response:
     issues = [dict(issue) for issue in exc.errors()]
     if request.url.path.startswith(SECRET_INPUT_PREFIX):
@@ -168,3 +182,4 @@ def install_error_handlers(app: FastAPI) -> None:
     app.add_exception_handler(CollectionBusyError, _collection_busy)
     app.add_exception_handler(StarletteHTTPException, _http_error)
     app.add_exception_handler(RequestValidationError, _validation_error)
+    app.add_exception_handler(OSError, _disk_error)

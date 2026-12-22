@@ -234,6 +234,16 @@ test.describe("Card", () => {
     await expect(wall(page).locator(".count")).toContainText("2");
   });
 
+  test("a number that was typed is saved when the app is closed", async ({ page, context }) => {
+    const file = await ownCollection(page, "Closed", [WIZARD]);
+    await openSignedIn(page, "/cards");
+    await wall(page).getByRole("link").click();
+    await copies(page).getByRole("textbox").fill("9");
+    const other = await context.newPage();
+    await page.goto("about:blank");
+    await expect.poll(async () => (await (await other.request.get(`/api/v1/collections/${encodeURIComponent(file)}/compact`)).json()).entries.quantity).toEqual([9]);
+  });
+
   test("adds a German copy, removes it, and takes that back", async ({ page }) => {
     await ownCollection(page, "Add", [], ["Red Box"]);
     await open(page);
@@ -288,6 +298,7 @@ test.describe("Card", () => {
 
   test("two of the same share one message and one Undo, by keyboard and from the menu too", async ({ page }) => {
     await ownCollection(page, "Joined", [WIZARD]);
+    await page.clock.install();
     await openSignedIn(page, "/cards?view=printings");
     await wall(page).getByRole("link").click();
     const add = async () => {
@@ -304,14 +315,18 @@ test.describe("Card", () => {
     await expect(page.locator(".toast")).toContainText("2 copies added");
     await expect(page.locator('[data-messages="status"]')).toContainText("2 copies added. Undo is under More.");
     const button = page.getByRole("button", { name: "Add copy" });
+    // The message stays 8 seconds; how slow this machine is must not matter.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
     await button.focus();
     await page.keyboard.press("F6");
     await expect(page.locator(".toast").getByRole("button", { name: "Undo" })).toBeFocused();
     await page.keyboard.press("F6");
     await expect(button).toBeFocused();
     await page.keyboard.press("F6");
+    await expect(page.locator(".toast").getByRole("button", { name: "Undo" })).toBeFocused();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible();
+    await page.clock.resume();
+    await expect(page.getByRole("tab", { name: "My copies 1" })).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(".toast", { hasText: "Undone" })).toBeVisible();
 
     await add();
