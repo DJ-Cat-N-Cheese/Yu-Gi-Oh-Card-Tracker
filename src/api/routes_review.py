@@ -20,13 +20,13 @@ ITEM_ID = Path(..., max_length=120)
 ASKS = {
     "card": "Which card is this?", "printing": "Which set code is printed on it?", "rarity": "Which rarity is it?",
     "artwork": "Which artwork does it show?", "language": "In which language is it printed?", "edition": "Is it a 1st Edition?",
-    "possible_copy": "Is this one more copy, or the same card again?",
+    "possible_copy": "Is this one more copy, or the same card again?", "product": "Which product is it from?",
 }
 
 
 def _fields(item: ScanItem) -> Dict[str, Any]:
     desk, question = scanning.review_desk, item.question or "card"
-    return dict(item_out(item).model_dump(), status=status_of(item), asks=m.ReviewQuestion(field=question, text=ASKS[question]), note=item.note,
+    return dict(item_out(item).model_dump(), status=status_of(item), asks=m.ReviewQuestion(field=question, text=ASKS[question]), note=item.product_note or item.note,
                 read_code=item.read_code, looks_first=item.looks_first, from_import=item.from_import, confidence=desk.confidence(item), can_accept=desk.can_accept(item))
 
 

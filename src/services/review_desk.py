@@ -183,7 +183,7 @@ class ReviewDesk:
         """Answer one question, or several with the same answer: all or none. ``seen``: the revision the person looked at, by
         card; a card that is another one by now is not answered."""
         with self.session.lock:
-            items = self._pending(item_ids, seen)
+            items = self._pending(item_ids, seen, answering=True)
             planned = [(item, self._complete(item, answer, several=len(items) > 1)) for item in items]
             return self._store(planned, answer.quantity, answer.first_edition if answer.edition_for_all else None)
 
@@ -201,12 +201,15 @@ class ReviewDesk:
                         language=top.language, first_edition=top.first_edition), several=False)))
             return self._store(planned, None) if planned else []
 
-    def _pending(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None) -> List[ScanItem]:
+    def _pending(self, item_ids: Sequence[str], seen: Optional[Mapping[str, int]] = None, answering: bool = False) -> List[ScanItem]:
         for item_id in item_ids:
             item = self.question(item_id)
             if item.state not in ("needs_review", "reading"):
                 raise SessionError("already_answered", "This question was already answered.",
                                    current={"id": item.id, "revision": item.revision, "state": item.state})
+            if item.question == "product" and answering:
+                raise SessionError("product_needed", "Say from which opened product this card is, or that it is from none.", status=422, field="opening_id",
+                                   current={"item_id": item.id})
         return self.session.open_items(item_ids, seen)
 
     def _store(self, planned: List[Tuple[ScanItem, Dict[str, Any]]], quantity: Optional[int], for_all: Optional[bool] = None) -> List[ScanItem]:

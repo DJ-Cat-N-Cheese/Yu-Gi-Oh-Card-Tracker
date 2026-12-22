@@ -17,6 +17,8 @@ from src.services.async_utils import io_bound
 from src.services.review_desk import ReviewDesk
 from src.services.review_queue import ReviewQueueService
 from src.services.scan_core import ScanCore
+from src.services.scan_filing import OpeningFiler
+from src.services.scan_into_opening import opening_scanner
 from src.services.scan_saving import ScanSaver
 from src.services.scan_session import ScanSession
 from src.services.ygo_api import ygo_service
@@ -43,6 +45,9 @@ scan_session = ScanSession(os.path.join(storage.DATA_DIR, "scans"), os.path.join
                            old_queue=_older_queue, old_settings=_older_choices, take_over=OLDER_PAGES_ARE_GONE)
 review_desk = ReviewDesk(scan_session, lambda: dict(ygo_service._cards_cache), _older_queue)
 scan_saver = ScanSaver(scan_session, raw_folder=os.path.join(storage.DATA_DIR, "scans", "raw_images"))
+
+
+opening_filer = OpeningFiler(scan_session, opening_scanner)
 
 
 async def add_new_printings(session: Any = None, service: Any = None) -> None:

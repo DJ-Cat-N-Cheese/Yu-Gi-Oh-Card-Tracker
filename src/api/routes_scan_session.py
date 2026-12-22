@@ -9,7 +9,7 @@ import asyncio
 import json
 from datetime import datetime, timezone
 from functools import wraps
-from typing import Any, Awaitable, Callable, List, Literal, Optional, Set, Tuple, TypeVar
+from typing import Any, Awaitable, Callable, Dict, Iterable, List, Literal, Mapping, Optional, Set, Tuple, TypeVar
 
 from fastapi import APIRouter, Depends, Header, Path, Query, Request, Response, status
 from pydantic import ValidationError
@@ -19,8 +19,10 @@ from src.api import common
 from src.api import models_scan as m
 from src.api.common import _io_bound
 from src.api.errors import ApiError
+from src.api.routes_undo import guarded
 from src.api.routes_storage import MAX_IMAGE_BYTES, _sniff
 from src.services import scan_api, scanning
+from src.services.scan_filing import InProduct
 from src.services.scan_saving import saving_error
 from src.services.scan_session import ScanItem, SessionError, acting_device
 
@@ -69,16 +71,34 @@ async def one_step(work: Callable[[], T]) -> T:
     return await _io_bound(run)
 
 
-def item_out(item: ScanItem) -> m.ScanItemOut:
+def one_step_of(work: Callable[[], T]) -> Callable[[], T]:
+    """As :func:`one_step`, for work that may also be refused by the ledger."""
+    def run() -> T:
+        with scanning.scan_session.one_step():
+            return work()
+
+    return run
+
+
+def products_of(items: Iterable[ScanItem]) -> Dict[str, InProduct]:
+    """Where the cards that were saved by themselves are recorded now."""
+    return scanning.opening_filer.places() if any(item.filed for item in items) else {}
+
+
+def item_out(item: ScanItem, places: Optional[Mapping[str, InProduct]] = None) -> m.ScanItemOut:
+    place = (products_of([item]) if places is None else places).get(item.id) if item.filed else None
     session, url = scanning.scan_session, f"/api/v1/scan/items/{item.id}/frame"
     return m.ScanItemOut(
-        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence", "derived", "for_all"}), undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
+        **item.model_dump(include=set(m.ScanItemOut.model_fields) - {"open", "evidence", "derived", "for_all", "product"}), product=m.ItemProduct(**vars(place)) if place else None, undo_id=session.undo_id(item.id), open=item.open_parts if item.state != "ready" else [],
         derived=[part for part in item.derived if part in item.certain], for_all=list(item.for_all), evidence=list(item.evidence), frame_url=url if session.has_frame(item) else None,
         card_url=f"{url}?view=card" if session.has_frame(item, card=True) else None)
 
 
 def session_out(device_id: Optional[str]) -> m.ScanSessionOut:
-    session = scanning.scan_session
+    session, filer = scanning.scan_session, scanning.opening_filer
+    products = m.ScanProducts(scanning_into=filer.openings.scanning_into(), waiting=len(filer.waiting()), still_closed=[
+        m.ClosedProduct(**{**vars(one), "item_ids": list(one.item_ids)}) for one in filer.still_closed()],
+        filed=sum(item.filed and item.state == "saved" and not item.leaving for item in session.state.items.values()))
     with session.lock:
         state, camera = session.state, session.camera_now()
         return m.ScanSessionOut(
@@ -88,7 +108,7 @@ def session_out(device_id: Optional[str]) -> m.ScanSessionOut:
             pictures=[m.WaitingPicture(capture_id=c.id, state=c.state, received_at=c.received_at, problem=c.problem,
                                        picture_url=f"/api/v1/scan/captures/{c.id}/picture" if c.state == "unread" else None)
                       for c in state.captures.values()],
-            can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list(device=device_id)],
+            products=products, can_save=scanning.scan_saver.available(), undo=[m.ScanUndoStep(**step) for step in session.undo_list(device=device_id)],
             asks_about_older=session.asks_about_older, notice=session.notice)
 
 
@@ -322,6 +342,7 @@ SORT = {"order": lambda i: i.order, "name": lambda i: ((i.name or "~").casefold(
 @answers
 async def list_items(
     state: Optional[List[m.ItemState]] = Query(None, description="Default: reading, needs_review and ready"),
+    filed: bool = Query(False, description="Also cards that were saved by themselves while a product is being opened"),
     q: str = Query("", max_length=200, description="Words in name, set code, rarity or storage"),
     sort: Literal["order", "name", "set_code", "rarity"] = "order", descending: bool = False,
     limit: int = Query(500, ge=1, le=5000), offset: int = Query(0, ge=0),
@@ -330,10 +351,12 @@ async def list_items(
     states, words = set(state or ("reading", "needs_review", "ready")), q.casefold().split()
 
     def work() -> m.ScanItemList:
-        found = [i for i in scanning.scan_session.state.items.values() if i.state in states
+        found = [i for i in scanning.scan_session.state.items.values() if (i.state in states or filed and i.filed and i.state == "saved" and not i.leaving)
                  and all(w in " ".join(filter(None, (i.name, i.set_code, i.rarity, i.storage))).casefold() for w in words)]
         found.sort(key=SORT[sort], reverse=descending)
-        return m.ScanItemList(total=len(found), items=[item_out(i) for i in found[offset:offset + limit]])
+        shown = found[offset:offset + limit]
+        places = products_of(shown)
+        return m.ScanItemList(total=len(found), items=[item_out(i, places) for i in shown])
 
     return await _io_bound(work)
 
@@ -358,9 +381,46 @@ async def change_item(change: m.ScanItemChange, item_id: str = Path(..., max_len
     def work() -> m.ScanItemOut:
         if change.printing_id:
             changes.update(scanning.review_desk.corrected(item_id, change.printing_id, change.card_id, change.image_id, change.language))
+        if scanning.scan_session.item(item_id).filed:
+            if change.more_copies:
+                raise SessionError("saved_already", "This card is saved already. Add one more copy instead.", field="more_copies")
+            return item_out(scanning.opening_filer.correct(item_id, change.revision, changes)[0])
         return item_out(scanning.scan_session.edit([item_id], changes, seen={item_id: change.revision}, more_copies=change.more_copies)[0])
 
-    return await one_step(work)
+    return await guarded(one_step_of(work))
+
+
+@router.get("/scan/items/{item_id}/products", response_model=m.ProductChoices)
+@answers
+async def list_products_of_item(item_id: str = Path(..., max_length=120)) -> m.ProductChoices:
+    """From which opened product this card could be. For a card that is recorded already: where it could go instead."""
+    def work() -> m.ProductChoices:
+        found = scanning.opening_filer.suggestion(scanning.scan_session.item(item_id))
+        return m.ProductChoices(preselected=found.preselected, orders=[m.OrderChoice(lot_id=o.lot_id, name=o.name, date=o.date) for o in found.orders], products=[
+            m.ProductChoice(opening_id=c.opening_id, name=c.name, pack=c.unit, reasons=c.reasons, cautions=c.cautions, packs_unopened=c.units_unopened)
+            for c in found.candidates])
+
+    return await guarded(work)
+
+
+@router.post("/scan/items/product", response_model=m.ProductSaid)
+@answers
+async def say_product(request: m.ItemsProduct) -> m.ProductSaid:
+    """From which opened product cards are, all or none of them. Saved ones are moved there, or released; the others are
+    saved with it. `null`: from none; then they stay in the list, or in the collection."""
+    def work() -> m.ProductSaid:
+        operation = scanning.opening_filer.say({item.id: item.revision for item in request.items}, request.opening_id, pack=request.pack,
+                                               order_lot_id=request.order_lot_id)
+        return m.ProductSaid(operation_id=operation, undo_id=None if operation else scanning.scan_session.made_now())
+
+    return await guarded(one_step_of(work))
+
+
+@router.post("/scan/items/{item_id}/take-out", response_model=m.TakenOut)
+@answers
+async def take_item_out(seen: m.SeenRevision, item_id: str = Path(..., max_length=120)) -> m.TakenOut:
+    """A card that was saved by itself and should not have been, for example scanned twice: out of the collection and its pack."""
+    return m.TakenOut(operation_id=await guarded(scanning.opening_filer.take_out, item_id, seen.revision))
 
 
 @router.post("/scan/items/batch", response_model=m.ScanItemsChanged)
