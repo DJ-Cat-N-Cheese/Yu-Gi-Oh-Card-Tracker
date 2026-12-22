@@ -14,8 +14,10 @@ test("every place opens at its address, without errors or requests to other site
   const problems: string[] = [];
   // WebKit says this of a request that the next page cut off. Requests to other sites are seen below.
   const cutOff = /^Fetch API cannot load .* due to access control checks/;
-  page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && problems.push(message.text()));
-  page.on("response", (answer) => answer.status() >= 400 && problems.push(`${answer.status()} ${answer.url()}`));
+  // The invented sets have no pictures, and the pages show a stand-in. Every other failed answer counts, with its address.
+  const noPicture = /\/media\/(sets|cards)\/[^/]+$/;
+  page.on("console", (message) => message.type() === "error" && !cutOff.test(message.text()) && !(/status of 404/.test(message.text()) && noPicture.test(message.location().url)) && problems.push(message.text()));
+  page.on("response", (answer) => answer.status() >= 400 && !(answer.status() === 404 && noPicture.test(answer.url())) && problems.push(`${answer.status()} ${answer.url()}`));
   page.on("pageerror", (error) => !cutOff.test(String(error)) && problems.push(String(error)));
   page.on("request", (request) => !/^(data|blob):/.test(request.url()) && !request.url().startsWith(baseURL ?? "?") && problems.push(request.url()));
   await openSignedIn(page, "/");
