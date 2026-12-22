@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 
 import { messageOf } from "../../api/errors";
+import { useChoice } from "../../data/choice";
 import { type Batch, useBatches } from "../../data/batches";
 import { keyOf } from "../../data/collectionChange";
 import { lastChangesQuery } from "../../data/history";
@@ -35,6 +36,8 @@ import { useMedia } from "../../ui/useMedia";
 import { VirtualList } from "../../ui/Virtual";
 import { type Changes, changeOperations } from "./copies";
 import { useGuard } from "./Guard";
+import { takeFrom, useLines } from "./lines";
+import { RightClick } from "./RightClick";
 import { StackLine } from "./StackLine";
 import { useSort } from "./useSort";
 
@@ -47,8 +50,9 @@ export function Component() {
   const { library, error, retry, open, isOld } = useOpenLibrary();
   const question = useAddressFilter(FIXED);
   const { typed, search, filter, setFilter, clear, serverHits } = question;
-  const { sort, entries: sorts } = useSort(question, "name");
+  const { sort, entries: sorts } = useSort(question, "name", "add_collection.sort");
   const [all, setAll] = useState(false);
+  const lines = useLines();
   const beside = useMedia("(min-width: 1100px)");
   const undo = useUndoEntry();
   const overview = useQuery(overviewQuery).data;
@@ -84,7 +88,7 @@ export function Component() {
         <div className="add-main">
           <p className="add-match" role="status"><b>{counted(copies, "copy")}</b> in {rows === 1 ? "1 line" : `${rows.toLocaleString("en-US")} lines`}{isFiltered && (rows === 1 ? " matches" : " match")}</p>
           {rows === 0 ? <Empty icon="search" title="No card matches" action={<Button onClick={clear}>Clear search and filters</Button>} /> : (
-            <LargePicture>
+            <RightClick run={takeFrom(lines)}><LargePicture>
               <VirtualList
                 id="add-collection"
                 label="Copies"
@@ -92,10 +96,11 @@ export function Component() {
                 rowHeight={beside ? 64 : 84}
                 render={(row) => {
                   const stack = result.stack[row]!;
-                  return <StackLine key={keyOf(collection, stack)} library={library} overview={overview} file={file} stack={stack} />;
+                  const key = keyOf(collection, stack);
+                  return <StackLine key={key} library={library} overview={overview} file={file} stack={stack} line={key} lines={lines} />;
                 }}
               />
-            </LargePicture>
+            </LargePicture></RightClick>
           )}
           {shown < rows && <Button look="quiet" onClick={() => setAll(true)}>{rows - shown === 1 ? "1 more line" : `${(rows - shown).toLocaleString("en-US")} more lines`}</Button>}
         </div>
@@ -108,15 +113,17 @@ export function Component() {
 
 const KEEP = "keep";
 const NONE = "none";
+const EDITIONS = [KEEP, "1st", "unlimited"];
 /** So that a storage can be called "keep" too. */
 const placeOf = (name: string) => `=${name}`;
 
 function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; file: string; stacks: number[]; isFiltered: boolean }) {
   const { vocabulary } = library;
-  const [language, setLanguage] = useState(KEEP);
-  const [condition, setCondition] = useState(KEEP);
-  const [edition, setEdition] = useState(KEEP);
-  const [storage, setStorage] = useState(KEEP);
+  // As chosen last. The button says how many copies change and whether they move, and nothing happens before it is pressed.
+  const [language, setLanguage] = useChoice("add_change.language", KEEP, [KEEP, ...vocabulary.languages.map(({ id }) => id)]);
+  const [condition, setCondition] = useChoice("add_change.condition", KEEP, [KEEP, ...vocabulary.conditions.map(({ id }) => id)]);
+  const [edition, setEdition] = useChoice("add_change.edition", KEEP, EDITIONS);
+  const [storage, setStorage] = useChoice("add_change.storage", KEEP, [KEEP, NONE, ...library.storages.map(({ name }) => placeOf(name))]);
   const copies = copiesIn(library, stacks);
   const { field, note } = useGuard(!isFiltered, copies);
   const send = useBatches();
@@ -132,7 +139,8 @@ function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; fi
     ...(storage !== KEEP && { storage: storage === NONE ? null : storage.slice(1) }),
   };
   const chosen = Object.keys(changes);
-  const onlyMoves = chosen.length === 1 && storage !== KEEP;
+  const moves = storage !== KEEP;
+  const onlyMoves = chosen.length === 1 && moves;
   const operations = chosen.length === 0 ? [] : changeOperations(library, stacks, changes, (stack) => entryOf(library, stack));
   // Those that are like this already are not counted.
   const changing = operations.reduce((sum, one) => sum + (one.op === "edit" ? (one.entry.expected_quantity ?? 0) : 0), 0);
@@ -142,7 +150,7 @@ function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; fi
       say("Choose what to change first");
       return;
     }
-    run(event.currentTarget, operations, `${onlyMoves ? "Moved" : "Changed"} ${counted(changing, "copy")}`);
+    run(event.currentTarget, operations, `${onlyMoves ? "Moved" : moves ? "Changed and moved" : "Changed"} ${counted(changing, "copy")}`);
   };
   return (
     <form className="add-form add-beside" aria-labelledby="change-all" onSubmit={submit}>
@@ -166,7 +174,7 @@ function ChangeAll({ library, file, stacks, isFiltered }: { library: Library; fi
         {library.storages.map(({ name }) => <option key={name} value={placeOf(name)}>{name}</option>)}
       </Select>
       {note(`change your whole collection, ${counted(copies, "copy")}`)}
-      <Button look="main" type="submit" busy={send.waiting > 0}>{onlyMoves ? "Move" : "Change"} {counted(chosen.length === 0 ? copies : changing, "copy")}</Button>
+      <Button look="main" type="submit" busy={send.waiting > 0}>{onlyMoves ? "Move" : moves ? "Change and move" : "Change"} {counted(chosen.length === 0 ? copies : changing, "copy")}</Button>
       <Button
         look="danger"
         busy={send.waiting > 0}

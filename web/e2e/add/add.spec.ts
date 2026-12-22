@@ -1,8 +1,8 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
 import { expectAccessible, expectNoSidewaysScroll, openSignedIn } from "../app/helpers";
-import { demoCopies, places, stored } from "../storage/helpers";
+import { demoCopies, places, remembered, stored } from "../storage/helpers";
 
 const main = (page: Page) => page.locator("main");
 const button = (page: Page, name: string | RegExp) => main(page).getByRole("button", { name, exact: true });
@@ -182,6 +182,8 @@ test("the whole collection: find many, change them together, remove them, each w
   await expect.poll(() => inStorage("Blue")).toBe(7);
   await some.getByLabel("Language").selectOption("DE");
   await some.getByLabel("Condition").selectOption("Good");
+  await expect(some.getByRole("button", { name: "Change and move 14 copies" })).toBeVisible(); // Red is still chosen
+  await some.getByLabel("Storage").selectOption("Keep");
   await some.getByRole("button", { name: "Change 14 copies" }).click();
   await expect(toast(page, "Changed 14 copies")).toBeVisible();
   await expect(main(page).getByText(/-DE001/).first()).toBeVisible();
@@ -281,4 +283,76 @@ test("a lost answer: Try again saves once, and leaves no old note", async ({ pag
   expect((await places(page, file)).filter((line) => line.includes(": Red "))).toHaveLength(9);
   await undo(page);
   await expect.poll(async () => (await places(page, file)).filter((line) => line.includes(": Red ")).length).toBe(0);
+});
+
+const middle = async (what: Locator) => {
+  await what.scrollIntoViewIfNeeded();
+  const box = (await what.boundingBox())!;
+  return [box.x + box.width / 2, box.y + box.height / 2] as const;
+};
+async function drag(page: Page, from: Locator, to: Locator): Promise<void> {
+  await page.mouse.move(...(await middle(from)));
+  await page.mouse.down();
+  await page.mouse.move(...(await middle(to)), { steps: 8 });
+  await expect(to).toHaveAttribute("data-over", "true");
+  await page.mouse.up();
+}
+
+test("with a mouse: the right button adds one and takes one out, and so does dragging", async ({ page }) => {
+  test.skip(!isWide(page), "a mouse and room for both lists");
+  const file = await stored(page, "Mouse", [{ name: "Blue" }]);
+  await openSignedIn(page, "/add?q=azure%20wizard%2024&storage=Blue");
+  const tile = page.locator(".wall:not(.wall--measure) .tile").filter({ hasText: "DS18-EN024" });
+  const list = page.getByRole("complementary", { name: /^Added now/ });
+  const row = list.getByRole("listitem").filter({ hasText: "DS18-EN024" });
+  await tile.locator(".art").click({ button: "right" });
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x1"]);
+  await drag(page, tile.locator(".art"), list);
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x2"]);
+  await expect(page).toHaveURL(/\/add\?/);
+  await drag(page, tile.locator(".art"), list);
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x3"]);
+  await row.click({ button: "right", position: { x: 80, y: 20 } });
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x2"]);
+  await drag(page, row.locator(".add-line"), page.locator(".add-main"));
+  await expect.poll(() => places(page, file)).toEqual(["Azure Wizard 24: Blue - x1"]);
+  await expect(page).toHaveURL(/\/add\?/); // the row is a link, and dragging does not follow it
+  // The last one out, and back with Undo.
+  await row.click({ button: "right", position: { x: 80, y: 20 } });
+  await expect.poll(() => places(page, file)).toEqual([]);
+  await list.getByRole("button", { name: /^Undo/ }).or(page.locator(".toast").getByRole("button", { name: "Undo" })).first().click();
+  await expect.poll(async () => (await places(page, file)).length).toBe(1);
+
+  await page.goto("/add/collection");
+  await main(page).getByRole("list", { name: "Copies" }).getByRole("listitem").first().click({ button: "right", position: { x: 80, y: 20 } });
+  await expect.poll(() => places(page, file)).toEqual([]);
+});
+
+test("1st edition, the order of both lists and what is changed together are remembered", async ({ page }) => {
+  const copies = await demoCopies(page, 3);
+  await stored(page, "Kept", [{ name: "Blue" }], copies.map((copy) => ({ copy, storage: "Blue" })));
+  await openSignedIn(page, "/add");
+  await button(page, "Change").click();
+  await dialog(page, "New copies").getByText("1st edition").click();
+  await dialog(page, "New copies").getByRole("button", { name: "Done" }).click();
+  await button(page, "Sort: Name").click();
+  await page.getByRole("menu").getByText("Price", { exact: true }).click();
+  await remembered(page, '"add.sort":"-price"');
+  await page.goto("/add");
+  await expect(main(page).locator(".add-new")).toContainText("1st edition");
+  await expect(button(page, "Sort: Price")).toBeVisible();
+
+  await page.goto("/add/collection");
+  await expect(button(page, "Sort: Name")).toBeVisible(); // an order of its own
+  await button(page, "Sort: Name").click();
+  await page.getByRole("menu").getByText("Price", { exact: true }).click();
+  const form = page.getByRole("form", { name: /^Change all/ });
+  await form.getByLabel("Language").selectOption("DE");
+  await form.getByLabel("Storage").selectOption("Blue");
+  await remembered(page, '"add_change.storage":"=Blue"');
+  await page.goto("/add/collection");
+  await expect(button(page, "Sort: Price")).toBeVisible();
+  await expect(form.getByLabel("Language")).toHaveValue("DE");
+  await expect(form.getByLabel("Condition").locator("option:checked")).toHaveText("Keep");
+  await expect(form.getByLabel("Storage").locator("option:checked")).toHaveText("Blue");
 });

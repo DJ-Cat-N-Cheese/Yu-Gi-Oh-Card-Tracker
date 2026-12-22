@@ -93,7 +93,7 @@ function CopiesForm({ library: { vocabulary }, copies, onChoose, onClose }: Prop
           {storages.map((one) => <option key={one.name} value={one.name}>{one.name}</option>)}
         </Select>
       )}
-      <CheckBox label="1st edition, until you leave this page" checked={firstEdition} onChange={(event) => setFirstEdition(event.target.checked)} />
+      <CheckBox label="1st edition" checked={firstEdition} onChange={(event) => setFirstEdition(event.target.checked)} />
       <NotSavedNote change={create} />
     </form>
   );

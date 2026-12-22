@@ -2,12 +2,13 @@ import { type ReactNode, useState } from "react";
 
 import { cardAddress } from "../../data/addresses";
 import { keyOf } from "../../data/collectionChange";
-import { copyWords } from "../../data/copies";
+import { type CopySummary, copyWords, sharedCode, summarise } from "../../data/copies";
 import { type Library, printingName, traitsOf } from "../../data/library";
 import { positionWords, readSlot, slotName } from "../../data/positions";
 import type { PictureOverview } from "../../data/query/pictures";
 import { rowPicture } from "../../data/rowPicture";
 import { Button, IconButton } from "../../ui/Button";
+import { LanguageFlags, SharedMarks } from "../../ui/CopyMarks";
 import { useDrag, useDrop } from "../../ui/dnd/Places";
 import { counted } from "../../ui/Figures";
 import { Icon } from "../../ui/Icon";
@@ -16,7 +17,13 @@ import { MenuAt } from "../../ui/Menu";
 import { useMedia } from "../../ui/useMedia";
 import { type Binder, freeSlots } from "./layout";
 
+/** On the cards: language, edition, condition and code, as on every tile. */
+export interface Signs {
+  nearMint: boolean;
+}
+
 interface BinderPagesProps {
+  signs: Signs | undefined;
   library: Library;
   overview: PictureOverview | undefined;
   binder: Binder;
@@ -139,31 +146,45 @@ function pictureOf(library: Library, overview: PictureOverview | undefined, stac
   const quantity = stacks.quantity[stack]!;
   const { language, condition, firstEdition, limited = false } = traitsOf(library, stack);
   const name = cards.name[card]!;
+  const words = copyWords({ language, condition, firstEdition, limited });
   return {
     name,
+    code: stacks.code[stack]!,
+    words,
     quantity,
     to: cardAddress(cards.id[card]!, printingName(library, printing)),
     address: rowPicture(library, overview, card, printing, [stack], { asCard: false, ownScans: false }).address,
-    tip: `${name}\n${stacks.code[stack]!}, ${rarities[printings.rarity[printing]!]!.label}\n${quantity > 1 ? `${quantity} x ` : ""}${copyWords({ language, condition, firstEdition, limited })}`,
+    tip: `${name}\n${stacks.code[stack]!}, ${rarities[printings.rarity[printing]!]!.label}\n${quantity > 1 ? `${quantity} x ` : ""}${words}`,
   };
 }
 
-function Face({ address, name, quantity }: { address: string | undefined; name: string; quantity: number }) {
+interface FaceSigns {
+  copies: CopySummary;
+  /** Undefined if the copies have several. */
+  code: string | undefined;
+}
+const signsOf = (library: Library, stacks: number[], signs: Signs | undefined): FaceSigns | undefined =>
+  signs && { copies: summarise(library, stacks, signs.nearMint), code: sharedCode(library, stacks) };
+
+/** `labelled`: what is around it says the code and language itself. */
+function Face({ address, name, quantity, signs, labelled = false }: { address: string | undefined; name: string; quantity: number; signs: FaceSigns | undefined; labelled?: boolean }) {
   const [failed, setFailed] = useState<string>();
   const shown = address !== undefined && address !== failed;
   return (
     <>
       <span className={shown ? "art" : "art art--none"}>
         {shown ? <img src={address} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(address)} /> : <span aria-hidden="true">{name}</span>}
+        {signs && <span aria-hidden={labelled || undefined}><SharedMarks marks={signs.copies.marks} /></span>}
       </span>
       {quantity > 1 && <span className="count" aria-hidden="true">{quantity}</span>}
+      {signs && <span className="code" aria-hidden={labelled || undefined}><LanguageFlags languages={signs.copies.languages} />{signs.code && <span>{signs.code}</span>}</span>}
     </>
   );
 }
 
 const classes = (...names: (string | false | undefined)[]): string => names.filter(Boolean).join(" ");
 
-function SlotPlace({ slot, library, overview, slots, at, matching, picked, onPick, onPlace }: BinderPagesProps & { slot: string }) {
+function SlotPlace({ slot, library, overview, slots, at, matching, picked, signs, onPick, onPlace }: BinderPagesProps & { slot: string }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const stacks = slots.get(slot) ?? [];
   const keys = stacks.map((stack) => keyOf(library.collection!, stack));
@@ -181,18 +202,19 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, onPic
       ? <button type="button" className="tile-open" aria-label={`Put it in ${words.toLowerCase()}`} onClick={(event) => onPlace(slot, event.currentTarget)}><Icon name="plus" /><small aria-hidden="true">{slot}</small></button>
       : <span className="tile-open"><span className="sr">{words}, empty</span><small aria-hidden="true">{slot}</small></span>;
   } else {
-    const label = `${words}: ${[first, ...others].map((one) => `${one.name}, ${counted(one.quantity, "copy")}`).join("; ")}`;
+    const label = `${words}: ${[first, ...others].map((one) => `${one.name}, ${one.code}, ${counted(one.quantity, "copy")}, ${one.words}`).join("; ")}`;
     const look = (
       <>
-        <Face name={first.name} address={first.address} quantity={[first, ...others].reduce((sum, one) => sum + one.quantity, 0)} />
+        <span className="sr">{label}</span>
+        <Face name={first.name} address={first.address} quantity={[first, ...others].reduce((sum, one) => sum + one.quantity, 0)} signs={signsOf(library, stacks, signs)} labelled />
         {others.length > 0 && <span className="storage-several" aria-hidden="true">{stacks.length} kinds</span>}
       </>
     );
     inside = picked
-      ? <button type="button" className="tile-open" aria-pressed={isPicked} aria-label={label} onClick={(event) => (moving && !isPicked ? onPlace(slot, event.currentTarget) : onPick(keys, !isPicked))}>{look}</button>
+      ? <button type="button" className="tile-open" aria-pressed={isPicked} onClick={(event) => (moving && !isPicked ? onPlace(slot, event.currentTarget) : onPick(keys, !isPicked))}>{look}</button>
       : others.length === 0
-        ? <Link className="tile-open" to={first.to} aria-label={label} draggable={false}>{look}</Link>
-        : <button type="button" className="tile-open" aria-label={label} aria-haspopup="menu" onClick={(event) => setAnchor(event.currentTarget)}>{look}</button>;
+        ? <Link className="tile-open" to={first.to} draggable={false}>{look}</Link>
+        : <button type="button" className="tile-open" aria-haspopup="menu" onClick={(event) => setAnchor(event.currentTarget)}>{look}</button>;
   }
   return (
     <li
@@ -208,13 +230,13 @@ function SlotPlace({ slot, library, overview, slots, at, matching, picked, onPic
   );
 }
 
-function Loose({ stack, item, library, overview, matching, picked, onPick }: BinderPagesProps & { stack: number; item: string }) {
+function Loose({ stack, item, library, overview, matching, picked, signs, onPick }: BinderPagesProps & { stack: number; item: string }) {
   const { tip, name, address, quantity, to } = pictureOf(library, overview, stack);
   const isPicked = picked?.has(item) ?? false;
   const drag = useDrag(picked ? undefined : item);
-  const look = <><Face name={name} address={address} quantity={quantity} />{quantity > 1 && <span className="sr">{counted(quantity, "copy")}</span>}<span className="name">{name}</span></>;
+  const look = <><Face name={name} address={address} quantity={quantity} signs={signsOf(library, [stack], signs)} />{quantity > 1 && <span className="sr">{counted(quantity, "copy")}</span>}<span className="name">{name}</span></>;
   return (
-    <li className={classes("storage-slot tile", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-tip={tip}>
+    <li className={classes("storage-slot tile", isPicked && "storage-picked", matching && !matching.has(stack) && "storage-faded")} data-stack={item} data-tip={tip}>
       <div {...drag}>
         {picked ? <button type="button" className="tile-open" aria-pressed={isPicked} onClick={() => onPick([item], !isPicked)}>{look}</button> : <Link className="tile-open" to={to} draggable={false}>{look}</Link>}
       </div>

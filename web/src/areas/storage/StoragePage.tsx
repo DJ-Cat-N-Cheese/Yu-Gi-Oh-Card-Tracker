@@ -6,10 +6,12 @@ import { useNavigate, useParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { cardAddress, storageAddress } from "../../data/addresses";
+import { useChoice } from "../../data/choice";
 import { keyOf } from "../../data/collectionChange";
+import { copyWords } from "../../data/copies";
 import { lastChangesQuery } from "../../data/history";
 import { useUndoEntry } from "../../data/lastUndo";
-import { type Library, printingName } from "../../data/library";
+import { type Library, printingName, traitsOf } from "../../data/library";
 import { copiesIn, type Place, type Target, useMove } from "../../data/move";
 import { useOpenLibrary } from "../../data/openLibrary";
 import { comparePositions, positionWords, readSection, readSlot, sectionPosition } from "../../data/positions";
@@ -45,6 +47,7 @@ import { useMedia } from "../../ui/useMedia";
 import { BinderPages } from "./BinderPages";
 import { binderOf, freeSlots, placeSearch, sectionsOf, slotsOf } from "./layout";
 import { startSort, STORAGE_SORTS, type StorageSort, type StorageSortKey, useStorageQuestion } from "./question";
+import { RightClick } from "./RightClick";
 import { StackWall } from "./StackWall";
 import { useDeleteStorage } from "./useDeleteStorage";
 
@@ -69,12 +72,13 @@ function StorageView({ name }: { name: string }) {
   const [picked, setPicked] = useState<ReadonlySet<string>>(); // undefined: not moving anything
   const [part, setPart] = useState<number>(); // of a single stack: so many copies
   const [window_, setWindow] = useState<"move" | "edit" | "delete">();
-  const [asked, setAsked] = useState<{ anchor: HTMLElement; entries: MenuEntry[] }>();
+  const [asked, setAsked] = useState<{ anchor: HTMLElement; label: string; entries: MenuEntry[] }>();
   const navigate = useNavigate();
   const phone = useMedia("(max-width: 699px)");
   const undo = useUndoEntry();
   const choices = usePreferences()?.cards;
   const remember = useRememberChoice();
+  const [hasSigns, setSigns] = useChoice("storage.signs", true);
   const overview = useQuery(overviewQuery).data;
   const { module: more, failed } = windows.useLater(window_ !== undefined);
   const move = useMove();
@@ -113,7 +117,7 @@ function StorageView({ name }: { name: string }) {
   // To the slot that a link named.
   const ready = library !== undefined && storages.data !== undefined;
   useEffect(() => {
-    if (ready && at) document.querySelector(".storage-here")?.scrollIntoView({ block: "center" });
+    if (ready && at) document.querySelector(".storage-here, [data-here]")?.scrollIntoView({ block: "center" });
   }, [ready, at]);
 
   // The button that was pressed is gone, and with it the place of the keyboard.
@@ -214,6 +218,7 @@ function StorageView({ name }: { name: string }) {
     };
     setAsked({
       anchor,
+      label: "This slot is taken",
       entries: [
         ...(going.length === 1 && amount.copies === undefined ? [swap] : []),
         { label: "Put both into this slot", icon: "copies", onSelect: together },
@@ -231,6 +236,25 @@ function StorageView({ name }: { name: string }) {
       const section = sections.find((one) => tabOf(one) === where);
       send([{ stack, to: name, position: section === undefined ? null : sectionPosition(section) }], `Moved ${nameOf(stack)} to ${section ?? "no section"}`);
     }
+  };
+  /** One copy out of the storage, or into it where the cards without one are shown. */
+  const moveOne = (stack: number) =>
+    move.place(library, [{ stack, to: elsewhere ? name : null, copies: 1 }], `${elsewhere ? "Put" : "Took"} 1 copy of ${nameOf(stack)} ${elsewhere ? `into ${name}` : "out"}`);
+  const rightClick = (target: Element): boolean => {
+    const slot = target.closest<HTMLElement>("[data-slot]");
+    const key = target.closest<HTMLElement>("[data-stack]")?.dataset.stack;
+    const line = target.closest<HTMLElement>(".lines-list li");
+    if (!slot) {
+      const stack = key !== undefined ? stackOf.get(key) : line ? result.stack[rowOf(line)] : undefined;
+      if (stack !== undefined) moveOne(stack);
+      return stack !== undefined;
+    }
+    const there = slots.get(slot.dataset.slot!) ?? [];
+    const [first] = there;
+    if (first === undefined) return false;
+    if (there.length === 1) moveOne(first);
+    else setAsked({ anchor: slot, label: "Take one copy out", entries: there.map((stack) => ({ label: nameOf(stack), hint: copyWords({ ...traitsOf(library, stack), storage: undefined, position: undefined }), icon: "minus", onSelect: () => moveOne(stack) })) });
+    return true;
   };
   const fillFree = () => {
     const free = freeSlots(binder!, slots, without.length);
@@ -264,7 +288,7 @@ function StorageView({ name }: { name: string }) {
     ? <NothingHere elsewhere={elsewhere} filtered={isFiltered} name={name} kind={tab === ALL ? kind : "section"} onClear={clear} />
     : asList
       ? <CardLines id={`storage-${name}`} library={library} result={result} parts={parts} />
-      : <StackWall id={`storage-${name}-${tab}`} library={library} result={result} parts={parts} lifts={!picked && !elsewhere && sections.length > 0} />;
+      : <StackWall id={`storage-${name}-${tab}`} library={library} result={result} parts={parts} lifts={!picked && !elsewhere && sections.length > 0} at={at} />;
   const inSection = (test: (section: string | undefined) => boolean) => copiesIn(library, inside.filter((stack) => test(readSection(stacks.position[stack])))).toLocaleString("en-US");
   const tabs = [
     { value: ALL, label: <>All <small>{inSection(() => true)}</small></>, content: tab === ALL && list },
@@ -328,6 +352,16 @@ function StorageView({ name }: { name: string }) {
               <Icon name="sort" /><span className="storage-sort">{STORAGE_SORTS[sortKey]}</span>
             </MenuButton>
           )}
+          {asPages && (
+            <MenuButton
+              label="What is shown"
+              icon="eye"
+              entries={[
+                { label: "Signs on the cards", hint: "Language, edition, condition, code", icon: "tag", checked: hasSigns, onSelect: () => setSigns(!hasSigns) },
+                { label: "Mark Near Mint too", icon: "check", checked: nearMint, disabled: !hasSigns, onSelect: () => remember({ cards: { near_mint: !nearMint } }) },
+              ]}
+            />
+          )}
           {!asPages && (
             <MenuButton
               label="What is shown"
@@ -352,11 +386,12 @@ function StorageView({ name }: { name: string }) {
             ]}
           />
         </div>
-        <LargePicture>
+        <RightClick run={rightClick}><LargePicture>
           {asPages ? (
             <BinderPages
               library={library}
               overview={overview}
+              signs={hasSigns ? { nearMint } : undefined}
               binder={binder}
               slots={slots}
               without={without}
@@ -373,7 +408,7 @@ function StorageView({ name }: { name: string }) {
           ) : sections.length > 0 && !elsewhere ? (
             <Tabs label="Sections" value={tab} onChange={(next) => { pick(picked && new Set()); put({ section: next === ALL ? undefined : next, at: undefined }); }} tabs={tabs} />
           ) : list}
-        </LargePicture>
+        </LargePicture></RightClick>
       </Places>
       <NotSavedNote change={move} />
       <PartsSaved progress={move.progress} />
@@ -404,7 +439,7 @@ function StorageView({ name }: { name: string }) {
         </SelectionBar>
       )}
       {filters.dialogs}
-      <MenuAt anchor={asked?.anchor ?? null} label="This slot is taken" entries={asked?.entries ?? []} onClose={() => setAsked(undefined)} />
+      <MenuAt anchor={asked?.anchor ?? null} label={asked?.label ?? ""} entries={asked?.entries ?? []} onClose={() => setAsked(undefined)} />
       {failed && window_ && <Note kind="bad" action={<Button small onClick={reloadPage}>Reload the page</Button>}>This window could not be loaded.</Note>}
       {more && (
         <>
@@ -436,6 +471,9 @@ function StorageView({ name }: { name: string }) {
     </Page>
   );
 }
+
+/** The number of a line in `CardLines`. In a long list only some of them are in the page. */
+const rowOf = (line: HTMLElement): number => Number(line.closest<HTMLElement>("[data-index]")?.dataset.index ?? [...line.parentElement!.children].indexOf(line));
 
 function DropLabel({ place, children }: { place: string; children: ReactNode }) {
   return <span className="storage-tab" {...useDrop(place)}>{children}</span>;

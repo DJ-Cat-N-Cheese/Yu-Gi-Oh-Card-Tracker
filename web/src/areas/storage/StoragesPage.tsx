@@ -6,6 +6,7 @@ import { useSearchParams } from "react-router";
 
 import { messageOf } from "../../api/errors";
 import { setPicture, storageAddress, storagePhoto } from "../../data/addresses";
+import { useChoice } from "../../data/choice";
 import { useUndoEntry } from "../../data/lastUndo";
 import type { Library } from "../../data/library";
 import { useOpenLibrary } from "../../data/openLibrary";
@@ -29,6 +30,10 @@ import { describe } from "./layout";
 const windows = loadLater(() => import("./windows"));
 const SORTS = { name: "Name", copies: "Copies", value: "Value" } as const;
 type SortKey = keyof typeof SORTS;
+/** `-` is descending, as everywhere. */
+const START = { name: "name", copies: "-copies", value: "-value" } as const;
+const ORDERS = (Object.keys(SORTS) as SortKey[]).flatMap((key) => [key, `-${key}`]);
+const turned = (order: string) => (order.startsWith("-") ? order.slice(1) : `-${order}`);
 
 interface Place {
   /** Null: cards without a storage. */
@@ -45,6 +50,7 @@ export function Component() {
   const storages = useQuery({ ...storagesQuery(file ?? ""), enabled: file !== undefined });
   const [params, setParams] = useSearchParams();
   const [making, setMaking] = useState(false);
+  const [last, setLast] = useChoice("storages.sort", START.name, ORDERS);
   const undo = useUndoEntry();
   const showPrices = usePreferences()?.cards?.prices ?? true;
   const { module: more, failed } = windows.useLater(making);
@@ -74,9 +80,14 @@ export function Component() {
   ];
   const text = params.get("q") ?? "";
   const words = fold(text).split(" ").filter(Boolean);
-  const sort: SortKey = Object.hasOwn(SORTS, params.get("sort") ?? "") ? (params.get("sort") as SortKey) : "name";
-  const reversed = params.has("reversed");
-  const direction = reversed ? -1 : 1;
+  const asked = params.get("sort") ?? "";
+  const order = ORDERS.includes(asked) ? asked : last;
+  const sort = order.replace("-", "") as SortKey;
+  const direction = order === START[sort] ? 1 : -1;
+  const setOrder = (next: string) => {
+    put("sort", next);
+    setLast(next);
+  };
   const shown = places
     .filter(({ name, storage }) => words.every((word) => fold(`${name} ${storage?.type ?? ""} ${storage?.description ?? ""}`).includes(word)))
     .toSorted((a, b) => direction * (sort === "copies" ? b.contents.copies - a.contents.copies : sort === "value" ? b.contents.value.amount - a.contents.value.amount : 0) || (sort === "name" ? direction : 1) * a.name!.localeCompare(b.name!, "en", { numeric: true, sensitivity: "base" }));
@@ -103,9 +114,9 @@ export function Component() {
           <MenuButton
             label={`Sort: ${SORTS[sort]}`}
             entries={[
-              ...(Object.keys(SORTS) as SortKey[]).map((key) => ({ label: SORTS[key], checked: key === sort, onSelect: () => put("sort", key === "name" ? "" : key) })),
+              ...(Object.keys(SORTS) as SortKey[]).map((key) => ({ label: SORTS[key], checked: key === sort, onSelect: () => setOrder(START[key]) })),
               "line",
-              { label: "Reversed", checked: reversed, onSelect: () => put("reversed", reversed ? "" : "1") },
+              { label: "Reversed", checked: direction < 0, onSelect: () => setOrder(turned(order)) },
             ]}
           >
             <Icon name="sort" />{SORTS[sort]}

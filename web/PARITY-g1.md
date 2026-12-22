@@ -98,13 +98,13 @@ Compared line by line with `src/ui/storage.py`. Tests: `e2e/storage/storage.spec
 | Sections with their numbers, "No Divider" | Tabs of the box | done, "a box" |
 | Search, also by position; all filters | Search and filters of the storage | done, "a binder opens", `query.test.ts` |
 | Sort with position, quantity, newest and so on, both directions | Menu "Sort" | done, `layout.test.ts` |
-| Order remembered for next time | It stands in the address | decision: a binder starts by position, everything else by name |
+| Order remembered for next time | Remembered for the storages and for the cards in them, on every device; the address comes first. Until one is chosen a binder starts by position, everything else by name | done, "the order of the storages" |
 | "In Storage" off: cards in no storage, put them in | Menu "Cards": "In no storage"; tile for them on the list | done, "a box" |
-| Binder: pages, slots, slot labels, empty slot, target slot; or as a list | Binder pages, "List" | done, "a binder opens" |
+| Binder: pages, slots, slot labels, empty slot, target slot; or as a list | Binder pages, "List". Language, condition, edition and code on the slot, off with "Signs on the cards" under the eye; the rarity in the bubble | done, "a binder opens", "the slots show" |
 | Cards in the binder without a slot | Below the pages; "Fill free slots in order" | done |
 | Click a card to set page and slot, section or free text; clear | "Move" and then the place; free text in "Edit copy" on the page of the card | done, "Move", `e2e/card/card.spec.ts` |
-| Right click takes one copy out or puts one in | Select, then "Move"; also by touch | done, "a box" |
-| Link to a place (`location`, `position`) | `/storage/<name>?at=P3-S5` | done, "a binder opens" |
+| Right click takes one copy out or puts one in | The same, with one Undo; a slot with several kinds asks which. By button, keyboard and touch: "Move", choose, "Take out" or "Put in here" | done, "the right button" |
+| Link to a place (`location`, `position`) | `/storage/<name>?at=P3-S5`: marked on the page and in the list; a section opens its tab | done, "a binder opens", "a link to a place" |
 | Other collection | Chooser at the top | done |
 | Undo | "More", message | done, "Move" |
 | Resting the mouse shows the card large | Same | done, `e2e/cards/collection.spec.ts` "the mouse resting" |
@@ -117,15 +117,15 @@ Compared line by line with `src/ui/bulk_add.py` and `structure_deck_dialog.py`. 
 |---|---|---|
 | Target collection, and a new one | Line "New in ...", "Change" | done, "new copies" |
 | New copies: language, condition, storage, remembered | Same window; remembered on every device | done, "new copies" |
-| New copies: 1st edition, remembered | Same window, only until the page is left | decision: it is worth money and easily overlooked |
+| New copies: 1st edition, remembered | Same window; remembered on every device, and always in words above the cards | done, "1st edition, the order" |
 | All printings, one per language group | Same, in the language of new copies | done, `copies.test.ts` |
-| Search, all filters, sort with direction | Above the cards; the order stands in the address | done, `query.test.ts` |
-| Add one: click, right click or dragging | A tap; the button on the picture opens the card | done, "a tap adds"; decision: dragging only in binders and boxes |
+| Search, all filters, sort with direction | Above the cards; the order is remembered, for all cards and for the whole collection apart | done, `query.test.ts`, "1st edition, the order" |
+| Add one: click, right click or dragging | A tap, a right click, or dragging it to "Added now" (mouse, from 1100 px); the button on the picture opens the card | done, "a tap adds", "with a mouse" |
 | Add with quantity and other values from the window of the card | "Add copy" on the page of the card | done, `e2e/app/cards.spec.ts` |
 | A card without a known printing, added as "N/A", Common | Named above the cards; added on its page with the code printed on it | decision: no invented code |
 | Add all shown, with a question; a warning without a filter | "Add all"; no question but one Undo; without a filter the number has to be typed | done, "all that is found" |
-| Collection beside it: search, filters, sort, one less, remove | "Added now" beside the cards; everything on "Whole collection" | done, "the whole collection" |
-| Change all shown: language, condition, 1st edition, storage, each if ticked | "Change all", each with "Keep"; the choice is not kept | done, "the whole collection" |
+| Collection beside it: search, filters, sort, one less, remove | "Added now" beside the cards; everything on "Whole collection". One less: the stepper, a right click, or dragging the line back to the cards | done, "the whole collection", "with a mouse" |
+| Change all shown: language, condition, 1st edition, storage, each if ticked | "Change all", each with "Keep"; what was chosen is remembered | done, "the whole collection", "1st edition, the order" |
 | Remove all shown | "Remove all"; one Undo | done, "the whole collection" |
 | Structure deck: choose, contents, how many, missing cards, note about promo cards | Window "Structure deck" | done, "a structure deck", `tests/test_api_add.py` |
 | Undo | "More", message | done |

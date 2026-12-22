@@ -10,6 +10,8 @@ import { LargePicture } from "../../ui/LargePicture";
 import { MenuButton } from "../../ui/Menu";
 import { List } from "../../ui/Row";
 import { type Added, forgetAdded } from "./added";
+import { type Lines, takeFrom } from "./lines";
+import { RightClick } from "./RightClick";
 import { StackLine } from "./StackLine";
 
 export interface AddedLine {
@@ -32,19 +34,19 @@ export function addedLines(library: Library, added: Added): { lines: AddedLine[]
 
 const AT_ONCE = 30;
 
-/** Right after adding: the number can be put right, and a wrong card taken out again. */
-export function AddedNow({ library, file, added }: { library: Library; file: string; added: Added }) {
+/** Right after adding: the number can be put right, and a wrong card taken out again. `lifts`: also by dragging it away. */
+export function AddedNow({ library, file, added, lines: known, lifts = false }: { library: Library; file: string; added: Added; lines: Lines; lifts?: boolean }) {
   const { lines } = useMemo(() => addedLines(library, added), [library, added]);
   const overview = useQuery(overviewQuery).data;
   const [all, setAll] = useState(false);
   if (lines.length === 0) return <p className="small">Nothing yet. Tap a card to add a copy.</p>;
   return (
-    <div className="add-now"><LargePicture>
+    <div className="add-now"><RightClick run={takeFrom(known)}><LargePicture>
       <List label="Added now">
-        {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={key} library={library} overview={overview} file={file} stack={stack} before={before} />)}
+        {(all ? lines : lines.slice(0, AT_ONCE)).map(({ key, stack, before }) => <StackLine key={key} library={library} overview={overview} file={file} stack={stack} line={key} lines={known} lifts={lifts} before={before} />)}
       </List>
       {!all && lines.length > AT_ONCE && <Button small look="quiet" onClick={() => setAll(true)}>Show all {lines.length}</Button>}
-    </LargePicture></div>
+    </LargePicture></RightClick></div>
   );
 }
 

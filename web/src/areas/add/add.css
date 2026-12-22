@@ -28,6 +28,13 @@
 .add-problem { list-style: none; }
 .add-now .add-line-end { flex-direction: column-reverse; align-items: flex-end; gap: 4px; }
 
+.add-line[data-lift] { user-select: auto; -webkit-user-select: auto; touch-action: auto; }
+.add-line[data-lift="away"] { opacity: 1; }
+.add-beside .row:has(.add-line[data-lift="away"]) { opacity: .35; }
+/* Only the place where the lifted card can go is marked. */
+.add-page:has(.tile[data-lift="away"]) > .add-main, .add-page:has(.add-line[data-lift="away"]) > .add-beside { outline: 0; }
+.add-lifted { width: 96px; }
+
 .add-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
 .add-deck { padding: 0 12px; border-radius: var(--r); background: var(--bar); }
 .add-number { display: flex; align-items: center; justify-content: space-between; gap: var(--s3); font-weight: 600; }

@@ -2,7 +2,7 @@ import { expect, type Page } from "@playwright/test";
 
 import { test } from "../quiet";
 import { change, expectAccessible, expectNoSidewaysScroll, isPhone, openSignedIn, type TestCopy } from "../app/helpers";
-import { demoCopies, places, stored } from "./helpers";
+import { demoCopies, places, remembered, stored } from "./helpers";
 
 const BINDER = { name: "Blue", type: "Binder", layout_type: "binder", pages: 6, rows: 3, cols: 3 };
 const BOX = { name: "Staples", type: "Box", layout_type: "box", dividers: ["Traps", "Spells"] };
@@ -17,6 +17,7 @@ const menu = async (page: Page, name: string, entry: string) => {
 };
 const undo = (page: Page) => page.locator(".toast").getByRole("button", { name: "Undo" }).first().click();
 const tiles = (page: Page) => page.locator(".wall:not(.wall--measure) .tile");
+declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
 let copies: TestCopy[] = [];
 test.beforeEach(async ({ page }) => {
   copies = await demoCopies(page, 24);
@@ -331,4 +332,103 @@ test("a photo that fails is sent again by the same button", async ({ page }) => 
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog).toHaveCount(0);
   await expect(page.getByRole("listitem").filter({ hasText: "Red" }).locator("img.storage-photo")).toBeVisible();
+});
+
+test("the right button takes one copy out or puts one in, each with Undo; text fields keep the browser's menu", async ({ page }) => {
+  test.skip(isPhone(page), "a mouse");
+  const file = await stored(page, "Right", [BINDER, BOX], [
+    { copy: { ...copies[23]!, quantity: 3 }, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }, { copy: copies[2]!, storage: "Blue", position: "P1-S2" },
+    { copy: { ...copies[11]!, quantity: 2 }, storage: "Staples" },
+  ]);
+  await openSignedIn(page, "/storage/Blue");
+  await page.evaluate(() => window.addEventListener("contextmenu", (event) => { document.documentElement.dataset.menu = event.defaultPrevented ? "ours" : "browser"; }));
+  const whose = page.locator("html");
+  await slot(page, "P1-S1").click({ button: "right" });
+  await expect(whose).toHaveAttribute("data-menu", "ours");
+  await expect(toast(page, "Took 1 copy of Azure Wizard 24 out")).toBeVisible();
+  await expect.poll(() => places(page, file)).toEqual(expect.arrayContaining(["Azure Wizard 24: - - x1", "Azure Wizard 24: Blue P1-S1 x2"]));
+  await undo(page);
+  await expect.poll(() => places(page, file)).toContain("Azure Wizard 24: Blue P1-S1 x3");
+  // Two kinds in one slot: which one?
+  await slot(page, "P1-S2").click({ button: "right" });
+  const which = page.getByRole("menu", { name: "Take one copy out" });
+  await expect(which.getByRole("menuitem")).toHaveCount(2);
+  await which.getByRole("menuitem").first().click();
+  await expect.poll(async () => (await places(page, file)).filter((one) => one.includes("Blue P1-S2")).length).toBe(1);
+  // An empty slot, a text field and the menu key have the browser's own menu.
+  await slot(page, "P1-S7").click({ button: "right" });
+  await expect(whose).toHaveAttribute("data-menu", "browser");
+  await page.locator("main").getByRole("textbox", { name: "Page, 1 to 6" }).click({ button: "right" });
+  await expect(whose).toHaveAttribute("data-menu", "browser");
+
+  await page.goto("/storage/Staples");
+  await tiles(page).first().click({ button: "right" });
+  await expect.poll(() => places(page, file)).toContain("Azure Knight 12: Staples - x1");
+  await button(page, "Cards: In this box").click();
+  await page.getByRole("menu").getByText("In no storage").click();
+  await tiles(page).filter({ hasText: "Azure Knight 12" }).click({ button: "right" });
+  await expect.poll(() => places(page, file)).toContain("Azure Knight 12: Staples - x2");
+  // The list has it too.
+  await bar(page).getByRole("button", { name: "Done" }).click();
+  await button(page, "What is shown").click();
+  await page.getByRole("menu").getByText("List", { exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.locator(".lines-list li").filter({ hasText: "Azure Knight 12" }).click({ button: "right" });
+  await expect.poll(() => places(page, file)).toContain("Azure Knight 12: Staples - x1");
+});
+
+test("the slots show language, condition, edition and code, until that is switched off", async ({ page }) => {
+  await stored(page, "Signs", [BINDER], [
+    { copy: { ...copies[23]!, language: "DE", set_code: "DS18-DE024", condition: "Good", first_edition: true, quantity: 2 }, storage: "Blue", position: "P1-S1" }, { copy: copies[1]!, storage: "Blue", position: "P1-S2" }, { copy: copies[2]!, storage: "Blue" },
+  ]);
+  await openSignedIn(page, "/storage/Blue");
+  const first = slot(page, "P1-S1");
+  await expect(first.locator(".code")).toContainText("DS18-DE024");
+  await expect(first.locator(".art .marks")).toContainText("GD");
+  await expect(first.locator(".art .marks")).toContainText("1st");
+  await expect(first.getByRole("link", { name: /Good/ })).toBeVisible();
+  await expect(slot(page, "P1-S2").locator(".art .marks")).toHaveCount(0); // near mint is not said
+  await expectAccessible(page);
+  await expectNoSidewaysScroll(page);
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/signs-${test.info().project.name}.png`, fullPage: true });
+  await button(page, "What is shown").click();
+  await page.getByRole("menuitemcheckbox", { name: /^Signs on the cards/ }).click();
+  await expect(first.locator(".code")).toHaveCount(0);
+  await remembered(page, '"storage.signs":false');
+  await page.reload();
+  await expect(first).toBeVisible();
+  await expect(first.locator(".code")).toHaveCount(0);
+});
+
+test("the order of the storages and of the cards in them is remembered; the address comes first", async ({ page }) => {
+  await stored(page, "Order", [BINDER, BOX], [{ copy: copies[23]!, storage: "Staples" }, { copy: copies[11]!, storage: "Staples" }]);
+  await openSignedIn(page, "/storage");
+  const names = page.locator(".storage-name");
+  await menu(page, "Sort: Name", "Reversed");
+  await expect(names.first()).toHaveText("Staples");
+  await remembered(page, '"storages.sort":"-name"');
+  await page.goto("/storage");
+  await expect(names.first()).toHaveText("Staples");
+  await page.goto("/storage?sort=name");
+  await expect(names.first()).toHaveText("Blue");
+
+  await page.goto("/storage/Staples");
+  await expect(tiles(page).first()).toContainText("Azure Knight 12");
+  await menu(page, "Sort: Name", "Reversed");
+  await expect(tiles(page).first()).toContainText("Azure Wizard 24");
+  await remembered(page, '"storage.sort":"-name"');
+  await page.goto("/storage/Staples");
+  await expect(tiles(page).first()).toContainText("Azure Wizard 24");
+  await page.goto("/storage/Staples?sort=name");
+  await expect(tiles(page).first()).toContainText("Azure Knight 12");
+});
+
+test("a link to a place marks it in a box and in the list of a binder too", async ({ page }) => {
+  await stored(page, "At", [BINDER, BOX], [{ copy: copies[23]!, storage: "Blue", position: "P5-S4" }, { copy: copies[1]!, storage: "Blue", position: "P1-S1" }, { copy: copies[11]!, storage: "Staples", position: "Div: Spells" }]);
+  await openSignedIn(page, "/storage/Blue?look=list&at=P5-S4");
+  await expect(page.locator("[data-here]")).toHaveCount(1);
+  await expect(page.locator("[data-here]")).toContainText("Azure Wizard 24");
+  await page.goto(`/storage/Staples?at=${encodeURIComponent("Div: Spells")}`);
+  await expect(page.getByRole("tab", { name: "Spells 1" })).toHaveAttribute("aria-selected", "true");
+  await expect(tiles(page)).toHaveCount(1);
 });
