@@ -279,3 +279,31 @@ def test_a_failure_of_the_catalog_leaves_no_file(client, catalog):  # noqa: F811
     catalog.error = DuplicatePasscodeError.__new__(DuplicatePasscodeError)
     assert artwork(client).status_code == 409
     assert list(catalog.folder.iterdir()) == []
+
+
+def test_two_links_share_one_time_limit(client, catalog, monkeypatch):  # noqa: F811
+    import asyncio
+    monkeypatch.setattr(routes_pictures, "TIMEOUT_SECONDS", 0.3)
+
+    async def fetch(url):
+        await asyncio.sleep(0.2)
+        return picture()
+    monkeypatch.setattr(routes_pictures, "fetch_picture", fetch)
+    answer = artwork(client, files={"x": b""}, link="https://a.example/small", large_link="https://a.example/large")
+    assert answer.status_code == 422 and answer.json()["code"] == "picture_not_loaded" and catalog.added == []
+
+
+@pytest.mark.parametrize("noted", [True, False])
+def test_a_picture_the_catalog_has_noted_already_stays(client, catalog, monkeypatch, noted):  # noqa: F811
+    """The local changes are written before the catalog file; the printing comes back from them."""
+    seen = {}
+
+    async def add_variant(card_id, **values):
+        seen["image_id"] = values["image_id"]
+        raise OSError("disk full")
+    monkeypatch.setattr(common.ygo_service, "add_card_variant", add_variant)
+    monkeypatch.setattr(common.ygo_service, "get_overlay", lambda: {"languages": {"en": {"cards": {"1": {"variants": {
+        "new": {"op": "add", "data": {"image_id": seen["image_id"] if noted else 5}}}}}}}})
+    with pytest.raises(OSError):
+        artwork(client)
+    assert (len(list(catalog.folder.iterdir())) == 2) == noted

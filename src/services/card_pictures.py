@@ -8,6 +8,7 @@ offered for exactly that printing and no other.
 from __future__ import annotations
 
 import io
+import logging
 import os
 import random
 from dataclasses import dataclass
@@ -19,6 +20,8 @@ from src.core.utils import extract_language_code
 from src.services import image_sync
 from src.services.image_manager import image_manager
 from src.services.scanner.catalog_print import is_limited_edition_code
+
+logger = logging.getLogger(__name__)
 
 NORMAL_WIDTH = 421  # what the largest tile needs on a sharp screen
 LARGE_WIDTH = 2000
@@ -197,3 +200,16 @@ def remove_artwork(image_id: int) -> None:
             os.remove(image_manager.get_local_path(image_id, high))
         except FileNotFoundError:
             pass
+def is_noted(card_id: int, image_id: int) -> bool:
+    """True if a local change of the catalog names this picture. Also if that cannot be read: a file too many does
+    no harm, a printing without its picture does."""
+    from src.services.ygo_api import ygo_service
+    try:
+        languages = (ygo_service.get_overlay().get("languages") or {}).values()
+        return any((change.get("data") or {}).get("image_id") == image_id for language in languages
+                   for change in (((language.get("cards") or {}).get(str(card_id)) or {}).get("variants") or {}).values())
+    except Exception:
+        logger.exception("The local changes of the catalog could not be read")
+        return True
+
+

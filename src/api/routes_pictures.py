@@ -319,7 +319,9 @@ async def add_artwork(card_id: int, request: Request) -> Any:
     try:
         new_id = await _use_artwork(card, printing, image_id, uploads.form_text(form, "replace") == "true")
     except BaseException:
-        await _io_bound(card_pictures.remove_artwork, image_id)
+        # The catalog notes the printing before it writes its file, and brings it back at the next load.
+        if not await _io_bound(card_pictures.is_noted, card.id, image_id):
+            await _io_bound(card_pictures.remove_artwork, image_id)
         raise
     return {"picture_id": image_id, "variant_id": new_id, "set_code": printing.set_code,
             "rarity": printing.set_rarity}
