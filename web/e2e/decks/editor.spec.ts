@@ -112,6 +112,19 @@ test("as a list: plus and minus, a swipe to the left takes the card out, Undo br
   await expect(page).toHaveURL(/look=list/);
 });
 
+test("taking a copy out leaves the other cards where they are, although the deck is too small then", async ({ page }) => {
+  await openDeck(page, "Lantern", undefined, "?look=list"); // 40 cards, as many as it needs
+  const board = area(page, "Main Deck");
+  const less = board.getByRole("button", { name: /^One Silent Dragon 2 less$/ });
+  await expect(less).toBeAttached();
+  await expect(page.getByRole("button", { name: "Change where cards are counted" }).or(page.locator(".decks-brief")).first()).toBeAttached();
+  const places = () => board.evaluate((element) => element.getBoundingClientRect().top + window.scrollY);
+  const before = await places();
+  await less.evaluate((element: HTMLElement) => element.click());
+  await expect(page.getByRole("list", { name: "Problems" })).toContainText("39");
+  expect(await places()).toBe(before);
+});
+
 test("a filter takes several values", async ({ page }) => {
   await openDeck(page, "Lantern", [1002]);
   if (page.viewportSize()!.width < 1100) await page.getByRole("button", { name: "Add cards" }).click();

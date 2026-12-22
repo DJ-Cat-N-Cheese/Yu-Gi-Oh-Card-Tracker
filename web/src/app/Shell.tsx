@@ -46,20 +46,23 @@ export function Shell() {
       <div className="main">
         <TopBar here={here} path={pathname} />
         <SubTabs here={here} path={pathname} />
-        {rest && <rest.AfterStart />}
-        {asksForPassword && (
-          <Suspense>
-            <DefaultPassword />
-          </Suspense>
-        )}
-        {(pathname === "/" || here.area?.label === "System") && (
-          <Suspense>
-            <StartNotes />
-          </Suspense>
-        )}
         <main id="content" tabIndex={-1}>
           <Outlet />
         </main>
+        {/* They come later than the page. Below it they push nothing, and they stay in view at the lower edge. */}
+        <div className="shell-notes">
+          {rest && <rest.AfterStart />}
+          {asksForPassword && (
+            <Suspense>
+              <DefaultPassword />
+            </Suspense>
+          )}
+          {(pathname === "/" || here.area?.label === "System") && (
+            <Suspense>
+              <StartNotes />
+            </Suspense>
+          )}
+        </div>
       </div>
       <BottomBar here={here} path={pathname} />
       <ScrollRestoration />
