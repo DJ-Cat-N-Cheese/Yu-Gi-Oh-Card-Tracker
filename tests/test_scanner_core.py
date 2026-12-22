@@ -1252,7 +1252,7 @@ def test_a_contradicted_code_is_no_proposal(tmp_path):
     assert of(both, None, "TSTA-EN001")
     assert not of(both, None, "TSTA-EN001", "TSTB-EN044")           # another listed code was read once
     assert not of(one, None, "TSTA-EN001", "TSTA-EN033")            # or one the catalogue does not list
-    assert of(one, {"TSTA-EN001": -2.}, "TSTA-EN001")
+    assert of(one, {"TSTA-EN001": -2.}, "TSTA-EN001") and of(one, {"TSTA-EN001": -2.}, "TSTA-EN001", near=-1.)
     assert not of(one, {"TSTA-EN001": -6., "TSTA-EN007": -1.}, "TSTA-EN001")            # the network sees another
     assert not of(one, {"TSTA-EN001": -6., "TSTA-EN007": -1.}, None)                    # nothing read at all
     assert of(one, {"TSTA-EN001": -2.}, None, near=-5.) and not of(one, {"TSTA-EN001": -2.}, None, near=-3.)
