@@ -171,10 +171,8 @@ async def deck_folder_tree() -> List[FolderNodeModel]:
 @router.post("/decks", response_model=DeckDetail, status_code=status.HTTP_201_CREATED)
 async def create_deck(request: DeckCreateRequest) -> DeckDetail:
     folder, filename = _deck_path(request.name, request.folder)
-    if await _io_bound(_deck_exists, folder, filename):
-        raise conflict("A deck with that name already exists in this folder")
     deck = Deck(name=filename[:-4], main=request.main, extra=request.extra, side=request.side)
-    await _call(common.persistence_manager().save_deck, deck, filename, folder)
+    await _call(common.persistence_manager().save_deck, deck, filename, folder, create=True)
     return await _detail(folder, filename, deck)
 
 
@@ -211,10 +209,9 @@ async def import_deck(request: DeckImportRequest) -> DeckDetail:
         raise bad_request("Deck is too large")
     clean_name = _clean_deck_name(name)
     folder, filename = _deck_path(clean_name, request.folder)
-    if not request.overwrite and await _io_bound(_deck_exists, folder, filename):
-        raise conflict("A deck with that name already exists in this folder (set overwrite to replace it)")
     deck.name = filename[:-4]
-    await _call(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename, folder)
+    await _call(common.persistence_manager().save_deck_content, deck_export.deck_to_ydk(deck), filename, folder,
+                create=not request.overwrite)
     return await _detail(folder, filename, deck)
 
 
