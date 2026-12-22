@@ -41,3 +41,4 @@
 .catalog-deletions { max-height: 46vh; overflow-y: auto; }
 .catalog-kept { padding-top: var(--s5); }
 .catalog-kept .row small { white-space: normal; }
+.catalog-more { display: block; }

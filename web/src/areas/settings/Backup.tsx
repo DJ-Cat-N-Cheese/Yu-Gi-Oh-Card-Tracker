@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api, take } from "../../api/client";
 import { messageOf } from "../../api/errors";
 import { useChange } from "../../data/change";
-import { timeWords } from "../../data/text";
+import { sizeWords, timeWords } from "../../data/text";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { CheckBox, RadioList } from "../../ui/Field";
@@ -13,8 +13,9 @@ import { Icon } from "../../ui/Icon";
 import { Note } from "../../ui/Note";
 import { NotSavedNote } from "../../ui/NotSavedNote";
 import { Progress } from "../../ui/Progress";
+import { List, Row } from "../../ui/Row";
 import { say } from "../../ui/say";
-import { type Checked, countsOf, effectOf, madeQuery, type Mode, photosQuery, restoredQuery, sendBackup, type Waiting } from "./data";
+import { type Checked, countsOf, effectOf, type Kept, keptQuery, madeQuery, type Mode, photosQuery, restoredQuery, sendBackup, type Waiting } from "./data";
 
 export function Backup() {
   return (
@@ -29,6 +30,7 @@ const SHOWN = 5;
 
 function Download() {
   const [images, setImages] = useState(true);
+  const [withPhotos, setWithPhotos] = useState(true);
   const before = useQuery(madeQuery).data;
   const photos = useQuery(photosQuery).data;
   const make = useMutation({
@@ -36,7 +38,7 @@ function Download() {
     onSuccess: ({ problems }) => {
       if (problems.length > 0) return;
       const link = document.createElement("a");
-      link.href = `/api/v1/backup/export?images=${images}`;
+      link.href = `/api/v1/backup/export?images=${images}&photos=${withPhotos}`;
       link.download = "";
       link.click();
       say("The download starts as soon as the backup is ready");
@@ -48,7 +50,13 @@ function Download() {
       <h3 id="settings-backup-get">Download</h3>
       <p className="small">Everything but passwords and keys, in one file.</p>
       <CheckBox label="With card pictures (large)" checked={images} onChange={({ target }) => setImages(target.checked)} />
-      {photos !== undefined && photos.photos > 0 && <p className="small">With {photos.photos === 1 ? "the photo of 1 scanned card" : `the photos of ${photos.photos.toLocaleString("en-US")} scanned cards`} that you have yet to check ({Math.max(0.1, photos.photo_bytes / 1e6).toLocaleString("en-US", { maximumFractionDigits: 1 })} MB).</p>}
+      {photos !== undefined && photos.photos > 0 && (
+        <CheckBox
+          label={<>With {photos.photos === 1 ? "the photo of 1 scanned card" : `the photos of ${photos.photos.toLocaleString("en-US")} scanned cards`} to check ({sizeWords(photos.photo_bytes)})<br /><small>{photos.photos === 1 ? "It" : "They"} can show what is around the card.</small></>}
+          checked={withPhotos}
+          onChange={({ target }) => setWithPhotos(target.checked)}
+        />
+      )}
       <Button look="main" busy={make.isPending} onClick={() => make.mutate()}><Icon name="download" />Download backup</Button>
       <div role="alert">
         {make.error && <Note kind="bad">{messageOf(make.error)}</Note>}
@@ -69,7 +77,7 @@ function Restore() {
   const [sent, setSent] = useState(0);
   const [mode, setMode] = useState<Mode>("replace");
   const [asking, setAsking] = useState(false);
-  const [goingBack, setGoingBack] = useState(false);
+  const [goingBack, setGoingBack] = useState<string>();
   const [waiting, setWaiting] = useState<{ id?: string; byHand: boolean }>();
   const last = useQuery(restoredQuery).data?.last;
   // A restored backup loads the page anew; it is still here only if that failed.
@@ -86,10 +94,10 @@ function Restore() {
     },
   });
   const back = useChange({
-    send: ({ id }: { id: string }, once) => take(api.POST("/api/v1/backup/go-back", { body: { id }, headers: once })),
+    send: (folder: string, once) => take(api.POST("/api/v1/backup/go-back", { body: { folder }, headers: once })),
     refreshes: ["settings"],
     onSaved: (saved) => {
-      setGoingBack(false);
+      setGoingBack(undefined);
       setWaiting({ ...(saved && { id: saved.id }), byHand: saved?.restarts === false });
     },
   });
@@ -106,7 +114,7 @@ function Restore() {
       <h3 id="settings-restore">Restore</h3>
       {isWaiting && (waiting.byHand ? <Note kind="warn"><b>Start OpenYuGi again now.</b> The backup is restored then.</Note> : <Progress label="Restoring. OpenYuGi starts again by itself" done={0} total={undefined} text="" />)}
       {!isWaiting && !plan && last && (
-        <Note kind={last.ok ? "good" : "bad"} action={last.can_go_back && <Button small onClick={() => setGoingBack(true)}><Icon name="undo" />Go back to the data from before</Button>}>
+        <Note kind={last.ok ? "good" : "bad"} action={last.can_go_back && <Button small onClick={() => setGoingBack(last.kept_in!)}><Icon name="undo" />Go back to the data from before</Button>}>
           <b>{last.ok ? (last.mode === "back" ? "Went back" : "Restored") : last.mode === "back" ? "Did not go back" : "Not restored"} {timeWords(last.at)}{last.ok ? `: ${(last.files ?? 0).toLocaleString("en-US")} ${last.files === 1 ? "file" : "files"}.` : `. ${last.error}.`}</b>
           {last.kept_in ? ` The data from before is in the folder ${last.kept_in}.` : !last.ok && !last.files && last.mode !== "merge" && " Nothing was changed."}
         </Note>
@@ -134,11 +142,12 @@ function Restore() {
           </div>
         </>
       )}
+      {!isWaiting && !plan && <Before onGoBack={setGoingBack} />}
       <Dialog
-        open={goingBack}
-        onClose={() => !back.busy && setGoingBack(false)}
+        open={goingBack !== undefined}
+        onClose={() => !back.busy && setGoingBack(undefined)}
         title="Go back to the data from before?"
-        actions={<><Button disabled={back.busy} onClick={() => setGoingBack(false)}>Cancel</Button><Button look="confirm" busy={back.busy} onClick={() => last && back.run({ id: last.id })}>Go back now</Button></>}
+        actions={<><Button disabled={back.busy} onClick={() => setGoingBack(undefined)}>Cancel</Button><Button look="confirm" busy={back.busy} onClick={() => goingBack !== undefined && back.run(goingBack)}>Go back now</Button></>}
       >
         <p>Everything becomes as it was before that. The data of now is kept too, so you can change your mind again. OpenYuGi starts again by itself, and every open page is loaded again.</p>
         <NotSavedNote change={back} />
@@ -153,6 +162,60 @@ function Restore() {
         <NotSavedNote change={restore} />
       </Dialog>
     </section>
+  );
+}
+
+/** The data from before each restore: a whole copy every time, so it adds up. */
+function Before({ onGoBack }: { onGoBack: (folder: string) => void }) {
+  const folders = useQuery(keptQuery).data ?? [];
+  const [asked, setAsked] = useState<Kept>();
+  const remove = useChange({
+    send: ({ folder }: Kept, once) => take(api.DELETE("/api/v1/backup/kept", { params: { query: { folder } }, headers: once })),
+    refreshes: ["settings"],
+    onSaved: () => {
+      setAsked(undefined);
+      say("Deleted");
+    },
+  });
+  const close = () => {
+    if (remove.busy) return;
+    remove.dismiss();
+    setAsked(undefined);
+  };
+  if (folders.length === 0) return null;
+  const all = folders.reduce((sum, { bytes }) => sum + bytes, 0);
+  return (
+    <div className="settings-before">
+      <h4>Data from before</h4>
+      <p className="small">{folders.length === 1 ? "1 folder" : `${folders.length} folders`}, {sizeWords(all)}. Each is a whole copy and stays until you delete it.</p>
+      <List label="Data from before">
+        {folders.map((one) => {
+          const when = timeWords(one.at).replace(/^on /, "");
+          return (
+            <Row
+              key={one.folder}
+              title={`Until ${when}`}
+              detail={`${sizeWords(one.bytes)}, ${one.folder}`}
+              actions={
+                <span className="settings-line">
+                  <Button small onClick={() => onGoBack(one.folder)}>Go back<span className="sr"> to {when}</span></Button>
+                  <Button small look="quiet" onClick={() => setAsked(one)}>Delete<span className="sr"> {when}</span></Button>
+                </span>
+              }
+            />
+          );
+        })}
+      </List>
+      <Dialog
+        open={asked !== undefined}
+        onClose={close}
+        title="Delete this data for good?"
+        actions={<><Button disabled={remove.busy} onClick={close}>Cancel</Button><Button look="danger" busy={remove.busy} onClick={() => asked && remove.run(asked)}>Delete</Button></>}
+      >
+        <p>{asked && `This is everything as it was until ${timeWords(asked.at).replace(/^on /, "")} (${sizeWords(asked.bytes)}).`} You can then not go back to it any more. The data of now stays.</p>
+        <NotSavedNote change={remove} />
+      </Dialog>
+    </div>
   );
 }
 

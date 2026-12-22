@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 
-import { expectAccessible, expectNoSidewaysScroll, later, openSignedIn, signIn } from "../app/helpers";
+import { expectAccessible, expectNoSidewaysScroll, isPhone, later, openSignedIn, signIn } from "../app/helpers";
 import { test } from "../quiet";
 
 declare const process: { env: Record<string, string | undefined> }; // no Node types are installed
@@ -54,7 +54,8 @@ test("Cardmadillo stays away when it is switched off", async ({ page }) => {
   await signIn(page);
   await page.request.patch("/api/v1/preferences", { headers: WEB, data: { guest: true } });
   await openSignedIn(page, "/settings?tab=general");
-  const visits = part(page).getByRole("switch", { name: "Cardmadillo visits" });
+  await expect(part(page).getByText("Walks by now and then")).toBeVisible();
+  const visits = part(page).getByRole("switch", { name: /^Cardmadillo/ });
   const saved = page.waitForResponse((answer) => answer.url().endsWith("/preferences") && answer.request().method() === "PATCH");
   await expect(visits).toBeEnabled();
   await expect(visits).toBeChecked();
@@ -63,6 +64,38 @@ test("Cardmadillo stays away when it is switched off", async ({ page }) => {
   await expect(visits).not.toBeChecked();
   await visits.click({ force: true });
   await expect.poll(async () => (await (await page.request.get("/api/v1/preferences")).json()).guest).toBe(true);
+});
+
+test("the switch for Cardmadillo works at once, without loading the page anew", async ({ page }) => {
+  await signIn(page);
+  await page.request.patch("/api/v1/preferences", { headers: WEB, data: { guest: true } });
+  await openSignedIn(page, "/settings?tab=general");
+  let loads = 0;
+  page.on("load", () => loads++);
+  const visits = part(page).getByRole("switch", { name: /^Cardmadillo/ });
+  const call = async () => {
+    // On a phone the logo is only on Home.
+    if (isPhone(page) && page.url().includes("/settings")) await page.locator(".tabbar").getByRole("link", { name: "Home" }).click();
+    for (let time = 0; time < 5; time++) await page.locator(isPhone(page) ? ".top-logo" : ".brand").click(); // it also leads Home
+  };
+  const back = async () => {
+    while (!page.url().includes("/settings")) await page.goBack();
+    await expect(visits).toBeVisible();
+  };
+  await expect(visits).toBeEnabled();
+  await visits.click({ force: true });
+  await expect(visits).not.toBeChecked();
+  await call();
+  await page.waitForTimeout(700);
+  await expect(page.locator(".cm-run")).toHaveCount(0);
+  await back();
+  await visits.click({ force: true });
+  await expect(visits).toBeChecked();
+  await expect(async () => {
+    await call();
+    await expect(page.locator(".cm-run")).toHaveCount(1, { timeout: 500 });
+  }).toPass();
+  expect(loads).toBe(0);
 });
 
 test("name and password: every mistake stands at its field, and other devices are named", async ({ page, browser }) => {
@@ -188,6 +221,7 @@ test("a backup is downloaded, and what it leaves out is named", async ({ page })
   await page.route("**/api/v1/backup/check?*", (route) => route.fulfill({ json: { problems: [], left_out: [{ path: "decks/odd.ydk", reason: "its name" }] } }));
   await page.route("**/api/v1/backup/export?*", (route) => route.fulfill({ headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="openyugi-backup.zip"' }, body: "zip" }));
   await part(page).getByText("With card pictures (large)").click();
+  await expect(part(page).getByRole("checkbox", { name: /scanned cards/ })).toHaveCount(0); // nothing waits
   const download = page.waitForEvent("download");
   await get.click();
   expect((await download).url()).toContain("images=false");
@@ -256,7 +290,7 @@ test("the way back after a restore, asked for once and sent once", async ({ page
     return route.fulfill({ status: 202, json: { id: "r2", restarts: true } });
   });
   await openSignedIn(page, "/settings?tab=backup");
-  await expect(part(page).getByText(/^With the photos of 3 scanned cards .*\(1\.2 MB\)/)).toBeVisible();
+  await expect(part(page).getByRole("checkbox", { name: /^With the photos of 3 scanned cards to check \(1 MB\) ?They can show what is around the card\.$/ })).toBeChecked();
   await part(page).getByRole("button", { name: "Go back to the data from before" }).click();
   const window = page.getByRole("dialog", { name: "Go back to the data from before?" });
   await expect(window).toContainText("The data of now is kept too");
@@ -265,7 +299,7 @@ test("the way back after a restore, asked for once and sent once", async ({ page
   await shot(page, "go-back");
   await window.getByRole("button", { name: "Go back now" }).click();
   await expect(part(page).getByText("Restoring. OpenYuGi starts again by itself")).toBeVisible();
-  expect(sent).toEqual([{ id: "r1" }]);
+  expect(sent).toEqual([{ folder: "data.pre-restore-1" }]);
   now = { ...last, id: "r2", mode: "back" };
   let away = true;
   await page.route("**/api/v1/session", (route) => (away ? route.fulfill({ status: 503, headers: { "X-OpenYuGi-Restarting": "true" }, json: { detail: "Restoring, please wait.", code: "restarting" } }) : route.fallback()));
@@ -276,9 +310,73 @@ test("the way back after a restore, asked for once and sent once", async ({ page
   await expect(part(page).getByRole("button", { name: "Go back to the data from before" })).toBeVisible(); // and forward again
 });
 
+test("photos of scanned cards can stay out of a backup", async ({ page }) => {
+  await signIn(page);
+  await page.route("**/api/v1/backup/check?*", (route) => route.fulfill({ json: { problems: [], left_out: [], photos: 1, photo_bytes: 240_000 } }));
+  await page.route("**/api/v1/backup/export?*", (route) => route.fulfill({ headers: { "Content-Type": "application/zip", "Content-Disposition": 'attachment; filename="openyugi-backup.zip"' }, body: "zip" }));
+  await openSignedIn(page, "/settings?tab=backup");
+  const get = part(page).getByRole("button", { name: "Download backup" });
+  let download = page.waitForEvent("download");
+  await get.click();
+  expect((await download).url()).toContain("photos=true");
+  await part(page).getByText(/^With the photo of 1 scanned card/).click();
+  await shot(page, "backup-photos");
+  download = page.waitForEvent("download");
+  await get.click();
+  expect((await download).url()).toContain("photos=false");
+});
+
+test("the data from before each restore is listed with its size, used again, and deleted only after a question", async ({ page }) => {
+  await signIn(page);
+  let folders = [["20261222-100000-000001", 2], ["20261220-100000-000001", 1], ["20261201-100000-000001", 9]].map(([stamp, hours]) => ({ folder: `data.pre-restore-${stamp}`, at: new Date(Date.now() - Number(hours) * 3_600_000).toISOString(), bytes: 600_000_000 }));
+  await page.route("**/api/v1/backup/restored", (route) => route.fulfill({ json: { last: { id: "r1", at: new Date().toISOString(), mode: "back", ok: false, error: "Permission denied", files: null, mismatched: [], kept_in: null, can_go_back: false } } }));
+  const deleted: string[] = [];
+  await page.route("**/api/v1/backup/kept*", (route) => {
+    if (route.request().method() === "DELETE") {
+      const folder = new URL(route.request().url()).searchParams.get("folder")!;
+      deleted.push(folder);
+      folders = folders.filter((one) => one.folder !== folder);
+    }
+    return route.fulfill({ json: { folders } });
+  });
+  const sent: unknown[] = [];
+  await page.route("**/api/v1/backup/go-back", (route) => {
+    sent.push(route.request().postDataJSON());
+    return route.fulfill({ status: 202, json: { id: "r2", restarts: true } });
+  });
+  await openSignedIn(page, "/settings?tab=backup");
+  await expect(part(page).getByText("Did not go back", { exact: false })).toBeVisible();
+  await expect(part(page).getByText("3 folders, 1.8 GB.", { exact: false })).toBeVisible();
+  const rows = part(page).getByRole("list", { name: "Data from before" }).getByRole("listitem");
+  await expect(rows).toHaveCount(3);
+  await rows.last().scrollIntoViewIfNeeded();
+  await shot(page, "kept-data");
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+
+  const gone = folders[1]!.folder;
+  await rows.nth(1).getByRole("button", { name: /^Delete/ }).click();
+  const question = page.getByRole("dialog", { name: "Delete this data for good?" });
+  await expect(question).toContainText("600 MB");
+  await expectAccessible(page, "[role=dialog]");
+  await shot(page, "kept-delete");
+  await question.getByRole("button", { name: "Cancel" }).click();
+  expect(deleted).toEqual([]);
+  await rows.nth(1).getByRole("button", { name: /^Delete/ }).click();
+  await question.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(rows).toHaveCount(2);
+  await expect(part(page).getByText("2 folders, 1.2 GB.", { exact: false })).toBeVisible();
+  expect(deleted).toEqual([gone]);
+
+  await rows.last().getByRole("button", { name: /^Go back/ }).click();
+  await page.getByRole("dialog", { name: "Go back to the data from before?" }).getByRole("button", { name: "Go back now" }).click();
+  await expect(part(page).getByText("Restoring. OpenYuGi starts again by itself")).toBeVisible();
+  expect(sent).toEqual([{ folder: folders[1]!.folder }]);
+});
+
 test("a page from before a restore is loaded again, whatever it does next", async ({ page }) => {
   await openSignedIn(page, "/settings?tab=general");
-  await expect(part(page).getByRole("switch", { name: "Cardmadillo visits" })).toBeEnabled();
+  await expect(part(page).getByRole("switch", { name: /^Cardmadillo/ })).toBeEnabled();
   let sent = "";
   await page.route("**/api/v1/settings/app", (route) => {
     sent = route.request().headers()["x-openyugi-data"] ?? "";

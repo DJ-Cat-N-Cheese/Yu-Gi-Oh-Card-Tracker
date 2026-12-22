@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import time
 import zipfile
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from src.services import backup_service as bs
 def _write(path, content, mode="w"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, mode) as handle:
-        handle.write(content)
+        handle.write(json.dumps(content) if isinstance(content, dict) else content)
 
 
 def _collection(cards):
@@ -402,6 +403,8 @@ def test_api_backup_routes_need_admin(api):
     assert api.get("/api/v1/backup/export").status_code == 403
     assert api.get("/api/v1/backup/check").status_code == 403
     assert api.get("/api/v1/backup/restored").status_code == 403
+    assert api.get("/api/v1/backup/kept").status_code == 403
+    assert api.delete("/api/v1/backup/kept", params={"folder": "x"}).status_code == 403
     assert api.post("/api/v1/backup/restore", content=b"x").status_code == 403
     assert api.post("/api/v1/history/legacy-import").status_code == 403
 
@@ -846,19 +849,19 @@ def test_the_data_from_before_a_restore_comes_back_in_the_same_way(api, instance
     assert last["ok"] and last["can_go_back"] and "collections/Later.json" not in restored
     (instance / "sessions.json").write_text("signed in since")
 
-    assert api.post("/api/v1/backup/go-back", json={"id": "other"}).status_code == 409
-    waiting = api.post("/api/v1/backup/go-back", json={"id": last["id"]})
+    assert api.post("/api/v1/backup/go-back", json={"folder": "data"}).status_code == 409
+    waiting = api.post("/api/v1/backup/go-back", json={"folder": last["kept_in"]})
     assert waiting.status_code == 202 and waiting.json()["restarts"]
-    assert api.post("/api/v1/backup/go-back", json={"id": last["id"]}).status_code == 503
+    assert api.post("/api/v1/backup/go-back", json={"folder": last["kept_in"]}).status_code == 503
     back = restart()
     assert back["ok"] and back["mode"] == "back" and back["id"] == waiting.json()["id"] and back["can_go_back"]
     assert now() == before and (instance / "sessions.json").read_text() == "signed in since"
     assert (instance / ".storage_secret").read_text() == "S" * 64 and (instance / "backups" / "old.zip").exists()
 
-    api.post("/api/v1/backup/go-back", json={"id": back["id"]})  # and forward again
+    api.post("/api/v1/backup/go-back", json={"folder": back["kept_in"]})  # and forward again
     assert restart()["ok"] and now() == {**restored, **({} if images else {"images/2.jpg": before["images/2.jpg"]})}
     api.scope["value"] = "write"
-    assert api.post("/api/v1/backup/go-back", json={"id": "x"}).status_code == 403
+    assert api.post("/api/v1/backup/go-back", json={"folder": "x"}).status_code == 403
 
 
 @pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
@@ -893,3 +896,184 @@ def test_going_back_that_is_refused_or_killed_loses_nothing(instance, tmp_path, 
     last = waiting_restore.result(str(instance))
     assert last["ok"] and {rel: content for rel, content in _tree(instance).items() if not rel.startswith("audit/")} == before
     assert not (instance.parent / last["kept_in"] / "collections" / "Later.json").exists()
+
+
+# --------------------------------------------------------------------------- the data from before
+
+
+def _restart(api, instance, monkeypatch):
+    waiting_restore.carry_out(str(instance))
+    monkeypatch.setattr(__import__("src.api.backup_routes", fromlist=["x"]).data_guard, "closed", False)
+    return api.get("/api/v1/backup/restored").json()["last"]
+
+
+@pytest.mark.parametrize("volume", [False, True], ids=["folder", "volume"])
+def test_every_kept_folder_is_named_can_be_used_and_is_deleted_only_when_asked(api, instance, tmp_path, monkeypatch, volume):
+    monkeypatch.setattr(data_swap, "is_volume", lambda path: volume)
+    body = Path(_bundle(instance, tmp_path)).read_bytes()
+    kept = lambda: api.get("/api/v1/backup/kept").json()["folders"]  # noqa: E731
+    assert kept() == []
+    for number in range(3):
+        _write(str(instance / "collections" / f"Later{number}.json"), _collection([(9, 9)]))
+        api.post("/api/v1/backup/restore", params={"dry_run": "false", "legacy": "false"}, content=body)
+        last = _restart(api, instance, monkeypatch)
+    folders = kept()
+    assert len(folders) == 3 and folders[0]["folder"] == last["kept_in"] and all(one["bytes"] > 500 for one in folders)
+    assert folders[0]["at"] >= folders[2]["at"] > "2026"
+    (instance.parent / "data.pre-restore-mine").mkdir()  # not one of ours
+    assert kept() == folders
+
+    for mode, content in (("merge", body), ("replace", body)):  # one that keeps nothing, and one that fails
+        with monkeypatch.context() as patch:
+            if mode == "replace":
+                patch.setattr(bs, "restore_alone", lambda *a, **k: (_ for _ in ()).throw(OSError(28, "No space left on device")))
+            api.post("/api/v1/backup/restore", params={"dry_run": "false", "mode": mode}, content=content)
+            last = _restart(api, instance, monkeypatch)
+        assert last["ok"] == (mode == "merge") and not last["kept_in"] and kept() == folders
+    with monkeypatch.context() as patch:
+        patch.setattr(bs, "_take_along", lambda *a: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+        assert api.post("/api/v1/backup/go-back", json={"folder": folders[2]["folder"]}).status_code == 202
+        assert not _restart(api, instance, monkeypatch)["ok"] and kept() == folders
+    assert api.post("/api/v1/backup/go-back", json={"folder": folders[2]["folder"]}).status_code == 202  # the oldest one
+    assert api.delete("/api/v1/backup/kept", params={"folder": folders[1]["folder"]}).status_code == 503  # not now
+    assert _restart(api, instance, monkeypatch)["ok"] and (instance / "collections" / "Later0.json").exists()
+
+    now = kept()
+    assert len(now) == 3 and {one["folder"] for one in now[1:]} == {one["folder"] for one in folders[:2]}
+    for wrong in ("data", "data.pre-restore-mine", "../data", folders[2]["folder"], ""):
+        assert api.delete("/api/v1/backup/kept", params={"folder": wrong}).status_code == 404
+    left = api.delete("/api/v1/backup/kept", params={"folder": now[1]["folder"]}).json()["folders"]
+    assert left == [now[0], now[2]] == kept() and not (instance.parent / now[1]["folder"]).exists()
+    assert (instance / "collections" / "Later0.json").exists() and (instance.parent / "data.pre-restore-mine").is_dir()
+
+
+def test_a_page_says_which_process_does_not_go_on(instance, tmp_path, monkeypatch):
+    waiting_restore.put(_bundle(instance, tmp_path), str(instance), "replace", False, ACTOR)
+    try:
+        waiting_restore.tell(str(instance), 12, 3400)
+        assert waiting_restore.words(str(instance)) == "Restoring, please wait. 12 of 3,400 files"
+        progress = os.path.join(waiting_restore.folder_of(str(instance)), waiting_restore.PROGRESS)
+        os.utime(progress, (time.time() - 7 * 60,) * 2)
+        assert "for 7 minutes" in waiting_restore.words(str(instance)) and f"process {os.getpid()} " in waiting_restore.words(str(instance))
+    finally:
+        waiting_restore.let_go()
+
+
+# --------------------------------------------------------------------------- what a merge and a restore join
+
+
+@pytest.mark.parametrize("mode", ["replace", "merge"])
+def test_days_of_prices_from_an_archive_stay_known(instance, tmp_path, mode):
+    from src.services.price_collection import PriceArchive
+
+    def day(name):
+        PriceArchive.write_file(str(instance / "prices" / "raw" / "tcgplayer" / f"{name}.json.gz"), {"date": name})
+
+    for own in ("2026-12-01", "2026-12-02"):
+        day(own)
+    bundle = _bundle(instance, tmp_path)  # from before the import
+    for older in ("2024-02-08", "2024-02-15"):
+        day(older)
+    _write(str(instance / "prices" / "archive.json"), {"schema_version": 1, "days": {"2024-02-08": None, "2024-02-15": None}})
+    if mode == "merge":  # the other way round: the backup knows them and this computer does not
+        bundle = _bundle(instance, tmp_path / "second")
+        for name in ("archive.json", "raw/tcgplayer/2024-02-08.json.gz", "raw/tcgplayer/2024-02-15.json.gz"):
+            (instance / "prices" / name).unlink()
+        _write(str(instance / "prices" / "archive.json"), {"schema_version": 1, "days": {"2024-02-01": "damaged"}})
+    assert bs.restore_bundle(bundle, str(instance), mode, convert_legacy=False)["verified"]
+    archive = PriceArchive(str(instance / "prices"))
+    assert archive.first_own_day("tcgplayer") == "2026-12-01" and archive.summary("tcgplayer")["missing_days"] == []
+    assert len(archive.days("tcgplayer")) == 4 and ("2024-02-01" in archive.fetched()) == (mode == "merge")
+
+
+@pytest.mark.parametrize("killed_at", [1, 9, 25])
+def test_a_merge_that_was_stopped_says_how_many_files_it_added_in_all(instance, tmp_path, monkeypatch, killed_at):
+    class Killed(BaseException):
+        pass
+
+    for number in range(30):
+        _write(str(instance / "collections" / f"C{number}.json"), _collection([(number, 1)]))
+    bundle = _bundle(instance, tmp_path)
+    for number in range(30):
+        (instance / "collections" / f"C{number}.json").unlink()
+    waiting_restore.put(bundle, str(instance), "merge", False, ACTOR)
+    extracted, real = [], bs._extract_verified
+
+    def extract(*arguments):
+        extracted.append(arguments)
+        if len(extracted) == killed_at:
+            raise Killed
+        real(*arguments)
+
+    with monkeypatch.context() as patch, pytest.raises(Killed):
+        patch.setattr(bs, "_extract_verified", extract)
+        waiting_restore.carry_out(str(instance))
+    waiting_restore.carry_out(str(instance))
+    last = waiting_restore.result(str(instance))
+    joined = sum(1 for rel in bs.JOINED if (instance / rel).exists())
+    assert last["ok"] and 30 <= last["files"] <= 30 + joined + 5
+    assert len(list((instance / "collections").glob("C*.json"))) == 30
+
+
+# --------------------------------------------------------------------------- photos of cards that wait
+
+
+def _queue(instance, *names, decided=()):
+    _write(str(instance / "review_queue.json"), {"items": [
+        {"id": name, "status": "discarded" if name in decided else "pending"} for name in names]})
+
+
+def _photo(instance, name):
+    _write(str(instance / "review_queue.json.frames" / f"{name}.jpg"), b"\xff\xd8" + name.encode(), "wb")
+
+
+def _photos_in(bundle):
+    with zipfile.ZipFile(bundle) as file:
+        return sorted(name.rsplit("/", 1)[1] for name in file.namelist() if "review_queue.json.frames" in name)
+
+
+def test_photos_of_waiting_cards_can_be_left_out(api, instance, tmp_path):
+    _queue(instance, "a", "b")
+    _photo(instance, "a")
+    for photos, expected in ((None, ["a.jpg"]), ("true", ["a.jpg"]), ("false", [])):
+        answer = api.get("/api/v1/backup/export", params={"images": "false", **({"photos": photos} if photos else {})})
+        (tmp_path / "x.zip").write_bytes(answer.content)
+        assert _photos_in(tmp_path / "x.zip") == expected
+        assert json.loads(zipfile.ZipFile(tmp_path / "x.zip").read("data/review_queue.json"))["items"][0]["id"] == "a"
+    assert bs.restore_bundle(str(tmp_path / "x.zip"), str(tmp_path / "new" / "data"), convert_legacy=False)["verified"]
+
+
+def test_a_card_decided_while_a_backup_is_made_is_in_it_as_decided(instance, tmp_path, monkeypatch):
+    _queue(instance, "a", "b")
+    _photo(instance, "a")
+    _photo(instance, "b")
+    real = bs.shutil.copy2
+
+    def copy(source, target, **more):
+        if str(source).endswith("a.jpg") and os.path.exists(source):  # somebody decides about it at this moment
+            _queue(instance, "a", "b", decided=("a",))
+            os.remove(source)
+        return real(source, target, **more)
+
+    monkeypatch.setattr(bs.shutil, "copy2", copy)
+    bundle = _bundle(instance, tmp_path)
+    assert _photos_in(bundle) == ["b.jpg"]
+    queue = json.loads(zipfile.ZipFile(bundle).read("data/review_queue.json"))
+    assert [one["status"] for one in queue["items"]] == ["discarded", "pending"]
+
+
+@pytest.mark.parametrize("has_queue", [True, False])
+def test_a_merge_adds_no_photo_without_its_card(instance, tmp_path, has_queue):
+    _queue(instance, "a", "b")
+    _photo(instance, "a")
+    _photo(instance, "b")
+    bundle = _bundle(instance, tmp_path)
+    for name in "ab":
+        (instance / "review_queue.json.frames" / f"{name}.jpg").unlink()
+    if has_queue:
+        _queue(instance, "b", "c")
+    else:
+        (instance / "review_queue.json").unlink()
+    report = bs.restore_bundle(bundle, str(instance), "merge", convert_legacy=False)
+    assert report["verified"], report["mismatched"]
+    assert sorted(os.listdir(instance / "review_queue.json.frames")) == (["b.jpg"] if has_queue else ["a.jpg", "b.jpg"])

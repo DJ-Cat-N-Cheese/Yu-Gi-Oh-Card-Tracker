@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from src.api import uploads
 from src.api.common import ADMIN, _io_bound, make_router
-from src.api.errors import NOTHING_SAVED, ApiError
+from src.api.errors import NOTHING_SAVED, ApiError, own_changes_damaged
 from src.api.models_decks import BanListContent, BanListInfo
 from src.api.routes_pictures import _TOO_LARGE as TOO_LARGE, _picture_from as picture_from
 from src.api.models_catalog import (DeletionsChanged, DoubledCards, GoodCopyUsed, OldEdits, MergeResult, MergeUndone, MigrationReview, MigrationStatus)
@@ -218,6 +218,8 @@ async def _saved(language: str, summary: str, work: Any) -> Any:
 
 
 def _overlay_unreadable(exc: Exception) -> HTTPException:
+    if isinstance(exc, catalog_overlay.OverlayDamaged):
+        return ApiError(409, own_changes_damaged(exc), "own_changes_damaged")
     return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
 
 
@@ -242,6 +244,8 @@ async def get_overlay() -> Dict[str, Any]:
     """The catalog overlay document (all languages), for export and backups."""
     try:
         return await _io(ygo_service.get_overlay)
+    except catalog_overlay.OverlayDamaged as exc:
+        raise _overlay_unreadable(exc) from exc
     except (OSError, ValueError) as exc:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                             detail=f"Overlay could not be read: {exc}") from exc
@@ -616,7 +620,7 @@ async def undo_card_edit(card_id: int, request: CardEditUndo, language: str = De
     except KeyError:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Card not found in database") from None
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+        raise _overlay_unreadable(exc) from exc
 
 
 @router.patch("/db/cards/{card_id}", response_model=EditedCard, dependencies=ADMIN)

@@ -55,7 +55,7 @@ const SIDE_BY_SIDE = "(min-width: 1000px)";
 /** The card database: look up and correct cards, printings and whole sets. */
 export function Component() {
   const { library, error, retry } = useLibrary(NO_COLLECTION);
-  const own = useQuery(ownQuery).data;
+  const own = useQuery(ownQuery);
   const address = useAddressFilter(FIXED);
   const { params, typed, search } = address;
   const undo = useUndoEntry();
@@ -94,7 +94,7 @@ export function Component() {
   if (!library) return <Page title="Card catalog" actions={actions}><LoadingRows label="Loading the cards" /></Page>;
   const list = (
     <div className="catalog-list">
-      {view === "changed" ? <Changed own={own} library={library} to={to} selected={card} />
+      {view === "changed" ? <Changed own={own.data} error={own.error} library={library} to={to} selected={card} />
         : view === "sets" ? <Sets library={library} typed={typed} search={search} to={to} selected={set} />
         : <Cards key={view} view={view} library={library} address={address} to={to} selected={card} />}
     </div>

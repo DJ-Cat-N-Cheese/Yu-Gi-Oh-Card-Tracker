@@ -371,10 +371,12 @@ def test_over_http(world, api):
     assert api.told == [("changes", "changed", {"areas": ["updates"]})] * 2
 
 
-def test_a_list_that_changed_twice_before_its_day_gives_the_old_day_its_first_cards(world):
+@pytest.mark.parametrize("limits", [("Semi-Limited", "Forbidden"), ("Forbidden", "Limited", "Semi-Limited", "Forbidden"),
+                                    ("Forbidden", "Limited", "Forbidden")])
+def test_a_list_that_changed_twice_before_its_day_gives_the_old_day_its_first_cards(world, limits):
     world.fetch()
     before = world.files()
-    for limit in ("Semi-Limited", "Forbidden"):
+    for limit in limits:
         world.site.cards["TCG"]["1"] = limit
         world.fetch()
     world.site.day = "2027-01-15"

@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { api, take } from "../../api/client";
+import { messageOf } from "../../api/errors";
 import { cardPicture } from "../../data/addresses";
 import { useChange } from "../../data/change";
 import type { Library } from "../../data/library";
@@ -18,20 +19,21 @@ import { List, Row, Thumb } from "../../ui/Row";
 import { say } from "../../ui/say";
 import { Segmented } from "../../ui/Segmented";
 import { VirtualList } from "../../ui/Virtual";
-import { deletionsQuery, keptQuery, keptWords, ownQuery, ownWords } from "./data";
+import { alsoGivenUp, deletionsQuery, keptQuery, keptWords, ownQuery, ownWords } from "./data";
 
 const LANGUAGE = "en";
 
 interface Props {
   own: Awaited<ReturnType<NonNullable<typeof ownQuery.queryFn>>> | undefined;
+  error: Error | null;
   library: Library;
   to: (open: { card?: number }) => string;
   selected: number | undefined;
 }
 
 /** Everything that is different from the sources because somebody changed it by hand. */
-export function Changed({ own, library, to, selected }: Props) {
-  if (!own) return <LoadingRows label="Loading your changes" />;
+export function Changed({ own, error, library, to, selected }: Props) {
+  if (!own) return error ? <Note kind="bad">{messageOf(error)}</Note> : <LoadingRows label="Loading your changes" />;
   return (
     <>
       <OldVersion />
@@ -162,6 +164,7 @@ const KEPT = {
 /** What was taken over by itself, by kind. A value that is only an old one of the source can be given up here. */
 function KeptEdits({ client }: { client: ReturnType<typeof useQueryClient> }) {
   const { data } = useQuery(keptQuery);
+  const own = useQuery(ownQuery).data?.cards;
   const giveUp = useChange({
     send: ({ card_id }: { card_id: number; name: string }, once) => take(api.DELETE("/api/v1/db/cards/{card_id}/edits", { params: { path: { card_id }, query: { language: LANGUAGE, part: "fields" } }, headers: once })),
     refreshes: ["app"],
@@ -180,11 +183,12 @@ function KeptEdits({ client }: { client: ReturnType<typeof useQueryClient> }) {
             <List label={KEPT[kind]}>
               {rows.slice(0, SHOWN).map((one, at) => {
                 const name = one.name ?? `Card ${one.card_id}`;
+                const more = kind === "field_edits" && one.is_kept ? alsoGivenUp(one, own) : [];
                 return (
                   <Row
                     key={`${one.card_id}-${at}`}
                     title={name}
-                    detail={keptWords(one)}
+                    detail={<>{keptWords(one)}{more.length > 0 && <span className="catalog-more">“Use the source” also gives up: {more.join(", ")}</span>}</>}
                     figure={one.is_kept ? undefined : <small>as in the source</small>}
                     actions={kind === "field_edits" && one.is_kept && (
                       <Button small look="quiet" disabled={giveUp.busy} onClick={() => giveUp.run({ card_id: one.card_id, name })}>Use the source<span className="sr">, {name}</span></Button>

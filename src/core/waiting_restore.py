@@ -17,6 +17,7 @@ This module is loaded before the rest of the app: it imports nothing of it at th
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -41,6 +42,8 @@ RESULT_FILE = os.path.join("backups", "last_restore.json")
 BUNDLE, HOW, PROGRESS = "backup.zip", "how.json", "progress.json"
 WAITING = "restore-waiting"
 FOR_EVER = 7 * 24 * 3600.0  # seconds; the lock ends with its process
+STANDS_STILL = 5 * 60.0  # seconds without another file; then whoever waits is told which process that is
+MERGE = "merge.json"
 MOST_TRIES = 3  # it is tried again after a power cut, but not for ever
 
 
@@ -107,6 +110,7 @@ def _put(bundle: str, data_dir: str, mode: str, legacy: bool, actor: Dict[str, A
         restore = uuid.uuid4().hex
         # Last, and all at once: without it nothing is restored.
         _write(os.path.join(folder, HOW), {"id": restore, "mode": mode, "legacy": legacy, "actor": actor, "tries": 0, **({"folder": bundle} if mode == "back" else {})})
+        tell(data_dir)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
@@ -152,16 +156,24 @@ def words(data_dir: str) -> str:
     """For whoever waits for the app."""
     now = _read(os.path.join(folder_of(data_dir), PROGRESS)) or {}
     done, total = now.get("done"), now.get("total")
-    return "Restoring, please wait." + (f" {done:,} of {total:,} files" if total else "")
+    text = "Restoring, please wait." + (f" {done:,} of {total:,} files" if total else "")
+    try:
+        still = time.time() - os.path.getmtime(os.path.join(folder_of(data_dir), PROGRESS))
+    except OSError:
+        return text
+    if still < STANDS_STILL or not now.get("process"):
+        return text
+    return (f"{text}. Nothing has moved for {still / 60:.0f} minutes. With a large backup that can be right. If it stays so, end the "
+            f"process {now['process']} on the computer with OpenYuGi; the restore then goes on, and nothing is lost.")
 
 
-def tell(data_dir: str, done: int, total: int) -> None:
-    """How far it is, for :func:`words`."""
+def tell(data_dir: str, done: int = 0, total: int = 0) -> None:
+    """How far it is, and which process does it, for :func:`words`."""
     folder = folder_of(data_dir)
     if os.path.isdir(folder):
         try:
             with open(os.path.join(folder, f"{PROGRESS}.new"), "w", encoding="utf-8") as file:
-                file.write(f'{{"done": {done}, "total": {total}}}')
+                json.dump({"done": done, "total": total, "process": os.getpid()}, file)
             os.replace(os.path.join(folder, f"{PROGRESS}.new"), os.path.join(folder, PROGRESS))
         except OSError:
             pass  # only for show
@@ -199,6 +211,7 @@ def _carry_out(data_dir: str) -> None:
     folder = folder_of(data_dir)
     how = _read(os.path.join(folder, HOW))
     swap = data_swap.read(data_dir)
+    tell(data_dir)
     goes_on = swap is not None and how is not None and swap.get("restore") == how["id"]
     if swap is not None and not goes_on:  # of a restore from the command line
         try:

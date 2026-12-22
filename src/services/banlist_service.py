@@ -290,8 +290,9 @@ class BanlistService:
                 content["max_points"] = newest[1]["max_points"]
             change = {"id": f"bl-{uuid.uuid4().hex}", "at": iso(now()), "family": family, "file": name, "before": before, "after": content,
                       "previous": previous or (newest[1].get("cards") or {} if newest else None), "undone": None}
-            happened = [c for c in records["changes"] if c["undone"] or c["file"] != name or c["before"] != before]
-            records["changes"] = [*happened, change][-KEEP_CHANGES:]
+            last = next((c for c in reversed(records["changes"]) if c["file"] == name and not c["undone"]), None)
+            never_written = last["id"] if last and last["before"] == before else None  # OpenYuGi was stopped before that
+            records["changes"] = [*(c for c in records["changes"] if c["id"] != never_written), change][-KEEP_CHANGES:]
             self._save_records(records)
             self._write_json(self._path(name), content)
             if records["waiting"].pop(family, None):

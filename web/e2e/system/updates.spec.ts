@@ -201,6 +201,11 @@ test("a damaged file with the own changes is named, here and in the card catalog
     await expectAccessible(page);
     await shot(page, `damaged${address.replace("/", "-")}`);
   }
+  const detail = "The file with your own catalog changes is damaged. Go to Updates to repair it.";
+  await page.route("**/api/v1/db/edits?*", (route) => route.fulfill({ status: 409, json: { detail, code: "own_changes_damaged" } }));
+  await openSignedIn(page, "/catalog?view=changed");
+  await expect(page.getByText(detail)).toBeVisible();
+  await expect(page.getByText("Loading your changes")).toBeHidden();
   await page.getByRole("link", { name: "Backups" }).click();
   await expect(page).toHaveURL(/settings\?tab=backup/);
 });

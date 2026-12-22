@@ -187,3 +187,30 @@ test("ticked questions are answered together, and one Undo asks them again", asy
   await expect(row(page, `${name} 1`)).toBeVisible();
   await expect(row(page, `${name} 3`)).toBeVisible();
 });
+
+test("ticked questions that somebody else answers do not turn the button into one for all", async ({ page, browser }) => {
+  const name = await ask(page, "printing,printing,printing,printing");
+  await open(page);
+  const other = await (await browser.newContext()).newPage();
+  await open(other);
+  const group = page.getByRole("region").filter({ has: row(page, `${name} 1`) });
+  const all = group.getByRole("button", { name: /^(Add|Leave out) all$/ });
+  await expect(all).toHaveCount(2);
+  for (const at of [1, 2]) await row(page, `${name} ${at}`).getByRole("checkbox").check();
+  await press(other, "Leave out", `${name} 1`);
+  await expect(row(page, `${name} 1`)).toHaveCount(0);
+  const rest = page.getByRole("region").filter({ has: row(page, `${name} 3`) });
+  await expect(rest.getByRole("button", { name: "Add 1", exact: true })).toBeVisible();
+  await expect(rest.getByRole("status")).toHaveText("1 that you ticked was answered elsewhere.");
+  await press(other, "Leave out", `${name} 2`);
+  await expect(row(page, `${name} 2`)).toHaveCount(0);
+  await expect(rest.getByText("2 that you ticked were answered elsewhere.")).toBeVisible();
+  await expect(rest.getByRole("button", { name: /^(Add|Leave out) (all|\d+)$/ })).toHaveCount(0);
+  await expectNoSidewaysScroll(page);
+  await expectAccessible(page);
+  await shot(page, "questions-gone");
+  await rest.getByRole("button", { name: "OK", exact: true }).click();
+  await expect(rest.getByRole("button", { name: /^(Add|Leave out) all$/ })).toHaveCount(2);
+  for (const at of [3, 4]) await expect(row(page, `${name} ${at}`)).toBeVisible();
+  await other.context().close();
+});
