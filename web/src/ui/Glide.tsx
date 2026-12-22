@@ -138,6 +138,8 @@ class Guard {
 
   start(about: Gliding): void {
     this.about = about;
+    // They have arrived when it is seen, which on a busy computer is later than the clock says.
+    void Promise.all(about.glides.map((glide) => glide.finished)).then(() => (about.since = Math.max(about.since, performance.now() - GLIDE_MS)), () => undefined);
     for (const name of EVENTS) window.addEventListener(name, this.hear, { capture: true, passive: false });
     if (!this.press) this.stopAfter(AIM_MS);
   }
@@ -148,11 +150,17 @@ class Guard {
     for (const name of EVENTS) window.removeEventListener(name, this.hear, true);
   }
 
+  /** Since the rows began to glide, as it was seen: a busy computer shows it late, and until then somebody aims at what was there. */
+  private get passed(): number {
+    if (!this.about) return Infinity;
+    return this.about.glides.some(({ playState }) => playState === "running") ? 0 : performance.now() - this.about.since;
+  }
+
   private stopAfter(ms: number): void {
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
       this.press = undefined;
-      const left = this.about ? AIM_MS - (performance.now() - this.about.since) : 0; // others may glide since
+      const left = AIM_MS - this.passed; // others may glide since
       if (left > 0) this.stopAfter(left);
       else this.stop();
     }, ms);
@@ -169,7 +177,7 @@ class Guard {
 
   /** Undefined if the press means what it hits. */
   private meant({ target, clientX, clientY }: PointerEvent): Press | undefined {
-    const { root, before, now, lastPress, since } = this.about!;
+    const { root, before, now, lastPress } = this.about!;
     const place = { clientX, clientY };
     const at = performance.now();
     const series = this.series && at - this.series.at <= REST_MS && isNear(this.series.place, place) ? this.series : undefined;
@@ -177,7 +185,7 @@ class Guard {
     if (!(target instanceof Element && root.contains(target)) || target.closest(`.${GAP}`)) return undefined;
     let spot = series?.spot;
     if (!spot) {
-      if (at - since >= (isNear(lastPress, place) ? GLIDE_MS : AIM_MS)) return undefined;
+      if (this.passed >= (isNear(lastPress, place) ? GLIDE_MS : AIM_MS)) return undefined;
       const list = root.getBoundingClientRect(); // the page may have been scrolled since
       const [x, y] = [clientX - list.x + before.list.x, clientY - list.y + before.list.y];
       const [key, old] = [...before.drawn].find(([, { box }]) => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) ?? [];
@@ -195,7 +203,7 @@ class Guard {
     if (type === "pointerdown") {
       this.press = this.meant(event as PointerEvent);
       if (this.press) clearTimeout(this.timer);
-      else this.stopAfter(Math.max(0, AIM_MS - (performance.now() - this.about.since)));
+      else this.stopAfter(Math.max(0, AIM_MS - this.passed));
     }
     const { press } = this;
     if (!press || (type === "pointermove" && !press.isDown)) return;
