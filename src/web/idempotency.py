@@ -215,7 +215,7 @@ class IdempotencyMiddleware:
                 if message["type"] == "http.response.start":
                     answered = MutableHeaders(scope=message)
                     if message["status"] < 500:
-                        answered[REPLAYED_HEADER] = "false"
+                        answered[REPLAYED_HEADER] = "true" if work.replayed else "false"
                     elif work.saved:  # a part of it was, so the route cannot say this
                         for name in NOTHING_SAVED:
                             del answered[name]

@@ -22,6 +22,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, ValidationEr
 
 from src.core.actor_context import get_current_actor
 from src.core.audit import audit
+from src.core.work_done import note_replayed
 from src.services.ledger.book import Book, LedgerError, Lot, build_book, update_book
 from src.services.ledger.journal import Fault, Journal, JournalFault, Key, Operation
 from src.services.ledger.model import ADJUST_OUT, ESTIMATE, NEVER_ARRIVED, Extra, Hold, ItemRef, Line, Pull, Source, Transaction
@@ -388,6 +389,8 @@ class LedgerService:
             return None
         if earlier.fingerprint != mark:
             raise ConflictError(f"request id {request_id!r} was already used for something else", earlier.id)
+        if not request_id.startswith(COMBINED):  # a part of a larger operation, finished now
+            note_replayed()
         return Outcome(dict(earlier.result), earlier.id, replayed=True)
 
     @staticmethod
@@ -748,6 +751,8 @@ def _content(record: Optional[Raw]) -> Optional[Raw]:
 
 
 def _describe(data: TransactionInput) -> str:
+    if not data.lines:
+        return data.counterparty or data.reference or "an order without items"
     first = data.lines[0]
     name = (first.item.label or first.item.key) if first.item else first.label or "costs"
     more = f" and {len(data.lines) - 1} more" if len(data.lines) > 1 else ""
