@@ -1315,15 +1315,116 @@ def test_an_incomplete_regional_listing_does_not_decide_the_rarity(tmp_path, set
     *((text, True) for text in ("1st Edition", "Ist Edition", "lst Edition", "1. Auflage", "1a Edizione",
                                 "1ª Edición", "1a Edição", "1re Édition", "1e Edition", "1ère édition",
                                 "8963139 1st Edition")),
-    *((text, None) for text in ("Limited Edition", "Limlted Edition", "Llmited Edition", "Lirnited Edition",
-                                "LIMITED EDITION", "Limitierte Auflage", "Llmitierte Auflage", "Edizione Limitata",
-                                "Duel Terminal Edition", "Duel Termlnal Edition", "Unlimited Edition", "Edition",
+    *((text, False) for text in ("Limited Edition", "Limlted Edition", "Llmited Edition", "LIMITED EDITION",
+                                 "Limitierte Auflage", "Edizione Limitata", "Duel Terminal Edition", "Unlimited Edition")),
+    *((text, None) for text in ("Lirnited Edition", "Llmitierte Auflage", "Duel Termlnal Edition", "Edition",
                                 "L EDITION", "I EDITION", "1 EDITION", "|EDITION 1", "Lre Auflage", "Due l l Edifion",
                                 "8963139 1 Edition")),       # what is left of other words, or a number before it
 ])
 def test_only_a_line_that_says_first_is_a_first_edition(tmp_path, text, first):
     evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, 3, lower=[line(text, 200, 420)])
     assert evidence.first_edition() is first
+
+
+@pytest.mark.parametrize("text, first", [
+    ("12345678 1st Edition", True), ('345678 1" Edition', True), ("5678 1 Edition", True), ("12345678 1. Auflage", True),
+    ("12345678 LIMITED EDITION", None),                     # no place, so it only stops a wrong "first"
+    ("87654321 1st Edition", None), ("4321 1 Edition", None),   # another card's
+    ("12345678 1 EDITION", None), ("12345678 I Edition", None), ("12345678", None), ("1st Edition", None),
+])
+def test_the_line_behind_the_passcode_of_this_card_needs_no_place(tmp_path, text, first):
+    evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None, passcodes=[12345678])
+    evidence.count(evidence.look(None, None, [line(text, 200, 420)], []))
+    assert evidence.first_edition() is first and evidence.pictures == 0
+
+
+def test_the_line_behind_the_passcode_counts_on_a_placed_card_wherever_it_is_read(tmp_path):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, whole=[line("12345678 1st Edition", 900, 900)], passcodes=[12345678])
+    assert evidence.pictures == 1 and evidence.first_edition() is True
+
+
+def test_a_line_read_in_full_is_no_answer_beside_a_first_edition(tmp_path):
+    evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[line("1st Edition", 200, 420)])
+    more = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[line("LIMITED EDITION", 200, 420)])
+    evidence.count(more._editions[0])
+    assert evidence.first_edition() is None
+
+
+def test_another_edition_is_only_certain_from_a_reader_that_may_prove_something(tmp_path):
+    from dataclasses import replace as changed
+    for proof, first in ((True, False), (False, None)):
+        evidence = evidence_of(tmp_path, ["TSTA-EN001"], None, lower=[changed(line("LIMITED EDITION", 200, 420), proof=proof)])
+        assert evidence.first_edition() is first and evidence.edition_hint() is False
+
+
+def passcode_line(text="12345678", x=27., y=379.):
+    from src.services.scanner.core.small_print import _LOWER_SCALE, _LOWER_TOP
+    middle, height, width = (y - _LOWER_TOP) * _LOWER_SCALE, 8 * _LOWER_SCALE, 34 * _LOWER_SCALE
+    return line(text, x * _LOWER_SCALE - width / 2, middle - height / 2, width, height)
+
+
+class WordAt(SeesText):
+    """The code is clear; "Edition" explains its place by ``word`` better than nothing."""
+    def __init__(self, code, word):
+        super().__init__({code: 0., "": 0., "Edition": word}, lambda text: -50.)
+
+
+@pytest.mark.parametrize("code, word, lower, first", [
+    ("TSTA-EN001", -5., [passcode_line()], False),
+    ("TSTA-001", 3., [passcode_line()], False),
+    ("TSTA-EN001", 7., [passcode_line()], None),                    # a trace of something
+    ("TSTA-EN001", -5., [], None),                                  # the bottom of the card is not known to be visible
+    ("TSTA-EN001", -5., [passcode_line("87654321")], None),         # another card lies there
+    ("TSTA-EN001", -5., [passcode_line(x=90.)], None),              # the card is not where it was thought to be
+    ("TSTA-EN001", -5., [passcode_line(y=350.)], None),
+    ("TSTA-FR001", -5., [passcode_line()], None),                   # the network was never tried on such a line
+])
+def test_an_empty_place_is_an_answer_only_where_the_passcode_is_readable(tmp_path, code, word, lower, first):
+    evidence = evidence_of(tmp_path, [code], WordAt(code, word), lower=lower, passcodes=[12345678])
+    assert evidence.code() == code and evidence.first_edition() is first
+
+
+@pytest.mark.parametrize("left, top, shade, first", [
+    (48, 374, 130, False),                  # like the rest of the card
+    (48, 374, 255, None), (26, 280, 255, None),     # a reflection, at the bottom or under the picture
+    (48, 374, 60, None), (26, 280, 60, None),       # a finger or a shadow
+])
+def test_a_place_lit_differently_from_the_rest_is_not_taken_for_empty(left, top, shade, first):
+    card = np.full((CARD_H, CARD_W), 130, np.uint8)
+    card[top - 2:top + 13, left:left + 50] = shade
+    evidence = PrintEvidence({"TSTA-EN001": ""}, False, WordAt("TSTA-EN001", -5.), passcodes=[12345678])
+    evidence.add(card, np.eye(3), [], [passcode_line()])
+    assert evidence.code() == "TSTA-EN001" and evidence.first_edition() is first
+
+
+def edition_look(code="TSTA-EN001", hints=(), **seen):
+    from src.services.scanner.core.small_print import PrintLook
+    return PrintLook(set(hints), True, {code} if code else set(), supported={code} if code else set(), **seen)
+
+
+@pytest.mark.parametrize("more", [dict(edition_trace=True), dict(edition_read=True), dict(edition_word=True),
+                                  dict(edition_other=True), dict(code=None, edition_trace=True)])
+def test_one_picture_with_something_in_the_empty_place_makes_it_a_question(more):
+    for order in (1, -1):
+        evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None)
+        for look in (edition_look(edition_empty=True), edition_look(), edition_look(**more))[::order]:
+            evidence.count(look)
+        assert evidence.code() == "TSTA-EN001" and evidence.first_edition() is None
+
+
+@pytest.mark.parametrize("shown, other, first", [
+    (dict(edition_word=True), dict(code=None, edition_word=True, edition_first=True), True),
+    (dict(), dict(code=None, edition_word=True, edition_first=True), None),     # perhaps another copy
+    (dict(edition_word=True), dict(code=None, edition_word=True), None),        # nobody saw a "1st"
+    (dict(edition_word=True), dict(code=None, free={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
+    (dict(edition_word=True), dict(code=None, hints={"TSTB-EN002"}, edition_word=True, edition_first=True), None),
+])
+def test_a_picture_without_a_code_adds_only_to_a_line_that_is_seen(shown, other, first):
+    evidence = PrintEvidence({"TSTA-EN001": "TSTA-EN001"}, False, None, impossible=lambda code: code == "TSTB-EN002")
+    evidence.located = True
+    for look in (edition_look(**shown), edition_look(**shown), edition_look(**other)):
+        evidence.count(look)
+    assert evidence.code() == "TSTA-EN001" and evidence.first_edition() is first
 
 
 @pytest.mark.parametrize("word, one, limited, first", [

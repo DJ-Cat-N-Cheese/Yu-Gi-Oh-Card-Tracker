@@ -713,7 +713,7 @@ class ScanSession:
             setattr(self, name, value)
 
     def _new_evidence(self, card, spellings) -> PrintEvidence:
-        return PrintEvidence(spellings, card.link, self.net, card.pendulum, self._impossible(card))
+        return PrintEvidence(spellings, card.link, self.net, card.pendulum, self._impossible(card), card.ids)
 
     def _impossible(self, card) -> Callable[[str], bool]:
         return lambda code: self.catalog.cannot_be_on(code, card)
