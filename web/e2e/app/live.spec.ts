@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { change, isPhone, makeCollection, openSignedIn, ownCollection } from "./helpers";
 
 const COPY = { card_id: 1001, set_code: "DS11-EN001", rarity: "Rare" };

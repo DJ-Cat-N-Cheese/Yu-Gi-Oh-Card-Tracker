@@ -1,5 +1,6 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
+import { test } from "../quiet";
 import { ACCOUNT, expectAccessible, openSignedIn } from "./helpers";
 
 /** The test server has an own password; its answers are changed to those of a new installation. */
